@@ -74,6 +74,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -128,7 +129,15 @@ class JobProcess(Protocol):
     def poll(self) -> int | None: ...
 
 
-ResultRead = JobResult | str
+@dataclass(frozen=True)
+class ValidResult:
+    """A complete, valid result of this run and the bytes it was read from."""
+
+    result: JobResult
+    data: bytes
+
+
+ResultRead = ValidResult | str
 """A read of the result: the valid result, or why there is none."""
 
 
@@ -150,10 +159,10 @@ def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> Jo
     finally:
         _JOBS.finish(job)
     if isinstance(found, str):
-        if _JOBS.ended:
+        if job.ended_by_exit:
             raise RequestCancelled()  # the provider's exit ended the job, not the job itself
         return invalid_result(spec, found, job.output())
-    return found
+    return found.result
 
 
 def end_jobs() -> None:
@@ -251,13 +260,13 @@ def await_result(
 
 def settled(found: ResultRead, read: Callable[[], ResultRead]) -> ResultRead:
     """The verdict on ``found``, the read that ended ``await_result``, once the job's group is gone: the result
-    only when ``read()`` then still gives the same one. A result that grew past ``RESULT_MAX_BYTES``, or changed,
-    after the read that found it is refused: a job that writes its result in place, breaking FR-028, can be read
-    while it is still writing, and only the file it leaves is the result (FR-029, FR-068)."""
+    only when ``read()`` then gives the same bytes. A result that grew past ``RESULT_MAX_BYTES``, or changed by one
+    byte, after the read that found it is refused: a job that writes its result in place, breaking FR-028, can be
+    read while it is still writing, and only the file it leaves is the result (FR-029, FR-068)."""
     if isinstance(found, str):
         return found
     final = read()
-    if isinstance(final, str) or final == found:
+    if isinstance(final, str) or final.data == found.data:
         return final
     return "the result changed after it was read"
 
@@ -280,7 +289,7 @@ def read_result(path: Path, folder: Path, run_id: str) -> ResultRead:
         return f"the result breaks provider/freecad-job: {found[0]}"
     if document["run_id"] != run_id:
         return f"the result is another run's ({document['run_id']}), not this run's ({run_id})"
-    return JobResult.model_validate(document)
+    return ValidResult(JobResult.model_validate(document), data)
 
 
 def _read_regular(path: Path) -> bytes | str:
@@ -370,6 +379,8 @@ class _Job:
         self._process = process
         self._write_fd: int | None = write_fd
         self._tail = tail
+        self.ended_by_exit = False
+        """Whether the provider's exit (``end_jobs``) killed this job while its watchdog still ran."""
 
     @classmethod
     def start(cls, command: list[str], folder: Path, environment: dict[str, str]) -> _Job:
@@ -418,8 +429,10 @@ class _Job:
         self._tail.close()
 
     def kill(self) -> None:
-        """``SIGKILL`` to the job's group at once. The descriptors stay for ``stop``."""
+        """``SIGKILL`` to the job's group at once, at the provider's exit. The descriptors stay for ``stop``. A job
+        whose watchdog already ended, such as one its call has stopped, is left as it ended."""
         if self._process.poll() is None:
+            self.ended_by_exit = True
             _kill_group(self._process.pid)
 
     def reap(self, deadline: float) -> None:
@@ -442,11 +455,6 @@ class _Jobs:
         self._lock = threading.Lock()
         self._running: list[_Job] = []
         self._ended = False
-
-    @property
-    def ended(self) -> bool:
-        """Whether ``end_all`` has begun: the provider is exiting, and ends every job it finds running."""
-        return self._ended
 
     def start(self, hook: str, command: list[str], params: HookParamsBase) -> tuple[JobSpec, _Job]:
         """Make the call's scratch folder in the provider's temp folder, write the job's spec there and start the

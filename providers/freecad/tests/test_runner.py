@@ -33,6 +33,8 @@ import pytest
 from benchhand_cad_app_freecad import job_main, runner
 from benchhand_cad_app_freecad.runner import (
     RESULT_MAX_BYTES,
+    ResultRead,
+    ValidResult,
     await_result,
     hook_result,
     job_environment,
@@ -40,7 +42,6 @@ from benchhand_cad_app_freecad.runner import (
     read_result,
     site_folder,
 )
-from benchhand_contracts.models.provider.freecad_job_schema import JobResult
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
 from benchhand_provider import Context, RequestCancelled
 from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
@@ -62,7 +63,7 @@ class ExitsAfterFirstRead:
     """A job that writes its complete result and exits between the runner's first read and its first poll: the
     ordering a fast FreeCAD job hits under load."""
 
-    def __init__(self, write: Callable[[], None]) -> None:
+    def __init__(self, write: Callable[[], object]) -> None:
         self.write = write
         self.returncode: int | None = None
 
@@ -73,7 +74,7 @@ class ExitsAfterFirstRead:
         return self.returncode
 
 
-def run_with_exit_after_first_read(folder: Path, before: bytes | None) -> JobResult | str:
+def run_with_exit_after_first_read(folder: Path, before: bytes | None) -> ResultRead:
     """``await_result`` against that job; ``before`` is what the result path holds at the first read."""
     path = folder / "result.json"
     if before is not None:
@@ -84,14 +85,14 @@ def run_with_exit_after_first_read(folder: Path, before: bytes | None) -> JobRes
 
 def test_result_written_at_exit_is_read_again(tmp_path: Path) -> None:
     found = run_with_exit_after_first_read(tmp_path.resolve(), None)
-    assert isinstance(found, JobResult)
-    assert found.model_dump(mode="json", exclude_none=True) == VALID
+    assert isinstance(found, ValidResult)
+    assert found.result.model_dump(mode="json", exclude_none=True) == VALID
 
 
 def test_partial_result_is_read_again_after_exit(tmp_path: Path) -> None:
     found = run_with_exit_after_first_read(tmp_path.resolve(), b'{"run_id": "race-')
-    assert isinstance(found, JobResult)
-    assert found.model_dump(mode="json", exclude_none=True) == VALID
+    assert isinstance(found, ValidResult)
+    assert found.result.model_dump(mode="json", exclude_none=True) == VALID
 
 
 def test_a_result_still_invalid_after_exit_is_refused_with_the_reason(tmp_path: Path) -> None:
@@ -124,8 +125,9 @@ def test_read_result_accepts_a_complete_result_of_this_run(tmp_path: Path) -> No
     folder = tmp_path.resolve()
     (folder / "result.json").write_text(json.dumps(VALID))
     found = read_result(folder / "result.json", folder, RUN)
-    assert isinstance(found, JobResult)
-    assert found.run_id == RUN
+    assert isinstance(found, ValidResult)
+    assert found.result.run_id == RUN
+    assert found.data == json.dumps(VALID).encode()
 
 
 def test_read_result_refuses_a_link_out_of_the_scratch_folder(tmp_path: Path) -> None:
@@ -386,7 +388,7 @@ IN_PLACE = textwrap.dedent(
 
     spec = json.load(open(os.environ["BENCHHAND_FREECAD_JOB_SPEC"]))
     document = {{"run_id": spec["run_id"], "status": "ok", "result": {{"coverage": {{"status": "pass"}},
-                "artifacts": []}}}}
+                "artifacts": [], "output": {{"flag": True}}}}}}
     body = json.dumps(document).encode()
     result = open(spec["result_path"], "wb", buffering=0)
 
@@ -406,6 +408,10 @@ CHANGES = (
     "result.seek(0); result.truncate(); "
     "result.write(json.dumps({**document, 'result': {**document['result'], 'output': {'second': True}}}).encode())"
 )
+RETYPES = "result.seek(0); result.truncate(); result.write(body.replace(b'true', b'1'))"
+"""Rewrites ``output.flag`` from ``true`` to ``1``: another valid result that a model comparison takes as equal."""
+PADS = "result.write(b' ')"
+"""Appends a space: the same JSON document, other bytes."""
 
 
 def context() -> Context:
@@ -431,15 +437,18 @@ def jobs_of(scratch_in: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
     [
         (GROWS, f"the result is over {RESULT_MAX_BYTES} bytes"),
         (CHANGES, "the result changed after it was read"),
+        (RETYPES, "the result changed after it was read"),
+        (PADS, "the result changed after it was read"),
     ],
-    ids=["oversized", "changed"],
+    ids=["oversized", "changed", "retyped", "padded"],
 )
 def test_a_result_read_while_the_job_still_writes_it_is_refused(
     jobs_of: Callable[[str], Path], scratch_in: Path, then: str, problem: str
 ) -> None:
     """The runner reads a complete, valid result while the job writes it in place, and stops the job; the job's
-    ``SIGTERM`` handler then pads it past the cap, or rewrites it. The file the job leaves is the result: an
-    oversized one is never PASS (FR-029, FR-068)."""
+    ``SIGTERM`` handler then pads it past the cap, or rewrites it, even to a result that parses to an equal model.
+    The file the job leaves, byte for byte, is the result: one that changed after its read is never PASS (FR-029,
+    FR-068)."""
     script = jobs_of(IN_PLACE.format(then=then))
 
     found = runner.run_job("cad-app/drawing", script, params_in(scratch_in), context())
@@ -483,6 +492,36 @@ def test_a_call_whose_job_the_exit_ends_is_cancelled_not_refused(
     calling.join(30)
 
     assert [type(each) for each in ended] == [RequestCancelled]
+    assert list(scratch_in.iterdir()) == []
+
+
+def test_an_exit_after_a_job_failed_keeps_its_failure(
+    jobs_of: Callable[[str], Path], scratch_in: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider's exit begins once a call's job has exited without a result and been cleaned up, before the
+    call answers: the exit stopped nothing of that job, so the call keeps its ``freecad.job_result_invalid``."""
+    script = jobs_of("pass\n")
+    jobs = runner._JOBS
+    finish = jobs.finish
+
+    def finish_then_exit(job: runner._Job) -> None:
+        finish(job)
+        jobs.end_all()
+
+    monkeypatch.setattr(jobs, "finish", finish_then_exit)
+
+    found = runner.run_job("cad-app/drawing", script, params_in(scratch_in), context())
+
+    assert found.model_dump(mode="json", exclude_none=True) == {
+        "run_id": found.run_id,
+        "status": "failed",
+        "finding": {
+            "code": "freecad.job_result_invalid",
+            "severity": "error",
+            "message": "The cad-app/drawing job gave no valid result: the job wrote no result.",
+            "subject": "cad-app/drawing",
+        },
+    }
     assert list(scratch_in.iterdir()) == []
 
 
