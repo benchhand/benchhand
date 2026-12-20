@@ -224,12 +224,13 @@ def test_each_shard_has_exactly_one_heavy_selector(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("selector", sorted({f"select-tests-{g}" for g in range(1, 7)} | {"select-light"}))
-def test_a_selector_is_an_unprivileged_best_effort_call_of_the_shared_workflow(selector: str) -> None:
+def test_a_selector_is_a_best_effort_call_that_may_read_the_queue(selector: str) -> None:
     job = JOBS[selector]
     heavy = selector.startswith("select-tests-")
 
     assert job["uses"].startswith(SELECT_RUNNER)
-    assert job["permissions"] == {}
+    # The selector reads the merge queue with the caller's token, to keep a merge group with a fork PR off the pool.
+    assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
     assert "needs" not in job
     assert job["secrets"] == {"app-private-key": "${{ secrets.RUNNER_SELECT_APP_KEY }}"}
     # One idle runner per job: each heavy selector serves one shard, and the light class is `lint` alone.
@@ -241,23 +242,18 @@ def test_a_selector_is_an_unprivileged_best_effort_call_of_the_shared_workflow(s
         assert "if" not in job
 
 
-def test_the_routing_calls_and_the_tier_calls_each_use_one_pinned_release() -> None:
+def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
     calls = {
         name: job["uses"]
         for name, job in JOBS.items()
         if str(job.get("uses", "")).startswith("srobroek/ci-workflows/")
     }
-    # The selectors and ci-gate keep their release: from v1.3.0 the selector reads the merge queue and needs
-    # `pull-requests: read`, which its `permissions: {}` doesn't grant. The heavy tier needs plan.yml's tiers (v1.4.0).
-    routing = selectors() | {"ci-gate"}
-    tier = {"tier", "since"}
 
-    assert set(calls) == routing | tier
-    for group in (routing, tier):
-        shas = {calls[name].rsplit("@", 1)[1] for name in group}
-        assert len(shas) == 1, group
-        (sha,) = shas
-        assert len(sha) == 40
+    assert set(calls) == selectors() | {"ci-gate", "tier", "since"}
+    shas = {call.rsplit("@", 1)[1] for call in calls.values()}
+    assert len(shas) == 1, shas
+    (sha,) = shas
+    assert len(sha) == 40
 
 
 def test_lint_runs_whatever_the_light_selector_did_and_falls_back_to_hosted() -> None:

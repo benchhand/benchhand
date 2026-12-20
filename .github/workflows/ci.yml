@@ -71,7 +71,10 @@ permissions:
 # shards get. The shard selectors never run on a pull request, so the heavy runners stay free for the merge queue,
 # and run on the other events only while the repository variable POOL_TESTS is 'true'. A skipped selector leaves its
 # output empty and its shard on ubuntu-latest. Fork pull requests and Dependabot always get ubuntu-latest (the
-# selector's `untrusted` default). A missing key (a `workflow_call` caller that passes no secrets), a selector error
+# selector's `untrusted` default), and so does a dispatch on a branch other than `main`. A merge group gets the pool
+# only when its pull request and every one queued ahead of it come from this repository: the selector reads the
+# queue with this run's token, so each selector call grants `contents: read` and `pull-requests: read`, and a failed
+# read gives ubuntu-latest. A missing key (a `workflow_call` caller that passes no secrets), a selector error
 # or an unreachable API also gives ubuntu-latest. `ci-gate` and `check` never need a selector, and a selector's
 # failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool its oracle check fails in every merge-queue
 # run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
@@ -81,7 +84,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: srobroek/ci-workflows/.github/workflows/nightly-since.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/nightly-since.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions:
       contents: read
       actions: read
@@ -93,7 +96,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: srobroek/ci-workflows/.github/workflows/plan.yml@4f60ce152d6d3c9d9a1a76c2c806bd5515180d1b # v1.4.0
+    uses: srobroek/ci-workflows/.github/workflows/plan.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions:
       contents: read
     with:
@@ -153,8 +156,10 @@ jobs:
   # the selector cannot see, so a routed shard can wait for a slot.
   select-tests-1:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
       min-idle: 1
@@ -163,8 +168,10 @@ jobs:
 
   select-tests-2:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
       min-idle: 1
@@ -173,8 +180,10 @@ jobs:
 
   select-tests-3:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
       min-idle: 1
@@ -183,8 +192,10 @@ jobs:
 
   select-tests-4:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
       min-idle: 1
@@ -193,8 +204,10 @@ jobs:
 
   select-tests-5:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
       min-idle: 1
@@ -203,8 +216,10 @@ jobs:
 
   select-tests-6:
     if: ${{ github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
       min-idle: 1
@@ -404,8 +419,10 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
-    permissions: {}
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+      pull-requests: read # the selector reads the merge queue
     with:
       class: light
       min-idle: 1 # lint
@@ -515,7 +532,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@27d979ef9ecb8f83dadc5ff693a66b48b36ec86d # v1.2.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
