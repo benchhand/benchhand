@@ -172,18 +172,21 @@ def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(store, "parse_yaml", parse)
 
 
-@pytest.fixture(scope="session")
-def converted_lamp_arm(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """The reference lamp-arm record converted to the current record version, once per session; a test takes a
-    copy (tests/record/conftest.py does the same). The conversion costs about 0.45 s, the copy about 0.01 s."""
-    return convert(LAMP_ARM_HW, tmp_path_factory.mktemp("lamp-arm-template"))
+_TEMPLATE: dict[str, Path] = {}
 
 
 @pytest.fixture
-def lamp_arm(tmp_path: Path, converted_lamp_arm: Path) -> Path:
-    """A project root whose design/ is the reference lamp-arm record, converted to the current record version."""
+def lamp_arm(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project root whose design/ is the reference lamp-arm record, converted to the current record version.
+
+    The conversion runs once per test process into a session folder, and each test takes a copy (tests/record/
+    conftest.py does the same): the conversion costs about 0.45 s, the copy about 0.01 s. The template lives in a
+    module cache, not a session fixture, so the modules that import `lamp_arm` from here need nothing else."""
+    if "template" not in _TEMPLATE:
+        _TEMPLATE["template"] = convert(LAMP_ARM_HW, tmp_path_factory.mktemp("lamp-arm-template"))
+    template = _TEMPLATE["template"]
     root = tmp_path / "lamp-arm"
-    shutil.copytree(converted_lamp_arm, root / converted_lamp_arm.name)
+    shutil.copytree(template, root / template.name)
     return root
 
 
