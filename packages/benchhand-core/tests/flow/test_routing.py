@@ -36,7 +36,7 @@ from phase_replay.record import Finding as ReplayFinding
 from phase_replay.replay import Replay
 from pydantic import ValidationError
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+from .conftest import SyntaxOnlyCel, shipped_rule_lists
 
 _SHIPPED = files("benchhand_core.flow") / "data"
 _RUN = "assembly-access"
@@ -47,9 +47,7 @@ _ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.s
 
 
 def _shipped(name: str) -> Flow:
-    load = load_flow(
-        (_SHIPPED / name).read_bytes(), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW)
-    )
+    load = load_flow((_SHIPPED / name).read_bytes(), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     return load.flow.flow
 

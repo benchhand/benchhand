@@ -37,6 +37,7 @@ from typing import NamedTuple, Protocol
 
 from benchhand_contracts import Finding
 
+from benchhand_core.cel.findings import DISPATCH_UNKNOWN as _CEL_DISPATCH_UNKNOWN
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow, RuleListKind
 from benchhand_core.flow.findings import (
     DISPATCH_NO_HANDLER,
@@ -69,8 +70,7 @@ __all__ = [
     "merge_rule_lists",
 ]
 
-# STUB(bhn-jyf5): spec 002's host defines this code with its rule-list evaluation (002 data-model, "Finding codes").
-HOST_DISPATCH_UNKNOWN = "cel.dispatch.unknown"
+HOST_DISPATCH_UNKNOWN = _CEL_DISPATCH_UNKNOWN
 """The host's finding on a dispatch list that gave `"unknown"`: a no-match, the one finding that falls through."""
 
 FIDELITIES = ("F0", "F1", "F2", "F3")

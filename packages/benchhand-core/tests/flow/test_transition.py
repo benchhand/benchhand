@@ -95,7 +95,7 @@ from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # a fixture
 from record.test_assembly_budget import nest_a_deep_chain
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
+from .conftest import SyntaxOnlyCel, flow_source, shipped_rule_lists, verified_bundles
 
 ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 GATE_STATE = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
@@ -111,9 +111,8 @@ def flow(flow_folder: Path) -> LoadedFlow:
 
 
 def _shipped(name: str) -> LoadedFlow:
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
     source = (files("benchhand_core.flow") / "data" / name).read_bytes()
-    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     return load.flow
 
@@ -765,9 +764,8 @@ def _host_load(host: CelHost, rule: str) -> FlowLoad:
     data = yaml.safe_load((files("benchhand_core.flow") / "data" / "flow.yaml").read_bytes())
     (gate,) = [gate for gate in data["gates"] if gate["id"] == "layout_freeze"]
     gate["requires"]["provisional"].append(rule)
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
     source = yaml.safe_dump(data, sort_keys=False).encode()
-    return load_flow(source, cel=cast(FlowCel, host), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    return load_flow(source, cel=cast(FlowCel, host), rule_lists=shipped_rule_lists())
 
 
 def _host_program(host: CelHost, load: FlowLoad, rule: str) -> Program:
@@ -1077,7 +1075,7 @@ def test_a_refused_guard_names_the_profile_findings_whatever_its_spacing(ready: 
     shipped = "      && record.profile.findings.size() == 0\n"
     assert source.count(shipped) == 1
     spaced = source.replace(shipped, "      && record .profile .findings.size() == 0\n")
-    load = load_flow(spaced.encode(), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(spaced.encode(), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     state = _at_specify(ready, load.flow)
     _at_storage_unasked(ready)
