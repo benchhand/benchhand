@@ -567,7 +567,7 @@ def _collect_sealed(
     if refusal is not None:
         found.refuse(refusal, DigestRefusal.MALFORMED)
         return
-    found.packets.append(Packet(bundle, manifest.sha256, data))
+    found.packets.append(Packet(bundle, manifest.sha256, data, dict(manifest.data.get("inputs") or {})))
 
 
 def _collect(
@@ -1269,7 +1269,14 @@ def _built_version(
         from_legacy=from_legacy,
         sealed_version_files=frozenset({*checked.hashes, f"{root}/versions/{version}/{MANIFEST}"}),
         sealed_check_files=sealed_check_files(collected),
+        sealed_record=_sealed_record(manifest.data),
     )
+
+
+def _sealed_record(manifest: Mapping[str, Any]) -> dict[str, str]:
+    """The files of a version's record snapshot that its manifest lists, with their sha256."""
+    listed = manifest.get("files") or {}
+    return {path: sha for path, sha in listed.items() if path.startswith("record/")}
 
 
 def _read_built(

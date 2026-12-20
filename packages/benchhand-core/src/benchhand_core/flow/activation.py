@@ -246,7 +246,11 @@ class SealedVersion:
     `parts` are the version's parts as spec 003's sealed-version reader lists them (`read_version_parts`), whose
     outputs judge each made part's manufacturing outputs; None when they weren't read or the reader refused.
     `geometry` maps each part to the sha256 of its model source as it reads now, against which each sealed part's
-    `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete."""
+    `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete.
+    `stale_runs` are the folder names of the stale check bundles, so another run's attempts still count; None when
+    they aren't known, as for a version whose folder didn't read. `record` is the sha256 of each file of the
+    version's sealed record snapshot by its manifest key (`BuiltVersion.sealed_record`); none for a version not read
+    from its folder (`finding_inputs`)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -257,6 +261,8 @@ class SealedVersion:
     replacements: frozenset[str] = frozenset()
     parts: tuple[SealedPart, ...] | None = None
     geometry: Mapping[str, str | None] = field(default_factory=dict)
+    stale_runs: frozenset[str] | None = None
+    record: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def checks(self) -> VersionChecks:
@@ -388,6 +394,8 @@ def read_sealed_version(
         replacements=_replacements(record, built),
         parts=tuple(identity.parts),
         geometry=dict(built.current_geometry),
+        stale_runs=frozenset(bundle.path.rsplit("/", 1)[-1] for bundle in built.stale_bundles),
+        record=dict(built.sealed_record),
     )
 
 

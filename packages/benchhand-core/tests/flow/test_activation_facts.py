@@ -534,16 +534,33 @@ def _findings(root: Path, flow: LoadedFlow, *labels: str) -> list[dict[str, Any]
     return version["findings"]["items"]
 
 
-def _rerun(root: Path, label: str, outcome: str = "fail") -> None:
-    """`label` sealed with the route check, which gives the outcome `outcome` on the part and its finding on a
-    fail, against the design as it stands now."""
-    sha = build(root, label, carried=("route",))
+def _rerun(  # noqa: PLR0913 - each way a case's seal differs is its own argument
+    root: Path,
+    label: str,
+    outcome: str = "fail",
+    *,
+    subject: dict[str, Any] | None = None,
+    inputs: dict[str, str] | None = None,
+    stale: str | None = None,
+) -> None:
+    """`label` sealed with the route check, which gives the outcome `outcome` and its finding on a fail, against the
+    design as it stands now. The finding is on `subject`, the part by default, and the bundle's manifest records
+    `inputs` as the run's other inputs. `stale` names another carried check, which passes, whose result is changed
+    after its seal."""
+    sha = build(root, label, carried=("route",) if stale is None else ("route", stale))
     bundle = root / ".benchhand/sealed/checks" / label / "route"
     bundle.mkdir(parents=True)
-    findings = [ROUTE_FAIL] if outcome == "fail" else []
-    data = packet(root, {ROUTE: outcome}, findings=findings)
+    finding = ROUTE_FAIL if subject is None else {**ROUTE_FAIL, "subject": subject}
+    data = packet(root, {ROUTE: outcome}, findings=[finding] if outcome == "fail" else [])
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
-    seal_check(bundle, version_manifest_sha256=sha)
+    seal_check(bundle, version_manifest_sha256=sha, **({} if inputs is None else {"inputs": inputs}))
+    if stale is not None:
+        other = bundle.parent / stale
+        other.mkdir()
+        result = other / "result.json"
+        result.write_text(json.dumps(packet(root, {ROUTE: "pass"})), encoding="utf-8")
+        seal_check(other, version_manifest_sha256=sha)
+        result.write_text(result.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
 
 def _edit_model(root: Path) -> None:
@@ -700,6 +717,95 @@ def test_a_run_that_passes_ends_the_attempts(lamp_arm: Path, hybrid_flow: Loaded
     _rerun(lamp_arm, "v3")
 
     assert _attempts(lamp_arm, hybrid_flow, "v3") == 1
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        pytest.param({"product": True}, id="the-product"),
+        pytest.param({"interface": "IF-001"}, id="an-interface"),
+        pytest.param({"assembly_operation": "gone"}, id="a-missing-operation"),
+    ],
+)
+def test_a_rerun_on_an_unchanged_design_is_not_an_attempt_on_another_seal(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, subject: dict[str, Any]
+) -> None:
+    # Each seal writes its own label into the version manifest, so its sha256 differs while the design doesn't.
+    for label in ("v1", "v2", "v3"):
+        _rerun(lamp_arm, label, subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 1
+
+
+def test_a_rerun_on_a_changed_design_is_an_attempt_on_the_whole_design(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _rerun(lamp_arm, "v1", subject={"product": True})
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2", subject={"product": True})
+
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 2
+
+
+def _unknown_operations(root: Path) -> None:
+    """The design's assembly operations stated as unknown, as the record allows until they are recorded."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["operations"] = {"status": "unknown", "reason": "TST"}
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_an_operation_the_sealed_record_does_not_know_is_never_an_unchanged_rerun(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # Unknown operations don't confirm that "gone" is absent, so its digest is unknown and counts as changed.
+    _unknown_operations(lamp_arm)
+    for label in ("v1", "v2"):
+        _rerun(lamp_arm, label, subject={"assembly_operation": "gone"})
+
+    assert sealed_assembly(lamp_arm, _record(lamp_arm), legacy_record=True)("v1") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 2
+
+
+def test_a_stale_bundle_of_another_run_keeps_the_verified_pass_that_ends_the_attempts(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _rerun(lamp_arm, "v1")
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2", "pass", stale="other")
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v3")
+
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 1
+
+
+def test_a_count_that_rests_on_a_stale_run_is_withheld_until_the_run_ends_it(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # v2's route bundle is stale: it may have passed, so v3 can't be counted; v4 passes, and v5 starts again.
+    _rerun(lamp_arm, "v1")
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2")
+    result = lamp_arm / ".benchhand/sealed/checks/v2/route/result.json"
+    result.write_text(result.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    for label, outcome in (("v3", "fail"), ("v4", "pass"), ("v5", "fail")):
+        _edit_model(lamp_arm)
+        _rerun(lamp_arm, label, outcome)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v3") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v5") == 1
+
+
+def test_a_change_of_an_input_only_the_bundle_manifest_records_is_an_attempt(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    selection = "design/manufacturing/selection.yaml"
+    _rerun(lamp_arm, "v1", inputs={selection: "1" * 64})
+    _rerun(lamp_arm, "v2", inputs={selection: "1" * 64})
+    _rerun(lamp_arm, "v3", inputs={selection: "2" * 64})
+
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
 
 
 def test_a_version_whose_check_bundle_is_stale_has_no_findings_given(

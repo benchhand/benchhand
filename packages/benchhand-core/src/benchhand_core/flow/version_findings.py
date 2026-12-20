@@ -16,13 +16,13 @@ that doesn't pass, leaves the finding open. Any other needs its decision to appr
 `accepted_waiver` one its waiver's decision too. A recheck record, or any decision that approves nothing, leaves the
 finding open, so it clears no requirement that reads the findings (spec 013, FR-043).
 
-A version with a stale check bundle has no findings given: its packets are not read, so its findings are not known.
-It is left out of the attempts too, and `VersionFacts.findings` stays absent, so a requirement that reads it through
-`has()` fails closed. A version whose bundles all read and gave no finding has an empty list.
+A version with a stale check bundle has no findings given: its findings are not all known, so `VersionFacts.findings`
+stays absent, and a requirement that reads it through `has()` fails closed. Its verified packets still count in
+the attempts of later versions (`finding_inputs`). A version whose bundles all read and gave no finding has an empty list.
 
 `attempts` is given by the caller, who counts the runs on changed inputs over every sealed version
-(`finding_inputs.attempts_by_version`, FR-070); a finding it has no count for keeps `attempts` absent and never
-escalates.
+(`finding_inputs.attempts_by_version`, FR-070); a finding it has no count for, such as one whose count rests on a
+stale bundle of its run, keeps `attempts` absent and never escalates.
 """
 
 from __future__ import annotations

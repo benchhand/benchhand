@@ -2,10 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The inputs digest of a finding (spec 001, FR-070), against the phase replay's `Replay.fingerprint`
-(`tools/replay/phase_replay/replay.py`), which is the oracle. The replay reads the prototype's version folder, so
-each case writes one, and reads the same inputs through `Seal` for the builder; the prototype names a finding's
-part `part` where the record names it `PN`."""
+"""The inputs digest of a finding (spec 001, FR-070). A finding on a part or on an operation the sealed record
+holds is checked against the phase replay's `Replay.fingerprint` (`tools/replay/phase_replay/replay.py`), the
+oracle. The replay reads the prototype's version folder, so each such case writes one, and reads the same inputs
+through `Seal` for the builder; the prototype names a finding's part `part` where the record names it `PN`. A
+finding on the whole design leaves the replay on purpose: it hashes the sealed design, never the seal's identity,
+so an unchanged rerun on another seal is no attempt (lead ruling 1 on review fix1 of PR #782)."""
 
 from __future__ import annotations
 
@@ -49,13 +51,19 @@ def _folder(root: Path) -> str:
     return sha256_file(folder / "manifest.json")
 
 
-def _seal(manifest: str | None, *, readable: bool = True) -> Seal:
+def _seal(design: str | None, *, readable: bool = True) -> Seal:
     assembly: Assembly = ({"fit-arm": _OPERATION}, _OCCURRENCES)
     return Seal(
-        manifest,
+        design,
         {_PART: _SHA, _OTHER: _OTHER_SHA} if readable else None,
         lambda: assembly if readable else None,
     )
+
+
+def _assembly(operations: Mapping[str, Mapping[str, Any]], occurrences: Mapping[str, str]) -> Seal:
+    """A seal of the cases' parts whose sealed record holds `operations` and places `occurrences`."""
+    found: Assembly = (operations, occurrences)
+    return Seal("f" * 64, {_PART: _SHA, _OTHER: _OTHER_SHA}, lambda: found)
 
 
 def _oracle(tmp_path: Path, subject: dict[str, str], dependencies: Mapping[str, str]) -> tuple[str, Seal]:
@@ -73,10 +81,6 @@ def _oracle(tmp_path: Path, subject: dict[str, str], dependencies: Mapping[str, 
     [
         pytest.param({"PN": _PART}, {"part": _PART}, id="a-part"),
         pytest.param({"assembly_operation": "fit-arm"}, {"assembly_operation": "fit-arm"}, id="an-operation"),
-        pytest.param(
-            {"assembly_operation": "gone"}, {"assembly_operation": "gone"}, id="a-missing-operation"
-        ),
-        pytest.param({"product": True}, {"product": "true"}, id="the-product"),
     ],
 )
 def test_the_digest_is_the_replays_fingerprint(
@@ -85,6 +89,37 @@ def test_the_digest_is_the_replays_fingerprint(
     expected, seal = _oracle(tmp_path, theirs, _DEPENDENCIES)
 
     assert finding_inputs_sha256(seal, _DEPENDENCIES, ours) == expected
+
+
+_WHOLE = [
+    pytest.param({"product": True}, id="the-product"),
+    pytest.param({"interface": "IF-001"}, id="an-interface"),
+    pytest.param({"assembly_operation": "gone"}, id="a-missing-operation"),
+]
+
+
+@pytest.mark.parametrize("subject", _WHOLE)
+def test_a_finding_on_the_whole_design_reads_the_sealed_design_and_not_the_seal(
+    subject: dict[str, Any],
+) -> None:
+    # The replay hashes the version manifest's bytes, which hold the version label, so each seal was a change.
+    before = finding_inputs_sha256(_seal("f" * 64), _DEPENDENCIES, subject)
+    resealed = {**_DEPENDENCIES, "version_manifest": "9" * 64}
+
+    assert before == "c9f336fcc99f956f15ae49e4f6e55012611126a322bb92af5eb7349cd734d23c"
+    assert finding_inputs_sha256(_seal("f" * 64), resealed, subject) == before
+    assert finding_inputs_sha256(_seal("1" * 64), _DEPENDENCIES, subject) != before
+
+
+def test_a_change_of_the_inputs_the_bundle_manifest_records_changes_the_digest() -> None:
+    seal = _seal("f" * 64)
+    recorded = {"design/manufacturing/selection.yaml": "1" * 64}
+    before = finding_inputs_sha256(seal, _DEPENDENCIES, {"PN": _PART}, recorded)
+    changed = {"design/manufacturing/selection.yaml": "2" * 64}
+
+    assert before == "38f02cd9eae9bc7f89d68102951089a95d58c7423d682b567034005073c30f95"
+    assert finding_inputs_sha256(seal, _DEPENDENCIES, {"PN": _PART}, changed) != before
+    assert finding_inputs_sha256(seal, _DEPENDENCIES, {"PN": _PART}, recorded) == before
 
 
 def test_the_digest_of_a_part_is_this_literal_value(tmp_path: Path) -> None:
@@ -117,7 +152,6 @@ def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_o
 @pytest.mark.parametrize(
     ("seal", "subject"),
     [
-        pytest.param(_seal(None), {"PN": _PART}, id="no-manifest"),
         pytest.param(_seal("f" * 64, readable=False), {"PN": _PART}, id="parts-unread"),
         pytest.param(_seal("f" * 64), {"PN": "LMP-0009"}, id="part-not-sealed"),
         pytest.param(
@@ -126,7 +160,29 @@ def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_o
             id="part-without-source-sha",
         ),
         pytest.param(_seal("f" * 64, readable=False), {"assembly_operation": "fit-arm"}, id="record-unread"),
+        pytest.param(
+            Seal("f" * 64, {_PART: _SHA, _OTHER: None}, _seal("f" * 64).assembly),
+            {"assembly_operation": "fit-arm"},
+            id="operation-part-without-source-sha",
+        ),
+        pytest.param(
+            _assembly({"fit-arm": _OPERATION}, {}),
+            {"assembly_operation": "fit-arm"},
+            id="operation-occurrence-not-placed",
+        ),
+        pytest.param(_seal(None), {"product": True}, id="no-manifest"),
     ],
 )
 def test_a_digest_that_cannot_be_derived_is_none(seal: Seal, subject: dict[str, Any]) -> None:
     assert finding_inputs_sha256(seal, _DEPENDENCIES, subject) is None
+
+
+def test_an_operation_that_names_one_part_reads_that_part() -> None:
+    place = {"id": "place-arm", "kind": "place", "part": "@arm"}
+    seal = _assembly({"place-arm": place}, _OCCURRENCES)
+    moved = Seal("f" * 64, {_PART: _OTHER_SHA, _OTHER: _OTHER_SHA}, seal.assembly)
+
+    before = finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "place-arm"})
+
+    assert before == "9bd262217843e3b163989479c31c4565a6f3b94559e29f5b54696ca9fe53f1d2"
+    assert finding_inputs_sha256(moved, _DEPENDENCIES, {"assembly_operation": "place-arm"}) != before

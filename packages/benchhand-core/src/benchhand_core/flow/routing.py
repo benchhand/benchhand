@@ -26,6 +26,7 @@ from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
 
 __all__ = [
+    "AttemptCounter",
     "FindingKey",
     "FindingObservation",
     "FindingRef",
@@ -71,10 +72,15 @@ class VersionObservation:
 
     `findings` holds only the findings of the version's current bundles, those no rerun has replaced, in the
     replay's order: bundle by bundle, and each bundle's findings in its order. A replaced bundle's findings stay in
-    the version's append-only `VersionFindings`, but they are no attempt, so they are left out here."""
+    the version's append-only `VersionFindings`, but they are no attempt, so they are left out here.
+
+    `unread` names each run whose outcome on the version can't be read, such as a stale check bundle's, and is None
+    when no run of the version reads. Such a run may have given a finding or ended its attempts, so a count that
+    rests on it is withheld until the run ends the finding's attempts on a version that reads."""
 
     runs: frozenset[str]
     findings: tuple[FindingObservation, ...]
+    unread: frozenset[str] | None = frozenset()
 
 
 FindingRef = tuple[str, str, str]
@@ -125,19 +131,64 @@ def count_attempts(history: Sequence[VersionObservation]) -> dict[FindingKey, in
     `history` is the versions in order, oldest first. A finding's first version is its first
     attempt. A later version adds one when the finding's inputs digest differs from its last attempt's, or either
     is unknown, and adds nothing on a rerun with the same digest. A version whose run ran without giving the
-    finding unresolved ends its attempts in a row, and a version whose run didn't run leaves them."""
-    attempts: dict[FindingKey, tuple[int, str | None]] = {}
-    found: dict[FindingKey, str | None] = {}
+    finding unresolved ends its attempts in a row, and a version whose run didn't run leaves them. A finding whose
+    run was unread on a version since its attempts last ended has no count (`VersionObservation.unread`)."""
+    counter = AttemptCounter()
+    found: dict[FindingKey, int] = {}
     for version in history:
+        found = counter.observe(version)
+    return found
+
+
+class AttemptCounter:
+    """`count_attempts`, one version at a time: `observe` gives the counts of the version it is given, so a caller
+    that needs every version's counts reads the history once."""
+
+    def __init__(self) -> None:
+        # each finding's attempts and its last attempt's digest; None while they rest on a run that didn't read
+        self._attempts: dict[FindingKey, tuple[int, str | None] | None] = {}
+        self._unread: set[str] = set()
+        self._all_unread = False
+        self._read_since: set[str] = set()
+
+    def _blind(self, run: str) -> bool:
+        """Whether `run` was unread on a version since it last ran on one that reads."""
+        return run in self._unread or (self._all_unread and run not in self._read_since)
+
+    def _count(self, key: FindingKey, digest: str | None) -> None:
+        if key not in self._attempts and self._blind(key.run):
+            self._attempts[key] = None
+            return
+        state = self._attempts.get(key, (0, None))
+        if state is None:
+            return
+        count, last = state
+        changed = digest is None or last is None or digest != last
+        self._attempts[key] = (count + 1 if changed else count, digest)
+
+    def _mark_unread(self, unread: frozenset[str] | None) -> None:
+        if unread is None:
+            self._all_unread, self._unread, self._read_since = True, set(), set()
+        else:
+            self._unread |= unread
+            self._read_since -= unread
+        for key in self._attempts:
+            if unread is None or key.run in unread:
+                self._attempts[key] = None
+
+    def observe(self, version: VersionObservation) -> dict[FindingKey, int]:
+        """Take in the next version, and give the attempts of each finding it gives unresolved that has a count."""
         found = _unresolved(version)
         ran = version.runs | {observation.key.run for observation in version.findings}
-        for key in [key for key in attempts if key.run in ran and key not in found]:
-            del attempts[key]
+        for key in [key for key in self._attempts if key.run in ran and key not in found]:
+            del self._attempts[key]
         for key, digest in found.items():
-            count, last = attempts.get(key, (0, None))
-            changed = digest is None or last is None or digest != last
-            attempts[key] = (count + 1 if changed else count, digest)
-    return {key: attempts[key][0] for key in found}
+            self._count(key, digest)
+        self._unread -= ran
+        self._read_since |= ran
+        if version.unread is None or version.unread:
+            self._mark_unread(version.unread)
+        return {key: state[0] for key in found if (state := self._attempts.get(key)) is not None}
 
 
 def _escalates(finding: FindingFacts, limit: int) -> bool:

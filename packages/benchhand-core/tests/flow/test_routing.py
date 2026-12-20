@@ -382,3 +382,35 @@ def test_the_escalation_bound_is_from_one_to_its_ceiling() -> None:
     for value in (0, 49):
         with pytest.raises(ValueError, match=r"flow\.escalate_after_attempts"):
             FlowLimits(escalate_after_attempts=value)
+
+
+def _unread(*runs: str) -> VersionObservation:
+    return VersionObservation(frozenset(), (), frozenset(runs))
+
+
+def test_an_unread_run_withholds_its_findings_count_until_it_ends_their_attempts() -> None:
+    first = _seen((_ACCESS, _INPUTS))
+    ended = _seen(runs=(_ACCESS.run,))
+
+    assert count_attempts([first, _unread(_ACCESS.run), _seen((_ACCESS, _CHANGED))]) == {}
+    assert count_attempts([first, _unread(_ACCESS.run), ended, _seen((_ACCESS, _CHANGED))]) == {_ACCESS: 1}
+
+
+def test_an_unread_run_withholds_a_finding_it_first_gives_later() -> None:
+    assert count_attempts([_unread(_ACCESS.run), _seen((_ACCESS, _INPUTS))]) == {}
+
+
+def test_another_runs_unread_bundle_leaves_the_count() -> None:
+    other = VersionObservation(frozenset({_ACCESS.run}), (), frozenset({"checks/static"}))
+    assert count_attempts([_seen((_ACCESS, _INPUTS)), other, _seen((_ACCESS, _CHANGED))]) == {_ACCESS: 1}
+    assert count_attempts(
+        [_seen((_ACCESS, _INPUTS)), _unread("checks/static"), _seen((_ACCESS, _CHANGED))]
+    ) == {_ACCESS: 2}
+
+
+def test_a_version_none_of_whose_runs_read_withholds_every_count() -> None:
+    nothing = VersionObservation(frozenset(), (), None)
+    ended = _seen(runs=(_ACCESS.run,))
+
+    assert count_attempts([_seen((_ACCESS, _INPUTS)), nothing, _seen((_ACCESS, _CHANGED))]) == {}
+    assert count_attempts([nothing, ended, _seen((_ACCESS, _CHANGED))]) == {_ACCESS: 1}
