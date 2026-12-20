@@ -1,0 +1,29 @@
+...@../../classes
+direction: right
+
+"aggregate__env_warm__WarmReport": {
+  class: aggregate
+  label: "WarmReport"
+  "env_warm__WarmReport": {
+    class: owned
+    label: "WarmReport  «type»"
+    shape: sql_table
+    "environments": "WarmEnvironment[]" { constraint: "req" }
+  }
+  "env_warm__WarmEnvironment": {
+    class: owned
+    label: "WarmEnvironment  «type»"
+    shape: sql_table
+    "environment": "ProviderName" { constraint: "req" }
+    "warm": "warm-state" { constraint: "req" }
+    "reused": "boolean" { constraint: "req" }
+  }
+}
+"stub__provider_warm_state": {
+  class: stub
+  label: "warm-state\n(provider/warm-state)"
+  link: "../../provider/warm-state/01-warm-state.svg"
+}
+
+"aggregate__env_warm__WarmReport"."env_warm__WarmEnvironment"."warm" -> "stub__provider_warm_state": "warm [1]" { class: association }
+"aggregate__env_warm__WarmReport"."env_warm__WarmReport"."environments" -> "aggregate__env_warm__WarmReport"."env_warm__WarmEnvironment": "environments [0..*]" { class: composition }
