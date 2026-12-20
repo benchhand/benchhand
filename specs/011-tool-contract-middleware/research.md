@@ -471,14 +471,21 @@ Each entry states the decision, why, and what else was weighed. Facts carry a po
 
 ## R20. The call-path rule
 
-- **Decision** (analyze C1): `tests/test_call_path_imports.py` walks the import graph of the edge packages with
-  `ast` and fails when one imports a module that defines a tool body, other than through
-  `benchhand_core.middleware`. The test lists `record migrate` as its one exception, which spec 46 removes. It adds
-  no dependency. Each entry surface has a check that calls a synthetic tool through it and finds the audit entry
-  and the stamp: the chain's entry point in Phase 2, and in Phase 3 MCP (spec 24), `debug call` and the command
-  line (spec 009).
-- **Alternatives**: `import-linter`. It states layer contracts well, but needs a new dev dependency and a
-  licence check for a single rule.
+- **Decision** (analyze C1; amended by bhn-nwazt): an `import-linter` contract in `pyproject.toml` (`just
+  import-lint`, part of `just check`) fails when an edge module imports `benchhand_core.tools`, directly or
+  through other modules, other than through `benchhand_core.middleware`. A contract follows the explicit edges of
+  its graph, so three static checks in `tests/test_call_path_imports.py` cover the rest: an edge module that
+  reaches a tool body through a package initializer or a literal dynamic import (`importlib.import_module("x")`
+  or `__import__("x")`), on the edge's whole import path; a call to `ToolRegistry.load` outside
+  `benchhand_core.middleware`; and the registry, which hands out no body. Each check has a forced fault.
+  `tests/test_import_contracts.py` runs the production contracts over a scratch tree with one bad import each.
+  Ruff's `TID251` bans dynamic imports in the command line. No exception lists `record migrate`: it imports no tool
+  body (spec 009, FR-018). Each entry surface has a check that calls a synthetic tool through it and finds the
+  audit entry and the stamp: the chain's entry point in Phase 2, and in Phase 3 MCP (spec 24), `debug call` and
+  the command line (spec 009).
+- **Alternatives**: a walker of the import graph in the tests alone, the first design. It needed its own
+  self-tests and a definition of a tool-body module. `import-linter` replaces the graph walk, and what it can't
+  see stays as the three small checks.
 
 ## R21. Tunable limits (ADR-0024)
 

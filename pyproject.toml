@@ -273,6 +273,8 @@ exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
 # The import contracts (`just import-lint`, part of `just check`; tests/test_import_contracts.py forces a bad import
 # for each). Spec 010 FR-040: the core reaches no kernel, FreeCAD or provider code. Spec 011 FR-022: the edge reaches a
 # tool body only through benchhand_core.middleware, so the contract ignores the imports that leave the gate.
+# A contract follows explicit import edges only; tests/test_call_path_imports.py adds what it can't see (package
+# initializers, literal dynamic imports, and calls of ToolRegistry.load outside the gate).
 [tool.importlinter]
 root_packages = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
 include_external_packages = true

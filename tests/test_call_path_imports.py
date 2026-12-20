@@ -6,16 +6,24 @@
 
 The import half of the rule, that no edge module reaches a tool body except through ``benchhand_core.middleware``,
 is an import-linter contract in ``pyproject.toml``; ``tests/test_import_contracts.py`` runs it against a forced bad
-import. Two checks stay here, because a graph of imports can't see them:
+import. The contract follows the explicit edges of its graph, so three small static checks over the production
+sources cover what it can't see (spec 011 R20), each with a forced fault:
 
-1. The registry hands a body only to the chain: no public attribute of ``ToolRegistry`` returns a body.
-2. No edge module outside the command line names the debug surface (spec 014, FR-019).
+1. A package initializer, or a literal dynamic import (``importlib.import_module("x")`` or ``__import__("x")``) on
+   the way, that leads an edge module to a tool body. A module in a package runs the initializers of its parents,
+   and a function-local dynamic import is no edge of the graph.
+2. ``ToolRegistry.load`` is called only inside ``benchhand_core.middleware``: a caller elsewhere supplies bodies.
+3. No edge module outside the command line names the debug surface (spec 014, FR-019).
+
+And the registry hands a body only to the chain: no public attribute of ``ToolRegistry`` returns a body.
 """
 
 from __future__ import annotations
 
 import ast
 import dataclasses
+import importlib.util
+from collections import deque
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from types import MappingProxyType
@@ -31,6 +39,13 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 PACKAGES = REPO_ROOT / "packages"
 EDGE_PACKAGES = ("benchhand", "benchhand-server")
 """The edge packages: the command line, and the MCP server once spec 24 adds it. A missing one is skipped."""
+GATE = "benchhand_core.middleware"
+BODIES = "benchhand_core.tools"
+REGISTRY_CLASSES = frozenset({f"{GATE}.registry.ToolRegistry", f"{GATE}.ToolRegistry"})
+"""The qualified names of ``ToolRegistry``: where it is defined and where the gate package re-exports it."""
+DYNAMIC_IMPORTS = frozenset(
+    {"importlib.import_module", "importlib.__import__", "builtins.__import__", "__import__"}
+)
 
 
 def module_name(root: Path, path: Path) -> str:
@@ -59,6 +74,257 @@ def _in(name: str, package: str) -> bool:
 
 def _literal(node: ast.expr | None) -> str | None:
     return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else None
+
+
+def _package_of(name: str, path: Path) -> list[str]:
+    return name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
+
+
+def _from_module(node: ast.ImportFrom, package: list[str]) -> str:
+    base = package[: len(package) - (node.level - 1)] if node.level else []
+    return ".".join([*base, *(node.module.split(".") if node.module else [])])
+
+
+def _bindings(tree: ast.AST, package: list[str]) -> dict[str, str]:
+    """The qualified name each local import name stands for: ``import a.b as c`` binds ``c`` to ``a.b``,
+    ``import a.b`` binds ``a`` to ``a``, and ``from m import x as y`` binds ``y`` to ``m.x``."""
+    bound: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                root = alias.name.split(".")[0]
+                bound[alias.asname or root] = alias.name if alias.asname else root
+        elif isinstance(node, ast.ImportFrom):
+            module = _from_module(node, package)
+            bound.update({alias.asname or alias.name: f"{module}.{alias.name}" for alias in node.names})
+    return bound
+
+
+def _qualified(node: ast.expr, bound: dict[str, str]) -> str | None:
+    """The qualified name a ``Name`` or dotted ``Attribute`` refers to through the imports, or ``None``. The
+    builtin ``__import__`` stands for itself unless the module rebinds it."""
+    if isinstance(node, ast.Name):
+        return bound.get(node.id, "__import__" if node.id == "__import__" else None)
+    if isinstance(node, ast.Attribute) and (owner := _qualified(node.value, bound)):
+        return f"{owner}.{node.attr}"
+    return None
+
+
+def _dynamic_target(node: ast.Call, bound: dict[str, str]) -> str | None:
+    """The module a literal dynamic-import call names. A relative name resolves against a literal ``package``."""
+    if _qualified(node.func, bound) not in DYNAMIC_IMPORTS or not node.args:
+        return None
+    name = _literal(node.args[0])
+    if name is None or not name.startswith("."):
+        return name
+    package = _literal(next((k.value for k in node.keywords if k.arg == "package"), None))
+    return importlib.util.resolve_name(name, package) if package else None
+
+
+def imported_names(name: str, path: Path) -> set[str]:
+    """The dotted modules ``path`` imports, relative imports resolved against ``name``, and the modules its literal
+    dynamic-import calls name. ``from a import b`` yields ``a`` and ``a.b``, since ``b`` may be a submodule."""
+    tree = _parsed(path)
+    package = _package_of(name, path)
+    bound = _bindings(tree, package)
+    found: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found.update(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            target = _from_module(node, package)
+            found.update([target, *(f"{target}.{alias.name}" for alias in node.names)])
+        elif isinstance(node, ast.Call) and (dynamic := _dynamic_target(node, bound)):
+            found.add(dynamic)
+    return found
+
+
+def _import_path(target: str) -> list[str]:
+    """``a.b.c`` as ``a``, ``a.b``, ``a.b.c``: Python runs each package initializer on the way to the leaf. The
+    gate stops the path, since it may import a tool body."""
+    parts = target.split(".")
+    return [dotted for n in range(1, len(parts) + 1) if not _in(dotted := ".".join(parts[:n]), GATE)]
+
+
+def tool_body_reaches(all_modules: dict[str, Path], edge_modules: dict[str, Path]) -> list[str]:
+    """``edge reaches body (via module)`` for each tool-body module (``benchhand_core.tools`` or inside it) an edge
+    module reaches through imports, package initializers and literal dynamic imports, other than through the gate."""
+    found: set[str] = set()
+    for edge in sorted(edge_modules):
+        seen = {edge}
+        queue = deque([edge])
+        while queue:
+            current = queue.popleft()
+            steps = {
+                s for target in imported_names(current, all_modules[current]) for s in _import_path(target)
+            }
+            fresh = sorted(steps - seen)
+            seen.update(fresh)
+            found.update(f"{edge} reaches {step} (via {current})" for step in fresh if _in(step, BODIES))
+            queue.extend(step for step in fresh if step in all_modules and not _in(step, BODIES))
+    return sorted(found)
+
+
+def registry_load_callers(modules: dict[str, Path]) -> set[str]:
+    """The modules that call ``load`` on ``ToolRegistry``, resolved through their imports to ``REGISTRY_CLASSES``."""
+    callers: set[str] = set()
+    for name, path in modules.items():
+        tree = _parsed(path)
+        bound = _bindings(tree, _package_of(name, path))
+        if any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "load"
+            and _qualified(node.func.value, bound) in REGISTRY_CLASSES
+            for node in ast.walk(tree)
+        ):
+            callers.add(name)
+    return callers
+
+
+def load_callers_outside_the_gate(modules: dict[str, Path]) -> list[str]:
+    return sorted(name for name in registry_load_callers(modules) if not _in(name, GATE))
+
+
+def test_no_edge_module_reaches_a_tool_body_outside_the_gate_through_an_initializer_or_a_dynamic_import() -> (
+    None
+):
+    all_modules = modules_under(PACKAGES)
+    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+
+    assert {"benchhand.cli", "benchhand.cli.app"} <= set(edge_modules)  # the walk covers the command line
+    assert tool_body_reaches(all_modules, edge_modules) == []
+
+
+def test_tool_registry_load_is_called_only_inside_the_gate() -> None:
+    callers = registry_load_callers(modules_under(PACKAGES))
+
+    assert f"{GATE}.build" in callers  # the check sees the one production caller
+    assert load_callers_outside_the_gate(modules_under(PACKAGES)) == []
+
+
+def _write(root: Path, relative: str, text: str = "") -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def scratch(tmp_path: Path) -> Path:
+    """A scratch tree: a core package with a gate that imports a body, a body package, a ``bridge`` package whose
+    initializer imports a body, a ``helper`` that reaches a body only through a function-local dynamic import, and
+    an edge package."""
+    core = "core/src/benchhand_core"
+    _write(tmp_path, f"{core}/__init__.py")
+    _write(tmp_path, f"{core}/middleware/__init__.py")
+    _write(tmp_path, f"{core}/middleware/behind.py", "from benchhand_core.tools import search\n")
+    _write(tmp_path, f"{core}/tools/__init__.py")
+    _write(tmp_path, f"{core}/tools/search.py", "def body(call): ...\n")
+    _write(tmp_path, f"{core}/bridge/__init__.py", "from benchhand_core.tools import search\n")
+    _write(tmp_path, f"{core}/bridge/child.py")
+    _write(tmp_path, f"{core}/helper.py", "def late():\n    __import__('benchhand_core.tools.search')\n")
+    _write(tmp_path, f"{core}/plain.py")
+    _write(tmp_path, "edge/src/edge/__init__.py")
+    return tmp_path
+
+
+def scan(root: Path) -> list[str]:
+    return tool_body_reaches(modules_under(root), modules_under(root, ("edge",)))
+
+
+def test_a_scratch_edge_that_goes_through_the_gate_is_clean(scratch: Path) -> None:
+    _write(
+        scratch,
+        "edge/src/edge/app.py",
+        "from benchhand_core.middleware import behind\nimport benchhand_core.plain\n",
+    )
+
+    assert scan(scratch) == []
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("import benchhand_core.tools.search\n", "edge.app reaches benchhand_core.tools (via edge.app)"),
+        # Importing the child runs the initializer of its package, which imports a body.
+        (
+            "import benchhand_core.bridge.child\n",
+            "edge.app reaches benchhand_core.tools (via benchhand_core.bridge)",
+        ),
+        (
+            "from benchhand_core.bridge import child\n",
+            "edge.app reaches benchhand_core.tools (via benchhand_core.bridge)",
+        ),
+        ("import importlib\nimportlib.import_module('benchhand_core.tools.search')\n", "(via edge.app)"),
+        ("from importlib import import_module as load\nload('benchhand_core.tools')\n", "(via edge.app)"),
+        ("__import__('benchhand_core.tools.search')\n", "(via edge.app)"),
+        # A helper the edge imports holds the dynamic import in a function body.
+        ("import benchhand_core.helper\n", "(via benchhand_core.helper)"),
+        ("import importlib\nimportlib.import_module('.tools', package='benchhand_core')\n", "(via edge.app)"),
+    ],
+    ids=[
+        "import",
+        "package-initializer",
+        "package-initializer-from-import",
+        "import_module",
+        "aliased-import_module",
+        "bare-__import__",
+        "dynamic-import-in-a-helper",
+        "relative-import_module",
+    ],
+)
+def test_a_scratch_edge_that_reaches_a_tool_body_fails(scratch: Path, source: str, expected: str) -> None:
+    _write(scratch, "edge/src/edge/app.py", source)
+
+    found = scan(scratch)
+
+    assert found, source
+    assert all(line.startswith("edge.app reaches benchhand_core.tools") for line in found)
+    assert any(expected in line for line in found), found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "class Docs:\n    def import_module(self, name): ...\nDocs().import_module('benchhand_core.tools')\n",
+        "from other import import_module\nimport_module('benchhand_core.tools')\n",
+        "import importlib\nimportlib.import_module('.tools')\n",
+        "import importlib\nimportlib.import_module(name)\n",
+    ],
+    ids=["method", "foreign", "relative-without-package", "computed"],
+)
+def test_a_call_that_only_shares_a_spelling_is_not_flagged(scratch: Path, source: str) -> None:
+    _write(scratch, "edge/src/edge/app.py", source)
+
+    assert scan(scratch) == []
+
+
+@pytest.mark.parametrize(
+    ("load", "found"),
+    [
+        ("from benchhand_core.middleware.registry import ToolRegistry as R\nR.load({})\n", True),
+        ("from benchhand_core.middleware import ToolRegistry\nToolRegistry.load({})\n", True),
+        ("from benchhand_core.middleware import registry\nregistry.ToolRegistry.load({})\n", True),
+        ("import benchhand_core.middleware.registry as r\nr.ToolRegistry.load({})\n", True),
+        ("from other.registry import ToolRegistry\nToolRegistry.load({})\n", False),
+        ("class ToolRegistry:\n    @classmethod\n    def load(cls): ...\nToolRegistry.load()\n", False),
+    ],
+    ids=["aliased", "re-exported", "qualified", "module-alias", "foreign", "local"],
+)
+def test_a_module_that_calls_tool_registry_load_is_found_by_what_the_call_resolves_to(
+    scratch: Path, load: str, found: bool
+) -> None:
+    _write(scratch, "core/src/benchhand_core/loader.py", load)
+
+    assert (load_callers_outside_the_gate(modules_under(scratch)) == ["benchhand_core.loader"]) is found
+
+
+def test_a_load_call_inside_the_gate_is_allowed(scratch: Path) -> None:
+    source = "from benchhand_core.middleware.registry import ToolRegistry\nToolRegistry.load({})\n"
+    _write(scratch, "core/src/benchhand_core/middleware/build.py", source)
+
+    assert registry_load_callers(modules_under(scratch)) == {f"{GATE}.build"}
+    assert load_callers_outside_the_gate(modules_under(scratch)) == []
 
 
 def _names_debug_surface(path: Path) -> bool:
