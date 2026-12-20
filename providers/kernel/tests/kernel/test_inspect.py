@@ -15,17 +15,20 @@ the project and the snapshot hold the same bytes."""
 from __future__ import annotations
 
 import hashlib
+import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from _builds import SUITE
 from benchhand_kernel import inspection, measure, step
+from benchhand_provider import Context, HookParamsBase
+from benchhand_provider.context import Request
 from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt
-from provider_driver import Result, provider
+from provider_driver import FEATURES, HOST_FEATURES, Result, provider
 
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 BASE_V = 7434.513322353837  # 20 x 20 x 20 with a through bore of diameter 6: 8000 - 180 pi
@@ -87,11 +90,12 @@ class World:
                     found[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
         return found
 
-    def inspect(self, request: dict[str, Any]) -> Result:
-        """One request, in a provider of its own, with the record checked against change."""
+    def inspect(self, request: dict[str, Any], features: tuple[str, ...] = FEATURES) -> Result:
+        """One request, in a provider of its own that the host offered ``features``, with the record checked against
+        change."""
         before = self.files()
         self.runs += 1
-        with provider(self.project, self.base / "tmp") as host:
+        with provider(self.project, self.base / "tmp", features) as host:
             result = host.inspect(self.base / f"out-{self.runs}", request)
         assert self.files() == before, "an inspection changed the record"
         return result
@@ -204,6 +208,44 @@ def test_check_measures_each_read_back_shape_once(
         assert counted.repeated == 0
 
 
+def test_two_parts_of_one_step_file_and_digest_read_it_once(
+    world: World, twoarm: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    reads: list[str] = []
+    real = inspection.read_verified
+
+    def counted(ref: Any, what: str) -> bytes:
+        reads.append(ref.path)
+        return real(ref, what)
+
+    mass = Counted(measure.mass_of)
+    monkeypatch.setattr(inspection, "read_verified", counted)
+    monkeypatch.setattr(measure, "mass_of", mass)
+    twin = {**twoarm[0], "pn": "TST-0003"}
+    values = inspection.op_mass_props(
+        inspection.KernelMassPropsInput.model_validate(
+            {"operation": "mass_props", "geometry": [twoarm[0], twin]}
+        ),
+        world.base / "tmp",
+    ).values
+    assert reads == [twoarm[0]["step"]["path"]]
+    assert len(mass.shapes) == 1
+    assert [row["volume_mm3"] for row in values["parts"]] == [pytest.approx(BASE_V, abs=1e-4)] * 2
+
+
+def test_a_static_inspection_counts_each_parts_solids_once(
+    world: World, twoarm: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    solids = Counted(measure.count_solids)
+    monkeypatch.setattr(measure, "count_solids", solids)
+    inspection.op_inspect(
+        inspection.KernelInspectPartsInput.model_validate({"operation": "inspect", "geometry": twoarm}),
+        world.base / "tmp",
+    )
+    assert len(solids.shapes) == 2
+    assert solids.repeated == 0
+
+
 def test_check_reads_declarations_from_the_version_snapshot_not_hw(
     world: World, twoarm: list[dict[str, Any]]
 ) -> None:
@@ -292,9 +334,50 @@ def test_a_section_gives_the_cut_area_and_perimeter_and_writes_its_drawing(
     text = Path(request["svg"]).read_text(encoding="utf-8")
     assert text.startswith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 20 20"')
     assert text.count("<path") == 5  # the four sides of the square and the bore
-    assert [(each["role"], each["mediaType"]) for each in result.result["artifacts"]] == [
-        ("section", "image/svg+xml")
+    assert [(each["path"], each["role"], each["mediaType"]) for each in result.result["artifacts"]] == [
+        (request["svg"], "section", "image/svg+xml")
     ]
+    assert result.result["coverage"] == {"status": "pass"}
+
+
+def test_a_section_under_the_real_hosts_handshake_writes_no_drawing_and_never_passes(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    """The real host doesn't offer ``artifacts`` yet, so it would refuse a drawing the result doesn't list. The
+    provider writes nothing, keeps the section's measurements, and says why its coverage is unknown."""
+    assert "artifacts" not in HOST_FEATURES
+    request = {
+        "operation": "section",
+        "geometry": twoarm,
+        "parts": [BASE],
+        "plane": {"origin": [0, 0, 10], "normal": [0, 0, 1]},
+        "svg": str(world.out_path("section.svg")),
+    }
+    result = world.inspect(request, HOST_FEATURES)
+    assert result.result["output"]["values"] == {
+        "area_mm2": pytest.approx(371.72566611769184, abs=1e-6),
+        "perimeter_mm": pytest.approx(98.84955592153875, abs=1e-6),
+    }
+    assert result.result["coverage"] == {"status": "unknown", "reason": inspection.NO_ARTIFACTS}
+    assert result.result["artifacts"] == []
+    assert sorted(path.name for path in world.out().iterdir()) == []
+
+
+def test_a_section_drawing_outside_the_out_dir_is_refused_and_never_written(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    outside = world.base / "elsewhere.svg"
+    request = {
+        "operation": "section",
+        "geometry": twoarm,
+        "plane": {"origin": [0, 0, 10], "normal": [0, 0, 1]},
+        "svg": str(outside),
+    }
+    assert _refused(world.inspect(request), "section") == {
+        "code": "kernel.query_invalid",
+        "message": "the section drawing's path is not under outDir",
+    }
+    assert not outside.exists()
 
 
 def test_a_plane_that_misses_the_parts_gives_no_area(world: World, twoarm: list[dict[str, Any]]) -> None:
@@ -320,7 +403,7 @@ def test_interference_gives_the_overlap_volume_of_each_pair(world: World) -> Non
     ]
     every = world.values({"operation": "interference", "geometry": [cube], "occurrences": occurrences})
     assert [(each["a"], each["b"]) for each in every["pairs"]] == [("one", "two"), ("two", "four")]
-    assert every["pairs"][0]["overlap_mm3"] == pytest.approx(1.0, rel=1e-6)
+    assert every["pairs"][0]["overlap_mm3"] == pytest.approx(1.0, abs=1e-9)
     named = world.values(
         {
             "operation": "interference",
@@ -349,7 +432,28 @@ def test_an_interference_of_half_a_block_gives_its_volume(world: World) -> None:
             ],
         }
     )
-    assert values["pairs"][0]["overlap_mm3"] == pytest.approx(500.0, rel=1e-9)
+    assert values["pairs"][0]["overlap_mm3"] == pytest.approx(500.0, abs=1e-9)
+
+
+def test_an_interference_far_below_a_cubic_micron_is_reported_for_a_named_and_an_implicit_pair(
+    world: World,
+) -> None:
+    """Two 0.01 mm cubes that overlap by 0.005 mm share 5e-7 mm3: a measured overlap, never rounded to touching."""
+    speck = world.part("TST-0001", box((0, 0, 0), (0.01, 0.01, 0.01)))
+    shifted = IDENTITY.copy()
+    shifted[3] = 0.005
+    request = {
+        "operation": "interference",
+        "geometry": [speck],
+        "occurrences": [
+            {"occurrence": "a", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "b", "pn": "TST-0001", "placement": shifted},
+        ],
+    }
+    implicit = world.values(request)["pairs"]
+    named = world.values({**request, "pairs": [{"a": "a", "b": "b"}]})["pairs"]
+    for pairs in (implicit, named):
+        assert pairs == [{"a": "a", "b": "b", "overlap_mm3": pytest.approx(5e-7, abs=1e-12)}]
 
 
 def _two_overlapping_blocks() -> Any:
@@ -495,6 +599,41 @@ def test_a_malformed_query_gives_one_named_finding(world: World, study: StepFile
         "code": "kernel.query_invalid",
         "message": "the placement of b: the last row of a placement is 0 0 0 1",
     }
+
+
+class Unfinished:
+    """OCCT's distance tool, stopped before it found a distance."""
+
+    def __init__(self, *_: Any) -> None:
+        pass
+
+    def IsDone(self) -> bool:  # noqa: N802 - OCCT's name
+        return False
+
+
+def test_a_step_distance_occt_cannot_finish_gives_one_query_invalid(
+    world: World, study: StepFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import OCP.BRepExtrema  # noqa: PLC0415
+
+    monkeypatch.setattr(OCP.BRepExtrema, "BRepExtrema_DistShapeShape", Unfinished)
+    out = world.base / "unfinished"
+    out.mkdir()
+    request = inspection.KernelStepQueryInput.model_validate(
+        study.query({"kind": "distance", "from": {"face": 0}, "to": {"point": [5, 5, 25]}})
+    )
+    params = HookParamsBase.model_validate(
+        {"projectRoot": str(world.project), "outDir": str(out), "input": {}}
+    )
+    ctx = Context(Request(1, out, frozenset(FEATURES), threading.Event()), lambda *_: None)
+    kernel = inspection.KernelIdentity.model_validate({"name": SUITE, "version": "0"})
+    result = inspection.serve_inspect(request, params, ctx, kernel)
+    assert result.output["invalid"] == {
+        "code": "kernel.query_invalid",
+        "message": "OCCT couldn't measure the distance",
+    }
+    assert set(result.output) == {"operation", "kernel", "invalid"}
+    assert result.coverage.status.value == "fail"
 
 
 def test_a_step_that_is_not_a_regular_file_gives_its_named_finding(world: World, study: StepFile) -> None:

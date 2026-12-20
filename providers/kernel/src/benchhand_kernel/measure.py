@@ -29,8 +29,6 @@ Bounds = tuple[Vector, Vector]
 
 CURVE_DEFLECTION_MM = 0.01
 """How far a section drawing's polyline may stray from an edge."""
-OVERLAP_EPSILON_MM3 = 1e-6
-"""The overlap below which two parts are touching, not overlapping."""
 
 
 class MeasureError(Exception):
@@ -173,7 +171,8 @@ def placed(shape: Any, matrix: Sequence[float]) -> Any:
 
 
 def overlap_mm3(one: Any, other: Any) -> float:
-    """The volume the two shapes share, 0 when their bounds are apart."""
+    """The volume the two shapes share: 0 when their bounds are apart or their common part holds no solid, as for
+    two shapes that only touch, and otherwise the common solid's volume, however small."""
     from OCP.Bnd import Bnd_Box  # noqa: PLC0415
     from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
     from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
@@ -186,7 +185,8 @@ def overlap_mm3(one: Any, other: Any) -> float:
     common = BRepAlgoAPI_Common(one, other)
     if not common.IsDone():
         raise MeasureError("OCCT couldn't intersect the two shapes")
-    return mass_of(common.Shape()).volume_mm3
+    shared = common.Shape()
+    return mass_of(shared).volume_mm3 if count_solids(shared) else 0.0
 
 
 def _plane_frame(origin: Sequence[float], normal: Sequence[float]) -> Any:
@@ -269,13 +269,13 @@ def section(shapes: Sequence[Any], origin: Sequence[float], normal: Sequence[flo
     return Section(area, perimeter, tuple(lines))
 
 
-def strict_boolean(shape: Any) -> tuple[str, list[str]]:
-    """OCCT's strict Boolean argument check of ``shape``: ``("pass", [])``, ``("fail", failures)`` with one line per
-    kind of fault and how many it found, or ``("not_run", [])`` for a shape with no solid, which no Boolean takes as
-    an argument to check."""
+def strict_boolean(shape: Any, solids: int) -> tuple[str, list[str]]:
+    """OCCT's strict Boolean argument check of ``shape``, which holds ``solids`` solids: ``("pass", [])``,
+    ``("fail", failures)`` with one line per kind of fault and how many it found, or ``("not_run", [])`` for a shape
+    with no solid, which no Boolean takes as an argument to check."""
     from OCP.BOPAlgo import BOPAlgo_ArgumentAnalyzer  # noqa: PLC0415
 
-    if count_solids(shape) == 0:
+    if solids == 0:
         return "not_run", []
     analyzer = BOPAlgo_ArgumentAnalyzer()
     analyzer.SetShape1(shape)

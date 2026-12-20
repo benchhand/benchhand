@@ -11,15 +11,21 @@ strict Boolean argument check is a report in the values, never a gate.
 - **Geometry.** Every operation but ``step_query`` reads its shapes from ``input.geometry``, which the host resolved
   from the version's snapshot (FR-065). The provider never reads a project file, so an edit to the working tree
   after the version was sealed changes nothing here (FR-037). A shape is read once, on first use, and each
-  measurement of it is made once and kept for the request.
+  measurement of it is made once and kept for the request. Two parts that name the same file and digest share one
+  read and one set of measurements.
 - **Input files.** A file with a digest is read once, as at most 1 GiB, and its bytes are hashed. The verified bytes go
   to a folder under ``outDir/scratch`` and OCCT reads that copy, never the path it was given (FR-070). A file that is
   missing, unreadable, not a regular file, over 1 GiB or different from its digest gives ``kernel.input_missing``,
   ``kernel.input_unreadable``, ``kernel.input_too_large`` or ``kernel.geometry_mismatch``.
 - **A malformed query** gives ``kernel.query_invalid``: a part, occurrence or face the request names that doesn't
-  exist, a zero plane normal or a placement that isn't one (FR-035).
-- **Coverage.** ``pass`` for an answered request, with a reason where a part's strict Boolean check didn't apply; ``fail``
-  for a refused one, with the finding's message. Neither judges the record.
+  exist, a zero plane normal or a placement that isn't one (FR-035). So does a measurement OCCT can't finish, such
+  as a distance it stops.
+- **Section drawing.** Written only when the host negotiated ``artifacts``, through ``Context.write_artifact`` with its
+  path relative to ``outDir``, so it can't land outside it (FR-055). Without the feature the provider writes nothing:
+  the result keeps the section's measurements, and its coverage is ``unknown`` with the reason.
+- **Coverage.** ``pass`` for an answered request, with a reason where a part's strict Boolean check didn't apply;
+  ``unknown`` for a section whose drawing wasn't written; ``fail`` for a refused one, with the finding's message. None
+  judges the record.
 
 The provider writes only the section drawing the host named under ``outDir``, and a scratch folder it removes before it
 answers (FR-055). It never writes the record."""
@@ -34,11 +40,12 @@ import stat
 import tempfile
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.provider.protocol_schema import (
+    Artifact,
     Coverage,
     KernelFaceRef,
     KernelFileRef,
@@ -65,6 +72,7 @@ MAX_INPUT_BYTES = 1 << 30
 """The most a provider reads of one input file, 1 GiB (FR-070)."""
 QUERY_INVALID = "kernel.query_invalid"
 SVG_MEDIA_TYPE = "image/svg+xml"
+NO_ARTIFACTS = "the section drawing was not written: the host did not negotiate the artifacts feature"
 MAX_PAIRS = 10_000
 """The most pairs the result lists."""
 
@@ -80,10 +88,10 @@ class Refusal(Exception):
 
 @dataclass
 class Outcome:
-    """An operation's values, the files it wrote as ``(path, media type, role)``, and why a check didn't apply."""
+    """An operation's values, the drawing to write as ``(path, text)``, and why a check didn't apply."""
 
     values: dict[str, Any]
-    files: list[tuple[str, str, str]] = field(default_factory=list)
+    drawing: tuple[str, str] | None = None
     reason: str | None = None
 
 
@@ -148,9 +156,9 @@ class Parts:
         if len(self._geometry) != len(geometry):
             raise Refusal(QUERY_INVALID, "the geometry names a part number twice")
         self._work = work
-        self._shapes: dict[str, Any] = {}
-        self._bounds: dict[str, measure.Bounds] = {}
-        self._mass: dict[str, measure.Mass] = {}
+        self._shapes: dict[tuple[str, str], Any] = {}
+        self._bounds: dict[tuple[str, str], measure.Bounds] = {}
+        self._mass: dict[tuple[str, str], measure.Mass] = {}
 
     def select(self, wanted: Sequence[str] | None) -> list[str]:
         """The part numbers of ``wanted``, each once, in order, or every part when None."""
@@ -164,25 +172,33 @@ class Parts:
             raise Refusal(QUERY_INVALID, f"the request has no geometry for {pn}")
         return self._geometry[pn]
 
+    def _key(self, pn: str) -> tuple[str, str]:
+        """The verified file a part's shape comes from, as ``(path, sha256)``: the key of its read and measurements."""
+        ref = self._need(pn).step
+        return ref.path, ref.sha256
+
     def shape(self, pn: str) -> Any:
-        if pn not in self._shapes:
+        key = self._key(pn)
+        if key not in self._shapes:
             shapes = load_step(self._need(pn).step, self._work, f"the STEP of {pn}")
             if len(shapes) != 1:
                 raise Refusal(
                     "kernel.input_unreadable", f"the STEP of {pn} holds {len(shapes)} shapes, not one"
                 )
-            self._shapes[pn] = shapes[0]
-        return self._shapes[pn]
+            self._shapes[key] = shapes[0]
+        return self._shapes[key]
 
     def bounds(self, pn: str) -> measure.Bounds:
-        if pn not in self._bounds:
-            self._bounds[pn] = measure.bounds_of(self.shape(pn))
-        return self._bounds[pn]
+        key = self._key(pn)
+        if key not in self._bounds:
+            self._bounds[key] = measure.bounds_of(self.shape(pn))
+        return self._bounds[key]
 
     def mass(self, pn: str) -> measure.Mass:
-        if pn not in self._mass:
-            self._mass[pn] = measure.mass_of(self.shape(pn))
-        return self._mass[pn]
+        key = self._key(pn)
+        if key not in self._mass:
+            self._mass[key] = measure.mass_of(self.shape(pn))
+        return self._mass[key]
 
 
 def _face(shape: Any, index: int, what: str) -> Any:
@@ -238,9 +254,7 @@ def op_section(request: KernelSectionInput, work: Path) -> Outcome:
         raise Refusal(QUERY_INVALID, str(failure)) from None
     outcome = Outcome({"area_mm2": cut.area_mm2, "perimeter_mm": cut.perimeter_mm})
     if request.svg is not None:
-        Path(request.svg).write_text(drawing(cut), encoding="utf-8")
-        outcome.values["svg"] = request.svg
-        outcome.files.append((request.svg, SVG_MEDIA_TYPE, "section"))
+        outcome.drawing = (request.svg, drawing(cut))
     return outcome
 
 
@@ -291,7 +305,6 @@ def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
     rows = []
     for one, other in _pairs(request, list(leaves)):
         volume = measure.overlap_mm3(where(one), where(other))
-        volume = volume if volume > measure.OVERLAP_EPSILON_MM3 else 0.0
         if volume > 0.0 or request.pairs is not None:
             rows.append({"a": one, "b": other, "overlap_mm3": volume})
     if len(rows) > MAX_PAIRS:
@@ -304,14 +317,15 @@ def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     rows, skipped = [], []
     for pn in parts.select(request.parts):
         shape = parts.shape(pn)
-        status, failures = measure.strict_boolean(shape)
+        solids = measure.count_solids(shape)
+        status, failures = measure.strict_boolean(shape, solids)
         if status == "not_run":
             skipped.append(pn)
         rows.append(
             {
                 "pn": pn,
                 "valid": measure.is_valid(shape),
-                "solids": measure.count_solids(shape),
+                "solids": solids,
                 "faces": measure.count_faces(shape),
                 "bounds_mm": _bounds_value(parts.bounds(pn)),
                 "strict_boolean": {"status": status, "failures": failures},
@@ -366,6 +380,23 @@ def _refused(operation: str, refusal: Refusal, kernel: KernelIdentity) -> HookRe
     )
 
 
+def _deliver(outcome: Outcome, ctx: Context) -> tuple[Coverage, list[Artifact]]:
+    """Write the outcome's drawing through ``ctx`` when the host negotiated ``artifacts``, and the coverage that
+    follows: ``unknown`` with the reason, and no ``svg`` value, when it didn't."""
+    if outcome.drawing is None:
+        return Coverage(status=Status.pass_, reason=outcome.reason), []
+    path, text = outcome.drawing
+    if not ctx.artifacts:
+        return Coverage(status=Status.unknown, reason=NO_ARTIFACTS), []
+    try:
+        name = Path(path).relative_to(ctx.out_dir).as_posix()
+    except ValueError:
+        raise Refusal(QUERY_INVALID, "the section drawing's path is not under outDir") from None
+    artifact = ctx.write_artifact(name, text.encode("utf-8"), SVG_MEDIA_TYPE, "section")
+    outcome.values["svg"] = path
+    return Coverage(status=Status.pass_, reason=outcome.reason), [artifact]
+
+
 def serve_inspect(
     request: Any, params: HookParamsBase, ctx: Context, kernel: KernelIdentity
 ) -> HookResultBase:
@@ -373,8 +404,11 @@ def serve_inspect(
     try:
         with scratch(Path(params.out_dir)) as work:
             outcome = OPERATIONS[type(request)](request, work)
+        coverage, artifacts = _deliver(outcome, ctx)
     except Refusal as refusal:
         return _refused(request.operation, refusal, kernel)
+    except measure.MeasureError as failure:
+        return _refused(request.operation, Refusal(QUERY_INVALID, str(failure)), kernel)
     output = KernelInspectOutput.model_validate(
         {
             "operation": request.operation,
@@ -382,9 +416,8 @@ def serve_inspect(
             "values": outcome.values,
         }
     )
-    artifacts = [ctx.artifact(*each) for each in outcome.files] if ctx.artifacts else []
     return HookResultBase(
-        coverage=Coverage(status=Status.pass_, reason=outcome.reason),
+        coverage=coverage,
         artifacts=artifacts,
         output=output.model_dump(mode="json", by_alias=True, exclude_none=True),
     )
