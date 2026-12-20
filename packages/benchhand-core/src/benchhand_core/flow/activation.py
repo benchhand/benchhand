@@ -52,7 +52,7 @@ from benchhand_contracts.models.flow.activation_schema import (
 from benchhand_contracts.models.flow.flow_schema import FlowPhase, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.decision_schema import Status
-from benchhand_contracts.models.version.parts_schema import SealedPart
+from benchhand_contracts.models.version.parts_schema import SealedPart, VersionPartsPayload
 from pydantic import ValidationError
 
 from benchhand_core.flow.cel import FlowCel
@@ -94,7 +94,7 @@ from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.reconcile import bom_reconciled, made_part_outputs
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.parts import PartsRefusedError, read_version_parts
+from benchhand_core.storage.parts import NOT_SEALED, PartsRefusedError, read_version_parts
 
 __all__ = [
     "FULL_CHECK_BUNDLE",
@@ -351,35 +351,44 @@ def refused_sealed_version(label: str, refused: BuiltVersionError) -> SealedVers
 def read_sealed_version(
     root: Path, record: Record, label: VersionRef, *, legacy_record: bool = False
 ) -> SealedVersion | None:
-    """Built `label` of the project at `root`, read as the evidence service reads it: only the check bundles
-    bound to its sealed manifest, so staged results that no seal carries never count (lead 007-Q1). None when
-    `label` is not built, as with `legacy_record` off, the record-migration flag the edge decided: the sealed
-    history lies under hw/. A refused read is `refused_sealed_version`'s. `label` may be the version's folder as
-    another read of the same call checked it.
-
-    STUB(bhn-2pbd): spec 003's sealed-version reader replaces this read."""
+    """Sealed `label` of the project at `root`. The version, its manifest sha256 and its parts are read through
+    spec 003's sealed-version reader (`read_version_parts`, 003 FR-016, FR-054): a label that no version is sealed
+    under, such as a build only staged under `.benchhand/staging/`, is not built (None), as with `legacy_record`
+    off, the record-migration flag the edge decided, for a version whose sealed history lies under hw/. Its check
+    bundles are read as the evidence service reads them: only those bound to its sealed manifest, so staged results
+    that no seal carries never count (lead 007-Q1). A refused evidence read is `refused_sealed_version`'s. Any other
+    refusal of spec 003's reader, such as a collided label, or a manifest digest that differs between the two reads,
+    leaves the version unsealed with every kind of its check bundles stale, so nothing on it is credited (fail
+    closed). `label` may be the version's folder as another read of the same call checked it."""
+    name = label_of(label)
+    identity = _sealed_identity(root, record, name, legacy_record=legacy_record)
+    if identity is None:
+        return None
     try:
         built = read_built_version(root, record, label, shipped_guidelines=None, legacy_record=legacy_record)
     except BuiltVersionError as refused:
-        return refused_sealed_version(label_of(label), refused)
+        return refused_sealed_version(name, refused)
+    if isinstance(identity, PartsRefusedError) or identity.manifest_sha256 != built.manifest_sha256:
+        return sealed_version(name, None, (), frozenset(BundleKind))
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    found = sealed_version(built.label, built.manifest_sha256, built.packets, stale)
-    parts = _sealed_parts(root, record, built.label, legacy_record=legacy_record)
-    return replace(found, replacements=_replacements(record, built), parts=parts)
+    found = sealed_version(built.label, identity.manifest_sha256, built.packets, stale)
+    return replace(found, replacements=_replacements(record, built), parts=tuple(identity.parts))
 
 
-def _sealed_parts(
+def _sealed_identity(
     root: Path, record: Record, label: str, *, legacy_record: bool
-) -> tuple[SealedPart, ...] | None:
-    """The parts of sealed `label` as spec 003's sealed-version reader lists them, with each output's presence under
-    the record's storage choice; None when the reader refuses, so no made part's outputs are complete there."""
+) -> VersionPartsPayload | PartsRefusedError | None:
+    """Sealed `label` as spec 003's sealed-version reader reads it, with each output's presence under the record's
+    storage choice; None when no version is sealed under `label`, and the refusal when the reader refuses it."""
     storage = record.product.storage
     choice = None if storage is None else storage.sealed_binaries
     layout = ProjectLayout(root, legacy_record=legacy_record)
     try:
-        return tuple(read_version_parts(layout, version=label, sealed_binaries=choice).payload.parts)
-    except PartsRefusedError:
-        return None
+        return read_version_parts(layout, version=label, sealed_binaries=choice).payload
+    except PartsRefusedError as refused:
+        if all(found.code == NOT_SEALED for found in refused.findings):
+            return None
+        return refused
 
 
 def _replacements(record: Record, built: BuiltVersion) -> frozenset[str]:

@@ -42,7 +42,7 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import FlowEdge, TransitionApproval, TransitionRequest
 from benchhand_contracts.models.record.change_impact_schema import RecheckStatus, RecheckWindow
-from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import (
     DesignDecision,
     GateDecision,
@@ -82,6 +82,7 @@ from benchhand_core.flow.transition import (
     unapproved_edges,
 )
 from benchhand_core.record.errors import RecordReadError
+from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import warning
@@ -89,8 +90,10 @@ from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan, SelectionRefresh
 from benchhand_core.record.store import PROFILE_PART_FILES, decision_from_text, render_new_decision
+from benchhand_core.storage.labels import check_label_collisions, write_label_claim
+from benchhand_core.storage.layout import ProjectLayout
 from pydantic import ValidationError
-from record.evidence.conftest import build, host_seal, seal_check
+from record.evidence.conftest import build, host_seal, seal_check, stage_results
 from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # a fixture
 from record.test_assembly_budget import nest_a_deep_chain
@@ -860,9 +863,72 @@ def test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it(
     assert host.eval(host.program("flow.edge", edge_rule.program), edge) == Evaluation(holds, None)
 
 
-def test_the_version_reader_carries_its_stub_marker() -> None:
-    assert "STUB(bhn-2pbd)" in inspect.getsource(activation.read_sealed_version)
+def test_the_packet_mapping_carries_its_stub_marker() -> None:
     assert "STUB(bhn-2pbd)" in inspect.getsource(activation.sealed_version)
+
+
+# --- versions from spec 003's sealed-version reader (003 FR-016) --------------------------------------------------
+
+SEALED_V1 = ".benchhand/sealed/versions/v1"
+
+
+def _models(root: Path) -> list[str]:
+    return sorted(path.parent.name for path in (root / "design/parts").glob("*/model.py"))
+
+
+def test_versions_from_sealed_reader(lamp_arm: Path, shipped_flow: LoadedFlow) -> None:
+    """A version published only under `.benchhand/sealed/versions/` is read through spec 003's reader, with its
+    manifest digest and its parts, and its passing full check credits the provisional gate; a build staged with the
+    same passing result and never sealed is no version, so nothing on it is credited."""
+    staged = lamp_arm.parent / "staged"
+    shutil.copytree(lamp_arm, staged)
+
+    sha = build(lamp_arm, carried=("full",))
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _decide(lamp_arm, 11, "parts", "provisional")
+    assert not (lamp_arm / "hw").exists()
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+
+    assert sealed is not None and sealed.full_check is not None
+    assert (sealed.version.label, sealed.version.manifest_sha256) == ("v1", sha)
+    assert sealed.full_check.status is Outcome.pass_
+    assert sealed.parts is not None
+    assert [(part.pn, part.outputs) for part in sealed.parts] == [(pn, []) for pn in _models(lamp_arm)]
+    assert _gates(lamp_arm, shipped_flow, _Synthetic(), "v1")["parts"].state == "full_passed"
+
+    folders = stage_results(staged, {"full": json.dumps(_packet(_record(staged), "pass")).encode()})
+    _decide(staged, 11, "parts", "provisional")
+    assert list(folders) == ["full"]
+    assert not (staged / SEALED_V1).exists()
+
+    for legacy_record in (False, True):
+        assert read_sealed_version(staged, _record(staged), "v1", legacy_record=legacy_record) is None
+    assert _gates(staged, shipped_flow, _Synthetic(), "v1")["parts"].state == "provisional"
+
+
+def test_a_collided_label_from_the_sealed_reader_credits_nothing(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    """The evidence read alone would credit v1's passing full check; spec 003's reader finds a second seal of v1,
+    a claim that names an earlier manifest, so the version reads unsealed and every bundle stale: its full check
+    credits nothing and the provisional gate on it is void."""
+    build(lamp_arm, carried=("full",))
+    write_label_claim(ProjectLayout(lamp_arm.resolve()), "v1")
+    (lamp_arm / SEALED_V1 / "record/notes.txt").write_text("resealed\n", encoding="utf-8")
+    sha = build(lamp_arm, carried=("full",))
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    _decide(lamp_arm, 11, "parts", "provisional")
+    collisions = check_label_collisions(ProjectLayout(lamp_arm.resolve()))
+    assert [(found.code, found.subject) for found in collisions] == [("version.label_collision", "v1")]
+
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+
+    assert sealed is not None
+    assert sealed.version.manifest_sha256 is None
+    assert sealed.stale == frozenset(BundleKind)
+    assert (sealed.full_check, sealed.parts) == (None, None)
+    # A stale full check forms a pending VOID of the provisional gate (ADR-0026, amendment of 2026-12-16).
+    assert _gates(lamp_arm, shipped_flow, _Synthetic(), "v1")["parts"].state == "void"
 
 
 def _holds(flow: LoadedFlow, gate: str, step: str, data: dict[str, object], fragment: str) -> bool:
