@@ -64,13 +64,13 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 
 ## R8. The worker pool
 
-- **Decision.** A process pool in the provider with the `spawn` start method on every platform. The pool holds at most the request's `workers` value, at most the number of parts. Each part runs its `model.py` in a fresh module namespace. A worker that ran a part before is checked for leaked state, as the prototype does. Results go back in request order. The pool lives in the provider's process group, so spec 010's group kill ends it (FR-024 of spec 010).
-- **Analyze, 2026-12-18 (security review S1 to S3).** Superseding the cwd and kill sentences above:
+- **Decision.** A pool of fresh interpreters, started the same way on every platform: each worker is a new `python -I` process under a guard, never a fork of the provider. The pool holds at most the request's `workers` value, at most the number of parts and at most the CPU count. Each part runs its `model.py` in a fresh module namespace. A worker that ran a part before has been reset, and a reset that fails discards it (below). Results go back in request order. Workers don't share the provider's process group: each guard leads a group of its own, as the analyze ruling below sets (FR-068).
+- **Analyze, 2026-12-18 (security review S1 to S3).** Superseding the cwd and kill rules of the first draft:
   - each part runs with its own scratch folder, `outDir/scratch/<pn>/`, as the working directory, and its deliverables go to `outDir/parts/<pn>/`. The provider removes the scratch folders before it replies (FR-066);
   - between parts a worker restores its working directory, the SDK's report state and fds 1 and 2. A reset that fails discards the worker. Its stdout and stderr go to a pipe that a provider thread drains at once, keeping 64 KiB per part and 4 KiB per line, and forwards to the job log under the part number. They never reach the protocol stream (FR-013, FR-066);
   - the host grants `workers` from one server-wide bound of the CPU count, at most 16, across every kernel request (FR-067);
-  - each worker leads its own process group and holds the read end of a pipe that only the provider writes, as spec 015's job runner does (015 R8). At discard, crash, deadline and cancel the provider terminates the worker, waits at most 2 s, kills and joins it, and closes its pipes. Provider death closes the pipe, and spec 010's supervisor covers the provider's own group (FR-068; `bhn-arv0`).
-- **Why.** `spawn` behaves the same on macOS and Linux. A fork per job belongs to list item 30 (resident kernels, bead `bhn-s57`).
+  - each worker's guard leads its own process group and holds the read end of a pipe that only the provider writes, as spec 015's job runner does (015 R8). At discard, crash, deadline and cancel the provider terminates the worker's group, waits at most 2 s, kills and joins it, and closes its pipes. After a crash the part fails with `kernel.worker_died`, and its queued siblings run on a replacement worker. Provider death closes the pipe, the guard then kills its group, and spec 010's supervisor covers the provider's own group (FR-068; `bhn-arv0`).
+- **Why.** A fresh interpreter behaves the same on macOS and Linux. A fork per job belongs to list item 30 (resident kernels, bead `bhn-s57`).
 - **Alternatives.** `fork` on Linux only, which would make the two platforms differ before list item 30 decides it.
 
 ## R9. The write guard
