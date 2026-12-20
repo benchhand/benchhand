@@ -291,7 +291,16 @@ class ToolReport:
         With ``within``, the path this opens must also resolve inside that folder, taken as already resolved and
         never resolved again. A refused input is kept in
         ``refusals`` and raises ``InputOutsideRoots``."""
-        contained = self._open_contained(path, within)
+        return self._open_input(path, within)
+
+    def _open_input(
+        self,
+        path: str | PathLike[str],
+        within: Path | None = None,
+        spelling: str | PathLike[str] | None = None,
+    ) -> InputHandle:
+        """``open_input``, whose refusal finding names ``spelling`` when given, how the caller wrote ``path``."""
+        contained = self._open_contained(path, within, spelling)
         handle = InputHandle(contained.handle)
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
@@ -307,11 +316,12 @@ class ToolReport:
     def open_reserved(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """``open_input`` for an input that ``reserve_input`` reported, which is the only kind a job may open. Any
         other path raises ``InputNotReserved`` before it is opened. A path is reserved by where it resolves, and the
-        open is of that resolved path, so a file of the same name in another folder of the root is refused."""
+        open is of that resolved path, so a file of the same name in another folder of the root is refused. A refusal
+        of the open names the path as it was written here, never the resolved path that is opened (FR-065)."""
         root, name, resolved = self._placed(path)
         if self._reserved.get(resolved) != (root, name):
             raise InputNotReserved(name)
-        return self.open_input(resolved, within=within)
+        return self._open_input(resolved, within, spelling=path)
 
     def _placed(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str, Path]:
         try:
@@ -342,9 +352,14 @@ class ToolReport:
         self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
         return data
 
-    def _open_contained(self, path: str | PathLike[str], within: Path | None = None) -> ContainedFile:
+    def _open_contained(
+        self,
+        path: str | PathLike[str],
+        within: Path | None = None,
+        spelling: str | PathLike[str] | None = None,
+    ) -> ContainedFile:
         try:
-            return open_contained(path, self.context, within)
+            return open_contained(path, self.context, within, spelling)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise
