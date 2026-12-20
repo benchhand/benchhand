@@ -41,6 +41,7 @@ from benchhand_core.middleware.validation import ContractValidation, InputModelM
 from benchhand_core.tools.ports import (
     BindRefused,
     JobServicePort,
+    JobServiceShuttingDown,
     JobServiceUnavailable,
     NoJobService,
     OneShotSession,
@@ -69,6 +70,7 @@ __all__ = [
     "InputModelMissing",
     "InputOutsideRoots",
     "JobServicePort",
+    "JobServiceShuttingDown",
     "JobServiceUnavailable",
     "JsonObject",
     "NamedRoot",
