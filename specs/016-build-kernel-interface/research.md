@@ -190,7 +190,7 @@ Each entry states the decision, the reason and the alternatives. "Untested" mark
 - **Decision.** A new contract file, `contracts/kernel/build-jobs.tsp`, namespace `Kernel.BuildJobs`, at 0.1.0 provisional (FR-060). It holds:
   - the parts child input: the parent job id, the provider id, and the `parts` stage params of `Provider.Protocol.KernelBuildParams` by reference;
   - the assemble child input: the same first two fields, and the `assemble` stage params by reference;
-  - the child result: the provider's `KernelBuildResult` output by reference, with each verified artifact named by part, role, sha256 and size, never by a path. The host keeps the verified copies for the coordinator, so `jobs.result` on a child is diagnostics only (FR-060; security review S7);
+  - the child result: a projection of the provider's `KernelBuildResult` output with no artifact path in it. It keeps the stage, the kernel, each part's diagnostics (`KernelPartDiagnostics` by reference) and each model's name. It drops a part's `record` and a model's `files`. A failed part's `error.file` stays, because it names the source location of the failure, not an artifact. Each verified artifact is named by part, role, sha256 and size, never by a path. The host keeps the verified copies for the coordinator, so `jobs.result` on a child is diagnostics only (FR-060; security review S7);
   - two private descriptors, `kernel.build_parts` and `kernel.build_assemble`, whose payload is the child result, with the fields of every spec 011 descriptor (011 FR-002), execution mode `job`, stage-gate class `none` and the flag `kernel-tools`.
 
   No shape of the protocol contract is copied: each child input names it. The generated pydantic models are the only Python form (ADR-0017).

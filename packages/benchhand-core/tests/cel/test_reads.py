@@ -25,6 +25,8 @@ FINDINGS = ("record", "profile", "findings")
         "record.profile == other",
         "record == other",
         ".record.profile.findings.size() == 0",
+        "has(.record.profile.findings)",
+        "!has(.record.profile.findings)",
         "[1].exists(x, record.profile.findings.size() == x)",
     ],
 )

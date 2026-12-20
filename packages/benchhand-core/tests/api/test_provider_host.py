@@ -3738,6 +3738,7 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "KernelBuildOutput": 3,
     "KernelBuildPartsOutput": 3,
     "KernelPartResult": 9,
+    "KernelPartDiagnostics": 6,
     "KernelBuildAssembleOutput": 3,
     "KernelExportInput": 3,
     "KernelExportOutput": 3,

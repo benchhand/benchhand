@@ -23,7 +23,15 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
 
-__all__ = ["Observer", "note_bytes", "note_digest", "note_packaged", "observing", "observing_packaged"]
+__all__ = [
+    "Observer",
+    "also_observing_packaged",
+    "note_bytes",
+    "note_digest",
+    "note_packaged",
+    "observing",
+    "observing_packaged",
+]
 
 Observer = Callable[[Path, str], None]
 """Told the path of a file read to the end and the sha256 of the bytes read."""
@@ -64,6 +72,21 @@ def observing_packaged(observer: Observer) -> Iterator[None]:
         yield
     finally:
         _packaged.reset(token)
+
+
+@contextmanager
+def also_observing_packaged(observer: Observer) -> Iterator[None]:
+    """`observing_packaged` that tells the observer it replaces for the block, if any, of each load too, so an inner
+    report of a load never hides it from the outer one."""
+    outer = _packaged.get()
+
+    def both(path: Path, sha256: str) -> None:
+        observer(path, sha256)
+        if outer is not None:
+            outer(path, sha256)
+
+    with observing_packaged(both):
+        yield
 
 
 def note_packaged(path: Path, data: bytes | str) -> None:

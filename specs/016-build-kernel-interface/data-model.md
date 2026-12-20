@@ -200,7 +200,7 @@ A build fails when any part fails, any child fails, or a child is refused a job 
 | --- | --- | --- |
 | `PartsJobInput` | `parent_job_id`, `provider`, `params` | `params` is the `stage: parts` input of `KernelBuildParams`, by reference. `provider` is `kernel-cadquery` or `kernel-build123d`. |
 | `AssembleJobInput` | `parent_job_id`, `provider`, `params` | `params` is the `stage: assemble` input, by reference. |
-| `BuildJobResult` | `provider`, `output`, `artifacts` | `output` is the provider's `KernelBuildResult` output, by reference. `artifacts` names each host verified copy as `{pn or model, role, sha256, bytes}`, never a path; the host keeps the copies for the coordinator (FR-060, FR-069). |
+| `BuildJobResult` | `provider`, `output`, `artifacts` | `output` is a projection of the provider's `KernelBuildResult` output, `BuildJobOutput`, without any artifact path. It keeps the stage and kernel, and each part's diagnostics by reference to `KernelPartDiagnostics`. That includes `error.file` when present, the source file of the failure, relative to the project root. It drops each part's `record` and each model's `files`, and keeps only the model's name. `artifacts` names each host verified copy as `{pn or model, role, sha256, bytes}`, never a path; the host keeps the copies for the coordinator (FR-060, FR-069). |
 | descriptor `kernel.build_parts` | spec 011's descriptor fields | Input `PartsJobInput`, payload `BuildJobResult`, execution `job`, stage-gate class `none`, flag `kernel-tools`. |
 | descriptor `kernel.build_assemble` | spec 011's descriptor fields | Input `AssembleJobInput`, payload `BuildJobResult`, the rest as above. |
 
