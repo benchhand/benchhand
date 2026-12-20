@@ -13,20 +13,25 @@ given no lines.
 - **The argument slice.** For each ``tools/call`` the reader keeps the ``arguments`` member's bytes as sent, found
   by a structural scan of the line that tracks string, escape and nesting state. Nothing is re-serialised. When the
   line repeats ``params`` or ``arguments``, the slice is the last occurrence, the one a last-wins parse dispatches.
-- **The placeholder.** For every ``tools/call`` whose ``params.name`` is a string, the SDK gets ``params.arguments``
-  set to ``{}``, whatever was sent, so its params check always passes and the chain judges the slice (011 FR-036).
-  The reader blanks every ``arguments`` value, and every earlier ``params`` value, before the SDK's parser sees the
-  line, so no argument value is parsed here. A missing member keeps FR-015's empty object as its slice.
+- **The envelope.** Before anything else, the line is checked as JSON, last-wins, with every ``arguments`` value
+  of every ``params`` object, the shadowed ones included, swapped for ``{}``: everything outside those values must
+  be JSON, or the line gets ``-32700``, whatever a later duplicate holds. Only the argument values aren't judged
+  here: their bytes go to the chain, which judges them (FR-057).
+- **The placeholder.** For every ``tools/call`` whose ``params.name`` is a string, the SDK gets that envelope, so
+  ``params.arguments`` is ``{}``, whatever was sent, and its params check always passes and the chain judges the
+  slice (011 FR-036). No argument value is parsed here. A missing member keeps FR-015's empty object as its slice.
 - **Ownership.** The slice travels with its request as the SDK's ``request_context``, a ``KeptRequest``, and is
   freed when the request ends: answered (the response passes the write side), unanswered (the SDK's
   ``on_request_unanswered``), or with the connection; a client's cancel frees the bytes at once. A request whose ``id`` is still in flight is
   refused (FR-057).
 - **Over the bound.** The reader holds at most the bound, keeps the first 64 KiB, discards to the end of the line
   unkept, writes one stderr line with no request content, and answers ``-32600`` with ``data.code``
-  ``server.request_too_large`` only when that prefix shows a readable top-level ``id`` (FR-038, FR-058). End of
-  input, during a discard or not, ends the read stream, which starts shutdown.
-- **Protocol errors.** A line that isn't JSON gets ``-32700``; a ``tools/call`` whose ``name`` isn't a string gets
-  ``-32602``; JSON that isn't a JSON-RPC message gets ``-32600`` (FR-057).
+  ``server.request_too_large`` only when that prefix shows a readable top-level ``id``, a whole string or number
+  token, even when the separator after it falls past the prefix (FR-038, FR-058). End of
+  input, during a discard or not, ends the read stream, which starts shutdown. The reader drops each raw line once
+  it is decoded, before it sends anything or reads again.
+- **Protocol errors.** A line whose envelope isn't JSON gets ``-32700``; then a ``tools/call`` whose ``name`` isn't
+  a string gets ``-32602``; JSON that isn't a JSON-RPC message gets ``-32600`` (FR-057).
 
 FR-016's re-serialised bytes apply only where a transport keeps none: none over stdio."""
 
@@ -229,9 +234,16 @@ def _member(data: bytes, at: int) -> _Member | None:
     return None if end is None else _Member(key, start, end)
 
 
+def _complete(data: bytes, member: _Member) -> bool:
+    """Whether the member's value is a whole token: a closed string, object or array, or a scalar that something
+    follows, so no byte past the data could extend it."""
+    return member.end < len(data) or data[member.start] in b'"[{'
+
+
 def _members(data: bytes, at: int) -> tuple[list[_Member], int | None]:
-    """The members of the object that opens at ``data[at]``, each one counted only once its ``,`` or ``}`` follows,
-    and the index after the object, or None when the object is cut off or malformed before it closes."""
+    """The members of the object that opens at ``data[at]``, each one counted once its ``,`` or ``}`` follows, or,
+    in data cut off after it, once its value is whole, and the index after the object, or None when the object is
+    cut off or malformed before it closes."""
     members: list[_Member] = []
     at = _skip(data, at + 1)
     if data[at : at + 1] == b"}":
@@ -239,6 +251,8 @@ def _members(data: bytes, at: int) -> tuple[list[_Member], int | None]:
     while (member := _member(data, at)) is not None:
         at = _skip(data, member.end)
         separator = data[at : at + 1]
+        if not separator and _complete(data, member):
+            members.append(member)  # its separator is past the data, as in an over-bound line's prefix
         if separator not in (b",", b"}"):
             break
         members.append(member)
@@ -271,12 +285,13 @@ def _readable_id(data: bytes, member: _Member | None) -> RequestId | None:
 
 @dataclass(frozen=True)
 class _Frame:
-    """What the scan found in one line: its top-level members and, when the last ``params`` is an object, that
-    object's members."""
+    """What the scan found in one line: its top-level members, the members of the last ``params`` when that is an
+    object, and the ``arguments`` members of every ``params`` object, shadowed or not."""
 
     line: bytes
     top: list[_Member]
     params: list[_Member]
+    every_arguments: list[_Member]
 
     @property
     def has_id(self) -> bool:
@@ -299,18 +314,25 @@ class _Frame:
         member = _last(self.params, "arguments")
         return PLACEHOLDER if member is None else self.line[member.start : member.end]
 
-    def with_placeholder(self) -> bytes:
-        """The line with every ``arguments`` value of the last ``params``, and every earlier ``params`` value, set to
-        ``{}``: the last-wins parse then never reads an argument value."""
-        blanked = [member for member in self.top if member.key == "params"][:-1]
-        blanked += [member for member in self.params if member.key == "arguments"]
+    def envelope(self) -> bytes:
+        """The line with every ``arguments`` value of every ``params`` object set to ``{}``: the last-wins parse of
+        it judges everything but the argument values, and never reads one."""
         pieces: list[bytes] = []
         at = 0
-        for member in sorted(blanked, key=lambda member: member.start):
+        for member in self.every_arguments:
             pieces += (self.line[at : member.start], PLACEHOLDER)
             at = member.end
         pieces.append(self.line[at:])
         return b"".join(pieces)
+
+
+def _object_members(line: bytes, member: _Member) -> list[_Member] | None:
+    """The members of ``member``'s value when it is an object, none when it isn't one, or None when it is an object
+    that doesn't close."""
+    if line[member.start : member.start + 1] != b"{":
+        return []
+    inner, closed = _members(line, member.start)
+    return None if closed is None else inner
 
 
 def _scan(line: bytes) -> _Frame | None:
@@ -321,11 +343,24 @@ def _scan(line: bytes) -> _Frame | None:
     top, end = _members(line, start)
     if end is None or _skip(line, end) != len(line):
         return None
-    params = _last(top, "params")
-    if params is None or line[params.start : params.start + 1] != b"{":
-        return _Frame(line, top, [])
-    inner, closed = _members(line, params.start)
-    return None if closed is None else _Frame(line, top, inner)
+    inner: list[_Member] = []
+    every_arguments: list[_Member] = []
+    for member in (member for member in top if member.key == "params"):
+        found = _object_members(line, member)
+        if found is None:
+            return None
+        inner = found
+        every_arguments += [member for member in inner if member.key == "arguments"]
+    return _Frame(line, top, inner, every_arguments)
+
+
+def _is_json(data: bytes) -> bool:
+    """Whether ``data`` parses as JSON, duplicate keys last-wins, as the SDK's parser takes them."""
+    try:
+        json.loads(data)
+    except (ValueError, RecursionError):
+        return False
+    return True
 
 
 def prefix_id(prefix: bytes) -> RequestId | None:
@@ -419,39 +454,45 @@ class _Reader:
             while (
                 read := await anyio.to_thread.run_sync(self._read_line, abandon_on_cancel=True)
             ) is not None:
-                if isinstance(read, _OverBound):
-                    await self._refuse_over_bound(read.prefix)
-                    if read.ended:
-                        return
-                    continue
-                message = self._message_of(read)
+                ended = isinstance(read, _OverBound) and read.ended
+                message = (
+                    self._over_bound(read.prefix) if isinstance(read, _OverBound) else self._message_of(read)
+                )
+                del read  # nothing of the raw line, arguments and all, is held past its decoding
                 if isinstance(message, SessionMessage):
                     await incoming.send(message)
                 elif message is not None:
                     await self._replies.send(SessionMessage(message))
+                del message
+                if ended:
+                    return
 
-    async def _refuse_over_bound(self, prefix: bytes) -> None:
+    def _over_bound(self, prefix: bytes) -> JSONRPCError | None:
+        """The refusal of an over-bound line, when its prefix shows its id."""
         print(
             f"benchhand: refused a request over server.max_request_bytes ({self._bound} bytes)",
             file=self._diagnostics,
             flush=True,
         )
         request_id = prefix_id(prefix)
-        if request_id is not None:
-            refusal = _error(request_id, INVALID_REQUEST, "Request too large", {"code": REQUEST_TOO_LARGE})
-            await self._replies.send(SessionMessage(refusal))
+        if request_id is None:
+            return None
+        return _error(request_id, INVALID_REQUEST, "Request too large", {"code": REQUEST_TOO_LARGE})
 
     def _message_of(self, line: bytes) -> SessionMessage | JSONRPCError | None:
         """The message for the SDK, or the reply that refuses the line, or None for a refused notification."""
         frame = _scan(line)
         if frame is None:
             return _unscanned(line)
+        envelope = frame.envelope()
+        if not _is_json(envelope):
+            return _error(None, PARSE_ERROR, "Parse error")  # a later duplicate never repairs the envelope
         arguments: bytes | None = None
         if frame.method == TOOLS_CALL:
             if not isinstance(frame.name, str):
                 refusal = _error(frame.request_id, INVALID_PARAMS, "Invalid params: name must be a string")
                 return refusal if frame.has_id else None
-            line, arguments = frame.with_placeholder(), frame.arguments()
+            line, arguments = envelope, frame.arguments()
         try:
             message = jsonrpc_message_adapter.validate_json(line, by_name=False)
         except ValidationError as error:

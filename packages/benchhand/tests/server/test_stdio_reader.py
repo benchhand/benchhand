@@ -27,7 +27,7 @@ import anyio
 import anyio.to_thread
 import mcp_types as types
 import pytest
-from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
+from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server, prefix_id
 from benchhand_contracts.models.config.benchhand_schema import ServerSettings
 from mcp.server.lowlevel import Server
 from mcp.shared.message import ServerMessageMetadata, SessionMessage
@@ -231,6 +231,40 @@ def test_an_over_bound_line_with_its_id_past_the_first_64_kib_gets_no_reply_and_
     assert wire.diagnostics.getvalue() == TOO_LARGE_LINE
 
 
+def test_an_over_bound_request_whose_id_token_is_whole_in_the_prefix_but_its_separator_isnt_is_refused(
+    wire: Wire,
+) -> None:
+    """FR-038: the id is readable when its token is whole in the first 64 KiB, though its comma falls past them."""
+    line = b'{"id":"req"' + b" " * (70 * 1024)
+    line += b',"jsonrpc":"2.0","method":"tools/call","params":{"name":"a","arguments":{"pad":"'
+    line += b"y" * BOUND + b'"}}}'
+    wire.send(line)
+    wire.send(call(43, "after", b"{}"))
+
+    assert wire.reply() == refused("req", -32600, "Request too large", {"code": "server.request_too_large"})
+    assert wire.reply() == answered(43)
+    assert wire.calls == [Call("after", {}, b"{}")]
+
+
+@pytest.mark.parametrize(
+    ("prefix", "request_id"),
+    [
+        (b'{"id":"req"' + b" " * 8, "req"),
+        (b'{"id":"req"', "req"),
+        (b'{"id":12 ', 12),
+        (b'{"id":12', None),
+        (b'{"id":"re', None),
+        (b'{"id":"req" x', None),
+    ],
+    ids=["string-then-space", "string-at-the-end", "number-then-space", "number-cut", "string-cut", "junk"],
+)
+def test_the_prefix_shows_an_id_only_when_its_token_is_whole(
+    prefix: bytes, request_id: int | str | None
+) -> None:
+    """FR-038: a number the prefix ends inside could go on past it, so it isn't read."""
+    assert prefix_id(prefix) == request_id
+
+
 def test_end_of_input_while_an_over_bound_line_is_discarded_ends_serving(wire: Wire) -> None:
     """FR-058: end of input during the discard starts shutdown as usual: the server stops serving."""
     wire.send_unterminated(
@@ -298,6 +332,53 @@ def test_an_over_bound_line_is_discarded_without_being_kept_and_reading_resumes_
     assert diagnostics == TOO_LARGE_LINE
 
 
+class Held:
+    """Input of one request line, then a read that waits for ``release``. ``freed`` is set once nothing holds the
+    line's bytes any more; ``waiting`` once the second read has begun."""
+
+    def __init__(self) -> None:
+        self.freed = threading.Event()
+        self.waiting = threading.Event()
+        self.release = threading.Event()
+        self._sent = False
+
+    def readline(self, size: int | None = -1, /) -> bytes:
+        if self._sent:
+            self.waiting.set()
+            self.release.wait(WAIT_S)
+            return b""
+        self._sent = True
+        freed = self.freed
+
+        class Line(bytes):
+            def __del__(self) -> None:
+                freed.set()
+
+        return Line(call(1, "a", b'{"secret":1}'))  # ended by the read that follows, as a last line is
+
+    def read(self, size: int | None = -1, /) -> bytes:
+        raise AssertionError("the line is under the bound")
+
+
+def test_the_reader_holds_no_raw_line_while_it_waits_for_the_next_one() -> None:
+    """FR-057: once a line is decoded and handed on, its bytes, arguments and all, aren't kept while the client is
+    idle; only the request's own slice is."""
+    source = Held()
+
+    async def run() -> None:
+        sink = anyio.wrap_file(io.TextIOWrapper(io.BytesIO(), encoding="utf-8"))
+        with anyio.fail_after(WAIT_S):
+            async with bounded_stdio_server(BOUND, stdin=source, stdout=sink) as (read, _):  # type: ignore[arg-type]
+                request = kept(await read.receive())
+                await anyio.to_thread.run_sync(source.waiting.wait, WAIT_S)
+                freed = source.freed.is_set()
+                source.release.set()
+                assert freed
+                assert request.take_arguments() == b'{"secret":1}'
+
+    anyio.run(run)
+
+
 # -- the slice and the placeholder --------------------------------------------------------------------------------
 
 
@@ -356,6 +437,20 @@ def test_repeated_params_and_arguments_members_yield_the_last_occurrences_name_a
     assert wire.calls == [Call("second", {}, b'{"n" : 3}')]
 
 
+def test_a_shadowed_params_object_with_malformed_arguments_still_dispatches_the_last_ones_slice(
+    wire: Wire,
+) -> None:
+    """FR-057: malformed bytes inside an ``arguments`` value, in a shadowed ``params`` too, aren't judged here."""
+    wire.send(
+        b'{"jsonrpc":"2.0","id":8,"method":"tools/call",'
+        b'"params":{"name":"first","arguments":{"a" 1}},'
+        b'"params":{"name":"second","arguments":{"b" : True}}}'
+    )
+
+    assert wire.reply() == answered(8)
+    assert wire.calls == [Call("second", {}, b'{"b" : True}')]
+
+
 # -- protocol errors ----------------------------------------------------------------------------------------------
 
 
@@ -367,6 +462,22 @@ def test_repeated_params_and_arguments_members_yield_the_last_occurrences_name_a
 def test_a_line_that_isnt_json_gets_parse_error(wire: Wire, line: bytes) -> None:
     """FR-057: ``-32700``, with a null id."""
     wire.send(line)
+
+    assert wire.reply() == refused(None, -32700, "Parse error")
+    assert wire.calls == []
+
+
+@pytest.mark.parametrize(
+    "params",
+    [b'True,"params":{"name":"a","arguments":{}}', b'{"name":True,"arguments":{}}'],
+    ids=["repaired-by-a-later-params", "name-not-json"],
+)
+def test_an_envelope_that_isnt_json_gets_parse_error_before_any_other_check(
+    wire: Wire, params: bytes
+) -> None:
+    """FR-057: only the ``arguments`` values go unjudged; a later duplicate never repairs the rest of the line, and
+    the name check comes after the JSON check."""
+    wire.send(b'{"jsonrpc":"2.0","id":3,"method":"tools/call","params":' + params + b"}")
 
     assert wire.reply() == refused(None, -32700, "Parse error")
     assert wire.calls == []
