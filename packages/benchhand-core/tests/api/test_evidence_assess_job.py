@@ -41,6 +41,7 @@ from benchhand_core.jobs.work import BoundedLog
 from benchhand_core.middleware import CallContext, Envelope, InputHandle, Surface, ToolReport, build_chain
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.record.evidence import scope
 from benchhand_core.tools import evidence_job
 from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
 from job_support import wait_until
@@ -61,7 +62,6 @@ from api.test_validation_tools import (
     reported,
     sealed,
     second_seal_of_v1,
-    table_read_again,  # noqa: F401 - an autouse fixture of the shipped-table reads
     wire,
 )
 from api.test_validation_tools import opened as opened  # the fixture that watches the opens
@@ -116,7 +116,6 @@ class Port:
     """The job port of a run, over any service."""
 
     service: Any
-    on_start: Callable[[], None] = lambda: None
 
     def run[T](self, operation: Callable[[Any], T], /) -> T:
         return operation(self.service)
@@ -135,6 +134,12 @@ def call(root: Path, tool: str, arguments: Any, jobs: Port | None = None) -> Env
         package_root=PACKAGE_ROOT,
     )
     return chain.call(tool, json.dumps(arguments).encode(), context)
+
+
+@pytest.fixture(autouse=True)
+def table_read_again() -> None:
+    """The shipped service-class table is loaded once per process; read it again for each test, so its read shows."""
+    scope._loaded.cache_clear()  # noqa: SLF001 (the test needs the table's open to show)
 
 
 @pytest.fixture
@@ -222,8 +227,9 @@ def assessed_sync(root: Path, arguments: Any = JOB_ARGUMENTS) -> dict[str, Any]:
 # --- one version, both paths ------------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_the_sync_result_and_the_jobs_final_result_carry_the_same_payload(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -240,8 +246,9 @@ def test_the_sync_result_and_the_jobs_final_result_carry_the_same_payload(
     assert sync["version"] == "v1"
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_the_job_runs_through_the_real_job_service_and_its_kept_result_has_the_sync_payload(
-    lamp_arm: Path, job_threshold: None
+    lamp_arm: Path,
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -344,17 +351,15 @@ def test_a_version_under_both_thresholds_runs_in_the_call(
     assert recording.starts == []
 
 
-def test_with_no_job_service_a_large_version_is_assessed_in_the_call(
-    lamp_arm: Path, job_threshold: None
-) -> None:
+@pytest.mark.usefixtures("job_threshold")
+def test_with_no_job_service_a_large_version_is_assessed_in_the_call(lamp_arm: Path) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
     assert assessed_sync(lamp_arm)["version"] == "v1"
 
 
-def test_evidence_digest_has_no_job_path(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None
-) -> None:
+@pytest.mark.usefixtures("job_threshold")
+def test_evidence_digest_has_no_job_path(lamp_arm: Path, recording: RecordingService) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
     result = call(lamp_arm, DIGEST, JOB_ARGUMENTS, Port(recording))
@@ -365,12 +370,12 @@ def test_evidence_digest_has_no_job_path(
 # --- the reported set and the stamp (FR-045, 011 FR-051, FR-062) ---------------------------------------------------
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_the_stamp_lists_exactly_the_files_the_job_opens_each_reported_before_the_start_and_digested_as_read(  # noqa: PLR0913
     lamp_arm: Path,
     recording: RecordingService,
     opened: list[Path],
     seen_through_the_opener: dict[str, list[bytes]],
-    job_threshold: None,
     tmp_path: Path,
 ) -> None:
     sealed(lamp_arm)
@@ -405,11 +410,11 @@ def test_the_stamp_lists_exactly_the_files_the_job_opens_each_reported_before_th
     assert LEDGER in {path for _root, path in opens}
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_a_reported_file_changed_in_place_after_the_start_is_stamped_and_credited_as_the_job_read_it(
     lamp_arm: Path,
     recording: RecordingService,
     seen_through_the_opener: dict[str, list[bytes]],
-    job_threshold: None,
     tmp_path: Path,
 ) -> None:
     sealed(lamp_arm)
@@ -437,8 +442,9 @@ def cite_bundle_in_ledger(root: Path, bundle: str) -> None:
     ledger.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_a_ledger_edited_after_the_start_to_cite_an_unreported_packet_gives_input_unreported_and_no_credit(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -460,8 +466,9 @@ def test_a_ledger_edited_after_the_start_to_cite_an_unreported_packet_gives_inpu
     assert (None, ".benchhand/sealed/checks/v1/extra/manifest.json") not in ended.stamped
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_a_new_seal_landing_after_the_job_starts_does_not_change_the_version_it_assesses(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -477,8 +484,9 @@ def test_a_new_seal_landing_after_the_job_starts_does_not_change_the_version_it_
 # --- the refusals (FR-044) ----------------------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_a_cited_packet_that_does_not_resolve_refuses_the_call_and_starts_no_job(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None
+    lamp_arm: Path, recording: RecordingService
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -495,8 +503,9 @@ def test_a_cited_packet_that_does_not_resolve_refuses_the_call_and_starts_no_job
     assert recording.starts == [], "spec 004 holds no job for it"
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_a_ledger_cited_packet_that_does_not_resolve_is_named_too(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None
+    lamp_arm: Path, recording: RecordingService
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -539,8 +548,9 @@ def test_each_refusal_before_the_path_is_chosen_gives_the_same_finding_on_both_p
 
 
 @pytest.mark.parametrize("refusal", ["contradicts itself", "another subject"])
+@pytest.mark.usefixtures("job_threshold")
 def test_a_digest_that_cannot_form_gives_the_same_findings_on_both_paths(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path, refusal: str
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path, refusal: str
 ) -> None:
     carried_refused_packet(lamp_arm, refusal)
     sync = call(lamp_arm, ASSESS, JOB_ARGUMENTS)
@@ -567,8 +577,9 @@ def completions(root: Path) -> list[dict[str, Any]]:
     return [entry for entry in entries_in(root / AUDIT_PATH) if entry["status"] != "pending"]
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_the_jobs_work_passes_the_chain_with_the_tools_own_descriptor(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -587,8 +598,9 @@ def test_the_jobs_work_passes_the_chain_with_the_tools_own_descriptor(
     assert completion["provenance"] == ended.result["provenance"]
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_the_chains_commit_runs_once_for_the_job_and_a_second_finalise_returns_the_first_bytes(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
@@ -609,9 +621,8 @@ def test_the_chains_commit_runs_once_for_the_job_and_a_second_finalise_returns_t
     assert len(os.listdir(lamp_arm / ".benchhand")) == reads
 
 
-def test_the_job_start_declares_no_idempotency_key(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None
-) -> None:
+@pytest.mark.usefixtures("job_threshold")
+def test_the_job_start_declares_no_idempotency_key(lamp_arm: Path, recording: RecordingService) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
     call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
@@ -635,8 +646,9 @@ def test_the_job_kind_is_in_spec_004_s_registry_and_jobs_start_refuses_it_naming
     assert refused.value.tool == "evidence.assess"
 
 
+@pytest.mark.usefixtures("job_threshold")
 def test_an_input_the_job_read_only_in_part_leaves_the_result_unstamped_rather_than_stamp_a_partial_digest(
-    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
 ) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
