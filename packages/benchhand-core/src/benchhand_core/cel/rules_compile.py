@@ -158,10 +158,12 @@ def provider_unreported() -> Finding:
     return _note(Severity.error, PROVIDER_UNREPORTED, message, _UNREPORTED_ACTION)
 
 
-def provider_unstampable(subject: str, root: str) -> Finding:
-    """The refusal of a run whose provider discovery read ``subject`` under ``root`` at a path the stamp can't
-    carry, such as a project path with a backslash, so the stamp can't name what authorized the write."""
-    message = f"{subject} under the {root} root lies at a path the stamp can't name, so nothing is written"
+def provider_unstampable(subject: str, root: str | None) -> Finding:
+    """The refusal of a run whose stamp would leave out ``subject``, an input that authorizes the write: one read under
+    ``root`` at a path the stamp can't carry, such as a project path with a backslash, or, with no ``root``, one the
+    call's report doesn't name at all."""
+    where = "" if root is None else f" under the {root} root"
+    message = f"{subject}{where} lies at a path the stamp can't name, so nothing is written"
     return _note(Severity.error, PROVIDER_UNSTAMPABLE, message, _UNSTAMPABLE_ACTION)
 
 

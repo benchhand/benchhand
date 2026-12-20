@@ -379,6 +379,39 @@ def test_a_provider_compile_whose_listing_settings_the_stamp_cant_name_is_refuse
     assert envelope["payload"]["bundles"] == []
 
 
+def test_a_provider_compile_whose_manifest_the_opener_names_by_a_drive_like_profiles_path_is_refused(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """In a wheel's layout, with ``benchhand_core`` the package root, a listed policy provider lies under the
+    packaged profiles at ``C:acme/``: the opener names its manifest under the package root by that drive-like path,
+    which the stamp can't carry, though under the provider root its path would be one. The run is refused, and
+    the provider's folder, its old bundle among it, is left byte for byte."""
+    site = tmp_path / "site-packages"
+    wheel(site, monkeypatch)
+    profiles = site / "benchhand_contracts" / "cel"
+    monkeypatch.setattr("benchhand.cli.edge.PACKAGED_PROFILES", profiles)
+    provider = listed_policy(user_config_dir, profiles / "C:acme")
+    listing(provider, "dispatch.celpolicy")
+    (provider / "dispatch.celbundle.json").write_text("an old bundle")
+    before = tree(site)
+
+    args = ["rules", "compile", str(provider), "--json"]
+    result = run(
+        make_edge, monkeypatch, args, cwd=tmp_path, provider=site, package_dir=site / "benchhand_core"
+    )
+
+    envelope = envelope_of(result)
+    assert tree(site) == before
+    assert (result.exit_code, envelope["status"]) == (1, "error"), result.output
+    assert [finding["code"] for finding in envelope["findings"]][0] == "rules.compile.provider_unstampable"
+    assert "the manifest of acme-policy under the package root" in envelope["findings"][0]["message"]
+    assert envelope["payload"]["bundles"] == []
+
+
 def test_the_package_root_of_an_installed_wheel_is_benchhand_core_not_site_packages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -557,6 +590,32 @@ def test_a_registered_policy_provider_gets_its_bundles_and_its_neighbour_none(
     assert [b["bundle"] for b in ours["payload"]["bundles"]] == ["dispatch.celbundle.json"]
     assert [finding["code"] for finding in theirs["findings"]] == ["rules.compile.not_policy_provider"]
     assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE
+
+
+def test_a_settings_file_that_authorizes_nothing_and_the_stamp_cant_name_refuses_no_compile(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """The user's ``benchhand.toml`` lists no provider and links to a contained file whose path has a backslash,
+    which the stamp can't carry: the registered provider's compile still runs, and provenance reports the file it
+    leaves out."""
+    site = tmp_path / "site-packages"
+    provider = registered_policy(site, "acmepolicy", monkeypatch)
+    listing(provider, "dispatch.celpolicy")
+    (user_config_dir / "settings\\local.toml").write_text("# no providers listed here\n")
+    (user_config_dir / "benchhand.toml").symlink_to("settings\\local.toml")
+
+    args = ["rules", "compile", str(provider), "--json"]
+    result = run(make_edge, monkeypatch, args, cwd=tmp_path, provider=site)
+
+    envelope = envelope_of(result)
+    assert result.exit_code == 0, result.output
+    assert [finding["code"] for finding in envelope["findings"]] == ["chain.provenance.field_invalid"]
+    assert [b["bundle"] for b in envelope["payload"]["bundles"]] == ["dispatch.celbundle.json"]
+    assert (provider / "dispatch.celbundle.json").is_file()
 
 
 @pytest.mark.parametrize("kinds", ["policy", "cli"])

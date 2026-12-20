@@ -260,18 +260,21 @@ def check_launch(provider: DiscoveredProvider) -> ProviderFailure | None:
     )
 
 
-def policy_folders(found: Discovery) -> tuple[Path, ...]:
-    """The folder of each policy provider ``found`` holds, runnable or unselected, that the user's settings list or
-    an entry point registers: the folder its manifest lies in, links resolved. A built-in provider and one a name
-    collision refused have none. ``rules compile`` may write a bundle only inside one of them (spec 009, FR-043)."""
+def policy_providers(found: Discovery) -> tuple[DiscoveredProvider, ...]:
+    """Each policy provider ``found`` holds, runnable or unselected, that the user's settings list or an entry point
+    registers. A built-in provider and one a name collision refused are none of them."""
     providers = (*found.providers, *found.unselected)
     return tuple(
-        dict.fromkeys(
-            provider.path.parent
-            for provider in providers
-            if provider.source is not Source.BUILTIN and HookKind.policy in provider.manifest.kinds
-        )
+        provider
+        for provider in providers
+        if provider.source is not Source.BUILTIN and HookKind.policy in provider.manifest.kinds
     )
+
+
+def policy_folders(found: Discovery) -> tuple[Path, ...]:
+    """The folder of each of the ``policy_providers`` of ``found``: the folder its manifest lies in, links resolved.
+    ``rules compile`` may write a bundle only inside one of them (spec 009, FR-043)."""
+    return tuple(dict.fromkeys(provider.path.parent for provider in policy_providers(found)))
 
 
 def provider_roots() -> tuple[Path, ...]:

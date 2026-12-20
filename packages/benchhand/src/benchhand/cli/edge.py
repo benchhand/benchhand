@@ -73,12 +73,14 @@ from benchhand_core.middleware import (
     ProjectBinding,
     ProjectSession,
     RegistryRefused,
+    ReportedInput,
     Surface,
     ToolRegistry,
+    ToolReport,
     build_chain,
-    stampable,
 )
 from benchhand_core.middleware.parse import ArgumentBounds
+from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderFailure, ProviderHost, discovery, failure_finding
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
@@ -603,9 +605,13 @@ def _policy_folders(loaded: LoadedConfig[BenchhandConfig], call: CallState) -> t
     The inputs that decide them go into the call's stamp first (spec 009, FR-058): each ``benchhand.toml`` the
     loader read, the user's file that lists a provider among them, and each manifest the discovery read, the
     manifest that authorizes the write among them, each opened through the call's report and checked against the
-    bytes read before. One that lies outside every root, is gone or changed refuses the call with its finding, and one
-    the stamp can't carry, such as a project path with a backslash that a link resolves to, refuses it with
-    ``rules.compile.provider_unstampable``: no folder is authorized (fail closed)."""
+    bytes read before. One that lies outside every root, is gone or changed refuses the call with its finding. Each
+    input that authorizes a folder, a policy provider's manifest and the settings file that lists it, is then
+    judged by the entry the call's report holds for it, as the provenance step will stamp it (``input_wire``): one
+    the stamp would leave out, such as a project path with a backslash that a link resolves to, or a profiles path
+    that starts like a drive, refuses the call with ``rules.compile.provider_unstampable``, and no folder is
+    authorized (fail closed). Another file the stamp leaves out refuses nothing: provenance reports it with
+    ``chain.provenance.field_invalid``."""
     context = call.context
     root = _resolved(context.provider_root) if context.provider_root is not None else None
     found = discovery.discover(loaded, roots=[] if root is None else [root])
@@ -617,16 +623,48 @@ def _policy_folders(loaded: LoadedConfig[BenchhandConfig], call: CallState) -> t
     )
     files = [settings_file(read, roots) for read in loaded.reads]
     files += [read_file(read, roots) for read in found.reads]
+    before = len(call.report.inputs)
     try:
         open_inputs(call.report, files)
     except InputOutsideRoots:
         return provider_unreported()
     except ProviderFailure as failure:
         return failure_finding(failure, None)
-    for file in files:
-        if not stampable(file.root, file.path):
-            return provider_unstampable(file.subject, "project" if file.root is None else file.root.value)
-    return discovery.policy_folders(found)
+    opened = list(dict.fromkeys(file.real for file in files))  # open_inputs reports each path once, in order
+    entries = call.report.inputs[before:]
+    if len(entries) != len(opened):
+        return provider_unreported()
+    named = dict(zip(opened, entries, strict=True))
+    refused = _unstamped_authority(call.report, discovery.policy_providers(found), loaded.reads, named)
+    return refused if refused is not None else discovery.policy_folders(found)
+
+
+def _unstamped_authority(
+    report: ToolReport,
+    providers: Sequence[discovery.DiscoveredProvider],
+    reads: Sequence[ConfigRead],
+    named: Mapping[Path, ReportedInput],
+) -> Finding | None:
+    """The ``rules.compile.provider_unstampable`` refusal of the first input that authorizes one of ``providers``
+    and that the stamp of ``report`` would leave out, or None when it names each. A provider is authorized by its
+    manifest and, for one the user's settings list, the ``benchhand.toml`` that lists it, found by its folder; each
+    is judged by the entry ``named`` gives its resolved path, the one the call's report opened it as. A file with no
+    entry, an entry the stamp contract refuses, a listed provider whose listing file isn't found, or a report that
+    will carry no stamp at all, is left out."""
+    for provider in providers:
+        authority = [(provider.path, f"the manifest of {provider.name}")]
+        if provider.source is discovery.Source.SETTINGS:
+            listing = [
+                (read.resolved, "a benchhand.toml") for read in reads if read.file.parent == provider.holder
+            ]
+            authority += listing or [(None, "the benchhand.toml that lists it")]
+        for real, subject in authority:
+            entry = None if real is None else named.get(real)
+            if entry is None:
+                return provider_unstampable(subject, None)
+            if report.unstampable is not None or input_wire(entry)[1]:
+                return provider_unstampable(subject, "project" if entry.root is None else entry.root.value)
+    return None
 
 
 def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
