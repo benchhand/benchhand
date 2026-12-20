@@ -536,7 +536,7 @@ class KernelPartStatus(Enum):
 
 class Error(ContractModel):
     """
-    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid
     """
 
     model_config = ConfigDict(
@@ -575,7 +575,7 @@ class KernelPartDiagnostics(ContractModel):
     seconds: Annotated[float | None, Field(ge=0.0)] = None
     error: Error | None = None
     """
-    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid
     """
     warnings: Annotated[
         list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]], Field(max_length=64)
@@ -602,7 +602,7 @@ class KernelPartResult(ContractModel):
     seconds: Annotated[float | None, Field(ge=0.0)] = None
     error: Error | None = None
     """
-    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+    The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid
     """
     warnings: Annotated[
         list[Annotated[str, StringConstraints(min_length=1, max_length=4000)]], Field(max_length=64)

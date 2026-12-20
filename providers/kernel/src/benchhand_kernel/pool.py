@@ -255,14 +255,23 @@ class Pool:
     """Runs parts in workers, each part in its own scratch folder under ``out_dir``.
 
     ``work`` is ``module:function``, imported in each worker after ``sys_path`` is put first on its path.
-    ``workers`` is the count the host granted, or None for the default."""
+    ``workers`` is the count the host granted, or None for the default. ``on_done``, when given, is called with each
+    part's outcome as the part finishes, from the thread that ran it, which is how a part's output reaches the job's
+    log while the other parts still run."""
 
     def __init__(
-        self, out_dir: Path, work: str, *, workers: int | None = None, sys_path: Sequence[str | Path] = ()
+        self,
+        out_dir: Path,
+        work: str,
+        *,
+        workers: int | None = None,
+        sys_path: Sequence[str | Path] = (),
+        on_done: Callable[[PartOutcome], None] | None = None,
     ) -> None:
         self.out_dir = out_dir
         self.work = work
         self.workers = workers
+        self._on_done = on_done
         self.sys_path = [str(each) for each in sys_path]
         self._cancel = threading.Event()
         self._death_read = -1
@@ -301,7 +310,10 @@ class Pool:
         worker: _Worker | None = None
         try:
             while not self._cancel.is_set() and (index := queue.take()) is not None:
-                worker, queue.results[index] = self._attempt(worker, jobs[index])
+                worker, outcome = self._attempt(worker, jobs[index])
+                queue.results[index] = outcome
+                if self._on_done is not None:
+                    self._on_done(outcome)
         except PoolCancelled:
             return
         finally:

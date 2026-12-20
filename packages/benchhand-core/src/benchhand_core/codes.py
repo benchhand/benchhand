@@ -437,6 +437,10 @@ _OWN: Mapping[str, str] = {
     "evidence.csv_unsupported": "a requirement states a result that only a CSV file shows, which isn't evidence",
     "evidence.digest_unavailable": "the acceptance digest of a version can't form, so none is given; the findings before it say why",
     "evidence.hash_mismatch": "an entry cites a file whose hash differs from the one recorded",
+    "evidence.input_unreported": "an evidence assessment job opened a file its starting call didn't report before the start, so nothing is credited",
+    "evidence.input_unstampable": "an evidence assessment read a file whose name a provenance stamp can't hold, so nothing is credited",
+    "evidence.inputs_unresolved": "a packet the version or the ledger cites doesn't resolve before an evidence assessment job starts, so no job starts",
+    "evidence.job_unavailable": "an evidence assessment over the job threshold runs only as a job, and the surface starts none",
     "evidence.level": "an entry's evidence level isn't the level its obligation asks",
     "evidence.no_version": "the project has no sealed version for an evidence tool to read",
     "evidence.physical_claim": "a packet claims physical evidence that its check can't give",
@@ -522,7 +526,9 @@ _OWN: Mapping[str, str] = {
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
     "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
+    "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
+    "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",
     "recheck.comparison_incomplete": "a comparison could not read a path, so the stages it affects need a recheck",
@@ -651,11 +657,14 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 # Registered codes with no emission site that names them. A constant of the chain's findings
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
-# no site names it. When one gets a site, take it out of this list.
+# no site names it. A part error the kernel provider sets (`providers/kernel`, outside this package's scan), which
+# reaches the host in a part's result. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
+        "kernel.model_failed",
+        "kernel.step_invalid",
         "provider.input_unsupported",
         "provider.invalid_request",
         "provider.method_not_found",
