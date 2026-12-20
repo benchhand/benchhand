@@ -87,7 +87,9 @@ def lamp_arm_sealed(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.syspath_prepend(str(CORE_TESTS))
     from record_support import convert  # noqa: PLC0415 (the core tests' folder is on the path only now)
 
-    spec = importlib.util.spec_from_file_location("evidence_fixtures", CORE_TESTS / "record/evidence/conftest.py")
+    spec = importlib.util.spec_from_file_location(
+        "evidence_fixtures", CORE_TESTS / "record/evidence/conftest.py"
+    )
     assert spec is not None and spec.loader is not None
     fixtures = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(fixtures)
@@ -97,7 +99,9 @@ def lamp_arm_sealed(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def stamped_packaged(envelope: dict[str, Any]) -> list[tuple[str, str]]:
     return [
-        (item["root"], item["path"]) for item in envelope["provenance"]["inputs"] if item.get("root") is not None
+        (item["root"], item["path"])
+        for item in envelope["provenance"]["inputs"]
+        if item.get("root") is not None
     ]
 
 
