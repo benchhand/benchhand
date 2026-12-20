@@ -96,7 +96,8 @@ def record_activations(record: Record) -> dict[RuleListKind, list[Activation]]:
     flow = shipped_flow()
     stage = record.product.flow.stage.value
     order = stage_order(flow)
-    facts = bindings(record_facts(record, NoLateFacts()))
+    # No open profile findings: the smoke measures rule-list evaluation, not the profile gate (spec 005, FR-059).
+    facts = bindings(record_facts(record, NoLateFacts(), ()))
     rigor = (record.policy.rigor if record.policy is not None else Rigor.standard).value
     checks = [
         {
