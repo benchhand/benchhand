@@ -70,30 +70,30 @@ permissions:
 # `provider-conformance`) starts only after `fast-gate` passed, so a fast failure takes no heavy runner. `changes`
 # names each plan key's stage in its `stages` output, and `ci-gate` fails when `fast-gate` did not pass.
 #
-# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `test-shard` and `lint` run on the org's self-hosted
-# pool when their selector (the shared select-runner.yml) sees an idle runner at selection time, and on ubuntu-latest
-# otherwise. Another run can take the runner between selection and dispatch, and a routed job then waits for a free
-# slot. `lint` routes on every event through `select-light`. Each test shard has its own heavy selector
-# (`select-tests-<k>`, `min-idle: 1`), so a shard goes to the pool when one heavy runner is idle, whatever the other
-# shards get. The shard selectors never run on a pull request, so the heavy runners stay free for the merge queue,
-# and run on the other events only while the repository variable POOL_TESTS is 'true'. A skipped selector leaves its
-# output empty and its shard on ubuntu-latest. Fork pull requests and Dependabot always get ubuntu-latest (the
-# selector's `untrusted` default), and so does a dispatch on a branch other than `main`. A merge group gets the pool
-# only when its pull request and every one queued ahead of it come from this repository: the selector reads the
-# queue with this run's token, so each selector call grants `contents: read` and `pull-requests: read`, and a failed
-# read gives ubuntu-latest. A missing key (a `workflow_call` caller that passes no secrets), a selector error
-# or an unreachable API also gives ubuntu-latest, unless the repository variable POOL_FORCE is 'true': then a trusted
-# run gets the pool labels with no idle check and no key. POOL_OFF 'true' sends every run to ubuntu-latest and wins
-# over POOL_FORCE (srobroek/ci-workflows docs/select-runner.md). `ci-gate` and `check` never need a selector, and a selector's
-# failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool its oracle check fails in every merge-queue
-# run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort, by the fixed split of ci-workflows v1.8.0
+# (docs/select-runner.md). There is no idle check: a selector hashes the run id, the run attempt and its `job-key` into a
+# bucket (0..99) and sends the job to the org's self-hosted pool when the bucket is below the class's share, else to
+# ubuntu-latest. A routed job queues when the pool has no free slot; that queueing is accepted. `lint` is the light class
+# (`select-light`, `job-key: light`, `POOL_SHARE_LIGHT`, default 100), so it takes the pool on every event. Each test
+# shard has its own heavy selector (`select-tests-<k>`, `job-key: tests-<k>`), so the shards draw independent buckets
+# against `POOL_SHARE` (a repository variable, 25 today): about a quarter of the shards take the pool, whatever the others
+# get. The shard selectors never run on a pull request, so the heavy runners stay free for the merge queue, and run on the
+# other events only while the repository variable POOL_TESTS is 'true'. A skipped selector leaves its output empty and its
+# shard on ubuntu-latest. Fork pull requests and Dependabot always get ubuntu-latest, and so does a dispatch on a branch
+# other than `main`. A merge group gets the pool only when its pull request and every one queued ahead of it come from
+# this repository: the selector reads the queue with this run's token, so each selector call grants `contents: read` and
+# `pull-requests: read`, and a failed read gives ubuntu-latest. A selector error also gives ubuntu-latest, unless the
+# repository variable POOL_FORCE is 'true': then a trusted run gets the pool labels. POOL_OFF 'true' sends every run to
+# ubuntu-latest and wins over POOL_FORCE. The selector needs no App key and no `min-idle` (both are deprecated and ignored).
+# `ci-gate` and `check` never need a selector, and a selector's failure never fails the run. `fuzz` stays on ubuntu-latest:
+# on the pool its oracle check fails in every merge-queue run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
 
 jobs:
   # Nightly only: whether `main` has a commit since the last successful scheduled run of this workflow. With no new
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: srobroek/ci-workflows/.github/workflows/nightly-since.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/nightly-since.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       actions: read
@@ -105,7 +105,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: srobroek/ci-workflows/.github/workflows/plan.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/plan.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
     with:
@@ -163,7 +163,8 @@ jobs:
             echo 'stages={"lint":"fast","wheels":"fast","shards":"fast","tests":"slow","fuzz":"slow","provider-conformance":"slow"}'
           } >> "$GITHUB_OUTPUT"
 
-  # Heavy class: one selector per test shard, `min-idle: 1` each. Best-effort routing, see the top of this file.
+  # Heavy class: one selector per test shard, each with its own `job-key`, so each shard draws its own bucket. Best-effort
+  # routing, see the top of this file.
   # Each selector waits for `fast-gate`, so it checks the pool when its shard can start, and is skipped when the fast
   # stage fails. Never on a pull request: a PR run would take the heavy runners and send the queued groups to hosted runners
   # (owner, 2026-12-19). POOL_TESTS turns the pool on for the other events: the pool caps heavy jobs host-wide, which
@@ -171,80 +172,68 @@ jobs:
   select-tests-1:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
-      min-idle: 1
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: tests-1
 
   select-tests-2:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
-      min-idle: 1
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: tests-2
 
   select-tests-3:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
-      min-idle: 1
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: tests-3
 
   select-tests-4:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
-      min-idle: 1
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: tests-4
 
   select-tests-5:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
-      min-idle: 1
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: tests-5
 
   select-tests-6:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: heavy
-      min-idle: 1
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: tests-6
 
   # The tests, side by side: six shards, with line coverage on a heavy-tier run and without it otherwise.
   # Stays local: test.yml takes one runner for every leg, but each shard reads its own selector, and the shards need
@@ -561,15 +550,13 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
     with:
       class: light
-      min-idle: 1 # lint
-    secrets:
-      app-private-key: ${{ secrets.RUNNER_SELECT_APP_KEY }}
+      job-key: light
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
@@ -675,7 +662,7 @@ jobs:
   fast-gate:
     if: ${{ always() }}
     needs: [changes, lint, wheels, shards]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
@@ -689,7 +676,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
+    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
