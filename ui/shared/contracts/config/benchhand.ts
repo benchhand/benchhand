@@ -10,6 +10,7 @@ export interface BenchhandConfig {
   jobs?: JobSettings;
   assembly?: AssemblySettings;
   record?: RecordSettings;
+  evidence?: EvidenceSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
   envelope?: EnvelopeSettings;
@@ -188,6 +189,19 @@ export interface RecordSettings {
   yaml_max_bytes?: number;
 }
 /**
+ * The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
+ */
+export interface EvidenceSettings {
+  /**
+   * The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_packets?: number;
+  /**
+   * The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_bytes?: number;
+}
+/**
  * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
  */
 export interface ChainSettings {
@@ -343,6 +357,19 @@ export interface RecordSettings1 {
    * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
    */
   yaml_max_bytes?: number;
+}
+/**
+ * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
+ */
+export interface EvidenceSettings1 {
+  /**
+   * The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_packets?: number;
+  /**
+   * The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_bytes?: number;
 }
 /**
  * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)

@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from importlib.resources import files
+from importlib.resources.abc import Traversable
+from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import FlowStage
@@ -31,6 +33,7 @@ from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info
 from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.record.store import RecordRead
+from benchhand_core.storage.observed import note_packaged
 
 StageOutputs = Mapping[str, Stage]
 """Each record document, named relative to design/ as `FlowStage.outputs` names it (a directory ends in /), to the
@@ -63,8 +66,16 @@ class FlowUnreadableError(Exception):
         return error(self.code, FLOW_FILE, "the packaged flow does not read")
 
 
+def _packaged_flow(name: str = FLOW_FILE) -> Traversable:
+    return files("benchhand_core.flow") / "data" / name
+
+
 def _packaged_flow_bytes(name: str = FLOW_FILE) -> bytes:
-    return (files("benchhand_core.flow") / "data" / name).read_bytes()
+    """The packaged flow's bytes, told to the packaged-read observer before anything parses them (FR-045)."""
+    resource = _packaged_flow(name)
+    raw = resource.read_bytes()
+    note_packaged(Path(str(resource)), raw)
+    return raw
 
 
 # Hybrid revision 2, data/hybrid-2.yaml: hybrid revision 1 with layout_freeze's selection-currency requirement and
@@ -100,14 +111,14 @@ def shipped_flow(pin: FlowDefinition | None = None) -> Flow:
     for any other pin (`known_profile`).
 
     The packaged file is parsed and checked against the published flow schema, then built into the generated
-    flow model; it isn't run through `load_flow`, which needs the CEL host and the rule lists of spec 002
-    (`bhn-fl87`, `bhn-6dy`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
+    flow model; it isn't run through `load_flow`, which needs the flow's CEL host adapter of spec 002
+    (`bhn-fl87`). A test shows the loader gives the same map. FlowUnreadableError when it is missing,
     isn't YAML (`flow.load.not_yaml`), uses an alias to a collection or nests too deep (the loader's
     `flow.load.alias_not_allowed` or `flow.load.limit_exceeded`), or breaks the schema or the model (`flow.load.contract`)."""
     name = _PROFILE_FILES.get(_profile_key(pin))
     if name is None:
         raise ValueError("no packaged flow for this profile pin")
-    # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 and bhn-6dy land.
+    # STUB(bhn-vcmi): direct read of the packaged flow; moves to load_flow once bhn-fl87 lands.
     try:
         raw = _packaged_flow_bytes(name)
     except OSError as failure:

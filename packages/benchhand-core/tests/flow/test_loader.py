@@ -40,7 +40,14 @@ from benchhand_core.record.errors import RecordReadError
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, FormatError, parse_yaml
 from cel_expr_python import cel
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
+from .conftest import (
+    PROTOTYPE_FLOW,
+    SyntaxOnlyCel,
+    TypedCel,
+    flow_source,
+    shipped_rule_lists,
+    verified_bundles,
+)
 
 SHIPPED_FLOW = files("benchhand_core.flow") / "data"
 
@@ -1098,14 +1105,14 @@ def test_a_limit_is_tuned_up_to_its_ceiling(flow_folder: Path) -> None:
 
 
 def test_shipped_flow_within_bounds() -> None:
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists, which have the same names.
     for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
         source = (SHIPPED_FLOW / name).read_bytes()
         assert file_bound(name, source) is None, name
-        load = _load_with(PROTOTYPE_FLOW, source)
+        load = _bounded(load_flow(source, cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists()))
         assert load.flow is not None, load.issues
-    for path in sorted(PROTOTYPE_FLOW.glob("*.celpolicy")):
-        assert file_bound(path.name, path.read_bytes()) is None, path.name
+    for path in sorted(SHIPPED_FLOW.iterdir(), key=lambda entry: entry.name):
+        if path.name.endswith(".celpolicy"):
+            assert file_bound(path.name, path.read_bytes()) is None, path.name
 
 
 # The hybrid profile (spec 001, FR-066 to FR-074): the loadable hybrid fixture, seeded with one refusal each.
@@ -1299,10 +1306,10 @@ def test_every_hybrid_refusal_is_reported_in_one_pass(hybrid_folder: Path) -> No
     )
 
 
-def test_the_pinned_check_ids_are_the_prototype_lists() -> None:
-    # STUB(bhn-6dy): the expected set is read from the list literals of the fixture's outputs, never retyped. A
+def test_the_pinned_check_ids_are_the_shipped_checks_by_iteration_list() -> None:
+    # The expected set is read from the list literals of the shipped list's outputs, never retyped. A
     # list literal is a "[" at the start of an output or after +, (, ? or :, not a subscript or an "in" operand.
-    source = yaml.safe_load((PROTOTYPE_FLOW / "checks-by-iteration.celpolicy").read_text(encoding="utf-8"))
+    source = yaml.safe_load((SHIPPED_FLOW / "checks-by-iteration.celpolicy").read_text(encoding="utf-8"))
     listed: set[str] = set()
     for choice in source["rule"]["match"]:
         output = choice["output"]

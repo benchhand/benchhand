@@ -569,6 +569,15 @@ class EvidencePolicy(ContractModel):
     """
 
 
+class OverhangDeg2(RootModel[float]):
+    root: Annotated[float, Field(gt=0.0, lt=90.0)]
+
+
+class OverhangDeg3(StrEnum):
+    calibrated = "calibrated"
+    off = "off"
+
+
 class Processes(ContractModel):
     model_config = ConfigDict(
         extra="forbid",

@@ -124,6 +124,33 @@ precedence = "override"
 SPDX-FileCopyrightText = "World Wide Web Consortium"
 SPDX-License-Identifier = "LicenseRef-W3C-Document-2023"
 
+# The same schemas, copied as test data for the kernel providers' 3MF writer (spec 016, FR-031; the README beside
+# them says where each comes from).
+[[annotations]]
+path = [
+  "providers/kernel/tests/unit/fixtures/3mf-schema/3mf-core.xsd",
+  "providers/kernel/tests/unit/fixtures/3mf-schema/LICENSE.spec_core",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2018, 3MF Consortium"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = [
+  "providers/kernel/tests/unit/fixtures/3mf-schema/opc-contentTypes.xsd",
+  "providers/kernel/tests/unit/fixtures/3mf-schema/opc-relationships.xsd",
+  "providers/kernel/tests/unit/fixtures/3mf-schema/LICENSE.test_suites",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2021, 3MF Consortium"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = "providers/kernel/tests/unit/fixtures/3mf-schema/xml.xsd"
+precedence = "override"
+SPDX-FileCopyrightText = "World Wide Web Consortium"
+SPDX-License-Identifier = "LicenseRef-W3C-Document-2023"
+
 # cel-spec's simple conformance tests in protobuf JSON, exported from @bufbuild/cel-spec 0.6.2 by
 # research/cel-neutral/ts/export_suite.ts. The summary of what the export dropped is derived from it.
 [[annotations]]

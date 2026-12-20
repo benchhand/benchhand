@@ -4,6 +4,14 @@ direction: right
 "aggregate__record_product__profile": {
   class: aggregate
   label: "profile"
+  "record_product__fea": {
+    class: owned
+    label: "fea  «type»"
+    shape: sql_table
+    "enabled": "boolean" { constraint: "req" }
+    "mode": "enum fast|accurate"
+    "fast_band_pct": "number"
+  }
   "record_product__profile": {
     class: owned
     label: "profile  «type»"
@@ -16,14 +24,6 @@ direction: right
     "storage_results_in_git": "boolean"
     "asked": "enum user|asked-accepted-default by key"
     "processes": "object" { constraint: "req" }
-  }
-  "record_product__fea": {
-    class: owned
-    label: "fea  «type»"
-    shape: sql_table
-    "enabled": "boolean" { constraint: "req" }
-    "mode": "enum fast|accurate"
-    "fast_band_pct": "number"
   }
   "record_product__profile__processes": {
     class: owned

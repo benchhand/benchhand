@@ -4,6 +4,17 @@ direction: right
 "aggregate__record_part": {
   class: aggregate
   label: "part"
+  "record_part__parameter_spec": {
+    class: owned
+    label: "parameter_spec  «type»"
+    shape: sql_table
+    "description": "text" { constraint: "req" }
+    "default": "quantity" { constraint: "req" }
+    "min": "quantity" { constraint: "req" }
+    "max": "quantity" { constraint: "req" }
+    "integer": "boolean"
+    "role": "parameter_role = editable|derived" { constraint: "req" }
+  }
   "record_part": {
     class: document
     label: "part  «document»"
@@ -30,6 +41,7 @@ direction: right
     "purchased_class": "purchased_class"
     "bought_geometry": "bought_geometry"
     "parameters": "parameter_spec by key"
+    "parameter_rules": "parameter_rule by key"
   }
   "record_part__manufacture": {
     class: owned
@@ -87,16 +99,12 @@ direction: right
     "artifact": "artifact_path"
     "verified": "source"
   }
-  "record_part__parameter_spec": {
+  "record_part__parameter_rule": {
     class: owned
-    label: "parameter_spec  «type»"
+    label: "parameter_rule  «type»"
     shape: sql_table
-    "description": "text" { constraint: "req" }
-    "default": "quantity" { constraint: "req" }
-    "min": "quantity" { constraint: "req" }
-    "max": "quantity" { constraint: "req" }
-    "integer": "boolean"
-    "role": "parameter_role = editable|derived" { constraint: "req" }
+    "condition": "CelExpression" { constraint: "req" }
+    "message": "text" { constraint: "req" }
   }
 }
 "stub__common_quantity__quantity": {
@@ -130,6 +138,7 @@ direction: right
   link: "./03-intent.svg"
 }
 
+"aggregate__record_part"."record_part__parameter_spec" -> "stub__common_quantity__quantity": "default, min, max [1]" { class: association }
 "aggregate__record_part"."record_part"."procurement" -> "stub__record_drawing__procurement": "procurement [0..1]" { class: association }
 "aggregate__record_part"."record_part"."drawing" -> "stub__record_drawing__part_drawing": "drawing [0..1]" { class: association }
 "aggregate__record_part"."record_part__manufacture"."mesh" -> "aggregate__record_part"."record_part__manufacture__mesh": "mesh [0..1]" { class: composition }
@@ -141,5 +150,5 @@ direction: right
 "aggregate__record_part"."record_part__bought_step"."verified" -> "stub__record_common__source": "verified [0..1]" { class: association }
 "aggregate__record_part"."record_part__bought_geometry"."step" -> "aggregate__record_part"."record_part__bought_step": "step [0..1]" { class: composition }
 "aggregate__record_part"."record_part"."bought_geometry" -> "aggregate__record_part"."record_part__bought_geometry": "bought_geometry [0..1]" { class: composition }
-"aggregate__record_part"."record_part__parameter_spec" -> "stub__common_quantity__quantity": "default, min, max [1]" { class: association }
 "aggregate__record_part"."record_part"."parameters" -> "aggregate__record_part"."record_part__parameter_spec": "parameters [0..*]" { class: composition }
+"aggregate__record_part"."record_part"."parameter_rules" -> "aggregate__record_part"."record_part__parameter_rule": "parameter_rules [0..*]" { class: composition }

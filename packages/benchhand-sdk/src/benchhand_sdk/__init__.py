@@ -10,7 +10,9 @@
   and ``HoleError``, a bore it refuses to measure.
 - :mod:`benchhand_sdk.components`: ``bind``, a part's solids bound to its declared components.
 - :mod:`benchhand_sdk.fonts`: ``font_path``, the pinned font of a part's text (FR-027).
-- :mod:`benchhand_sdk.warnings`: ``carry_warnings``, the SDK's warnings in a part's result (FR-046).
+- :mod:`benchhand_sdk.warnings`: the kernel's Boolean warnings, and ``carry_warnings``, the SDK's warnings in a
+  part's result (FR-046).
+- :mod:`benchhand_sdk.report`: the ``report(...)`` hook that hands a part's values to its build record.
 
 The names below are the stable imports; the modules are imported as ``benchhand_sdk.<module>``. No module loads a kernel when it is imported: OCP, CadQuery and build123d
 load only when an edit runs, from the environment the model runs in. The printed-thread helper,

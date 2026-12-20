@@ -44,6 +44,8 @@ MANIFEST_NAME = "benchhand-provider.toml"
 INPUTS_NAME = "conformance-inputs.json"
 LONG_OPERAND_OPTIONS = frozenset({"--check-hash-based-pycs"})
 """The long options of ``python`` whose operand is the next argument."""
+SKIPPED = -1
+"""The status of a provider the run didn't start; it counts as no failure and no pass."""
 REFERENCE = Path(__file__).resolve().parents[3] / "packages" / "benchhand-provider" / "examples" / "echo"
 
 
@@ -128,6 +130,24 @@ def run_provider(manifest_path: Path, timers: Timers | None, only: list[str] | N
     return manifest["name"], report.exit_code, report.to_text()
 
 
+def _skipped_for_freecad(manifest_path: Path) -> str | None:
+    """The name of a built-in provider of environment kind ``freecad``, which this run can't start: it needs
+    FreeCAD's Python. Spec 015's tests run the kit against it with a stand-in ``freecadcmd``. A manifest that can't be
+    read isn't skipped, so ``run_provider`` reports it."""
+    try:
+        manifest = load_manifest(manifest_path)
+    except (SuiteError, OSError, ValueError):
+        return None
+    environment = manifest.get("environment")
+    if isinstance(environment, dict) and environment.get("kind") == "freecad":
+        return str(manifest["name"])
+    return None
+
+
+def _exit_line(name: str, status: int) -> str:
+    return f"{name}: skipped" if status == SKIPPED else f"{name}: exit {status}"
+
+
 def run_all(
     builtin: Path,
     reference: Path = REFERENCE,
@@ -142,10 +162,16 @@ def run_all(
     statuses: list[tuple[str, int]] = []
     for manifest in manifests:
         label = "reference provider" if manifest.parent == reference else "built-in provider"
+        if (skipped := _skipped_for_freecad(manifest)) is not None:
+            out(
+                f"\n== {skipped} ({label}, {manifest})\nskipped: it runs under FreeCAD's Python, which this run lacks"
+            )
+            statuses.append((skipped, SKIPPED))
+            continue
         name, status, text = run_provider(manifest, timers, only)
         out(f"\n== {name} ({label}, {manifest})\n{text}")
         statuses.append((name, status))
-    out("\n" + "\n".join(f"{name}: exit {status}" for name, status in statuses))
+    out("\n" + "\n".join(_exit_line(name, status) for name, status in statuses))
     return max(status for _, status in statuses)
 
 

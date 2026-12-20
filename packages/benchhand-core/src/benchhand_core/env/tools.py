@@ -10,28 +10,35 @@ spec 008's machine finding lands (bhn-xl9n) the checks stay in the payload, with
 
 The body reports its inputs to the call's ``ToolReport`` (FR-058): each configuration file the loader read, through
 the run's inputs, and ``design/product.yaml`` when the FEA gate read it, under the project, with the digest of the
-bytes it read. The provider manifests, the supported FreeCAD list and the host configurations are not read yet: their
-owners' checks are placeholders that read nothing (spec 010, spec 28, spec 41), so nothing of them is reported.
-STUB(bhn-grp9): the manifest and environment checks report them when spec 010's runtime lands.
+bytes it read. The provider manifests and the host configurations are not read yet: their owners' checks read nothing
+(spec 010, spec 41), so nothing of them is reported. STUB(bhn-grp9): the manifest and environment checks report them
+when spec 010's runtime lands. The FreeCAD check reads spec 28's supported list, but gets no report here: it names the
+list under the ``package`` root as ``freecad/freecad-versions.toml``, the ``benchhand_core`` folder, while the edge's
+``package`` root is the ``benchhand`` folder, so the report would refuse it and leave the check ``unknown``.
+STUB(bhn-mfw8): the stamp lists the list once the ``package`` root holds it.
 
 It installs, downloads and starts nothing (FR-023), and reads no environment variable of its own: the edge gives the
-environment its one probe, ``uv --version``, runs in."""
+environment its probes, ``uv --version`` and the FreeCAD lookup's ``--version``, run in. ``--allow-unsupported``
+reaches the FreeCAD check (FR-029)."""
 
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from pathlib import Path
 
 from benchhand_contracts.models.env.doctor_schema import DoctorInput, DoctorReport, DoctorStatus
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.freecad.host import Host
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.middleware.build import RunInputs
 from benchhand_core.record.rules import run_limits
 
 from .checks import ConfigCheck, phase3_sources
 from .doctor import DoctorService
+from .freecad_check import FreeCADCheck
 
 __all__ = ["VERDICT_OF_STATUS", "env_doctor_body"]
 
@@ -74,18 +81,21 @@ def env_doctor_body(inputs: RunInputs) -> ToolBody:
     """The body of ``env.doctor``. It builds its sources on each call, from the call's project root."""
 
     def body(call: CallState) -> Envelope:
-        _arguments(call)
+        arguments = _arguments(call)
         inputs.report_config(call)
         reads: dict[str, bytes] = {}
+        freecad = FreeCADCheck(
+            replace(Host.current(), environ=dict(inputs.environ)),
+            allow_unsupported=arguments.allow_unsupported,
+        )
         sources = phase3_sources(
             environ=inputs.environ,
             config=ConfigCheck(inputs.config_findings, inputs.limits),
             project_root=call.context.project_root,
+            freecad=freecad,
             on_read=reads.__setitem__,
         )
         service = DoctorService(sources, benchhand_version=call.context.benchhand_version)
-        # STUB(bhn-mfw8): no FreeCAD lookup exists, so no run finds an unlisted version and results_unknown stays
-        # false; ``allow_unsupported`` takes effect with spec 28's check (FR-029).
         with run_limits.in_force(yaml_bytes=inputs.yaml_max_bytes):  # the FEA check reads product.yaml
             report = service.run()
         if call.context.project_root is not None:

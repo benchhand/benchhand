@@ -14,7 +14,7 @@ rigor or both. A finding never quotes a record string (FR-082).
 
 The kinds and their names, as the prototype's `flow_profile_gate.conflicts` gave them:
 
-- `fea_off`: FEA off against a requirement whose verification step is `fea`, or an authored case under
+- `fea_off`: FEA off against a requirement whose verification step is `fea`, or an authored FEA case under
   `design/analysis/cases/` (`cases.authored_cases`);
 - `stack_up_off`: stack-up off against a critical interface;
 - `fea_without_critique`: FEA on against a light or no critique;
@@ -25,10 +25,11 @@ The kinds and their names, as the prototype's `flow_profile_gate.conflicts` gave
 - `safety_off`, `regulated_off`: any off or light answer under a safety-critical service class, or under the
   regulated rigor of design/policy.yaml.
 
-The prototype read an authored case's `case.yaml` to tell an FEA case from a stack-up case. The check lists the
-case folder only and parses no case, and a case folder declares no type the listing could see, so every authored
-case counts as an FEA case: an interface that cites a case as its stack-up case doesn't exempt it, since a stale or
-mistaken citation would hide an FEA case.
+The prototype read an authored case's `case.yaml` to tell an FEA case from a stack-up case, and so does the check
+(`cases.authored_cases`, a bounded read): a case whose `contributors` is a list and that names no key of the FEA format
+is a stack-up case and conflicts with nothing. A case that can't be told apart, or whose `case.yaml` doesn't read, stays a conflict.
+An interface that cites a case as its stack-up case doesn't exempt it, since a stale or mistaken citation would hide an
+FEA case.
 
 Every function takes the documents as their files state them (`as_json`) and reads a value of the wrong shape as
 absent, so no input crashes it (FR-047)."""
@@ -261,8 +262,9 @@ def pip_play_too_tight(record: Record) -> Iterator[Finding]:
             yield conflict("pip_play_too_tight", place, others, why, _label(interface))
 
 
-def _off_answers(record: Record) -> Iterator[tuple[Where, str]]:
-    """Each answer of the profile that turns a check off or makes it light: its path from the root, its value."""
+def off_answers(record: Record) -> Iterator[tuple[Where, str]]:
+    """Each answer of the profile that turns a check off or makes it light: its path from the root, its value. The
+    flow activation reads each one as a setting that turns a check off (spec 001, RecordFacts `flow.profile`)."""
     if _fea_enabled(record) is False:
         yield (*PROFILE, "fea", "enabled"), "off"
     for path, value in OFF_ANSWERS:
@@ -289,7 +291,7 @@ def strict_off(record: Record) -> Iterator[Finding]:
     name = " and ".join(kind for kind, _place, _words in reasons)
     words = " and ".join(words for _kind, _place, words in reasons)
     verb = "leaves" if len(reasons) == 1 else "leave"
-    for field_at, value in _off_answers(record):
+    for field_at, value in off_answers(record):
         why = (
             f"flow.profile answers {value} at {pointer(*field_at)}, and {words} {verb} no check off or light"
         )

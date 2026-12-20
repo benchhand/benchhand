@@ -4,11 +4,12 @@
 
 """``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), the helpers a source uses to build
 a ``DoctorCheck``, and the Phase 3 sources of research R7: ``uv``, ``config``, the ``fea.solver`` gate and the
-placeholders of the owners that aren't installed yet. The check and report shapes are the generated
-``env/doctor`` models (ADR-0017).
+placeholders of the owners that aren't installed yet. The FreeCAD check is spec 28's, in ``freecad_check``. The
+check and report shapes are the generated ``env/doctor`` models (ADR-0017).
 
 Each source declares how it inspects (FR-066; security S6): ``probe`` is ``None`` for a passive check, which reads
-a file or looks up a path, or the one named local probe it runs. Only ``uv`` runs a probe, ``uv --version``; no
+a file or looks up a path, or the one named local probe it runs. Only ``uv`` (``uv --version``) and the FreeCAD
+check (``<freecad> --version``, run by spec 28's lookup) run a probe; no
 source uses the network or imports provider code. A check's reason and facts hold fixed text, finding codes and
 the values a check owns, never a host path, a record or configuration value or the system's own text. The
 reasons and fixes beyond the contract's examples are provisional (bhn-cegg)."""
@@ -395,29 +396,29 @@ CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider",
 """Swap bhn-f2gy."""
 VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
 """Spec 39, Phase 5; not required."""
-FREECAD_PLACEHOLDER = _owner_missing("freecad", "FreeCAD", "freecad-runtime", False, "FreeCAD runtime")
-"""Spec 28, swap bhn-mfw8; not required (ledger 009-Q4), so its status never changes the report (FR-028 case 1)."""
 
 
-def phase3_sources(  # noqa: PLR0913  (each source takes only what it needs, all by keyword)
+def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only and named
     *,
     environ: Mapping[str, str],
     config: ConfigCheck,
     project_root: Path | None,
+    freecad: CheckSource,
     providers: Sequence[CheckSource] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
     on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
     """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
-    (``provider_checks``). ``host.<harness>`` has no source until spec 41 (Phase 6). ``on_read`` is given the
-    project-relative path and the bytes of each project file a source read, so the caller can report them to
-    the call's provenance (FR-058)."""
+    (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
+    ``--allow-unsupported`` flag and the call's report. ``host.<harness>`` has no source until spec 41 (Phase 6).
+    ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
+    caller can report them to the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
         config,
         *providers,
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,
-        FREECAD_PLACEHOLDER,
+        freecad,
         FeaSolverCheck(project_root, on_read),
     )

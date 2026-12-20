@@ -19,6 +19,7 @@ from typing import Any
 
 import benchhand_core.providers.builtin as builtin_package
 import pytest
+import yaml
 from benchhand_contracts import violations
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from benchhand_provider.conformance import Timers, load_inputs, load_manifest, run_conformance
@@ -216,7 +217,21 @@ def test_a_built_in_without_kit_inputs_is_refused_before_it_starts_and_exits_2(
 def test_the_built_in_folder_is_the_package_data_of_benchhand_core_providers_builtin() -> None:
     assert BUILTIN_PACKAGE == "benchhand_core.providers.builtin"
     assert builtin_root() == Path(builtin_package.__file__).resolve().parent
-    assert builtin_manifests(builtin_root()) == []
+    assert [path.parent.name for path in builtin_manifests(builtin_root())] == ["freecad"]
+
+
+def test_a_built_in_of_environment_kind_freecad_is_listed_as_skipped_and_neither_passes_nor_fails_the_recipe(
+    echo_run: tuple[int, str],
+) -> None:
+    """It can't start without FreeCAD's Python, and it has no kit inputs yet (spec 015, T013): the run says so."""
+    status, out = echo_run
+    assert status == 0, out
+    assert "1 built-in providers, and the reference provider" in out
+    assert re.search(
+        r"^== freecad \(built-in provider, .*benchhand-provider\.toml\)\nskipped: ", out, re.MULTILINE
+    )
+    assert "\nfreecad: skipped\n" in out
+    assert "freecad: exit" not in out
 
 
 def test_a_manifest_at_any_depth_under_the_built_in_folder_is_listed(tmp_path: Path) -> None:
@@ -278,7 +293,8 @@ def test_a_case_without_a_manifest_runs_nothing_and_exits_2(capsys: pytest.Captu
 def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
     justfile = (ROOT / "justfile").read_text(encoding="utf-8")
     assert re.search(
-        r"^provider-conformance:\n    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance$",
+        r"^\[positional-arguments\]\nprovider-conformance \*args:\n"
+        r'    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "\$@"$',
         justfile,
         re.MULTILINE,
     )
@@ -287,12 +303,13 @@ def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
     assert "provider-conformance" in checks.group(1).split()
 
 
-def test_the_ci_workflow_runs_the_recipe_and_the_check_job_needs_it() -> None:
+def test_the_ci_workflow_runs_the_recipe_and_the_gate_needs_it() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert re.search(r"^        run: just provider-conformance$", workflow, re.MULTILINE)
-    needs = re.search(r"^    needs: \[([^\]]*)\]$", workflow, re.MULTILINE)
-    assert needs is not None
-    assert "provider-conformance" in [n.strip() for n in needs.group(1).split(",")]
+    jobs = yaml.safe_load(workflow)["jobs"]
+    assert "provider-conformance" in jobs["ci-gate"]["needs"]
+    # Hosted (#711), and in the heavy tier only: the plan leaves it out of a pull request and a merge group.
+    assert jobs["provider-conformance"]["runs-on"] == "ubuntu-latest"
 
 
 # The reference provider's files ----------------------------------------------------------------

@@ -162,22 +162,44 @@ def test_the_lock_check_exits_0_on_the_committed_locks(capsys: pytest.CaptureFix
     assert capsys.readouterr().err == ""
 
 
-def test_the_lock_check_exits_1_after_one_pin_is_edited(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(
+    ("requirement", "moved"),
+    [("bd_warehouse==0.4.0", "0.3.0"), ("bd_materials==0.2.6", "0.2.5")],
+)
+def test_the_lock_check_exits_1_after_either_bd_pin_is_edited(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], requirement: str, moved: str
 ) -> None:
+    locked = requirement.replace("_", "-")
     copy = _copy(tmp_path)
     assert cli.main(["lock", "--check", "--frozen", "--root", str(copy)]) == 0
     lock = copy / "manifests" / "locks" / "kernel-build123d.txt"
     text = lock.read_text(encoding="utf-8")
-    assert "bd-warehouse==0.4.0 \\\n" in text
-    lock.write_text(text.replace("bd-warehouse==0.4.0 \\\n", "bd-warehouse==0.3.0 \\\n"), encoding="utf-8")
+    assert f"{locked} \\\n" in text
+    name = locked.partition("==")[0]
+    lock.write_text(text.replace(f"{locked} \\\n", f"{name}=={moved} \\\n"), encoding="utf-8")
 
     assert cli.main(["lock", "--check", "--frozen", "--root", str(copy)]) == 1
     assert capsys.readouterr().err.splitlines() == [
         "kernel-lock: kernel-build123d.txt isn't the export of its uv.lock",
         "kernel-lock: kernel-build123d.toml: its lock sha256 isn't the sha256 of kernel-build123d.txt",
-        "kernel-lock: kernel-build123d.toml: kernel-build123d.txt doesn't pin bd_warehouse==0.4.0",
+        f"kernel-lock: kernel-build123d.toml: kernel-build123d.txt doesn't pin {requirement}",
     ]
+
+
+def test_the_build123d_lock_pins_bd_warehouse_and_bd_materials_with_wheel_hashes() -> None:
+    resolved = {
+        dist.name: dist
+        for dist in parse_resolved_set(
+            (LOCKS / "kernel-build123d.txt").read_text(encoding="utf-8"),
+            default_index="https://pypi.org/simple",
+        )
+    }
+    assert (resolved["bd-warehouse"].version, resolved["bd-materials"].version) == ("0.4.0", "0.2.6")
+    for name in ("bd-warehouse", "bd-materials"):
+        assert len(resolved[name].sha256) == 2, name
+    manifest = tomllib.loads((MANIFESTS / "kernel-build123d.toml").read_text(encoding="utf-8"))
+    dependencies = manifest["environment"]["dependencies"]
+    assert {"bd_warehouse==0.4.0", "bd_materials==0.2.6"} <= set(dependencies)
 
 
 def test_the_lock_check_exits_1_when_a_manifest_pin_differs_from_its_lock_project(

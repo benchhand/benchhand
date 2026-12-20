@@ -180,6 +180,7 @@ NOT_SENT: dict[str, str] = {
     "KernelBuildOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelBuildPartsOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelPartResult": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
+    "KernelPartDiagnostics": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelBuildAssembleOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",
     "KernelExportInput": "it is inside the open `input` of a kernel hook, which the host carries as it is (FR-063)",
     "KernelExportOutput": "it is inside the open `output` of a kernel hook result, which the host carries as it is (FR-063)",

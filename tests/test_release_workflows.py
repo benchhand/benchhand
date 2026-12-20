@@ -291,6 +291,16 @@ def test_a_called_workflow_takes_no_commit_input(name: str) -> None:
     assert "sha" not in call.get("inputs", {})
 
 
+def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
+    # GitHub checks a called workflow's grants before any job starts, so a job that never runs on a tag push (the
+    # nightly check, a selector's merge-queue read) still needs its scopes on the call.
+    granted = JOBS["ci"]["permissions"]
+    enough = {"read": ("read", "write"), "write": ("write",)}
+    for name, job in workflow("ci.yml")["jobs"].items():
+        for scope, level in (job.get("permissions") or {}).items():
+            assert granted.get(scope) in enough[level], f"{name}: {scope}"
+
+
 def test_ci_is_called_with_no_inputs() -> None:
     assert workflow("ci.yml")[True]["workflow_call"] is None
     assert "with" not in JOBS["ci"]

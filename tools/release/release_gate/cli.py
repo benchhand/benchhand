@@ -7,7 +7,11 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tomllib
 from collections.abc import Sequence
@@ -59,9 +63,34 @@ def _stamp(args: argparse.Namespace) -> int:
     return 0
 
 
+RUNTIME_CHILD = "RELEASE_GATE_RUNTIME_CHILD"
+"""Set in the ``uv run`` child of ``check-dist``, which must not start another."""
+
+
+def _in_workspace(args: argparse.Namespace) -> int:
+    """``check-dist`` again, under ``uv run`` in the workspace at ``args.root``, where the FreeCAD lock's runtime
+    parser (``benchhand_core``) imports. The release workflow calls ``check-dist`` with a bare ``python3``."""
+    uv = shutil.which("uv")
+    if uv is None or os.environ.get(RUNTIME_CHILD):
+        print(
+            "release-gate: benchhand_core doesn't import, so the FreeCAD lock can't be read", file=sys.stderr
+        )
+        return 1
+    root = args.root.resolve()
+    command = [uv, "run", "--frozen", "--package", "benchhand-core", "python", "-m", "release_gate"]
+    command += ["check-dist", str(args.dist.resolve()), args.version, "--root", str(root)]
+    env = {**os.environ, RUNTIME_CHILD: "1", "PYTHONPATH": str(root / "tools" / "release")}
+    return subprocess.run(command, cwd=root, env=env, check=False).returncode  # noqa: S603 - a fixed argv
+
+
 def _check_dist(args: argparse.Namespace) -> int:
+    freecad = (args.root / dist.CORE_SOURCE / dist.FREECAD_BUILTIN / dist.MANIFEST_FILE).is_file()
+    if freecad and importlib.util.find_spec("benchhand_core") is None:
+        return _in_workspace(args)
     packages = set(dist.workspace_packages(args.root))
     problems = dist.check_dist(args.dist, args.version, packages)
+    if freecad:
+        problems += dist.check_freecad_dist(args.dist, args.version)
     for problem in problems:
         print(f"release-gate: {problem}", file=sys.stderr)
     if not problems:

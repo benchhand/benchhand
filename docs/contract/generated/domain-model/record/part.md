@@ -6,7 +6,7 @@ One part's record, design/parts/\<PN>/part.yaml: identity and revision, material
 
 ## Diagrams
 
-41 types in 6 diagrams.
+42 types in 6 diagrams.
 
 ### 1. `part`
 
@@ -16,6 +16,9 @@ Relationships in diagram 1:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
+| parameter_spec | association via `default` | quantity (common/quantity) | 1 |
+| parameter_spec | association via `min` | quantity (common/quantity) | 1 |
+| parameter_spec | association via `max` | quantity (common/quantity) | 1 |
 | part | association via `procurement` | procurement (record/drawing) | 0..1 |
 | part | association via `drawing` | part_drawing (record/drawing) | 0..1 |
 | part.manufacture | composition via `mesh` | part.manufacture.mesh | 0..1 |
@@ -27,10 +30,8 @@ Relationships in diagram 1:
 | bought_step | association via `verified` | source (record/common) | 0..1 |
 | bought_geometry | composition via `step` | bought_step | 0..1 |
 | part | composition via `bought_geometry` | bought_geometry | 0..1 |
-| parameter_spec | association via `default` | quantity (common/quantity) | 1 |
-| parameter_spec | association via `min` | quantity (common/quantity) | 1 |
-| parameter_spec | association via `max` | quantity (common/quantity) | 1 |
 | part | composition via `parameters` | parameter_spec | 0..* |
+| part | composition via `parameter_rules` | parameter_rule | 0..* |
 
 ### 2. `operation`
 
@@ -162,6 +163,21 @@ Types of other contracts, drawn as stubs: [`common/quantity`](../common/quantity
 
 ## Types
 
+### `parameter_spec`
+
+In diagram 1.
+
+One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `description` | `text` | yes | what the parameter sets |
+| `default` | `quantity` | yes | the value the part is built with |
+| `min` | `quantity` | yes | the smallest value a user may set |
+| `max` | `quantity` | yes | the largest value a user may set |
+| `integer` | `boolean` | no | whether the value must be whole in its stated unit |
+| `role` | `parameter_role = editable\|derived` | yes |  |
+
 ### `part`
 
 In diagram 1.
@@ -190,6 +206,7 @@ In diagram 1.
 | `purchased_class` | `purchased_class` | no |  |
 | `bought_geometry` | `bought_geometry` | no |  |
 | `parameters` | `parameter_spec by key` | no | The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id |
+| `parameter_rules` | `parameter_rule by key` | no | The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id |
 
 ### `part.manufacture`
 
@@ -267,20 +284,16 @@ The STEP that models a bought part, identified by its sha256: a supplier STEP, o
 | `artifact` | `artifact_path` | no | the committed STEP file, when the supplier's terms allow it |
 | `verified` | `source` | no | for a generated STEP: the maker's verification of it. The second conditional holds its url, when it names one, to Common.public_url, so it carries no userinfo; Common.source's url is left as it is |
 
-### `parameter_spec`
+### `parameter_rule`
 
 In diagram 1.
 
-One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `description` | `text` | yes | what the parameter sets |
-| `default` | `quantity` | yes | the value the part is built with |
-| `min` | `quantity` | yes | the smallest value a user may set |
-| `max` | `quantity` | yes | the largest value a user may set |
-| `integer` | `boolean` | no | whether the value must be whole in its stated unit |
-| `role` | `parameter_role = editable\|derived` | yes |  |
+| `condition` | `CelExpression` | yes | a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards |
+| `message` | `text` | yes | what a false condition reports |
 
 ### `operation`
 
