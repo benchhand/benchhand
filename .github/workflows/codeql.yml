@@ -25,7 +25,7 @@ permissions:
 
 jobs:
   codeql:
-    uses: srobroek/ci-workflows/.github/workflows/codeql.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    uses: srobroek/ci-workflows/.github/workflows/codeql.yml@e2601ee30bda150d674c72f3210d7fdfb3098dbf # v1.6.0
     permissions:
       contents: read
       security-events: write
