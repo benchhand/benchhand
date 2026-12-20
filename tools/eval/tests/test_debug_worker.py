@@ -9,6 +9,7 @@ worker's own ``_reply`` over real project folders and the real ``build_edge``.""
 from __future__ import annotations
 
 import gc
+import importlib
 import importlib.util
 import weakref
 from pathlib import Path
@@ -85,8 +86,7 @@ def test_a_project_served_again_keeps_its_edge_and_is_dropped_last(
 def lamp_arm_sealed(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """The reference lamp-arm record converted to ``root``, with v1 sealed, by the fixtures of the core tests."""
     monkeypatch.syspath_prepend(str(CORE_TESTS))
-    from record_support import convert  # noqa: PLC0415 (the core tests' folder is on the path only now)
-
+    convert = importlib.import_module("record_support").convert  # on the path only now
     spec = importlib.util.spec_from_file_location(
         "evidence_fixtures", CORE_TESTS / "record/evidence/conftest.py"
     )
