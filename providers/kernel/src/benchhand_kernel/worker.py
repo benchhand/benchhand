@@ -11,7 +11,8 @@ the worker imports it once at ``init``, after it puts the pool's ``sys_path`` en
 For each part the worker:
 
 1. makes the part's scratch folder its working directory, so a relative path a model writes lands there;
-2. points descriptors 1 and 2 at a pipe of its own and drains it, keeping at most ``KEEP_BYTES`` per part with each
+2. points descriptors 1 and 2 at a pipe of its own and drains it, flushing Python's streams and C stdio before it
+   gives them back, so a part's buffered output stays the part's; it keeps at most ``KEEP_BYTES`` per part with each
    line cut at ``LINE_BYTES``, both counted in the UTF-8 of the text returned and cut on a character boundary, so a
    model's output never reaches the pool's pipes and never grows without bound. The drain thread owns the pipe's
    read end; when it hasn't finished by ``DRAIN_JOIN_S``, because a helper still holds the pipe, the worker is
@@ -28,6 +29,7 @@ This contains ordinary mistakes and is not a sandbox (ADR-0026)."""
 
 from __future__ import annotations
 
+import ctypes
 import importlib
 import json
 import os
@@ -58,7 +60,7 @@ Streams = tuple[TextIO | None, TextIO | None]
 DRAIN_STUCK = "output drain: a helper still holds the part's output pipe"
 
 
-def _fit(text: str, limit: int) -> tuple[str, int]:
+def fit(text: str, limit: int) -> tuple[str, int]:
     """``text`` cut to at most ``limit`` bytes of UTF-8 on a character boundary, and its size in those bytes."""
     data = text.encode("utf-8")
     if len(data) <= limit:
@@ -90,7 +92,7 @@ class Lines:
         if self._dropping:
             self._dropping = False
             return
-        text, size = _fit(line.decode("utf-8", "replace"), LINE_BYTES)
+        text, size = fit(line.decode("utf-8", "replace"), LINE_BYTES)
         if self._size + size + 1 <= KEEP_BYTES:
             self._kept.append(text)
             self._size += size + 1
@@ -145,7 +147,30 @@ class Capture:
             return self._lines.text(), not self._thread.is_alive()
 
 
+def _libc() -> Any:
+    """The C library this process runs on, or None when ctypes can't load it."""
+    try:
+        return ctypes.CDLL(None)
+    except (OSError, TypeError):  # TypeError: a platform where no handle names the process itself
+        return None
+
+
+_LIBC = _libc()
+
+
+def flush_native() -> None:
+    """Flush every C stdio stream of the process, ``fflush(NULL)``. A kernel or an extension that prints through C
+    stdio buffers it when descriptor 1 is a pipe, and the buffer would reach whatever descriptor 1 is when it next
+    flushes: the next part's capture, or the worker's own stream."""
+    flush = getattr(_LIBC, "fflush", None)
+    if flush is not None:
+        flush(None)
+
+
 def restore_descriptors(saved: tuple[int, int]) -> None:
+    """Give descriptors 1 and 2 back to ``saved``, after flushing C stdio, so what a part wrote through it stays
+    with the part."""
+    flush_native()
     os.dup2(saved[0], 1)
     os.dup2(saved[1], 2)
 

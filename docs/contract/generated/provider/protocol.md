@@ -1510,7 +1510,7 @@ Type: object
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `status` | [`KernelPartStatus`](#kernelpartstatus) | yes |  |
 | `seconds` | number | no | `minimum: 0` |
-| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `error.code` | [`KernelCode`](#kernelcode) | yes | `not: {"const": "kernel.agreement_unknown"}` |
 | `error.message` | [`KernelText`](#kerneltext) | yes |  |
 | `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |
@@ -1559,7 +1559,7 @@ Type: object
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `status` | [`KernelPartStatus`](#kernelpartstatus) | yes |  |
 | `seconds` | number | no | `minimum: 0` |
-| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `error` | object | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `error.code` | [`KernelCode`](#kernelcode) | yes | `not: {"const": "kernel.agreement_unknown"}` |
 | `error.message` | [`KernelText`](#kerneltext) | yes |  |
 | `error.file` | string | no | The file, relative to the project root `minLength: 1`, `maxLength: 4096`, `pattern: "^[^/\\\\][^\\\\]*$"`, `not: {"pattern": "(^\|/)\\.\\.(/\|$)"}` |

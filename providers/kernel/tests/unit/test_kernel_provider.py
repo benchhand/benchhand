@@ -90,7 +90,6 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
 
 
 UNSERVED = [
-    ("kernel/build", "call", "the parts stage of kernel/build"),
     ("kernel/build", "outside", "the assemble stage of kernel/build"),
     ("kernel/export", "call", "kernel/export"),
     ("kernel/inspect", "call", "the step_query operation of kernel/inspect"),
