@@ -21,7 +21,9 @@ measured against the run's result bound, and cut again when the steps after the 
 Every step call and the body are isolated (FR-031, FR-061). A step that raises, or that removes the call's
 envelope, has its changes to the call undone, gets the outcome of ``failures.step_failed`` and acts in no later
 pass of that call. A body that raises gives the error envelope of ``failures.tool_failed``, which then takes
-the outbound and commit passes like any envelope.
+the outbound and commit passes like any envelope. A body whose result already carries the cut's marks (``truncated``
+or a ``synthetic`` finding), which only the chain's own cut sets, is withheld the same way, as
+``chain.result.already_cut``, before the chain's cut runs; ``result.retrieve`` alone may return them.
 
 No step may change the validated arguments or input (FR-067). An inbound step that changes either in place has its
 changes undone and the call ends with ``chain.arguments_changed``, before the body runs; a change the body or a
@@ -528,7 +530,31 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     # The body's own change to its arguments isn't credited as its input: the stamp, the audit and the cache take
     # the validated value (FR-067).
     run.held.settle(run.call)
+    if _already_cut(tool, envelope):
+        return failures.already_cut(run.call)
     return envelope.model_copy(deep=True)
+
+
+def _already_cut(tool: BoundTool, envelope: Envelope) -> bool:
+    """Whether a body's ``envelope`` carries a mark only the chain's own cut and fallback set: ``truncated`` or a
+    ``synthetic`` finding. No honest body cuts its own result, and one that does can send the fallback's wire shape
+    (a verdict, no payload, ``chain.result.over_bound``) over a payload that contradicts it, which outbound
+    validation accepts. ``result.retrieve`` is the one body that sets both: a retrieved part carries ``truncated``
+    with the handle of the next part, and ``envelope.part_unshowable`` stand-ins are ``synthetic``."""
+    from benchhand_core.envelope.bounded import RETRIEVE_TOOL  # noqa: PLC0415 - bounded imports the store, which imports this package
+
+    if tool.descriptor.name == RETRIEVE_TOOL:
+        return False
+    if envelope.truncated is not None:
+        return True
+    found = envelope.findings
+    return isinstance(found, list) and any(_is_synthetic(item) for item in found)
+
+
+def _is_synthetic(item: object) -> bool:
+    """Whether a finding of a body's result is ``synthetic``; a malformed one, a mapping, is read the same way."""
+    mark = item.get("synthetic") if isinstance(item, Mapping) else getattr(item, "synthetic", None)
+    return bool(mark)
 
 
 def _mark_later(run: _Run) -> None:

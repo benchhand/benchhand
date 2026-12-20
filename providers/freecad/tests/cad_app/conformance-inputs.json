@@ -1,0 +1,14 @@
+{
+  "cad-app/drawing": {
+    "call": {"mode": "ok"},
+    "slow": {"mode": "slow"},
+    "outside": {"mode": "outside"},
+    "overlap": {"mode": "overlap"}
+  },
+  "cad-app/assembly": {
+    "call": {"mode": "ok"},
+    "slow": {"mode": "slow"},
+    "outside": {"mode": "outside"},
+    "overlap": {"mode": "overlap"}
+  }
+}

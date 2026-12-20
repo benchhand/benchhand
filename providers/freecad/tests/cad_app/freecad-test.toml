@@ -1,0 +1,33 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# A test-only manifest (spec 015, FR-056): the FreeCAD provider's job runner behind two test-only cad-app hooks, run
+# by cad_app_provider.py beside it under a stand-in freecadcmd that puts this folder on its path. The shipped
+# manifest (benchhand_core/providers/builtin/freecad) declares no cad-app hook; this one never ships.
+name = "freecad-test"
+version = "0.0.0"
+summary = "Test-only cad-app hooks on the FreeCAD job runner."
+kinds = ["cad-app"]
+command = ["freecadcmd", "-c", "import cad_app_provider; cad_app_provider.main()"]
+resident = false
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "cad-app"
+id = "drawing"
+
+[[hooks]]
+kind = "cad-app"
+id = "assembly"
+
+[environment]
+kind = "freecad"
+
+[needs]
+freecad = true
+chromium = false
+network = false
