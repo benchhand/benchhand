@@ -34,7 +34,7 @@ from benchhand_core.flow.migration_surface import (
 from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+from .conftest import SyntaxOnlyCel, shipped_rule_lists
 from .test_migration import (
     LEGACY_GATES,
     TODAY,
@@ -57,7 +57,7 @@ def _apply(digest: str) -> MigrationArguments:
 @pytest.fixture(scope="module")
 def hybrid() -> Flow:
     source = (files("benchhand_core.flow") / "data" / "hybrid.yaml").read_bytes()
-    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     return load.flow.flow
 

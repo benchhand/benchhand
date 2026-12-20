@@ -14,10 +14,14 @@ import re
 import shutil
 import subprocess
 from collections.abc import Mapping
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 from benchhand_contracts import schema_at
+from benchhand_core.cel.bundle import Origin, RuleListSource
+from benchhand_core.cel.host import CelHost
+from benchhand_core.cel.rule_lists import load_rule_lists
 from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
 from cel_expr_python import cel
@@ -111,6 +115,20 @@ def verified_bundles(folder: Path) -> dict[RuleListKind, VerifiedRuleList]:
         }
         bundles[kind] = VerifiedRuleList(kind, source, RulesBundle.model_validate(bundle))
     return bundles
+
+
+def shipped_rule_lists() -> dict[RuleListKind, VerifiedRuleList]:
+    """The four rule lists benchhand ships beside flow.yaml (`flow/data/`), each judged by the real CEL host against
+    its shipped bundle, as spec 002's `load_rule_lists` does."""
+    folder = Path(str(files("benchhand_core.flow") / "data"))
+    verified = {}
+    for kind in RuleListKind:
+        source = RuleListSource(Origin.benchhand, kind, f"{kind.value.replace('_', '-')}.celpolicy", folder)
+        report = load_rule_lists(CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}"}), [source])
+        assert not report.refused, report.findings
+        loaded = report.lists[0]
+        verified[kind] = VerifiedRuleList(kind, loaded.text, loaded.bundle)
+    return verified
 
 
 @pytest.fixture
