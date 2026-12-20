@@ -28,7 +28,8 @@ from typing import Any
 
 import pytest
 from _builds import part
-from benchhand_kernel import adapters, step
+from _font import write_font
+from benchhand_kernel import adapters, fonts, glb, step
 from benchhand_kernel.model import ModelError
 from provider_driver import Result, provider
 
@@ -259,9 +260,12 @@ def test_the_hashed_manifest_holds_no_volatile_field(tmp_path: Path) -> None:
     second, _ = _build(tmp_path, {"TST-0001": _box()}, label="second")
 
     record = _record(first, "TST-0001")
-    assert sorted(record) == ["kernel", "metrics", "outputs", "pn", "readback", "warnings"]
+    assert sorted(record) == ["glb", "kernel", "metrics", "outputs", "pn", "readback", "warnings"]
     assert (first / "parts/TST-0001/build.json").read_bytes() == (
         second / "parts/TST-0001/build.json"
+    ).read_bytes()
+    assert (first / "parts/TST-0001/part.glb").read_bytes() == (
+        second / "parts/TST-0001/part.glb"
     ).read_bytes()
     assert (first / "parts/TST-0001/part.step").read_bytes() == (
         second / "parts/TST-0001/part.step"
@@ -282,6 +286,7 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
 
     record = _record(out, "TST-0001")
     step_bytes = (out / "parts/TST-0001/part.step").read_bytes()
+    glb_bytes = (out / "parts/TST-0001/part.glb").read_bytes()
     kernel = record.pop("kernel")
     assert kernel["name"] == SUITE
     assert record == {
@@ -291,7 +296,8 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
                 "path": "parts/TST-0001.step",
                 "sha256": hashlib.sha256(step_bytes).hexdigest(),
                 "step_data_sha256": step.data_section_sha256(step_bytes),
-            }
+            },
+            {"path": "parts/TST-0001.glb", "sha256": hashlib.sha256(glb_bytes).hexdigest()},
         ],
         "metrics": {
             "volume_mm3": pytest.approx(6000.0, rel=1e-9),
@@ -302,7 +308,8 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
                 "max": pytest.approx([5.0, 10.0, 15.0], abs=1e-6),
             },
         },
-        "readback": {"valid": True, "solids_match": True, "agreement": "unknown"},
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "glb": {"faces": 6, "edges_node": 1},
         "warnings": [],
     }
     assert built.parts[0]["record"] == "parts/TST-0001/build.json"
@@ -328,7 +335,7 @@ def test_the_data_section_hash_in_the_record_hashes_the_lines_between_data_and_e
     assert _record(out, "TST-0001")["outputs"][0]["step_data_sha256"] == expected
 
 
-def test_a_cold_build_with_one_worker_and_one_with_four_give_byte_identical_step_files_and_records(
+def test_a_cold_build_with_one_worker_and_one_with_four_give_byte_identical_step_glb_files_and_records(
     tmp_path: Path,
 ) -> None:
     sources = {f"TST-000{index}": _box(10 + index, 20, 30) for index in range(1, 6)}
@@ -337,11 +344,230 @@ def test_a_cold_build_with_one_worker_and_one_with_four_give_byte_identical_step
 
     assert [each["pn"] for each in built.parts] == list(sources)
     for pn in sources:
-        for name in ("part.step", "build.json"):
+        for name in ("part.step", "part.glb", "build.json"):
             assert (one / "parts" / pn / name).read_bytes() == (four / "parts" / pn / name).read_bytes(), (
                 pn,
                 name,
             )
+
+
+def test_the_glb_holds_one_primitive_per_face_and_an_edge_layer_and_no_node_without_a_mesh(
+    tmp_path: Path,
+) -> None:
+    """FR-023, IR-158: the face mesh has one primitive per B-rep face, in the order of the STEP read-back's faces,
+    the edge layer has one LINES primitive per B-rep edge, and every node names a mesh that exists."""
+    out, built = _build(tmp_path, {"TST-0001": _box()})
+
+    document, binary = glb.unpack((out / "parts/TST-0001/part.glb").read_bytes())
+
+    glb.check_nodes(document, len(binary))
+    assert [(node["name"], "mesh" in node) for node in document["nodes"]] == [
+        ("faces", True),
+        ("edges", True),
+    ]
+    faces, edges = (document["meshes"][node["mesh"]] for node in document["nodes"])
+    assert len(faces["primitives"]) == 6
+    assert {primitive["mode"] for primitive in faces["primitives"]} == {4}
+    assert len(edges["primitives"]) == 12
+    assert {primitive["mode"] for primitive in edges["primitives"]} == {1}
+    record = _record(out, "TST-0001")
+    assert record["glb"] == {"faces": 6, "edges_node": 1}
+    assert record["metrics"]["faces"] == len(faces["primitives"])
+    assert built.parts[0]["status"] == "pass"
+
+
+def test_a_curved_part_has_one_primitive_per_face_too(tmp_path: Path) -> None:
+    cylinder = {
+        "cadquery": "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n    return cq.Workplane('XY').cylinder(20, 8)\n",
+        "build123d": "from build123d import Cylinder\n\nPARAMS = {}\n\n\ndef build(params):\n    return Cylinder(8, 20)\n",
+    }[SUITE]
+
+    out, _ = _build(tmp_path, {"TST-0001": cylinder})
+
+    document, binary = glb.unpack((out / "parts/TST-0001/part.glb").read_bytes())
+    glb.check_nodes(document, len(binary))
+    assert [len(mesh["primitives"]) for mesh in document["meshes"]] == [3, 3]
+    assert _record(out, "TST-0001")["glb"] == {"faces": 3, "edges_node": 1}
+
+
+TEXT_PARTS = {
+    "cadquery": (
+        "import cadquery as cq\n\nPARAMS = {'text': 'LMP'}\n\n\ndef build(params):\n"
+        "    body = cq.Workplane('XY').box(20, 30, 3, centered=(True, True, False))\n"
+        "    text = cq.Workplane('XY').workplane(offset=3).text(\n"
+        "        params['text'], 8, -0.6, combine=False, fontPath=params['font_path']\n    )\n"
+        "    return body.cut(text)\n"
+    ),
+    "build123d": (
+        "from build123d import Align, Box, Pos, Text, extrude\n\nPARAMS = {'text': 'LMP'}\n\n\ndef build(params):\n"
+        "    body = Box(20, 30, 3, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+        "    text = Text(params['text'], 8, font_path=params['font_path'])\n"
+        "    return body - extrude(Pos(0, 0, 3) * text, amount=-0.6)\n"
+    ),
+}
+TEXT_VOLUME_MM3 = 1775.52
+"""The volume of the text fixture's block after its lettering is cut: 1,800 mm3 less the 40.8 mm2 of the test font's
+``LMP`` at 8 mm, 0.6 mm deep. Both kernels give it, to a millionth, and only from the test font: a system font's
+lettering cuts another volume."""
+
+
+def _text_run(
+    tmp_path: Path, sources: str | dict[str, str], label: str, workers: int = 1
+) -> tuple[Path, Result]:
+    """Build the text part ``TXT-0001`` of ``sources``, or each part of it, with the test font pinned beneath the
+    project root."""
+    parts = {"TXT-0001": sources} if isinstance(sources, str) else sources
+    base = tmp_path / label
+    project, out, scratch = base / "project", base / "out", base / "tmp"
+    for folder in (project / "fonts", scratch):
+        folder.mkdir(parents=True)
+    font = write_font(project / "fonts" / "font.ttf")
+    pinned = {"path": str(font), "sha256": hashlib.sha256(font.read_bytes()).hexdigest()}
+    with provider(project, scratch) as host:
+        requests = [_part(project, out, pn, text) for pn, text in parts.items()]
+        built = host.build(out, requests, workers=workers, font=pinned)
+    return out, built
+
+
+def test_text_fixtures_build_identically_in_both_kernels(tmp_path: Path) -> None:
+    """The block with lettering cut into its top builds from the pinned font in each kernel to the same volume, and
+    builds again to the same STEP and GLB bytes, in another folder with another worker count."""
+    first, built = _text_run(tmp_path, TEXT_PARTS[SUITE], "first")
+    second, _ = _text_run(tmp_path, TEXT_PARTS[SUITE], "second", workers=2)
+
+    assert built.parts[0]["status"] == "pass", built.parts[0]
+    record = _record(first, "TXT-0001")
+    assert record["metrics"]["volume_mm3"] == pytest.approx(TEXT_VOLUME_MM3, abs=1e-6)
+    assert record["metrics"]["solids"] == 1
+    assert record["readback"] == {"valid": True, "solids_match": True, "agreement": "agree"}
+    for name in ("part.step", "part.glb", "build.json"):
+        assert (first / "parts/TXT-0001" / name).read_bytes() == (
+            second / "parts/TXT-0001" / name
+        ).read_bytes()
+
+
+def test_a_font_bearing_build_with_one_worker_and_one_with_four_give_byte_identical_records(
+    tmp_path: Path,
+) -> None:
+    """Each part reports the font path its ``params`` hold, which the record keeps: the path is relative to the part's
+    scratch folder, so two fresh output roots and two worker counts give the same bytes."""
+    reporting = TEXT_PARTS[SUITE].replace(
+        "def build(params):\n", "def build(params):\n    report(font=params['font_path'])\n", 1
+    )
+    reporting = "from benchhand_sdk.report import report\n" + reporting
+    sources = {f"TXT-000{index}": reporting for index in range(1, 5)}
+
+    one, _ = _text_run(tmp_path, sources, "one", workers=1)
+    four, built = _text_run(tmp_path, sources, "four", workers=4)
+
+    assert [each["status"] for each in built.parts] == ["pass"] * 4, built.parts
+    for pn in sources:
+        record = (one / "parts" / pn / "build.json").read_bytes()
+        assert json.loads(record)["report"] == {"font": "../request/font.ttf"}
+        for name in ("part.step", "part.glb", "build.json"):
+            assert (one / "parts" / pn / name).read_bytes() == (four / "parts" / pn / name).read_bytes(), (
+                pn,
+                name,
+            )
+
+
+TEXT_WITHOUT_A_FONT_PATH = {
+    "cadquery": "cq.Workplane('XY').workplane(offset=3).text('LMP', 8, -0.6)",
+    "build123d": "Text('LMP', 8)",
+}
+
+
+def test_runner_refuses_text_without_font_path(tmp_path: Path) -> None:
+    source = (
+        TEXT_PARTS[SUITE]
+        .replace("    return", f"    unused = {TEXT_WITHOUT_A_FONT_PATH[SUITE]}\n    return", 1)
+        .replace("params['font_path']", "'font.ttf'")
+    )
+
+    out, built = _text_run(tmp_path, source, "refused")
+
+    failed = built.parts[0]
+    assert failed["status"] == "fail"
+    assert failed["error"]["code"] == "kernel.font_refused"
+    line = next(number for number, text in enumerate(source.splitlines(), start=1) if "unused = " in text)
+    assert (
+        failed["error"]["message"]
+        == f"FontError: model.py:{line}: text() must pass an explicit font file path"
+    )
+    assert failed["error"]["file"] == "parts/TXT-0001/model.py"
+    assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
+
+
+@pytest.mark.skipif(
+    SUITE != "cadquery",
+    reason="build123d's check runs on the file it resolved, which a change of directory can't make equal",
+)
+def test_a_cadquery_hook_that_changes_directory_never_draws_with_the_system_font(tmp_path: Path) -> None:
+    """``params['font_path']`` is relative to the part's scratch folder. A hook that enters a subfolder and passes it
+    unchanged names a file that isn't there, and CadQuery would draw with a system font: the check compares against
+    the copy as it resolved before the hook ran, so the part fails or draws with the verified copy."""
+    moving = TEXT_PARTS[SUITE].replace(
+        "def build(params):\n",
+        "def build(params):\n    os.makedirs('sub', exist_ok=True)\n    os.chdir('sub')\n",
+        1,
+    )
+
+    out, built = _text_run(tmp_path, "import os\n" + moving, "moving")
+
+    result = built.parts[0]
+    if result["status"] == "pass":
+        assert _record(out, "TXT-0001")["metrics"]["volume_mm3"] == pytest.approx(TEXT_VOLUME_MM3, abs=1e-6)
+    else:
+        assert (result["status"], result["error"]["code"]) == ("fail", "kernel.font_unusable"), result
+        assert result["error"]["message"].startswith("FontError: Compound.makeText uses the font file '../")
+
+
+CAUGHT_TEXT = {
+    "cadquery": (
+        "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n"
+        "    try:\n"
+        "        cq.Workplane('XY').text('LMP', 8, -0.6, fontPath='other.ttf')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    return cq.Workplane('XY').box(20, 30, 3)\n"
+    ),
+    "build123d": (
+        "from build123d import Box, Text\n\nPARAMS = {}\n\n\ndef build(params):\n"
+        "    try:\n"
+        "        Text('LMP', 8, font_path='other.ttf')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    return Box(20, 30, 3)\n"
+    ),
+}
+
+
+def test_a_hook_that_catches_the_font_refusal_and_returns_a_plain_solid_still_fails(tmp_path: Path) -> None:
+    """Naming another font fails the build: the first refusal is kept and fails the part when the hook returns,
+    with the line of the text call, even though the hook caught it and gave a valid solid."""
+    source = CAUGHT_TEXT[SUITE]
+
+    out, built = _text_run(tmp_path, source, "caught")
+
+    failed = built.parts[0]
+    assert (failed["status"], failed["error"]["code"]) == ("fail", "kernel.font_unusable"), failed
+    assert failed["error"]["message"].endswith(
+        "not params['font_path'], the verified copy of the pinned font"
+    )
+    assert failed["error"]["line"] == source.splitlines().index("    try:") + 2
+    assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
+
+
+@pytest.mark.parametrize("kernel", adapters.KERNELS)
+def test_runner_accepts_explicit_cadquery_and_build123d_font_paths(tmp_path: Path, kernel: str) -> None:
+    calls = {
+        "cadquery": 'cq.Workplane("XY").text("LMP", 8, -0.6, fontPath="font.ttf")',
+        "build123d": 'bd.Text("LMP", 8, font_path="font.ttf")',
+    }
+    model = tmp_path / "model.py"
+    model.write_text(f"PARAMS = {{}}\nSHAPE = {calls[kernel]}\n", encoding="utf-8")
+
+    fonts.refuse_without_font_path(model, pinned=True)
 
 
 def test_a_deliberate_fillet_failure_fails_that_part_alone_and_names_the_part_file_and_line(
@@ -412,7 +638,7 @@ def _assert_step_invalid(out: Path, built: Result, message: str) -> None:
     assert sorted(path.name for path in (out / "parts" / "TST-0001").iterdir()) == []
 
 
-def test_a_part_whose_step_reads_back_invalid_fails_with_kernel_step_invalid_and_leaves_no_output(
+def test_an_invalid_made_part_blocks_the_version(
     tmp_path: Path,
 ) -> None:
     source = _box().replace("    return", INVALID_READBACK + "    return")
@@ -449,10 +675,15 @@ def test_no_file_appears_outside_out_dir_and_no_scratch_is_left(tmp_path: Path) 
 
     assert built.parts[0]["status"] == "pass"
     created = sorted(path.relative_to(base).as_posix() for path in after - before)
-    assert created == ["out/parts/TST-0001/build.json", "out/parts/TST-0001/part.step"]
-    assert [each["role"] for each in built.result["artifacts"]] == ["step", "part-build"]
+    assert created == [
+        "out/parts/TST-0001/build.json",
+        "out/parts/TST-0001/part.glb",
+        "out/parts/TST-0001/part.step",
+    ]
+    assert [each["role"] for each in built.result["artifacts"]] == ["step", "glb", "part-build"]
     assert [Path(each["path"]).relative_to(out).as_posix() for each in built.result["artifacts"]] == [
         "parts/TST-0001/part.step",
+        "parts/TST-0001/part.glb",
         "parts/TST-0001/build.json",
     ]
 

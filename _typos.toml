@@ -57,6 +57,8 @@ WriteableBuffer = "WriteableBuffer"
 PN = "PN"
 Pn = "Pn"
 pn = "pn"
+# `loca` is a TrueType table tag (providers/kernel/tests/kernel/_font.py).
+loca = "loca"
 # `ded` is a process code in contracts/record/product.tsp.
 ded = "ded"
 # docs/adr/0020-cel-rule-pipeline.md misspells the enum value on purpose: the checker accepts it.
