@@ -178,6 +178,15 @@ def sha256(root: Path, path: str) -> str:
     return hashlib.sha256((root / path).read_bytes()).hexdigest()
 
 
+def runs_on_valid_arguments(root: Path, tool: str, runs: dict[str, int]) -> None:
+    """The control of a refusal before the body: the same tool's valid call runs its body, once more than the
+    refused one did, so a counter of 0 is the chain's refusal and not a tool that was never bound."""
+    before = runs[tool]
+    result = call(root, tool, recorded_input() if tool == RECORD else {})
+    assert result.status is EnvelopeStatus.ok, [found.message for found in result.findings]
+    assert runs[tool] == before + 1
+
+
 def tree(root: Path) -> dict[str, bytes]:
     """Every file of the project but the state folder `.benchhand/` (the chain's audit log, the record lock), with
     its bytes."""
@@ -357,6 +366,7 @@ def test_a_tool_that_takes_no_argument_refuses_any_argument_before_the_body_runs
     assert ARGUMENT_INVALID in codes(result)
     assert runs[tool] == 0
     assert result.payload is None
+    runs_on_valid_arguments(printing, tool, runs)
 
 
 def test_project_check_profile_reports_every_input_it_read(defective: Path) -> None:
@@ -369,7 +379,8 @@ def test_project_check_profile_reports_every_input_it_read(defective: Path) -> N
 
 def test_project_check_profile_changes_nothing(defective: Path) -> None:
     before = tree(defective)
-    call(defective, CHECK, {})
+    result = call(defective, CHECK, {})
+    assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     assert tree(defective) == before
 
 
@@ -473,6 +484,7 @@ def test_arguments_over_the_budget_are_refused_before_the_body_runs(
     assert runs[tool] == 0
     assert stamped(result) == {}
     assert tree(lamp_arm) == before
+    runs_on_valid_arguments(lamp_arm, tool, runs)
 
 
 # --- the audit entry and the outbound path (011 FR-043, FR-063) ---------------------------------------------------
@@ -524,6 +536,7 @@ def test_a_secret_given_as_an_answer_is_refused_at_its_pointer_and_persisted_now
     assert [found.argument.pointer for found in refused] == ["/answers/critique/value"]  # type: ignore[union-attr]
     assert tree(lamp_arm) == before
     assert SECRET not in json.dumps(wire(result))
+    assert len(entries_in(lamp_arm / AUDIT_PATH)) == 1
     assert SECRET not in "\n".join(
         path.read_text(encoding="utf-8", errors="replace")
         for path in (lamp_arm / AUDIT_PATH).rglob("*")
@@ -532,6 +545,7 @@ def test_a_secret_given_as_an_answer_is_refused_at_its_pointer_and_persisted_now
     for path in lamp_arm.rglob("*"):
         if path.is_file():
             assert SECRET.encode() not in path.read_bytes(), path
+    runs_on_valid_arguments(lamp_arm, RECORD, runs)
 
 
 # --- the Phase 3 gate's fallback (bhn-bohp) -----------------------------------------------------------------------
