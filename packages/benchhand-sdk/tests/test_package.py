@@ -114,6 +114,9 @@ def test_an_installed_wheel_lists_the_functions_it_ships_though_the_committed_li
 
     assert listed == [
         ["benchhand_sdk.guards", "mm3"],
+        ["benchhand_sdk.report", "collected"],
+        ["benchhand_sdk.report", "report"],
+        ["benchhand_sdk.report", "reset"],
         ["benchhand_sdk.safe", "safe_cut"],
         ["benchhand_sdk.safe", "safe_fuse"],
         ["benchhand_sdk.safe", "safe_intersect"],
