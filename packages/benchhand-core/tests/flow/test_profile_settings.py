@@ -13,6 +13,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 import yaml
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_core.cel import CelHost
@@ -68,6 +69,33 @@ def test_a_profile_that_leaves_every_check_on_has_no_setting_that_turns_one_off(
 
     assert _settings(lamp_arm) == []
     assert _rigor(host, lists, lamp_arm, "regulated") == ()
+
+
+@pytest.mark.parametrize(
+    ("decision", "finding"),
+    [
+        pytest.param(None, "profile.decision_missing", id="no-decision"),
+        pytest.param("DR-099", "decision.reference", id="a-decision-that-is-not-recorded"),
+    ],
+)
+def test_a_profile_no_decision_approves_has_no_setting_and_keeps_its_profile_finding(
+    lamp_arm: Path, decision: str | None, finding: str
+) -> None:
+    """The settings are the approved profile's (data-model.md, RecordFacts `flow.profile`): with no decision that
+    approves it, the profile still answers FEA off and a light critique, but none of them is listed as a setting, so
+    a rule that tests for an off setting finds none. The profile check's own finding stays in `profile.findings`."""
+    path = lamp_arm / PRODUCT
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if decision is None:
+        del data["flow"]["profile"]["decision"]
+    else:
+        data["flow"]["profile"]["decision"] = decision
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    record = bindings(record_facts(_record(lamp_arm), NoLateFacts(), profile_findings(lamp_arm)))
+
+    assert record["flow"]["profile"] == []
+    assert {"code": finding} in record["profile"]["findings"]
 
 
 def _gate_holds(root: Path, flow: LoadedFlow) -> tuple[list[Any], bool]:

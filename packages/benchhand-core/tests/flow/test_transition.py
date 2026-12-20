@@ -93,7 +93,7 @@ from benchhand_core.record.store import PROFILE_PART_FILES, decision_from_text, 
 from benchhand_core.storage.labels import check_label_collisions, write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from pydantic import ValidationError
-from record.evidence.conftest import build, host_seal, seal_check, stage_results
+from record.evidence.conftest import build, host_seal, seal, seal_check, stage_results
 from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # a fixture
 from record.test_assembly_budget import nest_a_deep_chain
@@ -929,6 +929,53 @@ def test_a_collided_label_from_the_sealed_reader_credits_nothing(
     assert (sealed.full_check, sealed.parts) == (None, None)
     # A stale full check forms a pending VOID of the provisional gate (ADR-0026, amendment of 2026-12-16).
     assert _gates(lamp_arm, shipped_flow, _Synthetic(), "v1")["parts"].state == "void"
+
+
+def _collide(root: Path, label: str = "v1") -> None:
+    """Seal `label` twice with different manifests, the first one's claim left standing, as a merge of two
+    branches that each sealed it leaves the project (spec 003, FR-024)."""
+    build(root, label)
+    write_label_claim(ProjectLayout(root.resolve()), label)
+    (root / f".benchhand/sealed/versions/{label}/record/notes.txt").write_text("resealed\n", encoding="utf-8")
+    build(root, label)
+    collisions = check_label_collisions(ProjectLayout(root.resolve()))
+    assert (label, "version.label_collision") in [(found.subject, found.code) for found in collisions]
+
+
+def _no_build_digest(root: Path) -> None:
+    """Seal v1 with a manifest that names no build digest: the snapshot and the evidence digest still form, but spec
+    003's reader refuses the manifest as no sealed version's (`version.file_changed`)."""
+    build(root)
+    folder = root / SEALED_V1
+    published = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    seal(folder, **{key: value for key, value in published.items() if key not in ("files", "build_digest")})
+
+
+@pytest.mark.parametrize(
+    ("make", "code"),
+    [
+        pytest.param(_collide, "version.label_collision", id="a-collided-label"),
+        pytest.param(_no_build_digest, "version.file_changed", id="a-manifest-the-reader-refuses"),
+    ],
+)
+def test_an_approval_on_a_version_the_sealed_reader_refuses_writes_no_decision_and_leaves_the_stage(
+    lamp_arm: Path, intent_flow: LoadedFlow, make: Callable[[Path], None], code: str
+) -> None:
+    """The intent gate needs no sealed-version fact, but its approval binds only a version spec 003's sealed-version
+    reader accepts: on one it refuses, the approval is refused with the reader's own finding, no decision is written
+    and the stage stays at intent."""
+    _at(lamp_arm, "intent")
+    make(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    _refused_with(result, stage="intent")
+    assert result.reason is not None and result.reason.startswith(f"{code}: ")
+    assert [(found.code, found.subject) for found in result.findings] == [(code, "v1")]
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "intent"
+    assert not list((lamp_arm / "design/decisions").glob("DR-011-*"))
 
 
 def _holds(flow: LoadedFlow, gate: str, step: str, data: dict[str, object], fragment: str) -> bool:

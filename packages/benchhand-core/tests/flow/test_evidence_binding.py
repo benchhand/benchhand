@@ -31,6 +31,7 @@ from .test_transition import (
     _approval_request,
     _approve,
     _at,
+    _collide,
     _decision,
     _edited_flow,
     _project,
@@ -335,3 +336,31 @@ def test_the_design_freeze_decision_clears_the_evidence_blocker_its_step_listed_
         current_evidence_binding(lamp_arm, _record(lamp_arm), legacy_record=True).state
         is BindingState.matched
     )
+
+
+@pytest.mark.parametrize("version", ["v2", "v1"], ids=["the-freezes-own-label", "another-label"])
+def test_the_design_freeze_is_refused_while_any_label_collides_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow, flow_folder: Path, version: str
+) -> None:
+    """Spec 003, FR-024: "the next seal and the next freeze MUST be refused until the collision is resolved". With v2
+    sealed twice, the freeze is refused with the reader's `version.label_collision` whether it names v2 itself or
+    v1, whose seal stands alone; nothing is written and the stage stays. The intent approval is on v1, so the
+    collision voids no earlier approval."""
+    _approved(lamp_arm, intent_flow)
+    # Every gate behind the freeze is off its edge, and the freeze gate keeps only its approval, so without the
+    # collision the freeze passes (the case above).
+    _edited_flow(flow_folder, *GATED_EDGES)
+    holding = _edited_flow(flow_folder, (FREEZE_REQUIRES, "        - answer.approved\n"))
+    _at_freeze(lamp_arm)
+    _collide(lamp_arm, "v2")
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, holding), version=version, request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert result.stage is not None and result.stage.value == "design_freeze"
+    assert result.reason is not None and result.reason.startswith("version.label_collision: ")
+    assert [(found.code, found.subject) for found in result.findings] == [("version.label_collision", "v2")]
+    assert result.next_actions
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "design_freeze"

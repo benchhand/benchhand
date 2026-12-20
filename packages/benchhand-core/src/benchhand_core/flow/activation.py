@@ -115,6 +115,7 @@ __all__ = [
     "record_facts",
     "refused_sealed_version",
     "routed_versions",
+    "sealed_refusal",
     "sealed_version",
 ]
 
@@ -178,33 +179,40 @@ def open_profile_findings(root: Path) -> tuple[Finding, ...]:
 
 
 def profile_settings(record: Record) -> list[ProfileSettingFacts]:
-    """The settings of `record`'s flow profile that the shipped rule lists read (data-model.md, RecordFacts
-    `flow.profile`): one for each answer spec 005's profile check reads as turning a check off or making it light
-    (`conflicts.off_answers`, FR-009), each `turns_check_off`. A light answer counts as off, as the profile check's
-    regulated-rigor conflict counts it. The settings are listed whether or not the profile's decision approves it:
-    the profile check's own finding blocks an unapproved profile, and a rule that refuses a setting still refuses it
-    (fail closed). A product with no profile has none."""
+    """The settings of `record`'s approved flow profile that the shipped rule lists read (data-model.md, RecordFacts
+    `flow.profile`, "the approved profile's settings"): one for each answer spec 005's profile check reads as turning
+    a check off or making it light (`conflicts.off_answers`, FR-009), each `turns_check_off`. A light answer counts as
+    off, as the profile check's regulated-rigor conflict counts it. A profile whose `decision` doesn't cite a decision
+    that approves it (`cites_approval`, the check validate's `decision.not_approving` uses) has no approved settings,
+    so none are listed, and a rule that tests for an off setting finds none (fail closed); the profile check's own
+    finding on it stays in `profile.findings`. A product with no profile has none."""
+    flow_profile = record.product.flow.profile
+    if flow_profile is None or not cites_approval(flow_profile.decision, record.decisions):
+        return []
     profile = conflicts.Record(product=as_json(record.product))
     return [ProfileSettingFacts(turns_check_off=True) for _answer in conflicts.off_answers(profile)]
 
 
 def record_facts(
-    record: Record, facts: FactReader, profile: Sequence[Finding], parts: Sequence[SealedPart] | None = None
+    record: Record, facts: FactReader, profile: Sequence[Finding], sealed: SealedVersion | None = None
 ) -> RecordFacts:
     """The record facts the shipped flow reads, derived from the validated `record` (data-model.md,
     RecordFacts). `profile` is the open profile findings (`open_profile_findings`), which the shipped flow blocks
     the edge out of specify and every later gate on (FR-059), and `flow.profile` the profile's settings
     (`profile_settings`), both from spec 005's profile check. `bom.reconciled` and each made part's
     `manufacturing_outputs.complete` are `record.reconcile`'s: the BOM against the assembly, and the made part's
-    outputs in the sealed version whose parts spec 003's reader gave as `parts`; with no version (None), as on an
-    edge, no made part's outputs are complete (fail closed)."""
+    outputs in the `sealed` version as spec 003's reader gave its parts, against each part's model source as it reads
+    now; with no version (None), as on an edge, or one whose parts didn't read, no made part's outputs are complete
+    (fail closed)."""
     requirements = [
         RequirementFacts(
             id=req.id, binds_visibility=getattr(req.verification.step, "value", None) == "visibility"
         )
         for req in record.requirements.requirements
     ]
-    made = made_part_outputs(record, parts)
+    made = made_part_outputs(
+        record, None if sealed is None else sealed.parts, {} if sealed is None else sealed.geometry
+    )
     return RecordFacts(
         use_case=Presence(present=record.product.use_case.status.value != "unknown"),
         requirements=requirements,
@@ -236,7 +244,9 @@ class SealedVersion:
     `replacements` are the ledger entry ids the evidence assessor takes as replacement evidence on the version
     (`assess.replacement_evidence`); none for a version not read from its folder, so no resolution rests on them.
     `parts` are the version's parts as spec 003's sealed-version reader lists them (`read_version_parts`), whose
-    outputs judge each made part's manufacturing outputs; None when they weren't read or the reader refused."""
+    outputs judge each made part's manufacturing outputs; None when they weren't read or the reader refused.
+    `geometry` maps each part to the sha256 of its model source as it reads now, against which each sealed part's
+    `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -246,6 +256,7 @@ class SealedVersion:
     packets: tuple[Packet, ...] = ()
     replacements: frozenset[str] = frozenset()
     parts: tuple[SealedPart, ...] | None = None
+    geometry: Mapping[str, str | None] = field(default_factory=dict)
 
     @property
     def checks(self) -> VersionChecks:
@@ -372,19 +383,44 @@ def read_sealed_version(
         return sealed_version(name, None, (), frozenset(BundleKind))
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
     found = sealed_version(built.label, identity.manifest_sha256, built.packets, stale)
-    return replace(found, replacements=_replacements(record, built), parts=tuple(identity.parts))
+    return replace(
+        found,
+        replacements=_replacements(record, built),
+        parts=tuple(identity.parts),
+        geometry=dict(built.current_geometry),
+    )
+
+
+def _read_identity(root: Path, record: Record, label: str, *, legacy_record: bool) -> VersionPartsPayload:
+    """Sealed `label` as spec 003's sealed-version reader reads it, with each output's presence under the record's
+    storage choice; `PartsRefusedError` when the reader refuses it."""
+    storage = record.product.storage
+    choice = None if storage is None else storage.sealed_binaries
+    layout = ProjectLayout(root, legacy_record=legacy_record)
+    return read_version_parts(layout, version=label, sealed_binaries=choice).payload
+
+
+def sealed_refusal(
+    root: Path, record: Record, label: str, *, legacy_record: bool = False
+) -> tuple[Finding, ...]:
+    """The findings with which spec 003's sealed-version reader refuses `label` of the project at `root`
+    (`read_version_parts`): a collided label (`version.label_collision`), a label no version is sealed under, such
+    as a build only staged (`version.not_sealed`), or a version whose manifest or listed outputs don't verify.
+    Empty when the reader accepts the version, the only one an approval may bind (FR-066, FR-068)."""
+    try:
+        _read_identity(root, record, label, legacy_record=legacy_record)
+    except PartsRefusedError as refused:
+        return tuple(refused.findings)
+    return ()
 
 
 def _sealed_identity(
     root: Path, record: Record, label: str, *, legacy_record: bool
 ) -> VersionPartsPayload | PartsRefusedError | None:
-    """Sealed `label` as spec 003's sealed-version reader reads it, with each output's presence under the record's
-    storage choice; None when no version is sealed under `label`, and the refusal when the reader refuses it."""
-    storage = record.product.storage
-    choice = None if storage is None else storage.sealed_binaries
-    layout = ProjectLayout(root, legacy_record=legacy_record)
+    """Sealed `label` as `_read_identity` reads it; None when no version is sealed under `label`, and the refusal
+    when the reader refuses it."""
     try:
-        return read_version_parts(layout, version=label, sealed_binaries=choice).payload
+        return _read_identity(root, record, label, legacy_record=legacy_record)
     except PartsRefusedError as refused:
         if all(found.code == NOT_SEALED for found in refused.findings):
             return None
@@ -521,9 +557,7 @@ def gate_activation(
         provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
-        record=record_facts(
-            context.record, context.facts, context.profile, sealed.parts if sealed is not None else None
-        ),
+        record=record_facts(context.record, context.facts, context.profile, sealed),
         unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
         commitments=CommitmentStates(items=_commitment_states(context)),
     )

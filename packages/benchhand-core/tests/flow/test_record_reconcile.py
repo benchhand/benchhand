@@ -4,9 +4,9 @@
 
 """`bom.reconciled` and each made part's `manufacturing_outputs.complete` come from `record.reconcile`: the BOM
 against the assembly, and the made part's outputs in the sealed version as spec 003's sealed-version reader lists
-them (spec 001, data-model.md RecordFacts; FR-072). Each case reads the reference lamp-arm record, and a version
-published under `.benchhand/sealed/versions/`, through the activation the transition builds, and judges the shipped
-flow's `bom` edge guard and design-freeze requirement on it."""
+them (spec 001, data-model.md RecordFacts; FR-072). Each case reads the reference lamp-arm record, or the empty
+project template, and a version published under `.benchhand/sealed/versions/`, through the activation the transition
+builds, and judges the shipped flow's `bom` edge guard and design-freeze requirement on it."""
 
 from __future__ import annotations
 
@@ -27,12 +27,15 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.record.finding import pointer
 from record.evidence.conftest import BUILD_DIGEST, seal, sha256, snapshot
+from record_support import convert
 
-from .conftest import SyntaxOnlyCel
+from .conftest import REPOSITORY, SyntaxOnlyCel
 from .test_transition import _policy, _record
 from .test_transition import shipped_flow as shipped_flow  # noqa: F401 - the fixture
 
 BOM = "design/bom.csv"
+ASSEMBLY = "design/assembly.yaml"
+TEMPLATE_HW = REPOSITORY / "reference" / "skills" / "cad-record" / "assets" / "project-template" / "hw"
 VERSION = ".benchhand/sealed/versions/v1"
 MADE = ["LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004"]
 OUTPUTS = ("step", "glb", "build.json")
@@ -126,6 +129,51 @@ def test_a_bom_that_disagrees_with_the_assembly_is_not_reconciled_and_the_bom_ed
     assert _bom_edge(lamp_arm, shipped_flow) == (False, False)
 
 
+@pytest.fixture
+def template(tmp_path: Path) -> Path:
+    """A project root whose design/ is the empty project template, converted: a header-only BOM and one
+    subassembly whose parts list names the placeholder PRT-0001, which has no part record yet."""
+    root = tmp_path / "template"
+    convert(TEMPLATE_HW, root)
+    return root
+
+
+def test_a_header_only_bom_on_the_template_is_not_reconciled(
+    template: Path, shipped_flow: LoadedFlow
+) -> None:
+    """Validate leaves the placeholder to `record.no_parts`, so no completeness finding names it; the BOM still
+    has no part row while the assembly places a part, so it doesn't reconcile."""
+    assert _bom_edge(template, shipped_flow) == (False, False)
+
+
+def test_an_assembly_part_with_no_part_record_is_not_reconciled(
+    template: Path, shipped_flow: LoadedFlow
+) -> None:
+    """The template's BOM lists PRT-0001 as its level-0 row, which `bom.check` reads as an assembly; the
+    placeholder PRT-0001 the assembly places still resolves to no part record, so the BOM doesn't reconcile."""
+    path = template / BOM
+    path.write_text(
+        path.read_text(encoding="utf-8") + "0,PRT-0001,X1,1,Main assembly,,,,,\n", encoding="utf-8"
+    )
+
+    assert _bom_edge(template, shipped_flow) == (False, False)
+
+
+def test_a_subassembly_whose_parent_is_missing_is_not_reconciled(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    """The inventory keeps the arm's occurrences, each with a partial placement, and the unknown parent is the
+    nesting check's finding: the nesting is incomplete, so the BOM doesn't reconcile."""
+    path = lamp_arm / ASSEMBLY
+    text = path.read_text(encoding="utf-8")
+    assert "  - id: arm_sub\n" in text
+    path.write_text(
+        text.replace("  - id: arm_sub\n", "  - id: arm_sub\n    parent: ghost_sub\n", 1), encoding="utf-8"
+    )
+
+    assert _bom_edge(lamp_arm, shipped_flow) == (False, False)
+
+
 def test_every_made_part_with_its_sealed_outputs_is_complete_and_the_freeze_requirement_holds(
     lamp_arm: Path, shipped_flow: LoadedFlow
 ) -> None:
@@ -148,6 +196,24 @@ def test_a_made_part_missing_an_output_is_incomplete_and_the_freeze_requirement_
 
     assert data["record"]["made_parts"] == [
         {"pn": pn, "manufacturing_outputs": {"complete": pn != "LMP-0002"}} for pn in MADE
+    ]
+    assert not _requirement_holds(shipped_flow, data)
+
+
+def test_a_model_edited_at_the_same_revision_leaves_its_part_incomplete(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    """LMP-0003's model.py changes after the seal and its revision stays X1: the sealed outputs are of the old
+    geometry, so its outputs are no longer complete and the freeze requirement fails (design-freeze guide: stale
+    output blocks)."""
+    publish(lamp_arm)
+    model = lamp_arm / "design/parts/LMP-0003/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# moved the bore\n", encoding="utf-8")
+
+    data = _freeze(lamp_arm, shipped_flow)
+
+    assert data["record"]["made_parts"] == [
+        {"pn": pn, "manufacturing_outputs": {"complete": pn != "LMP-0003"}} for pn in MADE
     ]
     assert not _requirement_holds(shipped_flow, data)
 
