@@ -3128,6 +3128,63 @@ def test_place_interface_end_for_a_cited_interface_without_the_placed_part() -> 
     assert codes(report, "place-tab") == ["assembly.place_interface_end"]
 
 
+def test_place_interface_unknown_for_a_cited_id_the_read_interfaces_dont_list() -> None:
+    """FR-016, fail closed (bhn-0r4i4): interfaces.yaml was read and lists no IF-009, so the place that cites it
+    fails at the step, never passes as a place that cites no interface."""
+    steps = [place_tab(interface="IF-009", retained_by=["fasten-lid"]), FASTEN_LID]
+    report = interface_order(steps, tab_record(), interface_of("IF-001", HOUSING, "@tab"))
+    assert codes(report) == codes(report, "place-tab") == ["assembly.place_interface_unknown"]
+    assert report.outcome("assembly.order@op:place-tab")["outcome"] == "fail"
+
+
+def _set_place_arm_interface(assembly: dict[str, Any]) -> None:
+    [step] = [step for step in assembly["operations"] if step["id"] == "place_arm"]
+    step["interface"] = "IF-999"
+
+
+def _lamp_arm_order(root: Path) -> ops.OrderReport:
+    """check_order on the record at `root` with the BuildFacts validate gives, interfaces.yaml's ends among them."""
+    read = read_record(root)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts)
+    facts = ops.build_facts(read.assembly, read.parts, placed, read.interfaces)
+    return ops.check_order(ops.normalize(as_json(read.assembly)), placed, facts)
+
+
+def test_a_cited_interface_id_the_lamp_arm_doesnt_list_fails_the_places_order(lamp_arm: Path) -> None:
+    """FR-016 on the migrated lamp-arm record (bhn-0r4i4): `interface: IF-999` on the otherwise valid place_arm
+    turns its order row from pass to fail, with the finding at that step."""
+    us4_record(lamp_arm)
+    assert _lamp_arm_order(lamp_arm).outcome("assembly.order@op:place_arm")["outcome"] == "pass"
+    edit(lamp_arm, "assembly.yaml", _set_place_arm_interface)
+    report = _lamp_arm_order(lamp_arm)
+    assert codes(report) == codes(report, "place_arm") == ["assembly.place_interface_unknown"]
+    assert report.outcome("assembly.order@op:place_arm")["outcome"] == "fail"
+
+
+def test_interface_ends_keep_a_repeated_part_number_once_never_its_occurrences() -> None:
+    """SEC-002: two hundred interfaces between the magnet PN, placed two hundred times, and the housing keep each
+    part number once, so the table grows with the ends, not with interfaces times occurrences. A repeated id keeps
+    its first entry, and a magnet occurrence is at a magnet end through its PN."""
+    record = tab_record()
+    magnets = [f"mag-{index}" for index in range(200)]
+    record["occurrences"] += [{"id": ident, "PN": MAGNET} for ident in magnets]
+    record["subassemblies"][0]["occurrences"] += [f"@{ident}" for ident in magnets]
+    interfaces = [interface_of(f"IF-{index:03}", MAGNET, HOUSING) for index in range(200)]
+    interfaces.append(interface_of("IF-000", "@tab", "@lid"))
+    assembly = Assembly.model_validate(record)
+    placed, _ = inventory(assembly, {})
+    facts = ops.build_facts(assembly, {}, placed, Interfaces.model_validate({"interfaces": interfaces}))
+    assert facts.interface_ends is not None
+    ends = list(facts.interface_ends.values())
+    assert len(ends) == 200
+    assert {len(end.occurrences) for end in ends} == {0}
+    assert {end.part_numbers for end in ends} == {frozenset((MAGNET, HOUSING))}
+    first = facts.interface_ends["IF-000"]
+    assert facts.at_interface_end(first, "mag-7")
+    assert not facts.at_interface_end(first, "tab")
+
+
 @pytest.mark.parametrize(
     "cited",
     [

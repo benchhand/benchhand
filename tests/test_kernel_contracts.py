@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -1546,12 +1547,21 @@ def _child(name: str) -> dict[str, Any]:
     return copy.deepcopy(_build_jobs()["$defs"][name]["examples"][0])
 
 
-def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_one_minor_up() -> None:
+def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_4_1_0() -> None:
     assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.1.0", "provisional")
     assert _schema("jobs/job.schema.json")["x-version"] == "4.1.0"
     doc = VERSIONING.read_text(encoding="utf-8")
     assert "`kernel/build-jobs.schema.json` (version `0.1.0`) is provisional." in doc
     assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc
+    assert "`JobKind` admits `_` for the same reason" in doc
+
+
+def test_every_own_tool_job_kind_is_a_job_kind_the_journal_and_jobs_start_accept() -> None:
+    """4.1.0's child kinds hold `_`, which 4.1.0's JobKind pattern lets through (FR-061)."""
+    defs = _schema("jobs/job.schema.json")["$defs"]
+    kind = re.compile(defs["JobKind"]["pattern"])
+    assert [member for member in defs["OwnToolJobKind"]["enum"] if not kind.fullmatch(member)] == []
+    assert defs["JobKind"]["pattern"] == "^[a-z][a-z0-9./_-]{0,63}$"
 
 
 def test_build_jobs_own_tool_job_kinds_hold_the_three_build_kinds() -> None:

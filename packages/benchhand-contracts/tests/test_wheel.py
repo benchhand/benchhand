@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 
 PACKAGE_DIR = Path(__file__).resolve().parents[1]
-WORKSPACE_PACKAGES = [PACKAGE_DIR.parent / name for name in ("benchhand-provider", "benchhand-core")]
+WORKSPACE_PACKAGES = [
+    PACKAGE_DIR.parent / name for name in ("benchhand-provider", "benchhand-sdk", "benchhand-core")
+]
 UV = shutil.which("uv")
 
 # Runs in the fresh venv, from a directory outside the checkout.

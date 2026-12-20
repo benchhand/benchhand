@@ -38,6 +38,8 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+__kernels__ = ("build123d",)
+
 try:
     from build123d import Align, Cylinder, Face, Helix, Location, Plane, Polyline, make_face, sweep
 except ImportError as error:

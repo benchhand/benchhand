@@ -105,7 +105,6 @@ STUB_BEADS = {
     "project.record_profile": "bhn-6bia",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
-    "sdk.describe": "bhn-ktmb",
     "selection.assess": "bhn-299p8",
     "version.parts": "bhn-90es",
     "version.seal": "bhn-mol-9jv.4",
@@ -131,6 +130,7 @@ BUILT_SEED_RESULTS = {
     "record.validate": ("ok", EDGE_PACKAGE_GAP),
     "record.write_decision": ("ok", []),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
+    "sdk.describe": ("ok", []),
     "version.verify": ("error", ["version.not_sealed"]),
 }
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,

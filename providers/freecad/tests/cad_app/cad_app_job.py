@@ -163,13 +163,16 @@ def fifo(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
 
 
 def oversized(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
-    """A complete, valid result padded with spaces past the runner's cap."""
+    """A complete, valid result padded with spaces past the runner's cap, written in place. The runner may read it
+    part way, valid and under the cap, and stop the job then; ``SIGTERM`` waits until the write is done, so the job
+    always leaves the whole oversized result."""
     document = {
         "run_id": spec.run_id,
         "status": "ok",
         "result": {"coverage": {"status": "pass"}, "artifacts": []},
     }
     body = json.dumps(document).encode()
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     write_raw(spec, body + b" " * (RESULT_MAX_BYTES + 1 - len(body)))
     exit_now()
     raise AssertionError("unreachable")
