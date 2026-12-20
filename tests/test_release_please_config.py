@@ -108,7 +108,7 @@ def test_the_changelog_shows_code_changes_and_hides_the_rest() -> None:
 
 
 PR_TITLE = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-title.yml").read_text(encoding="utf-8"))
-# The shared srobroek/ci-workflows pr-title.yml parses the title (its self-test covers the parser); this repository
+# The shared sjors-agentic/ci-workflows pr-title.yml parses the title (its self-test covers the parser); this repository
 # owns the types and the scope pattern it passes.
 TITLE_CHECK = PR_TITLE["jobs"]["pr-title"]["with"]
 

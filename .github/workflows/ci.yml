@@ -1,4 +1,4 @@
-# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
 #
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
@@ -52,7 +52,7 @@ permissions:
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
 # the shards for the gate.
 #
-# The heavy tier (T3 of srobroek/ci-workflows docs/test-tiers.md) holds the line coverage of the six shards, the
+# The heavy tier (T3 of sjors-agentic/ci-workflows docs/test-tiers.md) holds the line coverage of the six shards, the
 # generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
 # runs on a dispatch, on a pull request with the `ci:heavy` label, nightly when `main` has a commit since the last
 # green nightly, and in every release candidate's run (release-candidate.yml calls this workflow on the tag push).
@@ -65,7 +65,7 @@ permissions:
 # passed. The `main` ruleset requires only `check`; once it requires `ci-gate / verdict` instead, `check` keeps only
 # the coverage report.
 #
-# The run has two stages (srobroek/ci-workflows v1.6.0, docs/ci-gate.md#stages). The fast stage is `lint`, `wheels`
+# The run has two stages (sjors-agentic/ci-workflows v1.6.0, docs/ci-gate.md#stages). The fast stage is `lint`, `wheels`
 # and `shards`; `fast-gate` checks it. The slow stage (the shard selectors, the shards, `fuzz` and
 # `provider-conformance`) starts only after `fast-gate` passed, so a fast failure takes no heavy runner. `changes`
 # names each plan key's stage in its `stages` output, and `ci-gate` fails when `fast-gate` did not pass.
@@ -94,7 +94,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: srobroek/ci-workflows/.github/workflows/nightly-since.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       actions: read
@@ -106,7 +106,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: srobroek/ci-workflows/.github/workflows/plan.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
     with:
@@ -173,7 +173,7 @@ jobs:
   select-tests-1:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -184,7 +184,7 @@ jobs:
   select-tests-2:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -195,7 +195,7 @@ jobs:
   select-tests-3:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -206,7 +206,7 @@ jobs:
   select-tests-4:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -217,7 +217,7 @@ jobs:
   select-tests-5:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -228,7 +228,7 @@ jobs:
   select-tests-6:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -551,7 +551,7 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: srobroek/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -663,7 +663,7 @@ jobs:
   fast-gate:
     if: ${{ always() }}
     needs: [changes, lint, wheels, shards]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
@@ -677,7 +677,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: srobroek/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
