@@ -248,9 +248,15 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
         for name, job in JOBS.items()
         if str(job.get("uses", "")).startswith("srobroek/ci-workflows/")
     }
-
     assert set(calls) == selectors() | {"ci-gate", "tier", "since"}
-    shas = {call.rsplit("@", 1)[1] for call in calls.values()}
+
+    # Every workflow in the repository, not only ci.yml, calls the same release.
+    uses = [
+        str(job.get("uses", ""))
+        for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
+        for job in (yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"] or {}).values()
+    ]
+    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("srobroek/ci-workflows/")}
     assert len(shas) == 1, shas
     (sha,) = shas
     assert len(sha) == 40

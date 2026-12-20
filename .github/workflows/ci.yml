@@ -75,7 +75,9 @@ permissions:
 # only when its pull request and every one queued ahead of it come from this repository: the selector reads the
 # queue with this run's token, so each selector call grants `contents: read` and `pull-requests: read`, and a failed
 # read gives ubuntu-latest. A missing key (a `workflow_call` caller that passes no secrets), a selector error
-# or an unreachable API also gives ubuntu-latest. `ci-gate` and `check` never need a selector, and a selector's
+# or an unreachable API also gives ubuntu-latest, unless the repository variable POOL_FORCE is 'true': then a trusted
+# run gets the pool labels with no idle check and no key. POOL_OFF 'true' sends every run to ubuntu-latest and wins
+# over POOL_FORCE (srobroek/ci-workflows docs/select-runner.md). `ci-gate` and `check` never need a selector, and a selector's
 # failure never fails the run. `fuzz` stays on ubuntu-latest: on the pool its oracle check fails in every merge-queue
 # run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
 
