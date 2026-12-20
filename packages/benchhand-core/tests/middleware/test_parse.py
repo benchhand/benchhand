@@ -9,7 +9,6 @@ linear, and the value is plain ``dict`` and ``list``."""
 from __future__ import annotations
 
 import sys
-import time
 
 import pytest
 from benchhand_core.middleware import findings
@@ -19,6 +18,7 @@ from benchhand_core.middleware.parse import (
     ArgumentsRefused,
     parse_arguments,
 )
+from depth_scan_support import count_scan_steps
 
 SEED = "seed-51c2"
 
@@ -109,25 +109,33 @@ def exactly_the_bound(prefix: str, run: str) -> bytes:
     return (prefix + run * (MAX_ARGUMENTS_BYTES // len(run) + 1)).encode()[:MAX_ARGUMENTS_BYTES]
 
 
+# Each case with the steps its depth scan takes: one for each of the 1,048,574 characters the scan acts on, and
+# 382 where the brackets pass the depth bound and the scan stops.
 ADVERSARIAL = {
-    "quote-backslash runs": exactly_the_bound('{"a":', '"\\'),
-    "escaped quotes in an unterminated string": exactly_the_bound('{"a":"', '\\"'),
-    "a run of backslashes": exactly_the_bound('{"a":"', "\\"),
-    "a run of quotes": exactly_the_bound('{"a":', '"'),
-    "brackets between unterminated strings": exactly_the_bound('{"a":', '["\\'),
+    "quote-backslash runs": (exactly_the_bound('{"a":', '"\\'), 1_048_574),
+    "escaped quotes in an unterminated string": (exactly_the_bound('{"a":"', '\\"'), 1_048_574),
+    "a run of backslashes": (exactly_the_bound('{"a":"', "\\"), 1_048_574),
+    "a run of quotes": (exactly_the_bound('{"a":', '"'), 1_048_574),
+    "brackets between unterminated strings": (exactly_the_bound('{"a":', '["\\'), 382),
 }
 
 
-@pytest.mark.parametrize("raw", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
-def test_the_depth_scan_of_a_bound_sized_adversarial_input_takes_linear_time(raw: bytes) -> None:
+@pytest.mark.parametrize(
+    ("raw", "steps"),
+    [pytest.param(raw, steps, id=name) for name, (raw, steps) in ADVERSARIAL.items()],
+)
+def test_the_depth_scan_of_a_bound_sized_adversarial_input_takes_one_step_for_each_character_it_acts_on(
+    raw: bytes, steps: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     # The scan that matched each string with a backtracking pattern took 19 s on 64 KiB of quote-backslash runs
-    # and grew with the square of the size: hours at the byte bound. One linear pass takes well under a second.
+    # and grew with the square of the size. One linear pass takes one step for each character it acts on, so the
+    # work is counted, not timed.
     assert len(raw) == MAX_ARGUMENTS_BYTES
-    start = time.perf_counter()
+    scan = count_scan_steps(monkeypatch)
 
     refused = refusal(raw)
 
-    assert time.perf_counter() - start < 10.0
+    assert scan.taken == steps
     assert refused.code in {findings.VALIDATION_ARGUMENT_NOT_JSON, findings.VALIDATION_ARGUMENTS_TOO_LARGE}
 
 

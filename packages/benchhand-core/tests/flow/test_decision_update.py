@@ -9,7 +9,9 @@ its new name, the links that cite it, and, for a refusal, that no file changed."
 
 from __future__ import annotations
 
-import time
+import dataclasses
+import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -577,9 +579,6 @@ def test_a_replacement_that_is_a_link_is_not_rewritten_through_it(lamp_arm: Path
     assert f"{DECISIONS}/{link.name}" not in outcome.rewritten
 
 
-# A quadratic scan of these inputs (1-2 million characters) takes hours, so a
-# generous wall-clock budget still catches it without failing on a slow CI runner.
-LINEAR_TIME_BUDGET_SECONDS = 30
 FROM_PARTS = f"{documents.PARTS_DIR}/x.md"
 
 
@@ -689,49 +688,109 @@ def test_rewrite_links_closes_a_fence_only_with_a_run_as_long_as_its_opener() ->
     assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
 
 
-def test_rewrite_links_scans_a_long_backtick_run_once() -> None:
-    """A run of backticks with no closer, then a long plain text, is not rescanned for each shorter run."""
+@dataclasses.dataclass
+class ScanWork:
+    """What one `rewrite_links` call read, counted at the four steps a quadratic scan would repeat. The counts
+    are the work of the call, and they don't depend on how fast the machine is."""
+
+    runs_read: int = 0  # backtick runs the scan took from a line
+    closer_lookups: int = 0  # looks for the run that closes a code span
+    escape_checks: int = 0  # checks of whether a run's first backtick follows a backslash
+    quote_markers: int = 0  # attempts to match a block-quote marker
+
+
+@pytest.fixture
+def scan_work(monkeypatch: pytest.MonkeyPatch) -> ScanWork:
+    work = ScanWork()
+    backticks, markers = decisions._BACKTICK_RUN, decisions._QUOTE_MARKER  # noqa: SLF001
+    escaped, next_run = decisions._escaped, decisions._next_run  # noqa: SLF001
+
+    class Runs:
+        @staticmethod
+        def finditer(line: str) -> Iterator[re.Match[str]]:
+            for run in backticks.finditer(line):
+                work.runs_read += 1
+                yield run
+
+    class Markers:
+        @staticmethod
+        def match(line: str, position: int) -> re.Match[str] | None:
+            work.quote_markers += 1
+            return markers.match(line, position)
+
+    def counted_escape(line: str, at: int) -> bool:
+        work.escape_checks += 1
+        return escaped(line, at)
+
+    def counted_lookup(indexes: list[int], after: int) -> int | None:
+        work.closer_lookups += 1
+        return next_run(indexes, after)
+
+    monkeypatch.setattr(decisions, "_BACKTICK_RUN", Runs)
+    monkeypatch.setattr(decisions, "_QUOTE_MARKER", Markers)
+    monkeypatch.setattr(decisions, "_escaped", counted_escape)
+    monkeypatch.setattr(decisions, "_next_run", counted_lookup)
+    return work
+
+
+def test_rewrite_links_scans_a_long_backtick_run_once(scan_work: ScanWork) -> None:
+    """A run of backticks with no closer, then a long plain text, is not rescanned for each shorter run: the
+    run is read once, and its closer is looked up once."""
     text = "a " + "`" * 10_000 + "x" * 100_000 + " [a](DR-003-old.md)\n"
 
-    started = time.perf_counter()
     rewritten = rewrite_links(text, FROM_DECISIONS, OLD, NEW)
-    elapsed = time.perf_counter() - started
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    assert elapsed < LINEAR_TIME_BUDGET_SECONDS
+    assert (scan_work.runs_read, scan_work.closer_lookups, scan_work.escape_checks) == (1, 1, 1)
 
 
-def test_rewrite_links_scans_many_distinct_runs_without_closers_in_bounded_time() -> None:
-    """Runs of every length from 1 to 2,047, then 2 MB of text: each run's closer is a look-up, not a line scan.
-    The bound is generous: alternating runs cost O(r log r), which the wall-clock budget does not tell from linear."""
+def test_rewrite_links_scans_many_distinct_runs_without_closers_with_one_lookup_each(
+    scan_work: ScanWork,
+) -> None:
+    """Runs of every length from 1 to 2,047, then 10,000 characters of text: each run is read once and its closer
+    is a look-up, not a line scan, so the work is 2,047 of each and not a rescan of the text for every run."""
     runs = " ".join("`" * length for length in range(1, 2048))
-    text = "a " + runs + " " + "x" * 2_000_000 + " [a](DR-003-old.md)\n"
+    text = "a " + runs + " " + "x" * 10_000 + " [a](DR-003-old.md)\n"
 
-    started = time.perf_counter()
     rewritten = rewrite_links(text, FROM_DECISIONS, OLD, NEW)
-    elapsed = time.perf_counter() - started
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    assert elapsed < LINEAR_TIME_BUDGET_SECONDS
+    assert (scan_work.runs_read, scan_work.closer_lookups, scan_work.escape_checks) == (2047, 2047, 2047)
 
 
 @pytest.mark.parametrize(
-    "line",
+    ("line", "expected_work"),
     [
-        pytest.param("a " + "` " * 1_000_000, id="a-million-alternating-backticks"),
-        pytest.param("a " + "\\" * 1_000_000 + "`" * 1_000, id="a-long-backslash-run-before-backticks"),
-        pytest.param(">" * 2_000_000, id="two-million-quote-markers"),
+        pytest.param(
+            "a " + "` " * 10_000,
+            (10_000, 5_000, 5_000, 5),
+            id="ten-thousand-alternating-backticks-pair-up-into-5000-spans",
+        ),
+        pytest.param(
+            "a " + "\\" * 10_000 + "`" * 100,
+            (1, 1, 1, 5),
+            id="a-long-backslash-run-before-backticks-is-checked-once",
+        ),
+        pytest.param(
+            ">" * 20_000,
+            (0, 0, 0, 2 * 20_000 + 5),
+            id="twenty-thousand-quote-markers-are-each-matched-once-per-reading",
+        ),
     ],
 )
-def test_rewrite_links_scans_a_dense_line_in_linear_time(line: str) -> None:
+def test_rewrite_links_scans_a_dense_line_in_work_that_grows_with_its_length(
+    scan_work: ScanWork, line: str, expected_work: tuple[int, int, int, int]
+) -> None:
+    """The line is a code fence's content, which only the quote markers of the fence check read, then a paragraph
+    line that is read for code spans. The expected counts are literal: the quote markers are read once for each
+    reading of the line, and the runs, the lookups and the escape checks once for each run."""
     text = "```\n" + line + "\n```\n" + line + "\n[a](DR-003-old.md)\n"
 
-    started = time.perf_counter()
     rewritten = rewrite_links(text, FROM_DECISIONS, OLD, NEW)
-    elapsed = time.perf_counter() - started
 
     assert rewritten == text.replace("DR-003-old.md", "DR-003-new.md")
-    assert elapsed < LINEAR_TIME_BUDGET_SECONDS
+    work = (scan_work.runs_read, scan_work.closer_lookups, scan_work.escape_checks, scan_work.quote_markers)
+    assert work == expected_work
 
 
 @pytest.mark.parametrize(

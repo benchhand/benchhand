@@ -1413,11 +1413,9 @@ class TestCompileBounds:
         )
         select(monkeypatch, fake_tool(project.root.parent / "tool", stall))
         monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5 if kind == "output" else 0.5)
-        started = time.monotonic()
 
         found = only(refused_load(host, project))
 
-        assert time.monotonic() - started < 10
         assert (found.code, bound in found.message) == (code, True)
         assert not project.bundle.exists()  # no bundle, so the next load compiles it again
         assert program_spy == []

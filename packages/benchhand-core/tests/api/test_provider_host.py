@@ -844,30 +844,44 @@ def test_connection_the_providers_package_defines_no_model_of_any_kind_except_cl
     assert names == []
 
 
-# ---- plan, Performance Goals: the host's own cost per call
-
-
 CI_RUNNER_FACTOR = 6
 
 
-# SC-002's number, 5 ms for a 60 KiB message, is a benchmark: `just bench` runs it serially, on a developer machine.
-# The suite runs under pytest-xdist on shared runners, where a wall-time budget that tight fails from load alone,
-# so it keeps only a sanity bound some 50 times the budget, which still catches a quadratic or a re-read loop.
-HOST_BUDGET_SECONDS = 0.005
+# ---- plan, Performance Goals: the host's own cost per call, counted in passes over the message, not timed
 
 
-SANITY_BOUND_SECONDS = 0.250
+@dataclasses.dataclass
+class MessagePasses:
+    """The passes the host makes over one message: each serialisation, each parse, each walk for the transport
+    limits and each check against the protocol schema. They are the host's cost for a message, and they don't
+    depend on the speed of the machine."""
+
+    serialisations: int = 0
+    parses: int = 0
+    limit_walks: int = 0
+    schema_checks: int = 0
+    schema_receives: int = 0
 
 
-def best_of(work: Callable[[], object], runs: int = 25) -> float:
-    """The fastest of `runs` timed calls: one slow run on a busy runner says nothing about the host's own cost."""
-    work()
-    times = []
-    for _ in range(runs):
-        started = time.perf_counter()
-        work()
-        times.append(time.perf_counter() - started)
-    return min(times)
+def count_passes(monkeypatch: pytest.MonkeyPatch) -> MessagePasses:
+    """Count the passes from here on: a test builds its message first, which serialises it, and counts after."""
+    counted = MessagePasses()
+
+    def counting(owner: object, name: str, field: str) -> None:
+        original = getattr(owner, name)
+
+        def wrapper(*args: Any, **kwargs: Any) -> Any:
+            setattr(counted, field, getattr(counted, field) + 1)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(owner, name, wrapper)
+
+    counting(framing, "dumps", "serialisations")
+    counting(framing, "loads_strict", "parses")
+    counting(wire, "_first_problem", "limit_walks")
+    counting(contract, "check", "schema_checks")
+    counting(contract, "receive", "schema_receives")
+    return counted
 
 
 def message_work() -> tuple[Callable[[], None], Callable[[], None]]:
@@ -892,46 +906,32 @@ def message_work() -> tuple[Callable[[], None], Callable[[], None]]:
     return send, receive
 
 
-@pytest.mark.bench
-def test_connection_host_overhead_for_a_60_kib_message_is_under_5_ms() -> None:
-    send, receive = message_work()
-    sending, receiving = best_of(send), best_of(receive)
-    print(f"host overhead for a 59 KiB message: {sending * 1000:.2f} ms out, {receiving * 1000:.2f} ms in")
-    assert sending < HOST_BUDGET_SECONDS
-    assert receiving < HOST_BUDGET_SECONDS
+def test_connection_a_60_kib_message_is_sent_with_one_serialisation_one_walk_and_two_schema_checks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The count is the host's cost, not a time: the message is serialised once, walked once for its limits, and
+    checked twice against the schema, its envelope and its payload, whose open objects stay out of the check."""
+    send, _ = message_work()
+    passes = count_passes(monkeypatch)
+
+    send()
+
+    assert (passes.serialisations, passes.limit_walks, passes.schema_checks) == (1, 1, 2)
+    assert (passes.parses, passes.schema_receives) == (0, 0)
 
 
-def test_connection_host_overhead_for_a_60_kib_message_is_under_the_250_ms_sanity_bound() -> None:
-    send, receive = message_work()
-    assert best_of(send) < SANITY_BOUND_SECONDS
-    assert best_of(receive) < SANITY_BOUND_SECONDS
+def test_connection_a_60_kib_message_is_received_with_one_parse_and_two_schema_receives(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The result is parsed once and judged twice by the schema's receiver, its envelope and its payload; the host
+    serialises nothing to receive it."""
+    _, receive = message_work()
+    passes = count_passes(monkeypatch)
 
+    receive()
 
-@pytest.mark.bench
-def test_connection_host_overhead_measure_still_fails_when_framing_is_10_times_slower() -> None:
-    send, receive = message_work()
-
-    def slow_send() -> None:
-        for _ in range(10):
-            send()
-
-    def slow_receive() -> None:
-        for _ in range(10):
-            receive()
-
-    # Even the fastest of 10 runs of a 10x slowdown is over the developer-machine goal
-    assert best_of(slow_send, runs=10) > HOST_BUDGET_SECONDS
-    assert best_of(slow_receive, runs=10) > HOST_BUDGET_SECONDS
-
-
-def test_connection_host_overhead_measure_ignores_runs_slowed_by_a_busy_runner() -> None:
-    calls = iter(range(1000))
-
-    def busy_except_one() -> None:
-        if next(calls) != 7:
-            time.sleep(0.05)
-
-    assert best_of(busy_except_one, runs=25) < 0.05
+    assert (passes.parses, passes.schema_receives) == (1, 2)
+    assert (passes.serialisations, passes.limit_walks) == (0, 0)
 
 
 def test_connection_a_message_with_a_lone_surrogate_or_an_unsafe_integer_is_still_refused_in_an_open_object() -> (
