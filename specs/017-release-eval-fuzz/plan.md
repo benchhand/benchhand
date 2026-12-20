@@ -478,7 +478,7 @@ Each step is one or more beads under the implement step, sized for one lane. All
 
 | Step | Work | Depends on |
 | --- | --- | --- |
-| B1 | `release_eval` source parsers, `sources.json`, the drift check, `just eval-inventory` | none |
+| B1 | `release_eval` source parsers, the `tools/eval/inventory/sources/` files, the drift check, `just eval-inventory` | none |
 | B2 | bindings format, the proposed citations (R14), and the first bindings of every spec | B1 |
 | B3 | `oracles.py`, `crash_class.py`, the installed-build runner and guard, `hypothesis` profiles | none |
 | B4 | F1 to F5, the corpus replay | B3 |

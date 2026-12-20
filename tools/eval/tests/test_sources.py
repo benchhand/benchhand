@@ -356,6 +356,23 @@ def test_sources_check_fails_on_a_missing_a_stale_and_an_unreadable_file(tmp_pat
         run_inventory(root, check=True)
 
 
+def test_sources_check_fails_on_an_extra_file_that_is_not_json(tmp_path: Path) -> None:
+    root = scratch_repo(tmp_path)
+    folder = root / INVENTORY_DIR
+    (folder / "001.json.bak").write_text("{}\n", encoding="utf-8")
+    with pytest.raises(InventoryError, match=r"unexpected 001\.json\.bak"):
+        run_inventory(root, check=True)
+    run_inventory(root, check=False)
+    assert (folder / "001.json.bak").exists()
+
+
+def test_sources_check_names_a_file_that_is_not_valid_utf8(tmp_path: Path) -> None:
+    root = scratch_repo(tmp_path)
+    (root / INVENTORY_DIR / "004.json").write_bytes(b"\xff\xfe not utf-8")
+    with pytest.raises(InventoryError, match=r"cannot read .*004\.json"):
+        run_inventory(root, check=True)
+
+
 def test_sources_the_files_are_sorted_and_split_is_deterministic() -> None:
     data = build_inventory(REPO_ROOT)
     files = split_inventory(data)

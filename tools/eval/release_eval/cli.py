@@ -76,13 +76,33 @@ def run_inventory(root: Path, *, check: bool) -> str:
         return "\n".join(
             [f"eval-inventory: wrote {len(files)} files to {INVENTORY_DIR}, {total} items", *report.lines()]
         )
-    committed = {file.name: file.read_text(encoding="utf-8") for file in target.glob("*.json")}
+    committed = _read_committed(target, files)
     if committed != files:
         raise InventoryError(f"{INVENTORY_DIR} is out of date{_differences(committed, data)}; {REGENERATE}")
     report = check_bindings(root, data["items"], schema)
     if report.drifted:
         raise BindingError("the bindings drift from the sources (FR-009)\n" + "\n".join(report.lines()))
     return "\n".join([f"eval-inventory: {INVENTORY_DIR} is current, {total} items", *report.lines()])
+
+
+def _read_committed(target: Path, expected: dict[str, str]) -> dict[str, str]:
+    """The text of each entry in the folder. Every entry name counts, not only ``*.json``, so a stray
+    ``001.json.bak`` fails the check before any file is read. A file that cannot be read or decoded raises
+    InventoryError with its path."""
+    names = sorted(entry.name for entry in target.iterdir()) if target.is_dir() else []
+    extra = [name for name in names if name not in expected]
+    if extra:
+        raise InventoryError(
+            f"{INVENTORY_DIR} is out of date: unexpected {', '.join(extra)}; {REGENERATE}"
+            " (it removes stale .json files only; delete any other file by hand)"
+        )
+    committed: dict[str, str] = {}
+    for name in names:
+        try:
+            committed[name] = (target / name).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as error:
+            raise InventoryError(f"cannot read {INVENTORY_DIR}/{name}: {error}") from error
+    return committed
 
 
 def _differences(committed: dict[str, str], fresh: dict) -> str:
