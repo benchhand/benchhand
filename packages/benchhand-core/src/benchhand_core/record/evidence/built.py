@@ -25,16 +25,11 @@ from benchhand_core.record.finding import Finding
 class Packet:
     """A sealed required-check packet: its bundle (.benchhand/sealed/checks/<V>/<S>), the sha256 of the bundle's
     manifest.json (what a finding disposition cites) and its result.json, which met the
-    manufacturing-check-result contract. `inputs` is the sha256 of each other input the run read, by its
-    project-relative path, as the bundle's verified manifest records it (`BundleManifest.inputs`); empty when it
-    records none. `check` is the check id the run ran as, as the verified manifest records it
-    (`BundleManifest.check`); None when it records none."""
+    manufacturing-check-result contract."""
 
     bundle: str
     manifest_sha256: str
     data: Mapping[str, Any]
-    inputs: Mapping[str, str] = field(default_factory=dict)
-    check: str | None = None
 
 
 # The folder name of a version's full check bundle, hw/checks/<V>/full.
@@ -135,9 +130,6 @@ class BuiltVersion:
     # listed sha256: the only paths below a checks/<V>/ folder of either sealed root a ledger entry may rest on, or
     # the acceptance digest hold (`ledger.unsealed_check_file`)
     sealed_check_files: frozenset[str] = frozenset()
-    # the sha256 of each file of the version's record snapshot, by its key in the version's manifest (record/...),
-    # as the folder check matched them, without the seal's own identity, such as its label
-    sealed_record: Mapping[str, str] = field(default_factory=dict)
 
 
 class DigestRefusal(StrEnum):

@@ -73,11 +73,10 @@ from benchhand_core.flow.gates import (
 )
 from benchhand_core.flow.interval_credit import accepted_interval_version
 from benchhand_core.flow.item_states import ItemStates
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
-from benchhand_core.flow.routing import FindingRef, RoutedFindings
+from benchhand_core.flow.routing import RoutedFindings
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.record.evidence.assess import replacement_evidence
@@ -249,11 +248,8 @@ class SealedVersion:
     outputs judge each made part's manufacturing outputs; None when they weren't read or the reader refused.
     `geometry` maps each part to the sha256 of its model source as it reads now, against which each sealed part's
     `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete.
-    `stale_runs` are the folder names of the stale check bundles, so another run's attempts still count; None when
-    they aren't known, as for a version whose folder didn't read. `record` is the sha256 of each file of the
-    version's sealed record snapshot by its manifest key (`BuiltVersion.sealed_record`); none for a version not read
-    from its folder (`finding_inputs`). `escalated` are the version's open findings that go to chat for the owner
-    (`routing.RoutedFindings.escalated`), which `routed_versions` fills and the next actions name (FR-070)."""
+    `escalated` are the version's open findings that go to chat for the owner (`routing.RoutedFindings.escalated`),
+    which `routed_versions` fills and the next actions name (FR-070)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -264,8 +260,6 @@ class SealedVersion:
     replacements: frozenset[str] = frozenset()
     parts: tuple[SealedPart, ...] | None = None
     geometry: Mapping[str, str | None] = field(default_factory=dict)
-    stale_runs: frozenset[str] | None = None
-    record: Mapping[str, str] = field(default_factory=dict)
     escalated: tuple[FindingFacts, ...] = ()
 
     @property
@@ -398,8 +392,6 @@ def read_sealed_version(
         replacements=_replacements(record, built),
         parts=tuple(identity.parts),
         geometry=dict(built.current_geometry),
-        stale_runs=frozenset(bundle.path.rsplit("/", 1)[-1] for bundle in built.stale_bundles),
-        record=dict(built.sealed_record),
     )
 
 
@@ -514,8 +506,6 @@ class GateInputs:
     which no commitment is current and its staleness is unknown."""
     profile: tuple[Finding, ...] = field(kw_only=True)
     """The open findings of spec 005's profile check of the project (`open_profile_findings`, FR-059)."""
-    limits: FlowLimits = field(default=DEFAULT_LIMITS, kw_only=True)
-    """The project's resolved flow limits, whose `escalate_after_attempts` is K of FR-070 (`FlowLimits.of`)."""
 
 
 @dataclass(frozen=True)
@@ -617,19 +607,14 @@ def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: 
     return passed and _full_step_holds(context, cel, gate, sealed)
 
 
-def routed_versions(
-    inputs: GateInputs,
-    sealed: Mapping[str, SealedVersion],
-    attempts: Mapping[str, Mapping[FindingRef, int]],
-) -> dict[str, SealedVersion]:
-    """`sealed` with the routed findings of each version (FR-070), each with its `attempts` from `attempts`
-    (`finding_inputs.attempts_by_version`) and the ones that go to chat for the owner (`SealedVersion.escalated`),
-    K being the project's (`GateInputs.limits`). A version with a stale bundle keeps `findings` absent, as its
-    findings aren't all known, but the findings of its verified packets still go to chat, so a stale bundle of
-    another check never keeps one from the owner (review fix8 of PR #782, rule 3)."""
+def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> dict[str, SealedVersion]:
+    """`sealed` with the routed findings of each version (FR-070) and the ones that go to chat for the owner
+    (`SealedVersion.escalated`): every open finding that fails or reads unknown. A version with a stale bundle keeps
+    `findings` absent, as its findings aren't all known, but the findings of its verified packets still go to chat,
+    so a stale bundle of another check never keeps one from the owner."""
     packets = {label: version.packets for label, version in sealed.items()}
     replacements = {label: version.replacements for label, version in sealed.items()}
-    routed = version_findings(inputs.flow.flow, inputs.record, packets, replacements, attempts, inputs.limits)
+    routed = version_findings(inputs.flow.flow, inputs.record, packets, replacements)
     return {label: _routed(version, routed[label]) for label, version in sealed.items()}
 
 

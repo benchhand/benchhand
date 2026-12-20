@@ -80,11 +80,11 @@ ROUTE_FAIL = {
 }
 
 
-def _write_bundle(root: Path, name: str, data: dict[str, Any], version_sha: str, **fields: Any) -> Path:
+def _write_bundle(root: Path, name: str, data: dict[str, Any], version_sha: str) -> Path:
     bundle = root / ".benchhand/sealed/checks/v1" / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
-    seal_check(bundle, version_manifest_sha256=version_sha, **fields)
+    seal_check(bundle, version_manifest_sha256=version_sha)
     return bundle
 
 
@@ -111,9 +111,7 @@ def _codes(judgement: obligations.GateJudgement, ident: str) -> set[str]:
 
 
 def _failed_route(root: Path, version_sha: str) -> Path:
-    """v1's route check, failing with its finding; its manifest records the check id its run ran as."""
-    data = packet(root, {ROUTE: "fail"}, findings=[ROUTE_FAIL])
-    return _write_bundle(root, "route", data, version_sha, check="route")
+    return _write_bundle(root, "route", packet(root, {ROUTE: "fail"}, findings=[ROUTE_FAIL]), version_sha)
 
 
 def _waive(root: Path, bundle: Path, **fields: Any) -> None:

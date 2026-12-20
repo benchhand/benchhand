@@ -323,12 +323,6 @@ def _misplaced(data: Mapping[str, Any], bundle: str, version: str) -> str | None
     return f"stale: its {MANIFEST} records another {' and '.join(wrong)} than the carried check it stands for"
 
 
-def _recorded_check(data: Mapping[str, Any]) -> str | None:
-    """The check id a bundle's manifest `data` records its run ran as, None when it records none."""
-    check = data.get("check")
-    return check if isinstance(check, str) else None
-
-
 def _result_bytes(tree: FileReader, bundle: str) -> tuple[bytes | None, str | None]:
     """The bytes of a sealed check bundle's result.json, read once through the text cap, or why it does not read
     (an OSError, a file past the text cap included). A refused path raises its LegacyPathRefusedError."""
@@ -573,8 +567,7 @@ def _collect_sealed(
     if refusal is not None:
         found.refuse(refusal, DigestRefusal.MALFORMED)
         return
-    inputs = dict(manifest.data.get("inputs") or {})
-    found.packets.append(Packet(bundle, manifest.sha256, data, inputs, _recorded_check(manifest.data)))
+    found.packets.append(Packet(bundle, manifest.sha256, data))
 
 
 def _collect(
@@ -1276,14 +1269,7 @@ def _built_version(
         from_legacy=from_legacy,
         sealed_version_files=frozenset({*checked.hashes, f"{root}/versions/{version}/{MANIFEST}"}),
         sealed_check_files=sealed_check_files(collected),
-        sealed_record=_sealed_record(manifest.data),
     )
-
-
-def _sealed_record(manifest: Mapping[str, Any]) -> dict[str, str]:
-    """The files of a version's record snapshot that its manifest lists, with their sha256."""
-    listed = manifest.get("files") or {}
-    return {path: sha for path, sha in listed.items() if path.startswith("record/")}
 
 
 def _read_built(

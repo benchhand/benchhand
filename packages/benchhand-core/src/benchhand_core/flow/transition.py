@@ -98,7 +98,7 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -147,7 +147,6 @@ from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
-from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_designs
 from benchhand_core.flow.findings import (
     RECHECK_INCOMPLETE,
     REFRESH_FAILED,
@@ -165,7 +164,6 @@ from benchhand_core.flow.gates import (
 from benchhand_core.flow.interval_credit import credits_intervals
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
 from benchhand_core.flow.items import Membership
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.next_actions import (
@@ -190,7 +188,6 @@ from benchhand_core.flow.next_actions import (
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
-from benchhand_core.flow.routing import FindingRef
 from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -304,8 +301,8 @@ class FlowResult:
 @dataclass
 class TransitionState:
     """The one argument of every step function (research R9). The caller fills what the project gives: the write
-    boundary, the loaded flow, the CEL host, the date, the late-fact reader, whether the record is a legacy one
-    (the sealed history lies under hw/) and the project's resolved flow limits. `transition` copies it for the call, and the steps fill the rest: the
+    boundary, the loaded flow, the CEL host, the date, the late-fact reader and whether the record is a legacy one
+    (the sealed history lies under hw/). `transition` copies it for the call, and the steps fill the rest: the
     call's `to`, `version` and `request`, then what they derive. The caller's own object is never changed."""
 
     boundary: WriteBoundary
@@ -317,9 +314,6 @@ class TransitionState:
     # Spec 013's selection refresh of the project, `SelectionRefresh(root, clock).refresh`: it runs after a
     # committed advance, under the project lock it takes itself (FR-055). None runs none.
     refresh: Callable[[], RefreshPlan] | None = None
-    # The project's resolved flow limits (`FlowLimits.of` over spec 009's `resolve_limits`): K of FR-070 is its
-    # `escalate_after_attempts`, the value the project's benchhand.toml sets, or the default.
-    limits: FlowLimits = DEFAULT_LIMITS
     to: Stage | None = None
     version: str | None = None
     request: TransitionRequest = field(default_factory=TransitionRequest)
@@ -547,15 +541,6 @@ def _sealed_version(call: TransitionState, root: Path, record: Record, label: st
     return read_sealed_version(root, record, checked, legacy_record=call.legacy_record)
 
 
-def _attempts(
-    call: TransitionState, root: Path, record: Record, sealed: Mapping[str, SealedVersion]
-) -> dict[str, dict[FindingRef, int]]:
-    """The attempts of each finding on each version, counted over every sealed version of the project, not only the
-    ones the call or a decision names (FR-070)."""
-    history = read_history(root, record, sealed, legacy_record=call.legacy_record)
-    return attempts_by_version(history, sealed_designs(root, record, legacy_record=call.legacy_record))
-
-
 def _item_states(call: TransitionState, root: Path, record: Record) -> ItemStates | None:
     """The item states the commitments' currency is judged on; None for a record with no commitment, which has
     nothing to judge."""
@@ -588,17 +573,8 @@ def _load(call: TransitionState) -> FlowResult | None:
     call.states = _item_states(call, root, read.record)
     if call.profile is None:
         call.profile = open_profile_findings(root)
-    inputs = GateInputs(
-        call.flow,
-        read.record,
-        loaded.policy,
-        call.facts,
-        call.states,
-        profile=call.profile,
-        limits=call.limits,
-    )
-    call.policy, call.notes = loaded.policy, loaded.findings
-    call.sealed = routed_versions(inputs, sealed, _attempts(call, root, read.record, sealed))
+    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
+    call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
     call.reopening = call.pending
@@ -609,9 +585,7 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    inputs = GateInputs(
-        call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call), limits=call.limits
-    )
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
     call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
@@ -1670,9 +1644,7 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    inputs = GateInputs(
-        call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call), limits=call.limits
-    )
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
     return gate_context(inputs, call.cel, call.sealed).gates
 
 

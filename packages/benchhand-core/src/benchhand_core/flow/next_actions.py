@@ -24,9 +24,9 @@ What the gate state proposes, in order:
 3. the human step of each staged gate whose full check passed (FR-040);
 4. the full check of each staged gate that is provisional, which opens its human step (FR-015);
 5. each edge out of the stage, in flow order (FR-039, FR-040);
-6. for each open finding, failing or unknown, that goes to chat for the owner (`GateContext.escalated`, FR-070),
-   the question for the owner, with `needs_user` true: one with K attempts in a row on changed inputs, and one whose
-   count can't be established, as an absent count never keeps a finding from the owner. The findings are those of
+6. for each open finding, failing or unknown (`GateContext.escalated`, FR-070, amended 2026-12-20), the question
+   for the owner, with `needs_user` true. For 0.3.0 no attempt is counted across versions, so every such finding
+   asks at once; counting is bead `bhn-mol-g7o.25`. The findings are those of
    `version`, or of every version the call read when it names none (fail closed). They come after whatever the
    gate state gives, a hand-edited stage's step included, and concern the project as a whole. Each question names
    the finding's producer bundle and manifest, so two bundles that give the same finding id and code get two. A
@@ -76,8 +76,8 @@ What this leaves to later beads, naming no call rather than a wrong one:
   lists nothing but a held gate's question.
 - STUB(bhn-bdbzh): the commitment states are empty, so no stale commitment's re-confirmation is listed (FR-040,
   amended).
-- Finding routes (FR-040, amended; FR-070): no activity names its next call yet, so a routed finding below its
-  escalation is not listed.
+- Finding routes (FR-040, amended; FR-070): no activity names its next call yet, so a routed finding that asks
+  nothing of the owner, such as a passing one, is not listed.
 - No step repairs a hand-edited stage: the question asks the user to set `flow.stage` back by hand.
 """
 
@@ -622,10 +622,7 @@ def _escalation(label: str, finding: FindingFacts) -> EnvelopeNextAction:
     """The question for the owner about `finding` on `label`, which goes to chat (FR-070). It names the finding by
     its code and id and the producer bundle and manifest that hold it, so two bundles that give the same id and code
     each get their own question (`_call`), and quotes no value of it."""
-    if finding.attempts is None:
-        why = "its attempts in a row can't be counted, so the engine can't tell whether it is stuck"
-    else:
-        why = f"it is still {finding.outcome.value} after {finding.attempts} attempts in a row on changed inputs"
+    why = f"it is open and reads {finding.outcome.value}"
     producer = f"{finding.producer.bundle} (manifest sha256 {finding.producer.manifest_sha256})"
     reason = (
         f"Ask the owner in chat about finding {finding.id} ({finding.code}) of {producer} on {label}: {why}. Its "
