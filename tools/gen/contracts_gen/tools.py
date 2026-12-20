@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The tool registry, ``tools/registry.json``, and each tool's bundled schemas, from the tools the normaliser lifted
-(spec 011, research R3; FR-010).
+(spec 011, research R3; FR-010). An internal tool goes into the internal registry, ``internal_tools/registry.json``,
+with its bundles beside it, and never into the public one, which every surface loads (spec 016, FR-060).
 
 Each tool's descriptor must validate against the ``tool/descriptor`` schema of the same run, and then passes the
 descriptor checks of ``benchhand_core.middleware.descriptors`` as an instance of the model generated in that run,
@@ -14,7 +15,10 @@ paths of the tool's bundled input and output schemas, which are written beside t
 A bundled schema is one self-contained document for a host: every ``$ref`` of the published contracts of the same
 run is inlined into its local ``$defs``. The input schema is the input contract; the output schema is the result
 envelope with ``payload`` narrowed to the payload contract and still optional, since a refused or failed result
-carries none. ``x-contract`` (and ``x-payload`` on the output schema) name the published contracts a bundle was
+carries none. A tool whose input model carries ``x-tool-result`` adds that schema to the output schema's
+``allOf``, so its whole result must match it too, and its ``examples``, examples of the tool's result, become the
+output schema's own; each must validate against the output schema. No other tool's output schema changes. ``x-contract`` (and
+``x-payload`` on the output schema) name the published contracts a bundle was
 built from, and ``x-version`` is the version of the input or payload contract, as in the tool's registry entry.
 """
 
@@ -64,16 +68,24 @@ class ToolRegistryError(Exception):
     """A tool fails the descriptor checks, the registry fails its contract, or a tool's schemas can't be bundled."""
 
 
-def write_tool_registry(
+def write_tool_registry(  # noqa: PLR0913 - the public and the internal folder, and what both are checked against
     tools: Sequence[LiftedTool],
     contracts: list[Contract],
     models_dir: Path,
     out_dir: Path,
     flags_file: Path = FLAGS_FILE,
+    *,
+    internal_dir: Path | None = None,
 ) -> None:
     """Check ``tools`` against the contracts and models generated with them (``models_dir``) and the flags
-    ``flags_file`` defines, and write ``registry.json`` and each tool's bundled input and output schemas into
-    ``out_dir``."""
+    ``flags_file`` defines, all together so no two share a name, and write ``registry.json`` and each tool's bundled
+    input and output schemas: the public tools' into ``out_dir``, and the internal ones' into ``internal_dir`` when
+    it is given. An internal tool without an ``internal_dir`` is refused, never put in the public registry."""
+    internal = [tool.descriptor.get("name") for tool in tools if tool.internal]
+    if internal and internal_dir is None:
+        raise ToolRegistryError(
+            f"no folder for the internal registry, which holds {', '.join(map(str, internal))}"
+        )
     by_path = {contract.rel_path: contract for contract in contracts}
     schemas = contract_registry(contracts)
     for tool in tools:
@@ -84,6 +96,14 @@ def write_tool_registry(
     if findings:
         lines = [f"  {finding.code} {finding.path}: {finding.message}" for finding in findings]
         raise ToolRegistryError("the tool descriptors fail their checks:\n" + "\n".join(lines))
+    _write_registry([tool for tool in tools if not tool.internal], by_path, schemas, out_dir)
+    if internal_dir is not None:
+        _write_registry([tool for tool in tools if tool.internal], by_path, schemas, internal_dir)
+
+
+def _write_registry(
+    tools: Sequence[LiftedTool], by_path: dict[str, Contract], schemas: Registry, out_dir: Path
+) -> None:
     entries = [_entry(tool, by_path) for tool in tools]
     registry = {"tools": sorted(entries, key=lambda entry: entry["descriptor"]["name"])}
     _check_contract(registry, by_path[REGISTRY_CONTRACT], schemas, REGISTRY_FILE)
@@ -221,13 +241,39 @@ def _bundles(tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contrac
         raise ToolRegistryError(f"{ENVELOPE_CONTRACT}: the envelope has no payload property to narrow")
     # Only the property's schema changes: payload stays out of required, so a refused or failed result is valid.
     envelope["properties"]["payload"] = {**payload, "$ref": outputs.ref(tool.rel_path, tool.payload_ref)}
+    examples = _add_result_rule(envelope, tool, outputs)
     output_header = {
         "x-version": entry["payload"]["version"],
         "x-contract": _reference(ENVELOPE_CONTRACT, "#", by_path),
         "x-payload": entry["payload"],
     }
     output_bundle = _finish(entry["output_schema"], output_header, envelope, outputs)
+    _check_examples(entry["output_schema"], output_bundle, examples)
     return [(entry["input_schema"], input_bundle), (entry["output_schema"], output_bundle)]
+
+
+def _add_result_rule(envelope: dict[str, Any], tool: LiftedTool, outputs: _Bundler) -> list[Any]:
+    """Add the tool's ``x-tool-result`` to ``envelope``: its rule over the whole result as one more ``allOf``
+    branch, beside the envelope's own rules, and its ``examples`` as the envelope's. The examples it added."""
+    if tool.result is None:
+        return []
+    rule = outputs.inline(tool.rel_path, tool.result)
+    examples = rule.pop("examples", [])
+    if not isinstance(examples, list):
+        raise ToolRegistryError(f"{tool.rel_path}: a tool's x-tool-result examples must be a list")
+    if rule:
+        envelope["allOf"] = [*envelope.get("allOf", []), rule]
+    if examples:
+        envelope["examples"] = examples
+    return examples
+
+
+def _check_examples(file: str, bundle: dict[str, Any], examples: list[Any]) -> None:
+    """Refuse an example of a tool's result that its bundled output schema refuses."""
+    validator = ContractValidator(bundle, registry=Registry())
+    for index, example in enumerate(examples):
+        if not validator.is_valid(example):
+            raise ToolRegistryError(f"{file}: example {index} of the tool's result fails the output schema")
 
 
 def _finish(file: str, header: dict[str, Any], body: dict[str, Any], bundler: _Bundler) -> dict[str, Any]:
@@ -275,6 +321,19 @@ class _Bundler:
 
     def root_body(self) -> dict[str, Any]:
         return self._body(self._root)
+
+    def inline(self, rel_path: str, node: dict[str, Any]) -> dict[str, Any]:
+        """``node``, a schema written in the contract ``rel_path`` but not part of it, with each ``$ref`` it
+        reaches inlined. It must stay inside the subset ``_unsupported`` allows."""
+        unsupported = _unsupported(node, "")
+        if unsupported:
+            raise ToolRegistryError(
+                "the bundler can't inline this:\n"
+                + "\n".join(
+                    f"  {rel_path}, a tool's result rule, at {where}: {why}" for where, why in unsupported
+                )
+            )
+        return self._inline(rel_path, node)
 
     def ref(self, rel_path: str, ref: str) -> str:
         """The local ``$ref`` for ``ref``, relative to ``rel_path``, inlining its target on first use."""

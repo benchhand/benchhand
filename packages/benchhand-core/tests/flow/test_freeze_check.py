@@ -40,6 +40,7 @@ from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.transition import TransitionState, transition
 from benchhand_core.record.evidence.reader import version_digest
+from record.evidence.conftest import build as seal_version
 from record.evidence.conftest import build_legacy as build
 
 from .test_approval_scope import INSERT, _record
@@ -132,12 +133,13 @@ def _approved_at_analysis(root: Path, flow: LoadedFlow) -> None:
 @pytest.fixture
 def before_freeze(lamp_arm: Path, freeze_flow: LoadedFlow) -> Path:
     """The lamp-arm record at the design freeze: approved at analysis by DR-011, then a removal, four changed items,
-    a migrated decision and an evidence change, with v2 built from it."""
+    a migrated decision and an evidence change, with v2 built from it and sealed under `.benchhand/sealed/`, the one
+    place spec 003's freeze precondition finds a version: a prototype folder under `hw/versions/` isn't sealed."""
     _approved_at_analysis(lamp_arm, freeze_flow)
     _delete_interface(lamp_arm, "IF-005")
     _flip_a_byte(lamp_arm / INSERT)
     (lamp_arm / "design/decisions" / "DR-050-migrated.md").write_text(MIGRATED, encoding="utf-8")
-    build(lamp_arm, "v2")
+    seal_version(lamp_arm, "v2")
     return lamp_arm
 
 

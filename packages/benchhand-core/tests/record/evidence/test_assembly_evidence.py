@@ -431,13 +431,18 @@ def test_a_change_to_a_retaining_fasten_stales_the_placed_parts_evidence(
     assert found[ids[1]] == ("stale", ["EV-002 relied on interface that changed"])
 
 
-def test_a_change_to_an_unrelated_step_leaves_the_placed_parts_evidence_fresh(
+def test_a_change_to_an_unrelated_step_leaves_the_placed_parts_access_evidence_fresh_and_stales_its_order(
     steps: Path, built: tuple[Path, str]
 ) -> None:
+    """The access check of the place reads no other step's entry; the order rule reads the whole sequence
+    (bhn-mol-592.13), so its row holds every step."""
     _, sha = built
-    _entries(steps, sha, (ORDER, PLACE))
+    _entries(steps, sha, (ACCESS, PLACE), (ORDER, PLACE))
     edit(steps, "assembly.yaml", lambda data: _step(data, "ring_base").update(direction=[0, 0, -1]))
-    assert _results(steps, f"{ORDER}@{PLACE}") == {f"{ORDER}@{PLACE}": "pass"}
+    assert _results(steps, f"{ACCESS}@{PLACE}", f"{ORDER}@{PLACE}") == {
+        f"{ACCESS}@{PLACE}": "pass",
+        f"{ORDER}@{PLACE}": "stale",
+    }
 
 
 def _joint(data: Any, ident: str) -> dict[str, Any]:

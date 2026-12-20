@@ -133,9 +133,6 @@ OBLIGATION_NOT_DUE = "flow.obligation.not_due"
 OBLIGATION_CONCEPT_OVERLAY = "flow.obligation.concept_overlay"
 OBLIGATION_ACCEPTANCE_REFUSED = "flow.obligation.acceptance_refused"
 
-# flow/activation.py
-PROFILE_CHECK_UNAVAILABLE = "flow.profile.unavailable"
-
 # Every value is a plain string literal, never an f-string, a concatenation or a call.
 SUMMARIES: Mapping[str, str] = {
     NOT_YAML: "the file can't be read as YAML",
@@ -225,7 +222,6 @@ SUMMARIES: Mapping[str, str] = {
     OBLIGATION_NOT_DUE: "an obligation isn't due at this gate's stage, so this gate doesn't judge it",
     OBLIGATION_CONCEPT_OVERLAY: "an obligation rests on a concept overlay, which is no record geometry",
     OBLIGATION_ACCEPTANCE_REFUSED: "an accepted-not-verified row covers an obligation that doesn't read unknown",
-    PROFILE_CHECK_UNAVAILABLE: "the profile check isn't available yet, so its findings are unknown",
 }
 
 

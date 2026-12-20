@@ -10,11 +10,13 @@ export interface BenchhandConfig {
   jobs?: JobSettings;
   assembly?: AssemblySettings;
   record?: RecordSettings;
+  evidence?: EvidenceSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
   envelope?: EnvelopeSettings;
   server?: ServerSettings;
   freecad?: FreecadSettings;
+  kernel?: KernelSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -187,6 +189,19 @@ export interface RecordSettings {
   yaml_max_bytes?: number;
 }
 /**
+ * The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
+ */
+export interface EvidenceSettings {
+  /**
+   * The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_packets?: number;
+  /**
+   * The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_bytes?: number;
+}
+/**
  * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
  */
 export interface ChainSettings {
@@ -284,6 +299,23 @@ export interface FreecadSettings {
   addon_fetch_timeout_s?: number;
 }
 /**
+ * The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)
+ */
+export interface KernelSettings {
+  /**
+   * The part builds that run at once in one kernel provider; the pool caps it at use by the CPU count and the number of parts (FR-018)
+   */
+  build_workers?: number;
+  /**
+   * The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
+   */
+  diff_time_budget_s?: number;
+  /**
+   * The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
+   */
+  diff_reply_headroom_s?: number;
+}
+/**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
  */
 export interface FlowSettings1 {
@@ -325,6 +357,19 @@ export interface RecordSettings1 {
    * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
    */
   yaml_max_bytes?: number;
+}
+/**
+ * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
+ */
+export interface EvidenceSettings1 {
+  /**
+   * The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_packets?: number;
+  /**
+   * The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_bytes?: number;
 }
 /**
  * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)

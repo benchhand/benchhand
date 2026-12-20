@@ -7,9 +7,10 @@ FR-045, FR-074; research R7, R13; data-model ``ProviderHost``).
 
 - ``discover()`` runs discovery once for the session, from spec 009's loader output, and returns that result after.
 - ``inspect()`` reports every discovered provider and each unauthorized location, and starts nothing (SC-009).
-- ``lease(name, inputs=...)`` gives a lease on a runnable provider, for the bytes its call opened through the step
-  interface (``open_inputs``): the settings files and the provider's manifest must be among them and match the
-  discovery's, or the lease holds no provider (fail closed). Each provider is one ``ManagedProvider`` for the
+- ``lease(name, report=..., inputs=...)`` gives a lease on a runnable provider, for the bytes its call opened through
+  the step interface (``open_inputs``), which are bound to that call's report: the settings files and the provider's
+  manifest must be among them and match the discovery's, and the report must be the one that opened them, or the
+  lease holds no provider (fail closed). Each provider is one ``ManagedProvider`` for the
   session; the lease that starts its process, the first or one after a failed start or an idle shutdown, starts it
   from its own opened bytes. It never raises: a lease on a name that isn't runnable, on a kind the host can't
   start, or after the close, holds no provider and every call of it is UNKNOWN with the reason.
@@ -38,8 +39,8 @@ nothing. The addons and the lock are installed into that folder by spec 015's bu
 
 A ``uv`` provider runs its command's program from its built environment's ``bin`` folder. The start builds the
 environment with the builder, from the manifest's lock when it names one, and the launch check runs first. The lock's
-bytes come from the opener of the lease that starts it (``lease(name, inputs=...)``), never from a path the host
-opens: bytes over the cap or that don't match the manifest's lock sha256 fail the start before any ``uv`` command and
+bytes come from the opener of the lease that starts it (``lease(name, report=..., inputs=...)``), never from a
+path the host opens: bytes over the cap or that don't match the manifest's lock sha256 fail the start before any ``uv`` command and
 before ``initialize`` (FR-066, FR-076). A program that isn't in the environment fails the start with
 ``provider-environment-failed``; a host with no builder refuses the lease so, before it manages the provider. The
 host's close cancels a build under way.
@@ -93,7 +94,6 @@ from benchhand_core.providers.environments.freecad import (
     FreeCADInterpreter,
     FreeCADNotFound,
     FreeCADPython,
-    NoFreeCAD,
 )
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
@@ -120,12 +120,15 @@ from benchhand_core.providers.process import Cancellation
 from benchhand_core.providers.residency import (
     ManagedProvider,
     ProviderLease,
+    ProviderUse,
     Starter,
     closed_failure,
     hand_off_close,
 )
+from benchhand_core.providers.uses import UseLedger
 
 if TYPE_CHECKING:
+    from benchhand_core.middleware.provenance import RegisteredProvider
     from benchhand_core.middleware.step import ToolReport
 
 
@@ -177,8 +180,10 @@ class ProviderHost:
         builder: EnvironmentBuilder | None = None,
         input_roots: InputRoots | None = None,
     ) -> None:
+        from benchhand_core.freecad.locator import FreeCADLocator  # noqa: PLC0415 - it imports this package
+
         self._input_roots = input_roots or InputRoots(project=project_root)
-        self._freecad: FreeCADPython = freecad or NoFreeCAD()
+        self._freecad: FreeCADPython = freecad or FreeCADLocator()
         self._builder = builder
         self._loaded = loaded
         self._project_root = project_root
@@ -191,6 +196,7 @@ class ProviderHost:
         self._lock = threading.Lock()
         self._discovery: Discovery | None = None
         self._managed: dict[str, ManagedProvider] = {}
+        self._uses = UseLedger()
         self._closed = False
 
     def discover(self) -> Discovery:
@@ -215,11 +221,41 @@ class ProviderHost:
         """The folders of the named roots that place the files of ``input_files``."""
         return self._input_roots
 
-    def lease(self, name: str, *, inputs: OpenedInputs | None = None) -> ProviderLease:
+    @property
+    def project_root(self) -> Path:
+        """The folder a provider runs in, which a tool puts in a request's ``projectRoot``."""
+        return self._project_root
+
+    @property
+    def environment_cache(self) -> Path | None:
+        """The cache folder the host's environment builder writes its locks and environments under, or None when
+        the host has no builder and so builds nothing."""
+        return None if self._builder is None else self._builder.cache
+
+    def provider(self, name: str) -> DiscoveredProvider | ProviderFailure:
+        """The runnable provider ``name``, or why it isn't: ``provider.unselected`` or ``provider.hook_missing``."""
+        discovery = self.discover()
+        found = next((each for each in discovery.providers if each.name == name), None)
+        return _not_runnable(discovery, name) if found is None else found
+
+    def record_uses(self, call_id: str, uses: Sequence[ProviderUse]) -> None:
+        """Keep the providers the call ``call_id`` used, for the provenance step to stamp (FR-066)."""
+        self._uses.record(call_id, uses)
+
+    def provider_use(self, call_id: str, name: str) -> RegisteredProvider | None:
+        """The provenance step's port: the provider ``name`` as the call ``call_id`` used it, or None when the call
+        recorded no use of it (spec 011, FR-066)."""
+        return self._uses.provider_use(call_id, name)
+
+    def lease(
+        self, name: str, *, report: ToolReport | None = None, inputs: OpenedInputs | None = None
+    ) -> ProviderLease:
         """A lease on the runnable provider ``name``, starting its process when none is up. ``inputs`` are the bytes
-        the call opened for the provider's files (``open_inputs``). The lease needs them: the settings files and the
+        the call opened for the provider's files (``open_inputs``), and ``report`` is that call's own report. The
+        lease needs both, and that the report is the one that opened the inputs: the settings files and the
         provider's manifest must be among them and hash to the discovery's sha256, or it holds no provider, with
-        ``infra.provider.inputs_unopened`` or ``infra.provider.manifest_changed``, and nothing is built or started.
+        ``infra.provider.inputs_unopened`` (no inputs, or those of another call) or ``infra.provider.manifest_changed``,
+        and nothing is built or started.
         When this lease starts the process, the start takes the lock of a ``uv`` provider from them. Never raises;
         after the close it runs no discovery."""
         with self._lock:
@@ -232,7 +268,7 @@ class ProviderHost:
         checked = [*self._settings_files(), manifest_file(provider, self._input_roots)]
         refusal = (
             self._presence_refusal()
-            or check_opened(name, inputs, checked)
+            or check_opened(name, inputs, checked, report)
             or _unstartable(provider, self._builder)
         )
         if refusal is not None:
@@ -477,9 +513,8 @@ def _files_environment(
             PROVIDER_ENVIRONMENT_FAILED,
             f"{provider.name} lists pinned files and this host has no environment builder, so it isn't started",
         )
-    files = tuple(getattr(provider.manifest.environment, "files", None) or ())
     try:
-        resolved = builder.resolve_files_only(BuildRequest(provider.name, "", (), None, files))
+        resolved = builder.resolve_files_only(_files_request(provider))
         return builder.build_resolved(resolved, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
         return failure
@@ -516,22 +551,16 @@ def _uv_environment(
     """The finished environment of a ``uv`` provider, built from the lock's bytes when it has a lock: the lock is
     checked against its sha256 before the builder runs any ``uv`` command, and the builder gets its text, never its
     path. The provider's close cancels the build."""
-    builder, environment = preparation.builder, provider.manifest.environment
+    builder = preparation.builder
     if builder is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,
             f"{provider.name} is a uv provider and this host has no environment builder, so it isn't started",
         )
-    lock = _lock_text(provider, preparation)
+    lock = _lock_text(provider, preparation.inputs)
     if isinstance(lock, ProviderFailure):
         return lock
-    request = BuildRequest(
-        provider.name,
-        getattr(environment, "requires_python", ""),
-        tuple(getattr(environment, "dependencies", ())),
-        lock,
-        tuple(getattr(environment, "files", None) or ()),
-    )
+    request = _uv_request(provider, lock)
     try:
         return builder.build(request, cancel=preparation.closing)
     except EnvironmentBuildFailure as failure:
@@ -544,14 +573,32 @@ def _uv_environment(
         )
 
 
-def _lock_text(provider: DiscoveredProvider, preparation: _Preparation) -> str | None | ProviderFailure:
-    """The text of the lock's bytes this lease's call opened, or None for a provider with no lock, or the failure of
-    a lock that wasn't opened, is over the cap, doesn't match the manifest's sha256 over all its bytes or isn't
+def _uv_request(provider: DiscoveredProvider, lock: str | None) -> BuildRequest:
+    """What the start of a ``uv`` provider builds its environment from, with ``lock`` the text of its lock."""
+    environment = provider.manifest.environment
+    return BuildRequest(
+        provider.name,
+        getattr(environment, "requires_python", ""),
+        tuple(getattr(environment, "dependencies", ())),
+        lock,
+        tuple(getattr(environment, "files", None) or ()),
+    )
+
+
+def _files_request(provider: DiscoveredProvider) -> BuildRequest:
+    """What the start of a ``freecad`` provider builds its files-only environment from."""
+    files = tuple(getattr(provider.manifest.environment, "files", None) or ())
+    return BuildRequest(provider.name, "", (), None, files)
+
+
+def _lock_text(provider: DiscoveredProvider, inputs: OpenedInputs) -> str | None | ProviderFailure:
+    """The text of the lock's bytes the call opened (``inputs``), or None for a provider with no lock, or the failure
+    of a lock that wasn't opened, is over the cap, doesn't match the manifest's sha256 over all its bytes or isn't
     text. The file is never read or resolved here (FR-066)."""
     lock = getattr(provider.manifest.environment, "lock", None)
     if lock is None:
         return None
-    opened = preparation.inputs.lock_of(provider.name)
+    opened = inputs.lock_of(provider.name)
     if opened is None:
         return host_failure(
             PROVIDER_ENVIRONMENT_FAILED,

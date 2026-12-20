@@ -27,6 +27,7 @@ Each of the six step positions of `Chain` passes the call through. Dispatch come
 2. The input model, which validates the whole arguments object. It carries two extensions:
    - `@extension("x-tool", <the const>)` attaches the descriptor.
    - `@extension("x-tool-payload", <payload model>)` names the payload contract, which narrows the envelope's `payload`.
+   - Optionally, `@extension("x-tool-result", #{ ... })` is a schema that the tool's whole result must also match, such as a rule that ties the envelope's `verdict` to the payload's (`project.check_profile`). Its `examples` are examples of the tool's result. The bundled output schema adds the rule to the envelope's `allOf` and carries the examples, and generation fails on an example the bundled output schema refuses. The shared envelope and every other tool's output schema stay as they are.
 3. The payload model, in the same file or another contract.
 4. The body, a Python function that reads the arguments and returns the [result envelope](envelope.md).
 
@@ -182,7 +183,7 @@ model PartRenamePayload {
 
 ## Regenerate and find the entry
 
-`just contracts` runs the generator. It compiles the contracts and lifts `x-tool` and `x-tool-payload` off each input model, so that no published schema carries them. It checks every descriptor, then writes `registry.json` and the bundled schemas of each tool into `packages/benchhand-contracts/src/benchhand_contracts/tools/`. `just contracts-drift` fails when any file there differs from a fresh run.
+`just contracts` runs the generator. It compiles the contracts and lifts `x-tool`, `x-tool-payload`, `x-tool-registry` and `x-tool-result` off each input model, so that no published schema carries them. It checks every descriptor, then writes `registry.json` and the bundled schemas of each tool into `packages/benchhand-contracts/src/benchhand_contracts/tools/`. `just contracts-drift` fails when any file there differs from a fresh run.
 
 The registry holds one entry per tool, sorted by name. The entry for `part.summary` reads:
 
@@ -234,7 +235,8 @@ The generator refuses to write anything when a tool fails one of these checks. T
 |---|---|
 | An unknown union member or an extra property in the descriptor const | The TypeSpec compiler, as `unassignable` or `unexpected-property` |
 | A descriptor value that breaks the `tool/descriptor` schema of the same run, such as a name outside its pattern or an empty title | The generator |
-| `x-tool` or `x-tool-payload` on anything but a contract's root or one of its definitions, a payload without a descriptor, or a payload that isn't a `$ref` | The generator's lift |
+| `x-tool`, `x-tool-payload`, `x-tool-registry` or `x-tool-result` on anything but a contract's root or one of its definitions, any of the last three without a descriptor, a payload that isn't a `$ref`, or a result that isn't a schema object | The generator's lift |
+| An `x-tool-result` example that the tool's bundled output schema refuses | The generator's bundler |
 | `tool.name_duplicate`: two descriptors share a name | The descriptor checks |
 | `tool.admin_name_is_mcp`: an admin command has the name of an MCP tool | The descriptor checks |
 | `tool.read_not_read_only`, `tool.read_destructive`, `tool.read_not_idempotent`: a read tool's hints disagree with its access | The descriptor checks |
@@ -242,6 +244,7 @@ The generator refuses to write anything when a tool fails one of these checks. T
 | `tool.write_read_only`: a write tool is read-only | The descriptor checks |
 | `tool.key_field_missing`: the idempotency key isn't a property of the input model | The descriptor checks |
 | `tool.flag_unknown`: the flag isn't a key in `flags.yaml` | The descriptor checks |
+| `tool.kernel_flag_missing`: a `model.*` tool doesn't carry the flag `kernel-tools`, which gates spec 016's kernel tools until their end-to-end build passes; the check goes with the flag | The descriptor checks |
 | `tool.payload_missing`: the tool names no payload contract | The descriptor checks |
 | A registry that doesn't validate against `tool/registry` | The generator |
 | A `$ref` that names no published contract, or a bundle that refers outside itself or isn't a valid schema | The generator's bundler |

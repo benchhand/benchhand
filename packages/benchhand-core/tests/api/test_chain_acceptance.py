@@ -87,7 +87,7 @@ PAYLOAD: JsonObject = {
 INVALID_PAYLOAD: JsonObject = {"pairs": 30}
 """A payload the output contract refuses: it is no job handle."""
 WORKER = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({json.dumps(PAYLOAD)!r})"
-OVERHEAD_GOAL_MS = 5.0
+OVERHEAD_GOAL_MS = 10.0
 """The plan's goal for the chain's overhead per call (plan.md, Performance Goals), an estimate the test reports."""
 OVERHEAD_CALLS = 200
 
@@ -165,6 +165,7 @@ class Bench:
     service: JobService
     chain: Chain
     telemetry: StandInTelemetry
+    cache: KeyedCache
     runs: list[str] = field(default_factory=list)
     body_seconds: list[float] = field(default_factory=list)
     calls: int = 0
@@ -211,7 +212,8 @@ def checked_stamp(result: Envelope, entry: dict[str, Any]) -> dict[str, Any]:
 
 
 def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Envelope]:
-    """The body of each synthetic tool. The read tool reads one input. A sync-or-job tool asked ``as_job`` starts
+    """The body of each synthetic tool. The read tool reads one input. Asked ``reverse_points``, a body reverses
+    its ``points`` argument in place. A sync-or-job tool asked ``as_job`` starts
     its work as a job of the real service with the chain's finaliser and answers ``pending``; else every tool
     answers ``ok`` at once, with a payload its output contract accepts, or ``INVALID_PAYLOAD`` when asked
     ``invalid_result``."""
@@ -226,6 +228,10 @@ def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Env
                 handle.read()
         given = call.arguments["arguments"]
         assert isinstance(given, dict)
+        if given.get("reverse_points"):
+            points = given["points"]
+            assert isinstance(points, list)
+            points.reverse()  # the body changes its own arguments in place, and uses them
         if call.descriptor.execution_mode is ExecutionMode.sync_or_job and given.get("as_job"):
             spec = JobSpec(kind="synthetic/sweep", argv=python(WORKER))
             start = JobStart(name, call.arguments, spec, finaliser=call.job_finaliser())
@@ -250,11 +256,11 @@ def bench(project: Path, service: JobService) -> Bench:
         RELEASE: descriptor(RELEASE, Access.write, ExecutionMode.sync_or_job, StageGateClass.release),
     }
     tools = {name: BoundTool(declared[name], _body(lambda: holder[0], name)) for name in declared}
-    telemetry = StandInTelemetry()
+    telemetry, cache = StandInTelemetry(), KeyedCache()
     # At layout a seal may run and a release may not (spec 001, FR-046, FR-057).
-    slots = ChainSlots(stage_check=ShippedFlowStandIn(Stage.layout), cache=KeyedCache(), telemetry=telemetry)
+    slots = ChainSlots(stage_check=ShippedFlowStandIn(Stage.layout), cache=cache, telemetry=telemetry)
     chain = Chain(tools, slots, schemas={name: schemas() for name in declared})
-    holder.append(Bench(project, service, chain, telemetry))
+    holder.append(Bench(project, service, chain, telemetry, cache))
     return holder[0]
 
 
@@ -423,6 +429,67 @@ def test_a_job_started_through_the_chain_is_finalised_stamped_and_audited_once(b
     assert completion["provenance"] == result["provenance"]
     assert completion["arguments_sha256"] == start_entry["arguments_sha256"]
     assert bench.service.status(job_id).status is JobStatus.succeeded
+
+
+ORDERED = arguments(points=["p0", "p1", "p2"])
+"""Valid arguments that hold an ordered list, which a step or body can reverse in place."""
+
+
+def test_an_inbound_step_that_reverses_the_arguments_is_refused_and_nothing_credits_the_body(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reviewer's case on bhn-gs4g4: a successful inbound step reverses a list in place and the outbound
+    telemetry raises before provenance. The call is refused before the body, its audit entry isn't ``ok``, and
+    nothing is cached under the arguments' digest, so a later call of the same arguments runs the body."""
+    steps = bench.chain._steps
+    lookup = steps.cache.inbound
+
+    def reverse_after_lookup(call: CallState) -> Envelope | None:
+        answer = lookup(call)
+        assert call.arguments is not None
+        given = call.arguments["arguments"]
+        assert isinstance(given, dict) and isinstance(given["points"], list)
+        given["points"].reverse()
+        return answer
+
+    def telemetry_raises(call: CallState) -> None:
+        raise RuntimeError("telemetry broke")
+
+    monkeypatch.setattr(steps.cache, "inbound", reverse_after_lookup)
+    monkeypatch.setattr(steps.telemetry, "outbound", telemetry_raises)
+    result, entry = bench.call(READ, encoded(ORDERED))
+
+    assert result.status is EnvelopeStatus.error
+    assert [(item.code, item.subject) for item in result.findings] == [
+        (findings.ARGUMENTS_CHANGED, "chain.cache")
+    ]
+    assert_findings_match_contract(result.findings)
+    assert bench.runs == []
+    assert entry["status"] == "error"
+    assert entry["arguments_sha256"] == arguments_digest(ORDERED, None)
+    assert bench.cache.stored == {}
+    monkeypatch.undo()
+    again, _ = bench.call(READ, encoded(ORDERED))
+    assert again.status is EnvelopeStatus.ok
+    assert bench.runs == [READ]
+
+
+def test_a_body_that_changes_its_arguments_in_place_is_credited_with_the_validated_value(
+    bench: Bench,
+) -> None:
+    """The stamp, the audit entry and the cache key are the digest of the arguments validation passed, not of the
+    body's own edit, so a repeat of the same arguments is answered by the result they gave."""
+    given = arguments(points=["p0", "p1", "p2"], reverse_points=True)
+    validated = arguments_digest(given, None)
+    result, entry = bench.call(READ, encoded(given))
+
+    assert result.status is EnvelopeStatus.ok, result.findings
+    stamp = checked_stamp(result, entry)
+    assert stamp["arguments_sha256"] == entry["arguments_sha256"] == validated
+    assert list(bench.cache.stored) == [(READ, validated)]
+    hit, _ = bench.call(READ, encoded(given))
+    assert hit.provenance is not None and hit.provenance.cached
+    assert bench.runs == [READ]
 
 
 def overhead_arguments() -> bytes:

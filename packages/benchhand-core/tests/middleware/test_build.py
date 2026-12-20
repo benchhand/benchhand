@@ -8,11 +8,13 @@ so an edge never holds a body (spec 011, FR-060; lead ruling (A) on PR 124)."""
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
@@ -54,6 +56,8 @@ class Inputs:
     session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
     jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:
@@ -163,12 +167,9 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
 @pytest.mark.parametrize(
     ("tool", "bead"),
     [
-        ("env.doctor", "bhn-95yf"),
         ("env.setup", "bhn-wqqi"),
-        ("evidence.assess", "bhn-f9nh"),
-        ("evidence.digest", "bhn-f9nh"),
         ("flow.impact", "bhn-wn9bm"),
-        ("record.validate", "bhn-f9nh"),
+        ("sdk.describe", "bhn-ktmb"),
         ("selection.assess", "bhn-299p8"),
     ],
 )
@@ -360,6 +361,24 @@ def test_spec_014_s_two_tools_are_hidden_placeholders_until_their_bodies_land(
     assert tool not in registry.view(Surface.mcp)
     assert tool not in registry.view(Surface.cli)
     result = chain.call(tool, arguments, _context(tmp_path, Surface.mcp))
+    assert result.status == EnvelopeStatus.error
+    assert result.payload is None
+    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+
+
+@pytest.mark.parametrize("tool", ["project.questions", "project.record_profile", "project.check_profile"])
+def test_spec_005_s_profile_tools_are_hidden_placeholders_until_bhn_6bia_binds_them(
+    tool: str, tmp_path: Path
+) -> None:
+    """Spec 005, B11 (FR-077; task review T3): each descriptor ships bound to the hidden placeholder, marked with
+    bhn-6bia, the bead that binds the bodies, so the registry loads and no surface lists or runs the tool."""
+    assert tool in SHIPPED_TOOLS
+    assert f'"{tool}": _placeholder("{tool}"),  # STUB(bhn-6bia)' in WIRING_SOURCE
+    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert registry.schemas(tool).input.version == "0.1.0"
+    assert [surface for surface in Surface if tool in registry.view(surface)] == []
+    result = chain.call(tool, b"{}", _context(tmp_path, Surface.mcp))
     assert result.status == EnvelopeStatus.error
     assert result.payload is None
     assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL

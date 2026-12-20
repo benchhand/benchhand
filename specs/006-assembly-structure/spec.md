@@ -264,7 +264,10 @@ record-migration epic's notes hold the three conversions and the two splices.
 2. **Given** the record-migration epic, **When** its notes are read, **Then** they list `assembly-bench-sub-build`
    with its refusals `migrate.sub_build_nested` and `migrate.sub_build_id_taken`, `assembly-place-retained-by`,
    `assembly-install-place` and the two splices, each citing ADR-0021 §9.
-3. **Given** the package source, **When** it is searched for the three row ids, **Then** none is found.
+3. **Given** the package source, **When** it is searched for the three row ids, **Then** `record/migrate/rules.py`
+   registers `assembly-bench-sub-build` and `assembly-place-retained-by` as refusal rows only: each returns its file
+   unchanged and reports `migrate.bench_sub_build` or `migrate.retained_by_scalar`, one finding per step. The bench
+   conversion is the separate row `assembly-bench-unit`, and no row `assembly-install-place` exists.
 
 ---
 
@@ -393,7 +396,7 @@ finding.
 - **FR-016**: A `place` step MUST install its `part` without a joint. It requires `into`, `direction` and
   `acceptance`, and allows `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`,
   `predecessors` and `instructions`. It MUST NOT carry `edge_distance`, `engagement`, `torque`, `retention`,
-  `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. (Source: ADR-0021
+  `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. When the interface id repeats, the check reads the first entry of that id, and the sequence digest that every step's `assembly.order` row holds takes that entry's `from`, `to` and `pair` and nothing else of it. For that digest a description-only edit leaves it unchanged, and an edit of an end or the pair, or an earlier entry of the same id with other ends, changes it; an earlier entry identical in its ends changes nothing. The digest is not the only input: when an end of the cited interface names an occurrence a step operates, that occurrence's inputs hash the interface whole, so any edit of it stales the row. (Source: ADR-0021
   §2; the kinds design, "Per kind: place".)
 - **FR-017**: `retained_by` MUST be a list of at least one unique step id, or an open fact (`unknown` with a
   reason, or `not_applicable` with a reason and an optional decision). It MUST be allowed on `place` only.
@@ -460,7 +463,12 @@ finding.
   IR-220, the Phase 4 access check, replaces it: it takes a fasten's direction into the assembly frame and tests it against the joint axis.
   (Source: bead `bhn-ghx`, prototype bead `benchhand-s9rx`; amended 2026-12-14.)
 - **FR-029**: The evidence generator MUST write `assembly.order` and `assembly.access` for every step and
-  `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026.
+  `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026. The order row's sequence digest selects
+  the first interface entry of each id a `place` step cites (FR-016) and takes its `from`, `to` and `pair`. The access row
+  of a unit install selects the unit's base as the access check resolves it (a bench `part` that is an
+  `@occurrence` reference or a part number placed exactly once; any other bare id gives no base), so a change in
+  how that base resolves stales the row, even
+  when the bench step and the build's `base` are unchanged.
   (Source: `evidence/obligations.py` at `bb817137`; plan Phase 2.)
 - **FR-030**: A step MUST declare interference only as a `heat_set` on exactly its occurrence pair. A
   `place`, `bench` or `hold` declares none, and a placed part's fit comes from the interface it cites. (Source:
@@ -618,7 +626,8 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   MUST give each envelope's placement in the assembly frame as exactly the operated occurrence's composed
   placement (FR-012), at its installed pose. A step's `path` offsets and its `approach` don't change it. The
   access check (Phase 4, spec 31) MUST report each envelope's placed bounding box in the assembly frame. That box
-  is the placement applied to the envelope geometry, so an offset shows at once. (Source: tool issue #73,
+  is the placement applied to the envelope geometry, so an offset shows at once. The access check
+  reads a unit install's base as resolved, and its evidence row stales when that resolution changes (FR-029). (Source: tool issue #73,
   IR-242; `access.py` at `412b5d9` and its access fixture, "the tool envelope in the screw's frame at the
   engaged pose"; analyze check N1.)
 

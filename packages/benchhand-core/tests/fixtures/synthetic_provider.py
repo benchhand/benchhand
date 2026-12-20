@@ -24,10 +24,10 @@ Every body it reads is appended to the file `log` of the config, one per line. T
 - `result`: top-level keys that replace those of each hook result; in a string, `@out` stands for the request's
   `outDir`. `result_without`: top-level keys taken out of each hook result. `setup`: operations run on files before
   the result is sent, each `{"op": "write", "path", "text"}`,
-  `{"op": "symlink", "path", "target"}`, `{"op": "mkdir", "path"}` or `{"op": "fifo", "path"}`, with `@out` in
-  the paths. `after_reply`: `{"wait_for": file, "ops": [...], "done": file}`, run on a thread once the result is sent,
+  `{"op": "symlink", "path", "target"}`, `{"op": "mkdir", "path"}`, `{"op": "fifo", "path"}` or
+  `{"op": "chmod", "path", "mode"}`, with `@out` in the paths; they run before a `hook_error` is sent too. `after_reply`: `{"wait_for": file, "ops": [...], "done": file}`, run on a thread once the result is sent,
   the operations once the file `wait_for` exists, and `done` created after them;
-- `hook_error`: an error object that answers each hook instead of a result;
+- `hook_error`: an error object that answers each hook instead of a result, once the `setup` operations ran;
 - `hook_output`: keys added to the `output` of each hook result;
 - `child`: a file; a child that sleeps is started and its pid written there;
 - `release`: a folder; a hook request whose `input.hold` is a name is answered once the file of that name is in
@@ -125,6 +125,8 @@ def run_ops(ops: list[dict[str, Any]], out: str) -> None:
             path.mkdir(exist_ok=True)
         elif op["op"] == "fifo":
             os.mkfifo(path)
+        elif op["op"] == "chmod":
+            path.chmod(op["mode"])
 
 
 def rewrite_after_reply(spec: dict[str, Any], out: str) -> None:
@@ -257,6 +259,7 @@ def on_hook(message: dict[str, Any]) -> None:
         send({"jsonrpc": "2.0", "id": message["id"], "error": error})
         return
     if "hook_error" in CONFIG:
+        run_ops(CONFIG.get("setup", []), message["params"]["outDir"])
         send({"jsonrpc": "2.0", "id": message["id"], "error": CONFIG["hook_error"]})
         return
     if "hold" in given:

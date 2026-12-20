@@ -13,11 +13,13 @@ direction: right
     "jobs": "JobSettings"
     "assembly": "AssemblySettings"
     "record": "RecordSettings"
+    "evidence": "EvidenceSettings"
     "chain": "ChainSettings"
     "audit": "AuditSettings"
     "envelope": "EnvelopeSettings"
     "server": "ServerSettings"
     "freecad": "FreecadSettings"
+    "kernel": "settings"
   }
   "config_benchhand__FlowSettings": {
     class: owned
@@ -40,6 +42,13 @@ direction: right
     shape: sql_table
     "quote_max_chars": "integer"
     "yaml_max_bytes": "integer"
+  }
+  "config_benchhand__EvidenceSettings": {
+    class: owned
+    label: "EvidenceSettings  «type»"
+    shape: sql_table
+    "job_threshold_packets": "integer"
+    "job_threshold_bytes": "integer"
   }
   "config_benchhand__ChainSettings": {
     class: owned
@@ -77,6 +86,11 @@ direction: right
   label: "JobSettings\n(jobs/job)"
   link: "../../jobs/job/02-jobsettings.svg"
 }
+"stub__kernel_settings": {
+  class: stub
+  label: "settings\n(kernel/settings)"
+  link: "../../kernel/settings/01-settings.svg"
+}
 "stub__provider_settings": {
   class: stub
   label: "settings\n(provider/settings)"
@@ -93,8 +107,10 @@ direction: right
 "aggregate__config_benchhand"."config_benchhand"."jobs" -> "stub__jobs_job__JobSettings": "jobs [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."assembly" -> "aggregate__config_benchhand"."config_benchhand__AssemblySettings": "assembly [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."record" -> "aggregate__config_benchhand"."config_benchhand__RecordSettings": "record [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."evidence" -> "aggregate__config_benchhand"."config_benchhand__EvidenceSettings": "evidence [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."chain" -> "aggregate__config_benchhand"."config_benchhand__ChainSettings": "chain [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."audit" -> "stub__tool_audit__AuditSettings": "audit [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."envelope" -> "stub__envelope_envelope__EnvelopeSettings": "envelope [0..1]" { class: association }
 "aggregate__config_benchhand"."config_benchhand"."server" -> "aggregate__config_benchhand"."config_benchhand__ServerSettings": "server [0..1]" { class: composition }
 "aggregate__config_benchhand"."config_benchhand"."freecad" -> "aggregate__config_benchhand"."config_benchhand__FreecadSettings": "freecad [0..1]" { class: composition }
+"aggregate__config_benchhand"."config_benchhand"."kernel" -> "stub__kernel_settings": "kernel [0..1]" { class: association }

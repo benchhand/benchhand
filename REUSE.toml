@@ -54,6 +54,7 @@ path = [
   "packages/benchhand-contracts/src/benchhand_contracts/schemas/**",
   "packages/benchhand-contracts/src/benchhand_contracts/examples/**",
   "packages/benchhand-contracts/src/benchhand_contracts/tools/**",
+  "packages/benchhand-contracts/src/benchhand_contracts/internal_tools/**",
   "packages/benchhand-contracts/src/benchhand_contracts/cel/**",
   "ui/shared/contracts/**",
   "docs/contract/generated/**",
@@ -119,6 +120,33 @@ SPDX-License-Identifier = "BSD-2-Clause"
 # (https://www.w3.org/copyright/intellectual-rights/). The SPDX list has no id for it.
 [[annotations]]
 path = "reference/skills/cad-model/tests/fixtures/3mf-schema/xml.xsd"
+precedence = "override"
+SPDX-FileCopyrightText = "World Wide Web Consortium"
+SPDX-License-Identifier = "LicenseRef-W3C-Document-2023"
+
+# The same schemas, copied as test data for the kernel providers' 3MF writer (spec 016, FR-031; the README beside
+# them says where each comes from).
+[[annotations]]
+path = [
+  "providers/kernel/tests/unit/fixtures/3mf-schema/3mf-core.xsd",
+  "providers/kernel/tests/unit/fixtures/3mf-schema/LICENSE.spec_core",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2018, 3MF Consortium"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = [
+  "providers/kernel/tests/unit/fixtures/3mf-schema/opc-contentTypes.xsd",
+  "providers/kernel/tests/unit/fixtures/3mf-schema/opc-relationships.xsd",
+  "providers/kernel/tests/unit/fixtures/3mf-schema/LICENSE.test_suites",
+]
+precedence = "override"
+SPDX-FileCopyrightText = "Copyright (c) 2021, 3MF Consortium"
+SPDX-License-Identifier = "BSD-2-Clause"
+
+[[annotations]]
+path = "providers/kernel/tests/unit/fixtures/3mf-schema/xml.xsd"
 precedence = "override"
 SPDX-FileCopyrightText = "World Wide Web Consortium"
 SPDX-License-Identifier = "LicenseRef-W3C-Document-2023"

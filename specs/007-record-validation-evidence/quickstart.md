@@ -51,31 +51,39 @@ Expected: both reference records migrate and validate with zero findings.
 ## Against a copy of a real record
 
 The phase gate runs the built code on a copy of a record. Use the public lamp-arm fixture, which is a prototype
-record, so migrate the copy first with the migrate library (it isn't behind the CLI flag). No test-project data goes
-into the repository or into this file.
+record. Migrate is deprecated (spec 003, owner answer 003-Q4): `migrate(root, apply=True)` refuses with
+`migrate.deprecated` and writes nothing. So the script takes the dry run's own steps and keeps its validation copy: the
+dry run's changes written over a copy of the record under `design/` (`copy_for_validation`). That is what the dry run
+validates and what a future apply would write. No test-project data goes into the repository or into this file.
 
 ```bash
 work=$(mktemp -d)
 cp -R reference/examples/lamp-arm "$work/"
-uv run python - "$work/lamp-arm" <<'EOF'
+uv run python - "$work/lamp-arm" "$work/kept" <<'EOF'
 import sys
 from pathlib import Path
-from benchhand_core.record.migrate import migrate
+from benchhand_core.record.migrate import inventory as scanning
+from benchhand_core.record.migrate.service import migrate
 from benchhand_core.record.rules.stage_documents import shipped_stage_outputs
 from benchhand_core.record.validate import validate
-root = Path(sys.argv[1])
-migrate(root, apply=True)
-print([f.code for f in validate(root, stage_outputs=shipped_stage_outputs())])
+root, kept = Path(sys.argv[1]), Path(sys.argv[2]) / "project"
+dry = migrate(root)
+print(dry.status.value, [f.code for f in dry.refusals])
+inventory, _ = scanning.scan(root)
+rewritten = {change.path: change.after.encode("utf-8") for change in dry.changes}
+scanning.copy_for_validation(root, inventory, kept, rewritten)
+print([f.code for f in validate(kept, stage_outputs=shipped_stage_outputs())])
 EOF
 ```
 
 The script passes the stage-output map built from the shipped `flow.yaml` (FR-014). The no-map fallback is tested
 only in `test_record_validate.py -k stage`, never here.
 
-Expected: `[]` (SC-007). The record is at the `layout` stage. Then edit the copy to make each of these problems in
+Expected: `ready []` and then `[]` (SC-007). The record is at the `layout` stage. Then edit the kept copy
+(`$work/kept/project`, whose record files are under `design/`) to make each of these problems in
 turn, rerun `validate`, and check that it names the problem:
 
-1. Reorder two columns of `hw/verification.csv` and save it with a byte-order mark. Expected: no finding.
+1. Reorder two columns of `design/verification.csv` and save it with a byte-order mark. Expected: no finding.
 2. Set one row to `pass` with an evidence path that doesn't exist. Expected: one `verification.evidence_missing`.
 3. Add a part folder that no occurrence uses. Expected: one `record.unused_part`.
 4. Set the stage to `parts` and remove the `torque` of a revolute. Expected: one `assembly.torque_undeclared` for

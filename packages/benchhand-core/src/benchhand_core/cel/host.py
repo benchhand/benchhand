@@ -192,6 +192,12 @@ def _verified_bundle_program(
     return CheckedProgram(scope, profile_digest, bytes(payload), role, _MINT)
 
 
+def checked_payload(checked: CheckedProgram) -> bytes:
+    """The serialized ``google.protobuf.Any`` of ``checked``'s ``cel.expr.CheckedExpr``, for a lint over its tree,
+    such as the dimension check of a design-parameter rule (FR-044). Reading it makes no program."""
+    return bytes(checked._payload)
+
+
 @dataclass(frozen=True)
 class CheckResult:
     """What checking one standalone expression gives: every issue, the checked output type (None when the

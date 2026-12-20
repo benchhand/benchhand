@@ -16,6 +16,7 @@ cases:
   - {name: rule_list.dispatch, scope: rule_list.dispatch, expression: 'obligation.family == "process" ? "process-check" : "other"', type: string}
   - {name: rule_list.fidelity, scope: rule_list.fidelity, expression: 'stage == "release" ? "high" : "low"', type: string}
   - {name: rule_list.rigor, scope: rule_list.rigor, expression: 'policy.rigor == "standard" ? ["a"] : ["b"]', type: list(string)}
+  - {name: part.design_parameters, scope: part.design_parameters, expression: 'part.parameters.all(name, part.parameters[name].role == "editable")', type: bool}
   - {name: math-extension, scope: flow.gate, expression: "math.greatest(1, 2) == 2", type: bool}
   - {name: optional-extension, scope: flow.gate, expression: "optional.of(1).hasValue()", type: bool}
   - {name: lists-extension, scope: flow.gate, expression: "[3, 1, 2].sort() == [1, 2, 3]", type: bool}

@@ -67,6 +67,9 @@ class UnitRecord:
 
     inventory: Inventory
     definitions: Mapping[str, Mapping[str, Any]]
+    listings: tuple[
+        Mapping[str, Any], ...
+    ] = ()  # every subassembly, a repeated id and a repeated listing too
 
     @classmethod
     def read(cls, data: Any) -> UnitRecord:
@@ -84,7 +87,18 @@ class UnitRecord:
             for occurrence in _members(sub, explicit, explicit_pns):
                 group_of.setdefault(occurrence.id, ident)
                 occurrences.setdefault(occurrence.id, occurrence)
-        return cls(Inventory(occurrences, frozenset(), subassembly_of=group_of), definitions)
+        listings = tuple(_mappings(data.get("subassemblies")))
+        return cls(Inventory(occurrences, frozenset(), subassembly_of=group_of), definitions, listings)
+
+    def final_owner(self, ref: str) -> str | None:
+        """The id of a `final_assembly: true` subassembly that lists `ref` in `parts` or `occurrences`, whichever
+        owner the record's first listing names: an edit that takes `ref` out of every list holding it takes it out
+        of this one too."""
+        for sub in self.listings:
+            listed = (*_texts(sub.get("parts")), *_texts(sub.get("occurrences")))
+            if sub.get("final_assembly") is True and ref in listed:
+                return str(sub.get("id"))
+        return None
 
     def resolve(self, ref: str) -> str | None:
         """The canonical reference (`@id`, or the PN of an implicit occurrence) of the occurrence `ref` names, or

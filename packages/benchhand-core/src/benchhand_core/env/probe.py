@@ -131,9 +131,12 @@ def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return minimal
 
 
-def _start(command: Sequence[str], environment: Mapping[str, str], stdin: bytes) -> subprocess.Popen[bytes]:
-    """Start ``command`` in a session of its own. Its stdin is ``/dev/null``, or a temporary file that holds
-    ``stdin`` when that is non-empty: the child reads it at its own pace, so no writer can block on a full pipe."""
+def _start(
+    command: Sequence[str], environment: Mapping[str, str], stdin: bytes, cwd: str | None
+) -> subprocess.Popen[bytes]:
+    """Start ``command`` in ``cwd`` (this process's folder when None), in a session of its own. Its stdin is
+    ``/dev/null``, or a temporary file that holds ``stdin`` when that is non-empty: the child reads it at its own
+    pace, so no writer can block on a full pipe."""
     feed = tempfile.TemporaryFile() if stdin else None  # noqa: SIM115 - closed below, after the child's start
     try:
         if feed is not None:
@@ -145,6 +148,7 @@ def _start(command: Sequence[str], environment: Mapping[str, str], stdin: bytes)
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             env=dict(environment),
+            cwd=cwd,
             start_new_session=True,
             close_fds=True,
         )
@@ -154,16 +158,22 @@ def _start(command: Sequence[str], environment: Mapping[str, str], stdin: bytes)
 
 
 def run_probe(
-    command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str], *, stdin: bytes = b""
+    command: Sequence[str],
+    limits: ProbeLimits,
+    environment: Mapping[str, str],
+    *,
+    stdin: bytes = b"",
+    cwd: str | None = None,
 ) -> ProbeResult:
-    """Run ``command`` and give its outcome; ``stdin``, when given, is its whole input. ``OSError`` from starting
-    it propagates; the doctor service turns it into the check's ``unknown`` with the errno name."""
-    process = _start(command, environment, stdin)
+    """Run ``command`` in ``cwd`` (this process's folder when None) and give its outcome; ``stdin``, when given,
+    is its whole input. ``OSError`` from starting it propagates; the doctor service turns it into the check's
+    ``unknown`` with the errno name, and so does any failure of the output reader."""
+    process = _start(command, environment, stdin, cwd)
     assert process.stdout is not None and process.stderr is not None
     deadline = time.monotonic() + limits.timeout_s
     output = _Output(max_entries=limits.max_stdout_entries)
     reader = threading.Thread(
-        target=_read_capped,
+        target=_read_guarded,
         args=(process.stdout.fileno(), process.stderr.fileno(), limits.max_output_bytes + 1, output),
         daemon=True,
     )
@@ -172,6 +182,8 @@ def run_probe(
         reader.join(limits.timeout_s)
         if reader.is_alive():
             return ProbeResult(ProbeOutcome.timeout)
+        if output.error is not None:
+            raise output.error  # a read that failed is no output: the service reports the check unknown
         if output.total > limits.max_output_bytes or output.entries_full:
             return ProbeResult(ProbeOutcome.output)
         try:
@@ -193,6 +205,16 @@ class _Output:
     max_entries: int | None = None
     entries: int = 0
     entries_full: bool = False
+    error: Exception | None = None
+    """The exception that ended the reader, which ``run_probe`` raises to its caller."""
+
+
+def _read_guarded(stdout: int, stderr: int, cap: int, into: _Output) -> None:
+    """Run the reader and keep what stops it, so a failed read is never taken for the end of the output."""
+    try:
+        _read_capped(stdout, stderr, cap, into)
+    except Exception as error:  # noqa: BLE001 - any failure of the reader, from select, read or decode.
+        into.error = error
 
 
 def _read_capped(stdout: int, stderr: int, cap: int, into: _Output) -> None:

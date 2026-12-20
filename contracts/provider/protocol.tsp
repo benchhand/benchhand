@@ -461,8 +461,7 @@ model KernelBuildAssembleInput {
   }[];
 }
 
-/** An exported model: an assembly or subassembly id, or a part number */
-@extension("x-inline", true)
+/** An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it */
 @maxLength(64)
 @pattern("^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$")
 scalar KernelModelName extends string;
@@ -538,18 +537,15 @@ union KernelPartStatus {
   "fail",
 }
 
-/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024) */
-@extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
-@extension("then", #{ required: #["error"], not: #{ required: #["record"] } })
-@extension("else", #{ required: #["record"], not: #{ required: #["error"] } })
-model KernelPartResult {
+/** What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060) */
+model KernelPartDiagnostics {
   pn: KernelPartNumber;
   status: KernelPartStatus;
 
   @minValue(0)
   seconds?: float64;
 
-  /** The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown */
+  /** The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid */
   error?: {
     @extension("not", #{ `const`: "kernel.agreement_unknown" })
     code: KernelCode;
@@ -570,6 +566,14 @@ model KernelPartResult {
   /** Kernel warnings, for diagnosis only (FR-046) */
   @maxItems(64)
   warnings: KernelText[];
+}
+
+/** One part's build. A fail carries its error and no record, and a pass its record and no error (FR-003). A GLB that disagrees is a fail with kernel.glb_disagrees, and a dead worker a fail with kernel.worker_died (FR-068). An agreement that abstained is a pass, with its record, and never an error: the record's readback.agreement says unknown, the host derives the kernel.agreement_unknown finding from it, and no consumer credits it (FR-024) */
+@extension("if", #{ properties: #{ status: #{ `const`: "fail" } } })
+@extension("then", #{ required: #["error"], not: #{ required: #["record"] } })
+@extension("else", #{ required: #["record"], not: #{ required: #["error"] } })
+model KernelPartResult {
+  ...KernelPartDiagnostics;
 
   /** The part's PartBuildRecord, the request's outputs.record relative to `outDir` */
   record?: KernelOutDirPath;
@@ -2094,6 +2098,31 @@ union ErrorCodes {
         warnings: #[],
       }
     ],
+  }
+);
+
+@@example(
+  KernelPartDiagnostics,
+  #{
+    pn: "LMP-0006",
+    status: "pass",
+    seconds: 1.8,
+    warnings: #["a fillet was relaxed by 0.01 mm"],
+  }
+);
+
+@@example(
+  KernelPartDiagnostics,
+  #{
+    pn: "LMP-0005",
+    status: "fail",
+    error: #{
+      code: "kernel.model_raised",
+      message: "ValueError: fillet radius 3.0 mm is larger than the edge allows",
+      file: "design/parts/LMP-0005/model.py",
+      line: 42,
+    },
+    warnings: #[],
   }
 );
 

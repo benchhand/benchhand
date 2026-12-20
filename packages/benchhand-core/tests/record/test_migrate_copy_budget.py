@@ -10,6 +10,7 @@ temporary volume, blocking on a named pipe or aborting with none."""
 from __future__ import annotations
 
 import errno
+import hashlib
 import os
 import shutil
 import tempfile
@@ -52,10 +53,143 @@ def test_a_copy_past_its_byte_budget_refuses_the_migration(
     [refusal] = result.refusals
     assert (refusal.code, refusal.path) == ("migrate.copy_too_large", "hw/docs/scan.bin")
     assert refusal.message == (
-        "the validation copy would pass 65,536 bytes with this file; the dry run must copy every file under hw/ "
-        "outside sealed history to validate the record, cited by it or not"
+        "the validation copy would pass 65,536 bytes with this file; the dry run copies every file under hw/ outside "
+        "sealed history whole, except a file over 1 MiB in a folder no validation rule reads (motion/)"
     )
     assert list(temp.iterdir()) == []
+
+
+LARGE = 2 * 1024 * 1024  # above the size under which every file is copied whole
+
+
+def _cite(root: Path, cell: str) -> None:
+    """Make REQ-002's row a valid `pass` row whose evidence cell is `cell`."""
+    table = root / "hw" / "verification.csv"
+    row = 'verify both endpoints.",planned,'
+    text = table.read_text(encoding="utf-8")
+    assert text.count(row) == 1
+    table.write_text(text.replace(row, f'verify both endpoints.",pass,{cell}'), encoding="utf-8")
+
+
+def test_a_large_file_no_record_document_names_does_not_count_against_the_budget(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """px53.3: the real record's hw/motion/ holds 1 GB of captures; motion/ is on the allow-list of folders no
+    validation rule reads."""
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "motion").mkdir()
+    (root / "hw" / "motion" / "run-01.bin").write_bytes(b"\0" * LARGE)
+    result = migrate(root)
+    assert result.status == MigrationStatus.ready
+    assert [refusal.code for refusal in result.refusals] == []
+    assert list(temp.iterdir()) == []
+
+
+def test_a_large_motion_file_an_evidence_row_cites_is_held_empty_and_the_row_still_validates(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An evidence cell judges only that it names a regular file it can open, so the empty file it is held as gives
+    the cell the verdict the file itself would."""
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "motion").mkdir()
+    (root / "hw" / "motion" / "run-01.bin").write_bytes(b"\0" * LARGE)
+    _cite(root, "design/motion/run-01.bin")
+    result = migrate(root)
+    assert result.status == MigrationStatus.ready
+    assert [refusal.code for refusal in result.refusals] == []
+
+
+def test_a_large_motion_file_whose_read_fails_refuses_the_copy_rather_than_standing_in(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stand-in is made only after the file reads as the evidence probe would read it, so a file that opens but
+    whose read fails refuses the dry run, as validation of the file itself would."""
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "motion").mkdir()
+    bad = root / "hw" / "motion" / "run-01.bin"
+    bad.write_bytes(b"\0" * LARGE)
+    _cite(root, "design/motion/run-01.bin")
+    real = os.read
+
+    def failing(fd: int, size: int) -> bytes:
+        if os.fstat(fd).st_ino == bad.stat().st_ino:
+            raise OSError(errno.EIO, "input/output error")
+        return real(fd, size)
+
+    monkeypatch.setattr(os, "read", failing)
+    result = migrate(root)
+    assert result.status != MigrationStatus.ready
+    assert list(temp.iterdir()) == []
+
+
+@pytest.mark.parametrize("cited", [False, True], ids=["uncited", "cited by an evidence row"])
+def test_a_large_file_outside_the_unread_folders_is_copied_whole_and_counts(
+    tmp_path: Path, temp: Path, monkeypatch: pytest.MonkeyPatch, cited: bool
+) -> None:
+    """Only a folder on the allow-list holds a large file empty: a file anywhere else may be read by a rule."""
+    root = _project(tmp_path)
+    monkeypatch.setattr(inventory, "MAX_COPY_BYTES", _copied_total(root) + BUDGET)
+    (root / "hw" / "docs").mkdir(exist_ok=True)
+    (root / "hw" / "docs" / "scan.bin").write_bytes(b"\0" * LARGE)
+    if cited:
+        _cite(root, "design/docs/scan.bin")
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert [(refusal.code, refusal.path) for refusal in result.refusals] == [
+        ("migrate.copy_too_large", "hw/docs/scan.bin")
+    ]
+    assert list(temp.iterdir()) == []
+
+
+def test_a_large_source_artifact_whose_recorded_hash_is_stale_is_intent_source_artifact(
+    tmp_path: Path,
+) -> None:
+    """r1 P1: a capture job replaced an empty placeholder with a large file and left its recorded hash. The fact
+    names it by a spelling the contract accepts and the validator resolves, with an empty part, so no raw text of
+    a record document holds the path on disk. The copy holds its bytes, and the hash check fails as on the record."""
+    root = _project(tmp_path)
+    part = root / "hw" / "parts" / "LMP-0002" / "part.yaml"
+    cited = 'sources: [{kind: decision, reference: "DR-001", decision: DR-001}]}'
+    stale = hashlib.sha256(b"").hexdigest()
+    capture = (
+        '{kind: datasheet, reference: "Capture", artifact: "parts/LMP-0002/sources//capture.bin", sha256: '
+    )
+    text = part.read_text(encoding="utf-8")
+    assert text.count(cited) == 1
+    part.write_text(text.replace(cited, f"{cited[:-2]}, {capture}{stale}}}]}}"), encoding="utf-8")
+    (root / "hw" / "parts" / "LMP-0002" / "sources").mkdir()
+    artifact = root / "hw" / "parts" / "LMP-0002" / "sources" / "capture.bin"
+    artifact.write_bytes(b"")
+    assert migrate(root).status == MigrationStatus.ready
+    artifact.write_bytes(b"\1" * LARGE)
+    result = migrate(root)
+    assert result.status == MigrationStatus.refused
+    assert [(refusal.code, refusal.path, refusal.pointer) for refusal in result.refusals] == [
+        (
+            "intent.source_artifact",
+            "design/parts/LMP-0002/part.yaml",
+            "/intent/route/0/setup/stock/grade/sources/1/artifact",
+        )
+    ]
+
+
+def test_a_markdown_decision_over_1_mib_is_copied_whole(tmp_path: Path) -> None:
+    """r1 P2: the validator reads each decisions/DR-*.md. One the rules leave as it is, past 1 MiB, is copied whole:
+    held empty, it would have no front matter."""
+    root = _project(tmp_path)
+    name = "hw/decisions/DR-003-press-fit-pivot-pins.md"
+    [change] = [change for change in migrate(root).changes if change.path == name]
+    (root / name).write_text(
+        change.after + "\n" + "A measured detail of the press fit.\n" * 40_000, encoding="utf-8"
+    )
+    assert (root / name).stat().st_size > LARGE // 2
+    result = migrate(root)
+    assert name not in [change.path for change in result.changes]
+    assert result.status == MigrationStatus.ready
+    assert [refusal.code for refusal in result.refusals] == []
 
 
 def test_the_budget_counts_every_file_of_the_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,7 +300,8 @@ def test_a_link_to_a_named_pipe_in_the_project_is_refused_without_being_opened(
     (root / "hw" / "docs" / "link.bin").symlink_to("pipe.bin")
     result = _migrate_unblocked(root, root / "hw" / "docs" / "pipe.bin")
     assert result.status == MigrationStatus.refused
-    assert {refusal.code for refusal in result.refusals} == {"migrate.copy_failed"}
+    # the scan refuses a link to anything but a file before the copy is made, so the pipe is never reached
+    assert {refusal.code for refusal in result.refusals} == {"migrate.unsupported_layout"}
     assert list(temp.iterdir()) == []
 
 

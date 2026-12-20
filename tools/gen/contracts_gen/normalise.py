@@ -34,7 +34,11 @@ or a property for that schema alone. ``x-required-order`` puts a ``required`` li
 in property order, in the order the validator should report missing properties in.
 
 ``lift_tools`` then takes each tool's ``x-tool`` descriptor and ``x-tool-payload`` reference off its input
-model (spec 011, research R2), so that no published schema carries them and the tool registry holds them.
+model (spec 011, research R2), so that no published schema carries them and the tool registry holds them. An
+``x-tool-registry`` of ``internal`` beside them puts the tool in the internal registry instead, which no surface
+loads (spec 016, FR-060). An ``x-tool-result`` beside them is a schema that the tool's whole result must also
+match, such as a rule that ties the envelope's ``verdict`` to the payload's; the bundled output schema adds it to
+the envelope's ``allOf``, and the shared envelope stays as it is.
 """
 
 from __future__ import annotations
@@ -60,6 +64,12 @@ KEYWORD_ORDER_KEY = "x-keyword-order"
 REQUIRED_ORDER_KEY = "x-required-order"
 TOOL_KEY = "x-tool"
 TOOL_PAYLOAD_KEY = "x-tool-payload"
+TOOL_REGISTRY_KEY = "x-tool-registry"
+TOOL_RESULT_KEY = "x-tool-result"
+"""A schema that the tool's whole result envelope must also match, added to its bundled output schema."""
+_TOOL_KEYS = (TOOL_KEY, TOOL_PAYLOAD_KEY, TOOL_REGISTRY_KEY, TOOL_RESULT_KEY)
+"""Which registry a tool goes into: absent for the public one, ``internal`` for the internal one."""
+INTERNAL_REGISTRY = "internal"
 _EXTENSIONS = "x-*"
 KEYWORD_ORDER = (
     *("$schema", "$id", "title", "description", "$comment", _EXTENSIONS, "type"),
@@ -175,12 +185,18 @@ class LiftedTool:
     """The ``x-tool`` value: the descriptor const, as plain JSON."""
     payload_ref: str | None
     """The ``$ref`` of ``x-tool-payload``, relative to ``rel_path``, or ``None`` when the tool names none."""
+    internal: bool = False
+    """Whether ``x-tool-registry`` puts the tool in the internal registry, which no surface loads."""
+    result: dict[str, Any] | None = None
+    """The ``x-tool-result`` schema, relative to ``rel_path``, or ``None`` when the tool's result is the
+    envelope's alone."""
 
 
 def lift_tools(published: dict[str, dict[str, Any]]) -> list[LiftedTool]:
-    """Remove ``x-tool`` and ``x-tool-payload`` from each contract root and ``$defs`` entry of ``published``,
-    in place; the tools they declared. Either key anywhere else is refused, as is a payload without a
-    descriptor or one that isn't a ``$ref``."""
+    """Remove ``x-tool``, ``x-tool-payload``, ``x-tool-registry`` and ``x-tool-result`` from each contract root
+    and ``$defs`` entry of ``published``, in place; the tools they declared. Any of them anywhere else is refused,
+    as is a payload, a registry or a result without a descriptor, a payload that isn't a ``$ref``, a registry other
+    than ``internal``, and a result that isn't a schema object."""
     tools: list[LiftedTool] = []
     for rel, schema in published.items():
         defs = schema.get("$defs", {})
@@ -190,33 +206,40 @@ def lift_tools(published: dict[str, dict[str, Any]]) -> list[LiftedTool]:
                 tools.append(tool)
         for pointer in _tool_keys(schema, ""):
             raise NormaliseError(
-                f"{rel}#{pointer}: {TOOL_KEY} and {TOOL_PAYLOAD_KEY} belong on a model that is a contract's "
-                "root or one of its $defs"
+                f"{rel}#{pointer}: {', '.join(_TOOL_KEYS[:-1])} and {_TOOL_KEYS[-1]} belong on a model "
+                "that is a contract's root or one of its $defs"
             )
     return tools
 
 
 def _lift_tool(rel: str, name: str | None, node: dict[str, Any]) -> LiftedTool | None:
     where = rel if name is None else f"{rel}#/$defs/{name}"
-    has_payload = TOOL_PAYLOAD_KEY in node
+    has_payload, has_registry = TOOL_PAYLOAD_KEY in node, TOOL_REGISTRY_KEY in node
+    present = [key for key in _TOOL_KEYS[1:] if key in node]
     payload = node.pop(TOOL_PAYLOAD_KEY, None)
+    registry = node.pop(TOOL_REGISTRY_KEY, None)
+    result = node.pop(TOOL_RESULT_KEY, None)
     if TOOL_KEY not in node:
-        if has_payload:
-            raise NormaliseError(f"{where}: {TOOL_PAYLOAD_KEY} without {TOOL_KEY}")
+        if present:
+            raise NormaliseError(f"{where}: {present[0]} without {TOOL_KEY}")
         return None
     descriptor = node.pop(TOOL_KEY)
     if has_payload and (not isinstance(payload, dict) or not isinstance(payload.get("$ref"), str)):
         raise NormaliseError(f"{where}: {TOOL_PAYLOAD_KEY} must name a model, not {payload!r}")
-    return LiftedTool(rel, name, descriptor, payload["$ref"] if has_payload else None)
+    if has_registry and registry != INTERNAL_REGISTRY:
+        raise NormaliseError(f"{where}: {TOOL_REGISTRY_KEY} must be {INTERNAL_REGISTRY!r}, not {registry!r}")
+    if TOOL_RESULT_KEY in present and not (isinstance(result, dict) and result):
+        raise NormaliseError(f"{where}: {TOOL_RESULT_KEY} must be a schema object, not {result!r}")
+    return LiftedTool(rel, name, descriptor, payload["$ref"] if has_payload else None, has_registry, result)
 
 
 def _tool_keys(node: Any, pointer: str) -> list[str]:
-    """The pointer of each schema below ``node`` that still has ``x-tool`` or ``x-tool-payload``."""
+    """The pointer of each schema below ``node`` that still has one of the tool extensions."""
     if isinstance(node, list):
         return [found for index, item in enumerate(node) for found in _tool_keys(item, f"{pointer}/{index}")]
     if not isinstance(node, dict):
         return []
-    found = [pointer] if TOOL_KEY in node or TOOL_PAYLOAD_KEY in node else []
+    found = [pointer] if set(_TOOL_KEYS) & node.keys() else []
     return found + [hit for suffix, value in _subschemas(node) for hit in _tool_keys(value, pointer + suffix)]
 
 

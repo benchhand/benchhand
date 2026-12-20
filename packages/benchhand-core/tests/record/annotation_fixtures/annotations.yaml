@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The lamp-arm record's annotation edits (spec 005, SC-008; task review T11):
-# every entry kind and every op.
+# every entry kind and every op, on the lamp arm with spec 006's sourcing
+# (annotation_support.py): purchased-part classes and existing equipment.
 record_version: 3
 sets:
   arm_sub:
@@ -42,6 +43,18 @@ sets:
       - id: no_link_callout
         op: remove
         key: {PN: LMP-0003}
+      - id: base_pin_journal
+        op: add
+        entry:
+          target:
+            PN: LMP-0005
+            feature: {feature: journal}
+            feature_kind: fit
+          label:
+            PN: LMP-0005
+            name: M5 x 30 shoulder pin
+            material: Stainless steel A2
+            finish: Passivated
     notes:
       - id: press_support
         op: add
@@ -102,3 +115,12 @@ sets:
       - id: no_interface_weld
         op: remove
         key: IF-001
+  base_sub:
+    groups:
+      - id: desk_edge
+        op: add
+        entry:
+          id: existing
+          kind: sourcing
+          sourcing: {make_buy: existing}
+          members: [LMP-0090]

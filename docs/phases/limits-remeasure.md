@@ -35,6 +35,8 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | envelope.store_max_result_bytes | 008 | 16,777,216 | 1 | 268,435,456 | bytes |
 | envelope.store_max_session_bytes | 008 | 67,108,864 | 1 | 1,073,741,824 | bytes |
 | envelope.store_max_session_results | 008 | 256 | 1 | 4,096 | entries |
+| evidence.job_threshold_bytes | 007 | 268,435,456 | 1 | 4,294,967,296 | bytes |
+| evidence.job_threshold_packets | 007 | 200 | 1 | 3,200 | entries |
 | flow.escalate_after_attempts | 001 | 3 | 1 | 48 | attempts |
 | flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |
 | flow.max_issues | 001 | 100 | 1 | 1,600 | entries |
@@ -48,6 +50,9 @@ Each entry's default and minimum come from its generated field, and its ceiling 
 | jobs.max_running_jobs | 004 | 8 | 1 | 128 | entries |
 | jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |
 | jobs.writer_wait_ms | 004 | 5,000 | 1 | 80,000 | milliseconds |
+| kernel.build_workers | 016 | 4 | 1 | 64 | entries |
+| kernel.diff_reply_headroom_s | 016 | 5 | 1 | 80 | seconds |
+| kernel.diff_time_budget_s | 016 | 30 | 1 | 480 | seconds |
 | providers.build_lock_wait_s | 010 | 900 | 1 | 14,400 | seconds |
 | providers.build_queue_keys | 010 | 16 | 1 | 256 | entries |
 | providers.build_timeout_s | 010 | 900 | 1 | 14,400 | seconds |
@@ -173,7 +178,7 @@ The measurement wraps the journal's own `_Hold` for the run (in `tools/limit_mea
 | 003 | Storage work limits, fence hold times | **Constants recorded, not measured.** Spec 003 declares no entry (S18). Its bounds are the constants above. No fence exists on `main` beyond the path helper `job_fence`, so there is no hold time to measure. |
 | 004 | Job limits, 8 MiB output, `writer_hold_ms` | **`writer_hold_ms` measured with one writer on a new journal, no change.** The 8 MiB result cap is a fixed constant (ADR-0026). `jobs.log_max_bytes` (16 MiB) and `jobs.max_running_jobs` (8) are entries. No run here fills one. |
 | 005 | Record work limits behind `record.work_limit` | **Measured on the stand-in.** They are the fixed `WorkLimit` constants of `record/store.py` (table above). The scan only describes the small stand-in record. No key named `record.work_limit` exists. |
-| 007 | 4 MiB, 10,000 rows, 64 levels, 1,000 aliases, 5,000 part folders, 10,000 files, 1 GiB; pending threshold (200 packets, 256 MiB) | **Partly measured.** The text, depth, alias and row bounds are fixed constants, scanned on the stand-in with production counting. The part-folder, matrix and BOM keys are retired with no constant. The file and byte bounds are spec 013's recheck constants (20,000 entries, 1 GiB), measured against `design/` in a Git tree, which the stand-in doesn't have. The pending threshold has no code on `main`. `record.quote_max_chars` (120) is the one entry. |
+| 007 | 4 MiB, 10,000 rows, 64 levels, 1,000 aliases, 5,000 part folders, 10,000 files, 1 GiB; pending threshold (200 packets, 256 MiB) | **Partly measured.** The text, depth, alias and row bounds are fixed constants, scanned on the stand-in with production counting. The part-folder, matrix and BOM keys are retired with no constant. The file and byte bounds are spec 013's recheck constants (20,000 entries, 1 GiB), measured against `design/` in a Git tree, which the stand-in doesn't have. The pending threshold is the entries `evidence.job_threshold_packets` (200) and `evidence.job_threshold_bytes` (256 MiB), not measured: the stand-in's sealed versions are far under both. `record.quote_max_chars` (120) and `record.yaml_max_bytes` (1 MiB) are the other entries. |
 | 008 | Result bound, part budget, session limits, 14-day and 1,000-row retention | **Not measured.** Spec 008's `bound` is a stub (`bhn-ozek`), and no envelope-handle store exists on `main`. |
 | 009 | Doctor and setup resource caps | **Recorded, not measured.** They are fixed constants (S24), and the download and extraction bounds belong to code that isn't built (spec 015). |
 | 010 | Build, lock-wait and download limits, warm-up pool, 16-key and 64-request queues | **Not measured.** The provider runtime isn't built (`bhn-348m`). Each of these and the host timers is an entry (bead `bhn-mol-psm3.7`, research R9), at R9's estimates. Only the stderr ring and tail are read yet, at their defaults. |

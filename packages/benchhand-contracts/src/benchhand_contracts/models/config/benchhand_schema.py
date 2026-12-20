@@ -10,6 +10,7 @@ from ..provider import settings_schema
 from ..jobs import job_schema
 from ..tool import audit_schema
 from ..envelope import envelope_schema
+from ..kernel import settings_schema as settings_schema_1
 
 
 class FlowSettings(ContractModel):
@@ -70,6 +71,25 @@ class RecordSettings(ContractModel):
     yaml_max_bytes: Annotated[int, Field(ge=1024)] = 1048576
     """
     The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
+    """
+
+
+class EvidenceSettings(ContractModel):
+    """
+    The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    job_threshold_packets: Annotated[int, Field(ge=1)] = 200
+    """
+    The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+    """
+    job_threshold_bytes: Annotated[int, Field(ge=1)] = 268435456
+    """
+    The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
     """
 
 
@@ -176,6 +196,10 @@ class BenchhandConfig(ContractModel):
     """
     The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
     """
+    evidence: EvidenceSettings | None = None
+    """
+    The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
+    """
     chain: ChainSettings | None = None
     """
     The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
@@ -195,4 +219,8 @@ class BenchhandConfig(ContractModel):
     freecad: FreecadSettings | None = None
     """
     The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)
+    """
+    kernel: settings_schema_1.KernelSettings | None = None
+    """
+    The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)
     """

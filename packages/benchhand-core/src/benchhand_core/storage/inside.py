@@ -12,7 +12,9 @@ passes its own root and cap. Neither makes a link, owner, mode or identity check
 resolves inside the root is followed (ADR-0026). `read_regular_below` reads a path already resolved below a real
 folder, opening each component from the one before it with no link followed, so a component swapped for a link
 after the resolution is refused rather than followed. Each folder is opened search-only where the OS has
-O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf.
+O_PATH (Linux), so a folder with search but no read permission still gives a readable leaf. `refuse_links_below`
+refuses a link at any folder of a path below a real folder, for the machine zone's own folders, which are never
+links (FR-063).
 """
 
 from __future__ import annotations
@@ -24,12 +26,18 @@ import stat
 from collections.abc import Sequence
 from pathlib import Path
 
+from benchhand_core.storage.observed import note_bytes, note_digest
+from benchhand_core.storage.served import Opener, served_opener
+
 _READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC  # a FIFO opens at once instead of waiting for a writer
 # A folder is only searched, never listed. With O_PATH (Linux) opening the folder needs no read permission, and the
 # walk needs only search permission on each folder it looks a child up through, so a folder that can be traversed
 # but not listed still gives its readable leaf. Elsewhere O_RDONLY is the fallback and needs read permission on each
 # folder.
 _FOLDER = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+
+
+_CHUNK = 1 << 20
 
 
 def resolve_refusing_loops(path: Path) -> Path:
@@ -109,7 +117,18 @@ def _read_open(fd: int, path: Path, cap: int) -> bytes:
         os.close(fd)
     if size > cap:
         raise FileOverCapError(path, cap, size)
-    return b"".join(chunks)
+    data = b"".join(chunks)
+    note_bytes(path, data)
+    return data
+
+
+def _read_served(opener: Opener, path: Path, cap: int) -> bytes:
+    """The bytes of the regular file `path`, at most `cap`, read through the handle `opener` gives (`serving`)."""
+    with opener(path) as handle:
+        data = handle.read(cap + 1)
+    if len(data) > cap:
+        raise FileOverCapError(path, cap, len(data))
+    return data
 
 
 def read_regular(path: Path, cap: int) -> bytes:
@@ -118,6 +137,9 @@ def read_regular(path: Path, cap: int) -> bytes:
     `FileNotFoundError`. A file whose size is already past `cap` is refused unread; one that grows while it is
     read stops at `cap + 1` bytes."""
     _refuse_special(os.stat(path).st_mode, path)
+    opener = served_opener()
+    if opener is not None:
+        return _read_served(opener, path, cap)
     return _read_open(os.open(path, _READ), path, cap)
 
 
@@ -131,6 +153,12 @@ def read_regular_below(folder: Path, parts: Sequence[str], cap: int) -> bytes:
         raise LinkedFolderError(f"{folder.name}: a link, not a folder")
     if not parts:
         raise NotRegularFileError(f"{folder.name}: not a regular file")
+    opener = served_opener()
+    if opener is not None:
+        refuse_links_below(folder, parts[:-1])
+        leaf = folder.joinpath(*parts)
+        _refuse_special(os.lstat(leaf).st_mode, leaf)
+        return _read_served(opener, leaf, cap)
     fd = os.open(folder, _FOLDER)
     try:
         for name in parts[:-1]:
@@ -145,15 +173,50 @@ def read_regular_below(folder: Path, parts: Sequence[str], cap: int) -> bytes:
     return _read_open(opened, folder.joinpath(*parts), cap)
 
 
+def refuse_links_below(folder: Path, parts: Sequence[str]) -> None:
+    """Refuse a link at any folder of `parts` below the real folder `folder`: each one there is checked with
+    `lstat` and opened from the one before it with `O_NOFOLLOW`, so a link gives `LinkedFolderError`, and one
+    swapped for a link since its `lstat` an OSError (ELOOP). A missing folder ends the walk: whatever creates it
+    there creates a real one. Something else than a folder at a name gives an OSError (ENOTDIR)."""
+    fd = os.open(folder, _FOLDER)
+    try:
+        for name in parts:
+            try:
+                mode = os.stat(name, dir_fd=fd, follow_symlinks=False).st_mode
+            except FileNotFoundError:
+                return
+            if stat.S_ISLNK(mode):
+                raise LinkedFolderError(f"{name}: a link, not a folder")
+            child = os.open(name, _FOLDER, dir_fd=fd)
+            os.close(fd)
+            fd = child
+    finally:
+        os.close(fd)
+
+
+def _sha256_served(opener: Opener, path: Path) -> str:
+    """The sha256 of the regular file `path`, streamed through the handle `opener` gives (`serving`)."""
+    digest = hashlib.sha256()
+    with opener(path) as handle:
+        while chunk := handle.read(_CHUNK):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def sha256_regular(path: Path) -> str:
     """The sha256 of the regular file `path`, streamed so no size limit applies and memory stays bounded. Anything
     that isn't a regular file gives `NotRegularFileError` before it is opened, and an absent one
     `FileNotFoundError`."""
     _refuse_special(os.stat(path).st_mode, path)
+    opener = served_opener()
+    if opener is not None:
+        return _sha256_served(opener, path)
     fd = os.open(path, _READ)
     try:
         _refuse_special(os.fstat(fd).st_mode, path)
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        note_digest(path, digest)
+        return digest
     finally:
         os.close(fd)

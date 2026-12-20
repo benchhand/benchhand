@@ -133,3 +133,26 @@ def test_spec_015_is_listed_with_its_three_waits() -> None:
         "freecad.probe_timeout_s",
         "freecad.addon_fetch_timeout_s",
     ]
+
+
+def test_spec_016_is_listed_with_its_three_kernel_limits() -> None:
+    assert "benchhand_core.kernel.limits" in LIMIT_OWNERS
+    limits = importlib.import_module("benchhand_core.kernel.limits").LIMITS
+
+    assert [entry.name for entry in limits] == [
+        "kernel.build_workers",
+        "kernel.diff_time_budget_s",
+        "kernel.diff_reply_headroom_s",
+    ]
+
+
+def test_spec_007_is_listed_with_its_quote_yaml_and_job_threshold_limits() -> None:
+    assert "benchhand_core.record.limits" in LIMIT_OWNERS
+    limits = importlib.import_module("benchhand_core.record.limits").LIMITS
+
+    assert [entry.name for entry in limits if entry.owner == "007"] == [
+        "record.quote_max_chars",
+        "record.yaml_max_bytes",
+        "evidence.job_threshold_packets",
+        "evidence.job_threshold_bytes",
+    ]

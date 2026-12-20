@@ -19,9 +19,17 @@ from benchhand_core.record.finding import Finding
 from benchhand_core.record.store import read_record
 from benchhand_core.record.validate import validate
 
+from record.annotation_support import sourced
+
 FIXTURE = Path(__file__).parent / "annotation_fixtures" / "annotations.yaml"
 ANNOTATIONS = "design/annotations.yaml"
 ENTRY_KINDS = {"groups", "callouts", "materials", "finishes", "notes", "welds", "assembly_steps"}
+
+
+@pytest.fixture
+def lamp_arm(lamp_arm: Path) -> Path:
+    """The lamp arm with spec 006's sourcing the fixture names: purchased-part classes and existing equipment."""
+    return sourced(lamp_arm)
 
 
 def _write(root: Path, document: Any) -> None:
@@ -54,7 +62,7 @@ def test_the_fixture_assembly_annotations_validate_with_no_finding(lamp_arm: Pat
     shutil.copyfile(FIXTURE, lamp_arm / ANNOTATIONS)
     read = read_record(lamp_arm)
     assert read.annotations is not None
-    assert sorted(read.annotations.sets) == ["LMP-0001", "arm_sub"]
+    assert sorted(read.annotations.sets) == ["LMP-0001", "arm_sub", "base_sub"]
     assert validate(lamp_arm) == without
 
 

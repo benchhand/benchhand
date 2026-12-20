@@ -364,6 +364,9 @@ MOVED_LIMITS = {
     # spec 007, research R16
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
     "record.yaml_max_bytes": (1_048_576, 1024, 4_194_304, LimitUnit.bytes),
+    # spec 007, FR-044; research R16
+    "evidence.job_threshold_packets": (200, 1, 3_200, LimitUnit.entries),
+    "evidence.job_threshold_bytes": (268_435_456, 1, 4_294_967_296, LimitUnit.bytes),
     # spec 008, research R19
     "envelope.result_bound_bytes": (20_000, 16_384, 320_000, LimitUnit.bytes),
     "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),
@@ -400,12 +403,16 @@ MOVED_LIMITS = {
     "freecad.version_read_timeout_s": (15, 1, 240, LimitUnit.seconds),
     "freecad.probe_timeout_s": (120, 1, 1_920, LimitUnit.seconds),
     "freecad.addon_fetch_timeout_s": (600, 1, 9_600, LimitUnit.seconds),
+    # spec 016, FR-051
+    "kernel.build_workers": (4, 1, 64, LimitUnit.entries),
+    "kernel.diff_time_budget_s": (30, 1, 480, LimitUnit.seconds),
+    "kernel.diff_reply_headroom_s": (5, 1, 80, LimitUnit.seconds),
 }
 """The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
 default, minimum, ceiling and unit, from its owner's limits table, spec 010's other host limits (bead
-bhn-mol-psm3.7, research R9), spec 014's server table (bead bhn-mjk9u) and spec 015's freecad table (bead
-bhn-pcv2o). The minimum is 1 for each but the stderr ring's, 64 KiB, the server request bound's, 1 MiB, and
-the waiting calls', 0, each held by its contract field."""
+bhn-mol-psm3.7, research R9), spec 014's server table (bead bhn-mjk9u), spec 015's freecad table (bead
+bhn-pcv2o) and spec 016's kernel table (bead bhn-gykz4). The minimum is 1 for each but the stderr ring's,
+64 KiB, the server request bound's, 1 MiB, and the waiting calls', 0, each held by its contract field."""
 
 
 def test_each_moved_limit_has_the_values_of_its_owners_table() -> None:

@@ -88,6 +88,22 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         return ExpectedOutcome("refused", (STRAY_FILE if stray else NOT_STAGED,))
     # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
     # reaches either.
+    # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
+    if tool in {"evidence.assess", "evidence.digest"}:
+        return ExpectedOutcome("error", ("evidence.version_unknown",))
+    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
+    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
+    if tool == "record.validate":
+        return ExpectedOutcome(
+            "ok",
+            (
+                "decision.transition_undeclared",
+                "decision.approval_missing",
+                "chain.provenance.input_outside_roots",
+            ),
+            verdict="fail",
+            path="design/decisions/DR-099-ground-gate.md",
+        )
     if tool in {"record.read", "record.write_decision"}:
         return ExpectedOutcome("ok", ())
     if (
@@ -280,12 +296,14 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "evidence",
         "flow",
         "jobs",
+        "model",
         "project",
         "provider",
         "recheck",
         "record",
         "result",
         "rules",
+        "sdk",
         "selection",
         "version",
     ]
@@ -297,7 +315,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 84
+    assert len(MATRIX_CASES) == 96
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
@@ -305,8 +323,9 @@ def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
     assert f06_context.families.runnable == {
+        "evidence": ("evidence.assess", "evidence.digest"),
         "recheck": ("recheck.stamp", "recheck.verify"),
-        "record": ("record.read", "record.write_decision"),
+        "record": ("record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),
         "version": ("version.verify",),
     }

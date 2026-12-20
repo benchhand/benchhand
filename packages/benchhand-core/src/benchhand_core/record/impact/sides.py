@@ -47,6 +47,7 @@ from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     FileState,
     SealedFolder,
+    SnapshotUpgradeError,
     VersionRef,
     checked_folder,
     confirm_version_folder,
@@ -149,13 +150,16 @@ class NoSide:
     the findings (FR-031, FR-070). `since` names the sealed version when its manifest read and its snapshot did
     not, so the comparison still names the version and its carry-forward candidates. `parts` holds the part
     numbers the current record read before its side failed to form, which an unread input may affect (FR-070);
-    `parts_complete` is False when a part folder did not read, so those are not all the parts it may affect."""
+    `parts_complete` is False when a part folder did not read, so those are not all the parts it may affect.
+    `upgrade_gaps` names why a prototype snapshot doesn't upgrade to the current record version, when that is why
+    it didn't read (`SnapshotUpgradeError.upgrade_gaps`), with each path under the snapshot folder."""
 
     findings: tuple[Finding, ...]
     refused: bool = False
     since: Since | None = None
     parts: tuple[str, ...] = ()
     parts_complete: bool = True
+    upgrade_gaps: tuple[Finding, ...] = ()
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
@@ -412,6 +416,9 @@ def _snapshot_side(
         return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),), since=since)
     try:
         record = read_snapshot(tree, snapshot, current)
+    except SnapshotUpgradeError as failure:
+        gaps = tuple(_rebased(snapshot, found) for found in failure.upgrade_gaps)
+        return replace(_in_snapshot(snapshot, failure.findings(), since), upgrade_gaps=gaps)
     except RecordError as failure:
         return _in_snapshot(snapshot, failure.findings(), since)
     unloaded = _unloaded(snapshot, data, record)

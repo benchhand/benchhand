@@ -113,11 +113,11 @@ def _catalogue() -> dict[str, Any]:
                 "name": "record migrate",
                 "capability": "jobs",
                 "status": "built",
-                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:44"],
+                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:80"],
                 "phase": 1,
                 "access": "write",
                 "role": "admin",
-                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:43"},
+                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:79"},
             }
         ],
         "prototype_commands": [
@@ -885,3 +885,66 @@ def test_the_committed_catalogue_names_the_freecad_runtimes_host_package_and_con
         "env/freecad-install.schema.json",
         "env/freecad-probe.schema.json",
     ]
+
+
+# --- spec 016's kernel capabilities and tool rows (T002, bead bhn-nob7x) ---------------------------------------
+
+
+KERNEL_TOOL_ROWS = {
+    "model.build": ("model-build", "model/build.schema.json", "model/build.schema.json#/$defs/BuildPayload"),
+    "model.export": (
+        "model-export",
+        "model/export.schema.json",
+        "model/export.schema.json#/$defs/ExportPayload",
+    ),
+    "model.measure": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/MeasureInput",
+        "model/inspect.schema.json#/$defs/MeasurePayload",
+    ),
+    "model.section": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/SectionInput",
+        "model/inspect.schema.json#/$defs/SectionPayload",
+    ),
+    "model.mass_props": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/MassPropsInput",
+        "model/inspect.schema.json#/$defs/MassPropsPayload",
+    ),
+    "model.interference": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/InterferenceInput",
+        "model/inspect.schema.json#/$defs/InterferencePayload",
+    ),
+    "model.inspect": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/InspectInput",
+        "model/inspect.schema.json#/$defs/InspectPartsPayload",
+    ),
+    "model.diff": ("model-diff", "model/diff.schema.json#/$defs/DiffInput", "model/diff.schema.json"),
+    "sdk.describe": (
+        "part-sdk",
+        "sdk/describe.schema.json",
+        "sdk/describe.schema.json#/$defs/SdkDescription",
+    ),
+}
+
+
+def test_the_model_capabilities_name_providers_kernel_as_their_owner() -> None:
+    data = yaml.safe_load((REPO_ROOT / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    owners = {entry["id"]: entry["owner"] for entry in data["capabilities"]}
+    for capability in ("model-build", "model-export", "model-inspect", "model-diff"):
+        assert owners[capability] == ["providers/kernel"], capability
+
+
+def test_the_kernel_and_sdk_tool_rows_name_their_inputs_outputs_and_flag() -> None:
+    data = yaml.safe_load((REPO_ROOT / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    rows = {row["name"]: row for row in data["tools"]}
+    for name, (capability, input_ref, output_ref) in KERNEL_TOOL_ROWS.items():
+        row = rows[name]
+        assert (row["capability"], row["input"], row["output"]) == (capability, input_ref, output_ref), name
+        assert row.get("flag") == (None if name == "sdk.describe" else "kernel-tools"), name
+    part_sdk = next(entry for entry in data["capabilities"] if entry["id"] == "part-sdk")
+    assert part_sdk["mcp"]["baseline"] == ["sdk.describe"]
+    assert "baseline_missing" not in part_sdk["mcp"]

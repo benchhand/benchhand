@@ -7,6 +7,8 @@
 from __future__ import annotations
 
 import dataclasses
+import errno
+import os
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +26,7 @@ from benchhand_core.record.errors import (
     RecordVersionError,
 )
 from benchhand_core.record.model import BomRow, Policy, VerificationRow, as_json
+from benchhand_core.record.profile.check import check_profile
 
 
 def tree(root: Path) -> dict[str, bytes]:
@@ -205,6 +208,56 @@ def test_a_part_directory_must_be_named_after_its_pn(lamp_arm: Path) -> None:
         "design/parts/LMP-0012/part.yaml": "part.duplicate",
     }
     assert "LMP-0001" in read.parts and "LMP-0012" not in read.parts
+
+
+def _refused_listing(monkeypatch: pytest.MonkeyPatch, folder: Path) -> None:
+    """From now on the system refuses to list `folder` (EACCES)."""
+    listing = os.scandir
+    refused = folder.resolve()
+
+    def scandir(path: Any = ".") -> Any:
+        if isinstance(path, (str, os.PathLike)) and Path(path) == refused:
+            raise PermissionError(errno.EACCES, "Permission denied")
+        return listing(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+
+def test_a_parts_folder_the_system_wont_list_is_unreadable_not_empty(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing that fails is one located `record.unreadable` at design/parts, and the profile check gives it on,
+    so no gate reads the record as one with no parts (005 FR-047)."""
+    _refused_listing(monkeypatch, lamp_arm / "design/parts")
+
+    read = store.read_record(lamp_arm)
+
+    unreadable = ("record.unreadable", "design/parts", "cannot be read: the system refused it (EACCES)")
+    assert [(error.code, error.path, error.message) for error in read.errors] == [unreadable]
+    assert read.parts == {}
+    assert unreadable in [(f.code, f.path, f.message) for f in check_profile(lamp_arm)]
+
+
+def test_a_part_folder_that_cant_be_resolved_is_unreadable_and_the_others_are_read(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One entry of the parts folder the system won't resolve is `record.unreadable` at that part folder; the
+    listing goes on and every other part is read."""
+    judged = store._part_folder
+
+    def refusing(root: Path, at: str, entry: os.DirEntry[str]) -> bool:
+        if entry.name == "LMP-0003":
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links")
+        return judged(root, at, entry)
+
+    monkeypatch.setattr(store, "_part_folder", refusing)
+
+    read = store.read_record(lamp_arm)
+
+    assert [(error.code, error.path) for error in read.errors] == [
+        ("record.unreadable", "design/parts/LMP-0003")
+    ]
+    assert sorted(read.parts) == [f"LMP-{n:04d}" for n in range(1, 12) if n != 3]
 
 
 def test_a_decision_file_needs_the_id_and_slug_name_and_its_own_id(lamp_arm: Path) -> None:

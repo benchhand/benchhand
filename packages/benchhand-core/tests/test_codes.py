@@ -17,6 +17,7 @@ from pathlib import Path
 import benchhand_core
 import pytest
 from benchhand_contracts.models.common.finding_schema import Finding
+from benchhand_contracts.models.provider.protocol_schema import KernelRefusalCode
 from benchhand_core import codes
 from benchhand_core.providers.diagnostics import HOST_DIAGNOSTICS, finding_code
 from benchhand_provider import contract
@@ -37,6 +38,21 @@ def test_the_registry_holds_the_migrate_codes_with_their_summaries() -> None:
     assert codes.CODES["migrate.current"] == (
         "the record is already at the current record version, so there is nothing to migrate"
     )
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "profile.conflict",
+        "profile.decision_missing",
+        "profile.default_changed",
+        "profile.missing",
+        "profile.not_asked",
+        "profile.storage_superseded",
+    ],
+)
+def test_the_registry_holds_the_profile_checks_codes(code: str) -> None:
+    assert code in codes.CODES
 
 
 def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
@@ -63,6 +79,14 @@ def test_no_code_position_of_the_package_holds_a_computed_value() -> None:
 def test_the_codes_the_review_named_are_registered_and_emitted(code: str) -> None:
     assert code in codes.CODES
     assert code in codes.used_codes(PACKAGE)
+
+
+@pytest.mark.parametrize(
+    "code", ["kernel.model_failed", "kernel.step_invalid", *(each.value for each in KernelRefusalCode)]
+)
+def test_the_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
+    assert code in codes.CODES
+    assert code in codes.UNEMITTED
 
 
 def test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted() -> None:

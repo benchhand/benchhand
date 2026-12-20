@@ -156,3 +156,45 @@ def test_a_freecad_wait_below_one_second_is_refused() -> None:
     found = violations(CONFIG_ID, tomllib.loads("[freecad]\nprobe_timeout_s = 0\n"))
 
     assert [violation.pointer for violation in found] == ["/freecad/probe_timeout_s"]
+
+
+def test_the_kernel_table_accepts_its_three_limits_and_defaults_the_rest() -> None:
+    instance = tomllib.loads(
+        "[kernel]\nbuild_workers = 8\ndiff_time_budget_s = 60\ndiff_reply_headroom_s = 10\n"
+    )
+
+    assert violations(CONFIG_ID, instance) == []
+    kernel = BenchhandConfig.model_validate(instance).kernel
+    assert kernel is not None
+    assert (kernel.build_workers, kernel.diff_time_budget_s, kernel.diff_reply_headroom_s) == (8, 60, 10)
+    defaults = BenchhandConfig.model_validate(tomllib.loads("[kernel]\n")).kernel
+    assert defaults is not None
+    assert (defaults.build_workers, defaults.diff_time_budget_s, defaults.diff_reply_headroom_s) == (4, 30, 5)
+
+
+def test_the_kernel_table_refuses_an_unknown_key_and_a_value_below_one() -> None:
+    unknown = violations(CONFIG_ID, tomllib.loads("[kernel]\nmax_artifact_bytes = 1024\n"))
+    below = violations(CONFIG_ID, tomllib.loads("[kernel]\nbuild_workers = 0\n"))
+
+    assert [violation.pointer for violation in unknown] == ["/kernel"]
+    assert [violation.pointer for violation in below] == ["/kernel/build_workers"]
+
+
+def test_the_evidence_table_accepts_its_two_job_thresholds_and_defaults_the_rest() -> None:
+    instance = tomllib.loads("[evidence]\njob_threshold_packets = 50\njob_threshold_bytes = 1024\n")
+
+    assert violations(CONFIG_ID, instance) == []
+    evidence = BenchhandConfig.model_validate(instance).evidence
+    assert evidence is not None
+    assert (evidence.job_threshold_packets, evidence.job_threshold_bytes) == (50, 1024)
+    defaults = BenchhandConfig.model_validate(tomllib.loads("[evidence]\n")).evidence
+    assert defaults is not None
+    assert (defaults.job_threshold_packets, defaults.job_threshold_bytes) == (200, 268_435_456)
+
+
+def test_the_evidence_table_refuses_an_unknown_key_and_a_threshold_below_one() -> None:
+    unknown = violations(CONFIG_ID, tomllib.loads("[evidence]\nyaml_aliases = 10\n"))
+    below = violations(CONFIG_ID, tomllib.loads("[evidence]\njob_threshold_packets = 0\n"))
+
+    assert [violation.pointer for violation in unknown] == ["/evidence"]
+    assert [violation.pointer for violation in below] == ["/evidence/job_threshold_packets"]

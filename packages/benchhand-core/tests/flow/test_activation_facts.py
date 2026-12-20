@@ -33,6 +33,7 @@ from benchhand_core.flow.activation import (
     gate_activation,
     gate_context,
     gate_phase,
+    open_profile_findings,
     read_sealed_version,
     routed_versions,
 )
@@ -78,7 +79,9 @@ def _context(root: Path, flow: LoadedFlow, *labels: str) -> tuple[GateContext, d
     record = _record(root)
     read = {label: read_sealed_version(root, record, label, legacy_record=True) for label in labels}
     states = current_item_states(root, record) if record.product.flow.commitments else None
-    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), states)
+    inputs = GateInputs(
+        flow, record, _policy(root, flow), NoLateFacts(), states, profile=open_profile_findings(root)
+    )
     sealed = routed_versions(inputs, {label: found for label, found in read.items() if found is not None})
     return gate_context(inputs, SyntaxOnlyCel(), sealed), sealed
 
@@ -259,6 +262,37 @@ decision_makers: [someone]
 """
 
 
+# --- the decisions that accept a sweep's unproved intervals (FR-011, FR-051) -------------------------------------
+
+
+def _intervals_accepted(number: int, version: str, status: str) -> str:
+    return (
+        f"---\nid: DR-{number:03d}\nkind: design\ntitle: The unproved intervals of {version} accepted\n"
+        f"date: 2026-12-01\nstatus: {status}\ndecision_makers: [owner]\n"
+        f"accepts_unproved_intervals: {{version: {version}}}\n---\n\n# The unproved intervals accepted\n"
+    )
+
+
+def test_each_decision_reads_whether_it_accepts_unproved_intervals_from_the_record(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    _put(lamp_arm, "DR-052-accepted.md", _intervals_accepted(52, "v3", "accepted"))
+    _put(lamp_arm, "DR-053-proposed.md", _intervals_accepted(53, "v1", "proposed"))
+
+    found = _activation(lamp_arm, flow)["decisions"]["items"]
+
+    assert found == [
+        {"id": "DR-001", "accepts_unproved_intervals": False},
+        {"id": "DR-002", "accepts_unproved_intervals": False},
+        {"id": "DR-003", "accepts_unproved_intervals": False},
+        {"id": "DR-004", "accepts_unproved_intervals": False},
+        {"id": "DR-005", "accepts_unproved_intervals": False},
+        {"id": "DR-010", "accepts_unproved_intervals": False},
+        {"id": "DR-052", "version": "v3", "accepts_unproved_intervals": True},
+        {"id": "DR-053", "accepts_unproved_intervals": False},
+    ]
+
+
 # --- the commitment states (FR-068, FR-069) ----------------------------------------------------------------------
 
 
@@ -283,7 +317,9 @@ def _judged_activation(root: Path, flow: LoadedFlow, history: BasisHistory) -> d
     """What a requirement of the layout_freeze gate sees when the gate inputs carry `history`."""
     record = _record(root)
     states = current_item_states(root, record)
-    inputs = GateInputs(flow, record, _policy(root, flow), NoLateFacts(), states, history)
+    inputs = GateInputs(
+        flow, record, _policy(root, flow), NoLateFacts(), states, history, profile=open_profile_findings(root)
+    )
     context = gate_context(inputs, SyntaxOnlyCel(), {})
     return bindings(gate_activation(context, "layout_freeze"))
 
@@ -452,7 +488,7 @@ def test_flow_activation_commitment_facts_leave_currency_staleness_and_count_opt
     facts = f"{ACTIVATION}#/$defs/CommitmentFacts"
     unknown = {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
 
-    assert schema_at(ACTIVATION)["x-version"] == "0.8.0"
+    assert tuple(int(part) for part in schema_at(ACTIVATION)["x-version"].split(".")) >= (0, 8, 0)
     assert schema_at(facts)["required"] == ["kind", "version", "decision", "unconfirmed"]
     assert violations(facts, unknown) == []
 

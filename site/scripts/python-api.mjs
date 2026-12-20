@@ -136,6 +136,12 @@ function renderMember(name, member) {
   return [`- \`${name}${annotation}\`${summary}`];
 }
 
+export function renderAttribute(name, node, module) {
+  const annotation = node.annotation ? `: ${expr(node.annotation)}` : "";
+  const value = node.value === null || node.value === undefined ? "" : ` = ${expr(node.value)}`;
+  return [`## \`${name}\``, "", "```python", `${name}${annotation}${value}`, "```", "", ...docstring(node), sourceLink(module, node), ""];
+}
+
 function renderClass(name, node, module) {
   const bases = node.bases.map(expr).join(", ");
   const members = Object.entries(node.members ?? {}).filter(([n]) => n === "__init__" || !n.startsWith("_"));
@@ -175,7 +181,8 @@ function renderPackage(pkg, root, order) {
     if (external) section = [`## ${name}`, "", `Re-exported from \`${external}\`, a generated contract model.`, ""];
     else if (node.kind === "function") section = renderFunction(name, node, module);
     else if (node.kind === "class") section = renderClass(name, node, module);
-    else throw new Error(`python-api: ${name} is a ${node.kind}; only functions and classes are rendered`);
+    else if (node.kind === "attribute") section = renderAttribute(name, node, module);
+    else throw new Error(`python-api: ${name} is a ${node.kind}; only functions, classes and constants are rendered`);
     lines.push(...section);
   }
   return lines.join("\n");

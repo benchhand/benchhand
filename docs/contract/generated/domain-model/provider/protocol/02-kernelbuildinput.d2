@@ -4,12 +4,6 @@ direction: right
 "aggregate__provider_protocol__KernelBuildInput": {
   class: aggregate
   label: "KernelBuildInput"
-  "provider_protocol__KernelBuildInput": {
-    class: union
-    label: "KernelBuildInput  «abstract»"
-    shape: sql_table
-    "stage": "discriminator" { constraint: "req" }
-  }
   "provider_protocol__KernelBuildPartsInput": {
     class: owned
     label: "KernelBuildPartsInput  «type»"
@@ -68,7 +62,7 @@ direction: right
     class: owned
     label: "ExportTree  «type»"
     shape: sql_table
-    "model": "string" { constraint: "req" }
+    "model": "KernelModelName" { constraint: "req" }
     "product": "ExportTreeNode" { constraint: "req" }
     "scene": "ExportTreeNode" { constraint: "req" }
   }
@@ -90,11 +84,17 @@ direction: right
     class: owned
     label: "KernelBuildAssembleInput.outputs  «type»"
     shape: sql_table
-    "model": "string" { constraint: "req" }
+    "model": "KernelModelName" { constraint: "req" }
     "productStep": "KernelAbsPath" { constraint: "req" }
     "sceneStep": "KernelAbsPath" { constraint: "req" }
     "productGlb": "KernelAbsPath" { constraint: "req" }
     "sceneGlb": "KernelAbsPath" { constraint: "req" }
+  }
+  "provider_protocol__KernelBuildInput": {
+    class: union
+    label: "KernelBuildInput  «abstract»"
+    shape: sql_table
+    "stage": "discriminator" { constraint: "req" }
   }
 }
 "provider_protocol__KernelFileRef": {
@@ -115,9 +115,9 @@ direction: right
   link: "./04-kernelinspectinput.svg"
 }
 
-"aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildPartsInput" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildInput": { class: inheritance }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeNode" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeChild": { class: inheritance }
 "stub__provider_protocol__ExportTreeLeaf" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__ExportTreeChild": { class: inheritance }
+"aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildPartsInput" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildInput": { class: inheritance }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildAssembleInput" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelBuildInput": { class: inheritance }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelPartRequest"."outputs" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelPartRequest__outputs": "outputs [1]" { class: composition }
 "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelPartRequest__manufacture"."tolerance" -> "aggregate__provider_protocol__KernelBuildInput"."provider_protocol__KernelPartRequest__manufacture__tolerance": "tolerance [1]" { class: composition }
