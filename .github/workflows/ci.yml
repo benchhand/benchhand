@@ -49,8 +49,8 @@ permissions:
 # the `test-shard` matrix, and `lint` (one step per check) runs before them, in the fast stage. A pull request gets an answer fast and
 # leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and
 # no `shards` or `wheels`. The queue adds `shards` and `wheels` before anything lands. In the queue, a shard stopped
-# by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
-# the shards for the gate.
+# by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and `check` judges the first
+# run and the retry together (the gate's `retries`).
 #
 # The heavy tier (T3 of sjors-agentic/ci-workflows docs/test-tiers.md) holds the line coverage of the six shards, the
 # generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
@@ -59,54 +59,58 @@ permissions:
 # The shared plan.yml decides it (the `tier` job), and `changes` reads its `heavy` output. An unlabelled pull
 # request and a merge group run the shards without coverage and the fuzz targets' fixed cases, and skip `provider-conformance`.
 # A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
-# `changes` plans the run: one boolean per gated job, the shard count and the heavy tier. The shared `ci-gate` fails
-# unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
-# exactly when the heavy tier is off. `check` merges the shard coverage on heavy runs and passes only when `ci-gate`
-# passed. The `main` ruleset requires only `check`; once it requires `ci-gate / verdict` instead, `check` keeps only
-# the coverage report.
+# `changes` plans the run: one boolean per gated job, the shard count and the heavy tier. The shared ci-gate, run as a
+# step of `check` (actions/ci-gate, docs/ci-gate.md#composite-action), fails unless every job the plan selected passed
+# and every job it left out was skipped, so a skipped heavy job passes exactly when the heavy tier is off. `check` also
+# merges the shard coverage on heavy runs. The `main` ruleset requires only `check` (and `license/cla`): the gate
+# reports under `check`, so no `ci-gate / verdict` context exists.
 #
-# The run has two stages (sjors-agentic/ci-workflows v1.6.0, docs/ci-gate.md#stages). The fast stage is `lint`, `wheels`
-# and `shards`; `fast-gate` checks it. The slow stage (the shard selectors, the shards, `fuzz` and
-# `provider-conformance`) starts only after `fast-gate` passed, so a fast failure takes no heavy runner. `changes`
-# names each plan key's stage in its `stages` output, and `ci-gate` fails when `fast-gate` did not pass.
+# The run has two stages (sjors-agentic/ci-workflows docs/ci-gate.md#stages). The fast stage is `lint`, `wheels` and
+# `shards`. The slow stage (the shards, `fuzz` and `provider-conformance`) `needs:` the fast jobs directly and starts
+# only when none of them failed or was cancelled, so a fast failure takes no heavy runner. There is no fast-gate job
+# (docs/ci-gate.md#without-a-fast-gate-job). `changes` names each plan key's stage in its `stages` output, and `check`
+# names the failed fast stage when it reports a skipped slow job.
 #
-# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort, by the fixed split of ci-workflows v1.8.0
-# (docs/select-runner.md). There is no idle check: a selector hashes the run id, the run attempt and its `job-key` into a
-# bucket (0..99) and sends the job to the org's self-hosted pool when the bucket is below the class's share, else to
-# ubuntu-latest. A routed job queues when the pool has no free slot; that queueing is accepted. `lint` is the light class
-# (`select-light`, `job-key: light`, `POOL_SHARE_LIGHT`, default 100), so a trusted run takes the pool on every event. Each test
-# shard has its own heavy selector (`select-tests-<k>`, `job-key: tests-<k>`), so the shards draw independent buckets
-# against `POOL_SHARE` (a repository variable, 25 today): about a quarter of the shards take the pool, whatever the others
-# get. The shard selectors never run on a pull request, so the heavy runners stay free for the merge queue, and run on the
-# other events only while the repository variable POOL_TESTS is 'true'. A skipped selector leaves its output empty and its
-# shard on ubuntu-latest. Fork pull requests and Dependabot always get ubuntu-latest, and so does a dispatch on a branch
-# other than `main`. A merge group gets the pool only when its pull request and every one queued ahead of it come from
-# this repository: the selector reads the queue with this run's token, so each selector call grants `contents: read` and
-# `pull-requests: read`, and a failed read gives ubuntu-latest. A selector that fails or produces no output leaves its
-# jobs on ubuntu-latest (the `|| '"ubuntu-latest"'` guard). POOL_FORCE 'true' gives a trusted run the pool labels whatever
-# the share, but a failed queue read still gives ubuntu-latest. POOL_OFF 'true' sends every run to ubuntu-latest and wins
-# over POOL_FORCE. The selector needs no App key and no `min-idle` (both are deprecated and ignored). `ci-gate` and `check`
-# never need a selector. `fuzz` stays on ubuntu-latest:
-# on the pool its oracle check fails in every merge-queue run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
+# Control hops: a pull request runs `tier` -> `changes` -> `lint` -> `test-shard` -> `check`, and `since` is skipped
+# outside the nightly. `tier` stays because only the shared plan.yml decides the heavy tier. `changes` also routes
+# the runners, in its `route` step, so no selector job and no aggregator job sits between the jobs.
+#
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort, by the fixed split of ci-workflows
+# (docs/select-runner.md#route-step). There is no idle check: the route step hashes the run id, the run attempt and a
+# job key into a bucket (0..99) and sends the job to the org's self-hosted pool when the bucket is below the class's
+# share, else to ubuntu-latest. A routed job queues when the pool has no free slot; that queueing is accepted. `lint`
+# is the light class (`job-key: light`, `POOL_SHARE_LIGHT`, default 100), so a trusted run takes the pool on every
+# event. Each test shard has its own heavy key (`tests-<k>`), so the shards draw independent buckets against
+# `POOL_SHARE` (a repository variable): a share of the shards takes the pool, whatever the others get. The shard keys
+# are hosted on a pull request, so the heavy runners stay free for the merge queue, and heavy on the other events only
+# while the repository variable POOL_TESTS is 'true'. A hosted key gives ubuntu-latest. Fork pull requests and
+# Dependabot always get ubuntu-latest, and so does a dispatch on a branch other than `main`. A merge group gets the
+# pool only when its pull request and every one queued ahead of it come from this repository: the route step reads the
+# queue with this run's token, so `changes` grants `contents: read` and `pull-requests: read`, and a failed read gives
+# ubuntu-latest. A route step that fails or produces no output leaves its jobs on ubuntu-latest (`continue-on-error`
+# and the `|| '{}'` and `|| '"ubuntu-latest"'` guards). POOL_FORCE 'true' gives a trusted run the pool labels
+# whatever the share, but a failed queue read still gives ubuntu-latest. POOL_OFF 'true' sends every run to
+# ubuntu-latest and wins over POOL_FORCE. `check` never needs the pool. `fuzz` stays on ubuntu-latest: on the pool its
+# oracle check fails in every merge-queue run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
 
 jobs:
   # Nightly only: whether `main` has a commit since the last successful scheduled run of this workflow. With no new
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
     permissions:
       contents: read
       actions: read
 
   # The shared plan, for its `heavy` output only: a dispatch, the `ci:heavy` label, a nightly with new commits, and
-  # an RC tag (`**-rc.*` matches rc/vX.Y.Z-rc.N). Its one lane is hosted, so it starts no selector; routing stays
-  # with the selectors below. A release-please PR runs no heavy tier, because the candidate's run carries it
-  # (`release-pr-heavy: false`).
+  # an RC tag (`**-rc.*` matches rc/vX.Y.Z-rc.N). Its one lane is hosted, so it starts no selector; `routing: inline`
+  # keeps it that way, and `changes` routes the runners. A release-please PR runs no heavy tier, because the
+  # candidate's run carries it (`release-pr-heavy: false`).
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
     permissions:
       contents: read
     with:
@@ -114,28 +118,33 @@ jobs:
       contracts: none
       merge-queue: "true"
       release-pr-heavy: false
+      routing: inline
       nightly-changed: ${{ needs.since.outputs.changed }}
 
   # The plan of this run: which gated job runs on this event, the shard count and the heavy tier. Its `plan` output
-  # is ci-gate's plan.
+  # is the gate's plan. Its `route` step also chooses the runner of `lint` and of each test shard (see the top of this
+  # file), so no selector job runs.
   changes:
     name: plan
     needs: tier
     if: ${{ !cancelled() && needs.tier.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read
+      pull-requests: read # the route step reads the merge queue; without it a merge group stays hosted
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       # The one place that sets the shard count: `test-shard` takes its matrix from here, and the `shards` and `check`
-      # jobs read the count. Each shard has its own selector below, `select-tests-1` to `select-tests-<count>`.
+      # jobs read the count. The route keys `tests-1` to `tests-<count>` come from the same count.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
-      # The stage of each plan key, for the shared ci-gate (v1.6.0): `fast-gate` checks the fast jobs, and the slow
-      # jobs start only after it passed.
+      # The stage of each plan key, for the shared ci-gate: the slow jobs start only when the fast jobs did not fail.
       stages: ${{ steps.plan.outputs.stages }}
+      # Job key to a JSON-encoded runs-on value; read twice: fromJSON(fromJSON(routes || '{}')['key'] || '"ubuntu-latest"').
+      routes: ${{ steps.route.outputs.routes }}
     steps:
       - id: plan
         env:
@@ -143,6 +152,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ needs.tier.outputs.heavy }}
           HEAVY_REASON: ${{ needs.tier.outputs.heavy-reason }}
+          POOL_TESTS: ${{ vars.POOL_TESTS == 'true' }}
         run: |
           set -euo pipefail
           if [ "$EVENT" = pull_request ]; then full=false; else full=true; fi
@@ -156,88 +166,34 @@ jobs:
           groups=$(seq -s, 1 "$SPLITS")
           plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$full"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
+          # The shards never take the pool on a pull request, so the heavy runners stay free for the merge queue, and take
+          # it on the other events only while the repository variable POOL_TESTS is 'true'.
+          if [ "$EVENT" != pull_request ] && [ "$POOL_TESTS" = true ]; then shard_class=heavy; else shard_class=hosted-heavy; fi
+          routes=$(jq -nc --argjson n "$SPLITS" --arg class "$shard_class" \
+            '{light: "light"} + ([range(1; $n + 1)] | map({key: "tests-\(.)", value: $class}) | from_entries)')
+          echo "routes: $routes"
           {
             echo "plan=$plan"
             echo "splits=$SPLITS"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
             echo 'stages={"lint":"fast","wheels":"fast","shards":"fast","tests":"slow","fuzz":"slow","provider-conformance":"slow"}'
+            echo "routes=$routes"
           } >> "$GITHUB_OUTPUT"
-
-  # Heavy class: one selector per test shard, each with its own `job-key`, so each shard draws its own bucket. Best-effort
-  # routing, see the top of this file.
-  # Each selector waits for `fast-gate`, so it draws its bucket when its shard can start, and is skipped when the fast
-  # stage fails. Never on a pull request: a PR run would take heavy slots that the queued merge groups need
-  # (owner, 2026-12-19). POOL_TESTS turns the pool on for the other events. The pool caps heavy jobs host-wide, which
-  # the selector cannot see: a shard sent to the pool waits for a slot, and is never redirected to a hosted runner.
-  select-tests-1:
-    needs: fast-gate
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: heavy
-      job-key: tests-1
-
-  select-tests-2:
-    needs: fast-gate
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: heavy
-      job-key: tests-2
-
-  select-tests-3:
-    needs: fast-gate
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: heavy
-      job-key: tests-3
-
-  select-tests-4:
-    needs: fast-gate
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: heavy
-      job-key: tests-4
-
-  select-tests-5:
-    needs: fast-gate
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: heavy
-      job-key: tests-5
-
-  select-tests-6:
-    needs: fast-gate
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: heavy
-      job-key: tests-6
+      # Best-effort: a failed step leaves `routes` empty, and every job it serves then runs on ubuntu-latest.
+      - id: route
+        continue-on-error: true
+        uses: sjors-agentic/ci-workflows/actions/route@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+        with:
+          routes: ${{ steps.plan.outputs.routes }}
+          pool-off: ${{ vars.POOL_OFF }}
+          pool-force: ${{ vars.POOL_FORCE }}
+          pool-share: ${{ vars.POOL_SHARE }}
+          pool-share-light: ${{ vars.POOL_SHARE_LIGHT }}
+          blacksmith: ${{ vars.BLACKSMITH_ENABLED || 'false' }}
 
   # The tests, side by side: six shards, with line coverage on a heavy-tier run and without it otherwise.
-  # Stays local: test.yml takes one runner for every leg, but each shard reads its own selector, and the shards need
+  # Stays local: test.yml takes one runner for every leg, but each shard has its own route, and the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
   # shorten the run until that fixed part dominates; six is also the number of heavy runners an org has. The count
@@ -248,13 +204,13 @@ jobs:
   # parallel. On a heavy-tier run it collects coverage and uploads the data for the `check` job to merge. The tests
   # check the committed function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
-  # The `tests` job further down judges the shards, after one retry of the ones an infrastructure failure stopped.
+  # `check` judges the shards, after one retry of the ones an infrastructure failure stopped (the gate's `retries`).
   test-shard:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    needs: [changes, fast-gate, select-tests-1, select-tests-2, select-tests-3, select-tests-4, select-tests-5, select-tests-6]
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
-    # Shard k runs where `select-tests-k` sent it; an empty output (a skipped or failed selector) means ubuntu-latest.
-    runs-on: ${{ fromJSON(needs[format('select-tests-{0}', matrix.group)].outputs.runs-on || '"ubuntu-latest"') }}
+    needs: [changes, lint, shards, wheels]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
+    # Shard k runs where the `tests-k` route of `changes` sent it; an empty route (a failed route step) means ubuntu-latest.
+    runs-on: ${{ fromJSON(fromJSON(needs.changes.outputs.routes || '{}')[format('tests-{0}', matrix.group)] || '"ubuntu-latest"') }}
     # With coverage (a heavy-tier run), a shard took up to 1133 s on a hosted runner and over 1200 s on the pool
     # (workflow_dispatch run 50539441264, 2026-12-19), so 30 minutes. Without it, a hosted shard took 650-1133 s in
     # the merge queue, and merge groups of #742, #730 and #754 were ejected when a shard hit 20 minutes (run
@@ -353,7 +309,7 @@ jobs:
   # for its busy workers, and an interrupted run writes no report), so a stop during or after the test step is
   # `hard`: a runner lost mid-tests fails the group rather than risk retrying a failed test. The retry runs only
   # when every shard that did not pass is `timeout`, `lost` or `no-runner`.
-  # `actions: read` is the only grant, to list the jobs; the selectors need no App, and v1.8.0 ignores the key.
+  # `actions: read` is the only grant, to list the jobs; the route step needs no App.
   test-retry-plan:
     needs: [changes, test-shard]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(fromJSON('["failure", "cancelled"]'), needs.test-shard.result) }}
@@ -428,32 +384,6 @@ jobs:
       matrix: ${{ fromJSON(needs.test-retry-plan.outputs.matrix) }}
     steps: *shard-steps
 
-  # The verdict on the tests, which `ci-gate` checks under the plan's `tests` key: every shard passed on its first
-  # run, or the retry plan found only infrastructure failures and every retried shard passed.
-  tests:
-    needs: [changes, fast-gate, test-shard, test-retry-plan, test-retry]
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Every shard passed, on its first run or on its one retry
-        env:
-          FIRST: ${{ needs.test-shard.result }}
-          RETRY_PLANNED: ${{ needs.test-retry-plan.outputs.retry }}
-          RETRY: ${{ needs.test-retry.result }}
-        run: |
-          echo "first run: $FIRST; retry planned: ${RETRY_PLANNED:-no}; retry: $RETRY"
-          if [ "$FIRST" = success ]; then
-            exit 0
-          fi
-          if [ "$RETRY_PLANNED" = true ] && [ "$RETRY" = success ]; then
-            echo "::notice::the shards an infrastructure failure stopped passed on their retry"
-            exit 0
-          fi
-          echo "::error::the tests did not pass: first run $FIRST, retry ${RETRY:-none} (the test-retry-plan job says why)"
-          exit 1
-
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
   # the job runs beside the shards, so it adds nothing to the run time. Like `wheels`, it runs outside pull requests
@@ -494,8 +424,8 @@ jobs:
   # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006). The pull request jobs stay
   # kernel-free (docs/testing.md). Hosted, and in the heavy tier only: an unlabelled pull request and a merge group skip it.
   provider-conformance:
-    needs: [changes, fast-gate]
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-conformance'] }}
+    needs: [changes, lint, shards, wheels]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['provider-conformance'] }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -525,8 +455,8 @@ jobs:
   # `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
-    needs: [changes, fast-gate]
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).fuzz }}
+    needs: [changes, lint, shards, wheels]
+    if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).fuzz }}
     # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
     # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
     runs-on: ubuntu-latest
@@ -549,25 +479,16 @@ jobs:
             just test-fuzz-matrix
           fi
 
-  # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
-  select-light:
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions:
-      contents: read
-      pull-requests: read # the selector reads the merge queue
-    with:
-      class: light
-      job-key: light
-
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
   # run's own commits. One job pays for the toolchain once.
   # Stays local: lint.yml installs the ui/ and contracts/ packages only for its built-in checks, but the hooks here
   # need them, and the contract and secret checks need the full history on every event.
   lint:
-    needs: [changes, select-light]
+    needs: changes
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).lint }}
-    runs-on: ${{ fromJSON(needs.select-light.outputs.runs-on || '"ubuntu-latest"') }}
+    # The `light` route of `changes`; an empty route (a failed route step) means ubuntu-latest.
+    runs-on: ${{ fromJSON(fromJSON(needs.changes.outputs.routes || '{}')['light'] || '"ubuntu-latest"') }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -657,41 +578,14 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: just lint-workflows-online
 
-  # The fast stage (ci-workflows v1.6.0, docs/ci-gate.md#stages): `lint`, `wheels` and `shards`, each a few minutes.
-  # The slow jobs (the shard selectors, the shards, `fuzz` and `provider-conformance`) need its `pass` verdict, so a
-  # fast failure stops the run before they take a runner. It ignores a draft, so the jobs still run on one.
-  fast-gate:
-    if: ${{ always() }}
-    needs: [changes, lint, wheels, shards]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions: {}
-    with:
-      needs: ${{ toJSON(needs) }}
-      plan: ${{ needs.changes.outputs.plan }}
-      planner: changes
-      stage: fast
-      stages: ${{ needs.changes.outputs.stages }}
-
-  # The gate of the run: it fails unless every job the plan selected passed and every job it left out was skipped.
-  # With `stage-gate`, it also fails when `fast-gate` did not pass. Its context is `ci-gate / verdict`.
-  ci-gate:
-    if: ${{ always() }}
-    needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
-    permissions: {}
-    with:
-      needs: ${{ toJSON(needs) }}
-      plan: ${{ needs.changes.outputs.plan }}
-      planner: changes
-      stages: ${{ needs.changes.outputs.stages }}
-      stage-gate: fast-gate
-
-  # The context the `main` ruleset requires. It passes only when `ci-gate` passed, and on a heavy-tier run it puts
-  # the coverage of every shard in the job summary (no threshold). A pull request or a merge group has no coverage
-  # data, and `ci-gate` accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared
-  # block merges coverage.py data. Once the ruleset requires `ci-gate / verdict`, this job keeps only the coverage report.
+  # The context the `main` ruleset requires. It runs the shared ci-gate as its last step, so it passes only when the
+  # gate passed, and on a heavy-tier run it puts the coverage of every shard in the job summary (no threshold). The gate
+  # judges the test shards under the plan key `tests`: every shard passed on its first run, or the retry plan found only
+  # infrastructure failures and every retried shard passed (`retries`). A pull request or a merge group has no coverage
+  # data, and the gate accepts its skipped heavy job, so `check` passes there without them. Stays local: no shared block
+  # merges coverage.py data. The job stays hosted, so the gate never waits on the pool.
   check:
-    needs: [changes, tests, ci-gate]
+    needs: [changes, lint, shards, wheels, test-shard, test-retry-plan, test-retry, provider-conformance, fuzz]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -700,15 +594,15 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
-        if: needs.tests.result == 'success' && needs.changes.outputs.heavy == 'true'
+        if: needs.changes.outputs.heavy == 'true' && (needs.test-shard.result == 'success' || (needs.test-retry-plan.outputs.retry == 'true' && needs.test-retry.result == 'success'))
       - name: Coverage data of every shard
-        if: needs.tests.result == 'success' && needs.changes.outputs.heavy == 'true'
+        if: needs.changes.outputs.heavy == 'true' && (needs.test-shard.result == 'success' || (needs.test-retry-plan.outputs.retry == 'true' && needs.test-retry.result == 'success'))
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: coverage-shard-*
           merge-multiple: true
       - name: Line coverage of all shards in the job summary
-        if: needs.tests.result == 'success' && needs.changes.outputs.heavy == 'true'
+        if: needs.changes.outputs.heavy == 'true' && (needs.test-shard.result == 'success' || (needs.test-retry-plan.outputs.retry == 'true' && needs.test-retry.result == 'success'))
         env:
           SPLITS: ${{ needs.changes.outputs.splits }}
         run: |
@@ -726,12 +620,10 @@ jobs:
           uv sync --all-packages --locked
           uv run coverage combine coverage-shard-*.data
           { echo "### Line coverage"; echo; uv run coverage report --format=markdown --skip-covered; } >> "$GITHUB_STEP_SUMMARY"
-      - name: The shared ci-gate passed
-        env:
-          GATE: ${{ needs.ci-gate.result }}
-        run: |
-          echo "ci-gate: $GATE"
-          if [ "$GATE" != success ]; then
-            echo "::error::ci-gate did not pass: $GATE (its verdict job names the job that failed)"
-            exit 1
-          fi
+      - uses: sjors-agentic/ci-workflows/actions/ci-gate@1c11cfe36d666ee59be64eee613edd1a374e4e91 # PIN-PENDING v1.10.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          plan: ${{ needs.changes.outputs.plan }}
+          planner: changes
+          stages: ${{ needs.changes.outputs.stages }}
+          retries: '{"tests":{"job":"test-shard","plan":"test-retry-plan","retry":"test-retry"}}'
