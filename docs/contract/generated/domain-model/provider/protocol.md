@@ -858,7 +858,7 @@ One part's build. A fail carries its error and no record, and a pass its record 
 | `pn` | `KernelPartNumber` | yes |  |
 | `status` | `KernelPartStatus = pass\|fail` | yes |  |
 | `seconds` | `number` | no |  |
-| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
 | `record` | `string` | no | The part's PartBuildRecord, the request's outputs.record relative to `outDir` |
 
@@ -1278,7 +1278,7 @@ What one part's build says of itself, apart from the file it wrote: its part num
 | `pn` | `KernelPartNumber` | yes |  |
 | `status` | `KernelPartStatus = pass\|fail` | yes |  |
 | `seconds` | `number` | no |  |
-| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown |
+| `error` | `object` | no | The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown. A part whose model, kernel or STEP write raised fails with kernel.model_failed, and a part whose STEP file reads back as an invalid shape, or with another number of solids than expectedSolids, with kernel.step_invalid |
 | `warnings` | `KernelText[0..64]` | yes | Kernel warnings, for diagnosis only (FR-046) |
 
 ### `KernelPartDiagnostics.error`

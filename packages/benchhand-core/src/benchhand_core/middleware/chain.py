@@ -201,9 +201,9 @@ class Chain:
         }
         self._steps = steps
 
-        def make_job_finaliser(start: CallState) -> ResultFinaliser:
+        def make_job_finaliser(start: CallState, report: ToolReport | None) -> ResultFinaliser:
             # A closure, not a bound method: a deep copy of the call shares it and copies no chain.
-            return ChainResultFinaliser(start, self._finalise_pass)
+            return ChainResultFinaliser(start, self._finalise_pass, report)
 
         self._make_job_finaliser = make_job_finaliser
 
