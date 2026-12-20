@@ -619,9 +619,10 @@ def _declared_packaged(report: ToolReport) -> Iterator[None]:
     held = {(item.path, item.sha256) for item in report.inputs if item.root is NamedRoot.package}
     for path, sha256 in sorted(seen):
         real = path.resolve()
-        name = next(
-            (named_path(NamedRoot.package, top, real) for top in tops if real.is_relative_to(top)), real.name
-        )
+        top = next((top for top in tops if real.is_relative_to(top)), None)
+        if top is None:  # outside every declared root: the basename is for the diagnostic only
+            raise InputNotReserved(real.name)
+        name = named_path(NamedRoot.package, top, real)
         if (name, sha256) not in held:
             raise InputNotReserved(name)
 

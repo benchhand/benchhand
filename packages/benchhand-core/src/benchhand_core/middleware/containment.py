@@ -134,16 +134,25 @@ def contained_name(
 ) -> tuple[NamedRoot | None, str] | None:
     """The root and the contained relative path ``open_contained`` would name ``reported`` by, judged from where it
     resolves, links followed, with no file opened or looked at; None when it resolves outside every root. A name no
-    path can have raises ``InputOutsideRoots``."""
+    path can have, or a folder of ``package`` or ``provider`` that has ``moved``, raises ``InputOutsideRoots``."""
+    found = contained_place(reported, context)
+    return None if found is None else (found[0], found[1])
+
+
+def contained_place(
+    reported: str | os.PathLike[str], context: CallContext
+) -> tuple[NamedRoot | None, str, Path] | None:
+    """``contained_name`` with the path ``reported`` resolves to, the one the name was judged from: two files of
+    different folders of one root can share a name, never a resolved path."""
     given = os.fspath(reported)
     _refuse_unreadable(given)
+    _refuse_moved(given, context)
     resolved = _resolve(given, context)
     if resolved is None:
         return None
-    for name, folder in _roots(context):
-        top = folder.resolve()
+    for name, top in _roots(context):
         if resolved.is_relative_to(top):
-            return name, named_path(name, top, resolved)
+            return name, named_path(name, top, resolved), resolved
     return None
 
 

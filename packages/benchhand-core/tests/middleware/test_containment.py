@@ -8,6 +8,7 @@ climbs out of them refused, and a FIFO or a folder refused without blocking."""
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import os
 import subprocess
@@ -22,6 +23,7 @@ from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
     check_contained,
+    contained_name,
     open_contained,
 )
 from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS
@@ -344,3 +346,20 @@ def test_check_contained_requires_the_exact_path_its_root_names(
     check_contained(NamedRoot.user_config, "real.toml", context)
     with pytest.raises(InputOutsideRoots):
         check_contained(NamedRoot.user_config, "link.toml", context)
+
+
+def test_a_package_folder_moved_away_and_left_as_a_link_is_refused_by_the_name_lookup_as_by_the_open(
+    roots: dict[str, Path], context: CallContext
+) -> None:
+    verified = roots["package"].resolve()
+    context = dataclasses.replace(context, package_roots=(verified,))
+    moved_to = roots["elsewhere"] / "package"
+    verified.rename(moved_to)
+    verified.symlink_to(moved_to)
+    (moved_to / "table.yaml").write_text("rows: []\n")
+
+    with pytest.raises(InputOutsideRoots):
+        open_contained(verified / "table.yaml", context)
+    with pytest.raises(InputOutsideRoots) as refused:
+        contained_name(verified / "table.yaml", context)
+    assert "no longer resolves" in refused.value.finding.message

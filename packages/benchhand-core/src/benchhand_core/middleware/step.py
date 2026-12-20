@@ -33,7 +33,7 @@ from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
     check_contained,
-    contained_name,
+    contained_place,
     open_contained,
 )
 from benchhand_core.middleware.descriptors import ToolDescriptor
@@ -263,13 +263,15 @@ class ToolReport:
     """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
     A job's finaliser stamps only a frozen report (FR-062)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
-    _reserved: set[tuple[NamedRoot | None, str]] = field(default_factory=set, repr=False)
+    _reserved: dict[Path, tuple[NamedRoot | None, str]] = field(default_factory=dict, repr=False)
+    """The name of each reserved input by the path it resolved to, which keys it: two folders of one root can hold
+    files of one name, and reserving one must not let a job open the other."""
 
     @property
     def reserved(self) -> frozenset[tuple[NamedRoot | None, str]]:
         """The root (None for the project) and the contained relative path of each input a job was reported to
         open after the body returned (``reserve_input``)."""
-        return frozenset(self._reserved)
+        return frozenset(self._reserved.values())
 
     @property
     def inputs(self) -> list[ReportedInput]:
@@ -299,19 +301,21 @@ class ToolReport:
         reported before the start (spec 011, FR-062). Nothing is opened or read, and the stamp names no input for
         it: only a file the job opens through ``open_reserved`` is stamped, with the digest of the bytes it reads.
         The file need not exist. A path that lies outside every root is refused as ``open_input`` refuses it."""
-        self._reserved.add(self._named(path))
+        root, name, resolved = self._placed(path)
+        self._reserved[resolved] = (root, name)
 
     def open_reserved(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """``open_input`` for an input that ``reserve_input`` reported, which is the only kind a job may open. Any
-        other path raises ``InputNotReserved`` before it is opened."""
-        named = self._named(path)
-        if named not in self._reserved:
-            raise InputNotReserved(named[1])
-        return self.open_input(path, within=within)
+        other path raises ``InputNotReserved`` before it is opened. A path is reserved by where it resolves, and the
+        open is of that resolved path, so a file of the same name in another folder of the root is refused."""
+        root, name, resolved = self._placed(path)
+        if self._reserved.get(resolved) != (root, name):
+            raise InputNotReserved(name)
+        return self.open_input(resolved, within=within)
 
-    def _named(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str]:
+    def _placed(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str, Path]:
         try:
-            found = contained_name(path, self.context)
+            found = contained_place(path, self.context)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise
@@ -388,7 +392,7 @@ class ToolReport:
         )
         copied.frozen = self.frozen
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
-        copied._reserved = set(self._reserved)
+        copied._reserved = dict(self._reserved)
         return copied
 
 

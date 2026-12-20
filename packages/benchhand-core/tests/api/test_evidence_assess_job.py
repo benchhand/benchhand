@@ -41,12 +41,22 @@ from benchhand_core.jobs import (
 from benchhand_core.jobs.errors import KindRequiresOwnTool
 from benchhand_core.jobs.finalise import FinishedJob
 from benchhand_core.jobs.work import BoundedLog
-from benchhand_core.middleware import CallContext, Envelope, InputHandle, Surface, ToolReport, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    Envelope,
+    InputHandle,
+    InputNotReserved,
+    NamedRoot,
+    Surface,
+    ToolReport,
+    build_chain,
+)
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import scope
 from benchhand_core.record.store import TXN_GENERATION, save_document_text
+from benchhand_core.storage.observed import note_packaged
 from benchhand_core.tools import evidence_job
 from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
 from job_support import wait_until
@@ -1062,3 +1072,29 @@ def test_a_record_write_during_the_jobs_record_read_ends_the_job_read_inconsiste
     assert "record.read_inconsistent" in [found["code"] for found in ended.result["findings"]]
     assert "payload" not in ended.result, "no credit from a mixture of two record states"
     assert "evidence_sha256" not in json.dumps(ended.result)
+
+
+def test_a_packaged_load_outside_every_declared_root_is_refused_though_a_declared_file_shares_its_name_and_bytes(
+    tmp_path: Path,
+) -> None:
+    first, second, outside = tmp_path / "A", tmp_path / "B", tmp_path / "outside"
+    for folder in (first, second, outside):
+        folder.mkdir()
+    table = b"classes: []\n"
+    (second / "table.yaml").write_bytes(table)
+    (outside / "table.yaml").write_bytes(table)
+    context = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        package_roots=(first.resolve(), second.resolve()),
+    )
+    report = ToolReport(context)
+    report.pre_read_input(NamedRoot.package, "table.yaml", data=table)  # the start declared B's table
+
+    with pytest.raises(InputNotReserved) as refused, evidence_job._declared_packaged(report):  # noqa: SLF001
+        note_packaged(outside / "table.yaml", table)
+
+    assert refused.value.path == "table.yaml", "the basename names the file in the diagnostic only"

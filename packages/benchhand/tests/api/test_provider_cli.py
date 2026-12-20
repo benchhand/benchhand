@@ -30,6 +30,7 @@ from typing import Any
 
 import benchhand
 import benchhand.cli.edge as edge_module
+import benchhand_core
 import benchhand_core.providers.process as process_module
 import pytest
 import typer
@@ -901,19 +902,15 @@ SEEDED = "SEEDED-SECRET-MARKER-7f3a"
 
 @pytest.fixture
 def at(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Make ``where`` the run's host: its project the working directory, its user folder the user configuration."""
+    """Make ``where`` the run's host: its project the working directory, its user folder the user configuration,
+    and its ``builtin`` folder where the built-in providers' module lies, which ``Host.current`` reads."""
 
     def place(where: World) -> None:
         (where.project / "design").mkdir(exist_ok=True)
         monkeypatch.chdir(where.project)
+        monkeypatch.setattr(builtin_package, "__file__", str(where.root / "builtin" / "__init__.py"))
         real = Host.current
-        monkeypatch.setattr(
-            Host,
-            "current",
-            lambda: dataclasses.replace(
-                real(), user_config_dir=where.user, builtin_dir=where.root / "builtin"
-            ),
-        )
+        monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))
 
     return place
 
@@ -1529,13 +1526,15 @@ def as_builtin(builtin: Path) -> Path:
 
 def installed_benchhand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Install benchhand as a wheel installs it, into a site-packages folder that is the server environment's
-    ``purelib`` and ``platlib``: the ``benchhand`` package, the ``package`` root's first folder, beside
-    ``benchhand_core``, whose ``providers/builtin/`` discovery reads the built-in providers from. Gives that folder,
-    which holds no provider yet."""
+    ``purelib`` and ``platlib``: the ``benchhand`` package beside ``benchhand_core``, the ``package`` root's first
+    folder, whose ``providers/builtin/`` discovery reads the built-in providers from. The modules' own ``__file__``
+    places them, so ``Host.current`` gives the production roots. Gives the built-in folder, which holds no provider
+    yet."""
     site = tmp_path / "site-packages"
     builtin = site / "benchhand_core" / "providers" / "builtin"
     builtin.mkdir(parents=True)
     (site / "benchhand").mkdir()
+    monkeypatch.setattr(benchhand_core, "__file__", str(site / "benchhand_core" / "__init__.py"))
     monkeypatch.setattr(builtin_package, "__file__", str(builtin / "__init__.py"))
     real_paths = sysconfig.get_paths
     monkeypatch.setattr(
@@ -1543,15 +1542,9 @@ def installed_benchhand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
         "get_paths",
         lambda *a, **k: {**real_paths(*a, **k), "purelib": str(site), "platlib": str(site)},
     )
-    real = Host.current
-    monkeypatch.setattr(
-        Host,
-        "current",
-        lambda: dataclasses.replace(real(), package_dir=site / "benchhand", builtin_dir=builtin),
-    )
     current = Host.current()
     assert (current.package_dir, current.builtin_dir, current.provider_dirs) == (
-        site / "benchhand",
+        site / "benchhand_core",
         builtin,
         (site.resolve(),),
     )
@@ -1597,7 +1590,7 @@ def test_acceptance_a_mount_call_of_a_built_in_provider_stamps_its_manifest_unde
         ("echo", "1.0.0")
     ]
     inputs = mount_inputs(envelope)
-    assert inputs[("package", "echo/benchhand-provider.toml")] == sha256_of(manifest)
+    assert inputs[("package", "providers/builtin/echo/benchhand-provider.toml")] == sha256_of(manifest)
     assert [
         path for root, path in inputs if root == "provider"
     ] == []  # its site-packages is no provider's package
