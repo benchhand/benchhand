@@ -46,6 +46,8 @@ from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.store import MAX_DOCUMENT_BYTES
 
+from .conftest import approve_answers
+
 CONFLICT = "profile.conflict"
 PRODUCT = documents.PRODUCT.path
 FEA = "/flow/profile/fea/enabled"
@@ -71,6 +73,7 @@ def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:
     data = yaml.safe_load(file.read_text(encoding="utf-8")) if file.exists() else {}
     change(data)
     file.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    approve_answers(root)
 
 
 def answer(root: Path, **answers: Any) -> None:

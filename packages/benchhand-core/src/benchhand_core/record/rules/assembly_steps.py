@@ -2139,19 +2139,27 @@ def _interface_end(
     return "absent" if ends.resolved else "unknown"
 
 
+def _place_interface_missing(step: StepState, context: _Context) -> list[Problem]:
+    """FR-016: one problem when the interface a place cites is in no interface of the read interfaces.yaml. It judges
+    no end, so it holds for a step whose receiver names no occurrence too."""
+    if _interface_end(step, context) != "missing":
+        return []
+    return [
+        Problem(
+            PLACE_INTERFACE_UNKNOWN,
+            f"the interface the step cites, {step.operation.interface}, isn't in the record's interfaces",
+            "no interface states the placement's fit and limits, so the step can't be checked against one",
+            "cite the id of the interface between the placed part and its receiver, or add that interface",
+        )
+    ]
+
+
 def _place_interface_end(step: StepState, context: _Context) -> list[Problem]:
     """FR-016: an interface a place cites is in the record's interfaces and, when all its ends resolve, has the
     placed part at one end."""
     end = _interface_end(step, context)
     if end == "missing":
-        return [
-            Problem(
-                PLACE_INTERFACE_UNKNOWN,
-                f"the interface the step cites, {step.operation.interface}, isn't in the record's interfaces",
-                "no interface states the placement's fit and limits, so the step can't be checked against one",
-                "cite the id of the interface between the placed part and its receiver, or add that interface",
-            )
-        ]
+        return _place_interface_missing(step, context)
     if end != "absent":
         return []
     return [
@@ -2286,12 +2294,14 @@ def _doubt(step: StepState, context: _Context, order: CureOrder) -> str | None:
 
 def _step_row(step: StepState, context: _Context, taken: set[str]) -> tuple[JsonDict, list[JsonDict]]:
     """One step's order outcome and its findings. A step whose references name no single occurrence still has its
-    hold's own findings (the cure figures need no occurrence): they fail it, else it is unknown."""
+    hold's own findings (the cure figures need no occurrence) and a place's cited interface missing from the read
+    interfaces (no end is judged): they fail it, else it is unknown."""
     op = step.operation
     obligation = f"assembly.order@op:{op.id}"
     order = _cure_order(op)
     if op.id in context.state.unresolved and op.kind != "bench":
-        mine = _step_findings(op, _hold_problems(op, order), obligation, taken)
+        problems = [*_hold_problems(op, order), *_place_interface_missing(step, context)]
+        mine = _step_findings(op, problems, obligation, taken)
         if mine:
             return _outcome(obligation, mine), mine
         return _unknown_row(obligation, f"{op.id}: {context.state.unresolved[op.id]}"), []
