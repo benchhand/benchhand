@@ -1058,6 +1058,26 @@ class _Values:
         base = None if state is None else assembly_steps.unit_base(state, unit)
         return "unresolved" if base is None else {"id": base, "occurrence": self._occurrence(base)}
 
+    def access_resolves(self, ident: str) -> bool:
+        """Whether the access check resolves step `ident` (`assembly_steps.sequence`): the build state holds it, the
+        planner resolves every reference it names, and a unit it installs has a build, so `_access_inputs` reads the
+        step itself, not the whole assembly."""
+        state, step = self._state, self._steps.get(ident)
+        if state is None or step is None or state.unresolved.get(ident) is not None:
+            return False
+        return not step.operation.names_unit or step.part in state.builds
+
+    def placed_sealed(self) -> bool:
+        """Whether every occurrence read so far through `_occurrence` resolves to a part with a model source
+        sha256 in `geometry`."""
+        placed = self.inventory
+        if placed is None:
+            return False
+        found = (placed.occurrences.get(ident) for ident in self._placed)
+        return all(
+            occurrence is not None and self.geometry.get(occurrence.pn) is not None for occurrence in found
+        )
+
     def _access_inputs(self, ident: str) -> Any:
         """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
         occurrence (a unit's members), the receiving one and every other occurrence present once the step is done,
@@ -1419,6 +1439,21 @@ def viewed_fingerprints(
     else:
         values = view.values(key)
     return {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
+
+
+def resolved_access_fingerprints(
+    record: RecordView, inventory: Inventory | None, ident: str, geometry: Mapping[str, str | None]
+) -> dict[str, str] | None:
+    """The access fingerprints of step `ident` (`fingerprints` with `ACCESS`), but only of a step the access check
+    resolves (`_Values.access_resolves`) whose every occurrence the projection places, each member of the unit it
+    installs among them, the steps' own claims included, has a model source sha256 in `geometry`; None otherwise.
+    The flow's attempt digest reads them (`flow.finding_inputs`), where an unresolved step or a member with no
+    sealed source must leave the digest unknown. Evidence staleness keeps the whole-assembly fallback instead."""
+    view = _Values(record, inventory, geometry)
+    if not view.access_resolves(ident):
+        return None
+    found = viewed_fingerprints(view, {"assembly_operation": ident}, ACCESS)
+    return found if view.placed_sealed() else None
 
 
 def _subject_keys(record: RecordView, view: _Values) -> list[str]:

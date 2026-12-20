@@ -14,7 +14,9 @@ sealed design: its record snapshot's files but the workflow-only ones (`WORKFLOW
 evidence ledger and the decision records) and product.yaml, whose projection without its workflow state stands for
 it (`WORKFLOW_STATE`), read from the verified snapshot, and its parts' `source_sha256`, as the version's verified
 manifest lists them. An operation that installs a sub-build as one unit also reads the step's access fingerprints,
-where the assembly checker resolves each member of the unit with its composed placement. Unlike the replay, which
+where the assembly checker resolves each member of the unit with its composed placement; a step the checker doesn't
+resolve, or one that places an occurrence with no sealed source sha256, a member its steps claim among them, has no
+digest. Unlike the replay, which
 hashes the version manifest's raw bytes there, the seal's own identity, such as the version label, and its workflow
 state are left out, so an unchanged rerun on another seal, or after a stage advance, is no attempt; the manifest
 digest stays the finding's evidence identity (`FindingRef`).
@@ -119,7 +121,8 @@ class Assembly:
     subassemblies nested below it, None for an occurrence it names that the record doesn't list. A subassembly id
     defined more than once has the one unknown member None. `access` gives the access fingerprints of an operation by
     id, as the assembly checker resolves the unit it installs (`fingerprints.access_fingerprints`): each member it
-    holds, the steps' own claims among them, with its composed placement; None when they can't be formed."""
+    holds, the steps' own claims among them, with its composed placement; None when they can't be formed: the checker
+    doesn't resolve the step, or an occurrence it places has no sealed source sha256."""
 
     operations: Mapping[str, Mapping[str, Any]]
     occurrences: Mapping[str, str]
@@ -371,10 +374,11 @@ def _sealed_assembly(side: Side) -> Assembly | None:
 
 def _access(side: Side, operation: str) -> Mapping[str, str] | None:
     """The access fingerprints of `operation` on the sealed record `side` holds, as the assembly checker resolves the
-    step and the unit it installs; None for a record past the size budget."""
-    subject = {"assembly_operation": operation}
+    step and the unit it installs (`fingerprints.resolved_access_fingerprints`); None when the checker doesn't
+    resolve the step, an occurrence it places, a member of the unit among them, has no sealed source sha256, or the
+    record is past the size budget."""
     try:
-        return fp.fingerprints(side.record_view(), side.inventory, subject, side.geometry, fp.ACCESS)
+        return fp.resolved_access_fingerprints(side.record_view(), side.inventory, operation, side.geometry)
     except AssemblyTooLargeError:
         return None
 
