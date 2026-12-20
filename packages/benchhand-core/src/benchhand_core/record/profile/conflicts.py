@@ -262,8 +262,9 @@ def pip_play_too_tight(record: Record) -> Iterator[Finding]:
             yield conflict("pip_play_too_tight", place, others, why, _label(interface))
 
 
-def _off_answers(record: Record) -> Iterator[tuple[Where, str]]:
-    """Each answer of the profile that turns a check off or makes it light: its path from the root, its value."""
+def off_answers(record: Record) -> Iterator[tuple[Where, str]]:
+    """Each answer of the profile that turns a check off or makes it light: its path from the root, its value. The
+    flow activation reads each one as a setting that turns a check off (spec 001, RecordFacts `flow.profile`)."""
     if _fea_enabled(record) is False:
         yield (*PROFILE, "fea", "enabled"), "off"
     for path, value in OFF_ANSWERS:
@@ -290,7 +291,7 @@ def strict_off(record: Record) -> Iterator[Finding]:
     name = " and ".join(kind for kind, _place, _words in reasons)
     words = " and ".join(words for _kind, _place, words in reasons)
     verb = "leaves" if len(reasons) == 1 else "leave"
-    for field_at, value in _off_answers(record):
+    for field_at, value in off_answers(record):
         why = (
             f"flow.profile answers {value} at {pointer(*field_at)}, and {words} {verb} no check off or light"
         )

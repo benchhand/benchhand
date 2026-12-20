@@ -39,6 +39,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     Presence,
     ProfileFacts,
     ProfileFinding,
+    ProfileSettingFacts,
     ProvisionalFacts,
     RecordFacts,
     RecordFlowFacts,
@@ -87,7 +88,8 @@ from benchhand_core.record.evidence.reader import (
     read_built_version,
 )
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.model import Record, cites_approval
+from benchhand_core.record.model import Record, as_json, cites_approval
+from benchhand_core.record.profile import conflicts
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.reconcile import bom_reconciled, made_part_outputs
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
@@ -108,6 +110,7 @@ __all__ = [
     "interval_acceptances",
     "interval_facts",
     "open_profile_findings",
+    "profile_settings",
     "read_sealed_version",
     "record_facts",
     "refused_sealed_version",
@@ -174,12 +177,24 @@ def open_profile_findings(root: Path) -> tuple[Finding, ...]:
     return tuple(found for found in check_profile(root) if found.severity is Severity.error)
 
 
+def profile_settings(record: Record) -> list[ProfileSettingFacts]:
+    """The settings of `record`'s flow profile that the shipped rule lists read (data-model.md, RecordFacts
+    `flow.profile`): one for each answer spec 005's profile check reads as turning a check off or making it light
+    (`conflicts.off_answers`, FR-009), each `turns_check_off`. A light answer counts as off, as the profile check's
+    regulated-rigor conflict counts it. The settings are listed whether or not the profile's decision approves it:
+    the profile check's own finding blocks an unapproved profile, and a rule that refuses a setting still refuses it
+    (fail closed). A product with no profile has none."""
+    profile = conflicts.Record(product=as_json(record.product))
+    return [ProfileSettingFacts(turns_check_off=True) for _answer in conflicts.off_answers(profile)]
+
+
 def record_facts(
     record: Record, facts: FactReader, profile: Sequence[Finding], parts: Sequence[SealedPart] | None = None
 ) -> RecordFacts:
     """The record facts the shipped flow reads, derived from the validated `record` (data-model.md,
     RecordFacts). `profile` is the open profile findings (`open_profile_findings`), which the shipped flow blocks
-    the edge out of specify and every later gate on (FR-059). `bom.reconciled` and each made part's
+    the edge out of specify and every later gate on (FR-059), and `flow.profile` the profile's settings
+    (`profile_settings`), both from spec 005's profile check. `bom.reconciled` and each made part's
     `manufacturing_outputs.complete` are `record.reconcile`'s: the BOM against the assembly, and the made part's
     outputs in the sealed version whose parts spec 003's reader gave as `parts`; with no version (None), as on an
     edge, no made part's outputs are complete (fail closed)."""
@@ -204,8 +219,7 @@ def record_facts(
             for pn, complete in made.items()
         ],
         frozen=Presence(present=_frozen(record)),
-        # STUB(bhn-bdbzh): the approved profile's settings.
-        flow=RecordFlowFacts(profile=[]),
+        flow=RecordFlowFacts(profile=profile_settings(record)),
         profile=ProfileFacts(findings=[ProfileFinding(code=found.code) for found in profile]),
     )
 
