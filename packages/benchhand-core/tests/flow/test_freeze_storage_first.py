@@ -27,6 +27,18 @@ from .test_transition import _approval_request, _approve, _at, _edited_flow, _pr
 KEPT_REQUIRES = f"        - {FREEZE_OUTPUTS}\n        - answer.approved\n"
 STEP = "build/parts/LMP-0001.step"
 ABSENT = f"{VERSION}/{STEP}"
+SEALED = ".benchhand/sealed"
+
+
+def _sealed(root: Path) -> dict[str, bytes]:
+    """Every file of the sealed store, `.benchhand/sealed/`, which `_project` leaves out with the rest of
+    `.benchhand/`: the seal and manifest of v1 under test included."""
+    folder = root / SEALED
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes()
+        for path in sorted(folder.rglob("*"))
+        if path.is_file()
+    }
 
 
 def _binaries_sealed(root: Path) -> None:
@@ -73,7 +85,8 @@ def test_a_missing_made_part_binary_is_refused_as_absent_before_the_gate_judges_
     passed = _approve(_state(control, flow), version="v1", request=_approval_request())
     assert (passed.status, _stage_of(control)) == (EnvelopeStatus.ok, "release")
     (lamp_arm / ABSENT).unlink()
-    before = _project(lamp_arm)
+    before, sealed = _project(lamp_arm), _sealed(lamp_arm)
+    assert f"{VERSION.removeprefix(f'{SEALED}/')}/manifest.json" in sealed
 
     result = _approve(_state(lamp_arm, flow), version="v1", request=_approval_request())
 
@@ -82,5 +95,6 @@ def test_a_missing_made_part_binary_is_refused_as_absent_before_the_gate_judges_
     assert result.reason is not None and result.reason.startswith("objects.absent: ")
     assert [(found.code, found.path) for found in result.findings] == [("objects.absent", ABSENT)]
     assert _project(lamp_arm) == before
+    assert _sealed(lamp_arm) == sealed
     assert _stage_of(lamp_arm) == "design_freeze"
     assert not list((lamp_arm / "design/decisions").glob("DR-012-*"))

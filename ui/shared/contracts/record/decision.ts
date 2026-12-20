@@ -241,9 +241,13 @@ export interface DesignDecision {
   accepts_unproved_intervals?: IntervalAcceptance;
   recheck?: RecheckScope;
   /**
-   * What the decision approves, when it approves one record field as a whole. product.flow.profile marks the decision that holds the project's profile answers (spec 005, FR-005); only an accepted decision with it gives the settings of the profile that cites it any credit (spec 001, data-model.md, RecordFacts flow.profile). A decision without it, such as an unrelated accepted one, approves no profile
+   * What the decision approves, when it approves one record field as a whole. product.flow.profile marks the decision that holds the project's profile answers (spec 005, FR-005); only an accepted decision with it gives the settings of the profile that cites it any credit (spec 001, data-model.md, RecordFacts flow.profile). A decision without it, such as an unrelated accepted one, approves no profile, and one with it but no subject_digest approves no answers
    */
   subject?: "product.flow.profile";
+  /**
+   * The sha256 of the canonical JSON (sorted keys, no whitespace, UTF-8) of the answers the decision approves: for the subject product.flow.profile, the flow.profile mapping of design/product.yaml without its decision field. The profile recording writes it beside the subject. A decision approves its subject only while the record's value has this digest, so a profile edited after the decision, or an old citation kept beside the answers of a later recording, gives no setting credit (profile.decision_stale; spec 001, data-model.md, RecordFacts flow.profile)
+   */
+  subject_digest?: string;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result

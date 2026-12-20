@@ -589,10 +589,10 @@ def test_an_editor_save_after_the_product_is_read_refuses_the_recording_and_keep
     saved = (lamp_arm / PRODUCT).read_bytes() + b"# saved by an editor\n"
     build = recorder._product_text
 
-    def build_then_save(*args: Any) -> str:
-        text = build(*args)
+    def build_then_save(*args: Any) -> tuple[str, str | None]:
+        built = build(*args)
         (lamp_arm / PRODUCT).write_bytes(saved)
-        return text
+        return built
 
     monkeypatch.setattr(recorder, "_product_text", build_then_save)
     decisions = tree(lamp_arm / documents.DECISIONS_DIR)

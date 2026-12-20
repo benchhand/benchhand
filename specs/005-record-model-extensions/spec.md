@@ -421,8 +421,12 @@ chose for them (analyze.md):
   print-in-place is offered. A skipped option MUST be named before any missing answer. (Source: IR-165.)
 - **FR-005**: Recording MUST write an accepted design decision that lists every answer with who gave it. It MUST
   refuse an existing or malformed decision id. A second recording MUST replace the profile under its new decision.
-  The decision MUST carry the `subject` `product.flow.profile` (record/decision 2.4.0), the only binding that lets
-  the flow read the profile's settings as approved (spec 001, `RecordFacts` `flow.profile`; `bhn-3r35o`). (Source: the oracle `Record` cases; `docs/contract/record-migration.md:47`.)
+  The decision MUST carry the `subject` `product.flow.profile` and the `subject_digest` of the profile it records
+  (record/decision 2.4.0), the only binding that lets the flow read the profile's settings as approved (spec 001,
+  `RecordFacts` `flow.profile`; `bhn-3r35o`). The digest is the sha256 of the canonical JSON of `flow.profile`
+  without `decision`, as the written product.yaml reads back. A second recording MUST mark the accepted decision
+  that binds the replaced profile `superseded` by its own, in the same transaction. (Source: the oracle `Record`
+  cases; `docs/contract/record-migration.md:47`.)
 - **FR-006**: Recording MUST be atomic: a failure in writing the product, the decision or its index MUST leave the
   product and the decisions as they were. A recording that writes a flow-effect target or allocates a decision id
   MUST run under the project lock of FR-081 (`bhn-6rao`, for 012 FR-005; ADR-0026). (Source: the
@@ -433,6 +437,8 @@ chose for them (analyze.md):
 - **FR-008**: The check MUST report each of these as a finding with the location of the offending value:
   - a missing profile;
   - a profile that cites no decision, or a decision that does not approve, with the approvals reason;
+  - a cited approving decision that binds the profile but whose `subject_digest` isn't the current profile's
+    (`profile.decision_stale`): the answers changed after it;
   - a question without an `asked` entry;
   - a default marked accepted that differs from the default.
 

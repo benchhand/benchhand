@@ -88,7 +88,7 @@ from benchhand_core.record.evidence.reader import (
     read_built_version,
 )
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.model import PROFILE_SUBJECT, Record, as_json, cites_approval
+from benchhand_core.record.model import Record, approves_profile_answers, as_json, cites_approval
 from benchhand_core.record.profile import conflicts
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.reconcile import bom_reconciled, made_part_outputs
@@ -183,20 +183,23 @@ def profile_settings(record: Record) -> list[ProfileSettingFacts]:
     `flow.profile`, "the approved profile's settings"): one for each answer spec 005's profile check reads as turning
     a check off or making it light (`conflicts.off_answers`, FR-009), each `turns_check_off`. A light answer counts as
     off, as the profile check's regulated-rigor conflict counts it. The settings are the approved profile's only when
-    the decision `flow.profile.decision` cites is recorded, approves (`cites_approval`) and carries the subject
-    `product.flow.profile`, which the profile recording sets (spec 005, FR-005). An approving status alone can't tell
-    the profile's own decision from an unrelated accepted one, so such a citation lists none, and a rule that tests
-    for an off setting finds none (fail closed). The profile check's findings, its regulated-rigor conflicts included
-    (`profile.conflict`), stay in `profile.findings`, which refuses every gate from specify on (FR-059). A product
-    with no profile has none."""
+    the decision `flow.profile.decision` cites is recorded, approves (`cites_approval`), carries the subject
+    `product.flow.profile` and approved the answers the profile holds now: its `subject_digest` is the current
+    profile's (`approves_profile_answers`), all of which the profile recording sets (spec 005, FR-005). An approving
+    status alone can't tell the profile's own decision from an unrelated accepted one, and a profile edited after its
+    decision, or an old citation kept beside a later recording's answers, holds answers the decision never approved,
+    so such a citation lists none, and a rule that tests for an off setting finds none (fail closed). A stale
+    citation is the profile check's `profile.decision_stale`. The profile check's findings, its regulated-rigor
+    conflicts included (`profile.conflict`), stay in `profile.findings`, which refuses every gate from specify on
+    (FR-059). A product with no profile has none."""
     flow_profile = record.product.flow.profile
     decision = flow_profile.decision if flow_profile is not None else None
     if decision is None or not cites_approval(decision, record.decisions):
         return []
-    cited = record.decisions[decision]
-    if getattr(cited.front, "subject", None) != PROFILE_SUBJECT:
+    product = as_json(record.product)
+    if not approves_profile_answers(record.decisions[decision].front, product):
         return []
-    profile = conflicts.Record(product=as_json(record.product))
+    profile = conflicts.Record(product=product)
     return [ProfileSettingFacts(turns_check_off=True) for _answer in conflicts.off_answers(profile)]
 
 

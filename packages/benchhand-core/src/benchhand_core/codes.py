@@ -132,6 +132,7 @@ _OWN: Mapping[str, str] = {
     "profile.answer_missing": "a project-start question is neither answered nor accepted as its default",
     "profile.conflict": "the project profile turns a check off or light that the record needs, or contradicts it",
     "profile.decision_missing": "the project profile cites no decision",
+    "profile.decision_stale": "the project profile no longer holds the answers its cited decision approved",
     "profile.default_changed": "a profile field marked as its accepted default holds another value",
     "profile.layout_unsupported": "product.yaml has a layout the profile can't be recorded into as text",
     "profile.missing": "the product records no project profile: the project-start questions are unanswered",
