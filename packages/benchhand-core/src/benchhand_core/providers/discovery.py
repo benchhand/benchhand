@@ -245,6 +245,16 @@ def provider_roots() -> tuple[Path, ...]:
 # --------------------------------------------------------------------------------------------------- reading
 
 
+def _read_once(real: Path) -> tuple[ProviderManifest, str] | ManifestInvalid:
+    """The one read of the manifest at ``real``: its manifest and digest, or why it can't be used."""
+    try:
+        return read_manifest(real)
+    except ManifestInvalid as invalid:
+        return invalid
+    except (OSError, ValueError):
+        return ManifestInvalid([ManifestProblem("can't be read")])
+
+
 class _Scan:
     """The candidates and findings of the three sources, before precedence."""
 
@@ -252,6 +262,7 @@ class _Scan:
         self.candidates: list[DiscoveredProvider] = []
         self.findings: list[Finding] = []
         self.reads: list[ManifestRead] = []
+        self._outcomes: dict[Path, tuple[ProviderManifest, str] | ManifestInvalid] = {}
 
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
@@ -277,21 +288,25 @@ class _Scan:
         location: str | None = None,
         holder: Path | None = None,
     ) -> None:
-        """Read and validate the manifest at ``real``, an already resolved path, and open nothing else."""
-        try:
-            manifest, digest = read_manifest(real)
-        except ManifestInvalid as invalid:
-            if invalid.sha256:
-                self.reads.append(ManifestRead(real, invalid.sha256, label))
-            self._invalid(label, invalid)
-        except (OSError, ValueError):
-            self._invalid(label, ManifestInvalid([ManifestProblem("can't be read")]))
-        else:
+        """Validate the manifest at ``real``, an already resolved path, from the one read discovery makes of it. A
+        second source naming the same file reuses that read, failure included, so an edit between two sources can't
+        give one path two outcomes; it opens nothing else."""
+        first = real not in self._outcomes
+        if first:
+            self._outcomes[real] = _read_once(real)
+        outcome = self._outcomes[real]
+        if isinstance(outcome, ManifestInvalid):
+            if first and outcome.sha256:
+                self.reads.append(ManifestRead(real, outcome.sha256, label))
+            self._invalid(label, outcome)
+            return
+        manifest, digest = outcome
+        if first:
             self.reads.append(ManifestRead(real, digest, label, manifest.name))
-            cli = tuple(manifest.cli or ())
-            self.candidates.append(
-                DiscoveredProvider(manifest, source, label, real, cli, location, holder, sha256=digest)
-            )
+        cli = tuple(manifest.cli or ())
+        self.candidates.append(
+            DiscoveredProvider(manifest, source, label, real, cli, location, holder, sha256=digest)
+        )
 
     def _invalid(self, label: str, invalid: ManifestInvalid) -> None:
         for problem in invalid.problems:

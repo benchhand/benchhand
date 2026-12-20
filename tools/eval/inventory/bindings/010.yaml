@@ -1383,8 +1383,8 @@
 
 - id: S010-FR-066
   kind: cited
-  test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_restarted_provider_is_stamped_with_its_new_process_digest
-  bound_sha256: 38f4e181d3ca7ed0906b827c020a53a6d4356d7819bf5785178f865b655f03a8
+  test: packages/benchhand-core/tests/api/test_provider_discovery.py::test_an_edited_manifest_takes_effect_only_after_a_restart
+  bound_sha256: 15fe69478da9f25655e938df3883e9649d0f0d1aab13bd0890540923af3cafae
 
 - id: S010-FR-067
   kind: simple

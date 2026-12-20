@@ -27,6 +27,7 @@ import time
 import urllib.request
 from collections.abc import Iterable
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -2291,6 +2292,71 @@ def test_an_edited_manifest_takes_effect_only_after_a_restart(tmp_path: Path, si
 
 
 @pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_a_manifest_deleted_after_discovery_refuses_a_call_before_any_lease_even_for_another_provider(
+    tmp_path: Path, site: Path
+) -> None:
+    """The one live-path exception to the session snapshot: a reported file must still open, so a removal fails
+    the call closed (``infra.provider.environment_failed``) rather than stamping a file that is gone."""
+    host = input_host(tmp_path, site, input_roots=roots_of(tmp_path, site))
+    (tmp_path / "user" / "delta" / "benchhand-provider.toml").unlink()  # delta isn't the provider called
+    report = report_of(tmp_path, site)
+    with pytest.raises(ProviderFailure) as refused:
+        host.open_inputs(report, ["alpha"])
+    assert (refused.value.code, refused.value.message) == (
+        "infra.provider.environment_failed",
+        "the manifest of delta can't be read (No such file or directory), so nothing is built",
+    )
+    assert {each.name for each in host.inspect().providers} >= {
+        "alpha",
+        "delta",
+    }  # the snapshot still lists it
+    host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
+def test_two_sources_of_one_manifest_file_saved_between_reads_never_stamp_other_bytes_than_they_register(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A listing and an entry point name one file. It is invalid at the first read and valid when saved before the
+    second: discovery keeps the one read, so the provider is refused, or started with the digest it registered."""
+    register(site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", "not a manifest = [\n")
+    target = site / "gamma_pkg" / "benchhand-provider.toml"
+    (tmp_path / "user" / "link").symlink_to(target.parent, target_is_directory=True)
+    real_read = discovery_module.read_manifest
+    reads: list[Path] = []
+
+    def saved_after_the_first_read(path: Path) -> Any:
+        try:
+            return real_read(path)
+        finally:
+            reads.append(path)
+            if len(reads) == 1:
+                target.write_text(manifest_text("gamma"))  # the user saves a valid manifest
+
+    monkeypatch.setattr(discovery_module, "read_manifest", saved_after_the_first_read)
+    host = host_of(
+        tmp_path,
+        site,
+        settings_text(("link/benchhand-provider.toml",), select=("gamma",)),
+        input_roots=roots_of(tmp_path, site),
+    )
+    discovered = host.discover()
+    report = report_of(tmp_path, site)
+    opened = host.open_inputs(report, ["gamma"])
+    lease = host.lease("gamma", report=report, inputs=opened)
+    report.freeze()
+    reported = {
+        digest for root, path, digest in named(report.inputs) if path == "gamma_pkg/benchhand-provider.toml"
+    }
+    registered = {each.sha256 for each in discovered.providers}
+    assert len(reads) == 1  # one read of the file, whatever the number of sources
+    assert registered <= reported  # a provider registered from bytes is stamped with those bytes
+    if lease.failure is None:
+        assert registered == reported  # started, so stamped with the digest it was registered from
+    host.close()
+
+
+@pytest.mark.usefixtures("nothing_runs", "nothing_builds")
 def test_input_files_a_call_refused_before_negotiation_still_reports_the_files_read(
     tmp_path: Path, site: Path
 ) -> None:
@@ -2571,6 +2637,27 @@ def test_a_lease_over_inputs_that_miss_the_providers_manifest_is_refused(
         "the manifest of alpha wasn't opened through the step interface for this call, so alpha isn't started",
     )
     assert fake_uv.commands() == []
+    assert spawned == []
+
+
+def test_a_lease_over_a_manifest_reported_with_other_bytes_than_it_was_registered_with_is_refused(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_manifest(tmp_path / "builtin" / "alpha", "alpha")
+    host = host_of(tmp_path, site, selecting("alpha"))
+    files = tuple(
+        replace(file, sha256="0" * 64) if file.kind == "manifest" else file for file in host.input_files()
+    )
+    spawned = spawns(monkeypatch)
+    report = report_of(tmp_path, site)
+    inputs = OpenedInputs({}, files, report)  # the right path, the digest of other bytes
+    lease = host.lease("alpha", report=report, inputs=inputs)
+    host.close()
+    assert lease.failure is not None
+    assert (lease.failure.code, lease.failure.message) == (
+        "infra.provider.inputs_unopened",
+        "the manifest of alpha wasn't opened through the step interface for this call, so alpha isn't started",
+    )
     assert spawned == []
 
 

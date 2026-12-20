@@ -166,8 +166,9 @@ class OpenedInputs:
     call, whose files this call never opened or reported, give ``infra.provider.inputs_unopened``."""
 
     def reported(self, file: InputFile) -> bool:
-        """Whether the call reported ``file``, by the path it resolved."""
-        return any(each.real == file.real for each in self.files)
+        """Whether the call reported ``file``: the path it resolved, with the sha256 it was registered with. A report
+        of the same path with other bytes isn't a report of this file."""
+        return any(each.real == file.real and each.sha256 == file.sha256 for each in self.files)
 
     def lock_of(self, provider: str) -> tuple[InputFile, bytes] | None:
         """The lock of ``provider`` as it was opened, and its bytes, or None when no lock of it was opened."""
