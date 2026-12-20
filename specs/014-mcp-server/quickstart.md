@@ -43,7 +43,7 @@ Each scenario names the block that makes it pass, the command, and the outcome. 
 2. Call `project.open`, `flow.guide` and one record write, then approve one gate in chat with `flow.transition`
    (SC-010).
 3. Close stdin and check that no process remains.
-4. Record the timings of SC-004 and SC-005 in `docs/phases/phase-3.md`, with one line for each named gap, as the
+4. Record the result of SC-004 and the timings of SC-005 in `docs/phases/phase-3.md`, with one line for each named gap, as the
    Phase 3 checklist of plan.md and bead `bhn-y4ezz` list them, each with the test that shows its bound:
    - FR-016: a transport that keeps no original bytes can't detect a duplicate key. None in Phase 3.
    - FR-038: a request over the request bound gets no audit entry, and its id is answered only within the first 64 KiB.
