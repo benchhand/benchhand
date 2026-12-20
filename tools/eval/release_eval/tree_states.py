@@ -38,6 +38,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
@@ -323,9 +324,6 @@ def plant_stamp(scratch_root: Path, root: Path) -> None:
     )
 
 
-_STAMPED_SEEDS: dict[tuple[Path, Path], Path] = {}
-
-
 @dataclass(frozen=True)
 class TreeDamage:
     """F6's preparation: a fresh copy of ``seed`` with a current stamp and the example's damages, on ``files``."""
@@ -333,18 +331,18 @@ class TreeDamage:
     seed: Path
     scratch_root: Path
     files: tuple[str, ...]
+    _template: list[Path] = field(default_factory=list, init=False, repr=False, compare=False)
 
     def _stamped_seed(self) -> Path:
-        """The seed with its current stamp planted, made once for this seed and scratch folder: the stamp is the same
-        for every example, and forming it costs about a second (a git index capture and an assessment)."""
-        key = (self.seed, self.scratch_root)
-        template = _STAMPED_SEEDS.get(key)
-        if template is None or not template.is_dir():
-            template = self.scratch_root / f"stamped-seed-{len(_STAMPED_SEEDS)}"
+        """The seed with its current stamp planted, made on this instance's first use: the stamp is the same for every
+        example, and forming it costs about a second (a git index capture and an assessment). An instance reads its
+        seed once, so a new instance sees an edited seed."""
+        if not self._template:
+            template = Path(tempfile.mkdtemp(prefix="stamped-seed-", dir=self.scratch_root))
             fresh_copy(self.scratch_root, self.seed, template)
             plant_stamp(self.scratch_root, template)
-            _STAMPED_SEEDS[key] = template
-        return template
+            self._template.append(template)
+        return self._template[0]
 
     def prepare(self, root: Path, value: Any) -> Prepared:
         damages = parse_damages(value, self.files)
