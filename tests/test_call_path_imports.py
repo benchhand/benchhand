@@ -26,6 +26,7 @@ import dataclasses
 import importlib.util
 from collections import deque
 from collections.abc import Iterator, Mapping
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -222,21 +223,28 @@ def call_path_violations(all_modules: dict[str, Path], edge_modules: dict[str, P
     return sorted(violations)
 
 
-def test_no_edge_module_reaches_a_tool_body_outside_the_chain() -> None:
+@cache
+def repository_walk() -> tuple[dict[str, Path], dict[str, Path], list[str]]:
+    """Every module of the repository's packages, the edge packages' modules, and the call-path violations of the
+    two: one walk of the repository's own, unchanging tree, shared by the tests that read it."""
     all_modules = modules_under(PACKAGES)
     edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+    return all_modules, edge_modules, call_path_violations(all_modules, edge_modules)
+
+
+def test_no_edge_module_reaches_a_tool_body_outside_the_chain() -> None:
+    _all_modules, edge_modules, violations = repository_walk()
 
     # the walk covers every module in the cli package
     assert {"benchhand.cli", "benchhand.cli.app"} <= set(edge_modules)
-    assert call_path_violations(all_modules, edge_modules) == []
+    assert violations == []
 
 
 def test_the_edge_reaches_the_tool_ports_only_through_the_gate() -> None:
     """Spec 014, B1 (research R3): ``benchhand_core.tools.ports`` sits in the body package, so an edge that imported
     it would fail the rule; the CLI edge takes the ports from the gate, and ``build_chain`` stays its one route to a
     body."""
-    all_modules = modules_under(PACKAGES)
-    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+    all_modules, edge_modules, violations = repository_walk()
 
     assert "benchhand_core.tools.ports" in tool_body_modules(all_modules)
     assert "benchhand_core.tools.ports" not in imported_names(
@@ -245,7 +253,7 @@ def test_the_edge_reaches_the_tool_ports_only_through_the_gate() -> None:
     assert "benchhand_core.middleware.OneShotSession" in imported_names(
         "benchhand.cli.edge", edge_modules["benchhand.cli.edge"]
     )
-    assert call_path_violations(all_modules, edge_modules) == []
+    assert violations == []
 
 
 def _names_debug_surface(path: Path) -> bool:
@@ -269,7 +277,7 @@ def _literal_name(node: ast.expr) -> str | None:
 
 def test_no_edge_module_outside_the_command_line_opens_a_debug_entry() -> None:
     """Spec 014, FR-019: ``debug call`` keeps spec 009's edge as its one entry; no server module offers a second."""
-    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+    _all_modules, edge_modules, _violations = repository_walk()
 
     assert [
         name
