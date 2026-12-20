@@ -520,9 +520,9 @@ jobs:
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
   # request runs the corpus replay alone (`just test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
-  # 4.5 minutes on one serial runner and test the release eval's own harness, which a merge group and the nightly run
-  # cover. A merge group runs the fixed cases: the seeds, the matrices and the harness checks, not the generated or
-  # random examples that spend a target's budget (`just test-fuzz-matrix`). A heavy-tier run runs them all.
+  # 4.5 minutes on one serial runner, and they test the release eval's harness and some product behaviour (a damaged
+  # record is refused); a merge group runs them before anything lands, and so does the nightly. A merge group runs
+  # every fuzz test except those marked `fuzz_generation` (`just test-fuzz-matrix`). A heavy-tier run runs them all.
   # Go builds the compile tool, which F5's valid seed (a fixed case) needs to reach `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
