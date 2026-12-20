@@ -18,7 +18,7 @@ import io
 import json
 import os
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -28,6 +28,8 @@ import pytest
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
+from benchhand_core.config.limits import REGISTRY, ResolvedLimits, resolve_limits
+from benchhand_core.config.load import CONFIG_FILE, ConfigPaths, load_config
 from benchhand_core.jobs import (
     JobKinds,
     JobService,
@@ -58,6 +60,7 @@ from api.test_validation_tools import (
     DIGEST,
     PACKAGE_ROOT,
     _RunInputs,
+    carried_packet,
     carried_refused_packet,
     codes,
     observed,
@@ -78,6 +81,13 @@ LEDGER = "design/manufacturing/evidence.yaml"
 READBACK_FILE = "design/docs/readback.txt"
 JOB_ARGUMENTS: dict[str, Any] = {}
 """The arguments of the calls here: no `version`, so the latest sealed version is the one assessed."""
+PACKETS = "evidence.job_threshold_packets"
+BYTES = "evidence.job_threshold_bytes"
+OVER = {BYTES: 1}
+"""A job threshold every sealed version is over, as ``--limit`` sets it: one byte, which the files each version's
+manifest lists pass."""
+IN_FORCE: dict[str, int] = {}
+"""The ``--limit`` values of a call that names none: none, so each threshold is its registry default."""
 
 
 # --- a job service that keeps the start, and the call through the shipped chain -----------------------------------
@@ -124,9 +134,28 @@ class Port:
         return operation(self.service)
 
 
-def call(root: Path, tool: str, arguments: Any, jobs: Port | None = None) -> Envelope:
-    """`tool` through the shipped registry, wiring and chain, with `jobs` as the run's job service."""
-    inputs = _RunInputs(root) if jobs is None else _RunInputs(root, jobs=jobs)  # type: ignore[arg-type]
+@dataclass(frozen=True)
+class _Inputs(_RunInputs):
+    """A run's inputs with the limits the edge resolves: the project's ``benchhand.toml``, when there is one, and
+    the ``--limit`` values `cli` over each registry default."""
+
+    cli: Mapping[str, int] = field(default_factory=dict)
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        assert self.project_root is not None
+        paths = ConfigPaths(user_file=None, project_file=self.project_root / CONFIG_FILE)
+        loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
+        return resolve_limits(loaded.layers, self.cli)
+
+
+def call(
+    root: Path, tool: str, arguments: Any, jobs: Port | None = None, limits: Mapping[str, int] | None = None
+) -> Envelope:
+    """`tool` through the shipped registry, wiring and chain, with `jobs` as the run's job service and `limits` as
+    the run's ``--limit`` values, ``IN_FORCE`` when None."""
+    cli = dict(IN_FORCE if limits is None else limits)
+    inputs = _Inputs(root, cli=cli) if jobs is None else _Inputs(root, jobs=jobs, cli=cli)  # type: ignore[arg-type]
     _registry, chain = build_chain(inputs, defined_flags=defined_flags(FLAGS_FILE), enabled_flags=())
     context = CallContext(
         project_root=root,
@@ -152,8 +181,9 @@ def recording() -> RecordingService:
 
 @pytest.fixture
 def job_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Every version with a packet is over the job threshold."""
-    monkeypatch.setattr(evidence_job, "JOB_THRESHOLD_PACKETS", 0)
+    """Every sealed version is over the job threshold."""
+    for name, value in OVER.items():
+        monkeypatch.setitem(IN_FORCE, name, value)
 
 
 def started(recording: RecordingService) -> JobStart:
@@ -220,16 +250,23 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-SHIPPED_PACKETS = evidence_job.JOB_THRESHOLD_PACKETS
-SHIPPED_BYTES = evidence_job.JOB_THRESHOLD_BYTES
-
-
 def sync_call(root: Path, tool: str = ASSESS, arguments: Any = JOB_ARGUMENTS) -> Envelope:
     """The call that runs in the call: the shipped thresholds, which the version is under, and no job service."""
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(evidence_job, "JOB_THRESHOLD_PACKETS", SHIPPED_PACKETS)
-        patch.setattr(evidence_job, "JOB_THRESHOLD_BYTES", SHIPPED_BYTES)
-        return call(root, tool, arguments)
+    return call(root, tool, arguments, limits={})
+
+
+def two_carried_packets(root: Path) -> None:
+    """Two carried, sealed packets for v1, `cad` and `fea`, and no ledger entry: a version of two packets."""
+    manifest = root / ".benchhand/sealed/versions/v1/manifest.json"
+    listing = json.loads(manifest.read_text(encoding="utf-8"))
+    listing["carried"] = [{"kind": "checks", "subject": subject} for subject in ("cad", "fea")]
+    manifest.write_text(json.dumps(listing, indent=1, sort_keys=True), encoding="utf-8")
+    version_sha = sha(manifest.read_bytes())
+    for subject in ("cad", "fea"):
+        bundle = root / ".benchhand/sealed/checks/v1" / subject
+        bundle.mkdir(parents=True)
+        (bundle / "result.json").write_text(json.dumps(carried_packet()), encoding="utf-8")
+        seal_check(bundle, version_manifest_sha256=version_sha)
 
 
 def assessed_sync(root: Path, arguments: Any = JOB_ARGUMENTS) -> dict[str, Any]:
@@ -366,16 +403,19 @@ def test_a_version_under_both_thresholds_runs_in_the_call(
     assert recording.starts == []
 
 
-@pytest.mark.parametrize("threshold", ["JOB_THRESHOLD_PACKETS", "JOB_THRESHOLD_BYTES"])
+@pytest.mark.parametrize(
+    ("limits", "make"),
+    [({PACKETS: 1}, two_carried_packets), ({BYTES: 1}, packet_with_a_ledger_entry)],
+    ids=["packets", "bytes"],
+)
 def test_with_no_job_service_a_version_over_either_threshold_is_refused_not_assessed_in_the_call(
-    lamp_arm: Path, opened: list[Path], monkeypatch: pytest.MonkeyPatch, threshold: str
+    lamp_arm: Path, opened: list[Path], limits: dict[str, int], make: Callable[[Path], None]
 ) -> None:
     sealed(lamp_arm)
-    packet_with_a_ledger_entry(lamp_arm)
-    monkeypatch.setattr(evidence_job, threshold, 0)
+    make(lamp_arm)
     before = len(opened)
 
-    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS)
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, limits=limits)
 
     assert result.status is EnvelopeStatus.refused
     assert codes(result) == ["evidence.job_unavailable"]
@@ -383,6 +423,22 @@ def test_with_no_job_service_a_version_over_either_threshold_is_refused_not_asse
     assert result.next_actions and result.next_actions[0].needs_user
     read = opened_names(opened[before:], lamp_arm)
     assert not {name for name in read if name.endswith("/result.json")}, "a payload was read in the call"
+
+
+@pytest.mark.parametrize(("packets", "started_jobs"), [(1, 1), (2, 0)])
+def test_the_projects_benchhand_toml_sets_the_packet_threshold(
+    lamp_arm: Path, recording: RecordingService, packets: int, started_jobs: int
+) -> None:
+    """A version of two packets runs as a job under the project's `job_threshold_packets = 1`, and in the call at 2,
+    which it isn't over (spec 007, FR-044; spec 009, FR-072)."""
+    sealed(lamp_arm)
+    two_carried_packets(lamp_arm)
+    (lamp_arm / CONFIG_FILE).write_text(f"[evidence]\njob_threshold_packets = {packets}\n", encoding="utf-8")
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert len(recording.starts) == started_jobs
+    assert (result.status is EnvelopeStatus.pending) is (started_jobs == 1)
 
 
 @pytest.mark.usefixtures("job_threshold")
@@ -570,12 +626,11 @@ def refusal_unknown(root: Path) -> dict[str, Any]:
 
 @pytest.mark.parametrize("make", [refusal_no_version, refusal_collided, refusal_unknown])
 def test_each_refusal_before_the_path_is_chosen_gives_the_same_finding_on_both_paths(
-    lamp_arm: Path, recording: RecordingService, monkeypatch: pytest.MonkeyPatch, make: Callable[[Path], Any]
+    lamp_arm: Path, recording: RecordingService, make: Callable[[Path], Any]
 ) -> None:
     arguments = make(lamp_arm)
     on_sync = call(lamp_arm, ASSESS, arguments, Port(recording))
-    monkeypatch.setattr(evidence_job, "JOB_THRESHOLD_PACKETS", 0)
-    on_job = call(lamp_arm, ASSESS, arguments, Port(recording))
+    on_job = call(lamp_arm, ASSESS, arguments, Port(recording), limits=OVER)
 
     assert on_job.status is on_sync.status is not EnvelopeStatus.ok
     assert wire(on_job)["findings"] == wire(on_sync)["findings"]

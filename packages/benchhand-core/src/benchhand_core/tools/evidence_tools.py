@@ -24,9 +24,10 @@ The assessment runs on the record and the sealed version as they stand in the wo
 guideline sets not read, as the recheck stamp does, and the sealed history under ``hw/`` never read (the
 record-migration flag doesn't reach a tool body yet). It changes nothing.
 
-``evidence.assess`` runs in the call, or, for a version whose manifest lists over 200 packets or 256 MiB of declared
-bytes (the files its manifest and each carried check bundle's manifest list), as a job that the call answers
-``pending`` (``evidence_job``). The version is resolved once, before the path is chosen, and both paths assess it.
+``evidence.assess`` runs in the call, or, for a version whose manifest lists over ``evidence.job_threshold_packets``
+(default 200) packets or ``evidence.job_threshold_bytes`` (default 256 MiB) of declared bytes (the files its manifest
+and each carried check bundle's manifest list), as a job that the call answers ``pending`` (``evidence_job``). The
+version is resolved once, before the path is chosen, and both paths assess it.
 
 Every file the call read is reported to the chain (FR-045): the record's, the packet manifests and payloads and the
 ledger, which the readers open through ``storage.inside``, and the shipped service-class table, under the ``package``
@@ -63,7 +64,7 @@ from benchhand_core.record.finding import Severity, argument
 from benchhand_core.record.store import read_record
 from benchhand_core.storage.labels import check_label_collisions, published_labels
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.tools.evidence_job import SYNC, JobPath, choose_path, unstampable
+from benchhand_core.tools.evidence_job import SYNC, JobPath, JobThresholds, choose_path, unstampable
 from benchhand_core.tools.ports import JobServicePort, NoJobService
 from benchhand_core.tools.reads import Reads
 
@@ -179,22 +180,24 @@ def _assessed(tool: _Tool, call: CallState, label: str, today: date) -> Envelope
     return tool.make(assessment)
 
 
-def _path(
-    tool: _Tool, call: CallState, label: str, today: Callable[[], date], jobs: JobServicePort
-) -> JobPath:
-    if not tool.job:
-        return SYNC
-    return choose_path(call, label, jobs=jobs, today=today, make=tool.make)
-
-
 @dataclass(frozen=True)
 class _Run:
-    """What a call's answer is worked out from beside the call: the tool, its clock and job port, and its reads."""
+    """What a call's answer is worked out from beside the call: the tool, its clock, job port and job thresholds,
+    and its reads."""
 
     tool: _Tool
     today: Callable[[], date]
     jobs: JobServicePort
+    thresholds: JobThresholds
     reads: Reads
+
+
+def _path(run: _Run, call: CallState, label: str) -> JobPath:
+    if not run.tool.job:
+        return SYNC
+    return choose_path(
+        call, label, thresholds=run.thresholds, jobs=run.jobs, today=run.today, make=run.tool.make
+    )
 
 
 def _answer(run: _Run, call: CallState, root: Path, named: str | None) -> Envelope:
@@ -203,7 +206,7 @@ def _answer(run: _Run, call: CallState, root: Path, named: str | None) -> Envelo
     label = _version(run.tool, ProjectLayout(root), named)
     if isinstance(label, Envelope):
         return label
-    chosen = _path(run.tool, call, label, run.today, run.jobs)
+    chosen = _path(run, call, label)
     if chosen.envelope is not None:
         return chosen.envelope
     assessed = _assessed(run.tool, call, label, run.today())
@@ -211,7 +214,9 @@ def _answer(run: _Run, call: CallState, root: Path, named: str | None) -> Envelo
     return unstampable(names) if names else assessed
 
 
-def _body(tool: _Tool, today: Callable[[], date], jobs: JobServicePort) -> ToolBody:
+def _body(
+    tool: _Tool, today: Callable[[], date], jobs: JobServicePort, thresholds: JobThresholds
+) -> ToolBody:
     def body(call: CallState) -> Envelope:
         arguments = call.input
         if not isinstance(arguments, EvidenceAssessInput | EvidenceDigestInput):
@@ -221,7 +226,7 @@ def _body(tool: _Tool, today: Callable[[], date], jobs: JobServicePort) -> ToolB
             return _failed(
                 [_subject_finding(NO_PROJECT, "project", _NO_PROJECT, _OPEN)], _action("project.open", _OPEN)
             )
-        run = _Run(tool, today, jobs, Reads(call.report))
+        run = _Run(tool, today, jobs, thresholds, Reads(call.report))
         try:
             with run.reads.watching():
                 return _answer(run, call, root, arguments.version)
@@ -282,14 +287,18 @@ def _digest_envelope(assessed: EvidenceAssessment) -> Envelope:
 
 
 def evidence_assess_body(
-    today: Callable[[], date] = date.today, jobs: JobServicePort | None = None
+    today: Callable[[], date] = date.today,
+    jobs: JobServicePort | None = None,
+    thresholds: JobThresholds | None = None,
 ) -> ToolBody:
-    """The body of ``evidence.assess``; `today` judges the ledger's ``valid_until``. A version over the job threshold
-    runs as a job of `jobs`; with no job service it is refused with ``evidence.job_unavailable``."""
+    """The body of ``evidence.assess``; `today` judges the ledger's ``valid_until``. A version over either of
+    `thresholds`, the registry defaults when None, runs as a job of `jobs`; with no job service it is refused with
+    ``evidence.job_unavailable``."""
     tool = _Tool(ASSESS_TOOL, "EvidenceAssessInput", _assess_envelope, job=True)
-    return _body(tool, today, jobs or NoJobService())
+    return _body(tool, today, jobs or NoJobService(), thresholds or JobThresholds())
 
 
 def evidence_digest_body(today: Callable[[], date] = date.today) -> ToolBody:
     """The body of ``evidence.digest``; `today` judges the ledger's ``valid_until``."""
-    return _body(_Tool(DIGEST_TOOL, "EvidenceDigestInput", _digest_envelope), today, NoJobService())
+    tool = _Tool(DIGEST_TOOL, "EvidenceDigestInput", _digest_envelope)
+    return _body(tool, today, NoJobService(), JobThresholds())

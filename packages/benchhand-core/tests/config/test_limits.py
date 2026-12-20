@@ -364,6 +364,9 @@ MOVED_LIMITS = {
     # spec 007, research R16
     "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
     "record.yaml_max_bytes": (1_048_576, 1024, 4_194_304, LimitUnit.bytes),
+    # spec 007, FR-044; research R16
+    "evidence.job_threshold_packets": (200, 1, 3_200, LimitUnit.entries),
+    "evidence.job_threshold_bytes": (268_435_456, 1, 4_294_967_296, LimitUnit.bytes),
     # spec 008, research R19
     "envelope.result_bound_bytes": (20_000, 16_384, 320_000, LimitUnit.bytes),
     "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),

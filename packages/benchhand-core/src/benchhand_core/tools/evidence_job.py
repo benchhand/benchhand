@@ -8,8 +8,9 @@ FR-054, FR-056).
 The body resolves the version once and then chooses a path. ``estimate`` reads the version manifest, and under the
 packet threshold the manifest of each carried check bundle, with the sizes of files, never their content: the number
 of packets the version lists as carried, and the bytes of the files it lists and of the members each carried check
-bundle's manifest lists. A file no manifest lists counts for nothing, and no folder is walked. Over
-``JOB_THRESHOLD_PACKETS`` or ``JOB_THRESHOLD_BYTES`` the assessment runs as a job and the call answers ``pending``; a
+bundle's manifest lists. A file no manifest lists counts for nothing, and no folder is walked. Over either job
+threshold, the registry's ``evidence.job_threshold_packets`` or ``evidence.job_threshold_bytes`` as the run resolved
+them (``JobThresholds``), the assessment runs as a job and the call answers ``pending``; a
 surface with no job service refuses it with ``evidence.job_unavailable`` rather than assess it in the call. Before
 the job starts, the body:
 
@@ -45,11 +46,7 @@ of a part of a file would name bytes the assessment didn't judge.
 The job's output is the assessment as the sync path's payload; a job whose acceptance can't form ends ``failed`` with
 a failure report of the same findings. The body passes the chain's per-start finaliser in spec 004's ``JobStart``, so
 the chain finalises the result once with ``evidence.assess``'s own descriptor. The tool is read, so it declares no
-idempotency key.
-
-STUB(bhn-5gsb): the thresholds are spec 009's registry entries ``evidence.job_threshold_packets`` (200, ceiling 3,200)
-and ``evidence.job_threshold_bytes`` (256 MiB, ceiling 4 GiB). Until the registry lands they are these constants, and
-bhn-ektj moves them."""
+idempotency key."""
 
 from __future__ import annotations
 
@@ -65,7 +62,7 @@ from dataclasses import dataclass
 from datetime import date
 from io import BufferedIOBase, BytesIO
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
@@ -100,6 +97,7 @@ from benchhand_core.record.evidence.reader import carried_checks, read_built_ver
 from benchhand_core.record.evidence.view import mapping, view
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.store import TXN_GENERATION, read_inconsistent, read_record
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside, read_regular
@@ -108,15 +106,17 @@ from benchhand_core.storage.served import serving
 from benchhand_core.tools.ports import JobServicePort
 from benchhand_core.tools.reads import reporting_packaged
 
+if TYPE_CHECKING:
+    from benchhand_core.config.limits import ResolvedLimits
+
 __all__ = [
     "INPUTS_UNRESOLVED",
     "INPUT_UNREPORTED",
     "INPUT_UNSTAMPABLE",
     "JOB_KIND",
-    "JOB_THRESHOLD_BYTES",
-    "JOB_THRESHOLD_PACKETS",
     "JOB_UNAVAILABLE",
     "JobPath",
+    "JobThresholds",
     "assess_version",
     "choose_path",
     "estimate",
@@ -133,8 +133,8 @@ INPUT_UNREPORTED = "evidence.input_unreported"
 INPUT_UNSTAMPABLE = "evidence.input_unstampable"
 JOB_UNAVAILABLE = "evidence.job_unavailable"
 HASH_MISMATCH = "evidence.hash_mismatch"
-JOB_THRESHOLD_PACKETS = 200  # STUB(bhn-5gsb)
-JOB_THRESHOLD_BYTES = 256 * 1024 * 1024  # STUB(bhn-5gsb)
+_PACKETS_LIMIT = "evidence.job_threshold_packets"
+_BYTES_LIMIT = "evidence.job_threshold_bytes"
 
 _TOOL = "evidence.assess"
 _FIX_CITATIONS = "fix the named citations"
@@ -191,9 +191,23 @@ class Estimate:
     packets: int
     declared_bytes: int
 
-    @property
-    def over_threshold(self) -> bool:
-        return self.packets > JOB_THRESHOLD_PACKETS or self.declared_bytes > JOB_THRESHOLD_BYTES
+    def over(self, thresholds: JobThresholds) -> bool:
+        """Whether the estimate is over either of `thresholds`, so the assessment runs as a job."""
+        return self.packets > thresholds.packets or self.declared_bytes > thresholds.declared_bytes
+
+
+@dataclass(frozen=True)
+class JobThresholds:
+    """The job threshold in force (spec 007, FR-044): the most packets a version may list as carried and the most
+    bytes it may declare, and still be assessed in the call. Each defaults to its registry entry's default."""
+
+    packets: int = ENTRIES[_PACKETS_LIMIT].default
+    declared_bytes: int = ENTRIES[_BYTES_LIMIT].default
+
+    @classmethod
+    def of(cls, limits: ResolvedLimits) -> JobThresholds:
+        """The thresholds `limits` resolved: the user's file, the project's file or ``--limit`` over each default."""
+        return cls(limits.values[_PACKETS_LIMIT].value, limits.values[_BYTES_LIMIT].value)
 
 
 def _size(path: Path) -> int:
@@ -228,7 +242,9 @@ def _bundle_bytes(root: Path, bundle: str) -> int:
     return sum(_declared_size(root / bundle, name) for name in listed)
 
 
-def _estimate_of(root: Path, label: str, manifest: dict[str, Any]) -> Estimate | None:
+def _estimate_of(
+    root: Path, label: str, manifest: dict[str, Any], thresholds: JobThresholds
+) -> Estimate | None:
     try:
         carried = carried_checks(SEALED_ROOT, manifest)
     except (KeyError, TypeError):
@@ -236,7 +252,7 @@ def _estimate_of(root: Path, label: str, manifest: dict[str, Any]) -> Estimate |
     listed = manifest.get("files")
     names = listed if isinstance(listed, dict) else {}
     declared = sum(_declared_size(root / SEALED_ROOT / "versions" / label, name) for name in names)
-    if len(carried) > JOB_THRESHOLD_PACKETS:
+    if len(carried) > thresholds.packets:
         return Estimate(
             len(carried), declared
         )  # over on its packets: no bundle manifest is read for its bytes
@@ -249,12 +265,14 @@ def _version_manifest(root: Path, label: str) -> _Manifest | str:
     return _read_manifest(root, f"{SEALED_ROOT}/versions/{label}/{MANIFEST}")
 
 
-def estimate(root: Path, label: str) -> Estimate | None:
+def estimate(root: Path, label: str, thresholds: JobThresholds | None = None) -> Estimate | None:
     """The estimate of the version `label`, from its manifest alone and the sizes of the files it lists and of the
     files of its carried check bundles, or None when the manifest doesn't read, which leaves the call to the path
-    that reports why."""
+    that reports why. A version over the packet threshold of `thresholds` has no bundle manifest read for its bytes."""
     manifest = _version_manifest(root, label)
-    return None if isinstance(manifest, str) else _estimate_of(root, label, manifest.data)
+    if isinstance(manifest, str):
+        return None
+    return _estimate_of(root, label, manifest.data, thresholds or JobThresholds())
 
 
 # --- resolving the inputs ---------------------------------------------------------------------------------------
@@ -511,23 +529,24 @@ def _job_unavailable() -> Envelope:
     return _refused([finding], "the assessment needs a job, and no job service runs", _JOBS, user=True)
 
 
-def choose_path(  # noqa: PLR0913 - the call, the version, the thresholds' port and the two ways to finish
+def choose_path(  # noqa: PLR0913 - the call, the version, the thresholds, the job port and the two ways to finish
     call: CallState,
     label: str,
     *,
+    thresholds: JobThresholds,
     jobs: JobServicePort,
     today: Callable[[], date],
     make: Callable[[EvidenceAssessment], Envelope],
 ) -> JobPath:
     """The path of the call for the resolved version `label`: the assessment in the call (``SYNC``) when the manifest
-    is under both thresholds, else the job path as the module describes."""
+    is under both of `thresholds`, else the job path as the module describes."""
     root = call.context.project_root
     assert root is not None  # the caller checked
     version = _version_manifest(root, label)
     if isinstance(version, str):
         return SYNC
-    expected = _estimate_of(root, label, version.data)
-    if expected is None or not expected.over_threshold:
+    expected = _estimate_of(root, label, version.data, thresholds)
+    if expected is None or not expected.over(thresholds):
         return SYNC
     job = _prepared(call, root, label, version)
     if isinstance(job, Envelope):
