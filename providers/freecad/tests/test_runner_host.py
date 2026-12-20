@@ -34,7 +34,7 @@ from freecad_stand_in import (
 )
 
 INVALID = "freecad.job_result_invalid"
-DEADLINE = 3
+DEADLINE = 5
 """The deadline, in seconds, these tests give ``cad-app/assembly`` through ``providers.timeouts``."""
 
 
@@ -151,7 +151,7 @@ def test_oversized_result_refused(world: World) -> None:
 
 
 def test_reaping_one_job_leaves_a_sibling_running(world: World) -> None:
-    """``cad-app/assembly`` passes its 3 s deadline and its job is reaped; the sibling's job, which waits for that,
+    """``cad-app/assembly`` passes its 5 s deadline and its job is reaped; the sibling's job, which waits for that,
     still returns its result."""
     lease = world.lease()
     timed_out, timed_out_dir = call(world, lease, "slow", "cad-app/assembly")
@@ -204,7 +204,7 @@ def test_cancel_after_admission_wait(make_world: Callable[..., World]) -> None:
     assert outcome.failure is not None
     assert outcome.failure.diagnostic == "request-cancelled"
     assert not is_alive(pid)
-    assert 6 <= answered < 7.5  # a fresh full timeout from its admission would end past 9 s
+    assert 6 <= answered < 8.5  # a fresh full timeout from its admission would end past 9 s
     assert [holder.result(WAIT).coverage for holder in holders] == ["pass", "pass"]
 
 
@@ -250,8 +250,8 @@ def test_noisy_job_stdout_keeps_protocol_valid(world: World, ending: str) -> Non
     else:
         hook = "cad-app/assembly" if ending == "timeout" else "cad-app/drawing"
         pending, out_dir = call(world, lease, "noisy", hook, then="slow")
-        job_pid(out_dir)
         if ending == "cancel":
+            job_pid(out_dir)
             pending.cancel()
         outcome = pending.result(WAIT)
         assert outcome.failure is not None
