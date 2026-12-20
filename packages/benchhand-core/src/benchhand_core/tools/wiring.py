@@ -156,6 +156,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
         "env.doctor": env_doctor_body,
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "env.warm": _not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
         "evidence.assess": _evidence_assess,
         "evidence.digest": _evidence_digest,
         "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)

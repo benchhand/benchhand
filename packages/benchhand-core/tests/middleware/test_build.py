@@ -168,6 +168,7 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
     ("tool", "bead"),
     [
         ("env.setup", "bhn-wqqi"),
+        ("env.warm", "bhn-mol-rk7c.1"),
         ("flow.impact", "bhn-wn9bm"),
         ("sdk.describe", "bhn-ktmb"),
         ("selection.assess", "bhn-299p8"),
