@@ -246,6 +246,36 @@ def test_a_static_inspection_counts_each_parts_solids_once(
     assert solids.repeated == 0
 
 
+def test_two_parts_of_one_step_file_and_digest_are_inspected_statically_once(
+    world: World, twoarm: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    runs: list[Any] = []
+    real = measure.strict_boolean
+
+    def counted(shape: Any, solids: int) -> Any:
+        runs.append(shape)
+        return real(shape, solids)
+
+    solids = Counted(measure.count_solids)
+    faces = Counted(measure.count_faces)
+    valid = Counted(measure.is_valid)
+    monkeypatch.setattr(measure, "strict_boolean", counted)
+    monkeypatch.setattr(measure, "count_solids", solids)
+    monkeypatch.setattr(measure, "count_faces", faces)
+    monkeypatch.setattr(measure, "is_valid", valid)
+    twin = {**twoarm[0], "pn": "TST-0003"}
+    values = inspection.op_inspect(
+        inspection.KernelInspectPartsInput.model_validate(
+            {"operation": "inspect", "geometry": [twoarm[0], twin]}
+        ),
+        world.base / "tmp",
+    ).values
+    assert [row["pn"] for row in values["parts"]] == [twoarm[0]["pn"], "TST-0003"]
+    assert values["parts"][0] == {**values["parts"][1], "pn": twoarm[0]["pn"]}
+    assert len(runs) == 1
+    assert (len(solids.shapes), len(faces.shapes), len(valid.shapes)) == (1, 1, 1)
+
+
 def test_check_reads_declarations_from_the_version_snapshot_not_hw(
     world: World, twoarm: list[dict[str, Any]]
 ) -> None:
@@ -358,8 +388,12 @@ def test_a_section_under_the_real_hosts_handshake_writes_no_drawing_and_never_pa
         "area_mm2": pytest.approx(371.72566611769184, abs=1e-6),
         "perimeter_mm": pytest.approx(98.84955592153875, abs=1e-6),
     }
-    assert result.result["coverage"] == {"status": "unknown", "reason": inspection.NO_ARTIFACTS}
+    assert result.result["coverage"] == {
+        "status": "unknown",
+        "reason": "the section drawing was not written: the host did not negotiate the artifacts feature",
+    }
     assert result.result["artifacts"] == []
+    assert not Path(request["svg"]).exists()
     assert sorted(path.name for path in world.out().iterdir()) == []
 
 

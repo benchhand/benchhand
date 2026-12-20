@@ -159,6 +159,7 @@ class Parts:
         self._shapes: dict[tuple[str, str], Any] = {}
         self._bounds: dict[tuple[str, str], measure.Bounds] = {}
         self._mass: dict[tuple[str, str], measure.Mass] = {}
+        self._static: dict[tuple[str, str], dict[str, Any]] = {}
 
     def select(self, wanted: Sequence[str] | None) -> list[str]:
         """The part numbers of ``wanted``, each once, in order, or every part when None."""
@@ -199,6 +200,21 @@ class Parts:
         if key not in self._mass:
             self._mass[key] = measure.mass_of(self.shape(pn))
         return self._mass[key]
+
+    def static(self, pn: str) -> dict[str, Any]:
+        """The static checks of a part's shape: validity, solid and face counts and the strict Boolean."""
+        key = self._key(pn)
+        if key not in self._static:
+            shape = self.shape(pn)
+            solids = measure.count_solids(shape)
+            status, failures = measure.strict_boolean(shape, solids)
+            self._static[key] = {
+                "valid": measure.is_valid(shape),
+                "solids": solids,
+                "faces": measure.count_faces(shape),
+                "strict_boolean": {"status": status, "failures": failures},
+            }
+        return self._static[key]
 
 
 def _face(shape: Any, index: int, what: str) -> Any:
@@ -316,21 +332,10 @@ def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     parts = Parts(request.geometry, work)
     rows, skipped = [], []
     for pn in parts.select(request.parts):
-        shape = parts.shape(pn)
-        solids = measure.count_solids(shape)
-        status, failures = measure.strict_boolean(shape, solids)
-        if status == "not_run":
+        static = parts.static(pn)
+        if static["strict_boolean"]["status"] == "not_run":
             skipped.append(pn)
-        rows.append(
-            {
-                "pn": pn,
-                "valid": measure.is_valid(shape),
-                "solids": solids,
-                "faces": measure.count_faces(shape),
-                "bounds_mm": _bounds_value(parts.bounds(pn)),
-                "strict_boolean": {"status": status, "failures": failures},
-            }
-        )
+        rows.append({"pn": pn, **static, "bounds_mm": _bounds_value(parts.bounds(pn))})
     reason = None
     if skipped:
         reason = f"the strict Boolean check is not applicable to {', '.join(skipped)}: no solid to check"
