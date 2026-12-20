@@ -17,7 +17,9 @@ with `answered` and the time. The config's keys:
 - `progress`: fractions sent as `$/progress` for each request as soon as it arrives;
 - `fail`: part numbers whose build fails, each with the `error` its result carries;
 - `bad_output`: the result's `output` has no `stage`, which no build output lacks;
-- `record_elsewhere`: each part's result names a record path other than the one it wrote and lists.
+- `record_elsewhere`: each part's result names a record path other than the one it wrote and lists;
+- `omit_rows`: part numbers built and listed as artifacts whose row the `parts` output leaves out;
+- `coverage`: the coverage status every result states, whatever its rows say.
 """
 
 from __future__ import annotations
@@ -115,6 +117,7 @@ def parts_result(given: dict[str, Any], out_dir: str) -> dict[str, Any]:
         rows.append(row)
         artifacts += files
     status = "fail" if any(row["status"] == "fail" for row in rows) else "pass"
+    rows = [row for row in rows if row["pn"] not in CONFIG.get("omit_rows", [])]
     output = {"stage": "parts", "kernel": kernel(), "parts": rows}
     return {"coverage": {"status": status}, "artifacts": artifacts, "output": output}
 
@@ -151,6 +154,8 @@ def result_of(params: dict[str, Any]) -> dict[str, Any]:
         result = assemble_result(given)
     if CONFIG.get("bad_output"):
         result["output"] = {key: value for key, value in result["output"].items() if key != "stage"}
+    if "coverage" in CONFIG:
+        result["coverage"] = {"status": CONFIG["coverage"]}
     return result
 
 

@@ -121,6 +121,7 @@ from benchhand_core.storage.staging import BuildWriter, StagingError
 __all__ = [
     "BUILD_CANCELLED",
     "BUILD_FAILED",
+    "REPLY_MISMATCH",
     "SERVER_WORKER_BOUND",
     "STAGING_FAILED",
     "SYNC_WINDOW_SECONDS",
@@ -161,6 +162,7 @@ INTERNAL_TOOLS = files("benchhand_contracts") / "internal_tools"
 
 BUILD_CANCELLED = "kernel.build_cancelled"
 BUILD_FAILED = "kernel.build_failed"
+REPLY_MISMATCH = "kernel.reply_mismatch"
 STAGING_FAILED = "kernel.staging_failed"
 WORKERS_UNAVAILABLE = "kernel.workers_unavailable"
 
@@ -360,6 +362,26 @@ def _failed_parts(output: Any) -> set[str]:
     return {str(part.get("pn")) for part in parts if isinstance(part, dict) and part.get("status") == "fail"}
 
 
+def _reply_mismatch(
+    kind: str, names: tuple[str, ...], coverage: str, output: Mapping[str, Any]
+) -> str | None:
+    """Why a reply whose shape ``BuildJobResult`` admits doesn't answer its request, or None when it does: its
+    stage is the request's, it has one row per requested part or model in request order, and its coverage is
+    ``pass``, or ``fail`` for a parts reply in which a part failed. A reply that doesn't answer its request earns
+    no build credit (FR-004)."""
+    stage = "parts" if kind == PARTS_KIND else "assemble"
+    if output.get("stage") != stage:
+        return f"the reply is for the {output.get('stage')} stage, and the request is for the {stage} stage"
+    rows = output["parts"] if stage == "parts" else output["models"]
+    answered = tuple(row["pn" if stage == "parts" else "model"] for row in rows)
+    if answered != names:
+        return f"the reply answers {', '.join(answered)}, and the request asked for {', '.join(names)}"
+    failed = stage == "parts" and any(row["status"] == "fail" for row in rows)
+    if coverage != "pass" and not (coverage == "fail" and failed):
+        return f"the reply's coverage is {coverage}, so it builds nothing"
+    return None
+
+
 @dataclass
 class _Prepared:
     """A child the build prepared and its chain body starts: its stage, provider, request root, expected outputs,
@@ -375,10 +397,16 @@ class _Prepared:
     units: int
     names: tuple[str, ...]
     work: _ChildWork | None = None
+    abandoned: bool = False
+    job_id: str | None = None
 
     @property
     def arguments(self) -> dict[str, Any]:
         return {"parent_job_id": self.build.job_id, "provider": self.provider, "params": self.params}
+
+    def _refused(self, code: str, message: str) -> tuple[bytes | None, bool, ChildOutcome]:
+        found = (error(code, self.build.path, message, subject=self.provider),)
+        return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(findings=found)
 
     def project(self, outcome: HookOutcome | None) -> tuple[bytes | None, bool, ChildOutcome]:
         """The child's output, whether it failed, and what the coordinator keeps."""
@@ -393,8 +421,7 @@ class _Prepared:
         try:
             matched = staging.match_outputs(self.out_dir, expected, outcome.artifacts)
         except KernelStagingError as refusal:
-            found = (error(refusal.code, self.build.path, refusal.message, subject=self.provider),)
-            return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(findings=found)
+            return self._refused(refusal.code, refusal.message)
         key = "pn" if self.kind == PARTS_KIND else "model"
         artifacts = [
             {key: owner, "role": role, "sha256": artifact.sha256, "bytes": artifact.size}
@@ -406,6 +433,9 @@ class _Prepared:
             BuildJobResult.model_validate(document)
         except ValidationError:
             return None, False, ChildOutcome()  # no output: the chain finalises it chain.job.output_invalid
+        mismatch = _reply_mismatch(self.kind, self.names, outcome.coverage, document["output"])
+        if mismatch is not None:
+            return self._refused(REPLY_MISMATCH, mismatch)
         return json.dumps(document).encode(), False, ChildOutcome(document, matched)
 
 
@@ -438,12 +468,24 @@ class _ChildWork:
         return self._inner.provider_id
 
     def _project(self) -> None:
+        """Project the request's answer once, never raising: the service asks ``exited`` and ``terminate`` outside
+        its own error handling, so a projection or a write that fails is the child's failure, not the reap's."""
         with self._lock:
             if self.outcome is not None:
                 return
-            data, failed, outcome = self._prepared.project(self._inner.outcome)
-            if data is not None:
-                write_atomic(self._output, data)
+            try:
+                data, failed, outcome = self._prepared.project(self._inner.outcome)
+                if data is not None:
+                    write_atomic(self._output, data)
+            except Exception as failure:  # noqa: BLE001 - the child fails, whatever went wrong
+                log.exception(
+                    "the result of a child of the build %s couldn't be kept", self._prepared.build.job_id
+                )
+                message = f"the child's result couldn't be kept: {type(failure).__name__}"
+                found = (
+                    error(BUILD_FAILED, self._prepared.build.path, message, subject=self._prepared.provider),
+                )
+                failed, outcome = True, ChildOutcome(findings=found)
             self._failed = failed
             self.outcome = outcome
 
@@ -701,13 +743,16 @@ class _Build:
         with the refusal first (FR-062)."""
         envelope = self._coordinator.call_child(prepared, self._context)
         if envelope.status is not EnvelopeStatus.pending or envelope.job is None:
-            prepared.grant.release()
+            late = self._abandon(prepared)
             listed = [
                 Finding.model_validate(each.model_dump(mode="json", exclude_none=True))
                 for each in envelope.findings
             ]
             refusal = listed or [error(BUILD_FAILED, self.path, "a child job didn't start")]
             self._fail(refusal)
+            if late is not None and not late.cancelled:
+                self._cancel(late)
+            prepared.grant.release()
             return False
         child = _Child(envelope.job.job_id, prepared)
         with self._state:
@@ -717,6 +762,28 @@ class _Build:
             self._cancel(child)
             raise _Stopped
         return True
+
+    def admit(self, prepared: _Prepared, job_id: str) -> bool:
+        """Whether the child ``prepared`` may still send its request, asked by its launcher just before it does: not
+        once its start was abandoned, nor once the build is stopping or has ended. A start the service confirms only
+        after its answer said it didn't start is launched late, and then this refuses it. An admitted child is
+        known by its job id, so a start abandoned after its launch is cancelled (``_abandon``)."""
+        with self._state:
+            if prepared.abandoned or self._stopping or self._written or self._done.is_set():
+                return False
+            prepared.job_id = job_id
+            return True
+
+    def _abandon(self, prepared: _Prepared) -> _Child | None:
+        """Abandon the start of ``prepared``, whose answer said it didn't start: its launcher refuses from now on.
+        Returns the child when it was launched all the same, now tracked so that the build cancels it."""
+        with self._state:
+            prepared.abandoned = True
+            if prepared.job_id is None:
+                return None
+            child = _Child(prepared.job_id, prepared)
+            self._children.append(child)
+            return child
 
     def _await(self) -> bool:
         """Wait for every child to end, with the parent's progress; False once one failed."""
@@ -764,7 +831,11 @@ class _Build:
         if not findings:
             findings = [error(BUILD_FAILED, self.path, f"the child job {child.job_id} ended {status.value}")]
         with self._state:
-            for pn in child.prepared.names if child.prepared.kind == PARTS_KIND else ():
+            if status is JobStatus.cancelled:
+                child.cancelled = True  # its parts are cancelled, and the finding says why the build failed
+            for pn in (
+                child.prepared.names if child.prepared.kind == PARTS_KIND and not child.cancelled else ()
+            ):
                 self._failed[pn] = {"code": findings[0].code, "message": findings[0].message[:4000]}
         self._fail(findings)
         return False
@@ -813,7 +884,7 @@ class _Build:
         """End the build failed: cancel each active child, remove the staging folder, and write the failure report
         with ``findings`` first. A stopped build is the stop's to end."""
         with self._state:
-            if self._stopping:
+            if self._stopping or self._published:
                 return
             active = [child for child in self._children if not child.ended]
         for child in active:
@@ -872,6 +943,7 @@ class _Build:
                 raise _Stopped
             yield lock
             self._published = True
+            self._status = 0  # publication settles success, whatever becomes of the report (FR-071)
 
     def _stage(self) -> None:
         with self._state:
@@ -893,7 +965,10 @@ class _Build:
             message = f"the staged build couldn't be written: {failure.strerror or type(failure).__name__}"
             self._fail([error(STAGING_FAILED, self.path, message)])
         else:
-            self._write(json.dumps(self._payload()).encode(), 0)
+            try:
+                self._write(json.dumps(self._payload()).encode(), 0)
+            except OSError:  # the build stands published; its report is unavailable, not a failure
+                log.exception("the build %s published, but its report couldn't be written", self.job_id)
 
 
 def _leaf_parts(trees: list[dict[str, Any]]) -> set[str]:
@@ -1000,6 +1075,10 @@ class BuildCoordinator:
 
     def _launcher(self, prepared: _Prepared) -> WorkLauncher:
         def launch(launch: WorkLaunch) -> _ChildWork:
+            if not prepared.build.admit(prepared, launch.job_id):
+                raise LookupError(
+                    f"the build {prepared.build.job_id} no longer runs, so its child isn't sent"
+                )
             provider = self._providers.get(prepared.provider)
             if provider is None:
                 raise LookupError(f"no kernel provider {prepared.provider} is installed")

@@ -51,6 +51,7 @@ from benchhand_core.jobs import (
     WorkSpec,
     start_kind_job,
 )
+from benchhand_core.jobs.journal import JobJournal, StartUndetermined
 from benchhand_core.kernel.coordinator import BuildOrder, Pending, Waited, estimate_seconds
 from benchhand_core.kernel.jobs import (
     ASSEMBLE_KIND,
@@ -739,6 +740,141 @@ def test_a_child_result_that_fails_its_contract_fails_the_parent(benches: Any) -
     ]
     assert bench.output(parent)["findings"][0]["code"] == "chain.job.output_invalid"
     assert not bench.staging(parent).exists()
+
+
+def assert_failed_and_unstaged(bench: Bench, answer: Any, code: str) -> dict[str, Any]:
+    """The failed parent's output, once its first finding is ``code`` and it left no staging folder."""
+    parent = answer.handle.job_id
+    assert answer.handle.status is JobStatus.failed
+    output = bench.output(parent)
+    assert output["findings"][0]["code"] == code
+    assert not bench.staging(parent).exists()  # no build.json, nothing a seal could select
+    return output
+
+
+def test_a_parts_reply_missing_a_requested_row_fails_the_parent_and_writes_no_build_json(
+    benches: Any,
+) -> None:
+    """A two-part request with no assembly, answered with every artifact verified but one row, earns no credit."""
+    bench = benches(cadquery={"omit_rows": ["LMP-0003"]})
+    built = order(
+        bench.project, ("LMP-0001", "kernel-cadquery"), ("LMP-0003", "kernel-cadquery"), trees=False
+    )
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": ["LMP-0001", "LMP-0003"]})
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.reply_mismatch")
+    assert [(row["pn"], row["state"]) for row in output["payload"]["parts"]] == [
+        ("LMP-0001", "failed"),
+        ("LMP-0003", "failed"),
+    ]
+
+
+def test_an_assembly_reply_whose_coverage_fails_fails_the_parent_and_writes_no_build_json(
+    benches: Any,
+) -> None:
+    """An assembly reply with every expected artifact and ``coverage: fail`` assembles nothing."""
+    bench = benches(build123d={"coverage": "fail"})
+
+    answer = bench.start(
+        order(bench.project, ("LMP-0001", "kernel-cadquery")), {**BENCH_CALL, "parts": ["LMP-0001"]}
+    )
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.reply_mismatch")
+    assert by_provider(bench)["kernel-build123d"] == [("assemble", ["lamp"])]
+    assert output["payload"]["assembly"] == "not_run"
+
+
+def test_a_child_start_confirmed_only_after_its_parent_failed_never_sends_its_request(
+    benches: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child start whose journal confirmation was inconclusive fails the parent; when a later reread confirms
+    its row, the launch the service kept is refused before it sends anything."""
+    bench = benches()
+    confirm, reread = JobJournal.confirm_queued, JobJournal.reread
+    confirmed: list[str] = []
+
+    def first_only(journal: JobJournal, job_id: str, owner: ProcessIdentity) -> Any:
+        if confirmed:  # the parent's start is confirmed, each child's is undetermined
+            raise StartUndetermined
+        confirmed.append(job_id)
+        return confirm(journal, job_id, owner)
+
+    def unreadable(journal: JobJournal, job_id: str) -> Any:
+        if job_id not in confirmed:  # a child's row stays unconfirmed while the build runs
+            raise StartUndetermined
+        return reread(journal, job_id)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(JobJournal, "confirm_queued", first_only)
+        patch.setattr(JobJournal, "reread", unreadable)
+        answer = bench.start()
+        assert_failed_and_unstaged(bench, answer, "jobs.start_undetermined")
+
+    bench.service.reap()  # the reread now confirms the child's row, and its kept launch runs
+
+    assert [child.status for child in bench.children()] == [JobStatus.failed]
+    assert bench.requests() == []
+
+
+def test_a_disk_error_writing_a_child_result_fails_the_child_and_its_parent(
+    benches: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench = benches()
+    write = coordinator_module.write_atomic
+
+    def full(path: Path, data: bytes, **kwargs: Any) -> None:
+        if b'"artifacts"' in data:  # a child's projected result
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, data, **kwargs)
+
+    monkeypatch.setattr(coordinator_module, "write_atomic", full)
+    built = order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": ["LMP-0001"]})
+
+    assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert [child.status for child in bench.children()] == [JobStatus.failed]
+    assert bench.service.reap() == []
+
+
+def test_a_report_write_that_fails_after_publication_leaves_the_build_succeeded(
+    benches: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-071: publication settles success, so a report that can't be written doesn't reverse it."""
+    bench = benches()
+    write = coordinator_module.write_atomic
+
+    def full(path: Path, data: bytes, **kwargs: Any) -> None:
+        if b'"assembly"' in data and b'"findings"' not in data:  # the published build's report
+            raise OSError(errno.ENOSPC, "No space left on device")
+        write(path, data, **kwargs)
+
+    monkeypatch.setattr(coordinator_module, "write_atomic", full)
+
+    answer = bench.start()
+
+    assert answer.handle.status is JobStatus.succeeded
+    assert (bench.staging(answer.handle.job_id) / "build.json").is_file()
+
+
+def test_a_child_cancelled_directly_reports_its_parts_cancelled(benches: Any) -> None:
+    """FR-064: a child stopped through jobs.cancel fails the build, and its parts are cancelled, not failed."""
+    bench = benches(cadquery=HOLD, build123d=HOLD)
+    answers = bench.start_in_thread()
+    assert bench.held(2)
+
+    bench.service.cancel(child_of(bench, "kernel-cadquery"))
+
+    assert wait_until(lambda: answers, 60.0)
+    parent = answers[0].handle.job_id
+    assert status_of(bench, parent) is JobStatus.failed
+    output = bench.output(parent)
+    assert output["findings"]
+    assert output["payload"]["parts"] == [
+        {"pn": "LMP-0001", "state": "cancelled"},
+        {"pn": "LMP-0002", "state": "cancelled"},
+    ]
 
 
 def test_jobs_result_on_a_child_id_returns_a_chain_finalised_envelope(benches: Any) -> None:

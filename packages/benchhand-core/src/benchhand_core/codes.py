@@ -200,6 +200,7 @@ _OWN: Mapping[str, str] = {
     "kernel.destination_refused": "a kernel request's output destination is outside its fresh request root or shared by two outputs",
     "kernel.output_alias": "two outputs of a kernel request or build have names that differ only in case, so a case-insensitive volume would keep one",
     "kernel.record_refused": "a part's build record doesn't name the staged outputs it was given, or breaks its contract or bound",
+    "kernel.reply_mismatch": "a kernel reply's stage, rows or coverage don't answer its request, so its child fails and the build stages nothing",
     "kernel.reply_too_large": "a kernel reply advertises an artifact over 1 GiB or artifacts over 4 GiB together, or a staged copy is over 1 GiB",
     "kernel.staging_failed": "the staged build couldn't be written, so the build failed and left no build.json",
     "kernel.tree_refused": "a model's product and scene trees can't be built from its record, so nothing is dispatched",
