@@ -58,6 +58,7 @@ The branch has no host side, no host half of the kit, no environments, no discov
 ### Amendment 2026-12-03
 
 - 2026-12-03: amended per spec 015 clarify Q1 (owner sign-off). The addon and lock install of the `freecad` kind is owned by spec 015's environment build, which reuses the builder policy of FR-076 (FR-032).
+- 2026-12-20: amended per the owner's decision (bhn-i4rs0) to drop numeric timing budgets. SC-006 states the cause, which is overlap and an early first response, and no longer a wall-clock bound.
 
 ### Session 2026-11-28 (analyze)
 
@@ -421,7 +422,8 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.
 - **SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.
 - **SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.
-- **SC-006**: A cold start that builds several environments has two measures: the first response time, and the warm-up completion time. Warm-up completion takes at most the time of the slowest single build plus 20%, with both measured under the same offline fixture conditions.
+- **SC-006**: A cold start that builds several environments answers its first response without waiting for any warm-up build, and runs the builds at the same time, up to the pool bound (FR-036, FR-075), so warm-up takes about the slowest single build and not the sum. A test shows it with a gated builder: every missing build is in flight at once while the start has already returned. No wall-clock duration is asserted.
+  *Amended 2026-12-20 (bhn-i4rs0).* The earlier text bounded warm-up completion at the slowest single build plus 20% and measured the first response time.
 - **SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.
 - **SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.
 - **SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.
