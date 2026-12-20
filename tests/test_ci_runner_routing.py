@@ -244,7 +244,10 @@ def test_a_selector_is_a_best_effort_call_that_may_read_the_queue(selector: str)
     # v1.8.0 ignores the App key and `min-idle`: the selectors pass neither.
     assert "secrets" not in job
     # A fixed split by job key: each heavy selector serves one shard with its own bucket, and the light class is `lint` alone.
-    assert job["with"] == {"class": "heavy" if heavy else "light", "job-key": selector.removeprefix("select-")}
+    assert job["with"] == {
+        "class": "heavy" if heavy else "light",
+        "job-key": selector.removeprefix("select-"),
+    }
     if heavy:
         assert job["if"] == TESTS_SELECTOR_IF
     else:
