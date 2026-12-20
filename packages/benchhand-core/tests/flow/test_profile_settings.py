@@ -4,8 +4,9 @@
 
 """`record.flow.profile` and `record.profile.findings` come from spec 005's profile check (spec 001, data-model.md
 RecordFacts; spec 005, FR-008, FR-009, FR-059): each answer the check reads as turning a check off or making it
-light is a setting that turns a check off, which the shipped rigor list refuses under regulated rigor, and the
-check's open findings refuse every gate from specify on. Each case reads the reference lamp-arm record, whose profile
+light is a setting that turns a check off, but only the approved profile's settings are listed, and no record field
+binds a decision to the profile it approves, so none is (fail closed). The check's open findings, regulated rigor's
+conflicts included, refuse every gate from specify on. Each case reads the reference lamp-arm record, whose profile
 answers FEA off and a light critique."""
 
 from __future__ import annotations
@@ -22,7 +23,8 @@ from benchhand_core.flow.activation import GateInputs, bindings, gate_activation
 from benchhand_core.flow.activation import open_profile_findings as profile_findings
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
-from cel.test_shipped_rule_lists import REFUSAL, _run
+from benchhand_core.record.model import cites_approval
+from cel.test_shipped_rule_lists import _run
 from cel.test_shipped_rule_lists import host as host  # noqa: F401 - the fixture
 from cel.test_shipped_rule_lists import lists as lists  # noqa: F401 - the fixture
 
@@ -32,7 +34,6 @@ from .test_transition import shipped_flow as shipped_flow  # noqa: F401 - the fi
 
 PRODUCT = "design/product.yaml"
 POLICY = "design/policy.yaml"
-OFF = {"turns_check_off": True}
 NO_OPEN_FINDINGS = "record.profile.findings.size() == 0"
 
 
@@ -54,11 +55,32 @@ def _profile(root: Path, **answers: Any) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
-def test_the_lamp_arm_profile_turns_two_checks_off_and_regulated_rigor_refuses_it(
-    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+def _cite(root: Path, decision: str) -> None:
+    path = root / PRODUCT
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["flow"]["profile"]["decision"] = decision
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        pytest.param("DR-010", id="its-own-profile-decision"),
+        pytest.param("DR-004", id="an-unrelated-accepted-decision"),
+    ],
+)
+def test_an_approving_citation_that_binds_no_profile_lists_no_setting(
+    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle], decision: str
 ) -> None:
-    assert _settings(lamp_arm) == [OFF, OFF]
-    assert _rigor(host, lists, lamp_arm, "regulated") == (REFUSAL,)
+    """The lamp-arm profile answers FEA off and a light critique. DR-010 records it, DR-004 approves the hardware's
+    sourcing and tolerances; both are accepted, so each citation approves by its status alone. No record field binds a
+    decision to the profile it approves, so neither gives a setting credit (fail closed), and a rule that tests for
+    an off setting, the rigor list's included, finds none."""
+    _cite(lamp_arm, decision)
+    assert cites_approval(decision, _record(lamp_arm).decisions)
+
+    assert _settings(lamp_arm) == []
+    assert _rigor(host, lists, lamp_arm, "regulated") == ()
     assert _rigor(host, lists, lamp_arm, "standard") == ()
 
 
@@ -113,7 +135,8 @@ def test_under_regulated_rigor_the_profile_checks_conflicts_refuse_the_gate(
     lamp_arm: Path, shipped_flow: LoadedFlow
 ) -> None:
     """The storage question answered, the lamp-arm profile check finds nothing open, so the gate's profile
-    requirement holds; a regulated policy makes each off or light answer a conflict, which refuses it."""
+    requirement holds; a regulated policy makes each off or light answer a conflict, which refuses it. This holds
+    with no setting listed: regulated rigor refuses the off answers through the profile check, not `flow.profile`."""
     _profile(lamp_arm, asked={**_asked(lamp_arm), "storage/sealed_binaries": "asked-accepted-default"})
     _storage(lamp_arm)
     assert _gate_holds(lamp_arm, shipped_flow) == ([], True)
@@ -123,6 +146,7 @@ def test_under_regulated_rigor_the_profile_checks_conflicts_refuse_the_gate(
     )
 
     conflict = {"code": "profile.conflict"}
+    assert _settings(lamp_arm) == []
     assert _gate_holds(lamp_arm, shipped_flow) == ([conflict, conflict], False)
 
 
