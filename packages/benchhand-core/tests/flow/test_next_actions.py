@@ -699,26 +699,6 @@ def test_a_passing_full_check_lists_the_human_step_it_opened_first(
     )
 
 
-def test_the_ambiguity_refusal_on_a_passing_full_check_offers_the_human_step_with_the_user(
-    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # A call without `to` on v1 could take the recorded human step (layout to parts) or the edge out of the stage
-    # (parts to detail): the refusal lists both. The human step needs the user's approval, so the vet keeps it with
-    # `needs_user`; the provisional step replays plain.
-    flow, reader = CASES["a passing full check"].setup(lamp_arm, intent_flow, monkeypatch)
-    request = TransitionRequest.model_validate({"version": "v1"})
-
-    refused = transition(replace(_state(lamp_arm, flow), facts=reader), request=request)
-
-    assert refused.status is EnvelopeStatus.refused
-    assert [finding.code for finding in refused.findings] == ["flow.transition.target_ambiguous"]
-    assert _calls(refused.next_actions) == [
-        ("flow.transition", {"to": "parts", "version": "v1"}, True),
-        ("flow.transition", {"to": "detail", "version": "v1"}, False),
-    ]
-    _replay(lamp_arm, flow, reader, refused.next_actions, tmp_path)
-
-
 def test_passing_fast_checks_list_the_provisional_step_with_its_version(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -2358,8 +2358,8 @@
         "file": "specs/001-flow-engine-gate-policy/spec.md",
         "line": 625,
         "ref": "SC-007",
-        "text_sha256": "31ef9f1a3030472e0a9f83463309a1ef2743023af934631477a9878d0ad67e2c",
-        "text": "**SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user. *Amended 2026-12-20.* The proof is a table of distinct guidance and refusal cases, not every gate state at 100%: the 17 literal guidance rows, and a literal row for each distinct refusal (a missing step, a missing approval or stale view, the human step after a full pass, a provisional or absent full check on the other version, a pending VOID on the old and the new version, a VOID the user asks for, and the holds and the hand edit that offer no step). Each row pins the refusal's findings and the action's tool, arguments and `needs_user`, and replays the action once. The sweep of every target and request shape in each gate state is dropped.",
+        "text_sha256": "f0d5a2669b9a061d85692cfe83b056775c80402e2ea2620d587eff5ed1c5ad26",
+        "text": "**SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user. *Amended 2026-12-20.* The proof is a table of distinct guidance and refusal cases, not every gate state at 100%: the 17 literal guidance rows, and a literal row for each distinct refusal (a missing step, a missing approval or stale view, the human step after a full pass, a provisional or absent full check on the other version, a pending VOID on the old and the new version, a VOID the user asks for, and the holds and the hand edit that offer no step). Each row pins the refusal's findings and the action's tool, arguments and `needs_user`, and every emitted transition is replayed once on a fresh copy. The sweep of every target and request shape in each gate state is dropped.",
         "spec": "001"
       },
       "report_only": false

@@ -122,7 +122,8 @@ lists the human gate with `needs_user` true; passing fast checks list the provis
 `needs_user` false.
 
 *Amended 2026-12-20.* The suite is a table of distinct guidance and refusal cases (17 literal guidance rows and one
-literal row per distinct refusal, each replayed once), not every gate state at 100% (SC-007).
+literal row per distinct refusal; every refusal row pins its output and every emitted transition is replayed once on
+a fresh copy), not every gate state at 100% (SC-007).
 
 ## 8. The stage check (B8; US7; SC-008)
 
