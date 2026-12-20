@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -37,11 +38,11 @@ from benchhand_cad_app_freecad.runner import (
     job_environment,
     job_folders,
     read_result,
-    site_folder,
 )
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
 from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
+from freecad_stand_in import make_environment
 
 RUN = "race-run"
 VALID: dict[str, Any] = {
@@ -221,7 +222,10 @@ def test_job_main_without_a_spec_writes_nothing_and_exits_non_zero(tmp_path: Pat
 def test_job_environment_drops_every_python_and_freecad_variable_of_the_provider(tmp_path: Path) -> None:
     """FR-067: the provider's own environment, as spec 010 gave it, less ``PYTHON*`` and ``FREECAD*``, then the
     job's own values."""
-    folders = job_folders(tmp_path, site_folder())
+    environment = make_environment(tmp_path / "env")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    folders = job_folders(scratch, environment)
     provider = {
         "PATH": "/usr/bin",
         "HOME": "/home/ada",
@@ -234,16 +238,17 @@ def test_job_environment_drops_every_python_and_freecad_variable_of_the_provider
         "FREECAD_USER_DATA": "/home/ada/.local/share/FreeCAD",
     }
 
-    assert job_environment(provider, folders, tmp_path / "spec.json") == {
+    assert job_environment(provider, folders, scratch / "spec.json", environment) == {
         "PATH": "/usr/bin",
         "HOME": "/home/ada",
         "BENCHHAND_ENV_KEY": "k",
-        "PYTHONPATH": str(site_folder()),
-        "FREECAD_USER_HOME": str(tmp_path / "user"),
-        "FREECAD_USER_DATA": str(tmp_path / "data"),
-        "FREECAD_USER_TEMP": str(tmp_path / "temp"),
-        "TMPDIR": str(tmp_path / "temp"),
-        "BENCHHAND_FREECAD_JOB_SPEC": str(tmp_path / "spec.json"),
+        "PYTHONPATH": str(environment / "site"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "FREECAD_USER_HOME": str(scratch / "user"),
+        "FREECAD_USER_DATA": str(scratch / "data"),
+        "FREECAD_USER_TEMP": str(scratch / "temp"),
+        "TMPDIR": str(scratch / "temp"),
+        "BENCHHAND_FREECAD_JOB_SPEC": str(scratch / "spec.json"),
         "QT_QPA_PLATFORM": "offscreen",
     }
 
@@ -251,25 +256,30 @@ def test_job_environment_drops_every_python_and_freecad_variable_of_the_provider
 def test_job_folders_of_a_built_environment_copy_the_user_template_and_link_mod(tmp_path: Path) -> None:
     """FR-069: in a built ``freecad`` environment the job's user folder starts from ``user/`` and its data folder's
     ``Mod`` is ``Mod/``; the environment itself isn't written."""
-    environment = tmp_path / "env"
-    (environment / "site").mkdir(parents=True)
-    (environment / "user").mkdir()
+    environment = make_environment(tmp_path / "env")
     (environment / "user" / "user.cfg").write_text("<FCParameters/>\n")
     (environment / "Mod" / "SheetMetal").mkdir(parents=True)
+    before = sorted(path.relative_to(environment).as_posix() for path in environment.rglob("*"))
     scratch = tmp_path / "scratch"
     scratch.mkdir()
 
-    folders = job_folders(scratch, environment / "site")
+    folders = job_folders(scratch, environment)
 
     assert (folders["FREECAD_USER_HOME"] / "user.cfg").read_text() == "<FCParameters/>\n"
     assert (folders["FREECAD_USER_DATA"] / "Mod").resolve() == (environment / "Mod").resolve()
-    assert sorted(path.name for path in environment.rglob("*")) == [
-        "Mod",
-        "SheetMetal",
-        "site",
-        "user",
-        "user.cfg",
-    ]
+    assert sorted(path.relative_to(environment).as_posix() for path in environment.rglob("*")) == before
+
+
+@pytest.mark.parametrize("missing", ["site", "user", "Mod"])
+def test_a_folder_that_is_not_a_built_environment_runs_no_job(tmp_path: Path, missing: str) -> None:
+    """Fail closed: a folder without ``site/``, ``user/`` or ``Mod/`` isn't a selected environment."""
+    environment = make_environment(tmp_path / "env")
+    shutil.rmtree(environment / missing)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+
+    with pytest.raises(ValueError, match=f"no {missing}/ folder"):
+        job_folders(scratch, environment)
 
 
 SLEEPS = [sys.executable, "-c", "import time; time.sleep(60)"]
@@ -291,9 +301,19 @@ def scratch_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return folder
 
 
+@pytest.fixture
+def environment(tmp_path: Path) -> Path:
+    """The selected environment the jobs of these tests run under."""
+    return make_environment(tmp_path / "selected")
+
+
 @pytest.mark.parametrize("starting", [False, True], ids=["idle", "a start in progress"])
 def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_reaped(
-    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], starting: bool
+    scratch_in: Path,
+    environment: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    starting: bool,
 ) -> None:
     """Four running jobs whose watchdogs aren't reaped in time, while another call's start holds the lock or not:
     every group is signalled before the first reap, and the wait for the lock, the reaps and the removals share one
@@ -310,7 +330,7 @@ def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_rea
 
     monkeypatch.setattr(runner._Job, "reap", reaps)
     jobs = runner._Jobs()
-    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(4)]
+    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in), environment)[1] for _ in range(4)]
     release = threading.Event()
     if starting:
         held = threading.Event()
@@ -378,12 +398,12 @@ def _hold(jobs: runner._Jobs, held: threading.Event, release: threading.Event) -
 
 
 def test_end_jobs_names_the_folders_it_leaves(
-    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    scratch_in: Path, environment: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """When the deadline passes before the removals, the folders stay and one stderr line names them."""
     monkeypatch.setattr(runner, "EXIT_SECONDS", 0.0)
     jobs = runner._Jobs()
-    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(2)]
+    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in), environment)[1] for _ in range(2)]
     try:
         jobs.end_all()
     finally:
@@ -397,21 +417,18 @@ def test_end_jobs_names_the_folders_it_leaves(
 
 @pytest.mark.parametrize("ending", ["finish", "end_jobs"])
 def test_a_read_only_folder_copied_from_the_user_template_goes_with_the_scratch_folder(
-    tmp_path: Path, scratch_in: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+    tmp_path: Path, scratch_in: Path, ending: str
 ) -> None:
     """A read-only folder holding a file in the user template is copied with its mode (FR-069); the scratch folder
     is still removed whole, when the call ends and at the exit (FR-068)."""
-    environment = tmp_path / "env"
-    (environment / "site").mkdir(parents=True)
-    (environment / "Mod").mkdir()
+    environment = make_environment(tmp_path / "env")
     locked = environment / "user" / "locked"
-    locked.mkdir(parents=True)
+    locked.mkdir()
     (locked / "user.cfg").write_text("<FCParameters/>\n")
     locked.chmod(0o555)
-    monkeypatch.setattr(runner, "site_folder", lambda: environment / "site")
     jobs = runner._Jobs()
     try:
-        _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+        _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in), environment)
         assert stat.S_IMODE((job.folder / "user" / "locked").stat().st_mode) == 0o555
         if ending == "finish":
             jobs.finish(job)

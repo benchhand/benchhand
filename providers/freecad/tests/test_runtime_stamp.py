@@ -28,8 +28,10 @@ from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.tools.provider_cli import provider_cli_body
 from freecad_stand_in import (
     CAD_APP,
+    ENVIRONMENT_VARIABLE,
     World,
     host_over,
+    make_environment,
     make_stand_in,
     private_state,  # noqa: F401 - an autouse fixture
 )
@@ -46,12 +48,6 @@ FASTENERS = {
 }
 OTHER_COMMIT = "0123456789abcdef0123456789abcdef01234567"
 
-ADDONS_MODULE = """\
-from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
-
-ADDONS = tuple(RuntimeAddon.model_validate(addon) for addon in {addons!r})
-"""
-
 
 @pytest.fixture
 def worlds() -> Iterator[list[World]]:
@@ -61,14 +57,17 @@ def worlds() -> Iterator[list[World]]:
         world.host.close()
 
 
-def stamp_of_a_probe(
-    root: Path, worlds: list[World], version: str = "1.1.4", addons: tuple[dict[str, str], ...] = ()
+def stamp_of_a_probe(  # noqa: PLR0913 - the session's folder, its worlds, the FreeCAD version and the addons
+    root: Path,
+    worlds: list[World],
+    monkeypatch: pytest.MonkeyPatch,
+    version: str = "1.1.4",
+    addons: tuple[dict[str, str], ...] = (),
 ) -> dict[str, Any]:
     """The stamp of one ``provider.cli`` call of ``freecad probe`` in a fresh session, under a stand-in FreeCAD
-    ``version`` whose environment holds ``addons``."""
-    stand_in = make_stand_in(
-        root / "freecad", version, modules={"freecad_test_addons": ADDONS_MODULE.format(addons=list(addons))}
-    )
+    ``version``, in the selected environment whose record holds ``addons``."""
+    stand_in = make_stand_in(root / "freecad", version)
+    monkeypatch.setenv(ENVIRONMENT_VARIABLE, str(make_environment(root / "environment", addons=addons)))
     world = host_over(root / "world", stand_in, manifest=MANIFEST, name="freecad")
     worlds.append(world)
     entries = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_bytes())["tools"]
@@ -85,24 +84,28 @@ def stamp_of_a_probe(
     return ProvenanceStamp.model_validate(result.provenance).to_wire()
 
 
-def test_runtime_report_reaches_the_stamp(tmp_path: Path, worlds: list[World]) -> None:
-    stamp = stamp_of_a_probe(tmp_path, worlds, addons=(SHEET_METAL, FASTENERS))
+def test_runtime_report_reaches_the_stamp(
+    tmp_path: Path, worlds: list[World], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stamp = stamp_of_a_probe(tmp_path, worlds, monkeypatch, addons=(SHEET_METAL, FASTENERS))
 
     (provider,) = stamp["providers"]
     assert (provider["name"], provider["version"]) == ("freecad", "0.0.0")
     assert provider["runtime"] == {"name": "freecad", "version": "1.1.4", "addons": [FASTENERS, SHEET_METAL]}
 
 
-def test_stamp_follows_the_runtime_report(tmp_path: Path, worlds: list[World]) -> None:
+def test_stamp_follows_the_runtime_report(
+    tmp_path: Path, worlds: list[World], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """FR-053, FR-058: the same arguments, input bytes and provider code in four sessions. Equal reports give equal
     stamps; one other addon commit, or another FreeCAD version, gives a stamp that differs in the runtime report
     only."""
     addons = (SHEET_METAL, FASTENERS)
     moved = (SHEET_METAL, {**FASTENERS, "commit": OTHER_COMMIT})
-    first = stamp_of_a_probe(tmp_path / "first", worlds, addons=addons)
-    again = stamp_of_a_probe(tmp_path / "again", worlds, addons=addons)
-    other_commit = stamp_of_a_probe(tmp_path / "commit", worlds, addons=moved)
-    other_version = stamp_of_a_probe(tmp_path / "version", worlds, "1.1.5", addons)
+    first = stamp_of_a_probe(tmp_path / "first", worlds, monkeypatch, addons=addons)
+    again = stamp_of_a_probe(tmp_path / "again", worlds, monkeypatch, addons=addons)
+    other_commit = stamp_of_a_probe(tmp_path / "commit", worlds, monkeypatch, addons=moved)
+    other_version = stamp_of_a_probe(tmp_path / "version", worlds, monkeypatch, "1.1.5", addons)
 
     assert again == first
     assert other_commit != first

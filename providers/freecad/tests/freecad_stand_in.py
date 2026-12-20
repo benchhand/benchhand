@@ -9,6 +9,10 @@ script with the arguments after it, with its own module folder first on ``sys.pa
 ``Version()`` gives the version it was made with, and whose every read is noted in ``version-reads.log`` beside it.
 The ``cad_app`` folder of these tests is on that path too, as the FreeCAD environment's ``site/`` would be.
 
+The test-only providers learn the selected ``freecad`` environment from ``ENVIRONMENT_VARIABLE``, which the test sets
+before the provider starts: the host's own hand-off of the environment is spec 010's ``bhn-5lyd``, not built here.
+``make_environment`` makes a built-looking one: ``site/``, ``user/``, ``Mod/`` and the addon record.
+
 ``host_over`` builds spec 010's real ``ProviderHost`` the way the server does, from a ``benchhand.toml`` that lists a
 copy of a test manifest, and with a locator that finds the stand-in as a ``supported`` FreeCAD.
 """
@@ -38,6 +42,7 @@ TESTS = Path(__file__).resolve().parent
 CAD_APP = TESTS / "cad_app"
 TEST_MANIFEST = CAD_APP / "freecad-test.toml"
 NAME = "freecad-test"
+ENVIRONMENT_VARIABLE = "BENCHHAND_FREECAD_TEST_ENVIRONMENT"
 WAIT = 60.0
 GONE_WITHIN = 5.0
 
@@ -77,18 +82,14 @@ class StandIn:
         return [int(line) for line in self.reads.read_text().split()]
 
 
-def make_stand_in(
-    folder: Path, version: str = "1.1.4", modules: Mapping[str, str] | None = None, extra: Iterable[Path] = ()
-) -> StandIn:
-    """A stand-in FreeCAD ``version`` in ``folder``, with ``modules`` (name to source) beside its ``FreeCAD``."""
+def make_stand_in(folder: Path, version: str = "1.1.4", extra: Iterable[Path] = ()) -> StandIn:
+    """A stand-in FreeCAD ``version`` in ``folder``."""
     lib, bin_folder = folder / "lib", folder / "bin"
     lib.mkdir(parents=True)
     bin_folder.mkdir()
     reads = folder / "version-reads.log"
     parts = [*version.split("."), "45912 (Git)", "2026/05/01 10:00:00", "main", "abc123"]
     (lib / "FreeCAD.py").write_text(FREECAD_MODULE.format(log=str(reads), parts=parts))
-    for name, source in (modules or {}).items():
-        (lib / f"{name}.py").write_text(source)
     program = bin_folder / "freecadcmd"
     path = [str(lib), str(CAD_APP), *(str(each) for each in extra)]
     program.write_text(STAND_IN.format(python=sys.executable, path=path))
@@ -192,13 +193,34 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
     return World(root, host)
 
 
+ADDONS_FILE = "addons.json"
+
+
+def make_environment(folder: Path, who: str = "default", addons: Iterable[Mapping[str, str]] = ()) -> Path:
+    """A built-looking ``freecad`` environment in ``folder``: ``site/`` with the module ``env_marker`` (``WHO`` is
+    ``who``), ``Mod/Marker/`` with the module ``addon_marker`` (the same), ``user/`` and the record of ``addons``."""
+    (folder / "site").mkdir(parents=True)
+    (folder / "site" / "env_marker.py").write_text(f"WHO = {who!r}\n")
+    (folder / "Mod" / "Marker").mkdir(parents=True)
+    (folder / "Mod" / "Marker" / "addon_marker.py").write_text(f"WHO = {who!r}\n")
+    (folder / "user").mkdir()
+    (folder / ADDONS_FILE).write_text(json.dumps(list(addons)))
+    return folder
+
+
+def default_environment(tmp_path: Path) -> Path:
+    """The environment every test's provider runs under unless the test selects another."""
+    return tmp_path / "default-environment"
+
+
 @pytest.fixture(autouse=True)
 def private_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Keep the user's state, cache and home folders in the test's own folder."""
+    """Keep the user's state, cache and home folders in the test's own folder, and select the default environment."""
     for name in ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME"):
         monkeypatch.setenv(name, str(tmp_path / "home" / name.lower()))
     for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_CACHE_DIR", "BENCHHAND_PREBUILT_ENVS", "FREECADCMD"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(ENVIRONMENT_VARIABLE, str(make_environment(default_environment(tmp_path))))
 
 
 def is_alive(pid: int) -> bool:

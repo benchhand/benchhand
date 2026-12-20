@@ -18,7 +18,10 @@ The steps fill the builder's partial folder:
 
 - ``site/``: the lock's packages, hash-pinned, for FreeCAD's Python (``site_packages.install_packages``);
 - ``Mod/<addon>/``: each addon, from its commit archive (``addons.install_addons``);
-- ``user/``: the template of the FreeCAD user folder, empty.
+- ``user/``: the template of the FreeCAD user folder, empty;
+- ``addons.json``: the addons the environment holds, each ``{url, commit}`` as ``Common.Runtime.RuntimeAddon`` has it,
+  sorted by url. The provider reads its runtime report's addons from it (``benchhand_cad_app_freecad``), so the
+  report names what this environment holds and nothing a caller supplies.
 
 The built folder is never written again, and nothing here touches the FreeCAD install or the user's own FreeCAD
 folders: the tag read only runs the interpreter, with a whole environment of its own and FreeCAD's user folders
@@ -31,12 +34,14 @@ build runs when the environment is warmed or first needed, never as a ``setup`` 
 
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
 from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, PinnedFile
 
 from benchhand_core.freecad.addons import MOD_FOLDER, addon_folders, install_addons
@@ -63,6 +68,8 @@ from benchhand_core.providers.environments.runner import Bounds, ProgressCallbac
 
 SITE_FOLDER = "site"
 USER_FOLDER = "user"
+ADDONS_FILE = "addons.json"
+"""The file of the environment's root that lists its addons (``RuntimeAddon`` entries, sorted by url)."""
 DEFAULT_ADDON_FETCH_TIMEOUT_S = float(
     next(e for e in LIMITS if e.name == "freecad.addon_fetch_timeout_s").default
 )
@@ -123,6 +130,17 @@ class FreecadSteps:
             build_due=context.due,
         )
         (partial / USER_FOLDER).mkdir()
+        (partial / ADDONS_FILE).write_text(addons_record(self.addons))
+
+
+def addons_record(addons: tuple[FreecadAddon, ...]) -> str:
+    """The text of ``addons.json`` for ``addons``: a JSON list of ``RuntimeAddon`` entries sorted by url, the url as
+    the key reads it (without a trailing ``/``)."""
+    entries = sorted(
+        (RuntimeAddon(url=addon.url.rstrip("/"), commit=addon.commit) for addon in addons),
+        key=lambda entry: entry.url,
+    )
+    return json.dumps([entry.model_dump(mode="json", by_alias=True, exclude_none=True) for entry in entries])
 
 
 def resolve_freecad_environment(

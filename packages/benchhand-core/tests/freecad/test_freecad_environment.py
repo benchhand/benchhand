@@ -14,6 +14,7 @@ it does for any provider."""
 from __future__ import annotations
 
 import hashlib
+import json
 import shutil
 import sys
 import threading
@@ -29,6 +30,7 @@ from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, Pi
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.freecad.addons import AddonFailure
 from benchhand_core.freecad.environment import (
+    ADDONS_FILE,
     FreecadEnvironment,
     JobFolders,
     build_freecad_environment,
@@ -192,7 +194,9 @@ def test_the_built_environment_holds_both_addons_at_their_commits_and_the_locked
 
     assert built.built is True
     assert built.path == environments_folder(world.builder.cache) / built.key.digest
-    assert sorted(path.name for path in built.path.iterdir()) == ["Mod", MARKER_FILE, "site", "user"]
+    assert sorted(path.name for path in built.path.iterdir()) == sorted(
+        [ADDONS_FILE, MARKER_FILE, "Mod", "site", "user"]
+    )
     assert (built.path / "Mod/FreeCAD_SheetMetal/COMMIT").read_text() == SHEETMETAL[2]
     assert (built.path / "Mod/FreeCAD_Assembly4/COMMIT").read_text() == ASSEMBLY4[2]
     assert (built.path / "Mod/FreeCAD_SheetMetal/InitGui.py").read_text() == "# FreeCAD_SheetMetal\n"
@@ -200,6 +204,22 @@ def test_the_built_environment_holds_both_addons_at_their_commits_and_the_locked
     assert "TAG = 'py3-none-any'" in (built.path / "site/purepkg/__init__.py").read_text()
     assert (built.path / MARKER_FILE).read_text().count(built.key.digest) == 1
     assert world.entries() == [built.key.digest, f"{built.key.digest}.lock"]
+
+
+def test_the_built_environment_records_its_addons_sorted_by_url_for_the_provider_to_report(
+    world: World,
+) -> None:
+    """The provider's runtime report names the addons from this record (``benchhand_cad_app_freecad``), so it holds
+    each addon's url and commit as ``common/runtime`` has them, sorted by url, whatever the manifest's order."""
+    data = world.serve(SHEETMETAL, ASSEMBLY4)
+
+    built = world.build(world.environment(data))
+
+    assert json.loads((built.path / ADDONS_FILE).read_text()) == [
+        {"url": f"https://github.com/{owner}/{repo}", "commit": commit}
+        for owner, repo, commit in sorted((ASSEMBLY4, SHEETMETAL), key=lambda each: each[1])
+    ]
+    assert ADDONS_FILE == "addons.json"
 
 
 def test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added(world: World) -> None:

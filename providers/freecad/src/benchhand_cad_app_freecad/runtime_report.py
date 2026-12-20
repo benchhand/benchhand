@@ -9,13 +9,18 @@ The report is a ``Common.Runtime.RuntimeReport``. ``RuntimeReporter.report()`` r
 call and gives the same report to every call after it, so a second hook call doesn't read the version again. The
 addons are the ones the provider's environment holds; the report lists them sorted by url.
 
-``main()`` builds it once for the process, before it serves, and ``initialize`` sends it (``provider.py``).
+``environment_addons(environment)`` reads the addons from the selected ``freecad`` environment's ``addons.json``, the
+record its build wrote (``benchhand_core.freecad.environment``), so the report names what that environment holds and
+nothing a caller supplies. ``main()`` builds the report once for the process, before it serves, and ``initialize``
+sends it (``provider.py``).
 """
 
 from __future__ import annotations
 
+import json
 import threading
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon, RuntimeReport
@@ -24,6 +29,8 @@ NAME = "freecad"
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 """The published schema of the report. The generated model's patterns don't carry every rule of the contract, such
 as a URL's ban on control characters, so the report is checked against the schema itself."""
+ADDONS_FILE = "addons.json"
+"""The record of an environment's addons at its root: a JSON list of ``RuntimeAddon`` entries."""
 VERSION_PARTS = 3
 """``FreeCAD.Version()`` starts with the major, minor and patch numbers."""
 
@@ -36,6 +43,20 @@ def freecad_version() -> str:
     if len(parts) < VERSION_PARTS or not all(parts):
         raise ValueError(f"FreeCAD.Version() has no major, minor and patch parts: {parts}")
     return ".".join(parts)
+
+
+def environment_addons(environment: Path) -> tuple[RuntimeAddon, ...]:
+    """The addons the selected ``freecad`` environment ``environment`` holds, from its ``addons.json``. A missing,
+    unreadable or invalid record raises ``ValueError``: an environment that names no addons isn't taken to hold
+    none."""
+    path = environment / ADDONS_FILE
+    try:
+        entries = json.loads(path.read_text())
+        if not isinstance(entries, list):
+            raise ValueError("it isn't a list")
+        return tuple(RuntimeAddon.model_validate(entry) for entry in entries)
+    except (OSError, ValueError) as error:  # a pydantic ValidationError is a ValueError
+        raise ValueError(f"the environment's addon record {path} can't be read: {error}") from None
 
 
 class RuntimeReporter:

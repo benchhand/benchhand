@@ -18,11 +18,12 @@ from typing import Any
 
 import pytest
 from benchhand_cad_app_freecad import EXIT_NO_RUNTIME
-from benchhand_cad_app_freecad.runtime_report import RuntimeReporter
+from benchhand_cad_app_freecad.runtime_report import ADDONS_FILE, RuntimeReporter, environment_addons
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
+from benchhand_core.freecad.environment import ADDONS_FILE as BUILT_ADDONS_FILE
 from benchhand_provider import contract, framing
-from freecad_stand_in import make_stand_in
+from freecad_stand_in import make_environment, make_stand_in
 
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -219,6 +220,55 @@ def test_a_freecad_whose_version_cant_be_read_starts_no_provider() -> None:
     assert done.returncode == EXIT_NO_RUNTIME
     assert done.stdout == b""
     assert b"no runtime report, so the provider doesn't start: No module named 'FreeCAD'" in done.stderr
+
+
+def test_the_addons_are_the_selected_environments_record_the_build_writes(tmp_path: Path) -> None:
+    """The provider reads the file that the environment build writes (``benchhand_core.freecad.environment``)."""
+    environment = make_environment(
+        tmp_path / "env", addons=[{"url": SHEET_METAL.url, "commit": SHEET_METAL.commit}]
+    )
+
+    assert ADDONS_FILE == BUILT_ADDONS_FILE == "addons.json"
+    assert environment_addons(environment) == (SHEET_METAL,)
+
+
+@pytest.mark.parametrize(
+    "record",
+    [None, "", "not json", '{"url": "https://x.test"}', '[{"url": "https://x.test"}]'],
+    ids=["missing", "empty", "not json", "not a list", "no commit"],
+)
+def test_an_environment_whose_addon_record_cant_be_read_names_no_addons(
+    tmp_path: Path, record: str | None
+) -> None:
+    """Fail closed: an environment that names no addons isn't taken to hold none."""
+    environment = make_environment(tmp_path / "env")
+    if record is None:
+        (environment / ADDONS_FILE).unlink()
+    else:
+        (environment / ADDONS_FILE).write_text(record)
+
+    with pytest.raises(ValueError, match="addon record"):
+        environment_addons(environment)
+
+
+def test_a_provider_under_an_environment_with_no_addon_record_starts_no_provider(tmp_path: Path) -> None:
+    """``main(environment)`` exits before it serves, as it does for a FreeCAD with no version."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    environment = make_environment(tmp_path / "env")
+    (environment / ADDONS_FILE).unlink()
+    entry = f"import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main({str(environment)!r})"
+
+    done = subprocess.run(
+        [str(stand_in.freecadcmd), "-c", entry],
+        input=framing.encode_frame(framing.dumps(INITIALIZE)),
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == EXIT_NO_RUNTIME
+    assert done.stdout == b""
+    assert b"no runtime report, so the provider doesn't start: the environment's addon record" in done.stderr
 
 
 def test_no_stub_is_left_in_the_provider() -> None:
