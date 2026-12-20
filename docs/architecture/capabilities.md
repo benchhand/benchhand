@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 114 (56 planned, 52 proposed, 6 dropped). CLI commands: 35 (7 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (7 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -580,10 +580,10 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `preview.part` | [draft-preview](#draft-preview) | read | not yet defined | not yet defined | sync-or-job | none | P5 | planned | plan: `docs/design-plan.md:374` | – |
 | `preview.serve` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | `viewer.py serve`, `viewer.py gallery`, `serve.py` |
 | `preview.stop` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | `viewer.py stop` |
-| `project.check_profile` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py check` |
+| `project.check_profile` | [project-profile](#project-profile) | read | `project/profile.schema.json#/$defs/ProjectCheckProfileInput` | `project/profile.schema.json#/$defs/ProfileCheck` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp:57` | `flow_profile.py check` |
 | `project.open` | [project-session](#project-session) | read | `server/project-open.schema.json` | `server/project-open.schema.json#/$defs/ProjectOpenPayload` | sync | none | P3 | planned | contract: `contracts/server/project-open.tsp:15` | – |
-| `project.questions` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py questions` |
-| `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
+| `project.questions` | [project-profile](#project-profile) | read | `project/profile.schema.json#/$defs/ProjectQuestionsInput` | `project/profile.schema.json#/$defs/ProfileQuestions` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp:25` | `flow_profile.py questions` |
+| `project.record_profile` | [project-profile](#project-profile) | write | `project/profile.schema.json` | `project/profile.schema.json#/$defs/RecordedProfile` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp:41` | `flow_profile.py record` |
 | `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp:22` | – |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
 | `recheck.stamp` | [design-recheck](#design-recheck) | write | `recheck/stamp.schema.json` | `record/recheck-stamp.schema.json` | sync | none | P3 | planned | contract: `contracts/recheck/stamp.tsp:16` | `stamp.py` |
@@ -639,7 +639,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read`, `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
 | [part-sdk](#part-sdk) | `sdk://describe` | – | – | `sdk.describe` | P4 | plan: `docs/design-plan.md:366` |
 | [viewer](#viewer) | – | – | `ui://benchhand/viewer` | `viewer.show`, `preview.serve` | P5 | plan: `docs/design-plan.md:342` |
-| [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions` (candidate), `project.record_profile` (candidate) | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
+| [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions`, `project.record_profile` | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
 | [docs-index](#docs-index) | `docs://` | – | – | `docs.get` (candidate) | P3 | study: `lane8-agentcad.md section 6, item 5` |
 
 ## CLI commands
@@ -768,7 +768,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (101)
+### Missing interfaces (98)
 
 #### Capabilities with no MCP tool (17)
 
@@ -794,7 +794,7 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 None.
 
-#### Tools with no contract (80)
+#### Tools with no contract (77)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -842,9 +842,6 @@ None.
 - `preview.part`: input and output
 - `preview.serve`: input and output
 - `preview.stop`: input and output
-- `project.check_profile`: input and output
-- `project.questions`: input and output
-- `project.record_profile`: input and output
 - `record.add_bom_row`: input and output
 - `record.add_evidence`: input and output
 - `record.add_interface`: input and output
@@ -943,7 +940,7 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (83)
+### Proposals awaiting approval (80)
 
 #### Proposed capabilities (12)
 
@@ -960,7 +957,7 @@ None.
 - [concept-overlay](#concept-overlay) (P5): design: `docs/adr/0030-concept-overlay.md:1`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (52)
+#### Proposed tools (49)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -992,9 +989,6 @@ None.
 - `parts.search` ([standards-parts-data](#standards-parts-data), study)
 - `parts.show` ([standards-parts-data](#standards-parts-data), study)
 - `policy.get` ([gate-policy](#gate-policy), catalogue)
-- `project.check_profile` ([project-profile](#project-profile), catalogue)
-- `project.questions` ([project-profile](#project-profile), catalogue)
-- `project.record_profile` ([project-profile](#project-profile), catalogue)
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.

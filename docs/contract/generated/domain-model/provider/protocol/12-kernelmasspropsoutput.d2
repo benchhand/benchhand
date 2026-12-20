@@ -28,6 +28,29 @@ direction: right
     "centre_mm": "number[3]" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__KernelPartDiagnostics": {
+  class: aggregate
+  label: "KernelPartDiagnostics"
+  "provider_protocol__KernelPartDiagnostics": {
+    class: owned
+    label: "KernelPartDiagnostics  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "status": "KernelPartStatus = pass|fail" { constraint: "req" }
+    "seconds": "number"
+    "error": "object"
+    "warnings": "KernelText[0..64]" { constraint: "req" }
+  }
+  "provider_protocol__KernelPartDiagnostics__error": {
+    class: owned
+    label: "KernelPartDiagnostics.error  «type»"
+    shape: sql_table
+    "code": "KernelCode" { constraint: "req" }
+    "message": "KernelText" { constraint: "req" }
+    "file": "string"
+    "line": "integer"
+  }
+}
 "aggregate__provider_protocol__CliRunParams": {
   class: aggregate
   label: "CliRunParams"
@@ -89,24 +112,6 @@ direction: right
   "step": "AbsPath" { constraint: "req" }
   "manufactureStep": "AbsPath"
 }
-"provider_protocol__KernelBuildPartResult": {
-  class: owned
-  label: "KernelBuildPartResult  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "status": "enum pass|fail" { constraint: "req" }
-  "error": "string"
-  "seconds": "number"
-}
-"provider_protocol__CadAppUnfoldInput": {
-  class: owned
-  label: "CadAppUnfoldInput  «type»"
-  shape: sql_table
-  "step": "AbsPath" { constraint: "req" }
-  "kFactor": "number" { constraint: "req" }
-  "dxf": "AbsPath" { constraint: "req" }
-  "flatStep": "AbsPath"
-}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
@@ -119,6 +124,7 @@ direction: right
 }
 
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }

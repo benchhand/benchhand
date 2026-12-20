@@ -1841,6 +1841,8 @@ LOWERED = '[providers.timeouts]\n"kernel/build" = 8\n'
 HELD_SECONDS = 2.0
 SHORT = '[providers.timeouts]\n"kernel/build" = 6\n'
 HEADROOM = 4.5  # under the 6 s deadline, the cutoff comes 1.5 s after the call
+FAR_SECONDS = 600.0
+FAR = f'[providers.timeouts]\n"kernel/build" = {int(FAR_SECONDS)}\n'  # a cutoff so far that no wait of a test reaches it
 
 
 def params_of(name: str, **given: str) -> dict[str, Any]:
@@ -2072,10 +2074,11 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
 def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The pipe takes nothing of the frame for 0.8 s, then room comes, before the 1.5 s cutoff. The frame is made
-    # again before each try, so its budget is no more than what the call had left at its first try, less the time
-    # up to the last try that found the pipe full. Made at the first try, it would be about 0.8 s over that. The
-    # bound is read off the same clock, so a slow runner moves it with the budget.
+    # The pipe takes nothing of the frame for 0.8 s, then room comes. The deadline is far, so a slow runner can't
+    # bring the cutoff before the room does. The frame is made again before each try, so its budget is no more than
+    # what the call had left at its first try, less the time up to the last try that found the pipe full. Made at
+    # the first try, it would be about 0.8 s over that. The bound is read off the same clock, so a slow runner
+    # moves it with the budget.
     take = connection_module._write_nonblocking
     began: list[float] = []
     last_full: list[float] = []
@@ -2089,7 +2092,7 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
         return take(stream, view)
 
     monkeypatch.setattr(connection_module, "_write_nonblocking", full_for_a_while)
-    host = seam_host(tmp_path, site, project=SHORT)
+    host = seam_host(tmp_path, site, project=FAR)
     try:
         with call_lease(host, "synth") as lease:
             outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
@@ -2101,7 +2104,7 @@ def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_t
     assert len(began) > 1  # it tried again
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
     assert last_full
-    assert 0 < budget < began[0] + (6.0 - HEADROOM) - last_full[-1]
+    assert 0 < budget < began[0] + (FAR_SECONDS - HEADROOM) - last_full[-1]
 
 
 # ---------------------------------------------------------------------------- the input-file report (FR-066, C4)

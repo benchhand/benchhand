@@ -8,14 +8,20 @@ It declares only what the shipped manifest declares: the kind ``cli`` and its ``
 is defined here (FR-032), and the provider isn't resident (FR-043). Until the probe's body lands (spec 015, T018),
 ``probe`` answers coverage ``unknown`` with that reason, never a pass.
 
-The runtime report (FreeCAD's version and its addons' commits, ``runtime_report.py``) is built once per process but
-not sent: ``initialize`` carries no ``runtime`` until the stub in ``make_provider`` is swapped (FR-033, FR-058).
+``make_provider(runtime)`` sends ``runtime``, the process's runtime report (FreeCAD's version and its addons' commits,
+``runtime_report.py``), in its ``initialize`` reply. Spec 010's host keeps it for the process and spec 011's
+provenance step copies it into the stamp's provider entry (FR-033, FR-050, FR-058).
+
+Its exit runs the job runner's ``end_jobs`` first, so a host that goes away mid-request leaves no FreeCAD job and no
+scratch folder behind (FR-047, FR-068).
 """
 
 from __future__ import annotations
 
 from importlib.metadata import version
+from pathlib import Path
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import Status
 from benchhand_provider import (
     CliRunParams,
@@ -27,8 +33,13 @@ from benchhand_provider import (
     ProviderOptions,
 )
 
+from benchhand_cad_app_freecad.runner import end_jobs
+
 NAME = "freecad"
 PROBE = "probe"
+CODE_ROOT = Path(__file__).resolve().parent
+"""What the code digest covers: this package. ``freecadcmd -c`` runs the entry with no ``__main__`` file, so the
+runtime's default, the entry module's package, names nothing."""
 
 
 def probe(_params: CliRunParams, _ctx: Context) -> HookResultBase:
@@ -36,14 +47,16 @@ def probe(_params: CliRunParams, _ctx: Context) -> HookResultBase:
     return HookResultBase(coverage=Coverage(status=Status.unknown, reason=reason), artifacts=[])
 
 
-def make_provider() -> Provider:
-    """The provider with its ``probe`` entry registered, as the manifest lists it."""
+def make_provider(runtime: RuntimeReport | None = None) -> Provider:
+    """The provider with its ``probe`` entry registered, as the manifest lists it, whose ``initialize`` reply sends
+    ``runtime``; ``main()`` gives it the process's report."""
     provider = Provider(
         NAME,
         version("benchhand-freecad"),
         ProviderOptions(needs=Needs(freecad=True, chromium=False, network=False), max_in_flight=1),
+        code_roots=[CODE_ROOT],
+        runtime=runtime,
     )
     provider.cli(PROBE)(probe)
-    # STUB(bhn-5jsi2): the runtime report stays in this process (FR-058). The swap builds the report with
-    # `RuntimeReporter(addons).report()` and passes it as `Provider(..., runtime=report)`, so that `initialize` sends it.
+    provider.at_exit(end_jobs)
     return provider

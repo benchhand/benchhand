@@ -4,7 +4,8 @@
 
 """The runtime report of the FreeCAD provider (spec 015, FR-033, FR-058; research R13; task T016).
 
-The report is built in process from a stand-in ``FreeCAD`` module, because the workspace environment has no FreeCAD.
+The report is built in process from a stand-in ``FreeCAD`` module, because the workspace environment has no FreeCAD,
+and the provider process runs under a stand-in ``freecadcmd`` (``freecad_stand_in.py``).
 """
 
 from __future__ import annotations
@@ -13,12 +14,15 @@ import subprocess
 import sys
 import types
 from pathlib import Path
+from typing import Any
 
 import pytest
+from benchhand_cad_app_freecad import EXIT_NO_RUNTIME
 from benchhand_cad_app_freecad.runtime_report import RuntimeReporter
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
 from benchhand_provider import contract, framing
+from freecad_stand_in import make_stand_in
 
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -78,13 +82,27 @@ def test_report_with_no_addons_has_an_empty_list(freecad: StandInFreeCAD) -> Non
     }
 
 
-def test_report_is_built_once_per_process(freecad: StandInFreeCAD) -> None:
+def test_report_is_built_once_per_reporter(freecad: StandInFreeCAD) -> None:
     reporter = RuntimeReporter([FASTENERS])
 
     first, second = reporter.report(), reporter.report()
 
     assert second is first
     assert freecad.reads == 1
+
+
+def test_a_report_whose_addon_url_holds_a_control_character_is_refused_and_not_kept(
+    freecad: StandInFreeCAD,
+) -> None:
+    """The generated model's URL pattern lets U+0001 through; the published schema doesn't (common/url)."""
+    broken = RuntimeAddon(url="https://github.com/shaise/FreeCAD\u0001SheetMetal", commit=SHEET_METAL.commit)
+    reporter = RuntimeReporter([broken])
+
+    with pytest.raises(ValueError, match="breaks common/runtime: .*/addons/0/url"):
+        reporter.report()
+    with pytest.raises(ValueError, match="breaks common/runtime"):
+        reporter.report()  # nothing was kept: the next call checks again
+    assert freecad.reads == 2
 
 
 def test_a_failed_version_read_builds_no_report_and_the_next_call_reads_again(
@@ -100,41 +118,65 @@ def test_a_failed_version_read_builds_no_report_and_the_next_call_reads_again(
     assert reporter.report().version == "1.1.4"
 
 
-def test_initialize_carries_no_runtime_field_and_validates_against_the_protocol() -> None:
-    """The shipped provider's entry point under plain Python, not freecadcmd: no extra field (FR-058)."""
-    request = {
-        "jsonrpc": "2.0",
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "protocolVersion": 1,
-            "host": {"name": "benchhand", "version": "0"},
-            "capabilities": {"hooks": ["cli"], "features": ["progress", "cancel", "artifacts"]},
-            "limits": {},
-        },
-    }
-    provider = subprocess.Popen(
-        [sys.executable, "-m", "benchhand_cad_app_freecad"],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    assert provider.stdin is not None
-    assert provider.stdout is not None
+INITIALIZE = {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "method": "initialize",
+    "params": {
+        "protocolVersion": 1,
+        "host": {"name": "benchhand", "version": "0"},
+        "capabilities": {"hooks": ["cli"], "features": ["progress", "cancel", "artifacts"]},
+        "limits": {},
+    },
+}
+SHIPPED_ENTRY = "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"
+"""The code the shipped manifest's command gives ``freecadcmd -c``."""
+
+
+class Session:
+    """One provider process on pipes, spoken to frame by frame."""
+
+    def __init__(self, command: list[str]) -> None:
+        self.process = subprocess.Popen(
+            command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+
+    def send(self, message: dict[str, Any]) -> None:
+        assert self.process.stdin is not None
+        self.process.stdin.write(framing.encode_frame(framing.dumps(message)))
+        self.process.stdin.flush()
+
+    def reply(self) -> dict[str, Any]:
+        assert self.process.stdout is not None
+        body = framing.read_frame(self.process.stdout, lambda: framing.DEFAULT_MAX_MESSAGE_BYTES)
+        assert body is not None, self.close()
+        return framing.loads_strict(body)
+
+    def close(self) -> bytes:
+        """End the process; its standard error."""
+        self.process.kill()
+        _, stderr = self.process.communicate()
+        return stderr
+
+
+def probe_request(request_id: int, root: Path) -> dict[str, Any]:
+    params = {"projectRoot": str(root), "outDir": str(root), "input": {"command": "probe", "args": []}}
+    return {"jsonrpc": "2.0", "id": request_id, "method": "cli/run", "params": params}
+
+
+def test_initialize_carries_the_runtime_report_and_validates_against_the_protocol(tmp_path: Path) -> None:
+    """The shipped entry point under a stand-in ``freecadcmd`` of FreeCAD 1.1.4: ``initialize`` sends the report
+    (FR-033), and the reply is a valid ``InitializeResult``."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    session = Session([str(stand_in.freecadcmd), "-c", SHIPPED_ENTRY])
     try:
-        provider.stdin.write(framing.encode_frame(framing.dumps(request)))
-        provider.stdin.flush()
-        body = framing.read_frame(provider.stdout, lambda: framing.DEFAULT_MAX_MESSAGE_BYTES)
+        session.send(INITIALIZE)
+        result = session.reply()["result"]
     finally:
-        provider.kill()
-        provider.wait()
-        provider.stdin.close()
-        provider.stdout.close()
-    assert body is not None
-    result = framing.loads_strict(body)["result"]
+        session.close()
 
     assert contract.check("InitializeResult", result) == []
-    assert "runtime" not in result
+    assert result["runtime"] == {"name": "freecad", "version": "1.1.4", "addons": []}
     # codeDigest is left out when the code can't be covered (an editable install), so it isn't part of the check
     assert sorted(set(result) - {"codeDigest"}) == [
         "features",
@@ -143,10 +185,43 @@ def test_initialize_carries_no_runtime_field_and_validates_against_the_protocol(
         "needs",
         "protocolVersion",
         "provider",
+        "runtime",
     ]
 
 
-def test_the_stub_that_will_send_the_report_names_its_swap_bead() -> None:
+def test_the_runtime_report_is_built_once_per_process(tmp_path: Path) -> None:
+    """Across ``initialize`` and two ``probe`` calls, the provider process reads FreeCAD's version once."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    session = Session([str(stand_in.freecadcmd), "-c", SHIPPED_ENTRY])
+    try:
+        session.send(INITIALIZE)
+        assert "result" in session.reply()
+        session.send({"jsonrpc": "2.0", "method": "initialized", "params": {}})
+        for request_id in (2, 3):
+            session.send(probe_request(request_id, tmp_path))
+            assert session.reply()["result"]["coverage"]["status"] == "unknown"
+    finally:
+        session.close()
+
+    assert stand_in.version_reads() == [session.process.pid]
+
+
+def test_a_freecad_whose_version_cant_be_read_starts_no_provider() -> None:
+    """Under plain Python there is no ``FreeCAD`` module: the provider exits before it serves, and sends nothing."""
+    done = subprocess.run(
+        [sys.executable, "-m", "benchhand_cad_app_freecad"],
+        input=framing.encode_frame(framing.dumps(INITIALIZE)),
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert done.returncode == EXIT_NO_RUNTIME
+    assert done.stdout == b""
+    assert b"no runtime report, so the provider doesn't start: No module named 'FreeCAD'" in done.stderr
+
+
+def test_no_stub_is_left_in_the_provider() -> None:
     stubs = [
         f"{path.name}: {line.strip()}"
         for path in sorted(SOURCE.rglob("*.py"))
@@ -154,5 +229,4 @@ def test_the_stub_that_will_send_the_report_names_its_swap_bead() -> None:
         if "STUB(" in line
     ]
 
-    assert len(stubs) == 1
-    assert stubs[0].startswith("provider.py: # STUB(bhn-5jsi2): ")
+    assert stubs == []

@@ -71,6 +71,7 @@ import "./model/diff.tsp";
 import "./model/export.tsp";
 import "./model/inspect.tsp";
 import "./policy/contribution.tsp";
+import "./project/profile.tsp";
 import "./provider/cli.tsp";
 import "./provider/freecad-job.tsp";
 import "./provider/manifest.tsp";
