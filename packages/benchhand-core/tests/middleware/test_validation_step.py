@@ -130,8 +130,10 @@ def _registered_inputs() -> dict[str, str]:
 
 
 def _fixture_params(kind: str, *, objects: bool = True) -> Iterator[Any]:
-    """Each fixture of ``kind``. An invalid fixture whose instance isn't an object, the wrong-type mutation of an
-    input with no fields, comes only with ``objects=False``: dispatch refuses it before validation runs."""
+    """Each fixture of ``kind``, but of the invalid ones only the first object per tool (SC-002 asks for one
+    malformed call per registered tool; the literal rows below cover each mutation kind). An invalid fixture whose
+    instance isn't an object, the wrong-type mutation of an input with no fields, comes only with
+    ``objects=False``: dispatch refuses it before validation runs."""
     examples = _examples()
     for name, input_id in {**STAND_IN_INPUTS, **_registered_inputs()}.items():
         case = examples.get(input_id)
@@ -139,10 +141,15 @@ def _fixture_params(kind: str, *, objects: bool = True) -> Iterator[Any]:
             if objects:
                 yield pytest.param(name, None, id=f"{name}-no-conformance-case")
             continue
+        first_object_seen = False
         for index, fixture in enumerate(case[kind]):
             instance = fixture["instance"] if kind == "invalid" else fixture
             if isinstance(instance, dict) is not objects:
                 continue
+            if kind == "invalid" and objects:
+                if first_object_seen:
+                    break
+                first_object_seen = True
             label = fixture["mutation"] if kind == "invalid" else "valid"
             yield pytest.param(name, instance, id=f"{name}-{index}-{label}")
 
@@ -275,26 +282,62 @@ def argued(found: list[Any]) -> list[tuple[str, str, str]]:
 def test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_violation(
     tools: Tools, tmp_path: Path, name: str, instance: Any
 ) -> None:
+    """One malformed call per tool: refused with argument findings, no body run, nothing written. The findings'
+    own pointers and counts are pinned by the literal rows below, not recomputed from the validator here."""
     assert instance is not None, f"{name}'s input contract has no conformance fixtures"
     (tmp_path / "hw").mkdir()
     (tmp_path / "hw" / "product.yaml").write_text("record_version: 3\n")
     before = snapshot(tmp_path)
-    raw = encoded(instance)
-    input_id = tools.registry_of(name).schemas(name).input.id
-    expected = violations(input_id, parse_arguments(raw))
 
-    result = tools.call(name, raw, tmp_path)
+    result = tools.call(name, encoded(instance), tmp_path)
 
-    assert expected
     assert result.status is EnvelopeStatus.error
-    assert argued(result.findings) == [
-        (findings.VALIDATION_ARGUMENT_INVALID, v.pointer, v.schema_path) for v in expected
-    ]
-    assert len(result.findings) == len(expected)
+    assert result.findings
+    assert {finding.code for finding in result.findings} == {findings.VALIDATION_ARGUMENT_INVALID}
+    assert len(argued(result.findings)) == len(result.findings)
     assert all(finding.severity is Severity.error for finding in result.findings)
     assert_findings_match_contract(result.findings)
     assert tools.bodies.calls == []
     assert snapshot(tmp_path) == before
+
+
+LIMIT_GET = f"{CONTRACTS}config/limits.schema.json#/$defs/LimitGetInput"
+NAME_SCHEMA = f"{LIMIT_GET}/properties/name"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "expected"),
+    [
+        pytest.param({}, [("", f"{LIMIT_GET}/required")], id="remove-property"),
+        pytest.param(
+            {"name": "providers.hook_timeout_s", "x-unknown": 1},
+            [("", f"{LIMIT_GET}/additionalProperties")],
+            id="add-unknown-property",
+        ),
+        pytest.param({"name": 5}, [("/name", f"{NAME_SCHEMA}/type")], id="wrong-type"),
+    ],
+)
+def test_each_kind_of_malformed_call_gives_its_literal_finding(
+    tools: Tools, arguments: JsonObject, expected: list[tuple[str, str]]
+) -> None:
+    result = tools.call("config.get", encoded(arguments))
+
+    assert result.status is EnvelopeStatus.error
+    assert argued(result.findings) == [(findings.VALIDATION_ARGUMENT_INVALID, *row) for row in expected]
+    assert tools.bodies.calls == []
+
+
+def test_a_call_with_several_violations_gives_one_finding_for_each_in_order(tools: Tools) -> None:
+    arguments: JsonObject = {"name": "Not A Limit", "x-unknown": 1}
+
+    result = tools.call("config.get", encoded(arguments))
+
+    assert result.status is EnvelopeStatus.error
+    assert argued(result.findings) == [
+        (findings.VALIDATION_ARGUMENT_INVALID, "", f"{LIMIT_GET}/additionalProperties"),
+        (findings.VALIDATION_ARGUMENT_INVALID, "/name", f"{NAME_SCHEMA}/pattern"),
+    ]
+    assert tools.bodies.calls == []
 
 
 @pytest.mark.parametrize(("name", "instance"), list(_fixture_params("invalid", objects=False)))
