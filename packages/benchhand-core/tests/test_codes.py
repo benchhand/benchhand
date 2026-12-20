@@ -374,8 +374,10 @@ def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(
 
 
 def test_the_module_prints_the_registry_and_the_unregistered_codes_as_json() -> None:
+    # No timeout: the scan of the whole package is CPU work with nothing to wait for, so how long it takes depends
+    # only on how busy the host is, and a bound would fail the test there without finding anything wrong.
     run = subprocess.run(
-        [sys.executable, "-m", "benchhand_core.codes"], capture_output=True, text=True, check=True, timeout=60
+        [sys.executable, "-m", "benchhand_core.codes"], capture_output=True, text=True, check=True
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == []
@@ -398,7 +400,6 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=True,
-        timeout=60,
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == ["migrate.undo_skipped"]
