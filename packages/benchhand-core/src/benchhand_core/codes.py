@@ -647,6 +647,7 @@ _OWN: Mapping[str, str] = {
     "tool.write_read_only": "a write tool is read-only",
     "chain.audit.failed": "the audit step failed",
     "chain.provenance.failed": "the provenance step failed",
+    "chain.result.already_cut": "a tool body returned a result that already carries the cut's marks, so the result is withheld",
     "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
     "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
     "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
