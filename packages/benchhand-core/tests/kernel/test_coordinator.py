@@ -27,7 +27,7 @@ import textwrap
 import threading
 import time
 from collections import Counter
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 from dataclasses import replace
 from importlib.resources import files
@@ -70,7 +70,7 @@ from jsonschema import Draft202012Validator
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
 from kernel.build_bench import BUILD_CALL as BENCH_CALL
-from kernel.build_bench import INPUTS, Bench, order, stored_part
+from kernel.build_bench import INPUTS, Bench, order, part, part_key, sha, stored_part
 
 BUILD_JOBS = "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json"
 BUILD_CALL: dict[str, Any] = {
@@ -728,14 +728,19 @@ def test_a_build_that_ends_inside_the_sync_window_returns_the_parent_jobs_finali
     assert (bench.staging(job_id) / "build.json").is_file()
 
 
-def test_a_child_result_that_fails_its_contract_fails_the_parent(benches: Any) -> None:
-    bench = benches(cadquery={"bad_output": True}, build123d=HOLD)
+@pytest.mark.parametrize("coverage", [{}, {"coverage": "fail"}])
+def test_a_child_result_that_fails_its_contract_fails_the_child_and_the_parent(
+    benches: Any, coverage: dict[str, Any]
+) -> None:
+    """A reply that can't be projected onto ``BuildJobResult`` fails its child, whatever its coverage says."""
+    bench = benches(cadquery={"bad_output": True, **coverage}, build123d=HOLD)
 
     answer = bench.start()
 
     parent = answer.handle.job_id
     child = child_of(bench, "kernel-cadquery")
     assert answer.handle.status is JobStatus.failed
+    assert status_of(bench, child) is JobStatus.failed
     assert [f["code"] for f in bench.service.kept_result(child).result["findings"]] == [
         "chain.job.output_invalid"
     ]
@@ -822,23 +827,70 @@ def test_a_large_row_mismatch_names_the_first_differing_row_and_the_counts() -> 
     assert "row 1 answers LMP-2999 where the request asked for LMP-0000" in message
 
 
-@pytest.mark.parametrize(
-    ("requested", "call"),
-    [
-        (("LMP-0001", "LMP-0002"), ["LMP-0001", "LMP-0002"]),  # a requested part left out of dispatch
-        (("LMP-0001",), ["LMP-0001", "LMP-0002"]),  # an order that drops a part the call names
-    ],
-)
-def test_a_build_that_doesnt_hold_every_requested_part_fails_and_writes_no_build_json(
-    benches: Any, requested: tuple[str, ...], call: list[str]
+def _two_orders(root: Path) -> BuildOrder:
+    """``LMP-0001`` in a ``PartOrder`` to each provider, requested once."""
+    built = order(root, ("LMP-0001", "kernel-cadquery"), trees=False)
+    return replace(built, parts=(*built.parts, part("LMP-0001", "kernel-build123d", root)))
+
+
+def _reusing(keys: tuple[str | None, str | None] | None = None) -> Callable[[Path], BuildOrder]:
+    """A build of ``LMP-0001`` that reuses its stored build123d build, whose stored and current keys are ``keys``."""
+    stored = stored_part("LMP-0001", keys=keys)
+    return lambda _root: BuildOrder(requested=("LMP-0001",), reused=(stored,), inputs=INPUTS)
+
+
+def _one(root: Path) -> BuildOrder:
+    return order(root, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+
+ONE = {**BENCH_CALL, "parts": ["LMP-0001"]}
+ALL = {"idempotency_key": "build:all"}
+REFUSED_ORDERS: dict[str, tuple[Callable[[Path], BuildOrder], dict[str, Any]]] = {
+    "an empty order for a build-all call": (lambda _root: BuildOrder(requested=(), inputs=INPUTS), ALL),
+    "a requested part twice": (lambda root: replace(_one(root), requested=("LMP-0001", "LMP-0001")), ALL),
+    "a duplicate part across two orders": (_two_orders, ONE),
+    "a part in an order and a reuse": (
+        lambda root: replace(_one(root), reused=(stored_part("LMP-0001"),)),
+        ONE,
+    ),
+    "a requested part left out of dispatch": (
+        lambda root: replace(_one(root), requested=("LMP-0001", "LMP-0002")),
+        {**BENCH_CALL, "parts": ["LMP-0001", "LMP-0002"]},
+    ),
+    "an order that drops a part the call names": (_one, {**BENCH_CALL, "parts": ["LMP-0001", "LMP-0002"]}),
+    "a part built that isn't requested": (
+        lambda root: replace(order(root, trees=False), requested=("LMP-0001",)),
+        ONE,
+    ),
+    "a request for another part": (
+        lambda root: replace(
+            _one(root), parts=(replace(part("LMP-0002", "kernel-cadquery", root), pn="LMP-0001"),)
+        ),
+        ONE,
+    ),
+    "a part built with another kernel than the call's": (_one, {**ONE, "kernel": "build123d"}),
+    "reuse with the wrong kernel": (_reusing(), {**ONE, "kernel": "cadquery"}),
+    "unkeyed reuse": (_reusing((None, None)), ONE),
+    "reuse whose key isn't the current one": (_reusing((part_key("LMP-0001"), sha(b"another key"))), ONE),
+    "reuse with no current key": (_reusing((part_key("LMP-0001"), None)), ONE),
+}
+
+
+@pytest.mark.parametrize("case", list(REFUSED_ORDERS))
+def test_an_order_that_breaks_the_rule_fails_before_any_child_and_writes_no_build_json(
+    benches: Any, case: str
 ) -> None:
-    """Publication needs the built and reused parts to be exactly the requested ones, as the call names them."""
+    """``order_refusal``: the requested parts are the call's, non-empty and each once; dispatch and reuse split them
+    exactly; a reused record names the call's kernel and carries the current key. Otherwise nothing starts."""
     bench = benches()
-    built = replace(order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False), requested=requested)
+    made, call = REFUSED_ORDERS[case]
 
-    answer = bench.start(built, {**BENCH_CALL, "parts": call})
+    answer = bench.start(made(bench.project), call)
 
-    assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    output = assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert bench.children() == []
+    assert bench.requests() == []
+    assert {row["state"] for row in output["payload"]["parts"]} <= {"not_run"}
 
 
 @pytest.mark.parametrize("readback", [{"valid": False}, {"solids_match": False}])

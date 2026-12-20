@@ -11,7 +11,9 @@ record after the checks before dispatch and the reuse keys, the call's context a
 starts the parent it chooses between waiting and ``pending`` from ``estimate_seconds``, the parts left to build and
 whether an assembly request is needed, with no kernel call: over ``SYNC_WINDOW_SECONDS`` it returns the parent's
 handle at once (``Pending``), otherwise it waits for the parent's end and returns its finalised result, the bytes
-that ``jobs.result`` serves (``Waited``). Both run the one parent-job path.
+that ``jobs.result`` serves (``Waited``). Both run the one parent-job path. The coordinator trusts no order: it
+checks each with ``order_refusal`` first, and an order that fails it starts a parent that fails with
+``kernel.build_failed`` before any child starts, staging nothing.
 
 The parent's work, ``_Build``, runs on a thread of this process (004 FR-056): it reports 0 for a build that
 published and 1 for any other end. It makes the build's staging folder when it is launched, through spec 003's
@@ -64,7 +66,7 @@ import os
 import shutil
 import threading
 import time
-from collections import deque
+from collections import Counter, deque
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
@@ -79,6 +81,7 @@ from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, Pro
 from benchhand_contracts.models.kernel.build_jobs_schema import BuildJobResult
 from benchhand_contracts.models.kernel.settings_schema import KernelSettings
 from benchhand_contracts.models.provider.protocol_schema import ExportTree
+from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from pydantic import JsonValue, ValidationError
 
 from benchhand_core.envelope.builder import ResultParts, build
@@ -94,7 +97,7 @@ from benchhand_core.jobs import (
 from benchhand_core.jobs.finalise import FINISHED_STATUSES, ResultFinaliser
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.work import WaitTimedOut, WorkLauncher
-from benchhand_core.kernel import staging
+from benchhand_core.kernel import keys, staging
 from benchhand_core.kernel.jobs import (
     ASSEMBLE_KIND,
     BUILD_JOB_MISMATCH,
@@ -135,6 +138,7 @@ __all__ = [
     "WorkerBound",
     "assembling_provider",
     "estimate_seconds",
+    "order_refusal",
 ]
 
 log = logging.getLogger("benchhand.kernel")
@@ -239,6 +243,84 @@ def estimate_seconds(order: BuildOrder) -> float:
         for parts in order.by_provider().values()
     ]
     return max(rounds, default=0) * PART_SECONDS + (ASSEMBLY_SECONDS if order.trees else 0.0)
+
+
+# --- the rule for an order, checked before any dispatch -----------------------------------------------------------
+
+
+def _named(pn: str) -> str:
+    """A part number as a diagnostic names it, cut short so an odd one keeps the report small."""
+    return str(pn)[:64]
+
+
+def _selection_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> str | None:
+    """Why the order's requested parts aren't the call's selection: none, a part twice, or other parts than the
+    call names, in its order. Whether a call without ``parts`` requests every part of the record is the body's
+    (T024): the coordinator doesn't read the record."""
+    requested = order.requested
+    if not requested:
+        return "the build's order requests no part"
+    if len(set(requested)) != len(requested):
+        return "the build's order requests a part twice"
+    explicit = arguments.get("parts")
+    if explicit is not None and (not isinstance(explicit, list) or tuple(explicit) != requested):
+        return "the build's order doesn't request the parts the call names, in the call's order"
+    return None
+
+
+def _partition_refusal(order: BuildOrder) -> str | None:
+    """Why the parts to build and the reused parts don't split the requested parts exactly: each requested part
+    in exactly one ``PartOrder`` or one reuse, nothing else, and each ``PartOrder`` asking for its own part."""
+    placed = Counter([part.pn for part in order.parts] + [part.pn for part in order.reused])
+    twice = next((pn for pn, count in placed.items() if count > 1), None)
+    if twice is not None:
+        return f"the build's order builds or reuses {_named(twice)} more than once"
+    missing = next((pn for pn in order.requested if pn not in placed), None)
+    if missing is not None:
+        return f"the build's order neither builds nor reuses {_named(missing)}, which it requests"
+    if len(placed) != len(order.requested):
+        return "the build's order builds or reuses a part it doesn't request"
+    asked = next((part.pn for part in order.parts if part.request.get("pn") != part.pn), None)
+    if asked is not None:
+        return f"the build's order sends a request for another part under {_named(asked)}"
+    return None
+
+
+def _reuse_refusal(part: BuiltPart, kernel: JsonValue) -> str | None:
+    """Why the stored build ``part`` doesn't earn reuse: its record isn't one of this part, names another kernel
+    than the call's, or has no part key equal to the current one (an absent key never matches, FR-059)."""
+    artifact = part.artifacts.get(staging.PART_BUILD)
+    try:
+        record = PartBuildRecord.model_validate_json(artifact.data) if artifact is not None else None
+    except ValidationError:
+        record = None
+    if record is None or record.pn != part.pn:
+        return f"the stored build of {_named(part.pn)} has no record of that part, so it isn't reused"
+    if kernel is not None and record.kernel.name.value != kernel:
+        return (
+            f"the stored build of {_named(part.pn)} was built with {record.kernel.name.value}, not {kernel}"
+        )
+    if not keys.matches(record.part_key, part.part_key):
+        return f"the stored build of {_named(part.pn)} has no part key equal to the current one, so it isn't reused"
+    return None
+
+
+def _kernel_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> str | None:
+    """Why a part to build or a reused part doesn't answer the call's kernel or the part's current key."""
+    kernel = arguments.get("kernel")
+    if kernel is not None and any(part.request.get("kernel") != kernel for part in order.parts):
+        return f"the build's order builds a part with a kernel other than {kernel}, which the call names"
+    return next((why for why in (_reuse_refusal(part, kernel) for part in order.reused) if why), None)
+
+
+def order_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> str | None:
+    """Why the ``model.build`` call ``arguments`` can't run ``order``, or None: the one rule an order passes before
+    any child starts (FR-004, FR-064). The requested parts are the call's selection, non-empty and each once; the
+    parts to build and the reused parts split them exactly; a reused part's record names the call's kernel and
+    carries the current part key. An order that fails it is refused, never re-planned: that is the body's (T024)."""
+    return (
+        _selection_refusal(arguments, order) or _partition_refusal(order) or _kernel_refusal(arguments, order)
+    )
 
 
 @dataclass(frozen=True)
@@ -472,7 +554,7 @@ class _Prepared:
         try:
             BuildJobResult.model_validate(document)
         except ValidationError:
-            return None, False, ChildOutcome()  # no output: the chain finalises it chain.job.output_invalid
+            return None, True, ChildOutcome()  # no output: the chain finalises it chain.job.output_invalid
         if outcome.coverage != "pass":
             return self._not_passing(document, matched, outcome.coverage)
         return json.dumps(document).encode(), False, ChildOutcome(document, matched)
@@ -572,12 +654,12 @@ class _Build:
         coordinator: BuildCoordinator,
         order: BuildOrder,
         context: CallContext,
-        arguments: Mapping[str, JsonValue],
+        refusal: str | None = None,
     ) -> None:
         self._coordinator = coordinator
         self._service = coordinator.service
         self._order = order
-        self._arguments = arguments
+        self._refusal = refusal
         self._context = context
         self._state = threading.RLock()
         self._done = threading.Event()
@@ -669,7 +751,7 @@ class _Build:
 
     def _run(self) -> None:
         try:
-            if self._running() and self._parts() and self._assemble():
+            if self._running() and self._admitted() and self._parts() and self._assemble():
                 self._report_progress()  # before publication: a cancel then holds the service's lock
                 self._stage()
         except _Stopped:
@@ -693,6 +775,14 @@ class _Build:
             if status is not JobStatus.queued:
                 return False
             time.sleep(POLL_SECONDS / 5)
+
+    def _admitted(self) -> bool:
+        """Whether the order passed ``order_refusal`` at the start; an order that didn't fails the build before any
+        child starts."""
+        if self._refusal is None:
+            return True
+        self._fail([error(BUILD_FAILED, self.path, self._refusal)])
+        return False
 
     def _check_stop(self) -> None:
         with self._state:
@@ -883,7 +973,9 @@ class _Build:
             if not self._parts_passed(child):
                 return False
         if not findings:
-            findings = [error(BUILD_FAILED, self.path, f"the child job {child.job_id} ended {status.value}")]
+            findings = self._envelope_findings(child)[1] or [
+                error(BUILD_FAILED, self.path, f"the child job {child.job_id} ended {status.value}")
+            ]
         self._mark_failed(child, status, findings[0])
         self._fail(findings)
         return False
@@ -952,7 +1044,7 @@ class _Build:
 
     def _payload(self) -> dict[str, Any]:
         with self._state:
-            reused = {part.pn for part in self._order.reused}
+            reused = {part.pn for part in self._order.reused} if self._refusal is None else set()
             cancelled = {pn for child in self._children if child.cancelled for pn in child.prepared.names}
             rows = [self._row(pn, reused, cancelled) for pn in self._order.requested]
             assembly = "built" if self._assembled else "not_run"
@@ -995,16 +1087,8 @@ class _Build:
 
     def _unaccounted(self) -> str | None:
         """Why the build can't publish what it holds, or None: the built and the reused parts must be exactly the
-        requested parts, each once, and the order must request what the call's explicit arguments name."""
+        requested parts, each once. ``order_refusal`` checked the order at the start; this is the second line."""
         requested = self._order.requested
-        if len(set(requested)) != len(requested):
-            return "the build's order requests a part twice"
-        explicit = self._arguments.get("parts")
-        if explicit is not None and (not isinstance(explicit, list) or tuple(explicit) != requested):
-            return "the build's order doesn't request the parts the call names, in the call's order"
-        kernel = self._arguments.get("kernel")
-        if kernel is not None and any(part.request.get("kernel") != kernel for part in self._order.parts):
-            return f"the build's order builds a part with a kernel other than {kernel}, which the call names"
         held = [part.pn for part in self._order.reused] + list(self._built)
         if sorted(held) == sorted(requested):
             return None
@@ -1112,9 +1196,11 @@ class BuildCoordinator:
         finaliser: ResultFinaliser,
     ) -> Waited | Pending | Refused:
         """Start the parent build of the ``model.build`` call ``arguments``, choosing to wait or not before the
-        start (FR-016). A refused start, such as ``jobs.too_many_running``, is returned as it is."""
-        wait = estimate_seconds(order) <= SYNC_WINDOW_SECONDS
-        launcher: WorkLauncher = _Build(self, order, context, arguments).launch
+        start (FR-016). A refused start, such as ``jobs.too_many_running``, is returned as it is. An order that fails
+        ``order_refusal`` starts a parent that fails before any child starts, and the call waits for it."""
+        refusal = order_refusal(arguments, order)
+        wait = refusal is not None or estimate_seconds(order) <= SYNC_WINDOW_SECONDS
+        launcher: WorkLauncher = _Build(self, order, context, refusal).launch
         outcome = start_job(self.service, parent_start(arguments, launcher, finaliser=finaliser))
         if isinstance(outcome, Refused):
             return outcome

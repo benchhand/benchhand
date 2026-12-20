@@ -142,12 +142,21 @@ def artifact(name: str, role: str, data: bytes) -> VerifiedArtifact:
     return VerifiedArtifact(name, "application/octet-stream", role, len(data), sha(data), data)
 
 
-def stored_part(pn: str) -> BuiltPart:
-    """A part a stored build stands in for, with its STEP, GLB and record."""
+def part_key(pn: str) -> str:
+    """The current part key of ``pn`` in these tests."""
+    return sha(f"key {pn}".encode())
+
+
+def stored_part(
+    pn: str, kernel: str = "build123d", keys: tuple[str | None, str | None] | None = None
+) -> BuiltPart:
+    """A part a stored build stands in for, with its STEP, GLB and record, built with ``kernel``. ``keys`` is the
+    part key its record carries and the current one, both ``part_key(pn)`` unless given; None is no key."""
+    stored, current = keys or (part_key(pn), part_key(pn))
     step, glb = f"ISO-10303-21; stored {pn}".encode(), f"glTF stored {pn}".encode()
-    record = {
+    record: dict[str, Any] = {
         "pn": pn,
-        "kernel": {"name": "build123d", "version": "1.0.0"},
+        "kernel": {"name": kernel, "version": "1.0.0"},
         "outputs": [
             {"path": f"parts/{pn}.step", "sha256": sha(step), "step_data_sha256": sha(b"data of " + step)},
             {"path": f"parts/{pn}.glb", "sha256": sha(glb)},
@@ -162,12 +171,14 @@ def stored_part(pn: str) -> BuiltPart:
         "glb": {"faces": 6, "edges_node": 1},
         "warnings": [],
     }
+    if stored is not None:
+        record["part_key"] = stored
     artifacts = {
         "step": artifact(f"parts/{pn}/part.step", "step", step),
         "glb": artifact(f"parts/{pn}/part.glb", "glb", glb),
         "part-build": artifact(f"parts/{pn}/build.json", "part-build", json.dumps(record).encode()),
     }
-    return BuiltPart(pn, sha(f"model {pn}".encode()), artifacts, None, "A")
+    return BuiltPart(pn, sha(f"model {pn}".encode()), artifacts, current, "A")
 
 
 def context(project: Path) -> CallContext:
