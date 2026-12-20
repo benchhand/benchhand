@@ -539,50 +539,43 @@ class StatementLog:
 
         monkeypatch.setattr(JobsStateDatabase, "connect", traced)
 
-    def on_the_jobs_table(self) -> list[str]:
-        return [sql for sql in self.statements if "FROM jobs" in sql]
-
 
 def status_statements(
     project: Path, pids: Pids, services: ExitStack, monkeypatch: pytest.MonkeyPatch, size: int
 ) -> tuple[str, list[str]]:
-    """The asked id and the statements on the jobs table that one `job_status` of a fresh service runs, over a
-    journal of `size` rows."""
+    """The asked id and every statement the journal's connections run for one `job_status` of a fresh service,
+    over a journal of `size` rows. The trace starts after startup and is not filtered: a read of any table
+    that the call adds shows in it."""
     ids = fill_journal(project, pids, size)
     log = StatementLog(monkeypatch)
     service = open_service(project, services)
     log.statements.clear()
     asked = ids[size // 2]
     assert isinstance(job_status(service, asked), Answered)
-    return asked, log.on_the_jobs_table()
+    return asked, list(log.statements)
 
 
-def test_a_status_call_reads_only_the_row_of_the_job_it_asks_for(
-    project: Path, pids: Pids, services: ExitStack, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """SC-009: the work of a status call is one row, however many the journal holds. It runs one statement on the
-    jobs table, that row's by its primary key, and the plan of that statement is a search and not a scan."""
-    asked, statements = status_statements(project, pids, services, monkeypatch, JOURNAL_ROWS)
-    assert len(statements) == 1
-    (read,) = statements
-    assert read.endswith(f"FROM jobs WHERE job_id = '{asked}'")
-    with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
-        plan = [row[3] for row in connection.execute(f"EXPLAIN QUERY PLAN {read}")]
-    assert plan == ["SEARCH jobs USING INDEX sqlite_autoindex_jobs_1 (job_id=?)"]
-
-
-def test_a_status_call_runs_the_same_statements_over_a_small_journal_and_a_large_one(
+def test_a_status_call_reads_only_the_row_of_the_job_it_asks_for_over_a_small_journal_and_a_large_one(
     tmp_path: Path, pids: Pids, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """SC-009: the statements don't grow with the journal, so a status call is not linear in its rows."""
+    """SC-009: the work of a status call is one row, however many the journal holds. Its whole statement trace
+    is one statement, that row's by its primary key, the plan of that statement is a search and not a scan, and
+    the statements are the same over a small journal and a large one. No housekeeping statement is allowed: a
+    second read, of the jobs table or any other, fails the test."""
     runs = []
     for name, size in (("few", FEW_ROWS), ("many", JOURNAL_ROWS)):
         project = tmp_path / name
         project.mkdir()
         with ExitStack() as services:
             asked, statements = status_statements(project, pids, services, monkeypatch, size)
-        runs.append([sql.replace(asked, "ID") for sql in statements])
-    assert runs[0] == runs[1] and len(runs[0]) == 1
+        assert len(statements) == 1, statements
+        (read,) = statements
+        assert read.endswith(f"FROM jobs WHERE job_id = '{asked}'"), statements
+        with closing(sqlite3.connect(project / ".benchhand" / "state.sqlite")) as connection:
+            plan = [row[3] for row in connection.execute(f"EXPLAIN QUERY PLAN {read}")]
+        assert plan == ["SEARCH jobs USING INDEX sqlite_autoindex_jobs_1 (job_id=?)"], (size, plan)
+        runs.append(read.replace(asked, "ID"))
+    assert runs[0] == runs[1]
 
 
 # -- the finding table -----------------------------------------------------------------------------------------------

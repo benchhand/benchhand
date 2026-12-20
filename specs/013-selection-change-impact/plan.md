@@ -77,9 +77,11 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
   selection inputs changed, so spec 001's 100 ms transition estimate doesn't include it (see [Refresh cost and
   the write boundary](#refresh-cost-and-the-write-boundary));
 - one impact comparison against a sealed version whose work grows by a fixed number of digests per part, not
-  with the square of the parts (amended 2026-12-20, bhn-i4rs0: counted in digests, no time budget; it was "under
-  2 s for 50 parts"). That keeps every tool `sync` (ADR-0018's 30 s line), and FR-040's job path is not needed in
-  Phase 2.
+  with the square of the parts, and writes the whole assembly once per fingerprint view and not once per part
+  (amended 2026-12-20, bhn-i4rs0: counted in digests and assembly writes, no time budget; it was "under 2 s for 50
+  parts"). The counts show the work isn't quadratic; they don't decide whether a tool stays `sync`. That is
+  ADR-0018's 30 s line, judged on the measured time in the closing phase doc, and FR-040's job path is not needed
+  in Phase 2 while that time stays under it.
 
 **Constraints**:
 
