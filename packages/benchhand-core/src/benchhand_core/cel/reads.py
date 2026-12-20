@@ -58,8 +58,9 @@ def _chain(expr: _Expr) -> Path | None:
     """The selection chain `expr` is: a variable and its selected members, or the path a ``has()`` tests."""
     if _kind(expr) == "select_expr" and expr.select_expr.test_only:
         operand = _select_path(expr.select_expr.operand)
-        return None if operand is None else (*operand, expr.select_expr.field)
-    found = _select_path(expr)
+        found = None if operand is None else (*operand, expr.select_expr.field)
+    else:
+        found = _select_path(expr)
     return None if found is None else (found[0].removeprefix("."), *found[1:])
 
 
