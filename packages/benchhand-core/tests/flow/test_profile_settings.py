@@ -92,7 +92,9 @@ def test_a_profile_no_decision_approves_has_no_setting_and_keeps_its_profile_fin
         data["flow"]["profile"]["decision"] = decision
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
-    record = bindings(record_facts(_record(lamp_arm), NoLateFacts(), profile_findings(lamp_arm)))
+    record: dict[str, Any] = bindings(
+        record_facts(_record(lamp_arm), NoLateFacts(), profile_findings(lamp_arm))
+    )
 
     assert record["flow"]["profile"] == []
     assert {"code": finding} in record["profile"]["findings"]
