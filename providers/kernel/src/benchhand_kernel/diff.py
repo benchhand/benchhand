@@ -43,7 +43,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
 from benchhand_provider import Context, HookParamsBase, HookResultBase
 
 from benchhand_kernel import measure, quiet
-from benchhand_kernel.build import run_watched
+from benchhand_kernel.build import run_pool
 from benchhand_kernel.capture import Forwarder
 from benchhand_kernel.inspection import QUERY_INVALID, Refusal, read_copy, refused, verified_copy
 from benchhand_kernel.pool import PART_STOPPED, PART_UNREACHED, PartJob, PartOutcome, Pool
@@ -155,7 +155,7 @@ def serve_diff(  # noqa: PLR0913 - the request, its context and when it was read
         jobs.append(PartJob(pair.pn, {"pn": pair.pn, **refs}))
     if jobs:
         pool = Pool(Path(params.out_dir), work, sys_path=sys_path, on_done=Forwarder(ctx).outcome)
-        for outcome in run_watched(pool, jobs, ctx, started + request.budget_s):
+        for outcome in run_pool(pool, jobs, ctx, started + request.budget_s):
             rows[outcome.pn] = row_of(outcome)
     ordered = [rows[pn] for pn in sorted(rows)]
     output = KernelInspectOutput.model_validate(
