@@ -11,12 +11,15 @@ Until spec 008's machine finding lands, the checks stay in the payload and the e
 that is ``unknown``, since nothing was checked and it never passes. ``--allow-unsupported`` is the tool's
 ``allow_unsupported`` argument. The service holds the work; the command only parses its arguments and prints.
 
-``--warm`` (FR-024) runs the plain doctor, then the ``env.warm`` tool, which returns once the warm-up runs. A one-shot
-command ends the warm-up when it ends, so it then waits for the warm-up, at most ``WAIT_SECONDS``, and prints two
-times apart: the first response, when the tool returned, and the warm-up completion (spec 010, SC-006). With
-``--json`` stdout holds the two envelopes, one line each, and the times go to stderr. A warm-up that didn't end in time,
-or left an environment failed, exits 1. Outside a project there is no provider to warm: the command refuses after the
-plain doctor (FR-011)."""
+``--warm`` (FR-024) runs the plain doctor, then the ``env.warm`` tool, which returns once the warm-up runs, each one
+chained call with its own audit entry (FR-070). The tool returns on the start, as FR-024 says; this one-shot command
+ends the warm-up when it ends, so it then waits for the warm-up, at most ``WAIT_SECONDS``, and prints two times apart:
+the first response, when the tool returned, and the warm-up completion (spec 010, SC-006). The wait is the command's,
+not the tool's. At the end, closing the host cancels and joins the workers within the warmer's own ``CLOSE_SECONDS``,
+a second budget after the wait. With ``--json`` stdout holds one envelope, the doctor's (FR-008); the ``env.warm``
+envelope, its status line and the times go to stderr. A warm-up that didn't end in time, or left an environment failed,
+exits 1. Outside a project there is no provider to warm: the command refuses before any call, with the one ``refused``
+envelope of ``Edge.require_project`` under ``--json`` (FR-011)."""
 
 from __future__ import annotations
 
@@ -64,11 +67,12 @@ def doctor(  # noqa: PLR0913 - one parameter for each command-line option
     if edge is None:
         raise typer.Exit(2)
     edge.check_project_given(project)
+    if warm:
+        edge.require_project(project, as_json=json_output)
     arguments = json.dumps({"allow_unsupported": allow_unsupported}).encode()
     envelope = edge.call(TOOL, arguments)
     code = print_envelope(envelope, command="doctor", as_json=json_output, home=edge.home, show=_show_report)
     if warm:
-        edge.require_project(project)
         code = max(code, _warm(edge, json_output))
     raise typer.Exit(code)
 
@@ -80,7 +84,9 @@ def _warm(edge: Edge, as_json: bool) -> int:
     started = time.monotonic()
     envelope = edge.call(WARM_TOOL, b"{}")
     first_ms = _ms(started)
-    code = print_envelope(envelope, command="doctor --warm", as_json=as_json, home=edge.home, show=_show_warm)
+    code = print_envelope(
+        envelope, command="doctor --warm", as_json=as_json, home=edge.home, show=_show_warm, secondary=True
+    )
     if envelope.status.value != "ok" or edge.providers is None:
         return code
     ended = edge.providers.wait_warm(WAIT_SECONDS)

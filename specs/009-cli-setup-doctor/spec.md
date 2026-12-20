@@ -450,8 +450,14 @@ install one whose name matches a core command.
   FR-066. (Source: prototype `test_preflight.py:280`; the catalogue marks `doctor` read; spec 011, FR-043;
   analyze S6.)
 - **FR-024**: `doctor --warm` MUST start the background warm-up of the provider environments that spec 010
-  owns, and return once the warm-up runs. A warm-up that already runs MUST be reused. The report MUST show
-  each environment's warm-up state (missing, running, stopped or finished) and its progress. (Source:
+  owns, and the `env.warm` tool MUST return once the warm-up runs. A warm-up that already runs MUST be
+  reused. The report MUST show each environment's warm-up state (missing, running, stopped or finished) and
+  its progress. The command is one-shot and its end stops the warm-up, so after the tool returns the command
+  waits for the warm-up, at most `WAIT_SECONDS` (twice the build time limit), and prints the first response time
+  and the completion time apart. That wait is the command's, not the tool's. The exit then closes the provider
+  host, which cancels the builds and joins their workers within the warmer's own close budget (30 seconds),
+  a second bound after the wait. With `--json`, stdout holds the doctor's envelope alone (FR-008); the
+  `env.warm` envelope and the times go to stderr. (Source:
   design plan section 8, "First start"; IR-209; prototype `test_preflight.py:310` and `:380`.)
 - **FR-025**: `doctor` MUST probe the FEA solver only when the project's profile enables FEA, and MUST
   report it skipped otherwise. A profile that is malformed, or a solver whose import fails, MUST each give

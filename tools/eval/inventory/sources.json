@@ -15553,8 +15553,8 @@
         "file": "specs/009-cli-setup-doctor/spec.md",
         "line": 452,
         "ref": "FR-024",
-        "text_sha256": "707438c2d996599249c9bf2ef09d424991f5c494c142c3272264009f0c75b6c4",
-        "text": "**FR-024**: `doctor --warm` MUST start the background warm-up of the provider environments that spec 010 owns, and return once the warm-up runs. A warm-up that already runs MUST be reused. The report MUST show each environment's warm-up state (missing, running, stopped or finished) and its progress. (Source: design plan section 8, \"First start\"; IR-209; prototype `test_preflight.py:310` and `:380`.)",
+        "text_sha256": "b7e4c7ea283cdd45680384774eb87f1375d5b5ec126d276b450ee1c661ec0c4c",
+        "text": "**FR-024**: `doctor --warm` MUST start the background warm-up of the provider environments that spec 010 owns, and the `env.warm` tool MUST return once the warm-up runs. A warm-up that already runs MUST be reused. The report MUST show each environment's warm-up state (missing, running, stopped or finished) and its progress. The command is one-shot and its end stops the warm-up, so after the tool returns the command waits for the warm-up, at most `WAIT_SECONDS` (twice the build time limit), and prints the first response time and the completion time apart. That wait is the command's, not the tool's. The exit then closes the provider host, which cancels the builds and joins their workers within the warmer's own close budget (30 seconds), a second bound after the wait. With `--json`, stdout holds the doctor's envelope alone (FR-008); the `env.warm` envelope and the times go to stderr. (Source: design plan section 8, \"First start\"; IR-209; prototype `test_preflight.py:310` and `:380`.)",
         "spec": "009"
       },
       "report_only": false
@@ -15564,7 +15564,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 456,
+        "line": 462,
         "ref": "FR-025",
         "text_sha256": "5d0b233c97732096589f930ffa27fd451f76993b2e02f84e29f219394c484b23",
         "text": "**FR-025**: `doctor` MUST probe the FEA solver only when the project's profile enables FEA, and MUST report it skipped otherwise. A profile that is malformed, or a solver whose import fails, MUST each give a failed check with a fix. (Source: IR-164.)",
@@ -15577,7 +15577,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 459,
+        "line": 465,
         "ref": "FR-026",
         "text_sha256": "021fd15c137a6544e82acf92da307ccb929e6c368586bec4a642f993234ed6c5",
         "text": "**FR-026**: `doctor --json` and the `env.doctor` tool MUST give the same report from one doctor service. The text output MUST show the same checks, statuses and fixes. (Source: design plan section 8; capability `env-doctor`.)",
@@ -15590,7 +15590,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 462,
+        "line": 468,
         "ref": "FR-027",
         "text_sha256": "3cc152f7e0b2ad181fb8999ed02f4357410464c91efc73ca92f206815b82d028",
         "text": "**FR-027**: The doctor report MUST have one source in `contracts/`, with its models generated, and MUST carry the benchhand version and the elapsed time. (Source: ADR-0017; prototype `test_preflight.py:78`.)",
@@ -15603,7 +15603,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 464,
+        "line": 470,
         "ref": "FR-028",
         "text_sha256": "c5eb4b320b9830bafdf87d7e7a7858433388e8b1d8aaeae7311ce714cb63b614",
         "text": "**FR-028**: The FreeCAD check MUST report the version found, where it was found and the supported versions. The lookup order belongs to spec 28, and the check reports the FreeCAD that spec 28's lookup selects. The check MUST NOT be required, so its own status never changes the report's (FR-022). Its cases are exclusive, tried in this order: 1. The lookup isn't built yet: `unknown`, by FR-030. 2. The lookup finds no FreeCAD at any location it searches, including after a declined or failed download: `warn`, with the fix `benchhand setup`, saying that drawings, assemblies and FEA stay unavailable. 3. It finds a `removed` version, or an unlisted one without `--allow-unsupported`: `fail`, with a fix that names the supported versions and the managed download. A FreeCAD that is present but not supported is this case, never case 2. 4. It finds an unlisted version with `--allow-unsupported`: `unknown`, by FR-029. 5. It finds a `deprecated` version: `warn`. 6. It finds a supported version: `pass`. (Source: ADR-0005, design plan D5 and section 8; lead decision 009-Q4; analyze C2 and analyze check C2.)",
@@ -15616,7 +15616,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 479,
+        "line": 485,
         "ref": "FR-029",
         "text_sha256": "b1ed482f939c97b7eb9b181b50718f7752d63c9296066266e4f36e62185d5cad",
         "text": "**FR-029**: With `--allow-unsupported`, an unlisted FreeCAD MUST report `unknown`, never `pass`, and the report MUST say that its results are UNKNOWN. (Source: ADR-0005; design plan D5.)",
@@ -15629,7 +15629,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 481,
+        "line": 487,
         "ref": "FR-030",
         "text_sha256": "a3183e4aec75bdd475103468b92138e3efba8288cd0a40d0ba9b425e833700ac",
         "text": "**FR-030**: A check whose owning component isn't built or installed MUST report `unknown` with that reason, and MUST NOT crash `doctor`. (Source: constitution V.)",
@@ -15642,7 +15642,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 483,
+        "line": 489,
         "ref": "FR-031",
         "text_sha256": "e61abef67bdee7e42853c0d4f262384e329ccb6be78772ec3bb04936bcf60cf8",
         "text": "**FR-031**: The `env.doctor` fix for a missing prerequisite MUST name `benchhand setup`. No MCP tool MAY install or download a prerequisite. (Source: design plan section 7; capability `setup`, \"no tool\"; owner, 2026-11-28, clarify.)",
@@ -15655,7 +15655,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 489,
+        "line": 495,
         "ref": "FR-032",
         "text_sha256": "7b9d648772700ab42e5691d332a230bff5bac54e5e0d77918699f4ed72da9e12",
         "text": "**FR-032**: `setup` without consent MUST print its plan and make no setup change: it installs, downloads and writes nothing of its own. The audit entry that the chain writes for each call is allowed (FR-070). The plan lists each step, why it is needed and what it would download. With nothing missing, the plan MUST have no step. Consent applies only to the plan the user reviewed (FR-067). (Source: capability `setup`; design plan D5; analyze C6, S2.)",
@@ -15668,7 +15668,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 494,
+        "line": 500,
         "ref": "FR-033",
         "text_sha256": "78ea15398d9401ba08c0d709a34560eee2d557a4656a34a70ccd42397714c098",
         "text": "**FR-033**: `setup` MUST download FreeCAD only after consent: the user's yes to the download at the prompt, or `--yes`. The user MUST be able to decline the download and still agree to the rest of the plan. Without a terminal and without `--yes` it MUST NOT download, and MUST refuse with a retry that names `benchhand setup --yes`. (Source: design plan D5, \"with your consent\"; ADR-0005; owner, 2026-11-28, clarify; analyze C6.)",
@@ -15681,7 +15681,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 499,
+        "line": 505,
         "ref": "FR-034",
         "text_sha256": "52ff4625a325ff4f1c5630ccf3c52fb6eff9393525817e5551eab0cfadbd601e",
         "text": "**FR-034**: The managed download MUST offer only versions whose status is `supported` on the shipped list for this platform, and MUST install each into its own directory under the user data directory that D5 names. It MUST verify the SHA-256 from the list before the download is used. A mismatch MUST be refused and leave no usable FreeCAD from that download. Spec 28 owns the download and the check, under the rules of FR-068. (Source: ADR-0005; design plan D5 and Verification, \"FreeCAD\"; analyze S4.)",
@@ -15694,7 +15694,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 504,
+        "line": 510,
         "ref": "FR-035",
         "text_sha256": "3af58315b789dcff5b09ddfbd113a0386b998c08887d47518a0bc8bfc8b1fe52",
         "text": "**FR-035**: When the user declines the FreeCAD download, or the download fails from a network error or a wrong SHA-256, `setup` MUST skip the download and only the steps that need FreeCAD, such as the FreeCAD provider's environment, and MUST run the rest, such as Chromium. It MUST report that drawings, assemblies and FEA stay unavailable until a supported FreeCAD is present, with the fix. After a failed download, `doctor` MUST report a finding that names the retry, `benchhand setup`. (Source: owner, 2026-11-28, clarify and sign-off.)",
@@ -15707,7 +15707,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 510,
+        "line": 516,
         "ref": "FR-036",
         "text_sha256": "4b5056d9fe60a6fa900add56369bfc91aec46e3d157f1c85be686804835aa91c",
         "text": "**FR-036**: Each failure MUST have its own fix. A failure of uv and a failure of a provider environment MUST name different actions. (Source: prototype `test_setup.py:59`.)",
@@ -15720,7 +15720,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 512,
+        "line": 518,
         "ref": "FR-037",
         "text_sha256": "495848cbfae2bfadbc4e743114f6d9f80e88f53d303db882499c82f86f9e8522",
         "text": "**FR-037**: `setup` MUST install the Chromium that the render provider needs, in that provider's environment. On Linux, its plan MUST include the browser and OCP system libraries: an install step on Debian-family systems, and a manual step elsewhere. (Source: prototype `test_setup.py:92`, `:104` and `:115`.)",
@@ -15733,7 +15733,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 516,
+        "line": 522,
         "ref": "FR-038",
         "text_sha256": "ee052e7314f29d383bd7d9e32c40dbdd298bece107f5e799b7e7b26b644eb551",
         "text": "**FR-038**: `setup` MUST NOT register an agent host. `install` does that. (Source: design plan section 7; prototype `test_setup.py:66`.)",
@@ -15746,7 +15746,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 518,
+        "line": 524,
         "ref": "FR-039",
         "text_sha256": "161b7689069138e160efb677e37c59378112033892dba58f025e9b7e1e6360dd",
         "text": "**FR-039**: `setup` run in a project MUST restore the project's managed files through project storage, spec 003, and report each restore. When the record has no main line, `setup` MUST record the current git branch as `storage.main_line` in `design/product.yaml` through project storage, and report it. A recorded main line MUST stay as it is. (Source: spec 003 FR-023 and FR-030; ADR-0023; lead, 2026-11-28, from spec 003's plan, Q2.)",
@@ -15759,7 +15759,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 526,
+        "line": 532,
         "ref": "FR-040",
         "text_sha256": "0008b31d57b008853ac267003999a5aa1b519aab9dbc96ed612d3261bc33d60d",
         "text": "**FR-040**: `policy get` MUST print each gate's mode, the default mode and the rigor, and, for each relaxation, the decision that records it. It MUST read them through the policy service of spec 001. Without a policy file, every gate MUST show `ask` and the rigor `standard`. (Source: design plan D3; spec 001 FR-025.)",
@@ -15772,7 +15772,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 530,
+        "line": 536,
         "ref": "FR-041",
         "text_sha256": "12f32cd4da786b531333adf55c27d076f80855a6deece33ba88cb132cbda6302",
         "text": "**FR-041**: A gate's mode, the default mode and the rigor MUST change through `policy set` and nothing else. No MCP tool and no other command MAY change them. (Source: owner, 2026-11-28; design plan D3.)",
@@ -15785,7 +15785,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 532,
+        "line": 538,
         "ref": "FR-042",
         "text_sha256": "05110fbfc86c4242ac4b5d037360ae21f202a780123eda3210d182357181cc72",
         "text": "**FR-042**: `policy set` MUST run spec 001's `policy.set` operation, through the chain and the policy service of spec 001, which writes the decision record. It MUST refuse every change that the service refuses, with the service's reason, write nothing and exit 1. Examples are `auto` on `design_freeze` or `release` and a gate the flow doesn't declare. (Source: spec 001 FR-026, FR-027 and FR-030; constitution IV; lead, 2026-11-28, from spec 001's plan, Q3.)",
@@ -15798,7 +15798,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 540,
+        "line": 546,
         "ref": "FR-043",
         "text_sha256": "608533793c3a0d70a87cd0de3d367e57f431458113060356145e5bdf6b2ea264",
         "text": "**FR-043**: `rules compile` MUST compile each rule list under its root through the one compile operation of spec 002. It MUST add no compile path of its own. It MUST report each list as spec 002's `RuleListCompile`, with reason `requested`, and each refusal with its file, line and column. The list's origin decides where its bundle goes (spec 002, FR-013 and FR-041): - A policy provider's list, or one of benchhand's own in CI, gets its bundle beside it. - For a project's own list, under its `design/rules/`, the command MUST run the compile that a host load runs (spec 002, FR-040), with origin `project`. That compile writes the bundle under the project's `.benchhand/rules/`, and nothing into `design/`. It uses spec 002's bounds (FR-048). A bundle carries no MAC and no per-user key (ADR-0026). Given the same list and tool, a project list's bundle MUST match a host load's byte for byte. (Sources: ADR-0020 as amended 2026-11-28, spec 002 FR-013, FR-040, FR-041 and FR-045, lead decision 002-M7, spec 002 analyze checks T4 and T8, and owner 009 Q6.)",
@@ -15811,7 +15811,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 553,
+        "line": 559,
         "ref": "FR-044",
         "text_sha256": "90a7754aa50a680bb253f697ba628b92367a4989b60dd91b9af9708d73b3e8da",
         "text": "**FR-044**: `rules compile` MUST run the same pinned tool at the same version as the server's compile, found by spec 002's lookup. The `benchhand-celcheck` wheel carries it: CI builds that wheel in Phase 3 and runs `rules compile` from it in an install smoke test, and distribution (list item 42) publishes it in Phase 7. Without an installed wheel, spec 002's lookup uses a repository build only when it is selected explicitly, with `BENCHHAND_CELCHECK=<path>`, and otherwise gives `infra.celcheck.missing`. It MUST NOT run a binary from the compiled root, the working directory or `PATH`, download anything, or need Go. (Source: ADR-0020, \"The tool ships as a platform wheel\" and \"Consequences\"; design plan, Phase 3; spec 002's FR-041, Assumptions and the lead's tool-lookup ruling; analyze S5 and analyze check C1.)",
@@ -15824,7 +15824,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 561,
+        "line": 567,
         "ref": "FR-045",
         "text_sha256": "b13c982d293555e862dc7e16e868cfaf6874bb6e7bf2f80dffb924127f21e6c1",
         "text": "**FR-045**: When the pinned tool is missing or isn't the pinned version, `rules compile` MUST refuse with `infra.celcheck.missing` or `infra.celcheck.version` and a fix, write no bundle, and exit 2 by FR-006, as an infrastructure error. (Source: RULE-08; ADR-0020; lead decision 009-Q2.)",
@@ -15837,7 +15837,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 567,
+        "line": 573,
         "ref": "FR-046",
         "text_sha256": "b6966883501c26c67d6f7f055b5105eacbb24fc04f523efe285a28542b4f0c58",
         "text": "**FR-046**: `debug call <tool> [json]` MUST call the tool through the same path as an MCP call, the chain of spec 011 that the server of spec 24 hosts. It MUST print the tool's envelope. It MUST need no host and no MCP client, and MUST NOT reach an `admin` descriptor, which runs only from its own command. (Source: ADR-0001; design plan D1 and section 7; capability `mcp-server`; spec 011, FR-007 and FR-022.)",
@@ -15850,7 +15850,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 571,
+        "line": 577,
         "ref": "FR-047",
         "text_sha256": "3327aabc7fd1ba13ea785f0efd9bc5f94ef6c50bde761a3b9545d3b293796e3f",
         "text": "**FR-047**: `debug call` MUST read its input from the argument, or from stdin when the argument is `-`. It MUST take the tool name as one of the names the `debug` surface offers, so an unknown tool name, or the name of an `admin` tool, is a usage error: it MUST exit 2 and list those names on stderr. The chain's own refusal of such a call stays the enforcement (spec 011, FR-064). Input that doesn't parse or fails the tool's input schema MUST give a named finding and exit 1. (Source: RULE-08; spec 011, FR-064.)",
@@ -15863,7 +15863,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 576,
+        "line": 582,
         "ref": "FR-048",
         "text_sha256": "9891f907701b59502bc476227b412e9788d9b960be335c8afbf9e9994f3af783",
         "text": "**FR-048**: The exit code of `debug call` MUST follow the mapping of FR-006, from the envelope it prints. For a tool that runs as a job, `debug call` MUST print the `pending` envelope on stderr, wait for the job to end through spec 004's result operation, print the job's final result on stdout, and exit by that result. A job that ends interrupted MUST print its interrupted result. (Source: IR-085, lead decision 009-Q3, spec 004, spec 011 FR-062, analyze C4.)",
@@ -15876,7 +15876,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 584,
+        "line": 590,
         "ref": "FR-049",
         "text_sha256": "b0eb1bad59cb382038754522c3ef7220c85ac8e8aa67abae0807548ff5f75508",
         "text": "**FR-049**: The CLI MUST carry one read-only subcommand for each read-only adapter in the catalogue's `cli` list: `inspect`, `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`, `standards search`, `standards show`, `docset list`, `docset show`, `docset unknowns` and `docset preview`. Each MUST arrive with its tool. (Source: ADR-0001 amendment; CAD-libraries decision D-28; owner, 2026-11-28, clarify.)",
@@ -15889,7 +15889,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 589,
+        "line": 595,
         "ref": "FR-050",
         "text_sha256": "3d90fc79e0714e6eb74111a6c93219a15288ef09732b45496d31fee405bd881a",
         "text": "**FR-050**: Each read-only subcommand MUST be generated from its tool's descriptor and contracts, with the tool's input fields as its arguments and options and the tool's envelope as its `--json` output, and MUST run its tool through the chain of spec 011. No subcommand MAY hand-write a copy of a shape. (Source: ADR-0001 amendment; ADR-0017; constitution II; spec 011, FR-022.)",
@@ -15902,7 +15902,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 593,
+        "line": 599,
         "ref": "FR-051",
         "text_sha256": "e7e8ea5dd58bd2db38b1aff58cd5c902772a353c34f329d2427c139e8e9f8813",
         "text": "**FR-051**: A read-only subcommand MUST only read. It MUST be generated only for a tool that the catalogue marks `read`, and MUST write no record file, decision or sealed version. `docset preview` MUST write only to a directory outside the record. (Source: ADR-0001 amendment; the catalogue's note on `docset preview`.)",
@@ -15915,7 +15915,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 600,
+        "line": 606,
         "ref": "FR-052",
         "text_sha256": "88bed2abaf363136a0b3a01448ad0b8caeaf3af12b6676947f2822e6d097f7b7",
         "text": "**FR-052**: Each `[cli]` entry of a provider manifest MUST be mounted as `benchhand <provider> <name>`, MUST be listed in the help with its summary, and MUST run through the provider protocol's `cli/run`. Its exit code MUST follow the mapping of FR-006. Spec 010 owns running it. (Source: design plan section 7; provider protocol, sections 5 and 7; capability `provider-cli`.)",
@@ -15928,7 +15928,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 604,
+        "line": 610,
         "ref": "FR-053",
         "text_sha256": "99cb160db01f14becb9d2c2a28798ed68e7d9387c710cbc98ef310bfb26903ab",
         "text": "**FR-053**: A provider subcommand MUST only diagnose, or administer that provider's own environment. It MUST NOT change the record, the sealed output or the flow state. A provider whose name equals a core command of FR-001 MUST NOT be mounted: this spec owns that rule, because it owns the command list. The core command keeps the name, the refusal is a finding, and `doctor` MUST show the finding in that provider's manifest check. Spec 010 owns the mount itself and the rules for the names of a provider's `[cli]` entries. (Source: spec 010's FR-053; ADR-0001; lead decision 009-M4.)",
@@ -15941,7 +15941,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 610,
+        "line": 616,
         "ref": "FR-078",
         "text_sha256": "816387e4a7faa70e8009fca70fdb1cad2aadb7dade78d5f804e81e1366d4199f",
         "text": "**FR-078** (replaces `provider trust`): A `PinnedManifest` entry in `providers.manifests` MUST be read as its path. Its SHA-256 is ignored, and the info finding `settings.provider_pin_ignored` appears once per process. It writes no marker file, so `doctor` leaves `HOME` unchanged (SC-003). There is no `provider trust` command, no `provider.trust` descriptor and no pin check at launch or in `doctor`. (Source: ADR-0026, cuts 1 and 2; owner, 2026-12-06, item 51.)",
@@ -15954,7 +15954,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 614,
+        "line": 620,
         "ref": "FR-054",
         "text_sha256": "a4f8c855db253dd261279aa5624802fdf67f6da570d7251cde162b8ed94f8690",
         "text": "**FR-054**: This spec MUST declare one descriptor in the form of spec 011 for each operation it owns, each with its title, its description and the annotations generated from it, stage-gate class `none`, execution mode `sync`, no idempotency key and no flag: - `env.doctor`: access `read`, phase 3. `benchhand doctor` and the MCP tool both run it; - `env.setup`: access `admin`, phase 3, run by `benchhand setup`; - `env.warm`: access `admin`, phase 4 with the provider environments, run by `benchhand doctor --warm`; - `rules.compile`: access `admin`, phase 3, run by `benchhand rules compile`, because a policy provider's rules change the gate policy; - `config.list`, `config.get` and `config.set`: access `admin`, phase 3, run by `benchhand config`. The agent reads the values that aren't defaults through `env.doctor` (FR-076). There is no `provider.trust` descriptor (FR-078; ADR-0026). The read tool behind `policy get` is spec 001's `policy.get`. The admin operation behind `policy set` is spec 001's `policy.set`, which this spec runs and doesn't declare. The descriptor of `install` is spec 41's. (Source: spec 011, FR-002, FR-006 to FR-008 and FR-011; owner, 2026-11-28; lead, 2026-11-28, from spec 001's plan, Q3.)",
@@ -15967,7 +15967,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 631,
+        "line": 637,
         "ref": "FR-055",
         "text_sha256": "f47f8cd56de780f4a8f5c810f6046eb7e63ddc6ab4f4bb7d1aa98425a7cb6f12",
         "text": "**FR-055**: No `admin` descriptor of FR-054 MAY be registered as an MCP tool. Each MUST run only from its command, through the chain of spec 011. (Source: spec 011, FR-007 and FR-022; owner, 2026-11-28.)",
@@ -15980,7 +15980,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 633,
+        "line": 639,
         "ref": "FR-056",
         "text_sha256": "e81d021541ccd6e8f207645b6df7284688cb90c5dd4f968b882c588e074257bb",
         "text": "**FR-056**: Each descriptor's input contract and payload contract MUST live in TypeSpec under `contracts/`. The payloads of `env.doctor`, `env.setup`, `env.warm` and `rules.compile` are the doctor report of FR-027, the setup plan and its outcome, the warm-up state, and one compile result per list, spec 002's `RuleListCompile`. The payloads of the `config` operations are the limit list of FR-075. The result MUST be the envelope. (Source: spec 011, FR-003, FR-009 and FR-010; ADR-0017; lead decision 002-M7; ADR-0024.)",
@@ -15993,7 +15993,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 639,
+        "line": 645,
         "ref": "FR-057",
         "text_sha256": "6a38af4b8e08c1a97e86a2e22225a467530b1ce9ef5db4e125a46f38c9876ba3",
         "text": "**FR-057**: Each descriptor's description MUST say what the operation does and its preconditions, not when to use it. (Source: spec 011, FR-005; design plan section 9.)",
@@ -16006,7 +16006,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 641,
+        "line": 647,
         "ref": "FR-058",
         "text_sha256": "fb7e9537df6a725054156872e22dc5f4e6ba3e16b33b1d5e464c0fd80b71ea01",
         "text": "**FR-058**: Each operation MUST report every input file it reads and every provider it calls, for the provenance step of spec 011: - `env.doctor`: `benchhand.toml`, the provider manifests, the supported FreeCAD list, the host configurations, and the project's profile for the FEA gate; - `env.setup`: the same, and the managed files and `product.yaml` that it writes through spec 003; - `env.warm`: the provider manifests and the providers whose environments it builds; - `rules.compile`: each rule list and the environment profile manifest. The edge MUST hand the chain the configuration files it read and the folders of the named roots `user-config`, `package` and `provider` (spec 011, FR-065), so that a file outside the project is reported under its root. This spec MUST add no validation, stage check, audit, provenance, cache or telemetry of its own. (Source: spec 011, conformance items 6 and 8, and FR-065; analyze C7.)",
@@ -16019,7 +16019,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 653,
+        "line": 659,
         "ref": "FR-059",
         "text_sha256": "982b8316d826d7c49219ecc5dda4ce71ed6e10fb175a7bff7f561ed90b207d17",
         "text": "**FR-059**: A refusal of any operation of FR-054 MUST be an envelope, `error` with findings or `refused` with a reason and a next action, never a raised error. No operation MAY use an audit entry as an input. (Source: spec 011, conformance items 10 and 11.)",
@@ -16032,7 +16032,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 656,
+        "line": 662,
         "ref": "FR-060",
         "text_sha256": "100874d95bf9c92573e21f19d924baf61b232d4fc572cea5baeddad55e834af3",
         "text": "**FR-060**: The catalogue entries of this spec's commands MUST use the descriptor vocabularies: `setup`, `doctor --warm`, `policy set`, `rules compile`, and the `config` commands access `admin`, and `doctor` access `read`. `mcp --container`, `install --container` and `doctor --clean` MUST move to the distribution capability. (Source: spec 011, FR-016; owner, 2026-11-28, clarify.)",
@@ -16045,7 +16045,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 664,
+        "line": 670,
         "ref": "FR-061",
         "text_sha256": "63467821557284c4f7af10b26c9aad7ce38d1e844ba0833ff95e7b06a9e0038d",
         "text": "**FR-061**: This spec MUST own `benchhand.toml`, the configuration file. A project's file MUST live at the project root, beside the record folder. A user's file MUST live in the user configuration directory of the platform. - Each layer MAY set settings, by plain precedence: a setting in the project's file overrides the same setting in the user's file, and a `--limit` option overrides both for a registered limit (FR-072). No other setting has an option or an environment variable. - Runnable providers MUST come only from installed plugins and from `providers.manifests` in the user's `benchhand.toml`. - A project's `providers.manifests` entry MUST give the warning `settings.provider_unauthorized` and add nothing. Its fix names the user's `providers.manifests`. - `providers.select`, a list of provider names, narrows the set, and a project's value overrides the user's. When the merged config sets the key, only the providers whose manifest name it lists are used, and every other provider stays unstarted. When no file sets the key, every runnable provider is used. An empty list selects none. A listed name that no runnable provider has grants nothing and gives the warning `settings.provider_not_selectable`. A refused item of the list is dropped and the key still counts as set, so a refusal never widens the selection. - A project's file MAY also override a provider's deadlines. This spec's loader hands spec 010's discovery only the runnable providers. (Source: lead decision, 2026-11-28, from spec 011's plan; design plan sections 6 and 8; provider protocol, section 8; ADR-0026, cut 1.)",
@@ -16058,7 +16058,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 672,
+        "line": 678,
         "ref": "FR-062",
         "text_sha256": "c2d8559d71c475d28b7301a3373351db05f57ed3b5b9dc764f4d1c01a3e03b0b",
         "text": "**FR-062**: The shape of `benchhand.toml` MUST have one source in TypeSpec under `contracts/`, with its models generated. It MUST compose the settings that other specs define, each in its own table: - the audit retention setting of spec 011 (`AuditSettings`, `retention_days`), whose default is spec 011's; - the provider list and the deadline overrides of spec 010; - the job journal retention setting of spec 004 (`JobSettings`, `journal_retention_days`), whose default is spec 004's; - the settings that later specs add, such as the container runtime of distribution (list item 42). No spec MAY write a copy of the file's shape. (Source: ADR-0017 and constitution II. The tables come from spec 011's FR-047, spec 010's FR-044 and spec 004's FR-009. The lead added spec 004's on 2026-11-28, from its plan's M8.)",
@@ -16071,7 +16071,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 684,
+        "line": 690,
         "ref": "FR-063",
         "text_sha256": "15b5517b7c067dc1ec153d13c37dea6497568fee5d47fa97035cbca5e9483b5e",
         "text": "**FR-063**: Each `benchhand.toml` MUST be validated on its own against the contract before the files are merged, so a valid project value can't hide a broken user value. A file that doesn't parse or fails its contract MUST give a named finding with its file, its line, the key and the expected type (FR-065). `doctor` MUST report it as a failed check with that finding. A missing file MUST give every setting its default. (Source: RULE-08; IR-085; analyze C9, S3.)",
@@ -16084,7 +16084,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 691,
+        "line": 697,
         "ref": "FR-071",
         "text_sha256": "fd4c59fee9cf1550bcce4e67eaa2cc4fda6685238744590a652664e056bb26c7",
         "text": "**FR-071**: This spec's loader MUST own one registry of named limits, in `benchhand_core.config.limits`. Every spec MUST register each of its limits there, and MUST NOT hard-code a limit's value in its own module. An entry MUST hold: - its name, `<table>.<field>` in `benchhand.toml`, such as `jobs.writer_wait_ms`; - its owner; - its default and its minimum, from the owner's generated settings model (FR-062); - a hard ceiling, in code beside the entry; - its unit. A value that a published contract, a protocol or a computed budget fixes MUST NOT be registered. Its owner lists it as non-tunable, with the reason. (Source: ADR-0024, decisions 2 and 6.)",
@@ -16097,7 +16097,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 702,
+        "line": 708,
         "ref": "FR-072",
         "text_sha256": "2bcec84014212c7f61fd4d6f6fd8f67dfde35beaf68abdca6b696d1978f1d4ee",
         "text": "**FR-072**: A limit's value MUST come from these sources, each overriding the ones before it: its default, the user's `benchhand.toml`, the project's `benchhand.toml`, and a `--limit <name>=<value>` option. Every command MUST accept `--limit`, more than once. A `--limit` MUST apply only to the CLI command it is given on, and MUST never be written. On `benchhand mcp`, which the user runs, it applies to that server for its life. An MCP caller MUST NOT be able to pass a limit per call, so no tool input carries one. No environment variable sets a limit. (Source: ADR-0024, decision 3.)",
@@ -16110,7 +16110,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 708,
+        "line": 714,
         "ref": "FR-073",
         "text_sha256": "1753486094caf4206463d61d1927f4a90890cccf9a9098cc7029f23ca889c1f0",
         "text": "**FR-073**: The loader MUST check each layer's value against the entry's minimum and ceiling, after the contract check of FR-063 for that file. The check MUST hold for every layer, the user's file and `config set` included. A value outside them MUST be refused with `settings.limit_out_of_range`, naming the source, the key and the allowed range. The same rule MUST hold for a limit's file value that the contract check of FR-063 prunes from its layer, such as one of the wrong type, refused with that check's own finding. - A command that reads the limit MUST refuse with the finding; `doctor` MUST report it and go on, as a failed `config` check. A finding names the file and the key, and never quotes the value (FR-065). - A `--limit` out of range, or one whose name no entry has (`settings.limit_unknown`), MUST be a usage error by FR-064. (Source: ADR-0024, decision 4; lead, 2026-11-29; owner ruling, 2026-12-05: a bad limit value refuses.)",
@@ -16123,7 +16123,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 719,
+        "line": 725,
         "ref": "FR-074",
         "text_sha256": "81c1e59017e8af58fbdc066f2a1050dc728aa45675f92f5caf2d3d504270b26c",
         "text": "**FR-074**: Precedence MUST be plain: each later layer overrides the earlier ones, within each entry's minimum and ceiling (FR-072, FR-073). A project's file MAY raise or lower any limit, and there is no `project_may_raise` field and no `settings.limit_project_raise` warning. A limit setting that became a fixed constant, or was removed (ADR-0024, amendment), is a retired key. A retired key in either file MUST give the warning `settings.retired_key`, naming the file and the key, and its value MUST be ignored. It is never an unknown-key error, and the loader never accepts it as a setting that does nothing. An unknown key is still an error. (Source: ADR-0026, cut 8; ADR-0024, amendment.) Superseded (ADR-0026): the project-may-raise rule of the earlier text.",
@@ -16136,7 +16136,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 728,
+        "line": 734,
         "ref": "FR-075",
         "text_sha256": "58291202ee15755d48e23961e7af4f0b65d7f896980e54da44750ac90692373f",
         "text": "**FR-075**: `config list`, `config get <name>` and `config set <name> <value>` MUST read and write the registry's values: - `list` and `get` MUST show each limit's value, default, minimum, ceiling and source. The source is the default, the user's file, the project's file or `--limit`. `--project DIR` names the project whose file joins the merge, as FR-011 says, and outside a project the merge has no project layer; - `set` MUST write the user's file, or with `--project DIR` that project's file. It MUST write through `tomlkit`, so the file keeps its comments, its order and its layout, and it MUST change no other key. It MUST create a missing file; - `set` MUST refuse, before it writes, a name that no entry has and a value out of range, with the codes of FR-073. A retired key is refused as a name that no entry has. (Source: ADR-0024, decisions 1 and 8.)",
@@ -16149,7 +16149,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 740,
+        "line": 746,
         "ref": "FR-076",
         "text_sha256": "3fe12f39c87b3ccad71777350087b9074685fc65737ca12018bb8e9df6cafd7f",
         "text": "**FR-076**: `doctor`'s `config` check MUST list, as facts, each limit whose value isn't its default, with its value and its source. A file is shown by FR-065. The check MUST report each refused or ignored value as a finding. (Source: ADR-0024, decision 9.)",
@@ -16162,7 +16162,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 743,
+        "line": 749,
         "ref": "FR-077",
         "text_sha256": "7cf62cfdd4be54319130c0c15eb0965b526db0bf51a29540f10431874c5e8535",
         "text": "**FR-077**: This spec's own limits have no registry entry. Superseded by ADR-0026 and security cut S24: the probe timeout and output cap of FR-066 and the download and extraction bounds of FR-068 are fixed constants in `benchhand_core.env.limits`, each at its old default, and the walk of FR-069 has no bound. The keys `doctor.probe_timeout_s`, `doctor.probe_max_output_bytes`, `setup.download_timeout_s`, `setup.download_max_bytes`, `setup.extract_max_bytes`, `setup.extract_max_entries`, `rules.max_walk_entries`, `rules.max_walk_depth` and `rules.max_lists` are retired and give `settings.retired_key`, and `config/benchhand` 0.12.0 has no `doctor`, `setup` or `rules` table. The earlier text required the probe timeout and the download bounds as registry entries, with the names and ceilings of research R16. (Source: ADR-0024; bead `bhn-3muc.1`.)",
@@ -16175,7 +16175,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 754,
+        "line": 760,
         "ref": "FR-064",
         "text_sha256": "6b52b36fc7c1df823c247dcfe86a05cc74e7a5a3e904daad06d161f4457bda00",
         "text": "**FR-064**: The CLI MUST handle each kind of outcome by one documented row: | Outcome | stdout | stderr | Exit | | --- | --- | --- | --- | | usage error, before any call | nothing | the usage message | 2 | | edge failure before dispatch, such as an unreadable registry | with `--json`, one `error` envelope whose first finding is `infra.`; otherwise nothing | the finding | 2 | | input that doesn't parse | the `error` envelope with the finding | nothing more | 1 | | a refusal by the chain or the tool | the envelope | nothing more | by FR-006 | | a tool result | the envelope, or the text output | progress and logs | by FR-006 | The table holds for both modes, and FR-008 and FR-009 follow it. Without `--json`, stdout holds the text output of FR-009 in place of the envelope, on the rows that print one. A usage error prints nothing on stdout in either mode, and an edge failure before dispatch prints only its finding on stderr without `--json`. (Source: FR-005 to FR-009; analyze C5; analyze check C5.)",
@@ -16188,7 +16188,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 768,
+        "line": 774,
         "ref": "FR-065",
         "text_sha256": "5d3dff170c83ee1aa82d70d12e47630c555f56937e0a8c16e16afc3625366b5e",
         "text": "**FR-065**: A finding, fix or doctor fact that this spec produces MUST keep its code, a location and an actionable fix. Each doctor check MUST take its facts from its own list of named facts, such as the FreeCAD version and the supported versions. A tool's own findings follow their producer (spec 011, FR-066). (Source: constitution X; analyze S3; ADR-0026.)",
@@ -16201,7 +16201,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 769,
+        "line": 775,
         "ref": "FR-066",
         "text_sha256": "efb9bf1bf65ed4931f769ea8606bd69c9809edb71ef8747c2476d12637cda51d",
         "text": "**FR-066**: Each doctor check MUST either inspect passively, by reading a file or looking up a path, or run one named local probe, such as `uv --version`. A probe MUST NOT use the network and MUST NOT import provider code into core. It MUST end within a time limit of a fixed 5 seconds. Its output cap is a fixed 64 KiB over both pipes. Both are constants in `benchhand_core.env.limits` (`PROBE_TIMEOUT_S`, `PROBE_MAX_OUTPUT_BYTES`); the keys `doctor.probe_timeout_s` and `doctor.probe_max_output_bytes` are retired (superseded by ADR-0026 and security cut S24; ADR-0024, amendment). A check MAY declare smaller ones. A probe that passes either limit MUST give the check `unknown` with the finding `doctor.<check id>.probe_timeout` or `doctor.<check id>.probe_output`. (Source: analyze S6; CWE-400; CWE-426.)",
@@ -16214,7 +16214,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 777,
+        "line": 783,
         "ref": "FR-067",
         "text_sha256": "5714553d5d7915ddaf2e5aebb1400e2c7c914eb6c959432c8ff9ddf187abc509",
         "text": "**FR-067**: A setup plan MUST carry a digest of its resolved project root and its steps. The plan that the user approves, at the prompt or in the output that a `--yes` run prints before it applies, MUST show the project root and each step. An apply MUST carry that digest back, and setup MUST recompute the plan and refuse a different digest with `setup.plan_changed` and the new plan, changing nothing. The fix is \"preview again\". The rule MUST hold for `--yes` as well as for a yes at the prompt. The wire shape is unchanged, so a digest made by an older plan meets the same refusal. The owning services keep their own checks of paths and branches. (Source: analyze S2; ADR-0026.)",
@@ -16227,7 +16227,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 778,
+        "line": 784,
         "ref": "FR-068",
         "text_sha256": "da3a5931f5948d6b022fc0f82c893e72aabd3d0dba127f2dc22b6eb807fc8e6e",
         "text": "**FR-068**: Spec 28's managed download MUST check its SHA-256 and extract inside the staging folder. A tar MUST extract with the stdlib `data` filter, and a zip MUST refuse a member name that escapes. Extraction MUST stop at the fixed expanded-bytes cap (8 GiB) and the fixed entry cap (200,000). The result MUST be published with one atomic rename. A failed or interrupted download MUST clean up its staging and leave a working install as it was. It MUST also hold these bounds: - the transfer deadline: a fixed 30 minutes (`DOWNLOAD_TIMEOUT_S`; the key `setup.download_timeout_s` is retired); - the bytes fetched: a fixed 2 GiB (`DOWNLOAD_MAX_BYTES`; the key `setup.download_max_bytes` is retired). Superseded by ADR-0026 and security cut S24: the four bounds of this requirement are constants in `benchhand_core.env.limits` (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_ENTRIES`), and the keys `setup.extract_max_bytes` and `setup.extract_max_entries` are retired too. The values are unvalidated estimates, to be measured when spec 28's download lands in Phase 4. Passing one MUST fail only that step, with a finding, while setup runs the other steps it may (FR-035). (Source: analyze S4 and S7; ADR-0026; ADR-0024, amendment.)",
@@ -16240,7 +16240,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 786,
+        "line": 792,
         "ref": "FR-069",
         "text_sha256": "7f38a0768440a4608b83031601532973bd3192ff655fe8b5a800361fca1478fa",
         "text": "**FR-069**: `rules compile` MUST read and write only paths that resolve under its root. A project's list is the one exception for writes: spec 002's compile writes its bundle under the project's `.benchhand/rules/`, confined by spec 002's FR-046. Spec 002's compile operation bounds each list: its source size, its compile time, a fixed 10 seconds that is not a setting, and the tool's output (spec 002, FR-048). Passing one gives spec 002's finding for that list and no bundle for it. The walk has no entry, depth or list-count bound (ADR-0024, amendment). (Source: analyze S5 and S7; ADR-0026.)",
@@ -16253,7 +16253,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 787,
+        "line": 793,
         "ref": "FR-070",
         "text_sha256": "07c02f913f9399a5bf22489c5774a6e37dbd0443a42cbc477793892467db5085",
         "text": "**FR-070**: Each call that a command makes through the chain MUST leave one audit entry when the audit log can be written, and spec 011's `chain.audit.not_written` finding when it can't, with the outcome unchanged. A command can make more than one call, as `setup` does. Help, a usage error and an edge failure before dispatch MUST make no call. The audit is best effort and isn't tamper-evident (spec 011, FR-043 and FR-068). (Source: analyze C6; owner, 011 S5.)",
@@ -16266,7 +16266,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 829,
+        "line": 835,
         "ref": "SC-001",
         "text_sha256": "6b1fedbe7ad7b3605bc4909e00533b3b2c55dc59933aea6efff16a4157d5396c",
         "text": "**SC-001**: In the doctor tests, 100% of failed, warned and unknown checks carry a fix, and 0 fixes across all commands name mise.",
@@ -16279,7 +16279,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 831,
+        "line": 837,
         "ref": "SC-002",
         "text_sha256": "59cc50bfe927490625d0d821ced8e433880fb0180192b171dcafdba0c7dfcb57",
         "text": "**SC-002**: For the same machine state, `doctor --json` and `env.doctor` give the same checks, statuses and fixes in 100% of the doctor tests.",
@@ -16292,7 +16292,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 833,
+        "line": 839,
         "ref": "SC-003",
         "text_sha256": "0cc04c5385450d2c1fbc81c185a30daf4b7e73846f9b5732f61a13e2906b626b",
         "text": "**SC-003**: Plain `doctor` leaves a temporary `HOME` and project unchanged, apart from its audit entry, and makes 0 network requests, in a sandbox that records both for the process and its child processes.",
@@ -16305,7 +16305,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 834,
+        "line": 840,
         "ref": "SC-004",
         "text_sha256": "dba79119e1530b2814afd7e00baa0ed82fe9543e4ece4ebdc8a92a09d9012f6d",
         "text": "**SC-004**: `setup` without consent downloads 0 bytes, and 100% of downloads whose SHA-256 doesn't match the list are refused. With the FreeCAD download declined or failed, setup leaves 0 usable FreeCAD from it and still installs every step that doesn't need FreeCAD. After a failed download, 100% of `doctor` reports carry a finding that names `benchhand setup`.",
@@ -16318,7 +16318,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 838,
+        "line": 844,
         "ref": "SC-005",
         "text_sha256": "fa52d7d79ac41636e17af2396289611a0040c827c5ff712b7df65f14c01e7a1b",
         "text": "**SC-005**: Across the CLI tests, 0 commands print a traceback on malformed input, and 0 exit 2 for anything other than a usage or infrastructure error.",
@@ -16331,7 +16331,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 840,
+        "line": 846,
         "ref": "SC-006",
         "text_sha256": "0d34ec93aaf37a629f3be7e388b58033ded8522e47fa56545d2e0060d2f67dc7",
         "text": "**SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that set `design_freeze` or `release` to `auto` are refused with nothing written.",
@@ -16344,7 +16344,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 842,
+        "line": 848,
         "ref": "SC-007",
         "text_sha256": "8fe9fee09c2e10a6ebef708f73c87f485a042e9e78f764b41ebec439153ccdf7",
         "text": "**SC-007**: For every tool of Phase 3 that both the `debug` and the `mcp` surfaces offer, `debug call` and a scripted MCP client give the same status, verdict, findings and payload for the same input and project state, with per-call metadata such as audit ids, timestamps and durations left out, for results under spec 008's bound. For a job tool, the MCP side is the starting call followed by the retrieval of the final result.",
@@ -16357,7 +16357,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 846,
+        "line": 852,
         "ref": "SC-008",
         "text_sha256": "ccf19dd5ad817c14cd00768b274f3c693828c21cd6ade320b24c980b5710a16a",
         "text": "**SC-008**: `rules compile` compiles a synthetic policy provider's rule lists, and the host loads the bundle with 0 refusals. A project's own rule lists load with 0 runs of the command. When the command compiles a project's lists, 100% of its bundles are byte-identical to the host's compile of the same lists.",
@@ -16370,7 +16370,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 849,
+        "line": 855,
         "ref": "SC-009",
         "text_sha256": "17314e4b900afb4e5e4feb5804444f4825b0b16d358d0f3e3acfdc143f200d4f",
         "text": "**SC-009**: 0 read-only subcommands write a record file, decision or sealed version, and the drift check between each subcommand and its tool's contract is clean.",
@@ -16383,7 +16383,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 851,
+        "line": 857,
         "ref": "SC-010",
         "text_sha256": "fd8f05ae0bfb62b0fa454225893b97beb8a62e2a8eb6d5d0b7ad550d5a808f9c",
         "text": "**SC-010**: On macOS arm64 and Linux x86_64, a user with only uv and an agent host gets a passing `doctor` by running only the commands that the fixes name.",
@@ -16396,7 +16396,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 853,
+        "line": 859,
         "ref": "SC-011",
         "text_sha256": "9c37df708be860c2161dc4f78af3b3014df079f6a662f72fb13a5af4c6091b92",
         "text": "**SC-011**: The acceptance tests of IR-085 and IR-164 pass.",
@@ -16409,7 +16409,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 854,
+        "line": 860,
         "ref": "SC-012",
         "text_sha256": "f7317d23c7d97d98deb08ab8ffa904e6fdbe6536513d6f4b8900e9c6d0cfc0ed",
         "text": "**SC-012**: The descriptors of FR-054 pass spec 011's descriptor check, and 0 `admin` descriptors are registered as MCP tools. Every chained call of an `admin` command leaves an audit entry when the log can be written, and spec 011's `chain.audit.not_written` finding when it can't; help and usage errors make 0 calls.",
@@ -16422,7 +16422,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 857,
+        "line": 863,
         "ref": "SC-013",
         "text_sha256": "f0ab6e1d20d6e79244f9086bd99f560497457c01295d1cfa48c65a6732841031",
         "text": "**SC-013**: `config set` on a file with comments leaves every comment and every other key byte for byte. In the loader tests, 100% of values above a ceiling or below a minimum are refused, at each of the three layers.",
@@ -16435,7 +16435,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/009-cli-setup-doctor/spec.md",
-        "line": 859,
+        "line": 865,
         "ref": "SC-014",
         "text_sha256": "a9d804068b312e4bb9abae8837de3573b26722012dc51f49a1a00cfb03be45a4",
         "text": "**SC-014**: Removed (ADR-0026). `provider trust` and the pins are gone.",

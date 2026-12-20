@@ -35,7 +35,9 @@ from typing import TYPE_CHECKING, Annotated
 import benchhand_core
 import typer
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.server.project_open_schema import BindingSource
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
@@ -82,6 +84,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
+from benchhand.cli.output import render_json
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -339,19 +342,45 @@ class Edge:
         if given != self.project_given:
             raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
 
-    def require_project(self, given: Path | None) -> Path:
+    def require_project(self, given: Path | None, *, as_json: bool = False) -> Path:
         """The project root for a command that works on a project, whose ``--project`` value is ``given``. Outside
-        a project, print the refusal with its fix and exit 1 (FR-011). A value that isn't the one ``main()`` read
-        is a usage error, so a command never runs on a project the edge didn't resolve."""
+        a project, print the refusal with its fix and exit 1 (FR-011): with ``as_json`` the one ``refused`` envelope
+        on stdout (FR-008), otherwise two lines of text. A value that isn't the one ``main()`` read is a usage
+        error, so a command never runs on a project the edge didn't resolve."""
         self.check_project_given(given)
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
-            typer.echo(
-                f"error {PROJECT_REQUIRED}: {where} is not a project: it has no {RECORD_FOLDER}/ folder"
-            )
-            typer.echo(f"  fix: run this in a project folder, or name one with {PROJECT_OPTION} DIR")
+            message = f"{where} is not a project: it has no {RECORD_FOLDER}/ folder"
+            fix = f"run this in a project folder, or name one with {PROJECT_OPTION} DIR"
+            if as_json:
+                typer.echo(render_json(_project_refusal(message, fix)))
+            else:
+                typer.echo(f"error {PROJECT_REQUIRED}: {message}")
+                typer.echo(f"  fix: {fix}")
             raise typer.Exit(1)
         return self.project_root
+
+
+def _project_refusal(message: str, fix: str) -> Envelope:
+    """The ``refused`` envelope of a command run outside a project: ``cli.project_required`` with its fix, and no
+    provider ran."""
+    finding = Finding(
+        code=PROJECT_REQUIRED, severity=Severity.error, subject="benchhand", message=message, action=fix
+    )
+    return Envelope(
+        status=EnvelopeStatus.refused,
+        reason=message,
+        warm=True,
+        warm_reason="no provider ran",
+        findings=[finding],
+        next_actions=[
+            EnvelopeNextAction(
+                tool="env.doctor",
+                reason="check this machine without a project; run the command in a project folder to warm up",
+                needs_user=False,
+            )
+        ],
+    )
 
 
 @dataclass(frozen=True)

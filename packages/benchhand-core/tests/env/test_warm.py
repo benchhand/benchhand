@@ -13,8 +13,10 @@ once it runs; ``:380``, a warm-up that already runs is reused, not started twice
 from __future__ import annotations
 
 import hashlib
+import json
+import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,8 @@ from benchhand_core.middleware import CallContext, ChainSlots, Surface
 from benchhand_core.middleware.build import build_chain
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.providers import ProviderHost
-from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.builder import BuildRequest, EnvironmentBuilder, ResolvedBuild
+from benchhand_core.providers.environments.warmer import POOL_SIZE, QUEUE_KEYS
 from middleware.test_build import Inputs
 from recheck_support import FLAGS_FILE
 
@@ -252,3 +255,72 @@ def test_warm_builds_from_the_lock_the_call_opened_with_the_hosts_own_warmer(
     assert host.inspect().providers[0].environment.availability == "ready"
     assert "pip sync" in fake_uv.commands()
     host.close()
+
+
+@dataclass
+class HoldingBuilder(EnvironmentBuilder):
+    """A builder that holds every resolution until ``release`` is set, and counts the ones held in ``entered``."""
+
+    entered: threading.Semaphore = field(default_factory=lambda: threading.Semaphore(0))
+    release: threading.Event = field(default_factory=threading.Event)
+
+    def resolve(self, request: BuildRequest, **options: Any) -> ResolvedBuild:
+        self.entered.release()
+        assert self.release.wait(WAIT)
+        return super().resolve(request, **options)
+
+
+def test_a_warm_call_that_reuses_a_running_warm_up_leaves_the_inputs_it_started_with(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """FR-024, FR-058: the warm-up keeps the lock bytes of the call that started it. The warm-up's workers all hold
+    their resolution, its queue is full, and the warm-up waits to admit the one provider whose build request it
+    hasn't asked for. A second call, whose opened lock of that provider was edited since the first, reuses the
+    warm-up and doesn't replace its inputs: when the warm-up goes on it builds that provider from the lock the
+    first call opened, and its hash still matches."""
+    lock = lock_for(wheels, "1.0")
+    sha = hashlib.sha256(lock.encode()).hexdigest()
+    user, project = tmp_path / "user", tmp_path / "project"
+    project.mkdir()
+    names = [f"p{number:02}" for number in range(POOL_SIZE + QUEUE_KEYS + 2)]
+    for name in names:
+        write_provider(
+            user / name,
+            name,
+            'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = ["synthpkg"]\n\n[environment.lock]\n'
+            f'path = "requirements.txt"\nsha256 = "{sha}"',
+        )
+        (user / name / "requirements.txt").write_text(lock)
+    listing = [f"{name}/benchhand-provider.toml" for name in names]
+    (user / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps(listing)}\n")
+    (tmp_path / "builtin").mkdir()
+    builder = HoldingBuilder(str(fake_uv.path), tmp_path / "cache")
+    host = ProviderHost(
+        load_config(
+            ConfigPaths(user_file=user / "benchhand.toml", project_file=None, home=tmp_path / "home")
+        ),
+        project_root=project,
+        builtin_root=tmp_path / "builtin",
+        roots=[tmp_path / "site"],
+        builder=builder,
+    )
+    machine = machine_of(Session(host, None, tmp_path / "cache", user, project), tmp_path)  # type: ignore[arg-type]
+    try:
+        first = report_of(machine.warm("one"))
+        for _worker in range(POOL_SIZE):
+            assert builder.entered.acquire(timeout=WAIT)  # every worker holds a resolution
+        (user / names[-1] / "requirements.txt").write_text(lock + "# edited\n")
+        second = report_of(machine.warm("two"))
+        builder.release.set()
+        assert host.wait_warm(WAIT)
+        outcomes = {
+            each.name: (each.environment.warm_up, each.environment.availability, each.environment.failure)
+            for each in host.inspect().providers
+        }
+    finally:
+        builder.release.set()
+        host.close()
+
+    assert [each["reused"] for each in first["environments"]] == [False] * len(names)
+    assert [each["reused"] for each in second["environments"]] == [True] * len(names)
+    assert outcomes == {name: ("finished", "ready", None) for name in names}

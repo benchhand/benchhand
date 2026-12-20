@@ -13,14 +13,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from benchhand.cli import doctor as doctor_module
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_core.middleware import findings as codes
@@ -346,9 +349,21 @@ def _audit_tools(project: Path) -> list[str]:
     return [json.loads(line)["tool"] for line in lines]
 
 
-def _warm_run(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, list[dict[str, Any]], str]:
+def _warm_run(
+    args: list[str], capsys: pytest.CaptureFixture[str]
+) -> tuple[int, dict[str, Any], dict[str, Any], str]:
+    """The exit code, the one envelope that stdout holds (parsed whole, as a caller parses it), the ``env.warm``
+    envelope that stderr holds on a line of its own, and the rest of stderr."""
     code, out, err = _run(args, capsys)
-    return code, [json.loads(line) for line in out.splitlines()], err
+    lines = err.splitlines()
+    warm = [line for line in lines if line.startswith("{")]
+    assert len(warm) == 1, err
+    return (
+        code,
+        json.loads(out),
+        json.loads(warm[0]),
+        "".join(f"{line}\n" for line in lines if line != warm[0]),
+    )
 
 
 def test_doctor_warm_audit(
@@ -365,13 +380,15 @@ def test_doctor_warm_audit(
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     monkeypatch.chdir(project)
 
-    code, written, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
+    code, doctor, warm, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
     assert _audit_tools(project) == ["env.doctor", "env.warm"]
+    written = [doctor, warm]
     assert [each["status"] for each in written] == ["ok", "ok"]
 
     shutil.rmtree(project / AUDIT_PATH)
     (project / AUDIT_PATH).write_text("not a folder", encoding="utf-8")
-    refused_code, refused, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
+    refused_code, refused_doctor, refused_warm, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
+    refused = [refused_doctor, refused_warm]
 
     assert refused_code == code
     for kept, plain in zip(refused, written, strict=True):
@@ -393,17 +410,54 @@ def test_plain_doctor_writes_one_audit_entry_and_never_calls_warm(
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     monkeypatch.chdir(project)
 
-    _warm_run(["doctor", "--json"], capsys)
+    _run(["doctor", "--json"], capsys)
 
     assert _audit_tools(project) == ["env.doctor"]
 
 
-def test_doctor_warm_outside_a_project_runs_the_doctor_then_refuses(
+def test_doctor_warm_json_stdout_is_one_document_the_doctors(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-008: with ``--json`` stdout parses as one document, the doctor's envelope; the ``env.warm`` envelope, the
+    two times and each environment's state are on stderr."""
+    _install_uv(machine)
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    monkeypatch.chdir(project)
+
+    code, out, err = _run(["doctor", "--warm", "--json"], capsys)
+
+    assert json.loads(out)["payload"]["benchhand_version"]  # the whole of stdout, not a line of it
+    assert out.count("\n") == 1
+    assert [json.loads(line)["payload"] for line in err.splitlines() if line.startswith("{")] == [
+        {"environments": []}
+    ]
+    assert re.search(r"^warm-up first response: \d+ ms$", err, re.MULTILINE)
+    assert code == 1  # the required checks that are unknown, as plain ``doctor`` exits
+
+
+def test_doctor_warm_outside_a_project_refuses_with_one_envelope(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    """FR-011, FR-008: outside a project nothing runs and stdout is the one ``refused`` envelope, with
+    ``--json``; the text is the two lines of the refusal."""
+    code, out, err = _run(["doctor", "--warm", "--json"], capsys)
+    envelope = json.loads(out)
+    assert (code, envelope["status"], envelope["findings"][0]["code"]) == (
+        1,
+        "refused",
+        "cli.project_required",
+    )
+    assert "--project" in envelope["findings"][0]["action"]
+    assert err == ""
+
     code, out, _err = _run(["doctor", "--warm"], capsys)
     assert code == 1
-    assert "no project" in out or "is not a project" in out
+    assert out.startswith("error cli.project_required: the working directory is not a project")
+    assert "--project DIR" in out
 
 
 def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exits_1_on_a_failed_build(
@@ -435,3 +489,47 @@ def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exi
     assert re.search(r"^warm-up completion: \d+ ms$", out, re.MULTILINE)
     assert out.index("warm-up first response") < out.index("warm-up completion")
     assert any(line.startswith("  alpha: finished, unavailable (") for line in lines)
+
+
+HANGING_UV = """#!{python}
+import os, sys, time
+if sys.argv[1:] == ["--version"]:
+    print("uv 0.9.7")
+    sys.exit(0)
+with open(os.environ["HANGING_UV_PIDS"], "a") as pids:
+    pids.write(f"{{os.getpid()}}\\n")
+time.sleep(300)
+"""
+
+
+def test_doctor_warm_that_isnt_done_in_time_says_so_exits_1_and_ends_the_build(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-024: the wait for the warm-up is the command's, bounded by ``WAIT_SECONDS``. A build still running at its
+    end isn't left behind: the exit closes the host, and the tool the build ran is gone."""
+    pids = tmp_path / "pids"
+    monkeypatch.setenv("HANGING_UV_PIDS", str(pids))
+    uv = machine / "uv"
+    uv.write_text(HANGING_UV.format(python=sys.executable), encoding="utf-8")
+    uv.chmod(0o755)
+    (user_config_dir / "alpha").mkdir()
+    (user_config_dir / "alpha" / "benchhand-provider.toml").write_text(PROVIDER, encoding="utf-8")
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(_project(tmp_path / "project", FEA_OFF_PROFILE))
+    monkeypatch.setattr(doctor_module, "WAIT_SECONDS", 0.5)
+
+    code, out, _err = _run(["doctor", "--warm"], capsys)
+
+    assert code == 1
+    assert "warm-up completion: not within 0.5 s" in out
+    started = [int(line) for line in pids.read_text(encoding="utf-8").split()]
+    assert started
+    for pid in started:
+        with pytest.raises(ProcessLookupError):
+            os.kill(pid, 0)

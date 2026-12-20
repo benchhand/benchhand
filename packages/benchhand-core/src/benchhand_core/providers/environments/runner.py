@@ -13,6 +13,7 @@ tool wrote: a tool that floods its output or a callback that blocks can't hold t
 from __future__ import annotations
 
 import os
+import re
 import select
 import subprocess
 import threading
@@ -75,16 +76,20 @@ class _Tail:
             return self._data
 
 
+_LINE_END = re.compile(rb"[\r\n]")
+
+
 class _Lines:
-    """The lines of one stream as written, split on ``\\n``: whitespace kept, the last one without its newline too.
-    A line longer than ``READ_BYTES`` keeps its start."""
+    """The lines of one stream as written, split on ``\\n`` and on ``\\r``, so a tool's CRLF line ends and its carriage-
+    return redraws never leave a CR in a line: whitespace kept, the last one without its newline too. A CRLF gives an
+    empty line between, which a caller skips. A line longer than ``READ_BYTES`` keeps its start."""
 
     def __init__(self) -> None:
         self._pending = b""
 
     def feed(self, chunk: bytes) -> list[bytes]:
         """The lines that ``chunk`` ends."""
-        *whole, last = chunk.split(b"\n")
+        *whole, last = _LINE_END.split(chunk)
         done = []
         for part in whole:
             done.append((self._pending + part)[:READ_BYTES])

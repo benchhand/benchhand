@@ -216,7 +216,8 @@ class ProviderHost:
         """Start the warm-up of the runnable providers' environments, or reuse the one that runs, and return at
         once: ``WarmStart`` says whether it reused one, which providers the warm-up covers, and carries the event
         set when it ends (spec 010, FR-036). ``inputs`` are the bytes the call opened (``open_inputs`` over the
-        runnable providers), which hold each ``uv`` provider's lock as the warm-up builds from it. A host with no
+        runnable providers), which hold each ``uv`` provider's lock as the warm-up builds from it: the warm-up it starts
+        keeps them to its end, and a call that reuses a warm-up leaves them as they are. A host with no
         builder and no warmer builds nothing, so it raises ``ProviderFailure``. After the close nothing starts: the
         event is already set and no provider is covered."""
         with self._lock:
@@ -231,9 +232,12 @@ class ProviderHost:
                         "this host has no environment builder, so no environment is warmed",
                     )
                 self._warmer = EnvironmentWarmer(self._builder, self._warm_request)
-            self._warm_inputs = inputs
             warmer = self._warmer
-        return warmer.start(self.discover())
+
+        def bind() -> None:
+            self._warm_inputs = inputs  # the warmer calls it under its lock, for an accepted start only
+
+        return warmer.start(self.discover(), bind)
 
     def wait_warm(self, timeout: float) -> bool:
         """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does."""
