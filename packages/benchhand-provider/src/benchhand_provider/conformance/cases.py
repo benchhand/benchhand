@@ -860,7 +860,9 @@ def message_limits(kit: Kit) -> str:
 @case("before-initialize", "a request before initialize gets not-initialized, and initialize still works")
 def before_initialize(kit: Kit) -> None:
     with kit.session() as session:
-        reply = session.require(session.request("shutdown"), kit.timers.shutdown, "shutdown")
+        # The first answer of a process includes its start: interpreter and imports, which a loaded machine
+        # stretches past the shutdown timer. It gets the startup timer, as in message-limits.
+        reply = session.require(session.request("shutdown"), kit.timers.initialize, "shutdown")
         expect_error(reply, "not-initialized", "shutdown before initialize")
         method = sorted(contract.HOOK_METHODS)[0]
         reply = session.require(
