@@ -10,6 +10,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOST_TESTS = "packages/benchhand-core/tests/api/test_provider_host.py"
+FRAMING_TESTS = "packages/benchhand-provider/tests/test_framing_codec.py"
+BENCHMARK = "test_loads_strict_is_faster_than_json_on_a_megabyte_result"
 
 
 def collect(*args: str) -> str:
@@ -24,14 +26,18 @@ def collect(*args: str) -> str:
     return done.stdout
 
 
-def test_the_suite_leaves_out_the_5_ms_host_overhead_benchmark_and_keeps_the_sanity_bound() -> None:
-    listing = collect(HOST_TESTS, "-k", "host_overhead")
-    assert "under_5_ms" not in listing
-    assert "host_overhead_measure_still_fails" not in listing
-    assert "under_the_250_ms_sanity_bound" in listing
+def test_the_suite_leaves_out_the_benchmark_that_remains() -> None:
+    listing = collect(FRAMING_TESTS)
+    assert BENCHMARK not in listing
+    assert "test_the_large_body_decodes_the_same_through_both_decoders" in listing
 
 
-def test_just_bench_collects_the_5_ms_host_overhead_benchmark() -> None:
-    listing = collect("-m", "bench", HOST_TESTS)
-    assert "test_connection_host_overhead_for_a_60_kib_message_is_under_5_ms" in listing
-    assert "under_the_250_ms_sanity_bound" not in listing
+def test_just_bench_collects_the_benchmark_that_remains() -> None:
+    listing = collect("-m", "bench", "packages")
+    assert BENCHMARK in listing
+
+
+def test_the_host_tests_time_nothing_against_a_budget() -> None:
+    listing = collect(HOST_TESTS)
+    assert "host_overhead" not in listing
+    assert "_ms_" not in listing
