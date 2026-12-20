@@ -13,9 +13,10 @@ Each hook reads its ``input`` as a receiver reads it (unknown properties dropped
 contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``, and refuses one that breaks it with
 ``invalid-params``. A valid request this provider doesn't serve answers coverage ``unknown`` with a reason that names
 the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
-the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` stage of
-``kernel/build`` (``benchhand_kernel.build``) and the operations of ``kernel/inspect`` but ``diff``
-(``benchhand_kernel.inspection``) are served so far; each later K4, K5 and K7 task serves its own. The kernel
+the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` and
+``assemble`` stages of ``kernel/build`` (``benchhand_kernel.build``, ``benchhand_kernel.assemble``) and the operations
+of ``kernel/inspect`` but ``diff`` (``benchhand_kernel.inspection``) are served so far; each later K4 to K7 task serves
+its own. The kernel
 and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
 provider reports none.
 """
@@ -30,6 +31,7 @@ from typing import Any
 from benchhand_contracts import kernel_tree_bounds
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildAssembleInput,
     KernelBuildInput,
     KernelBuildPartsInput,
     KernelExportInput,
@@ -51,6 +53,7 @@ from benchhand_provider import (
 )
 
 from . import __version__
+from .assemble import serve_assemble
 from .build import serve_parts
 from .inspection import OPERATIONS, serve_inspect
 
@@ -162,6 +165,8 @@ def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, C
         value = checked_input(hook, params)
         if isinstance(getattr(value, "root", None), KernelBuildPartsInput):
             return serve_parts(value.root, params, ctx, kernel)
+        if isinstance(getattr(value, "root", None), KernelBuildAssembleInput):
+            return serve_assemble(value.root, params, ctx, kernel)
         if type(getattr(value, "root", None)) in OPERATIONS:
             return serve_inspect(value.root, params, ctx, kernel)
         return unserved(kernel, hook.asked(value))

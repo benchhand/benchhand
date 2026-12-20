@@ -12,6 +12,9 @@ parts. Results come back in request order, whichever part finished first.
   deliverables go to ``outDir/parts/<pn>/``, which the host made. The pool removes every scratch folder before
   ``run`` returns or raises, so no scratch file reaches the host's artifact check. Nothing here refuses a write: a
   model that writes outside its folder is a mistake this contains, not abuse it stops (ADR-0026).
+- **The request's own scratch.** ``request_scratch`` gives the handler a folder beside the parts' folders that
+  outlives the pool's cleanup: the pinned font's one verified copy, and the assemble stage's request and result,
+  are there. The handler removes it before it answers.
 - **One part's failure.** A part whose model raises fails alone, with the same type, message and place a serial run
   gives. A worker that dies fails the part it was running with ``kernel.worker_died``; its queued siblings run on
   a replacement worker.
@@ -28,6 +31,7 @@ worker. It takes the part's request, a JSON object, and returns a JSON value."""
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import select
@@ -37,7 +41,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -55,6 +59,9 @@ POLL_S = 0.1
 WORKER_DIED = "kernel.worker_died"
 PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 SCRATCH = "scratch"
+REQUEST = "request"
+"""The request's own scratch folder, ``outDir/scratch/request/``, beside the parts' folders: no part number is
+lower case, so none is named so."""
 
 
 def worker_count(parts: int, granted: int | None = None, cpus: int | None = None) -> int:
@@ -62,6 +69,20 @@ def worker_count(parts: int, granted: int | None = None, cpus: int | None = None
     ``parts``, and at least one."""
     limit = DEFAULT_WORKERS if granted is None else granted
     return max(1, min(limit, cpus if cpus is not None else (os.cpu_count() or 1), parts))
+
+
+@contextlib.contextmanager
+def request_scratch(out_dir: Path) -> Iterator[Path]:
+    """The request's own scratch folder, ``outDir/scratch/request/``, made now and removed, with ``outDir/scratch``
+    when that is then empty, when the block ends. The pool's cleanup leaves it in place."""
+    folder = out_dir / SCRATCH / REQUEST
+    folder.mkdir(parents=True, exist_ok=True)
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            (out_dir / SCRATCH).rmdir()
 
 
 class PoolCancelled(Exception):
