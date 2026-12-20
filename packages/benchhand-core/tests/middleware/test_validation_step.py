@@ -170,15 +170,19 @@ def _write_stand_in_registry(folder: Path) -> Path:
 
 @dataclass
 class Bodies:
-    """Bodies that record each call they run and return what ``result`` holds for their tool."""
+    """Bodies that record each call they run and return what ``result`` holds for their tool, after queueing what
+    ``queued`` holds for it with ``add_finding``."""
 
     calls: list[CallState] = field(default_factory=list)
     result: dict[str, Envelope] = field(default_factory=dict)
+    queued: dict[str, list[ContractFinding]] = field(default_factory=dict)
 
     def body(self, call: CallState) -> Envelope:
         self.calls.append(call)
         assert call.descriptor is not None
         name = call.descriptor.name
+        for finding in self.queued.get(name, []):
+            call.add_finding(finding)
         return self.result.get(name, RULED_RESULTS[name]() if name in RULED_RESULTS else ok())
 
 
@@ -728,15 +732,24 @@ def test_a_check_profile_result_whose_envelope_verdict_is_not_its_payloads_is_wi
     assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
 
 
-def test_a_check_profile_pass_the_body_already_cut_over_a_failing_payload_is_withheld(tools: Tools) -> None:
+@pytest.mark.parametrize("queued", [False, True], ids=["in-the-envelope", "queued-with-add_finding"])
+def test_a_check_profile_pass_the_body_already_cut_over_a_failing_payload_is_withheld(
+    tools: Tools, queued: bool
+) -> None:
     """The motivating case of the chain's already-cut guard: a body that bounds its own result sends the fallback's
     wire shape (a pass, no payload, ``chain.result.over_bound``) over a payload whose verdict is ``fail``. The
-    contract's rule takes that shape, so the chain withholds it before the contract sees it."""
+    contract's rule takes that shape, so the chain withholds it before the contract sees it. A body that leaves
+    ``truncated`` out and queues the fallback's synthetic finding with ``add_finding``, which the outbound pass
+    places after the check, is withheld the same way, and the queued finding goes with its result."""
     many = {**FAILING_CHECK, "findings": FAILING_CHECK["findings"] * 100}
     failing = ok(many).model_copy(update={"verdict": Verdict.fail})
     cut = bounding.bound(failing, context(), ResultStore(), tool=CHECK_PROFILE_TOOL, budget=2_048)
     already_cut = cut.model_copy(update={"verdict": Verdict.pass_})
     assert already_cut.truncated is not None
+    assert [(f.code, f.synthetic) for f in already_cut.findings] == [(findings.RESULT_OVER_BOUND, True)]
+    if queued:
+        tools.bodies.queued[CHECK_PROFILE_TOOL] = list(already_cut.findings)
+        already_cut = already_cut.model_copy(update={"findings": [], "truncated": None})
     tools.bodies.result[CHECK_PROFILE_TOOL] = already_cut
 
     result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
