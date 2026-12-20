@@ -1202,6 +1202,52 @@ def test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drain
     assert stopped.value.output == b"first\nsecond\n"
 
 
+# Holds the tool's output from a session of its own, so the kill of the tool's group leaves it running, and ends once
+# the supervisor has been reaped, when the kill has returned: argv is the supervisor's pid, the file it creates once
+# it runs, and the file it creates just before it ends.
+OUTPUT_HOLDER = """
+import os, sys, time
+open(sys.argv[2] + ".tmp", "w").close()
+os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+while True:
+    try:
+        os.kill(int(sys.argv[1]), 0)
+    except ProcessLookupError:
+        break
+    time.sleep(0.01)
+open(sys.argv[3], "w").close()
+"""
+
+
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_whose_reader_fails_to_start_returns_only_once_its_output_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kill returns before every holder of the output is gone: a killed process may still finish its last write.
+    The end of the output is the end of them all, so the tool's run waits for it, here on the thread that runs it."""
+    running_file, ended = tmp_path / "holder-runs", tmp_path / "holder-ended"
+    tool = (
+        "import os, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], str(os.getppid()), *sys.argv[2:]], "
+        "start_new_session=True)\n"
+        "time.sleep(600)\n"
+    )
+    start = threading.Thread.start
+
+    def failing_start(thread: threading.Thread) -> None:
+        if thread.name == "build-output":
+            assert wait_until(running_file.exists, 30.0)
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    bounds = Bounds(time.monotonic() + WAIT_SECONDS, threading.Event())
+    command = [sys.executable, "-c", tool, OUTPUT_HOLDER, str(running_file), str(ended)]
+    with pytest.raises(OSError, match="can't start a reader of the tool's output"):
+        run_tool(command, cwd=tmp_path, bounds=bounds, tail_bytes=4096)
+    assert ended.exists(), "the run returned while a process still held the tool's output"
+
+
 @pytest.mark.usefixtures("wheels")  # lets the test start a process
 def test_build_tool_progress_keeps_each_line_as_written_and_the_last_one_without_a_newline(
     tmp_path: Path,

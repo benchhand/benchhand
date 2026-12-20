@@ -14,8 +14,8 @@ takes its jobs with it (FR-047, FR-051, FR-066).
 
 The runner then reads the result until the first of:
 
-- a complete result that validates against ``provider/freecad-job`` and carries this run's id: the runner returns it
-  at once, without waiting for the job to exit (FR-030);
+- a complete result that validates against ``provider/freecad-job`` and carries this run's id: the runner stops
+  waiting at once, without waiting for the job to exit (FR-030);
 - the job's exit: the runner reads the result once more, so a job that ends between two reads isn't lost, and a
   result that is still missing, partial, stale or invalid fails the hook with ``freecad.job_result_invalid``
   (FR-029). A read before the exit that finds no valid result only waits for the next;
@@ -26,17 +26,20 @@ Whichever comes first, the runner stops the job before it returns or raises: ``S
 its group with ``SIGTERM``, a fixed grace and ``SIGKILL``, a lingering child included; then the runner reaps the
 watchdog. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL`` to its own group. The runner
 signals only the watchdog and its group, never the provider's group, so the provider and its other calls keep
-running. The scratch folder is removed after that and before the hook answers, so ``outDir`` holds only what the
-result lists (FR-068).
+running. A valid result found while the job ran is then read once more, with the group gone, and returned only if
+that read gives the same result: a job that writes its result in place, against FR-028, can be read part way, and a
+result that went on to pass ``RESULT_MAX_BYTES`` or changed fails the hook. The scratch folder is removed after that
+and before the hook answers, so ``outDir`` holds only what the result lists (FR-068).
 
 A provider that exits mid-request, at ``exit`` or at the end of its input, runs ``end_jobs`` first, which it registers
 with ``Provider.at_exit``: every running job's group gets ``SIGKILL`` at once, without the watchdog's grace, which the
 provider's exit can't wait out (spec 010 FR-022), then the watchdogs are reaped and the scratch folders removed, all
 within ``EXIT_SECONDS``. A folder still there then is left, and said so on stderr. No job starts after that: a start
-still copying its folders when the exit begins removes its own folder and raises ``RequestCancelled``. A hook whose
-job ends once the exit has begun raises ``RequestCancelled`` too, whatever the job left, as the exit's kill may be
-why it ended. A provider killed outright leaves its jobs to the watchdog, which ends each group at the pipe's
-end-of-file; their scratch folders then stay in the temp folder.
+still copying its folders when the exit begins removes its own folder and raises ``RequestCancelled``. A call whose
+job the exit ended without a valid result raises ``RequestCancelled``, not ``freecad.job_result_invalid``: the job
+didn't fail, the provider ended it, and no result is claimed for what it left in ``outDir``. A provider killed
+outright leaves its jobs to the watchdog, which ends each group at the pipe's end-of-file; their scratch folders then
+stay in the temp folder.
 
 Every check that a watchdog still runs, and the signal to its group that follows, holds the job's lock, as does
 every reap of it: a reap can't free the watchdog's id, the number of its group, between the two.
@@ -76,6 +79,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -133,28 +137,40 @@ class JobProcess(Protocol):
     def poll(self) -> int | None: ...
 
 
-ResultRead = JobResult | str
+@dataclass(frozen=True)
+class ValidResult:
+    """A complete, valid result of this run and the bytes it was read from."""
+
+    result: JobResult
+    data: bytes
+
+
+ResultRead = ValidResult | str
 """A read of the result: the valid result, or why there is none."""
 
 
 def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> JobResult:
     """Run ``script`` as the FreeCAD job of ``hook`` with ``params``, and return its result, or a ``failed`` one
     with ``freecad.job_result_invalid`` when it gave no valid result. Raises ``RequestCancelled`` once the job's
-    group is reaped after a cancel, or when the provider is exiting, before the job starts or once it ends, and
-    ``ExternalMissing`` when no ``freecadcmd`` is named or found."""
+    group is reaped after a cancel, or when the provider is exiting before the job starts, or its exit ended the job
+    without a valid result, and ``ExternalMissing`` when no ``freecadcmd`` is named or found."""
     program = freecadcmd()
     spec, job = _JOBS.start(hook, [program, str(script)], params)
+
+    def read() -> ResultRead:
+        return read_result(job.folder / RESULT_FILE, job.folder, spec.run_id)
+
     try:
-        found = await_result(
-            job, lambda: read_result(job.folder / RESULT_FILE, job.folder, spec.run_id), ctx.wait_cancelled
-        )
+        found = await_result(job, read, ctx.wait_cancelled)
+        job.stop()
+        found = settled(found, read)
     finally:
         _JOBS.finish(job)
-    if _JOBS.ended:
-        raise RequestCancelled()  # the exit may have killed the job: its result, or its lack, isn't the answer
     if isinstance(found, str):
+        if job.ended_by_exit:
+            raise RequestCancelled()  # the provider's exit ended the job, not the job itself
         return invalid_result(spec, found, job.output())
-    return found
+    return found.result
 
 
 def end_jobs() -> None:
@@ -250,6 +266,19 @@ def await_result(
             raise RequestCancelled()
 
 
+def settled(found: ResultRead, read: Callable[[], ResultRead]) -> ResultRead:
+    """The verdict on ``found``, the read that ended ``await_result``, once the job's group is gone: the result
+    only when ``read()`` then gives the same bytes. A result that grew past ``RESULT_MAX_BYTES``, or changed by one
+    byte, after the read that found it is refused: a job that writes its result in place, breaking FR-028, can be
+    read while it is still writing, and only the file it leaves is the result (FR-029, FR-068)."""
+    if isinstance(found, str):
+        return found
+    final = read()
+    if isinstance(final, str) or final.data == found.data:
+        return final
+    return "the result changed after it was read"
+
+
 def read_result(path: Path, folder: Path, run_id: str) -> ResultRead:
     """One read of the job's result: the result when it is a complete, valid one of the run ``run_id``, otherwise
     why not. Only a regular file at ``path`` inside ``folder`` is read, opened without following a link or blocking,
@@ -268,7 +297,7 @@ def read_result(path: Path, folder: Path, run_id: str) -> ResultRead:
         return f"the result breaks provider/freecad-job: {found[0]}"
     if document["run_id"] != run_id:
         return f"the result is another run's ({document['run_id']}), not this run's ({run_id})"
-    return JobResult.model_validate(document)
+    return ValidResult(JobResult.model_validate(document), data)
 
 
 def _read_regular(path: Path) -> bytes | str:
@@ -335,11 +364,15 @@ class _Tail:
             self._kept = (self._kept + chunk)[-OUTPUT_TAIL_BYTES:]
 
     def close(self) -> None:
-        """Wait a bounded while for the end of the pipe, then stop reading and close it."""
+        """Wait a bounded while for the end of the pipe, then stop reading and close it. A second call does
+        nothing."""
+        if self._fd < 0:
+            return
         self._thread.join(DRAIN_SECONDS)
         self._stop.set()
         self._thread.join()
         os.close(self._fd)
+        self._fd = -1
 
     def text(self) -> str:
         return self._kept.decode("utf-8", "replace").strip()
@@ -359,6 +392,8 @@ class _Job:
         self._write_fd: int | None = write_fd
         self._tail = tail
         self._reaping = threading.Lock()
+        self.ended_by_exit = False
+        """Whether the provider's exit (``end_jobs``) killed this job while its watchdog still ran."""
 
     @classmethod
     def start(cls, command: list[str], folder: Path, environment: dict[str, str]) -> _Job:
@@ -393,12 +428,13 @@ class _Job:
 
     def stop(self) -> None:
         """End the job's group through its watchdog and reap the watchdog. Only the watchdog and its own group are
-        signalled. Bounded: the watchdog's grace, a margin, then ``SIGKILL`` to its group."""
+        signalled. Bounded: the watchdog's grace, a margin, then ``SIGKILL`` to its group. A second call only waits
+        for the reaped watchdog."""
         with self._reaping:
             if self._process.poll() is None:
                 os.kill(self._process.pid, signal.SIGTERM)
         if not self._wait(time.monotonic() + job_guard.GRACE_SECONDS + REAP_MARGIN_SECONDS):
-            self.kill()
+            self._kill_running()
             self._wait(None)
         if self._write_fd is not None:
             os.close(self._write_fd)
@@ -406,10 +442,18 @@ class _Job:
         self._tail.close()
 
     def kill(self) -> None:
-        """``SIGKILL`` to the job's group at once. The descriptors stay for ``stop``."""
+        """``SIGKILL`` to the job's group at once, at the provider's exit. The descriptors stay for ``stop``. A job
+        whose watchdog already ended, such as one its call has stopped, is left as it ended."""
+        if self._kill_running():
+            self.ended_by_exit = True
+
+    def _kill_running(self) -> bool:
+        """``SIGKILL`` to the job's group while its watchdog still runs, and say whether it did."""
         with self._reaping:
-            if self._process.poll() is None:
-                _kill_group(self._process.pid)
+            if self._process.poll() is not None:
+                return False
+            _kill_group(self._process.pid)
+            return True
 
     def reap(self, deadline: float) -> None:
         """Wait for the killed watchdog until ``deadline`` (``time.monotonic``) at most."""
@@ -442,11 +486,6 @@ class _Jobs:
         self._running: list[_Job] = []
         self._pending: dict[Path, threading.Event] = {}
         self._ended = False
-
-    @property
-    def ended(self) -> bool:
-        """Whether the provider is exiting: ``end_all`` has begun."""
-        return self._ended
 
     def start(self, hook: str, command: list[str], params: HookParamsBase) -> tuple[JobSpec, _Job]:
         """Make the call's scratch folder in the provider's temp folder, write the job's spec there and start the
