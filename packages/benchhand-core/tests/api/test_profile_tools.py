@@ -19,6 +19,7 @@ import copy
 import hashlib
 import json
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from types import MappingProxyType
@@ -315,6 +316,28 @@ def test_project_questions_on_a_product_that_plans_no_fdm_gives_the_reason(lamp_
     ]
 
 
+unreadable_folder = pytest.mark.skipif(
+    sys.platform == "win32" or os.geteuid() == 0, reason="root and Windows list a folder whatever its mode"
+)
+
+
+@unreadable_folder
+def test_project_questions_is_an_error_when_the_parts_folder_does_not_list(lamp_arm: Path) -> None:
+    """The parts may declare the FDM process: a folder that won't list is no "FDM not planned"."""
+    parts = lamp_arm / documents.PARTS_DIR
+    parts.chmod(0o000)
+    try:
+        result = call(lamp_arm, QUESTIONS)
+    finally:
+        parts.chmod(0o755)
+
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [(found.code, found.path) for found in result.findings] == [
+        ("record.unreadable", documents.PARTS_DIR)
+    ]
+
+
 def test_project_questions_reports_the_files_it_read(lamp_arm: Path) -> None:
     result = call(lamp_arm, QUESTIONS)
 
@@ -353,6 +376,25 @@ def test_project_check_profile_on_a_clean_record_is_ok_with_the_verdict_pass_and
 
     assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
     assert wire(result)["payload"] == {"verdict": "pass", "findings": []}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_project_check_profile_fails_on_a_listed_part_whose_part_yaml_is_a_dangling_link(
+    printing: Path,
+) -> None:
+    """A part.yaml that is a link to a missing file is listed, so it is read, and it is required: the check names
+    the part's path and fails, never passes for a part it did not read."""
+    (printing / PART).unlink()
+    (printing / PART).symlink_to("gone.yaml")  # in the project, and dangling
+
+    result = call(printing, CHECK, {})
+
+    assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    payload = wire(result)["payload"]
+    assert payload["verdict"] == "fail"
+    assert [(found["code"], found["severity"], found["path"]) for found in payload["findings"]][:1] == [
+        ("record.missing", "error", PART)
+    ]
 
 
 @pytest.mark.parametrize("arguments", [{"project": "/home/dev/lamp"}, {"extra": 1}, {"a": {"b": []}}])
@@ -436,6 +478,27 @@ def test_a_refused_recording_names_each_field_neither_answered_nor_accepted(lamp
         ("profile.answer_missing", "/flow/profile/fea"),
         ("profile.answer_conflict", "/flow/profile/stack_up"),
     ]
+
+
+@unreadable_folder
+def test_a_recording_is_refused_when_the_parts_folder_does_not_list_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """Without the parts, the FDM settings the product keeps can't be judged: recording the rest would drop them."""
+    before = tree(lamp_arm)
+    parts = lamp_arm / documents.PARTS_DIR
+    parts.chmod(0o000)
+    try:
+        result = call(lamp_arm, RECORD, recorded_input())
+    finally:
+        parts.chmod(0o755)
+
+    assert result.status is EnvelopeStatus.error
+    assert result.payload is None
+    assert [(found.code, found.path) for found in result.findings] == [
+        ("record.unreadable", documents.PARTS_DIR)
+    ]
+    assert tree(lamp_arm) == before
 
 
 def test_project_record_profile_reports_the_files_it_read_and_the_earlier_bytes_of_the_one_it_rewrote(

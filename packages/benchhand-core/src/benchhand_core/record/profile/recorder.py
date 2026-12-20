@@ -169,17 +169,21 @@ def _stage(
     return decision, asked, _cited(product)
 
 
+def hides_profile_input(failure: RecordError) -> bool:
+    """Whether `failure` leaves the product or the parts unjudged, so that no profile answer can rest on them: the
+    product's own error, the parts folder's (when it is there but won't list) or one below it. Only a parts folder
+    that is plainly absent holds no part, so it hides none."""
+    if failure.path == documents.PRODUCT.path:
+        return True
+    if failure.path == documents.PARTS_DIR:
+        return not isinstance(failure, RecordMissingError)
+    return failure.path.startswith(f"{documents.PARTS_DIR}/")
+
+
 def _product(read: RecordRead) -> Mapping[str, Any]:
     """The product as the record holds it. A product that can't be read, or a part record that can't (which may
     hide an FDM process), refuses the recording with that error."""
-    broken = [
-        failure
-        for failure in read.errors
-        if failure.path == documents.PRODUCT.path
-        or (
-            failure.path.startswith(f"{documents.PARTS_DIR}/") and not isinstance(failure, RecordMissingError)
-        )
-    ]
+    broken = [failure for failure in read.errors if hides_profile_input(failure)]
     if read.product is None or broken:
         failure = broken[0] if broken else RecordMissingError(documents.PRODUCT.path)
         raise _RefusedError(failure.findings())

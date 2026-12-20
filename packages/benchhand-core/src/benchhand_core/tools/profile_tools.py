@@ -52,7 +52,7 @@ from benchhand_core.record.finding import Severity, error
 from benchhand_core.record.model import as_json
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.profile.questions import QUESTIONS, Field, Question, applicable
-from benchhand_core.record.profile.recorder import Recording, record_profile
+from benchhand_core.record.profile.recorder import Recording, hides_profile_input, record_profile
 from benchhand_core.record.store import RecordRead, read_record
 from benchhand_core.tools.reads import reporting
 
@@ -89,14 +89,7 @@ def _failed(findings: list[Finding]) -> Envelope:
 
 def _unreadable(read: RecordRead) -> list[Finding]:
     """The findings of a product or a part that doesn't read (a part may hide an FDM process), else none."""
-    broken = [
-        failure
-        for failure in read.errors
-        if failure.path == documents.PRODUCT.path
-        or (
-            failure.path.startswith(f"{documents.PARTS_DIR}/") and not isinstance(failure, RecordMissingError)
-        )
-    ]
+    broken = [failure for failure in read.errors if hides_profile_input(failure)]
     if read.product is None and not broken:
         broken = [RecordMissingError(documents.PRODUCT.path)]
     return [finding for failure in broken for finding in failure.findings()]
