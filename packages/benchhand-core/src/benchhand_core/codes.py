@@ -214,6 +214,7 @@ _OWN: Mapping[str, str] = {
     "approval.provisional_version_missing": "a provisional step names no built version to decide on",
     "approval.provisional_voided": "a void withdrew the provisional decision of this gate and version",
     "approval.scope_incomplete": "an approval can't fingerprint every item it covers, or its scope wasn't computed",
+    "approval.scope_version_mismatch": "a file an approval's scope relies on reads otherwise than the sealed record snapshot of the version it names holds it",
     "approval.selector_failed": "a reapproval_scope expression failed for an item, or gave neither true nor false",
     "approval.unconfirmed": "a freeze step lists an entry, an item, a removal, a migrated decision or an evidence blocker, that its decision doesn't confirm",
     "approval.unproved_intervals": "a staged gate's human step is refused while its version's full sweep has no facts or leaves an interval unproved",

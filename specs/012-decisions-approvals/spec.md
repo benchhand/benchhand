@@ -443,8 +443,15 @@ equal, and run the migrate reference test.
   approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every
   item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and
   `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the
-  approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1,
-  `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3).
+  approval MUST record an explicit empty scope (FR-057). An approval whose record differs from the named version's
+  sealed snapshot in a file its scope relies on MUST be refused with `approval.scope_version_mismatch`, naming each
+  differing path and writing nothing. Those files are requirements.yaml, interfaces.yaml, assembly.yaml, each
+  part.yaml and the capabilities, materials and selection documents, compared by value; each part's model source;
+  each project guideline file; and each file a record document cites that the snapshot holds. The decisions, the
+  ledgers and product.yaml's own values are not among them, so an approval's own decision and stage move never
+  refuse a second approval on the same version. Source: REQ-8, ADR-0019 §1,
+  `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3),
+  review r1 of PR #442 (bead `bhn-3jiwa`).
 - **FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in
   `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is
   `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no
@@ -841,7 +848,7 @@ equal, and run the migrate reference test.
   `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and
   `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`,
   `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and
-  `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042),
+  `approval.item_unreadable` (FR-069), `approval.scope_version_mismatch` (FR-024), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042),
   `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and
   `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request).
   Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors

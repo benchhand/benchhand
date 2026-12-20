@@ -70,12 +70,11 @@ removal and `confirms` each migrated decision; a decision through channel `auto`
 baseline.
 
 A person's approval becomes the baseline of each item its scope records, and a later diff of the item reads that
-decision's version (FR-066), so the scope and the version's sealed record snapshot must agree. An approval whose
-scope records an item whose value the version's snapshot holds otherwise or not at all (`RequestContext.unsealed`)
-is refused with `approval.evidence_unavailable`, writing nothing, and so is one whose scope records a part whose
-model source differs from the one the version's manifest records, cited or not: the named version doesn't hold the
-record as it reads now, so the user builds a new version and approves that one. The refusal comes after the scope
-and view checks.
+decision's version (FR-066), so the scope and the version's sealed record snapshot must agree. An approval, a
+person's or an auto one, while a file its scope relies on reads otherwise than the version's snapshot holds it
+(`RequestContext.mismatched`, `snapshot.mismatched_paths`) is refused with `approval.scope_version_mismatch`, naming
+each such path and writing nothing (FR-024): the named version doesn't hold the record as it reads now, so the user
+builds a new version and approves that one. The refusal comes after the scope and view checks.
 
 An approval that reaches the writer, an approval, a user VOID or the release step alike, is checked before anything
 is rendered. A channel that is not `app` or `chat` is refused with `decision.request_channel` (`auto` is only the
@@ -94,7 +93,6 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.activation_schema import Kind, VersionFacts
 from benchhand_contracts.models.flow.flow_schema import (
     ApprovalScope,
-    ApprovedItemKind,
     GateTransition,
     GateView,
     TransitionRequest,
@@ -144,14 +142,15 @@ _VIEW_ACTION = (
     "Show the user the fresh gate view, then repeat the call with its listing_sha256 and the user's approval; "
     "nothing was written."
 )
-_UNSEALED = (
-    "the approval's version doesn't hold the record as it reads now: its sealed record snapshot holds an item the "
-    "approval would record otherwise or not at all, and each such item has its own finding"
+_MISMATCH = (
+    "the approval's version doesn't hold the record as it reads now: its sealed record snapshot holds otherwise, or "
+    "not at all, a file the approval's scope relies on, and each such file has its own finding at its path"
 )
-_UNSEALED_ITEM = (
-    "the sealed record snapshot of the approval's version holds this item otherwise or not at all"
+_MISMATCH_PATH = (
+    "the sealed record snapshot of the approval's version holds this file otherwise or not at all, and the "
+    "approval's scope relies on it"
 )
-_UNSEALED_ACTION = (
+_MISMATCH_ACTION = (
     "Build a new version of the record as it reads now, show the user its gate view, then repeat the call naming "
     "that version; nothing was written."
 )
@@ -219,8 +218,8 @@ class RequestContext:
     its required fast checks unknown (fail closed). `scope` holds the items an approval covers (`item_scope`); None,
     as for a caller that computed none, refuses every approval (fail closed). `listing` holds what a human gate
     lists, read from the record as the call reads it; None refuses every approval of a human step the same way.
-    `unsealed` holds each item of `scope` whose value the record snapshot of the request's version holds otherwise
-    or not at all (`snapshot.unsealed_items`), which refuses a person's approval. It is empty for a version with no
+    `mismatched` holds the path of each file `scope` relies on that the record snapshot of the request's version
+    holds otherwise or not at all (`snapshot.mismatched_paths`), which refuses an approval. It is empty for a version with no
     sealed snapshot that reads and checks: the version's evidence digest is then the transition's to refuse, and
     the gate view shows the version's items by fingerprint only. `pending` holds the ids of the VOIDs among
     `decisions` that the caller judges on but hasn't written: a refusal never cites one as a record (FR-017).
@@ -238,7 +237,7 @@ class RequestContext:
     version: VersionFacts | None = None
     scope: ItemScope | None = None
     listing: Listing | None = None
-    unsealed: Sequence[tuple[ApprovedItemKind, str]] = ()
+    mismatched: Sequence[str] = ()
     pending: frozenset[str] = frozenset()
 
 
@@ -541,33 +540,25 @@ def _confirmations(listing: Listing | None) -> dict[str, Any]:
     return {"removes": removes or None, "confirms": list(listing.confirms()) or None}
 
 
-def _unsealed_item(kind: ApprovedItemKind, ident: str) -> Finding:
-    return error(
-        "approval.evidence_unavailable",
-        documents.DECISIONS_DIR,
-        _UNSEALED_ITEM,
-        pointer="/version",
-        subject=f"{kind.value}:{ident}",
-        action=_UNSEALED_ACTION,
-    )
+def _mismatched_path(path: str) -> Finding:
+    return error("approval.scope_version_mismatch", path, _MISMATCH_PATH, action=_MISMATCH_ACTION)
 
 
 def _sealed_agrees(context: RequestContext) -> None:
-    """Refuse an approval, a person's or an auto one, while its scope records an item whose value the sealed
-    snapshot of its version holds otherwise or not at all (`context.unsealed`): the decision would be a baseline
-    whose version never held the approved values (FR-066). A finding names each such item."""
-    if not context.unsealed:
+    """Refuse an approval, a person's or an auto one, while a file its scope relies on reads otherwise than the
+    sealed snapshot of its version holds it, or the snapshot holds it and it is gone (`context.mismatched`): the
+    decision would record under that version what the version never held (FR-024, FR-066). The refusal names each
+    such path, and a finding on each says so."""
+    if not context.mismatched:
         return
     finding = error(
-        "approval.evidence_unavailable",
+        "approval.scope_version_mismatch",
         documents.DECISIONS_DIR,
-        _UNSEALED,
+        _MISMATCH,
         pointer="/version",
-        action=_UNSEALED_ACTION,
+        action=_MISMATCH_ACTION,
     )
-    raise GateDecisionError(
-        finding, related=[_unsealed_item(kind, ident) for kind, ident in context.unsealed]
-    )
+    raise GateDecisionError(finding, related=[_mismatched_path(path) for path in context.mismatched])
 
 
 # --- the gate view the approval names (FR-065, FR-073) --------------------------------------------------------

@@ -145,9 +145,9 @@ def test_a_human_gate_approval_on_a_version_built_before_an_edit_is_refused_and_
     result = _approve_intent(lamp_arm, intent_flow)
 
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
-        ("approval.evidence_unavailable", "/version", None),
-        ("approval.evidence_unavailable", "/version", f"interface:{data['interfaces'][0]['id']}"),
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [
+        ("approval.scope_version_mismatch", "design/decisions", "/version"),
+        ("approval.scope_version_mismatch", "design/interfaces.yaml", None),
     ]
     assert result.next_actions
     assert _project(lamp_arm) == before
