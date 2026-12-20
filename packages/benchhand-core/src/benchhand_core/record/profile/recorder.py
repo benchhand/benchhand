@@ -8,7 +8,12 @@ record transaction (spec 005, FR-002 to FR-007, FR-081, FR-082 and FR-087; resea
 `record_profile(root, recording)` takes, for each applicable field, an answer or an accepted default, and an
 optional decision id. It writes `flow.profile` and `storage.sealed_binaries` of `design/product.yaml` as text, through
 `migrate.yaml_edit`, so comments, key order and flow style stay and every string is quoted, and an accepted
-design decision, `design/decisions/DR-###-flow-profile.md`, that lists every answer and who gave it. Both files are
+design decision, `design/decisions/DR-###-flow-profile.md`, that lists every answer and who gave it. The decision
+carries the subject `product.flow.profile` and the `subject_digest` of the profile as the new text reads back
+(record/decision 2.4.0), so it approves those answers only. When the replaced profile cites an accepted decision
+that binds the profile, that decision is marked superseded by the new one: its `status` is spliced and its
+`superseded_by` added as text, so its comments and every other byte stay, and a front matter the editor can't change
+so refuses the recording (`profile.supersede_unsupported`), for a hand edit. All the files are
 staged in one `RecordTransaction`, which allocates the decision id under the project lock, so a failure in either
 write leaves both as they were. The recorder never writes `flow.profile.storage_results_in_git` or
 `storage.results_in_git` (FR-087). A second recording replaces `flow.profile` under its new decision (FR-005), field by
@@ -49,9 +54,15 @@ from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
-from benchhand_core.record.formats import FormatError
-from benchhand_core.record.migrate.yaml_edit import BlockScalarError, LayoutError, comments, merge_entry
-from benchhand_core.record.model import Decision, as_json
+from benchhand_core.record.formats import FRONT_MATTER, FormatError
+from benchhand_core.record.migrate.yaml_edit import (
+    BlockScalarError,
+    Document,
+    LayoutError,
+    comments,
+    merge_entry,
+)
+from benchhand_core.record.model import PROFILE_SUBJECT, Decision, as_json, binds_profile, profile_digest
 from benchhand_core.record.profile.questions import (
     PRODUCT_SCHEMA_ID,
     QUESTIONS,
@@ -63,6 +74,7 @@ from benchhand_core.record.profile.questions import (
 from benchhand_core.record.store import (
     RecordRead,
     RecordTransaction,
+    decision_from_text,
     decoded_text,
     document_from_text,
     read_bytes,
@@ -74,6 +86,11 @@ ANSWER_MISSING = "profile.answer_missing"
 ANSWER_CONFLICT = "profile.answer_conflict"
 SCHEMA = "record.schema"
 LAYOUT = "profile.layout_unsupported"
+SUPERSEDE = "profile.supersede_unsupported"
+SUPERSEDE_FIX = (
+    "Edit the front matter of {decision} by hand: write it in block style, one `key: value` per line, with no YAML"
+    " anchor, alias or tag, then record again."
+)
 PARSE_FIX = "Write flow.profile in plain block style, one `key: value` per line, then record again."
 
 USER = "user"
@@ -160,13 +177,82 @@ def _stage(
     decision = _decision_id(transaction, recording)
     asked = _asked(questions, recording)
     profile = _profile(questions, recording, decision, asked)
+    text, digest = _product_text(
+        decoded_text(documents.PRODUCT.path, source), profile, _value(recording, STORAGE)
+    )
     # The decision is AP-1's writer's rendering, staged in this transaction ahead of the product, so the
-    # transaction journals both and restores the product and removes the decision when either write fails (FR-081).
-    path, rendered = FlowDecisionWriter().render(_decision(decision, recording, questions, asked))
+    # transaction journals all three, the retired decision included, and restores the product and both decision
+    # files when any write fails (FR-081).
+    path, rendered = FlowDecisionWriter().render(_decision(decision, recording, questions, asked, digest))
     transaction.create(path, rendered)
-    text = _product_text(decoded_text(documents.PRODUCT.path, source), profile, _value(recording, STORAGE))
+    replaced = _cited(product)
+    _supersede(root, read, replaced, decision, transaction)
     transaction.write(documents.PRODUCT.path, text, expect=source)
-    return decision, asked, _cited(product)
+    return decision, asked, replaced
+
+
+def _supersede(
+    root: Path, read: RecordRead, replaced: str | None, decision: str, transaction: RecordTransaction
+) -> None:
+    """Stage the retirement of `replaced`, the decision the replaced profile cited, when it is an accepted design
+    decision that binds the profile (`subject` `product.flow.profile`): its status becomes superseded, by `decision`,
+    in the recording's own transaction, so no approval of the replaced answers stays accepted beside the new one,
+    and a citation of it kept by a merge gives no credit. A decision recorded before record/decision 2.4.0 binds no
+    profile, gives no credit and stays as written. It is parsed from the bytes the write expects, so a save between
+    the record read and the commit refuses the recording (`record.changed_on_disk`). Only `status` and
+    `superseded_by` of its front matter change, as text (`_retired_text`)."""
+    held = read.decisions.get(replaced) if replaced is not None else None
+    if held is None:
+        return
+    at = documents.decision_path(held.file_name)
+    source = read_bytes(root, at)
+    text = decoded_text(at, source)
+    current = decision_from_text(held.file_name, text)
+    if not binds_profile(current.front) or not current.approves:
+        return
+    transaction.write(at, _retired_text(held.file_name, text, current, decision), expect=source)
+
+
+def _retired_text(file_name: str, text: str, current: Decision, decision: str) -> str:
+    """The text `text` of the decision file `file_name`, which reads as `current`, with `status: superseded` spliced
+    over its status and `superseded_by` naming `decision` added after it, through `migrate.yaml_edit`, so every other
+    byte of the file, its comments, key order and body included, stays as written. The result must read back as
+    `current` with those two fields changed and keep every comment; an edit the editor refuses, or one that doesn't
+    read back so, refuses the recording (`profile.supersede_unsupported`) and nothing changes."""
+    match = FRONT_MATTER.match(text)
+    assert match is not None and match["front"] is not None  # `current` was read from it
+    front = match["front"]
+    expected = {**as_json(current.front), "status": Status1.superseded.value, "superseded_by": [decision]}
+    try:
+        edited = _retired_front(front, decision)
+        retired = f"{text[: match.start('front')]}{edited}{text[match.end('front') :]}"
+        read_back = as_json(decision_from_text(file_name, retired).front)
+    except LayoutError as layout:
+        raise _supersede_refusal(current.id, file_name, layout.message) from None
+    except (RecordError, FormatError, yaml.YAMLError):
+        raise _supersede_refusal(current.id, file_name, "the edit would leave no valid decision") from None
+    if read_back != expected or comments(front) != comments(edited):
+        raise _supersede_refusal(current.id, file_name, "the edit would change more than its status")
+    return retired
+
+
+def _retired_front(front: str, decision: str) -> str:
+    """The front matter `front` with its status set to superseded and `superseded_by: [decision]` added after it."""
+    document = Document.parse(front)
+    target = document.root_target()
+    if target is None:
+        raise LayoutError((), "its front matter is no mapping", SUPERSEDE_FIX)
+    document.replace_text(target, "status", Status1.superseded.value)
+    newline = "\r\n" if "\r\n" in front else "\n"
+    document.insert_after(target, "status", "superseded_by", json.dumps([decision]), newline)
+    return document.result()
+
+
+def _supersede_refusal(replaced: str, file_name: str, reason: str) -> _RefusedError:
+    message = f"{replaced} can't be marked superseded as text: {reason}"
+    path = documents.decision_path(file_name)
+    action = SUPERSEDE_FIX.format(decision=replaced)
+    return _RefusedError([error(SUPERSEDE, path, message, pointer="/status", action=action)])
 
 
 def hides_profile_input(failure: RecordError) -> bool:
@@ -344,10 +430,11 @@ def _put(tree: dict[str, Any], path: str, value: Any) -> None:
     tree[last] = copy.deepcopy(value)
 
 
-def _product_text(source: str, profile: Mapping[str, Any], sealed_binaries: Any) -> str:
+def _product_text(source: str, profile: Mapping[str, Any], sealed_binaries: Any) -> tuple[str, str | None]:
     """The text `source` of product.yaml with `flow.profile` and `storage.sealed_binaries` set, field by field,
-    keeping every comment, and checked against its contract. A block scalar that would change, and a text that
-    no longer parses, refuse the recording at the profile."""
+    keeping every comment, and checked against its contract, and the digest of the profile as that text reads back
+    (`profile_digest`), the one the flow activation compares. A block scalar that would change, and a text that no
+    longer parses, refuse the recording at the profile."""
     try:
         text = merge_entry(source, ("flow",), "profile", profile)
         text = merge_entry(text, ("storage",), "sealed_binaries", sealed_binaries, create=True)
@@ -358,8 +445,7 @@ def _product_text(source: str, profile: Mapping[str, Any], sealed_binaries: Any)
     except (FormatError, yaml.YAMLError):
         message = "the edit of flow.profile would leave text that isn't valid YAML"
         raise _layout_refusal(message, PROFILE, PARSE_FIX) from None
-    document_from_text(documents.PRODUCT, text)
-    return text
+    return text, profile_digest(as_json(document_from_text(documents.PRODUCT, text)))
 
 
 def _layout_refusal(reason: str, pointer: str | None, fix: str) -> _RefusedError:
@@ -378,11 +464,24 @@ def _keeps_comments(source: str, text: str) -> None:
 
 
 def _decision(
-    decision: str, recording: Recording, questions: tuple[Question, ...], asked: Mapping[str, str]
+    decision: str,
+    recording: Recording,
+    questions: tuple[Question, ...],
+    asked: Mapping[str, str],
+    digest: str | None,
 ) -> Decision:
-    """The accepted design decision that lists every answer and who gave it (FR-005)."""
+    """The accepted design decision that lists every answer and who gave it (FR-005), with the subject that binds it
+    to `product.flow.profile` and the digest of the profile it approves."""
     day = recording.date or datetime.datetime.now(datetime.UTC).date().isoformat()
-    front = DesignDecision(id=decision, kind="design", title=TITLE, date=day, status=Status1.accepted)
+    front = DesignDecision(
+        id=decision,
+        kind="design",
+        title=TITLE,
+        date=day,
+        status=Status1.accepted,
+        subject=PROFILE_SUBJECT,
+        subject_digest=digest,
+    )
     rows = [
         f"| {item.asked_key} | {json.dumps(_value(recording, item.pointer))} | {asked[item.asked_key]} |"
         for _, item in _fields(questions)
