@@ -96,8 +96,15 @@
       "commitMessageTopic": "pinned download {{depName}}"
     },
     {
-      "description": "D2 and buf change committed generated output, so every update waits for approval on the dashboard. They do not share a group: a 0.x D2 minor would carry the major label and mix with a stable buf minor labelled deps:routine.",
-      "matchPackageNames": ["terrastruct/d2", "d2", "bufbuild/buf", "buf"],
+      "description": "D2 changes committed generated output, so every update waits for approval on the dashboard. The mise pin and the generator constant of one version move in one PR. D2 and buf keep separate groups: a D2 0.x minor carries the major label and must not mix with a stable buf minor labelled deps:routine.",
+      "matchPackageNames": ["terrastruct/d2", "d2"],
+      "groupName": "contract generator d2",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "buf changes committed generated output, so every update waits for approval on the dashboard. The mise pin and the generator constant of one version move in one PR.",
+      "matchPackageNames": ["bufbuild/buf", "buf"],
+      "groupName": "contract generator buf",
       "dependencyDashboardApproval": true
     },
     {
