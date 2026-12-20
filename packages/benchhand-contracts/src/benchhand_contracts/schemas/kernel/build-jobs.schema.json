@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
   "title": "A build's internal child jobs, provisional",
-  "description": "Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's KernelBuildResult output by reference, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor",
+  "description": "Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor",
   "x-status": "provisional",
   "x-version": "0.1.0",
   "type": "object",
@@ -17,8 +17,8 @@
       "$ref": "#/$defs/KernelProvider"
     },
     "output": {
-      "description": "The provider's KernelBuildResult output, as it replied",
-      "$ref": "../provider/protocol.schema.json#/$defs/KernelBuildOutput"
+      "description": "What the provider replied, without any path: each part's diagnostics or each model's name, and the kernel",
+      "$ref": "#/$defs/BuildJobOutput"
     },
     "artifacts": {
       "description": "Each verified artifact, at most 32,000: four per model of the largest assemble request",
@@ -43,8 +43,7 @@
             "pn": "LMP-0003",
             "status": "pass",
             "seconds": 1.8,
-            "warnings": [],
-            "record": "parts/LMP-0003/build.json"
+            "warnings": []
           }
         ]
       },
@@ -73,13 +72,7 @@
         },
         "models": [
           {
-            "model": "LMP-0003",
-            "files": [
-              {
-                "path": "/work/lamp/out/models/LMP-0003/product.step",
-                "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
-              }
-            ]
+            "model": "LMP-0003"
           }
         ]
       },
@@ -94,6 +87,161 @@
     }
   ],
   "$defs": {
+    "BuildJobOutput": {
+      "description": "The provider's `kernel/build` output as a child's result states it: the same stage and kernel, and for each part or model what it says of itself, but never a path. The record path of a part and the files of a model stay with the host, which verified them: the artifacts name them by role, sha256 and size (FR-060; research R18)",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/BuildJobPartsOutput"
+        },
+        {
+          "$ref": "#/$defs/BuildJobAssembleOutput"
+        }
+      ]
+    },
+    "BuildJobPartsOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "kernel",
+        "parts"
+      ],
+      "properties": {
+        "stage": {
+          "const": "parts"
+        },
+        "kernel": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelIdentity"
+        },
+        "parts": {
+          "description": "One per requested part, in request order. A fail carries its error and a pass has none; neither carries a record path",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/BuildJobPartResult"
+          }
+        }
+      }
+    },
+    "BuildJobPartResult": {
+      "description": "One part's build as the provider reported it, the diagnostics of provider/protocol's KernelPartResult and not its record's path",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "status",
+        "warnings"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelPartNumber"
+        },
+        "status": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelPartStatus"
+        },
+        "seconds": {
+          "type": "number",
+          "minimum": 0
+        },
+        "error": {
+          "description": "The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown",
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "code",
+            "message"
+          ],
+          "properties": {
+            "code": {
+              "$ref": "../provider/protocol.schema.json#/$defs/KernelCode",
+              "not": {
+                "const": "kernel.agreement_unknown"
+              }
+            },
+            "message": {
+              "$ref": "../provider/protocol.schema.json#/$defs/KernelText"
+            },
+            "file": {
+              "description": "The file, relative to the project root",
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 4096,
+              "pattern": "^[^/\\\\][^\\\\]*$",
+              "not": {
+                "pattern": "(^|/)\\.\\.(/|$)"
+              }
+            },
+            "line": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        },
+        "warnings": {
+          "description": "Kernel warnings, for diagnosis only (FR-046)",
+          "type": "array",
+          "maxItems": 64,
+          "items": {
+            "$ref": "../provider/protocol.schema.json#/$defs/KernelText"
+          }
+        }
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "fail"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "error"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "error"
+          ]
+        }
+      }
+    },
+    "BuildJobAssembleOutput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "kernel",
+        "models"
+      ],
+      "properties": {
+        "stage": {
+          "const": "assemble"
+        },
+        "kernel": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelIdentity"
+        },
+        "models": {
+          "description": "One per tree, in request order; the files are named by the artifacts, not here",
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 8000,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "model"
+            ],
+            "properties": {
+              "model": {
+                "$ref": "../provider/protocol.schema.json#/$defs/KernelModelName"
+              }
+            }
+          }
+        }
+      }
+    },
     "KernelProvider": {
       "description": "One of the two kernel providers, by its manifest's name",
       "enum": [
@@ -326,7 +474,7 @@
       ],
       "properties": {
         "model": {
-          "$ref": "#/$defs/BuildJobModelName"
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelModelName"
         },
         "role": {
           "$ref": "#/$defs/BuildJobArtifactRole"
@@ -347,12 +495,6 @@
           "bytes": 30117
         }
       ]
-    },
-    "BuildJobModelName": {
-      "description": "An exported model's name, an assembly or subassembly id or a part number: provider/protocol's KernelModelName written out, because that scalar is x-inline and so has no $defs entry to $ref. tests/test_kernel_contracts.py holds the two equal",
-      "type": "string",
-      "maxLength": 64,
-      "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
     },
     "BuildJobArtifactRole": {
       "description": "An artifact's role, as the provider protocol's Artifact states it",

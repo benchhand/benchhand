@@ -138,10 +138,7 @@
       "type": "object",
       "properties": {
         "model": {
-          "description": "An exported model: an assembly or subassembly id, or a part number",
-          "type": "string",
-          "maxLength": 64,
-          "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+          "$ref": "#/$defs/provider.protocol.KernelModelName"
         },
         "product": {
           "$ref": "#/$defs/provider.protocol.ExportTreeNode"
@@ -420,10 +417,7 @@
             "type": "object",
             "properties": {
               "model": {
-                "description": "An exported model: an assembly or subassembly id, or a part number",
-                "type": "string",
-                "maxLength": 64,
-                "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+                "$ref": "#/$defs/provider.protocol.KernelModelName"
               },
               "productStep": {
                 "$ref": "#/$defs/provider.protocol.KernelAbsPath"
@@ -626,6 +620,12 @@
       "type": "string",
       "minLength": 1,
       "maxLength": 200
+    },
+    "provider.protocol.KernelModelName": {
+      "description": "An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
     },
     "provider.protocol.KernelPartNumber": {
       "description": "A part number, as `KernelBuildPart` has it",
