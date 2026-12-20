@@ -34,6 +34,7 @@ from benchhand_cad_app_freecad import job_main, runner
 from benchhand_cad_app_freecad.runner import (
     RESULT_MAX_BYTES,
     await_result,
+    hook_result,
     job_environment,
     job_folders,
     read_result,
@@ -41,7 +42,9 @@ from benchhand_cad_app_freecad.runner import (
 )
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
+from benchhand_provider import Context, RequestCancelled
 from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
+from benchhand_provider.context import Request
 
 RUN = "race-run"
 VALID: dict[str, Any] = {
@@ -375,6 +378,112 @@ def _hold(jobs: runner._Jobs, held: threading.Event, release: threading.Event) -
     with jobs._lock:
         held.set()
         release.wait()
+
+
+IN_PLACE = textwrap.dedent(
+    """
+    import json, os, signal, time
+
+    spec = json.load(open(os.environ["BENCHHAND_FREECAD_JOB_SPEC"]))
+    document = {{"run_id": spec["run_id"], "status": "ok", "result": {{"coverage": {{"status": "pass"}},
+                "artifacts": []}}}}
+    body = json.dumps(document).encode()
+    result = open(spec["result_path"], "wb", buffering=0)
+
+    def then(_number, _frame):
+        {then}
+        os._exit(0)
+
+    signal.signal(signal.SIGTERM, then)
+    result.write(body)  # complete and valid: the runner reads it and stops the job
+    while True:
+        time.sleep(0.05)
+    """
+)
+"""A job that writes its result in place, against FR-028, and goes on writing it when the runner stops it."""
+GROWS = f"result.write(b' ' * ({RESULT_MAX_BYTES} + 1 - len(body)))"
+CHANGES = (
+    "result.seek(0); result.truncate(); "
+    "result.write(json.dumps({**document, 'result': {**document['result'], 'output': {'second': True}}}).encode())"
+)
+
+
+def context() -> Context:
+    return Context(Request(1, Path("/out"), frozenset(), threading.Event()), lambda _method, _params: None)
+
+
+@pytest.fixture
+def jobs_of(scratch_in: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable[[str], Path]:
+    """A runner of its own whose jobs run ``python <script>``; the script's path for its source."""
+    monkeypatch.setattr(runner, "_JOBS", runner._Jobs())
+    monkeypatch.setenv("FREECADCMD", sys.executable)
+
+    def script(source: str) -> Path:
+        path = tmp_path / "job.py"
+        path.write_text(source)
+        return path
+
+    return script
+
+
+@pytest.mark.parametrize(
+    ("then", "problem"),
+    [
+        (GROWS, f"the result is over {RESULT_MAX_BYTES} bytes"),
+        (CHANGES, "the result changed after it was read"),
+    ],
+    ids=["oversized", "changed"],
+)
+def test_a_result_read_while_the_job_still_writes_it_is_refused(
+    jobs_of: Callable[[str], Path], scratch_in: Path, then: str, problem: str
+) -> None:
+    """The runner reads a complete, valid result while the job writes it in place, and stops the job; the job's
+    ``SIGTERM`` handler then pads it past the cap, or rewrites it. The file the job leaves is the result: an
+    oversized one is never PASS (FR-029, FR-068)."""
+    script = jobs_of(IN_PLACE.format(then=then))
+
+    found = runner.run_job("cad-app/drawing", script, params_in(scratch_in), context())
+
+    assert found.model_dump(mode="json", exclude_none=True) == {
+        "run_id": found.run_id,
+        "status": "failed",
+        "finding": {
+            "code": "freecad.job_result_invalid",
+            "severity": "error",
+            "message": f"The cad-app/drawing job gave no valid result: {problem}.",
+            "subject": "cad-app/drawing",
+        },
+    }
+    assert hook_result(found).coverage.status.value == "unknown"
+    assert list(scratch_in.iterdir()) == []
+
+
+def test_a_call_whose_job_the_exit_ends_is_cancelled_not_refused(
+    jobs_of: Callable[[str], Path], scratch_in: Path
+) -> None:
+    """The provider's exit (``end_jobs``) kills a running job that wrote no result: its call raises
+    ``RequestCancelled``, so no result claims what the job left in ``outDir`` (FR-047, FR-068)."""
+    script = jobs_of("import time\ntime.sleep(60)\n")
+    jobs = runner._JOBS
+    ended: list[object] = []
+
+    def call() -> None:
+        try:
+            ended.append(runner.run_job("cad-app/drawing", script, params_in(scratch_in), context()))
+        except RequestCancelled as cancelled:
+            ended.append(cancelled)
+
+    calling = threading.Thread(target=call, daemon=True)
+    calling.start()
+    deadline = time.monotonic() + 30
+    while not jobs._running and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert jobs._running, "the job didn't start"
+    jobs.end_all()
+    calling.join(30)
+
+    assert [type(each) for each in ended] == [RequestCancelled]
+    assert list(scratch_in.iterdir()) == []
 
 
 def test_end_jobs_names_the_folders_it_leaves(
