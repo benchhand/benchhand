@@ -10,7 +10,8 @@ to its sealed manifest), the bundle's `manifest.json` again, takes it only when 
 packet was collected under and it validates as a bundle manifest, and builds the bundle's `SealedBundle` through
 `SealedBundle.with_manifest`, so the check its run ran as and whether it was expected then are the manifest's.
 The bundle's `top` is its manifest's kind (a prototype manifest names none, and a packet is only collected from a
-check folder), its `kind` the folder under `checks/<V>/`, its producer and status the packet's. Its seal verified,
+check folder), its `kind` the folder under `checks/<V>/`, its producer and status the packet's. It is complete only
+when the packet claims so and gives an outcome for every obligation its `expected` list names. Its seal verified,
 as the reader re-hashed its listed files before it collected the packet. Each outcome of the packet is a row, but a
 `not_applicable` one, which the packet's own status leaves aside: `not_assessed` reads unknown and says so. A row
 is in scope by the service-class table (`scope.in_scope`, IR-049; spec 007, FR-032) for the class of the record
@@ -132,6 +133,18 @@ def _text(data: Mapping[str, Any], key: str) -> str | None:
     return value if isinstance(value, str) else None
 
 
+def _covered(data: Mapping[str, Any]) -> bool:
+    """Whether the packet claims `complete` and gives an outcome, `not_applicable` included, for every obligation
+    its `expected` list names: an omitted one makes it incomplete whatever it claims (manufacturing-check-result),
+    and so does an `expected` entry that names no obligation id."""
+    expected, outcomes = data.get("expected"), data.get("outcomes")
+    if data.get("complete") is not True or not isinstance(expected, list) or not isinstance(outcomes, list):
+        return False
+    ids = [entry.get("id") if isinstance(entry, Mapping) else None for entry in expected]
+    given = {outcome.get("obligation") for outcome in outcomes if isinstance(outcome, Mapping)}
+    return all(isinstance(found, str) and found in given for found in ids)
+
+
 def _bundle(root: Path, packet: Packet, service_class: str | None) -> SealedBundle | None:
     manifest = _manifest(root, packet)
     rows = _rows(packet.data, service_class)
@@ -142,7 +155,7 @@ def _bundle(root: Path, packet: Packet, service_class: str | None) -> SealedBund
         top=manifest.kind or BundleKind.checks,
         version_manifest_sha256=None,
         seal_verified=True,
-        complete=packet.data.get("complete") is True,
+        complete=_covered(packet.data),
         rows=rows,
         kind=packet.bundle.rsplit("/", 1)[-1],
         producer=_text(packet.data, "producer"),

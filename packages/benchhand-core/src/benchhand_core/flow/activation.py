@@ -490,7 +490,7 @@ def read_sealed_version(
     if isinstance(identity, PartsRefusedError) or identity.manifest_sha256 != built.manifest_sha256:
         return sealed_version(name, None, (), frozenset(BundleKind), _NOTHING_READ)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    service = _sealed_class(root, record, label, legacy_record=legacy_record)
+    service = _sealed_class(root, record, label, identity.manifest_sha256, legacy_record=legacy_record)
     reads = BundleReads(version_bundles(root, built.packets, service), version_outputs(identity))
     stale = frozenset(BundleKind) if reads.bundles is None else stale
     found = sealed_version(built.label, identity.manifest_sha256, built.packets, stale, reads)
@@ -502,11 +502,14 @@ def read_sealed_version(
     )
 
 
-def _sealed_class(root: Path, record: Record, label: VersionRef, *, legacy_record: bool) -> str | None:
+def _sealed_class(
+    root: Path, record: Record, label: VersionRef, manifest_sha256: str, *, legacy_record: bool
+) -> str | None:
     """The known service class of the record sealed `label` was built from (`waivers.service_class`), which its
-    bundles' rows are scoped by (FR-072); None when its snapshot doesn't read or the class isn't known, so every
-    row stays in scope. `label` may be the folder another read of the same call checked, so it is hashed once."""
-    sealed = sealed_record(root, record, label, legacy_record=legacy_record)
+    bundles' rows are scoped by (FR-072); None when its snapshot doesn't read, the version read again isn't the one
+    with `manifest_sha256`, whose packets the rows are, or the class isn't known, so every row stays in scope.
+    `label` may be the folder another read of the same call checked, so it is hashed once."""
+    sealed = sealed_record(root, record, label, legacy_record=legacy_record, manifest_sha256=manifest_sha256)
     return None if sealed is None else service_class(view(sealed))
 
 

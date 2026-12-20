@@ -12,14 +12,17 @@ the reference lamp-arm record, read through `read_sealed_version` as the transit
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 from benchhand_contracts.models.flow.activation_schema import OutputFacts
+from benchhand_core.flow import snapshot
 from benchhand_core.flow.activation import FAILED_NOT_DERIVED, read_sealed_version
 from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.record.impact.sides import Since
 from record.evidence.conftest import build, seal, seal_check, sha256
 
 from .test_transition import _decide, _gates, _packet, _record
@@ -216,6 +219,76 @@ def test_a_full_check_whose_only_failure_is_out_of_scope_for_the_sealed_class_is
     _write_check(lamp_arm, sha, "full", _strength(_packet(_record(lamp_arm), "fail")))
 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
+
+
+def _unreported_readback(record: Any) -> dict[str, Any]:
+    """A packet that expects both a strength check of LMP-0001 and its CAD readback, reports only the strength
+    failure, and still claims to be complete and failed: the readback has no outcome."""
+    data = _packet(record, "fail")
+    strength = _strength(data)
+    return strength | {"expected": strength["expected"] + data["expected"]}
+
+
+def test_a_fast_check_that_omits_an_expected_outcome_is_no_pass_though_its_reported_failure_is_out_of_scope(
+    lamp_arm: Path,
+) -> None:
+    """v1 is sealed from an appearance_concept record. Its validate packet expects the strength check and the CAD
+    readback and reports only the strength failure, out of scope for the class: the omitted readback makes it
+    incomplete whatever it claims, so the fast check is unknown, never a pass of no rows."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    _write_check(lamp_arm, sha, "validate", _unreported_readback(_record(lamp_arm)), check="validate")
+
+    assert _fast_checks(lamp_arm) == [{"id": "validate", "status": "unknown", "current": True}]
+
+
+def test_a_full_check_that_omits_an_expected_outcome_is_not_full_passed(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """The full check of the case above: an omitted outcome leaves the provisional layout gate provisional, never
+    full_passed, though the one failure it reports is out of scope."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _write_check(lamp_arm, sha, "full", _unreported_readback(_record(lamp_arm)))
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+@pytest.mark.parametrize(("row", "state"), [("unknown", "provisional"), ("fail", "void")])
+def test_a_full_check_that_claims_a_pass_its_in_scope_rows_contradict_is_not_full_passed(
+    lamp_arm: Path, flow: LoadedFlow, row: str, state: str
+) -> None:
+    """v1's full packet claims complete and pass, but gives its in-scope CAD readback as `row`: the claim can only
+    lower the status, so an unknown leaves the provisional layout gate provisional and a fail makes it a pending
+    VOID, never full_passed."""
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _write_check(lamp_arm, sha, "full", _packet(_record(lamp_arm), row) | {"result": "pass"})
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == state
+
+
+def test_a_reread_of_another_snapshot_under_the_label_scopes_no_row(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """v1 is sealed from a functional_demo record, so its validate run's strength failure is in scope. When the
+    second read of v1's folder gives another snapshot, whose class is appearance_concept, its class scopes none of
+    the first snapshot's packets: the rows stay in scope and validate failed."""
+    _set_class(lamp_arm, "functional_demo")
+    sha = build(lamp_arm, carried=("validate",))
+    _write_check(lamp_arm, sha, "validate", _strength(_packet(_record(lamp_arm), "fail")), check="validate")
+    _set_class(lamp_arm, "appearance_concept")
+    other = _record(lamp_arm)
+    read = snapshot.version_side
+
+    def another(*args: Any, **kwargs: Any) -> Any:
+        side = read(*args, **kwargs)
+        return replace(side, record=other, since=Since("v1", "0" * 64))
+
+    monkeypatch.setattr(snapshot, "version_side", another)
+
+    assert _failed(lamp_arm) == ["validate"]
 
 
 def test_a_passing_bundle_fails_no_check(lamp_arm: Path) -> None:
