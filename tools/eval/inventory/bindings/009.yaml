@@ -746,7 +746,7 @@
 - id: S009-FR-024
   kind: cited
   test: packages/benchhand-core/tests/env/test_doctor.py
-  bound_sha256: b7e4c7ea283cdd45680384774eb87f1375d5b5ec126d276b450ee1c661ec0c4c
+  bound_sha256: 309389ad285295ad6d686fb532f20791481cc95bc00ab9bb1fe3673d77860a0a
 
 - id: S009-FR-025
   kind: cited
@@ -1131,7 +1131,7 @@
 - id: S009-FR-064
   kind: cited
   test: packages/benchhand/tests/test_cli_exit_codes.py::test_an_unreadable_registry_is_an_infrastructure_refusal
-  bound_sha256: 6b52b36fc7c1df823c247dcfe86a05cc74e7a5a3e904daad06d161f4457bda00
+  bound_sha256: bd4be1877eee90c7b33d7c8a396ebc819e15238d978bdebb5e49458cb0e5affe
 
 - id: S009-FR-065
   kind: cited

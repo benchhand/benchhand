@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -28,6 +29,7 @@ from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.providers.host import ProviderHost
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 
@@ -523,6 +525,18 @@ def test_doctor_warm_that_isnt_done_in_time_says_so_exits_1_and_ends_the_build(
     )
     monkeypatch.chdir(_project(tmp_path / "project", FEA_OFF_PROFILE))
     monkeypatch.setattr(doctor_module, "WAIT_SECONDS", 0.5)
+    wait_warm = ProviderHost.wait_warm
+
+    def wait_after_the_build_started(host: ProviderHost, timeout: float) -> bool:
+        # The deadline starts once the fake uv has written its pid, so the test never races the child's startup.
+        # The 60 s is a ceiling for a build that never starts, not a budget: a started build ends the poll at once.
+        give_up = time.monotonic() + 60
+        while not (pids.is_file() and pids.read_text(encoding="utf-8").endswith("\n")):
+            assert time.monotonic() < give_up, "the fake uv never started"
+            time.sleep(0.01)
+        return wait_warm(host, timeout)
+
+    monkeypatch.setattr(ProviderHost, "wait_warm", wait_after_the_build_started)
 
     code, out, _err = _run(["doctor", "--warm"], capsys)
 

@@ -453,10 +453,13 @@ install one whose name matches a core command.
   owns, and the `env.warm` tool MUST return once the warm-up runs. A warm-up that already runs MUST be
   reused. The report MUST show each environment's warm-up state (missing, running, stopped or finished) and
   its progress. The command is one-shot and its end stops the warm-up, so after the tool returns the command
-  waits for the warm-up, at most `WAIT_SECONDS` (twice the build time limit), and prints the first response time
-  and the completion time apart. That wait is the command's, not the tool's. The exit then closes the provider
-  host, which cancels the builds and joins their workers within the warmer's own close budget (30 seconds),
-  a second bound after the wait. With `--json`, stdout holds the doctor's envelope alone (FR-008); the
+  waits for the warm-up, at most `WAIT_SECONDS`, and prints the first response time and the completion time
+  apart. `WAIT_SECONDS` is twice the default build time limit, a fixed bound: it doesn't follow the limit
+  resolved for the invocation. That wait is the command's, not the tool's. The exit then closes the provider
+  host, which signals the builds to cancel and waits up to the warmer's own close budget (30 seconds), a second
+  bound after the wait. The close can return with a worker still running: a pinned download stalled in a
+  DNS lookup, which can't be cancelled, leaves its unpublished partial folder behind when the command exits,
+  and the next build of that environment key removes it. With `--json`, stdout holds the doctor's envelope alone (FR-008); the
   `env.warm` envelope and the times go to stderr. (Source:
   design plan section 8, "First start"; IR-209; prototype `test_preflight.py:310` and `:380`.)
 - **FR-025**: `doctor` MUST probe the FEA solver only when the project's profile enables FEA, and MUST
@@ -765,6 +768,7 @@ install one whose name matches a core command.
   | edge failure before dispatch, such as an unreadable registry | with `--json`, one `error` envelope whose first finding is `infra.`; otherwise nothing | the finding | 2 |
   | input that doesn't parse | the `error` envelope with the finding | nothing more | 1 |
   | a refusal by the chain or the tool | the envelope | nothing more | by FR-006 |
+| a refusal by the edge before either call, from `require_project`: a command that needs a project (`doctor --warm`), run outside one (FR-011) | with `--json`, the one `refused` envelope; otherwise two lines of text | nothing more | 1 |
   | a tool result | the envelope, or the text output | progress and logs | by FR-006 |
 
   The table holds for both modes, and FR-008 and FR-009 follow it. Without `--json`, stdout holds the text
