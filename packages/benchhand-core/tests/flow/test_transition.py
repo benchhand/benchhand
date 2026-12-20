@@ -58,6 +58,7 @@ from benchhand_core.flow.activation import (
     SealedVersion,
     bindings,
     edge_activation,
+    frozen_sealed,
     gate_activation,
     gate_context,
     open_profile_findings,
@@ -200,6 +201,7 @@ def _derive(root: Path, flow: LoadedFlow, reader: FactReader, *labels: str) -> G
         _policy(root, flow),
         reader,
         history=sealed_history(root, record),
+        frozen=frozen_sealed(root, record),
         profile=open_profile_findings(root),
     )
     return gate_context(inputs, SyntaxOnlyCel(), _sealed(root, record, *labels))
@@ -301,6 +303,7 @@ def test_a_passing_full_check_of_another_version_is_not_full_passed(lamp_arm: Pa
         _policy(lamp_arm, flow),
         NoLateFacts(),
         history=sealed_history(lamp_arm, record),
+        frozen=frozen_sealed(lamp_arm, record),
         profile=open_profile_findings(lamp_arm),
     )
     context = gate_context(inputs, SyntaxOnlyCel(), {"v1": mislabelled})
@@ -659,7 +662,10 @@ def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path,
 
     gate = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed, _request(quote="yes")))
     _valid("GateActivation", gate_activation(context, "intent"))
-    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts, context.profile))
+    edge = _valid(
+        "EdgeActivation",
+        edge_activation(context.record, context.facts, context.profile, frozen=context.frozen),
+    )
 
     assert gate["version"] == {
         "label": "v1",
@@ -860,7 +866,9 @@ def test_an_absent_selection_currency_fact_fails_each_rule_that_reads_it(
     activation, whose absent optional variables (version, answer and the rest) the host leaves unbound."""
     context = _context(lamp_arm, flow, reader)
     gate = _valid("GateActivation", gate_activation(context, "layout_freeze"))
-    edge = _valid("EdgeActivation", edge_activation(context.record, reader, context.profile))
+    edge = _valid(
+        "EdgeActivation", edge_activation(context.record, reader, context.profile, frozen=context.frozen)
+    )
     host = CelHost(_HOST_SCOPES)
     gate_program = _host_program(host, _host_load(host, _CURRENT), _CURRENT)
     edge_rule = host.check(ScopeSlot.edge_guard, _CURRENT)
@@ -1372,7 +1380,10 @@ def test_a_fact_reader_given_synthetic_parts_puts_them_into_the_activation(
 
     variant = _valid("GateActivation", gate_activation(context, "variant"))
     layout = _valid("GateActivation", gate_activation(context, "layout_freeze", sealed))
-    edge = _valid("EdgeActivation", edge_activation(context.record, context.facts, context.profile))
+    edge = _valid(
+        "EdgeActivation",
+        edge_activation(context.record, context.facts, context.profile, frozen=context.frozen),
+    )
 
     assert variant["record"]["concept"] == {"handoff": {"checked": True}}  # type: ignore[index]
     assert _passes(flow, "variant", "human", variant, "record.concept.handoff.checked")

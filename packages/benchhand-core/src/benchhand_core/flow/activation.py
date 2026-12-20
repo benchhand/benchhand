@@ -104,6 +104,7 @@ __all__ = [
     "bindings",
     "commitment_states",
     "edge_activation",
+    "frozen_sealed",
     "gate_activation",
     "gate_context",
     "gate_phase",
@@ -164,11 +165,20 @@ def _selection_decided(record: Record) -> bool:
     return assessment is not None and cites_approval(assessment.decision, record.decisions)
 
 
-def _frozen(record: Record) -> bool:
-    """Whether the record holds a freeze whose decision approves (`cites_approval`), the same check record
-    validation reports a non-approving freeze citation by (spec 013, FR-043)."""
+def frozen_sealed(root: Path, record: Record) -> bool:
+    """Whether `record`, the current record of the project at `root`, holds a freeze whose decision approves
+    (`cites_approval`, the check record validation reports a non-approving freeze citation by; spec 013, FR-043)
+    on a version spec 003's sealed-version reader reads (`read_version_parts`, 003 FR-016) with the manifest sha256
+    the marker names. A collided label, a build only staged, a version only under the prototype's hw/ (the owner's
+    cut of 2026-12-16 deletes it with no migration) or one whose manifest has another digest now is no freeze."""
     frozen = record.product.flow.frozen
-    return frozen is not None and cites_approval(frozen.decision, record.decisions)
+    if frozen is None or not cites_approval(frozen.decision, record.decisions):
+        return False
+    try:
+        identity = _read_identity(root, record, frozen.version, legacy_record=False)
+    except PartsRefusedError:
+        return False
+    return identity.manifest_sha256 == frozen.manifest_sha256
 
 
 def open_profile_findings(root: Path) -> tuple[Finding, ...]:
@@ -194,7 +204,12 @@ def profile_settings(record: Record) -> list[ProfileSettingFacts]:
 
 
 def record_facts(
-    record: Record, facts: FactReader, profile: Sequence[Finding], sealed: SealedVersion | None = None
+    record: Record,
+    facts: FactReader,
+    profile: Sequence[Finding],
+    sealed: SealedVersion | None = None,
+    *,
+    frozen: bool,
 ) -> RecordFacts:
     """The record facts the shipped flow reads, derived from the validated `record` (data-model.md,
     RecordFacts). `profile` is the open profile findings (`open_profile_findings`), which the shipped flow blocks
@@ -203,7 +218,7 @@ def record_facts(
     `manufacturing_outputs.complete` are `record.reconcile`'s: the BOM against the assembly, and the made part's
     outputs in the `sealed` version as spec 003's reader gave its parts, against each part's model source as it reads
     now; with no version (None), as on an edge, or one whose parts didn't read, no made part's outputs are complete
-    (fail closed)."""
+    (fail closed). `frozen` is whether the record's freeze stands on a sealed version (`frozen_sealed`)."""
     requirements = [
         RequirementFacts(
             id=req.id, binds_visibility=getattr(req.verification.step, "value", None) == "visibility"
@@ -226,7 +241,7 @@ def record_facts(
             MadePartFacts(pn=pn, manufacturing_outputs=ManufacturingOutputsFacts(complete=complete))
             for pn, complete in made.items()
         ],
-        frozen=Presence(present=_frozen(record)),
+        frozen=Presence(present=frozen),
         flow=RecordFlowFacts(profile=profile_settings(record)),
         profile=ProfileFacts(findings=[ProfileFinding(code=found.code) for found in profile]),
     )
@@ -501,6 +516,8 @@ class GateInputs:
     """The basis items of the sealed versions since each commitment (`commitment_facts.BasisHistory`,
     `sealed_basis.sealed_history`): a commitment whose history gives None is never current, and its staleness is
     unknown."""
+    frozen: bool = field(kw_only=True)
+    """Whether the record's freeze stands on a version spec 003 sealed (`frozen_sealed`)."""
     profile: tuple[Finding, ...] = field(kw_only=True)
     """The open findings of spec 005's profile check of the project (`open_profile_findings`, FR-059)."""
 
@@ -517,6 +534,7 @@ class GateContext:
     facts: FactReader
     states: ItemStates | None = None
     history: BasisHistory = field(kw_only=True)
+    frozen: bool = field(kw_only=True)
     profile: tuple[Finding, ...] = field(kw_only=True)
 
 
@@ -558,7 +576,7 @@ def gate_activation(
         provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
-        record=record_facts(context.record, context.facts, context.profile, sealed),
+        record=record_facts(context.record, context.facts, context.profile, sealed, frozen=context.frozen),
         unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
         commitments=CommitmentStates(items=commitment_states(context)),
     )
@@ -572,11 +590,14 @@ def gate_phase(context: GateContext, version: str | None = None) -> FlowPhase | 
     return phase_of(context.flow.flow, flow.stage, version, states, make_and_test=bool(flow.make_and_test))
 
 
-def edge_activation(record: Record, facts: FactReader, profile: Sequence[Finding]) -> EdgeActivation:
-    """What an edge guard sees: the record facts with the open profile findings `profile`, and the critique, bound
-    as `{}` until its producer gives it."""
+def edge_activation(
+    record: Record, facts: FactReader, profile: Sequence[Finding], *, frozen: bool
+) -> EdgeActivation:
+    """What an edge guard sees: the record facts with the open profile findings `profile` and whether the freeze
+    stands on a sealed version (`frozen_sealed`), and the critique, bound as `{}` until its producer gives it."""
     critique = facts.critique()
-    return EdgeActivation(record=record_facts(record, facts, profile), critique=critique or CritiqueFacts())
+    found = record_facts(record, facts, profile, frozen=frozen)
+    return EdgeActivation(record=found, critique=critique or CritiqueFacts())
 
 
 def _full_step_holds(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: SealedVersion) -> bool:
@@ -631,6 +652,7 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
         inputs.facts,
         inputs.states,
         history=inputs.history,
+        frozen=inputs.frozen,
         profile=inputs.profile,
     )
     derived = []

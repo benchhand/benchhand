@@ -18,6 +18,7 @@ from benchhand_core.flow.activation import (
     GateInputs,
     bindings,
     edge_activation,
+    frozen_sealed,
     gate_activation,
     gate_context,
     open_profile_findings,
@@ -79,6 +80,7 @@ def _freeze(root: Path, flow: LoadedFlow, version: str | None = "v1") -> dict[st
         _policy(root, flow),
         NoLateFacts(),
         history=sealed_history(root, record),
+        frozen=frozen_sealed(root, record),
         profile=open_profile_findings(root),
     )
     context = gate_context(inputs, SyntaxOnlyCel(), {} if sealed is None else {"v1": sealed})
@@ -95,7 +97,11 @@ def _requirement_holds(flow: LoadedFlow, data: dict[str, Any]) -> bool:
 def _bom_edge(root: Path, flow: LoadedFlow) -> tuple[bool, bool]:
     """`record.bom.reconciled` of the edge activation, and whether the shipped `bom` edge guard holds on it."""
     record = _record(root)
-    data: dict[str, Any] = bindings(edge_activation(record, NoLateFacts(), open_profile_findings(root)))
+    data: dict[str, Any] = bindings(
+        edge_activation(
+            record, NoLateFacts(), open_profile_findings(root), frozen=frozen_sealed(root, record)
+        )
+    )
     (index,) = [i for i, edge in enumerate(flow.flow.edges) if edge.from_.value == "bom"]
     program = flow.program(pointer("edges", index, "guard"))
     return data["record"]["bom"]["reconciled"], SyntaxOnlyCel().eval(program, data) is True

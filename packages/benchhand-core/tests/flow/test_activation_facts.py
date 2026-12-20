@@ -31,6 +31,7 @@ from benchhand_core.flow.activation import (
     GateInputs,
     SealedVersion,
     bindings,
+    frozen_sealed,
     gate_activation,
     gate_context,
     gate_phase,
@@ -89,6 +90,7 @@ def _context(root: Path, flow: LoadedFlow, *labels: str) -> tuple[GateContext, d
         NoLateFacts(),
         states,
         history=sealed_history(root, record),
+        frozen=frozen_sealed(root, record),
         profile=open_profile_findings(root),
     )
     sealed = routed_versions(inputs, {label: found for label, found in read.items() if found is not None})
@@ -332,6 +334,7 @@ def _judged_activation(root: Path, flow: LoadedFlow, history: BasisHistory) -> d
         NoLateFacts(),
         states,
         history=history,
+        frozen=frozen_sealed(root, record),
         profile=open_profile_findings(root),
     )
     context = gate_context(inputs, SyntaxOnlyCel(), {})

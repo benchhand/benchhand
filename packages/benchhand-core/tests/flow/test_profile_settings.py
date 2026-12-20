@@ -19,7 +19,14 @@ import yaml
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_core.cel import CelHost
 from benchhand_core.cel.bundle import LoadedBundle
-from benchhand_core.flow.activation import GateInputs, bindings, gate_activation, gate_context, record_facts
+from benchhand_core.flow.activation import (
+    GateInputs,
+    bindings,
+    frozen_sealed,
+    gate_activation,
+    gate_context,
+    record_facts,
+)
 from benchhand_core.flow.activation import open_profile_findings as profile_findings
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
@@ -39,13 +46,15 @@ NO_OPEN_FINDINGS = "record.profile.findings.size() == 0"
 
 
 def _settings(root: Path) -> list[Any]:
-    data: dict[str, Any] = bindings(record_facts(_record(root), NoLateFacts(), profile_findings(root)))
+    data: dict[str, Any] = bindings(
+        record_facts(_record(root), NoLateFacts(), profile_findings(root), frozen=False)
+    )
     return data["flow"]["profile"]
 
 
 def _rigor(host: CelHost, lists: dict[RuleListKind, LoadedBundle], root: Path, rigor: str) -> object:
     """The shipped rigor list's messages on the record facts of `root` under `rigor`."""
-    record = bindings(record_facts(_record(root), NoLateFacts(), profile_findings(root)))
+    record = bindings(record_facts(_record(root), NoLateFacts(), profile_findings(root), frozen=False))
     return _run(host, lists, RuleListKind.rigor, {"policy": {"rigor": rigor}, "record": record}).value
 
 
@@ -116,7 +125,7 @@ def test_a_profile_no_decision_approves_has_no_setting_and_keeps_its_profile_fin
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
     record: dict[str, Any] = bindings(
-        record_facts(_record(lamp_arm), NoLateFacts(), profile_findings(lamp_arm))
+        record_facts(_record(lamp_arm), NoLateFacts(), profile_findings(lamp_arm), frozen=False)
     )
 
     assert record["flow"]["profile"] == []
@@ -132,6 +141,7 @@ def _gate_holds(root: Path, flow: LoadedFlow) -> tuple[list[Any], bool]:
         _policy(root, flow),
         NoLateFacts(),
         history=sealed_history(root, record),
+        frozen=frozen_sealed(root, record),
         profile=profile_findings(root),
     )
     data: dict[str, Any] = bindings(gate_activation(gate_context(inputs, SyntaxOnlyCel(), {}), "variant"))

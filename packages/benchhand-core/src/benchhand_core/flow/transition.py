@@ -120,6 +120,7 @@ from benchhand_core.flow.activation import (
     SealedVersion,
     bindings,
     edge_activation,
+    frozen_sealed,
     gate_activation,
     gate_context,
     interval_facts,
@@ -329,6 +330,8 @@ class TransitionState:
     # The basis items of the sealed versions since each commitment (`sealed_basis.sealed_history`), set once in
     # `_load`, so each version is read once per call.
     history: BasisHistory | None = None
+    # Whether the record's freeze stands on a version spec 003 sealed (`frozen_sealed`), read once in `_load`.
+    frozen: bool = False
     # The open findings of spec 005's profile check (FR-059), read once per public call, in its first `_load`: the
     # preflight that vets a refusal's next actions judges them on the same findings (`_bare_preflight`).
     profile: tuple[Finding, ...] | None = None
@@ -576,6 +579,7 @@ def _load(call: TransitionState) -> FlowResult | None:
     }
     call.states = _item_states(call, root, read.record)
     call.history = sealed_history(root, read.record)
+    call.frozen = frozen_sealed(root, read.record)
     if call.profile is None:
         call.profile = open_profile_findings(root)
     inputs = GateInputs(
@@ -585,6 +589,7 @@ def _load(call: TransitionState) -> FlowResult | None:
         call.facts,
         call.states,
         history=call.history,
+        frozen=call.frozen,
         profile=call.profile,
     )
     call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
@@ -605,6 +610,7 @@ def _derive(call: TransitionState) -> None:
         call.facts,
         call.states,
         history=_history_of(call),
+        frozen=call.frozen,
         profile=_profile_of(call),
     )
     call.context = gate_context(inputs, call.cel, call.sealed)
@@ -1387,7 +1393,7 @@ def _guard_holds(call: TransitionState) -> bool:
     assert edge is not None and call.record is not None
     if edge.guard is None:
         return True
-    data = bindings(edge_activation(call.record, call.facts, _profile_of(call)))
+    data = bindings(edge_activation(call.record, call.facts, _profile_of(call), frozen=call.frozen))
     try:
         program = call.flow.program(pointer("edges", call.edge_index, "guard"))
     except KeyError:
@@ -1677,6 +1683,7 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
         call.facts,
         call.states,
         history=_history_of(call),
+        frozen=call.frozen,
         profile=_profile_of(call),
     )
     return gate_context(inputs, call.cel, call.sealed).gates
