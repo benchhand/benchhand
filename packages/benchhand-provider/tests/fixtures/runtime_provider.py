@@ -9,14 +9,20 @@
 - ``floods``: the hook queues far more ``$/log`` frames than a pipe holds, then says so on stderr;
 - ``blocks``: the hook says ``entered`` on stderr, then blocks for good, ignoring cancels;
 - ``huge-init``: a provider version so long that the ``initialize`` reply exceeds the pre-initialize limit;
-- ``windows``: patches ``sys.platform`` to ``win32`` before :meth:`Provider.run`.
+- ``windows``: patches ``sys.platform`` to ``win32`` before :meth:`Provider.run`;
+- ``at-exit``: two at-exit functions, one that raises the builtin exception ``AT_EXIT_RAISES`` names
+  (``RuntimeError`` without it) and then one that writes ``exited`` to the file ``AT_EXIT_FILE`` names;
+- ``at-exit-late``: the same, but the first function sleeps far past the at-exit deadline instead.
 """
 
 from __future__ import annotations
 
+import builtins
 import json
+import os
 import sys
 import threading
+import time
 
 MODE = sys.argv[1]
 
@@ -35,6 +41,8 @@ from benchhand_provider import (  # noqa: E402 - the stray mode claims stdout be
     framing,
 )
 
+LATE_SECONDS = 60.0
+"""How long the first at-exit function of ``at-exit-late`` sleeps: far past the at-exit deadline."""
 FLOOD_FRAMES = 2000
 """Each ``$/log`` frame is about 4 KB, so this is far more than a pipe's buffer."""
 
@@ -55,6 +63,22 @@ def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
         threading.Event().wait()
     said = json.dumps({"command": params.input.command, "args": params.input.args})
     return HookResultBase(coverage=Coverage.model_validate({"status": "pass", "reason": said}), artifacts=[])
+
+
+if MODE in ("at-exit", "at-exit-late"):
+
+    @provider.at_exit
+    def fails() -> None:
+        if MODE == "at-exit-late":
+            time.sleep(LATE_SECONDS)
+        raise getattr(builtins, os.environ.get("AT_EXIT_RAISES", "RuntimeError"))(
+            "an at-exit function that fails"
+        )
+
+    @provider.at_exit
+    def notes() -> None:
+        with open(os.environ["AT_EXIT_FILE"], "w") as handle:
+            handle.write("exited")
 
 
 if __name__ == "__main__":

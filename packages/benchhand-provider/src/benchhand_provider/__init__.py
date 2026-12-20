@@ -19,7 +19,10 @@ A provider registers its hooks on a :class:`Provider` and calls :meth:`Provider.
     if __name__ == "__main__":
         provider.run()
 
-A provider whose own imports may write to standard output calls :func:`claim_stdout` before them.
+A provider whose own imports may write to standard output calls :func:`claim_stdout` before them. One whose hooks
+start child processes or scratch files that must not outlive it registers a quick function to end them with
+:meth:`Provider.at_exit`: the process exits at once at ``exit`` or end of input, hooks still running, once
+those functions have run or ``AT_EXIT_SECONDS`` have passed.
 
 :mod:`benchhand_provider.framing` and :mod:`benchhand_provider.contract` import nothing else of the runtime,
 so the host's side of the connection uses the same framing and validator (research R4). The names below load
@@ -43,7 +46,7 @@ if TYPE_CHECKING:
 
     from .context import Context
     from .errors import ExternalMissing, InputUnsupported, ProtocolError, RequestCancelled, RuleViolation
-    from .provider import Provider, ProviderOptions, claim_stdout
+    from .provider import AT_EXIT_SECONDS, Provider, ProviderOptions, claim_stdout
 
 _SCHEMA = "benchhand_contracts.models.provider.protocol_schema"
 _FROM = {
@@ -55,7 +58,7 @@ _FROM = {
         ("ExternalMissing", "InputUnsupported", "ProtocolError", "RequestCancelled", "RuleViolation"),
         ".errors",
     ),
-    **dict.fromkeys(("Provider", "ProviderOptions", "claim_stdout"), ".provider"),
+    **dict.fromkeys(("AT_EXIT_SECONDS", "Provider", "ProviderOptions", "claim_stdout"), ".provider"),
 }
 """Where each exported name lives."""
 
@@ -70,6 +73,7 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
+    "AT_EXIT_SECONDS",
     "Artifact",
     "CliRunParams",
     "Context",
