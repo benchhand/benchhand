@@ -739,8 +739,8 @@
 
 - id: S005-FR-005
   kind: cited
-  test: packages/benchhand-core/tests/record/test_record_transaction.py::test_a_new_decision_id_that_is_taken_or_malformed_is_refused
-  bound_sha256: 6ee1a0df68a0a3700a37905f17e5a09d454c1ae63787b47d5dcd256047cd9126
+  test: packages/benchhand-core/tests/record/profile/test_record.py::test_each_recording_binds_its_decision_to_the_profile_it_wrote_and_supersedes_the_one_it_replaced
+  bound_sha256: 0703b61616d968b831cc1f5ff0887a21f6870d1f56f016809f1893e077f721c7
 
 - id: S005-FR-006
   kind: cited
@@ -764,13 +764,16 @@
     requirement: 'The check MUST report each of these as a finding
       with the location of the offending value: - a missing profile;
       - a profile that cites no decision, or a decision that does
-      not approve, with the approvals reason; - a question without
+      not approve, with the approvals reason; - a cited approving
+      decision that binds the profile but whose `subject_digest`
+      isn''t the current profile''s (`profile.decision_stale`): the
+      answers changed after it; - a question without
       an `asked` entry; - a default marked accepted that differs
       from the default. The check holds no stage table. From which
       stage a finding blocks (the prototype''s "from specify on"
       and "a build checks at layout at the earliest") comes from
       the flow''s rules in spec 001.'
-  bound_sha256: 861245869ee68ebf1f3136db4d01b588810506a4514cd59e5de24337e56ded54
+  bound_sha256: 71df95b0d61ac393aaa5a9f147c3ae9aa42979067d1a286587d344b5bbcae150
 
 - id: S005-FR-009
   kind: simple

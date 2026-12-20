@@ -6,13 +6,34 @@
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
-from benchhand_core.record.model import as_json
+from benchhand_core.record import documents
+from benchhand_core.record.model import as_json, profile_digest
 from benchhand_core.record.profile.questions import applicable
 from benchhand_core.record.profile.recorder import Recording, record_profile
 from benchhand_core.record.store import read_record
+
+
+def approve_answers(root: Path) -> None:
+    """Stamp the decision the profile of `root` cites with the digest of the answers the product holds now, as a
+    recording of those answers would (record/decision 2.4.0, `subject_digest`). A case that edits a recorded profile
+    to reach another finding judges the edited answers as approved, not as stale (`profile.decision_stale`, which
+    test_check covers). A product that doesn't read, or a decision that binds no profile, stays as it is."""
+    read = read_record(root)
+    profile = read.product.flow.profile if read.product is not None else None
+    decision = read.decisions.get(profile.decision or "") if profile is not None else None
+    if decision is None or read.product is None:
+        return
+    file = root / documents.decision_path(decision.file_name)
+    line = f'subject_digest: "{profile_digest(as_json(read.product))}"'
+    text, count = re.subn(
+        r"^subject_digest: .*$", line, file.read_text(encoding="utf-8"), count=1, flags=re.M
+    )
+    if count:
+        file.write_text(text, encoding="utf-8")
 
 
 def _recorded(root: Path) -> Path:
