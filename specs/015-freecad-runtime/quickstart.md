@@ -74,7 +74,7 @@ uv run pytest -q providers/freecad/tests
 uv run benchhand-provider conformance -- <the provider's command with a stand-in freecadcmd>
 ```
 
-Expected: the provider answers its next request after a lingering job is reaped (`test_provider_answers_after_a_lingering_job_is_reaped`), with the runner's tests run through a test manifest's test-only `cad-app` hook (FR-056). The runtime report reaches the provenance stamp once `bhn-mol-psm3.12` lands (`test_runtime_report_reaches_the_stamp`). The five ported runner cases pass, with zero processes of a job's group left 5 s after its hook returns over 3 jobs in a row on one provider (SC-003; amended 2026-12-20, `bhn-4ryy0`), and every kit case passes or doesn't apply.
+Expected: the provider answers its next request after a lingering job is reaped (`test_provider_answers_after_a_lingering_job_is_reaped`), with the runner's tests run through a test manifest's test-only `cad-app` hook (FR-056). The runtime report reaches the provenance stamp once `bhn-mol-psm3.12` lands (`test_runtime_report_reaches_the_stamp`). The five ported runner cases pass. Over 3 jobs in a row on one provider, zero processes of a job's group are left 5 s after each hook returns, and the provider answers a further request on the same lease after the third cleanup (SC-003; amended 2026-12-20, `bhn-4ryy0`). Every kit case passes or doesn't apply.
 
 ## 6. The probe (F6, User Story 5)
 

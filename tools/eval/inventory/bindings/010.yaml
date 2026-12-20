@@ -1545,10 +1545,11 @@
   kind: simple
   surface: internal
   expected:
-    requirement: When the server is killed outright with a hung
-      provider that has a child process, zero processes of that
-      provider's group are still running 10 s later, over 20 runs.
-  bound_sha256: 760e149db994195bb9ab2c77b13b60946ac253465518ae6ce8a2166bd8f3818b
+    requirement: When the server is killed outright with a hung provider
+      that has a child process, zero processes of that provider's
+      group are still running 10 s later, in one run. One run with
+      a real SIGKILL and the whole-group check.
+  bound_sha256: 4012d2661053168f85d3ea3a11c0595f824758c950fc40508908cadf97cfb6a1
 
 - id: S010-SC-004
   kind: simple

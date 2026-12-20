@@ -525,8 +525,10 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-046 to FR
 - **Decision**: each kind of test follows `docs/testing.md`, and every test uses a temporary project with
   synthetic files or a copy of the public lamp-arm fixture (`reference/examples/lamp-arm/`).
   - Real git, through the git CLI, appears only in tests: the managed-ignore, clone, branch and merge cases.
-  - Real processes appear in the kill and race tests. SC-007, SC-013 and SC-014 run 20 times each, and SC-008
-    runs 5 times, against the one project lock (FR-069).
+  - Real processes appear in the kill and race tests, against the one project lock (FR-069). SC-013 runs 20
+    times. SC-007 runs once, SC-008 once for each named outcome and SC-014 once for each of its two lock
+    orderings; the counts of 20, 20 and 5 this decision first gave are superseded by the amendments of
+    2026-12-20 in the spec (bead `bhn-4ryy0`).
   - One API test drives the whole path through the services: stage, check, seal, verify, clone, collect.
 
   The oracle cases ported, by file:

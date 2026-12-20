@@ -26525,8 +26525,8 @@
         "file": "specs/015-freecad-runtime/spec.md",
         "line": 357,
         "ref": "SC-003",
-        "text_sha256": "d30d2ca3c9b2ce5df36f018d218683ebe72ce58ec39c6d725eb9a83ac877728f",
-        "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 3 jobs in a row on one provider. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): 3 jobs in a row, not 20 runs; the ported fault cases stay separate tests.* After each reaped job, the provider answers its next request.",
+        "text_sha256": "01fccf94fec7e630243f63da0496cf7063076497d823dc84968a5aba76fd3573",
+        "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted. Over 3 jobs in a row on one provider, zero processes of a job's group remain 5 s after each hook returns, and after the third cleanup the provider answers a further request on the same lease. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): 3 jobs in a row, not 20 runs; the ported fault cases stay separate tests.*",
         "spec": "015"
       },
       "report_only": false

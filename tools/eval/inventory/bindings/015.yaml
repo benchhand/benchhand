@@ -1323,10 +1323,11 @@
   surface: internal
   expected:
     requirement: Across the ported runner cases, zero stale or partial
-      results are accepted, and zero processes of a job's group
-      remain 5 s after its hook returns, over 20 runs. After each
-      reaped job, the provider answers its next request.
-  bound_sha256: 09d239b63d9e216a74af36b94b48113d3955ca6a2ce628b112789b781eea49d8
+      results are accepted. Over 3 jobs in a row on one provider,
+      zero processes of a job's group remain 5 s after each hook
+      returns, and after the third cleanup the provider answers
+      a further request on the same lease.
+  bound_sha256: 01fccf94fec7e630243f63da0496cf7063076497d823dc84968a5aba76fd3573
 
 - id: S015-SC-004
   kind: simple

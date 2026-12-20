@@ -34,7 +34,8 @@ the seconds the seal took. The contender waits for the project lock ``lock_wait_
 The ``holder`` pauses its seal, still under the project lock, at ``pause_at``: ``publish`` (the default), after its
 intent and before the version's publish (step 9), or ``claim``, after the publish and before the claim (step 10). It
 creates ``<folder>/holding-<n>`` and waits for ``<folder>/release-<n>``. The ``contender`` seals while the holder
-waits there. A marker that doesn't come within ``WAIT_SECONDS`` ends the process."""
+waits there. The ``contender`` creates ``<folder>/contending-<n>`` when its seal first finds the project lock held and
+waits for it, so a test can release the holder only once the contender is waiting. A marker that doesn't come within ``WAIT_SECONDS`` ends the process."""
 
 from __future__ import annotations
 
@@ -205,6 +206,21 @@ def _killed_seal(config: dict[str, Any]) -> None:
     sys.exit(UNKILLED_EXIT)
 
 
+class _Contending:
+    """Stands in for the `time` of `lock.py`, whose `_take` sleeps only after a failed nonblocking `flock`: the first
+    sleep of a round is the contender meeting the held lock, and marks it."""
+
+    monotonic = staticmethod(time.monotonic)
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.number = 0
+
+    def sleep(self, seconds: float) -> None:
+        (self.folder / f"contending-{self.number}").touch()
+        time.sleep(seconds)
+
+
 class _Held:
     """The holder's step at its pause point: marks that the seal holds the lock there, waits for the release, then
     runs the step."""
@@ -226,6 +242,7 @@ def _rounds(config: dict[str, Any]) -> None:
     name = config["name"]
     step = "write_label_claim" if config.get("pause_at") == "claim" else "publish_bundle"
     held = _Held(folder, getattr(seal, step))
+    contending = _Contending(folder)
     if config["role"] == "holder":
         setattr(seal, step, held)
     else:
@@ -233,8 +250,9 @@ def _rounds(config: dict[str, Any]) -> None:
         # contender waits 0.5 s instead of 10 s, so that it answers `storage.busy` while the holder still holds the
         # lock; a test that wants it to outwait the holder sets `lock_wait_seconds` higher.
         lock.LOCK_WAIT_SECONDS = config.get("lock_wait_seconds", CONTENDER_LOCK_WAIT_SECONDS)
+        lock.time = contending
     for number in range(1, config["rounds"] + 1):
-        held.number = number
+        held.number = contending.number = number
         (folder / f"ready-{name}-{number}").touch()
         _wait_for(folder / f"go-{name}-{number}")
         started = time.monotonic()

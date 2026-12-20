@@ -18,8 +18,9 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -2014,38 +2015,136 @@ def test_cleanup_failure_leaves_the_intent_when_the_claim_cannot_be_synced(layou
     assert outcome.staging_removed == ()
 
 
-# A seal and a check result's admission, in the two orders the project lock allows (bhn-4ryy0; SC-014): the
-# admission before the take, and the take before the admission.
+# A seal and a check result's admission, in the two orders the project lock allows (bhn-4ryy0; SC-014). Each runs
+# the real `seal()` and the real writer against one lock. The first operation pauses while it holds the lock, the
+# second starts and is seen to contend for it (`_Contention`), and only then does the first go on.
+
+LOCK_HELD_SECONDS = 30.0
+"""Both a lock wait and a handshake wait: long, so that a test never times out on a slow host, short enough to end."""
 
 
-def test_admission_before_the_take_is_carried_into_the_version(layout: ProjectLayout) -> None:
-    """SC-014: a result admitted before the seal takes the build is carried."""
+class _Contention:
+    """Stands in for the `time` of `lock.py`: `_take` sleeps only after a failed nonblocking `flock`, so `contended`
+    is set only when some step really found the lock held."""
+
+    monotonic = staticmethod(time.monotonic)
+
+    def __init__(self) -> None:
+        self.contended = threading.Event()
+
+    def sleep(self, seconds: float) -> None:
+        self.contended.set()
+        time.sleep(seconds)
+
+
+class _Run(threading.Thread):
+    """`work()` on a thread of its own: its `answer`, or the `error` it raised."""
+
+    def __init__(self, work: Callable[[], Any]) -> None:
+        super().__init__(daemon=True)
+        self._work = work
+        self.answer: Any = None
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            self.answer = self._work()
+        except BaseException as error:  # noqa: BLE001 - handed to the test thread by `join`
+            self.error = error
+
+
+def _finish(*runs: _Run) -> None:
+    """Wait for every run, failing the test should one not end, or end with an unexpected error."""
+    for run in runs:
+        run.join(timeout=LOCK_HELD_SECONDS)
+        assert not run.is_alive(), "a run did not end"
+
+
+@pytest.fixture
+def contention(monkeypatch: pytest.MonkeyPatch) -> _Contention:
+    probe = _Contention()
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", LOCK_HELD_SECONDS)
+    monkeypatch.setattr(lock_module, "time", probe)
+    return probe
+
+
+def test_a_seal_contending_with_a_writer_between_its_row_and_its_rename_carries_the_result(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch, contention: _Contention
+) -> None:
+    """SC-014, the writer first: the writer holds the lock between inserting the result's row and renaming its
+    folder into place; the seal contends for the lock, and takes the build only after the rename, so the version
+    carries the result."""
+    digest = _build(layout, "job-1", result=False)
+    inserted, release = threading.Event(), threading.Event()
+    real = staged_results.rename_noreplace
+
+    def paused(*arguments: Any) -> None:
+        inserted.set()  # the row is in, the result isn't
+        assert release.wait(timeout=LOCK_HELD_SECONDS)
+        real(*arguments)
+
+    monkeypatch.setattr(staged_results, "rename_noreplace", paused)
+    writer = _Run(lambda: _check(layout, digest, "LMP-0001"))
+    sealer = _Run(lambda: seal.seal(layout))
+    try:
+        writer.start()
+        assert inserted.wait(timeout=LOCK_HELD_SECONDS)
+        sealer.start()
+        assert contention.contended.wait(timeout=LOCK_HELD_SECONDS), "the seal never met the held lock"
+        assert sealer.is_alive(), "the seal ended while the writer held the lock"
+    finally:
+        release.set()
+    _finish(writer, sealer)
+
+    assert (writer.error, sealer.error) == (None, None)
+    outcome = _sealed(sealer.answer)
+    assert [(entry.subject, entry.staged_manifest_sha256) for entry in outcome.carried] == [
+        ("LMP-0001", writer.answer)
+    ]
+    assert outcome.not_carried == ()
+    assert (layout.sealed(BundleKind.checks) / "v1" / "LMP-0001").is_dir()
+
+
+def test_a_writer_contending_with_a_seal_that_took_the_build_is_refused_build_taken(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch, contention: _Contention
+) -> None:
+    """SC-014, the seal first: the seal holds the lock after taking the build's results; the writer contends for
+    the lock, and is refused `staging.build_taken` once the seal is done, so the version carries only what was
+    admitted before the take."""
     digest = _build(layout, "job-1", result=False)
     admitted = _check(layout, digest, "LMP-0001")
+    taken, release = threading.Event(), threading.Event()
+    real = seal.take_results
 
-    outcome = _sealed(seal.seal(layout))
+    def paused(*arguments: Any) -> Any:
+        taken_results = real(*arguments)
+        taken.set()  # the results are taken, and the seal holds the lock still
+        assert release.wait(timeout=LOCK_HELD_SECONDS)
+        return taken_results
 
+    monkeypatch.setattr(seal, "take_results", paused)
+    sealer = _Run(lambda: seal.seal(layout))
+    writer = _Run(lambda: _check(layout, digest, "LMP-0002"))
+    try:
+        sealer.start()
+        assert taken.wait(timeout=LOCK_HELD_SECONDS)
+        writer.start()
+        assert contention.contended.wait(timeout=LOCK_HELD_SECONDS), "the writer never met the held lock"
+        assert writer.is_alive()
+        assert writer.error is None, "the writer was refused while the seal held the lock"
+    finally:
+        release.set()
+    _finish(sealer, writer)
+
+    assert sealer.error is None
+    assert isinstance(writer.error, StagingError)
+    assert writer.error.code == "staging.build_taken"
+    outcome = _sealed(sealer.answer)
     assert [(entry.subject, entry.staged_manifest_sha256) for entry in outcome.carried] == [
         ("LMP-0001", admitted)
     ]
-    assert outcome.not_carried == ()
-
-
-def test_admission_after_the_take_is_refused_build_taken_and_is_not_in_the_version(
-    layout: ProjectLayout,
-) -> None:
-    """SC-014: a result written after the seal took the build is refused with `staging.build_taken`, and the
-    version carries only what was admitted before."""
-    digest = _build(layout, "job-1", result=False)
-    _check(layout, digest, "LMP-0001")
-    outcome = _sealed(seal.seal(layout))
-
-    with pytest.raises(StagingError) as refused:
-        _check(layout, digest, "LMP-0002")
-
-    assert refused.value.code == "staging.build_taken"
-    assert [entry.subject for entry in outcome.carried] == ["LMP-0001"]
     assert not (layout.sealed(BundleKind.checks) / "v1" / "LMP-0002").exists()
+    assert _staged_rows(layout) == [("checks", "LMP-0001")]
 
 
 # Seal races (bhn-phpm; SC-008, FR-008, FR-069), each seal in a process of its own. There are no leases: the project
@@ -2136,6 +2235,7 @@ def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: in
     _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
     (folder / f"go-{CONTENDER}-{number}").touch()
     contender = _answer(folder, children, CONTENDER, number)
+    assert (folder / f"contending-{number}").exists()
     assert not (folder / f"result-{HOLDER}-{number}.json").exists()
     (folder / f"release-{number}").touch()
     return _answer(folder, children, HOLDER, number), contender
@@ -2144,13 +2244,16 @@ def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: in
 def _race_through_cleanup(
     folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int
 ) -> tuple[Any, Any]:
-    """Round `number` as in `_race`, but the holder goes on at once, and the contender, which waits for the lock
-    as long as it takes, gets it after the holder's cleanup. What the holder and the contender answered."""
+    """Round `number` as in `_race`, but the contender, which waits for the lock as long as it takes, is seen
+    waiting for it before the holder goes on, and gets it after the holder's cleanup. What the holder and the
+    contender answered."""
     for name in (HOLDER, CONTENDER):
         _wait_for(folder / f"ready-{name}-{number}", children[name], name, number)
     (folder / f"go-{HOLDER}-{number}").touch()
     _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
     (folder / f"go-{CONTENDER}-{number}").touch()
+    _wait_for(folder / f"contending-{number}", children[CONTENDER], CONTENDER, number)
+    assert not (folder / f"result-{CONTENDER}-{number}.json").exists()
     (folder / f"release-{number}").touch()
     return _answer(folder, children, HOLDER, number), _answer(folder, children, CONTENDER, number)
 
