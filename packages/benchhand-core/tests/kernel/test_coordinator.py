@@ -29,6 +29,7 @@ import time
 from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import replace
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -768,6 +769,98 @@ def test_a_parts_reply_missing_a_requested_row_fails_the_parent_and_writes_no_bu
         ("LMP-0001", "failed"),
         ("LMP-0003", "failed"),
     ]
+    assert_child_failed(bench, "kernel-cadquery", "kernel.reply_mismatch")
+
+
+def assert_child_failed(bench: Bench, provider: str, code: str) -> dict[str, Any]:
+    """The first finding of the failed child ``provider``'s result, once its code is ``code``."""
+    child = child_of(bench, provider)
+    assert status_of(bench, child) is JobStatus.failed
+    first = bench.service.kept_result(child).result["findings"][0]
+    assert first["code"] == code
+    return first
+
+
+def test_a_parts_reply_with_no_rows_fails_its_child_and_the_parent(benches: Any) -> None:
+    """A reply with every artifact and ``parts: []`` doesn't answer its request, so its child fails too."""
+    bench = benches(cadquery={"omit_rows": "*"})
+    built = order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": ["LMP-0001"]})
+
+    assert_failed_and_unstaged(bench, answer, "kernel.reply_mismatch")
+    assert_child_failed(bench, "kernel-cadquery", "kernel.reply_mismatch")
+
+
+def test_a_child_whose_part_fails_ends_failed_with_the_part_error_first(benches: Any) -> None:
+    """A reply whose coverage is ``fail`` fails its child, and the child's result keeps the part's error."""
+    bench = benches(cadquery={"fail": {"LMP-0001": MODEL_ERROR}})
+    built = order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": ["LMP-0001"]})
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.model_failed")
+    assert output["payload"]["parts"] == [{"pn": "LMP-0001", "state": "failed", "error": MODEL_ERROR}]
+    first = assert_child_failed(bench, "kernel-cadquery", "kernel.model_failed")
+    assert (first["path"], first["line"], first["subject"]) == (
+        "design/parts/LMP-0001/model.py",
+        42,
+        "LMP-0001",
+    )
+
+
+def test_a_large_row_mismatch_names_the_first_differing_row_and_the_counts() -> None:
+    """A reordered reply of 3,000 parts gets a short diagnostic, so the failure report stays under its cap."""
+    names = tuple(f"LMP-{n:04d}" for n in range(3000))
+    output = {"stage": "parts", "parts": [{"pn": pn} for pn in reversed(names)]}
+
+    message = coordinator_module._reply_mismatch("kernel/build_parts", names, output)
+
+    assert message is not None
+    assert len(message) < 300
+    assert "3000 rows for a request of 3000" in message
+    assert "row 1 answers LMP-2999 where the request asked for LMP-0000" in message
+
+
+@pytest.mark.parametrize(
+    ("requested", "call"),
+    [
+        (("LMP-0001", "LMP-0002"), ["LMP-0001", "LMP-0002"]),  # a requested part left out of dispatch
+        (("LMP-0001",), ["LMP-0001", "LMP-0002"]),  # an order that drops a part the call names
+    ],
+)
+def test_a_build_that_doesnt_hold_every_requested_part_fails_and_writes_no_build_json(
+    benches: Any, requested: tuple[str, ...], call: list[str]
+) -> None:
+    """Publication needs the built and reused parts to be exactly the requested ones, as the call names them."""
+    bench = benches()
+    built = replace(order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False), requested=requested)
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": call})
+
+    assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+
+
+@pytest.mark.parametrize("readback", [{"valid": False}, {"solids_match": False}])
+def test_a_record_whose_readback_fails_blocks_publication(benches: Any, readback: dict[str, Any]) -> None:
+    """FR-025: a passing row whose record reads its STEP back invalid, or with other solids, stages nothing."""
+    bench = benches(cadquery={"readback": readback})
+    built = order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": ["LMP-0001"]})
+
+    assert_failed_and_unstaged(bench, answer, "kernel.record_refused")
+
+
+def test_a_record_whose_agreement_is_unknown_still_stages(benches: Any) -> None:
+    """FR-024: an abstaining agreement passes the part, so its build publishes."""
+    bench = benches(cadquery={"readback": {"agreement": "unknown"}})
+    built = order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": ["LMP-0001"]})
+
+    assert answer.handle.status is JobStatus.succeeded
+    assert (bench.staging(answer.handle.job_id) / "build.json").is_file()
 
 
 def test_an_assembly_reply_whose_coverage_fails_fails_the_parent_and_writes_no_build_json(
@@ -783,6 +876,11 @@ def test_an_assembly_reply_whose_coverage_fails_fails_the_parent_and_writes_no_b
     output = assert_failed_and_unstaged(bench, answer, "kernel.reply_mismatch")
     assert by_provider(bench)["kernel-build123d"] == [("assemble", ["lamp"])]
     assert output["payload"]["assembly"] == "not_run"
+    assembler = next(
+        c.job_id for c in bench.children() if rows(bench.project)[c.job_id]["kind"] == "kernel/build_assemble"
+    )
+    assert status_of(bench, assembler) is JobStatus.failed
+    assert bench.service.kept_result(assembler).result["findings"][0]["code"] == "kernel.reply_mismatch"
 
 
 def test_a_child_start_confirmed_only_after_its_parent_failed_never_sends_its_request(

@@ -362,24 +362,44 @@ def _failed_parts(output: Any) -> set[str]:
     return {str(part.get("pn")) for part in parts if isinstance(part, dict) and part.get("status") == "fail"}
 
 
-def _reply_mismatch(
-    kind: str, names: tuple[str, ...], coverage: str, output: Mapping[str, Any]
-) -> str | None:
-    """Why a reply whose shape ``BuildJobResult`` admits doesn't answer its request, or None when it does: its
-    stage is the request's, it has one row per requested part or model in request order, and its coverage is
-    ``pass``, or ``fail`` for a parts reply in which a part failed. A reply that doesn't answer its request earns
-    no build credit (FR-004)."""
+def _reply_mismatch(kind: str, names: tuple[str, ...], output: Any) -> str | None:
+    """Why a reply doesn't answer its request, or None when it does or its shape is for ``BuildJobResult`` to
+    judge: its stage is the request's and it has one row per requested part or model, in request order. A reply
+    that doesn't answer its request earns no build credit (FR-004). The diagnostic names the first row that
+    differs and the row counts, never every name, so a large mismatch keeps the failure report small."""
+    if not isinstance(output, dict):
+        return None
     stage = "parts" if kind == PARTS_KIND else "assemble"
+    if output.get("stage") not in ("parts", "assemble"):
+        return None
     if output.get("stage") != stage:
         return f"the reply is for the {output.get('stage')} stage, and the request is for the {stage} stage"
-    rows = output["parts"] if stage == "parts" else output["models"]
-    answered = tuple(row["pn" if stage == "parts" else "model"] for row in rows)
-    if answered != names:
-        return f"the reply answers {', '.join(answered)}, and the request asked for {', '.join(names)}"
-    failed = stage == "parts" and any(row["status"] == "fail" for row in rows)
-    if coverage != "pass" and not (coverage == "fail" and failed):
-        return f"the reply's coverage is {coverage}, so it builds nothing"
-    return None
+    rows = output.get("parts" if stage == "parts" else "models")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
+        return None
+    answered = tuple(row.get("pn" if stage == "parts" else "model") for row in rows)
+    if answered == names:
+        return None
+    at = next((i for i, pair in enumerate(zip(answered, names, strict=False)) if pair[0] != pair[1]), None)
+    at = min(len(answered), len(names)) if at is None else at
+    given = answered[at] if at < len(answered) else "nothing"
+    wanted = names[at] if at < len(names) else "nothing"
+    return (
+        f"the reply has {len(answered)} rows for a request of {len(names)}, and its row {at + 1} answers "
+        f"{str(given)[:200]} where the request asked for {wanted}"
+    )
+
+
+def _part_finding(order: BuildOrder, pn: str, failure: Mapping[str, Any]) -> Finding:
+    """The finding of the part ``pn`` that failed with ``failure``: its error, file and line (FR-003)."""
+    part = next((each for each in order.parts if each.pn == pn), None)
+    return error(
+        failure["code"],
+        failure.get("file") or (part.path if part is not None else "."),
+        f"{pn}: {failure['message']}",
+        subject=pn,
+        line=failure.get("line"),
+    )
 
 
 @dataclass
@@ -404,9 +424,26 @@ class _Prepared:
     def arguments(self) -> dict[str, Any]:
         return {"parent_job_id": self.build.job_id, "provider": self.provider, "params": self.params}
 
-    def _refused(self, code: str, message: str) -> tuple[bytes | None, bool, ChildOutcome]:
+    def _failed_reply(self, code: str, message: str) -> tuple[bytes | None, bool, ChildOutcome]:
         found = (error(code, self.build.path, message, subject=self.provider),)
         return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(findings=found)
+
+    def _not_passing(
+        self, document: dict[str, Any], matched: dict[str, dict[str, VerifiedArtifact]], coverage: str
+    ) -> tuple[bytes | None, bool, ChildOutcome]:
+        """A reply whose coverage isn't ``pass`` fails the child. When parts failed, its findings are those parts'
+        errors (FR-003), and the reply stays for the parent's rows; otherwise it is a reply mismatch."""
+        rows = document["output"].get("parts", []) if self.kind == PARTS_KIND else []
+        found = tuple(
+            _part_finding(self.build.order, row["pn"], row["error"])
+            for row in rows
+            if row["status"] == "fail"
+        )
+        if not found:
+            return self._failed_reply(
+                REPLY_MISMATCH, f"the reply's coverage is {coverage}, so it builds nothing"
+            )
+        return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(document, matched, found)
 
     def project(self, outcome: HookOutcome | None) -> tuple[bytes | None, bool, ChildOutcome]:
         """The child's output, whether it failed, and what the coordinator keeps."""
@@ -421,7 +458,10 @@ class _Prepared:
         try:
             matched = staging.match_outputs(self.out_dir, expected, outcome.artifacts)
         except KernelStagingError as refusal:
-            return self._refused(refusal.code, refusal.message)
+            return self._failed_reply(refusal.code, refusal.message)
+        mismatch = _reply_mismatch(self.kind, self.names, output)
+        if mismatch is not None:
+            return self._failed_reply(REPLY_MISMATCH, mismatch)
         key = "pn" if self.kind == PARTS_KIND else "model"
         artifacts = [
             {key: owner, "role": role, "sha256": artifact.sha256, "bytes": artifact.size}
@@ -433,9 +473,8 @@ class _Prepared:
             BuildJobResult.model_validate(document)
         except ValidationError:
             return None, False, ChildOutcome()  # no output: the chain finalises it chain.job.output_invalid
-        mismatch = _reply_mismatch(self.kind, self.names, outcome.coverage, document["output"])
-        if mismatch is not None:
-            return self._refused(REPLY_MISMATCH, mismatch)
+        if outcome.coverage != "pass":
+            return self._not_passing(document, matched, outcome.coverage)
         return json.dumps(document).encode(), False, ChildOutcome(document, matched)
 
 
@@ -528,10 +567,17 @@ class _Child:
 class _Build:
     """The parent build's work and the thread that runs it."""
 
-    def __init__(self, coordinator: BuildCoordinator, order: BuildOrder, context: CallContext) -> None:
+    def __init__(
+        self,
+        coordinator: BuildCoordinator,
+        order: BuildOrder,
+        context: CallContext,
+        arguments: Mapping[str, JsonValue],
+    ) -> None:
         self._coordinator = coordinator
         self._service = coordinator.service
         self._order = order
+        self._arguments = arguments
         self._context = context
         self._state = threading.RLock()
         self._done = threading.Event()
@@ -568,6 +614,10 @@ class _Build:
         return self
 
     # JobWork
+
+    @property
+    def order(self) -> BuildOrder:
+        return self._order
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -828,17 +878,25 @@ class _Build:
             if ok and outcome is not None and outcome.document is not None:
                 self._take(child, outcome)
                 return self._parts_passed(child)
+        elif status is JobStatus.failed and outcome is not None and outcome.document is not None:
+            self._take(child, outcome)  # its parts failed: each row keeps its part's own error (FR-003)
+            if not self._parts_passed(child):
+                return False
         if not findings:
             findings = [error(BUILD_FAILED, self.path, f"the child job {child.job_id} ended {status.value}")]
+        self._mark_failed(child, status, findings[0])
+        self._fail(findings)
+        return False
+
+    def _mark_failed(self, child: _Child, status: JobStatus, first: Finding) -> None:
+        """Mark the parts of ``child``, which ended without credit, failed with ``first``, or cancelled."""
         with self._state:
             if status is JobStatus.cancelled:
                 child.cancelled = True  # its parts are cancelled, and the finding says why the build failed
             for pn in (
                 child.prepared.names if child.prepared.kind == PARTS_KIND and not child.cancelled else ()
             ):
-                self._failed[pn] = {"code": findings[0].code, "message": findings[0].message[:4000]}
-        self._fail(findings)
-        return False
+                self._failed[pn] = {"code": first.code, "message": first.message[:4000]}
 
     def _take(self, child: _Child, outcome: ChildOutcome) -> None:
         assert outcome.document is not None
@@ -858,21 +916,11 @@ class _Build:
                 artifacts = outcome.matched.get(pn, {})
                 self._built[pn] = BuiltPart(pn, part.source_sha256, artifacts, part.part_key, part.rev)
 
-    def _part_finding(self, pn: str, failure: Mapping[str, Any]) -> Finding:
-        part = next(each for each in self._order.parts if each.pn == pn)
-        return error(
-            failure["code"],
-            failure.get("file") or part.path,
-            f"{pn}: {failure['message']}",
-            subject=pn,
-            line=failure.get("line"),
-        )
-
     def _parts_passed(self, child: _Child) -> bool:
         failed = [pn for pn in self._order.requested if pn in child.prepared.names and pn in self._failed]
         if not failed:
             return True
-        self._fail([self._part_finding(pn, self._failed[pn]) for pn in failed])
+        self._fail([_part_finding(self._order, pn, self._failed[pn]) for pn in failed])
         return False
 
     def _cancel(self, child: _Child) -> None:
@@ -945,7 +993,35 @@ class _Build:
             self._published = True
             self._status = 0  # publication settles success, whatever becomes of the report (FR-071)
 
+    def _unaccounted(self) -> str | None:
+        """Why the build can't publish what it holds, or None: the built and the reused parts must be exactly the
+        requested parts, each once, and the order must request what the call's explicit arguments name."""
+        requested = self._order.requested
+        if len(set(requested)) != len(requested):
+            return "the build's order requests a part twice"
+        explicit = self._arguments.get("parts")
+        if explicit is not None and (not isinstance(explicit, list) or tuple(explicit) != requested):
+            return "the build's order doesn't request the parts the call names, in the call's order"
+        kernel = self._arguments.get("kernel")
+        if kernel is not None and any(part.request.get("kernel") != kernel for part in self._order.parts):
+            return f"the build's order builds a part with a kernel other than {kernel}, which the call names"
+        held = [part.pn for part in self._order.reused] + list(self._built)
+        if sorted(held) == sorted(requested):
+            return None
+        missing = next((pn for pn in requested if pn not in held), None)
+        named = (
+            f"{missing} has no built or reused geometry" if missing else "a part is held twice or unrequested"
+        )
+        return f"{len(held)} parts are built or reused for {len(requested)} requested: {named}"
+
     def _stage(self) -> None:
+        with self._state:
+            if self._stopping:
+                raise _Stopped
+            unaccounted = self._unaccounted()
+        if unaccounted is not None:  # no part is published that the build doesn't hold, nor left out (FR-064)
+            self._fail([error(BUILD_FAILED, self.path, unaccounted)])
+            return
         with self._state:
             if self._stopping:
                 raise _Stopped
@@ -1038,7 +1114,7 @@ class BuildCoordinator:
         """Start the parent build of the ``model.build`` call ``arguments``, choosing to wait or not before the
         start (FR-016). A refused start, such as ``jobs.too_many_running``, is returned as it is."""
         wait = estimate_seconds(order) <= SYNC_WINDOW_SECONDS
-        launcher: WorkLauncher = _Build(self, order, context).launch
+        launcher: WorkLauncher = _Build(self, order, context, arguments).launch
         outcome = start_job(self.service, parent_start(arguments, launcher, finaliser=finaliser))
         if isinstance(outcome, Refused):
             return outcome

@@ -279,6 +279,12 @@ def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
         ) from error
     if record.pn != part.pn:
         raise KernelStagingError(KERNEL_RECORD_REFUSED, f"the record of {part.pn} names the part {record.pn}")
+    # FR-025: an invalid shape or other solids fail the build; an unknown agreement stages (FR-024)
+    if not (record.readback.valid and record.readback.solids_match):
+        raise KernelStagingError(
+            KERNEL_RECORD_REFUSED,
+            f"the record of {part.pn} reads its STEP back as an invalid shape or with other solids than it declares",
+        )
     listed = {output.path: output.sha256 for output in record.outputs}
     staged = {paths[role]: part.artifacts[role].sha256 for role in paths if role != PART_BUILD}
     if listed != staged or len(listed) != len(record.outputs):

@@ -18,7 +18,9 @@ with `answered` and the time. The config's keys:
 - `fail`: part numbers whose build fails, each with the `error` its result carries;
 - `bad_output`: the result's `output` has no `stage`, which no build output lacks;
 - `record_elsewhere`: each part's result names a record path other than the one it wrote and lists;
-- `omit_rows`: part numbers built and listed as artifacts whose row the `parts` output leaves out;
+- `omit_rows`: part numbers built and listed as artifacts whose row the `parts` output leaves out, or `"*"` for
+  every row;
+- `readback`: fields that replace those of each record's `readback`;
 - `coverage`: the coverage status every result states, whatever its rows say.
 """
 
@@ -85,7 +87,7 @@ def record(pn: str, step: bytes, glb: bytes) -> bytes:
             "faces": 6,
             "bounds_mm": {"min": [0.0, 0.0, 0.0], "max": [20.0, 10.0, 6.0]},
         },
-        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree", **CONFIG.get("readback", {})},
         "glb": {"faces": 6, "edges_node": 1},
         "warnings": [],
     }
@@ -117,7 +119,8 @@ def parts_result(given: dict[str, Any], out_dir: str) -> dict[str, Any]:
         rows.append(row)
         artifacts += files
     status = "fail" if any(row["status"] == "fail" for row in rows) else "pass"
-    rows = [row for row in rows if row["pn"] not in CONFIG.get("omit_rows", [])]
+    omitted = CONFIG.get("omit_rows", [])
+    rows = [row for row in rows if omitted != "*" and row["pn"] not in omitted]
     output = {"stage": "parts", "kernel": kernel(), "parts": rows}
     return {"coverage": {"status": status}, "artifacts": artifacts, "output": output}
 
