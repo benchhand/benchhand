@@ -536,7 +536,9 @@ def test_a_cadquery_hook_that_rebases_the_font_path_through_a_missing_folder_is_
 
     result = built.parts[0]
     assert (result["status"], result["error"]["code"]) == ("fail", "kernel.font_unusable"), result
-    assert result["error"]["message"].startswith("FontError: Compound.makeText uses the font file '../missing/../")
+    assert result["error"]["message"].startswith(
+        "FontError: Compound.makeText uses the font file '../missing/../"
+    )
     assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
 
 
