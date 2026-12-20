@@ -242,6 +242,7 @@ _OWN: Mapping[str, str] = {
     "assembly.order_impossible": "a step comes before its predecessor in the sequence",
     "assembly.part_absent": "a step needs a part that isn't in place",
     "assembly.place_interface_end": "the interface a place step cites doesn't have the placed part at either end",
+    "assembly.place_interface_unknown": "a place step cites an interface id that isn't in the record's interfaces",
     "assembly.place_unretained": "a place step names no step that retains what it places",
     "assembly.predecessor_unknown": "a step names a predecessor that is no operation",
     "assembly.retained_by_not_joining": "retained_by names a step that isn't a later joining step of the place's build",
