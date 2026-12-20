@@ -189,30 +189,26 @@ def test_a_synthetic_finding_the_body_queued_withholds_its_result(tmp_path: Path
 
 
 def test_the_findings_a_withheld_body_queued_go_with_it_and_the_inbound_ones_stay(tmp_path: Path) -> None:
-    queued = error_finding(1).model_copy(update={"synthetic": True})
-
-    def body(call: CallState) -> Envelope:
-        call.add_finding(noted("standin.body_first"))
-        call.add_finding(queued)
-        return build(ResultParts(status=EnvelopeStatus.ok, check=[Verdict.pass_]))
-
+    """The same body twice, with and without the mark on the second finding it queues: the control keeps what it
+    queued beside the inbound note, and the marked one is withheld with both of its own findings."""
     steps = steps_for(TOOL)._replace(audit=InboundNote())
-    chain = Chain._with_steps({TOOL: BoundTool(tool_descriptor(TOOL), body)}, steps, ResultStore())  # noqa: SLF001
-    sent = chain.call(TOOL, encoded({}), context(tmp_path))
 
-    assert sent.status is EnvelopeStatus.error
-    assert codes_of(sent) == [findings.RESULT_ALREADY_CUT, "standin.inbound"]
+    def sent_by(queued: Finding) -> Envelope:
+        def body(call: CallState) -> Envelope:
+            call.add_finding(noted("standin.body_first"))
+            call.add_finding(queued)
+            return build(ResultParts(status=EnvelopeStatus.ok, check=[Verdict.pass_]))
 
+        chain = Chain._with_steps({TOOL: BoundTool(tool_descriptor(TOOL), body)}, steps, ResultStore())  # noqa: SLF001
+        return chain.call(TOOL, encoded({}), context(tmp_path))
 
-def test_a_finding_the_body_queued_without_the_mark_is_kept(tmp_path: Path) -> None:
-    def body(call: CallState) -> Envelope:
-        call.add_finding(noted("standin.body_note"))
-        return build(ResultParts(status=EnvelopeStatus.ok, check=[Verdict.pass_]))
+    control = sent_by(noted("standin.body_second"))
+    assert (control.status, control.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert codes_of(control) == ["standin.inbound", "standin.body_first", "standin.body_second"]
 
-    sent = run(body, project=tmp_path)
-
-    assert (sent.status, sent.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
-    assert codes_of(sent) == ["standin.body_note"]
+    withheld = sent_by(error_finding(1).model_copy(update={"synthetic": True}))
+    assert withheld.status is EnvelopeStatus.error
+    assert codes_of(withheld) == [findings.RESULT_ALREADY_CUT, "standin.inbound"]
 
 
 def test_the_chains_own_fallback_is_unaffected(tmp_path: Path) -> None:

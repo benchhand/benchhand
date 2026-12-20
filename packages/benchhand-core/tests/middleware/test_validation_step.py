@@ -732,15 +732,20 @@ def test_a_check_profile_result_whose_envelope_verdict_is_not_its_payloads_is_wi
     assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
 
 
-@pytest.mark.parametrize("queued", [False, True], ids=["in-the-envelope", "queued-with-add_finding"])
+@pytest.mark.parametrize(
+    ("queued", "keeps_truncated"),
+    [(False, True), (True, True), (True, False)],
+    ids=["in-the-envelope", "queued-beside-the-envelope", "queued-alone"],
+)
 def test_a_check_profile_pass_the_body_already_cut_over_a_failing_payload_is_withheld(
-    tools: Tools, queued: bool
+    tools: Tools, queued: bool, keeps_truncated: bool
 ) -> None:
     """The motivating case of the chain's already-cut guard: a body that bounds its own result sends the fallback's
     wire shape (a pass, no payload, ``chain.result.over_bound``) over a payload whose verdict is ``fail``. The
     contract's rule takes that shape, so the chain withholds it before the contract sees it. A body that leaves
     ``truncated`` out and queues the fallback's synthetic finding with ``add_finding``, which the outbound pass
-    places after the check, is withheld the same way, and the queued finding goes with its result."""
+    places after the check, is withheld the same way, and so is one that sends the full fallback's envelope and
+    queues the finding too. The queued finding goes with its result."""
     many = {**FAILING_CHECK, "findings": FAILING_CHECK["findings"] * 100}
     failing = ok(many).model_copy(update={"verdict": Verdict.fail})
     cut = bounding.bound(failing, context(), ResultStore(), tool=CHECK_PROFILE_TOOL, budget=2_048)
@@ -752,7 +757,10 @@ def test_a_check_profile_pass_the_body_already_cut_over_a_failing_payload_is_wit
             ContractFinding.model_validate(item.model_dump(exclude_none=True))
             for item in already_cut.findings
         ]
-        already_cut = already_cut.model_copy(update={"findings": [], "truncated": None})
+        update: dict[str, object] = {"findings": []}
+        if not keeps_truncated:
+            update["truncated"] = None
+        already_cut = already_cut.model_copy(update=update)
     tools.bodies.result[CHECK_PROFILE_TOOL] = already_cut
 
     result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
