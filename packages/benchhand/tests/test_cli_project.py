@@ -380,7 +380,7 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
-    assert (context.package_roots[0] / "flags.yaml").is_file()
+    assert any((folder / "providers" / "builtin").is_dir() for folder in context.package_roots)
     return context, _inputs(envelope)
 
 

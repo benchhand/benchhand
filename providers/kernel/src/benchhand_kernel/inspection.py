@@ -1,0 +1,428 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The operations of ``kernel/inspect`` except ``diff`` (spec 016, FR-034 to FR-038, FR-070; IR-125, IR-201).
+
+``serve_inspect`` answers one request with one operation's exact values from OCCT (``benchhand_kernel.measure``), or
+with one finding and no value. It measures and never judges: no output holds a verdict over the record, and the
+strict Boolean argument check is a report in the values, never a gate.
+
+- **Geometry.** Every operation but ``step_query`` reads its shapes from ``input.geometry``, which the host resolved
+  from the version's snapshot (FR-065). The provider never reads a project file, so an edit to the working tree
+  after the version was sealed changes nothing here (FR-037). A shape is read once, on first use, and each
+  measurement of it is made once and kept for the request. Two parts that name the same file and digest share one
+  read and one set of measurements.
+- **Input files.** A file with a digest is read once, as at most 1 GiB, and its bytes are hashed. The verified bytes go
+  to a folder under ``outDir/scratch`` and OCCT reads that copy, never the path it was given (FR-070). A file that is
+  missing, unreadable, not a regular file, over 1 GiB or different from its digest gives ``kernel.input_missing``,
+  ``kernel.input_unreadable``, ``kernel.input_too_large`` or ``kernel.geometry_mismatch``.
+- **A malformed query** gives ``kernel.query_invalid``: a part, occurrence or face the request names that doesn't
+  exist, a zero plane normal or a placement that isn't one (FR-035). So does a measurement OCCT can't finish, such
+  as a distance it stops.
+- **Section drawing.** Written only when the host negotiated ``artifacts``, through ``Context.write_artifact`` with its
+  path relative to ``outDir``, so it can't land outside it (FR-055). Without the feature the provider writes nothing:
+  the result keeps the section's measurements, and its coverage is ``unknown`` with the reason.
+- **Coverage.** ``pass`` for an answered request, with a reason where a part's strict Boolean check didn't apply;
+  ``unknown`` for a section whose drawing wasn't written; ``fail`` for a refused one, with the finding's message. None
+  judges the record.
+
+The provider writes only the section drawing the host named under ``outDir``, and a scratch folder it removes before it
+answers (FR-055). It never writes the record."""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import itertools
+import shutil
+import stat
+import tempfile
+from collections.abc import Callable, Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts.models.provider.protocol_schema import (
+    Artifact,
+    Coverage,
+    KernelFaceRef,
+    KernelFileRef,
+    KernelIdentity,
+    KernelInspectOutput,
+    KernelInspectPartsInput,
+    KernelInterferenceInput,
+    KernelMassPropsInput,
+    KernelMeasureInput,
+    KernelPointRef,
+    KernelSectionInput,
+    KernelStepBounds,
+    KernelStepFace,
+    KernelStepFaces,
+    KernelStepQueryInput,
+    PartGeometry,
+    Status,
+)
+from benchhand_provider import Context, HookParamsBase, HookResultBase
+
+from benchhand_kernel import measure, step
+
+MAX_INPUT_BYTES = 1 << 30
+"""The most a provider reads of one input file, 1 GiB (FR-070)."""
+QUERY_INVALID = "kernel.query_invalid"
+SVG_MEDIA_TYPE = "image/svg+xml"
+NO_ARTIFACTS = "the section drawing was not written: the host did not negotiate the artifacts feature"
+MAX_PAIRS = 10_000
+"""The most pairs the result lists."""
+
+
+class Refusal(Exception):
+    """A request the provider answers with one finding and no value."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+@dataclass
+class Outcome:
+    """An operation's values, the drawing to write as ``(path, text)``, and why a check didn't apply."""
+
+    values: dict[str, Any]
+    drawing: tuple[str, str] | None = None
+    reason: str | None = None
+
+
+def read_verified(ref: KernelFileRef, what: str) -> bytes:
+    """The bytes of the file ``ref`` names, read once, at most ``MAX_INPUT_BYTES``, and checked against its sha256."""
+    file = Path(ref.path)
+    try:
+        info = file.stat()
+    except FileNotFoundError:
+        raise Refusal("kernel.input_missing", f"{what} ({file.name}) doesn't exist") from None
+    except OSError as failure:
+        raise Refusal(
+            "kernel.input_unreadable", f"{what} ({file.name}) can't be read: {failure.strerror}"
+        ) from None
+    if not stat.S_ISREG(info.st_mode):
+        raise Refusal("kernel.input_unreadable", f"{what} ({file.name}) is not a regular file")
+    if info.st_size > MAX_INPUT_BYTES:
+        raise Refusal("kernel.input_too_large", f"{what} ({file.name}) is over {MAX_INPUT_BYTES} bytes")
+    try:
+        with file.open("rb") as handle:
+            data = handle.read(MAX_INPUT_BYTES + 1)
+    except OSError as failure:
+        raise Refusal(
+            "kernel.input_unreadable", f"{what} ({file.name}) can't be read: {failure.strerror}"
+        ) from None
+    if len(data) > MAX_INPUT_BYTES:
+        raise Refusal("kernel.input_too_large", f"{what} ({file.name}) is over {MAX_INPUT_BYTES} bytes")
+    if hashlib.sha256(data).hexdigest() != ref.sha256:
+        raise Refusal("kernel.geometry_mismatch", f"{what} ({file.name}) differs from its sha256")
+    return data
+
+
+@contextmanager
+def scratch(out_dir: Path) -> Iterator[Path]:
+    """A new folder under ``outDir/scratch``, removed on exit with its parent when that is empty."""
+    parent = out_dir / "scratch"
+    parent.mkdir(parents=True, exist_ok=True)
+    folder = Path(tempfile.mkdtemp(prefix="inspect-", dir=parent))
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        with contextlib.suppress(OSError):
+            parent.rmdir()
+
+
+def load_step(ref: KernelFileRef, work: Path, what: str) -> list[Any]:
+    """The top-level shapes of the STEP file ``ref`` names, read from its verified bytes."""
+    verified = work / f"{ref.sha256}.step"
+    verified.write_bytes(read_verified(ref, what))
+    try:
+        return [shape for _, shape in step.read_shapes(verified)]
+    except step.StepError as failure:
+        raise Refusal("kernel.input_unreadable", f"{what}: {failure}") from None
+
+
+class Parts:
+    """The parts of a request's geometry, each read and measured at most once."""
+
+    def __init__(self, geometry: Sequence[PartGeometry], work: Path) -> None:
+        self._geometry = {each.pn: each for each in geometry}
+        if len(self._geometry) != len(geometry):
+            raise Refusal(QUERY_INVALID, "the geometry names a part number twice")
+        self._work = work
+        self._shapes: dict[tuple[str, str], Any] = {}
+        self._bounds: dict[tuple[str, str], measure.Bounds] = {}
+        self._mass: dict[tuple[str, str], measure.Mass] = {}
+        self._static: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def select(self, wanted: Sequence[str] | None) -> list[str]:
+        """The part numbers of ``wanted``, each once, in order, or every part when None."""
+        names = list(self._geometry) if wanted is None else list(dict.fromkeys(wanted))
+        for pn in names:
+            self._need(pn)
+        return names
+
+    def _need(self, pn: str) -> PartGeometry:
+        if pn not in self._geometry:
+            raise Refusal(QUERY_INVALID, f"the request has no geometry for {pn}")
+        return self._geometry[pn]
+
+    def _key(self, pn: str) -> tuple[str, str]:
+        """The verified file a part's shape comes from, as ``(path, sha256)``: the key of its read and measurements."""
+        ref = self._need(pn).step
+        return ref.path, ref.sha256
+
+    def shape(self, pn: str) -> Any:
+        key = self._key(pn)
+        if key not in self._shapes:
+            shapes = load_step(self._need(pn).step, self._work, f"the STEP of {pn}")
+            if len(shapes) != 1:
+                raise Refusal(
+                    "kernel.input_unreadable", f"the STEP of {pn} holds {len(shapes)} shapes, not one"
+                )
+            self._shapes[key] = shapes[0]
+        return self._shapes[key]
+
+    def bounds(self, pn: str) -> measure.Bounds:
+        key = self._key(pn)
+        if key not in self._bounds:
+            self._bounds[key] = measure.bounds_of(self.shape(pn))
+        return self._bounds[key]
+
+    def mass(self, pn: str) -> measure.Mass:
+        key = self._key(pn)
+        if key not in self._mass:
+            self._mass[key] = measure.mass_of(self.shape(pn))
+        return self._mass[key]
+
+    def static(self, pn: str) -> dict[str, Any]:
+        """The static checks of a part's shape: validity, solid and face counts and the strict Boolean."""
+        key = self._key(pn)
+        if key not in self._static:
+            shape = self.shape(pn)
+            solids = measure.count_solids(shape)
+            status, failures = measure.strict_boolean(shape, solids)
+            self._static[key] = {
+                "valid": measure.is_valid(shape),
+                "solids": solids,
+                "faces": measure.count_faces(shape),
+                "strict_boolean": {"status": status, "failures": failures},
+            }
+        return self._static[key]
+
+
+def _face(shape: Any, index: int, what: str) -> Any:
+    found = measure.face_at(shape, index)
+    if found is None:
+        raise Refusal(QUERY_INVALID, f"{what} has no face {index}, it has {measure.count_faces(shape)}")
+    return found
+
+
+def _bounds_value(bounds: measure.Bounds) -> dict[str, list[float]]:
+    return {"min": list(bounds[0]), "max": list(bounds[1])}
+
+
+def _measure_end(ref: Any, parts: Parts) -> Any:
+    if isinstance(ref, KernelPointRef):
+        return measure.vertex(ref.point)
+    shape = parts.shape(ref.pn)
+    return _face(shape, ref.face, ref.pn) if isinstance(ref, KernelFaceRef) else shape
+
+
+def op_measure(request: KernelMeasureInput, work: Path) -> Outcome:
+    parts = Parts(request.geometry, work)
+    ends = [_measure_end(ref, parts) for ref in (request.from_, request.to)]
+    return Outcome({"distance_mm": measure.distance(*ends), "method": "exact"})
+
+
+def drawing(cut: measure.Section) -> str:
+    """The section as an SVG: each cut edge a polyline, in mm, with y up."""
+    points = [point for line in cut.polylines for point in line]
+    if not points:
+        box = (0.0, 0.0, 1.0, 1.0)
+    else:
+        xs, ys = [x for x, _ in points], [-y for _, y in points]
+        box = (min(xs), min(ys), max(max(xs) - min(xs), 1e-3), max(max(ys) - min(ys), 1e-3))
+    width = max(box[2], box[3]) / 200
+    paths = "".join(
+        '<path d="M' + " L".join(f"{x:.6g} {-y:.6g}" for x, y in line) + '"/>'
+        for line in cut.polylines
+        if line
+    )
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{box[0]:.6g} {box[1]:.6g} {box[2]:.6g} {box[3]:.6g}" '
+        f'fill="none" stroke="black" stroke-width="{width:.6g}">{paths}</svg>\n'
+    )
+
+
+def op_section(request: KernelSectionInput, work: Path) -> Outcome:
+    parts = Parts(request.geometry, work)
+    shapes = [parts.shape(pn) for pn in parts.select(request.parts)]
+    try:
+        cut = measure.section(shapes, request.plane.origin, request.plane.normal)
+    except ValueError as failure:
+        raise Refusal(QUERY_INVALID, str(failure)) from None
+    outcome = Outcome({"area_mm2": cut.area_mm2, "perimeter_mm": cut.perimeter_mm})
+    if request.svg is not None:
+        outcome.drawing = (request.svg, drawing(cut))
+    return outcome
+
+
+def op_mass_props(request: KernelMassPropsInput, work: Path) -> Outcome:
+    parts = Parts(request.geometry, work)
+    density = {each.pn: each.g_per_cm3 for each in request.densities or []}
+    rows = []
+    for pn in parts.select(request.parts):
+        mass = parts.mass(pn)
+        row: dict[str, Any] = {"pn": pn, "volume_mm3": mass.volume_mm3, "centre_mm": list(mass.centre_mm)}
+        if pn in density:
+            row["mass_g"] = mass.volume_mm3 * density[pn] / 1000
+        rows.append(row)
+    return Outcome({"parts": rows})
+
+
+def _pairs(request: KernelInterferenceInput, names: Sequence[str]) -> list[tuple[str, str]]:
+    if request.pairs is None:
+        return list(itertools.combinations(names, 2))
+    pairs = [(each.a, each.b) for each in request.pairs]
+    for one, other in pairs:
+        for name in (one, other):
+            if name not in names:
+                raise Refusal(
+                    QUERY_INVALID, f"a pair names the occurrence {name}, which the request doesn't hold"
+                )
+        if one == other:
+            raise Refusal(QUERY_INVALID, f"a pair names the occurrence {one} twice")
+    return pairs
+
+
+def op_interference(request: KernelInterferenceInput, work: Path) -> Outcome:
+    parts = Parts(request.geometry, work)
+    leaves = {each.occurrence: each for each in request.occurrences}
+    if len(leaves) != len(request.occurrences):
+        raise Refusal(QUERY_INVALID, "the occurrences name an occurrence twice")
+    shapes: dict[str, Any] = {}
+
+    def where(name: str) -> Any:
+        if name not in shapes:
+            leaf = leaves[name]
+            try:
+                shapes[name] = measure.placed(parts.shape(leaf.pn), leaf.placement)
+            except ValueError as failure:
+                raise Refusal(QUERY_INVALID, f"the placement of {name}: {failure}") from None
+        return shapes[name]
+
+    rows = []
+    for one, other in _pairs(request, list(leaves)):
+        volume = measure.overlap_mm3(where(one), where(other))
+        if volume > 0.0 or request.pairs is not None:
+            rows.append({"a": one, "b": other, "overlap_mm3": volume})
+    if len(rows) > MAX_PAIRS:
+        raise Refusal(QUERY_INVALID, f"{len(rows)} pairs overlap, more than the {MAX_PAIRS} a result lists")
+    return Outcome({"pairs": rows})
+
+
+def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
+    parts = Parts(request.geometry, work)
+    rows, skipped = [], []
+    for pn in parts.select(request.parts):
+        static = parts.static(pn)
+        if static["strict_boolean"]["status"] == "not_run":
+            skipped.append(pn)
+        rows.append({"pn": pn, **static, "bounds_mm": _bounds_value(parts.bounds(pn))})
+    reason = None
+    if skipped:
+        reason = f"the strict Boolean check is not applicable to {', '.join(skipped)}: no solid to check"
+    return Outcome({"parts": rows}, reason=reason)
+
+
+def _step_end(ref: Any, shape: Any) -> Any:
+    if isinstance(ref, KernelStepFace):
+        return _face(shape, ref.face, "the STEP file")
+    return measure.vertex(ref.point)
+
+
+def op_step_query(request: KernelStepQueryInput, work: Path) -> Outcome:
+    shape = measure.compound(load_step(request.step, work, "the STEP file"))
+    select = request.select
+    if isinstance(select, KernelStepFaces):
+        return Outcome({"faces": measure.count_faces(shape)})
+    if isinstance(select, KernelStepBounds):
+        return Outcome({"bounds_mm": _bounds_value(measure.bounds_of(shape))})
+    ends = [_step_end(ref, shape) for ref in (select.from_, select.to)]
+    return Outcome({"distance_mm": measure.distance(*ends)})
+
+
+OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
+    KernelMeasureInput: op_measure,
+    KernelSectionInput: op_section,
+    KernelMassPropsInput: op_mass_props,
+    KernelInterferenceInput: op_interference,
+    KernelInspectPartsInput: op_inspect,
+    KernelStepQueryInput: op_step_query,
+}
+"""The served operations by their input model. ``diff`` is not among them."""
+
+
+def _refused(operation: str, refusal: Refusal, kernel: KernelIdentity) -> HookResultBase:
+    output = KernelInspectOutput.model_validate(
+        {
+            "operation": operation,
+            "kernel": kernel.model_dump(mode="json"),
+            "invalid": {"code": refusal.code, "message": refusal.message[:4000]},
+        }
+    )
+    return HookResultBase(
+        coverage=Coverage(status=Status.fail, reason=f"{refusal.code}: {refusal.message}"[:4000]),
+        artifacts=[],
+        output=output.model_dump(mode="json", by_alias=True, exclude_none=True),
+    )
+
+
+def _deliver(outcome: Outcome, ctx: Context) -> tuple[Coverage, list[Artifact]]:
+    """Write the outcome's drawing through ``ctx`` when the host negotiated ``artifacts``, and the coverage that
+    follows: ``unknown`` with the reason, and no ``svg`` value, when it didn't."""
+    if outcome.drawing is None:
+        return Coverage(status=Status.pass_, reason=outcome.reason), []
+    path, text = outcome.drawing
+    if not ctx.artifacts:
+        return Coverage(status=Status.unknown, reason=NO_ARTIFACTS), []
+    try:
+        name = Path(path).relative_to(ctx.out_dir).as_posix()
+    except ValueError:
+        raise Refusal(QUERY_INVALID, "the section drawing's path is not under outDir") from None
+    artifact = ctx.write_artifact(name, text.encode("utf-8"), SVG_MEDIA_TYPE, "section")
+    outcome.values["svg"] = path
+    return Coverage(status=Status.pass_, reason=outcome.reason), [artifact]
+
+
+def serve_inspect(
+    request: Any, params: HookParamsBase, ctx: Context, kernel: KernelIdentity
+) -> HookResultBase:
+    """Answer the ``kernel/inspect`` request whose operation is ``request``, one of ``OPERATIONS``' inputs."""
+    try:
+        with scratch(Path(params.out_dir)) as work:
+            outcome = OPERATIONS[type(request)](request, work)
+        coverage, artifacts = _deliver(outcome, ctx)
+    except Refusal as refusal:
+        return _refused(request.operation, refusal, kernel)
+    except measure.MeasureError as failure:
+        return _refused(request.operation, Refusal(QUERY_INVALID, str(failure)), kernel)
+    output = KernelInspectOutput.model_validate(
+        {
+            "operation": request.operation,
+            "kernel": kernel.model_dump(mode="json"),
+            "values": outcome.values,
+        }
+    )
+    return HookResultBase(
+        coverage=coverage,
+        artifacts=artifacts,
+        output=output.model_dump(mode="json", by_alias=True, exclude_none=True),
+    )

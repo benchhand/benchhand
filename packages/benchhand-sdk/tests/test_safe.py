@@ -102,6 +102,7 @@ def empty() -> Any:
 
 
 REAL = _occ.boolean
+REAL_RUN = _occ.run_boolean
 Answer = Callable[[str, Any, list[Any]], Any]
 
 
@@ -558,6 +559,54 @@ def test_an_inside_out_solid_is_refused_for_its_negative_volume(
     assert calls == []
 
 
+def test_every_input_is_validated_before_any_boolean_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A compound of overlapping members is fused to count its volume once; that fuse is a Boolean, so it waits
+    until a later bad argument has been refused (FR-044)."""
+    ran: list[str] = []
+
+    def spy(operation: str, argument: Any, tools: Any) -> Any:
+        ran.append(operation)
+        return REAL_RUN(operation, argument, tools)
+
+    monkeypatch.setattr(_occ, "run_boolean", spy)
+    overlapping = _occ.compound([A, B])
+    assert refusal(lambda: safe_cut(overlapping, "text"), TypeError) == f"safe_cut tool 1 {KIND}str"
+    assert refusal(lambda: safe_fuse(overlapping, TopoDS_Shape())) == "safe_fuse input 1 is a null shape"
+    assert refusal(lambda: safe_intersect(overlapping, A.Reversed())) == (
+        "safe_intersect input 1 has non-positive volume -1000 mm^3 (inside-out solid?)"
+    )
+    assert ran == []
+    safe_fuse(overlapping, FAR)
+    assert ran[:2] == ["fuse", "fuse"]  # the spy does see a Boolean once every input passed
+
+
+def test_an_inside_out_member_of_a_compound_is_refused_though_the_compound_has_volume(
+    inject: Callable[[Answer], list[str]],
+) -> None:
+    calls = inject(returning(A))
+    mixed = _occ.compound([A, scaled(5, 10, 10).Reversed()])
+    assert _occ.volume(mixed) == pytest.approx(500.0)
+    assert refusal(lambda: safe_cut(mixed, B)) == (
+        "safe_cut source has a solid (number 2) with non-positive volume -500 mm^3 (inside-out solid?)"
+    )
+    assert refusal(lambda: safe_fuse(A, mixed)) == (
+        "safe_fuse input 1 has a solid (number 2) with non-positive volume -500 mm^3 (inside-out solid?)"
+    )
+    assert calls == []
+
+
+def test_a_result_of_non_positive_volume_is_refused_even_inside_the_slack(
+    inject: Callable[[Answer], list[str]],
+) -> None:
+    inject(returning(scaled(1e-3, 1e-3, 1e-3).Reversed()))
+    assert refusal(lambda: safe_cut(A, B)) == (
+        "safe_cut returned a solid with non-positive volume -0.000000001 mm^3; no result was accepted"
+    )
+    assert refusal(lambda: safe_fuse(A, B)) == (
+        "safe_fuse returned a solid with non-positive volume -0.000000001 mm^3; no result was accepted"
+    )
+
+
 def test_the_first_bad_input_in_argument_order_is_the_one_reported(
     inject: Callable[[Answer], list[str]],
 ) -> None:
@@ -766,6 +815,28 @@ def test_the_warnings_of_one_edit_stay_out_of_the_text_of_the_next(
     assert len(kernel_warnings.recorded()) == 1
     inject(using("common"))
     assert "kernel warnings" not in refusal(lambda: safe_fuse(A, B))
+
+
+@pytest.mark.usefixtures("overlapping_argument")
+def test_a_refused_edit_carries_its_own_warning_once_the_run_holds_the_most_it_keeps() -> None:
+    kernel_warnings.record(f"earlier {index}" for index in range(500))
+    assert len(kernel_warnings.recorded()) == 200
+    message = refusal(lambda: safe_fuse(JOINED, MID, require_change=True))
+    assert message.partition("; kernel warnings: ")[2].startswith(SELF_INTERSECTION)
+    assert "earlier" not in message
+    assert len(kernel_warnings.recorded()) == 200
+
+
+def test_the_warning_buffer_of_one_edit_is_bounded_apart_from_the_run_history() -> None:
+    kernel_warnings.clear()
+    kernel_warnings.record(f"old {index}" for index in range(200))
+    with kernel_warnings.collecting() as kept:
+        kernel_warnings.record(f"new {index}" for index in range(80))
+    assert (len(kept), kept[0], kept[-1]) == (50, "new 0", "new 49")
+    assert (len(kernel_warnings.recorded()), kernel_warnings.recorded()[-1]) == (200, "old 199")
+    kernel_warnings.record(["after"])
+    assert len(kept) == 50
+    kernel_warnings.clear()
 
 
 def test_the_fuzzy_tolerance_passed_to_the_kernel_is_unchanged_by_the_warnings(

@@ -421,6 +421,8 @@ _OWN: Mapping[str, str] = {
     "chain.validation.failed": "the validation step failed",
     "chain.validation.result_invalid": "a tool's result breaks its output contract and can't be repaired",
     # doctor: the checks of benchhand doctor
+    "doctor.freecad.probe_output": "the FreeCAD version probe wrote more than its output cap, so FreeCAD's state is unknown",
+    "doctor.freecad.probe_timeout": "the FreeCAD version probe didn't end within its time limit, so FreeCAD's state is unknown",
     "doctor.uv.probe_output": "the uv probe wrote more than its output cap, so uv's state is unknown",
     "doctor.uv.probe_timeout": "the uv probe didn't end within its time limit, so uv's state is unknown",
     # envelope: the result envelope
@@ -433,8 +435,14 @@ _OWN: Mapping[str, str] = {
     "evidence.acceptance_refused": "an accepted not-verified row is refused: no sealed bundle of that name, no outcome row, or the row isn't unknown",
     "evidence.carry_forward": "an entry cites evidence sealed for another version without an approving impact decision",
     "evidence.csv_unsupported": "a requirement states a result that only a CSV file shows, which isn't evidence",
+    "evidence.digest_unavailable": "the acceptance digest of a version can't form, so none is given; the findings before it say why",
     "evidence.hash_mismatch": "an entry cites a file whose hash differs from the one recorded",
+    "evidence.input_unreported": "an evidence assessment job opened a file its starting call didn't report before the start, so nothing is credited",
+    "evidence.input_unstampable": "an evidence assessment read a file whose name a provenance stamp can't hold, so nothing is credited",
+    "evidence.inputs_unresolved": "a packet the version or the ledger cites doesn't resolve before an evidence assessment job starts, so no job starts",
+    "evidence.job_unavailable": "an evidence assessment over the job threshold runs only as a job, and the surface starts none",
     "evidence.level": "an entry's evidence level isn't the level its obligation asks",
+    "evidence.no_version": "the project has no sealed version for an evidence tool to read",
     "evidence.physical_claim": "a packet claims physical evidence that its check can't give",
     "evidence.physical_fields": "an entry is physical evidence without the fields of the test it reports",
     "evidence.record_decided": "an entry names an obligation that the record decides, so it credits nothing",
@@ -451,6 +459,7 @@ _OWN: Mapping[str, str] = {
     "evidence.unsealed_check_file": "an entry cites a file in a check bundle that no verified check manifest holds, so it earns no credit",
     "evidence.unsealed_version_file": "an entry cites a file in a sealed version folder that its manifest doesn't list, so it earns no credit",
     "evidence.unverified_bundle": "an entry cites a sealed bundle that no check verifies, so it earns no credit",
+    "evidence.version_unknown": "a tool call names a version that no sealed label holds",
     "intent.dual_authority": "the operations of an assembly are declared in both assembly.yaml and drawing.operations",
     "intent.guideline": "a guideline file is refused, so it resolves nothing",
     "intent.number": "a fact's quantity is an interval whose lower bound is above its upper",
@@ -513,10 +522,18 @@ _OWN: Mapping[str, str] = {
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
     "jobs.unknown_job": "no job of that id is known",
     # kernel: the kernel tools and their reuse keys (spec 016)
+    "kernel.geometry_mismatch": "an inspection's input file differs from the sha256 the request gives for it, so the provider refused the inspection",
     "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.input_missing": "an inspection's input file doesn't exist, so the provider refused the inspection",
+    "kernel.input_too_large": "an inspection's input file is over 1 GiB, so the provider refused the inspection without reading it",
+    "kernel.input_unreadable": "an inspection's input file can't be read, isn't a regular file or doesn't read as the shape it should be, so the provider refused the inspection",
+    "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
+    "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
+    "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
+    "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",
     "recheck.comparison_incomplete": "a comparison could not read a path, so the stages it affects need a recheck",
@@ -635,6 +652,7 @@ _OWN: Mapping[str, str] = {
     "tool.write_read_only": "a write tool is read-only",
     "chain.audit.failed": "the audit step failed",
     "chain.provenance.failed": "the provenance step failed",
+    "chain.result.already_cut": "a tool body returned a result that already carries the cut's marks, so the result is withheld",
     "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
     "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
     "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
@@ -645,11 +663,20 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 # Registered codes with no emission site that names them. A constant of the chain's findings
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
-# no site names it. When one gets a site, take it out of this list.
+# no site names it. A part error or an inspection refusal the kernel provider sets (`providers/kernel`, outside this
+# package's scan), which reaches the host in a part's result or an inspection's output. When one gets a site, take it
+# out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
+        "kernel.geometry_mismatch",
+        "kernel.input_missing",
+        "kernel.input_too_large",
+        "kernel.input_unreadable",
+        "kernel.model_failed",
+        "kernel.query_invalid",
+        "kernel.step_invalid",
         "provider.input_unsupported",
         "provider.invalid_request",
         "provider.method_not_found",

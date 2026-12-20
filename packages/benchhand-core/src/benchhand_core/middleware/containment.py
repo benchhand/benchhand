@@ -129,6 +129,24 @@ def _base(root: NamedRoot | None, folder: Path) -> Path:
     return folder.parent if root is NamedRoot.provider else folder
 
 
+def contained_name(
+    reported: str | os.PathLike[str], context: CallContext
+) -> tuple[NamedRoot | None, str] | None:
+    """The root and the contained relative path ``open_contained`` would name ``reported`` by, judged from where it
+    resolves, links followed, with no file opened or looked at; None when it resolves outside every root. A name no
+    path can have raises ``InputOutsideRoots``."""
+    given = os.fspath(reported)
+    _refuse_unreadable(given)
+    resolved = _resolve(given, context)
+    if resolved is None:
+        return None
+    for name, folder in _roots(context):
+        top = folder.resolve()
+        if resolved.is_relative_to(top):
+            return name, named_path(name, top, resolved)
+    return None
+
+
 def _resolve(given: str, context: CallContext) -> Path | None:
     """``given`` resolved, links followed, once: a relative path from the project folder, or None when there is no
     project to anchor it."""

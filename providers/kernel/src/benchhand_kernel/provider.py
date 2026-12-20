@@ -13,9 +13,10 @@ Each hook reads its ``input`` as a receiver reads it (unknown properties dropped
 contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``, and refuses one that breaks it with
 ``invalid-params``. A valid request this provider doesn't serve answers coverage ``unknown`` with a reason that names
 the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
-the protocol is the served stage's or operation's, so none fits a request that wasn't served. No stage or operation
-is served yet; each later K4 to K7 task serves its own. The kernel and its version also go in the ``initialize``
-reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
+the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` stage of
+``kernel/build`` (``benchhand_kernel.build``) and the operations of ``kernel/inspect`` but ``diff``
+(``benchhand_kernel.inspection``) are served so far; each later K4, K5 and K7 task serves its own. The kernel
+and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
 provider reports none.
 """
 
@@ -26,9 +27,11 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from benchhand_contracts import kernel_tree_bounds
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildInput,
+    KernelBuildPartsInput,
     KernelExportInput,
     KernelIdentity,
     KernelInspectInput,
@@ -48,6 +51,8 @@ from benchhand_provider import (
 )
 
 from . import __version__
+from .build import serve_parts
+from .inspection import OPERATIONS, serve_inspect
 
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
@@ -107,9 +112,34 @@ HOOKS = (
 )
 
 
+def _tree_bounds_refusal(hook: _Hook, raw: Any) -> ProtocolError | None:
+    """The refusal of a ``kernel/build`` ``assemble`` request that holds a tree past the protocol's depth or node
+    bound, or None. Only that stage's trees are looked at, each of its two roots, and the tree's shape is the
+    schema's to judge. Another hook's input defines no ``stage`` or ``trees``, so its receiver drops both unread."""
+    assembles = hook.method == "kernel/build" and isinstance(raw, dict) and raw.get("stage") == "assemble"
+    trees = raw.get("trees") if assembles else None
+    for number, tree in enumerate(trees if isinstance(trees, list) else []):
+        for side in ("product", "scene"):
+            reason = kernel_tree_bounds(tree.get(side)) if isinstance(tree, dict) else None
+            if reason is not None:
+                return ProtocolError(
+                    "invalid-params",
+                    f"the input breaks ExportTreeNode at /trees/{number}/{side}: {reason}",
+                    detail={
+                        "pointer": f"/input/trees/{number}/{side}",
+                        "schemaPath": "#/$defs/ExportTreeNode",
+                    },
+                )
+    return None
+
+
 def checked_input(hook: _Hook, params: HookParamsBase) -> Any:
     """The request's ``input`` as the hook's generated model, read as a receiver reads it. Refused with
-    ``invalid-params`` when it breaks the contract, with the violation's schema path in ``data.detail``."""
+    ``invalid-params`` when it breaks the contract, with the violation's schema path in ``data.detail``. A
+    ``kernel/build`` ``assemble`` tree past either bound is refused first, before the schema reads it (protocol,
+    ``ExportTreeNode``)."""
+    if (refusal := _tree_bounds_refusal(hook, params.input)) is not None:
+        raise refusal
     received, found = contract.receive(hook.definition, params.input)
     if found:
         first = found[0]
@@ -128,8 +158,13 @@ def unserved(kernel: KernelIdentity, asked: str) -> HookResultBase:
 
 
 def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, Context], HookResultBase]:
-    def handle(params: HookParamsBase, _ctx: Context) -> HookResultBase:
-        return unserved(kernel, hook.asked(checked_input(hook, params)))
+    def handle(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        value = checked_input(hook, params)
+        if isinstance(getattr(value, "root", None), KernelBuildPartsInput):
+            return serve_parts(value.root, params, ctx, kernel)
+        if type(getattr(value, "root", None)) in OPERATIONS:
+            return serve_inspect(value.root, params, ctx, kernel)
+        return unserved(kernel, hook.asked(value))
 
     return handle
 

@@ -24,7 +24,9 @@ none, the first ``unlisted`` one under ``--allow-unsupported``, else the first o
 A candidate's version is read by running it once with ``--version``: stdin from ``/dev/null``, the allowlisted
 provider environment without the server's ``PYTHON*`` and FreeCAD variables, under ``freecad.version_read_timeout_s``
 (FR-067, research R3). It starts no provider and opens no socket. A read that fails, times out or prints no version
-leaves the version unknown, which counts as unlisted. A candidate that can't be started at all, such as a script
+leaves the version unknown, which counts as unlisted. A read that passed its time limit or its output cap keeps that
+reason on the candidate (``Candidate.limit``), so the doctor can report it apart from a FreeCAD that printed no
+version; ``probe`` replaces the read's limits, as the doctor's fixed 5 seconds (spec 009, FR-066). A candidate that can't be started at all, such as a script
 whose interpreter is missing, is refused and never selected, even under ``--allow-unsupported``.
 
 A managed install is a folder under the managed root whose ``install.json`` is a regular file within the record
@@ -84,6 +86,8 @@ class Candidate:
     executable: Path
     source: FreecadLookupSource
     version: str | None = None
+    limit: ProbeOutcome | None = None
+    """``timeout`` or ``output`` when the version read passed that limit, else None."""
 
 
 @dataclass(frozen=True)
@@ -97,6 +101,8 @@ class Selected:
     version: str | None
     status: FreecadListedStatus
     findings: tuple[Finding, ...] = ()
+    limit: ProbeOutcome | None = None
+    """The limit the version read passed (``Candidate.limit``), None when it passed none."""
 
 
 @dataclass(frozen=True)
@@ -127,15 +133,19 @@ def lookup(
     versions: VersionList | None = None,
     allow_unsupported: bool = False,
     version_read_timeout_s: float | None = None,
+    probe: ProbeLimits | None = None,
 ) -> LookupResult:
     """Find the FreeCAD to use on ``host``. ``versions`` is the shipped list unless a test gives one;
-    ``version_read_timeout_s`` is the resolved ``freecad.version_read_timeout_s``, its default when None."""
+    ``version_read_timeout_s`` is the resolved ``freecad.version_read_timeout_s``, its default when None.
+    ``probe``, when given, is the version read's whole limits and wins over ``version_read_timeout_s``: the
+    doctor's probe budget (spec 009, FR-066)."""
     listed = shipped() if versions is None else versions
     if listed.versions is None:
         # A broken list judges nothing, so nothing is selected; its finding says what to do.
         return Absent(listed.findings, "reinstall benchhand; if the shipped list is refused again, report it")
     timeout = LIMITS[0].default if version_read_timeout_s is None else version_read_timeout_s
-    judge = _Judge(host, listed, timeout)
+    limits = probe or ProbeLimits(timeout_s=timeout, max_output_bytes=VERSION_READ_MAX_BYTES)
+    judge = _Judge(host, listed, limits)
     override = host.environ.get(FREECADCMD_VARIABLE)
     if override:
         return _explicit(judge, override, allow_unsupported)
@@ -156,17 +166,18 @@ class _Judged:
 class _Judge:
     """Reads a candidate's version and sets it against the list."""
 
-    def __init__(self, host: Host, listed: VersionList, timeout: float) -> None:
+    def __init__(self, host: Host, listed: VersionList, limits: ProbeLimits) -> None:
         self.host = host
         self.listed = listed
-        self.timeout = timeout
+        self.limits = limits
 
     def __call__(self, candidate: Candidate) -> _Judged:
         try:
-            version = read_version(candidate.executable, self.host.environ, self.timeout)
+            outcome = read_version_outcome(candidate.executable, self.host.environ, self.limits)
         except OSError as error:
             return _Judged(candidate, None, f"cannot be started ({error.strerror or type(error).__name__})")
-        read = replace(candidate, version=version)
+        version = outcome.version
+        read = replace(candidate, version=version, limit=outcome.limit)
         if version is None:
             return _Judged(read, "unlisted", "gave no version")
         entry = self.listed.find(version)
@@ -242,7 +253,7 @@ def _selected(judged: _Judged, judge: _Judge) -> Selected:
         notes = (findings.unlisted_allowed(where, candidate.version, judged.why, fix),)
     else:
         notes = ()
-    return Selected(candidate.executable, candidate.source, candidate.version, status, notes)
+    return Selected(candidate.executable, candidate.source, candidate.version, status, notes, candidate.limit)
 
 
 def _refused(judged: _Judged, judge: _Judge) -> Refused:
@@ -252,22 +263,38 @@ def _refused(judged: _Judged, judge: _Judge) -> Refused:
     return Refused(candidate, judged.status, (found,), fix)
 
 
+@dataclass(frozen=True)
+class VersionRead:
+    """What one ``--version`` run gave: the version, or None, and ``timeout`` or ``output`` when the run passed
+    that limit."""
+
+    version: str | None
+    limit: ProbeOutcome | None = None
+
+
 def read_version(executable: Path, environ: Mapping[str, str], timeout_s: float) -> str | None:
     """The first three-part version ``executable --version`` prints, or None when it doesn't end within
     ``timeout_s``, exits non-zero or prints none (research R3). ``OSError`` when it can't be started. The read
     runs in the temp folder, so ``executable`` is absolute. The child's group is killed on any exit from the
     read."""
     limits = ProbeLimits(timeout_s=timeout_s, max_output_bytes=VERSION_READ_MAX_BYTES)
+    return read_version_outcome(executable, environ, limits).version
+
+
+def read_version_outcome(executable: Path, environ: Mapping[str, str], limits: ProbeLimits) -> VersionRead:
+    """``read_version`` under ``limits``, keeping the limit a failed read passed."""
     result = run_probe(
         [str(executable), "--version"],
         limits,
         version_read_environment(environ),
         cwd=tempfile.gettempdir(),
     )
-    if result.outcome is not ProbeOutcome.done or result.returncode != 0:
-        return None
+    if result.outcome is not ProbeOutcome.done:
+        return VersionRead(None, result.outcome)
+    if result.returncode != 0:
+        return VersionRead(None)
     found = _VERSION.search(result.output.decode("utf-8", errors="replace"))
-    return found.group(0) if found else None
+    return VersionRead(found.group(0) if found else None)
 
 
 def version_read_environment(environ: Mapping[str, str]) -> dict[str, str]:

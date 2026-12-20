@@ -461,6 +461,18 @@ What the release claims (spec 001, FR-073): the revision it issues, which every 
 | `revision` | `revision` | yes |  |
 | `claims_trial_evidence` | `boolean` | yes |  |
 
+### `fea`
+
+In diagram 4.
+
+Whether and how FEA runs, the shape agreed with package A. mode is required when enabled. fast escalates a case to accurate when the fast result lies within fast_band_pct of its criterion limit, |limit - result| / limit x 100 <= fast_band_pct; without fast_band_pct, the analysis uses its measured default band, twice the worst-case bias.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `enabled` | `boolean` | yes |  |
+| `mode` | `enum fast\|accurate` | no |  |
+| `fast_band_pct` | `number` | no |  |
+
 ### `profile`
 
 In diagram 4.
@@ -477,18 +489,6 @@ The user's answers to the project-start questions , recorded at INTENT with the 
 | `storage_results_in_git` | `boolean` | no | Whether generated results are tracked in git, the prototype's two-state storage answer. Superseded by storage.sealed_binaries, spec 003's storage choice: recording no longer writes it, so it has no default, and the field stays only so a record that holds it still validates (spec 005, FR-087) |
 | `asked` | `enum user\|asked-accepted-default by key` | no | How each project-start question was settled, keyed by its field path below flow.profile (fea, stack_up, processes/fdm/orientation, processes/fdm/pip_clearance_mm/xy, ...) |
 | `processes` | `object` | yes |  |
-
-### `fea`
-
-In diagram 4.
-
-Whether and how FEA runs, the shape agreed with package A. mode is required when enabled. fast escalates a case to accurate when the fast result lies within fast_band_pct of its criterion limit, |limit - result| / limit x 100 <= fast_band_pct; without fast_band_pct, the analysis uses its measured default band, twice the worst-case bias.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `enabled` | `boolean` | yes |  |
-| `mode` | `enum fast\|accurate` | no |  |
-| `fast_band_pct` | `number` | no |  |
 
 ### `profile.processes`
 

@@ -17,14 +17,16 @@ import pytest
 import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
-from benchhand_core.record.evidence.digest import acceptance_digest, expected_digest
-from benchhand_core.record.evidence.fingerprints import digest
+from benchhand_core.record.evidence.digest import acceptance_digest, acceptance_inventory, expected_digest
+from benchhand_core.record.evidence.fingerprints import digest, with_cited_files
+from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.paths import BUNDLE_KINDS
 from benchhand_core.record.evidence.reader import (
     read_built_version,
     read_legacy_built_version,
     version_digest,
 )
+from benchhand_core.record.evidence.view import view
 from benchhand_core.record.store import load_record, read_record
 
 from ..conftest import LAMP_ARM_HW, migrated
@@ -93,7 +95,9 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
     """The exact inventory and evidence_sha256 of a real, non-empty case (evidence.py:1283-1323): the
     lamp-arm record with a ledger entry citing an artifact, a sealed bundle, a source and a criterion-source
     artifact; files under manufacturing/sources/; and a sealed check packet the assessment refuses (its
-    outcome contradicts its result) but the inventory holds. The expected digest is pinned too.
+    outcome contradicts its result) but the inventory holds. The expected digest is pinned too. Where the
+    prototype's assessment forms that digest, v3's refuses the acceptance over the refused packet (bhn-f9nh r1,
+    P1), so the inventory and its digest are taken from the inventory function over the same read.
 
     The one difference from the prototype's expected set besides that rename is the row
     cad.product_exports@product (prototype #337 2e840b64, spec 006 FR-049, research R17): the fixtures hold it,
@@ -124,14 +128,15 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
     migrated(LAMP_ARM_HW, root)
     write_case(root)
     record = load_record(root)
-    result = assess(
-        record,
-        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
-        date(2026, 6, 1),
-    )
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    result = assess(record, built, date(2026, 6, 1))
     dumped = result.model_dump(mode="json", exclude_none=True)
-    acceptance = dumped["acceptance"]
-    assert any(f["code"] == "packet.invalid" for f in dumped["findings"])
+    [refused] = [f for f in dumped["findings"] if f["code"] == "packet.invalid"]
+    assert dumped["acceptance"] == {"status": "refused", "reason": f"{refused['path']}: {refused['message']}"}
+    record_view = with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
+    inventory, _ = acceptance_inventory(record_view, built.bound_bundles, built.files, label=built.label)
+    assert inventory is not None
+    acceptance = {"inventory": inventory, "evidence_sha256": acceptance_digest(inventory)}
     # the case's ledger cites its artifact under design/ where the prototype's cites it under hw/, and both it and
     # the packet's manifest bind v1 by a digest of its manifest with the host's fields, and the packet's manifest
     # records the path, kind and version the host's seal writes for a carried check: those are the only bytes in

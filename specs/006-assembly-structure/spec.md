@@ -264,7 +264,10 @@ record-migration epic's notes hold the three conversions and the two splices.
 2. **Given** the record-migration epic, **When** its notes are read, **Then** they list `assembly-bench-sub-build`
    with its refusals `migrate.sub_build_nested` and `migrate.sub_build_id_taken`, `assembly-place-retained-by`,
    `assembly-install-place` and the two splices, each citing ADR-0021 §9.
-3. **Given** the package source, **When** it is searched for the three row ids, **Then** none is found.
+3. **Given** the package source, **When** it is searched for the three row ids, **Then** `record/migrate/rules.py`
+   registers `assembly-bench-sub-build` and `assembly-place-retained-by` as refusal rows only: each returns its file
+   unchanged and reports `migrate.bench_sub_build` or `migrate.retained_by_scalar`, one finding per step. The bench
+   conversion is the separate row `assembly-bench-unit`, and no row `assembly-install-place` exists.
 
 ---
 

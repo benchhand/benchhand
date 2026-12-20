@@ -907,7 +907,13 @@ def at(monkeypatch: pytest.MonkeyPatch) -> Any:
         (where.project / "design").mkdir(exist_ok=True)
         monkeypatch.chdir(where.project)
         real = Host.current
-        monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))
+        monkeypatch.setattr(
+            Host,
+            "current",
+            lambda: dataclasses.replace(
+                real(), user_config_dir=where.user, builtin_dir=where.root / "builtin"
+            ),
+        )
 
     return place
 
@@ -1490,9 +1496,12 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
 
 ECHO_DIR = Path(__file__).resolve().parents[2].parent / "benchhand-provider" / "examples" / "echo"
 """The reference provider: the only built-in provider until the Phase 4 providers exist."""
-BUILTIN_CLI = [("echo", "probe", "read")]
+BUILTIN_CLI = [("freecad", "probe", "read")]
 """Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares
 that isn't here fails ``test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider``."""
+STAND_IN_CLI = [("echo", "probe", "read")]
+"""The ``cli`` entries of the reference provider, which the acceptance tests install as the built-in provider so
+that a built-in command runs without a FreeCAD (``as_builtin``)."""
 
 
 def builtin_manifests() -> list[Path]:
@@ -1535,9 +1544,13 @@ def installed_benchhand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path
         lambda *a, **k: {**real_paths(*a, **k), "purelib": str(site), "platlib": str(site)},
     )
     real = Host.current
-    monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), package_dir=site / "benchhand"))
+    monkeypatch.setattr(
+        Host,
+        "current",
+        lambda: dataclasses.replace(real(), package_dir=site / "benchhand", builtin_dir=builtin),
+    )
     current = Host.current()
-    assert (current.package_dir, Path(builtin_package.__file__).parent, current.provider_dirs) == (
+    assert (current.package_dir, current.builtin_dir, current.provider_dirs) == (
         site / "benchhand",
         builtin,
         (site.resolve(),),
@@ -1650,7 +1663,7 @@ def fixture_record(project: Path) -> None:
         (project / relative).write_text(text)
 
 
-@pytest.mark.parametrize("entry", BUILTIN_CLI, ids=lambda entry: " ".join(entry[:2]))
+@pytest.mark.parametrize("entry", STAND_IN_CLI, ids=lambda entry: " ".join(entry[:2]))
 def test_acceptance_a_built_in_providers_subcommand_leaves_the_record_sealed_output_releases_and_flow_unchanged(
     tmp_path: Path,
     at: Any,

@@ -37,8 +37,8 @@ union Job {
 @maxLength(64)
 scalar JobId extends string;
 
-/** What the job does, named by whoever starts it, for example collision/sweep. */
-@pattern("^[a-z][a-z0-9./-]{0,63}$")
+/** What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do. */
+@pattern("^[a-z][a-z0-9./_-]{0,63}$")
 @maxLength(64)
 scalar JobKind extends string;
 

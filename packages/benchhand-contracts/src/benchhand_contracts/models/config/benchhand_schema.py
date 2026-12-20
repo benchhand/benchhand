@@ -74,6 +74,25 @@ class RecordSettings(ContractModel):
     """
 
 
+class EvidenceSettings(ContractModel):
+    """
+    The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    job_threshold_packets: Annotated[int, Field(ge=1)] = 200
+    """
+    The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+    """
+    job_threshold_bytes: Annotated[int, Field(ge=1)] = 268435456
+    """
+    The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+    """
+
+
 class ChainSettings(ContractModel):
     """
     The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
@@ -176,6 +195,10 @@ class BenchhandConfig(ContractModel):
     record: RecordSettings | None = None
     """
     The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
+    """
+    evidence: EvidenceSettings | None = None
+    """
+    The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
     """
     chain: ChainSettings | None = None
     """

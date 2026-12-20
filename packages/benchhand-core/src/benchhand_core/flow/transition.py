@@ -45,17 +45,25 @@ returns None to go on, or the result that ends the call:
    engine records the provisional decision itself with channel `auto` once every fast check the step requires
    passed and is current, or finds the one it recorded on that gate and version and records nothing new (FR-014).
    The recorded step is its human step, which opens only on the provisional version once the full check passed
-   there (FR-015). Neither step is taken on a version whose full check failed (FR-072);
+   there (FR-015). Neither step is taken on a version whose full check failed (FR-072). A human step binds a
+   snapshot and an evidence digest only of a version spec 003's sealed-version reader accepts: a collided label, or
+   one whose manifest or outputs don't verify, is refused with the reader's own code (`version.label_collision`),
+   and a staged-only or unsealed label forms no digest, so `approval.evidence_unavailable` refuses it (003 FR-016,
+   FR-024);
 8. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
    the user names has no step requirements: it withdraws the gate's provisional decision, which needs the user's
    approval and nothing else (FR-017);
-9. `_check_freeze`: the design freeze edge only: the freeze check runs after the entries the decision of the step
-   confirms, and what remains, an entry the decision doesn't confirm, refuses the call with one `approval.unconfirmed`
-   finding each (spec 012, FR-036, FR-061, FR-064). The decision records the current evidence digest, which clears
-   an evidence blocker it listed. A freeze edge through no gate, which a caller's flow may declare, has no step
-   and no decision: the check runs on the listing of the record as it reads now with nothing confirmed, so any
-   entry, an evidence blocker included, refuses it. Any other edge goes on, so the next person's gate is never
-   blocked by a stale earlier approval;
+9. `_check_freeze`: the design freeze edge only: spec 003's freeze precondition (FR-024, FR-037). While any label
+   of the project collides, the freeze is refused with each label's `version.label_collision`; else the version the
+   step names must be sealed with every file its manifest cites present: an absent one refuses with `objects.absent`,
+   and any other finding with its own code. A prototype folder under `hw/versions/` isn't sealed, so a freeze on it
+   is refused (`version.not_sealed`). Then the freeze check runs after the entries the
+   decision of the step confirms, and what remains, an entry the decision doesn't confirm, refuses the call with one
+   `approval.unconfirmed` finding each (spec 012, FR-036, FR-061, FR-064). The decision records the current evidence
+   digest, which clears an evidence blocker it listed. A freeze edge through no gate, which a caller's flow may
+   declare, has no step and no decision: the check runs on the listing of the record as it reads now with nothing
+   confirmed, so any entry, an evidence blocker included, refuses it. Any other edge goes on, so the next person's
+   gate is never blocked by a stale earlier approval;
 10. `_check_hidden`: a pending VOID the engine can't record stays pending; a step on another gate whose decision
     would hide it, or let an approval it withdrew count again, is refused with `flow.transition.void_unrecorded`
     naming its gate;
@@ -104,6 +112,7 @@ from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from pydantic import ValidationError
 
+from benchhand_core.cel.reads import reads
 from benchhand_core.flow.activation import (
     FULL_CHECK_BUNDLE,
     GateContext,
@@ -114,9 +123,11 @@ from benchhand_core.flow.activation import (
     gate_activation,
     gate_context,
     interval_facts,
+    open_profile_findings,
     read_sealed_version,
     refused_sealed_version,
     routed_versions,
+    sealed_refusal,
 )
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
@@ -191,6 +202,10 @@ from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
 from benchhand_core.record.selection.refresh import RefreshPlan
 from benchhand_core.record.store import next_decision_id, read_text
+from benchhand_core.storage.baseline import check_freeze_precondition
+from benchhand_core.storage.labels import LABEL_COLLISION, check_label_collisions
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.parts import NOT_SEALED
 
 __all__ = [
     "GUIDE_TOOL",
@@ -206,6 +221,8 @@ __all__ = [
 ]
 
 PRODUCT = documents.PRODUCT.path
+# What a requirement or guard reads the open profile findings by; a refused one that reads them names them (FR-059).
+_PROFILE_READ = ("record", "profile", "findings")
 
 _NO_DIGEST = "0" * 64
 _NO_EVIDENCE = (
@@ -307,6 +324,9 @@ class TransitionState:
     # The item states the commitments' currency is judged on, read once in `_load`; None for a record with no
     # commitment.
     states: ItemStates | None = None
+    # The open findings of spec 005's profile check (FR-059), read once per public call, in its first `_load`: the
+    # preflight that vets a refusal's next actions judges them on the same findings (`_bare_preflight`).
+    profile: tuple[Finding, ...] | None = None
     # The requested version's folder, re-hashed once in `_load` for the gates, the digest and the snapshot, or why
     # its read refused; None when the request names no version.
     checked: SealedFolder | BuiltVersionError | None = None
@@ -550,7 +570,9 @@ def _load(call: TransitionState) -> FlowResult | None:
         if (found := _sealed_version(call, root, read.record, label))
     }
     call.states = _item_states(call, root, read.record)
-    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states)
+    if call.profile is None:
+        call.profile = open_profile_findings(root)
+    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
     call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
@@ -562,7 +584,7 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
     call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
@@ -1093,7 +1115,9 @@ def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | No
     blank one and a declined one leave the gate open (FR-012)."""
     edge = call.edge
     assert edge is not None
-    sealed = _snapshot(call)
+    unsealed, sealed = _approval_snapshot(call, edge)
+    if unsealed is not None:
+        return unsealed
     # An approval binds a version whose snapshot read and checked: with none, no digest stands (FR-066, FR-068).
     digest = _digest(call) if sealed is not None else None
     context = _request_context(call, digest, sealed)
@@ -1109,6 +1133,33 @@ def _human_approval(call: TransitionState, gate: DerivedGate) -> FlowResult | No
             return _no_evidence(call, edge)
         return _approval_refusal(call, refusal)
     return _other_edge(call, call.decision.front) or _evidence_refusal(call, digest)
+
+
+def _approval_snapshot(call: TransitionState, edge: FlowEdge) -> tuple[FlowResult | None, Sealed | None]:
+    """The record snapshot the human step binds, read only for a version spec 003's sealed-version reader accepts
+    (`sealed_refusal`; 003 FR-016, FR-024). A version the reader finds no seal of, such as a build only staged, has
+    none, so no evidence digest forms and the step is refused with `approval.evidence_unavailable` once the request
+    rules judged its approval (FR-068). Any other refusal of the reader, a collided label or a version whose
+    manifest or outputs don't verify, refuses the step at once with the reader's findings, its code first: nothing
+    is written and the stage stays. A call that names no version binds no snapshot."""
+    version = call.request.version
+    if version is None or call.record is None:
+        return None, None
+    root = root_path(call.boundary.root)
+    refused = sealed_refusal(root, call.record, version, legacy_record=call.legacy_record)
+    if not refused:
+        return None, _snapshot(call)
+    if all(found.code == NOT_SEALED for found in refused):
+        _snapshot(call)  # read for its upgrade gaps alone, which the refusal names (px53.3 G3)
+        return None, None
+    reason = (
+        f"{refused[0].code}: spec 003's sealed-version reader refuses {version}, so gate {edge.gate} takes no "
+        "approval on it and the stage stays"
+    )
+    action = _step_call(
+        call, edge, "Resolve the version's seal, or name a sealed version, then repeat the step"
+    )
+    return _refused(call, reason, [action], refused), None
 
 
 def _other_edge(call: TransitionState, front: object) -> FlowResult | None:
@@ -1314,7 +1365,7 @@ def _guard_holds(call: TransitionState) -> bool:
     assert edge is not None and call.record is not None
     if edge.guard is None:
         return True
-    data = bindings(edge_activation(call.record, call.facts))
+    data = bindings(edge_activation(call.record, call.facts, _profile_of(call)))
     try:
         program = call.flow.program(pointer("edges", call.edge_index, "guard"))
     except KeyError:
@@ -1347,7 +1398,7 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
         return None
     if not _guard_holds(call):
         reason = f"the guard of the edge {_describe(edge)} doesn't hold"
-        return _refused(call, reason, ())
+        return _refused(call, reason, (), _profile_blockers(call, (edge.guard or "",)))
     if edge.gate is None:
         return None
     try:
@@ -1361,7 +1412,19 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
         or "a requirement that can't be evaluated"
     )
     reason = f"the {call.step} step of gate {edge.gate} doesn't hold: {where}"
-    return _refused(call, reason, (), check.unknown)
+    blockers = _profile_blockers(call, tuple(requirement.expression for requirement in check.unmet))
+    return _refused(call, reason, (), (*check.unknown, *blockers))
+
+
+def _profile_of(call: TransitionState) -> tuple[Finding, ...]:
+    assert call.profile is not None
+    return call.profile
+
+
+def _profile_blockers(call: TransitionState, refused: tuple[str, ...]) -> tuple[Finding, ...]:
+    """The open profile findings, when a refused guard or requirement of `refused` reads them (FR-059), so the
+    refusal names each; none otherwise. A rule reads them by its member selections, whatever its spacing."""
+    return _profile_of(call) if any(reads(text, _PROFILE_READ) for text in refused) else ()
 
 
 def _check_freeze(call: TransitionState) -> FlowResult | None:
@@ -1372,12 +1435,58 @@ def _check_freeze(call: TransitionState) -> FlowResult | None:
     assert edge is not None
     if (edge.from_, edge.to) != _FREEZE_EDGE or _voiding(call):
         return None
+    collided = _collided(call, edge)
+    if collided is not None:
+        return collided
     remaining = check_freeze(*_freeze_entries(call))
     if not remaining:
         return None
     named = ", ".join(found.subject or "" for found in remaining)
     reason = f"approval.unconfirmed: the freeze leaves {named} unconfirmed, so the edge {_describe(edge)} is refused"
     return _refused(call, reason, [_freeze_action(call, edge)], remaining)
+
+
+def _collided(call: TransitionState, edge: FlowEdge) -> FlowResult | None:
+    """Refuse the freeze on spec 003's freeze precondition (FR-024, FR-037, `check_freeze_precondition`): while any
+    label of the project collides, whichever version the freeze names, one `version.label_collision` finding names
+    each label's seals; else, when the step names a version, while a file its manifest cites is absent
+    (`objects.absent`, one finding each), it isn't sealed (`version.not_sealed`) or it doesn't verify (the
+    verification's own finding). Nothing is written. A freeze that names no version, an ungated one, cites no
+    artifact, so only the collision check applies."""
+    layout = ProjectLayout(root_path(call.boundary.root), legacy_record=call.legacy_record)
+    version = call.request.version
+    found = check_freeze_precondition(layout, version) if version else tuple(check_label_collisions(layout))
+    if not found:
+        return None
+    if found[0].code == LABEL_COLLISION:
+        return _refused_collision(call, edge, found)
+    named = ", ".join(sorted({finding.path or finding.subject or "" for finding in found}))
+    reason = (
+        f"{found[0].code}: the freeze precondition of {version} fails on {named}, so the edge {_describe(edge)} "
+        "is refused"
+    )
+    action = EnvelopeNextAction(
+        tool=GUIDE_TOOL,
+        reason=f"Ask the user to fetch the binaries of {version}, or build and seal it again, then repeat the freeze.",
+        needs_user=True,
+    )
+    return _refused(call, reason, [action], found)
+
+
+def _refused_collision(call: TransitionState, edge: FlowEdge, collisions: Sequence[Finding]) -> FlowResult:
+    """The freeze refused while a label collides (spec 003, FR-024: "the next seal and the next freeze MUST be
+    refused until the collision is resolved")."""
+    named = ", ".join(found.subject or "" for found in collisions)
+    reason = (
+        f"version.label_collision: {named} has more than one seal, so the edge {_describe(edge)} is refused until "
+        "the collision is resolved"
+    )
+    action = EnvelopeNextAction(
+        tool=GUIDE_TOOL,
+        reason=f"Ask the user to delete the losing seal's label claim of {named} in git, then repeat the freeze.",
+        needs_user=True,
+    )
+    return _refused(call, reason, [action], collisions)
 
 
 def _freeze_entries(call: TransitionState) -> tuple[Listing, GateDecision | None]:
@@ -1534,7 +1643,7 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states)
+    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
     return gate_context(inputs, call.cel, call.sealed).gates
 
 
@@ -1646,10 +1755,12 @@ def _fresh(
     to: Stage | None,
     version: str | None,
     request: TransitionRequest | None,
-    vet: bool = True,
+    vetting: bool = False,
 ) -> TransitionState:
     """A fresh copy of `state` for one call: the caller's fields, the call's `to`, `version` and `request`, and
-    nothing derived yet. Without `vet`, its refusals give their next actions unjudged."""
+    nothing derived yet. With `vetting`, it is the preflight that judges the next actions of `state`'s refusal: its
+    own refusals give theirs unjudged, and it keeps the open profile findings `state` read, so one public call runs
+    the profile check once."""
     return dataclasses.replace(
         state,
         to=to,
@@ -1659,6 +1770,7 @@ def _fresh(
         record=None,
         policy=None,
         context=None,
+        profile=state.profile if vetting else None,
         sealed={},
         edge=None,
         edge_index=0,
@@ -1673,7 +1785,7 @@ def _fresh(
         read_stage=None,
         reopening=(),
         notes=(),
-        vet=vet,
+        vet=not vetting,
     )
 
 
@@ -1719,22 +1831,24 @@ def _check(
     to: Stage | None,
     version: str | None,
     request: TransitionRequest | None,
-    vet: bool = True,
+    vetting: bool = False,
 ) -> FlowResult | None:
     try:
-        return _preflight(_fresh(state, to, version, request, vet))
+        return _preflight(_fresh(state, to, version, request, vetting))
     except (FlowFileError, RecordTooLargeError) as failure:
         return _file_failure(failure)
 
 
 def _bare_preflight(state: TransitionState) -> Preflight:
     """`check_transition` on the project `state` names, whose refusals give their next actions unjudged: the
-    preflight that judges a refusal's next actions, or the gate state's steps, never judges its own."""
+    preflight that judges a refusal's next actions, or the gate state's steps, never judges its own. It judges
+    them on the open profile findings `state` read, when it read them: one public call runs the profile check
+    once."""
 
     def preflight(
         to: Stage | None, version: str | None, request: TransitionRequest | None = None
     ) -> FlowResult | None:
-        return _check(state, to, version, request, vet=False)
+        return _check(state, to, version, request, vetting=True)
 
     return preflight
 
