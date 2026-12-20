@@ -377,6 +377,20 @@ def test_a_record_gitignore_that_excludes_a_record_document_refuses_setup(tmp_pa
     assert not (project / ".benchhand/.gitignore").exists()
 
 
+def test_two_record_paths_that_differ_only_in_case_refuse_setup_before_it_writes(tmp_path: Path) -> None:
+    """FR-019 (delta4): two rule folders `Fixtures/` and `fixtures/` are two folders here but one on a case-insensitive
+    volume, so setup refuses both as `ignores.case_collision`, whatever the file system, before it writes."""
+    project = _project(tmp_path / "project", branch="trunk")
+    for folder, rule in (("Fixtures", "*.log\n"), ("fixtures", "*.step\n")):
+        (project / "design" / folder).mkdir(parents=True)
+        (project / "design" / folder / ".gitignore").write_text(rule)
+
+    refused = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [f.code for f in refused.findings] == ["ignores.case_collision"]
+    assert not (project / ".benchhand/.gitignore").exists()
+
+
 def test_a_rule_that_ignores_the_next_version_s_manifest_refuses_setup(tmp_path: Path) -> None:
     """P2 (hbkqab r1): setup plans the next version's `manifest.json` and `build.json` as the seal does, so a rule
     in `sealed/versions/` that hides every version's manifest refuses it before it writes."""
