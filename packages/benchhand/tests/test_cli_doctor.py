@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -23,6 +24,7 @@ import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
 
@@ -302,3 +304,134 @@ def test_doctor_over_budget_refused(make_edge: MakeEdge, machine: Path) -> None:
     assert envelope.status.value == "error"
     assert envelope.findings[0].code == codes.VALIDATION_ARGUMENTS_TOO_LARGE
     assert envelope.payload is None
+
+
+# --- doctor --warm (spec 009, FR-024, FR-058, FR-070; bead bhn-mol-rk7c.1) ---------------------------------------
+
+FAILING_UV = (
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "uv 0.9.7"; exit 0; fi\necho "no index" >&2\nexit 1\n'
+)
+PROVIDER = """name = "alpha"
+version = "1.0.0"
+kinds = ["solver"]
+command = ["python", "provider.py"]
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "solver"
+id = "solve"
+
+[environment]
+kind = "uv"
+requires-python = ">=3.12"
+dependencies = ["synthpkg"]
+
+[needs]
+freecad = false
+chromium = false
+network = false
+"""
+
+
+def _audit_tools(project: Path) -> list[str]:
+    """The tool of each audit entry the project holds, in the order written."""
+    lines = [
+        line
+        for file in sorted((project / AUDIT_PATH).glob("*.jsonl"))
+        for line in file.read_text(encoding="utf-8").splitlines()
+    ]
+    return [json.loads(line)["tool"] for line in lines]
+
+
+def _warm_run(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, list[dict[str, Any]], str]:
+    code, out, err = _run(args, capsys)
+    return code, [json.loads(line) for line in out.splitlines()], err
+
+
+def test_doctor_warm_audit(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-070: ``doctor --warm`` is two chained calls, ``env.doctor`` and ``env.warm``, and each writes one audit
+    entry. With the audit folder unwritable each call carries ``chain.audit.not_written`` as a warning, and its
+    status, verdict and payload are what they were with the log writable."""
+    _install_uv(machine)
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    monkeypatch.chdir(project)
+
+    code, written, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
+    assert _audit_tools(project) == ["env.doctor", "env.warm"]
+    assert [each["status"] for each in written] == ["ok", "ok"]
+
+    shutil.rmtree(project / AUDIT_PATH)
+    (project / AUDIT_PATH).write_text("not a folder", encoding="utf-8")
+    refused_code, refused, _err = _warm_run(["doctor", "--warm", "--json"], capsys)
+
+    assert refused_code == code
+    for kept, plain in zip(refused, written, strict=True):
+        assert [item["code"] for item in kept["findings"]] == [codes.AUDIT_NOT_WRITTEN]
+        assert [item["severity"] for item in kept["findings"]] == ["warning"]
+        assert (kept["status"], kept.get("verdict")) == (plain["status"], plain.get("verdict"))
+    assert refused[0]["payload"]["checks"] == written[0]["payload"]["checks"]
+    assert refused[1]["payload"] == written[1]["payload"] == {"environments": []}
+
+
+def test_plain_doctor_writes_one_audit_entry_and_never_calls_warm(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _install_uv(machine)
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    monkeypatch.chdir(project)
+
+    _warm_run(["doctor", "--json"], capsys)
+
+    assert _audit_tools(project) == ["env.doctor"]
+
+
+def test_doctor_warm_outside_a_project_runs_the_doctor_then_refuses(
+    machine: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, _err = _run(["doctor", "--warm"], capsys)
+    assert code == 1
+    assert "no project" in out or "is not a project" in out
+
+
+def test_doctor_warm_reports_the_first_response_and_the_completion_apart_and_exits_1_on_a_failed_build(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The gate of spec 010 (SC-006) needs the two times apart: the call returns once the warm-up runs, and the
+    command then waits for the warm-up and says when it ended. A build that failed is shown and exits 1."""
+    uv = machine / "uv"
+    uv.write_text(FAILING_UV, encoding="utf-8")
+    uv.chmod(0o755)
+    (user_config_dir / "alpha").mkdir()
+    (user_config_dir / "alpha" / "benchhand-provider.toml").write_text(PROVIDER, encoding="utf-8")
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["alpha/benchhand-provider.toml"]\nselect = ["alpha"]\n', encoding="utf-8"
+    )
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    monkeypatch.chdir(project)
+
+    code, out, _err = _run(["doctor", "--warm"], capsys)
+
+    lines = out.splitlines()
+    assert code == 1
+    assert "alpha: running" in lines
+    assert re.search(r"^warm-up first response: \d+ ms$", out, re.MULTILINE)
+    assert re.search(r"^warm-up completion: \d+ ms$", out, re.MULTILINE)
+    assert out.index("warm-up first response") < out.index("warm-up completion")
+    assert any(line.startswith("  alpha: finished, unavailable (") for line in lines)

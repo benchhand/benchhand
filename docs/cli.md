@@ -15,7 +15,7 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | `mcp [--http] [--project DIR]` | Starts the MCP server (spec 24). | none, a launcher | 3 | Not built: it needs spec 24's server entry. |
 | `serve [--project DIR] [--open]` | Starts the preview host (spec 38). | none, a launcher | 5 | Not built. |
 | `install --harness X [--user\|--project DIR]` | Writes the host registration that spec 41 defines. | declared by spec 41 | 6 | Not built. |
-| `doctor [--allow-unsupported]` | Checks this machine, and gives the fix for each prerequisite that isn't met. Installs, downloads and starts nothing. | `read` (`env.doctor`) | 3 | Built. `doctor --warm` is Phase 4. |
+| `doctor [--allow-unsupported] [--warm]` | Checks this machine, and gives the fix for each prerequisite that isn't met. Installs, downloads and starts nothing. With `--warm` it then starts building the provider environments (`env.warm`, `admin`) and waits for them, printing the first response time and the warm-up completion time apart. | `read` (`env.doctor`); `admin` (`env.warm`) | 3, 4 | Built. |
 | `setup [--yes]` | Plans the steps that install what is missing, and runs them with consent. | `admin` (`env.setup`) | 3 | Not built. |
 | `policy get`, `policy set` | Reads or changes a gate's policy through spec 001's tools. | `read`, `admin` | 3 | Not built. |
 | `rules compile` | Compiles each rule list under a folder into its bundle (spec 002). | `admin` (`rules.compile`) | 3 | The tool is built; the command isn't. |
