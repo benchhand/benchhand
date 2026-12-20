@@ -8,13 +8,18 @@ runs inside a worker, in the part's scratch folder, and for one request:
 
 1. imports the kernel through its adapter and silences OCCT's printers (``benchhand_kernel.quiet``), before any model
    code runs;
-2. loads the part's ``model.py`` and calls its ``build``;
+2. refuses text with no font path, checks the request's verified copy of the pinned font
+   (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls its ``build``, with the copy's path,
+   relative to the part's scratch folder, in ``params`` and the kernel's text calls bound to that copy;
 3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's. A shape that reads back invalid, or with another number of solids than the request expects,
    fails the part with ``kernel.step_invalid``: the record never holds a read-back that is ``valid: false`` or
    ``solids_match: false``;
-4. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
+4. when the record declares a different manufacturing state, calls the model's ``build_manufacture`` the same way,
+   writes that shape to ``manufacture_step`` and checks it against the installed one
+   (``benchhand_kernel.manufacture``);
+5. writes the part's ``PartBuildRecord`` to the request's ``record`` path: its STEP output with the file's sha256 and
    its data-section sha256, its metrics and read-back, the SDK report hook's values and the kernel warnings. The
    record holds nothing that changes from run to run, so the same inputs give the same bytes whatever the worker
    count.
@@ -24,9 +29,9 @@ so the pool's own error, which names the innermost frame of any file, stays for 
 here carries the model file, relative to the project root, and the innermost line in that file. A failed part leaves
 no output behind.
 
-Not here: the GLB, its read-back and the agreement (spec 016 task T014), so a record has no ``glb`` yet and its
-``readback.agreement`` is ``unknown``; the host refuses such a record until the GLB lands. The manufacturing state
-is T015's."""
+The GLB (``benchhand_kernel.glb``) is written from the shape the STEP file reads back as, and checked against it
+(``benchhand_kernel.readback``): a GLB that disagrees fails the part with ``kernel.glb_disagrees``; one the check
+couldn't judge passes, records ``unknown`` and a ``kernel.agreement_unknown`` warning."""
 
 from __future__ import annotations
 
@@ -38,21 +43,12 @@ from typing import Any
 
 from benchhand_sdk import report, warnings
 
-from benchhand_kernel import adapters, quiet, step
+from benchhand_kernel import adapters, fonts, glb, manufacture, model, quiet, readback, step
 
 CODE_MODEL_FAILED = "kernel.model_failed"
 """The code of a part whose model, kernel or STEP write raised."""
-CODE_STEP_INVALID = "kernel.step_invalid"
-"""The code of a part whose STEP file reads back as an invalid shape, or with another number of solids than the
-request expects."""
 MAX_WARNINGS = 64
 MAX_TEXT = 4000
-
-
-class StepInvalid(Exception):
-    """The STEP file a part wrote reads back as a shape the record can't credit."""
-
-    code = CODE_STEP_INVALID
 
 
 def _relative(model: Path, project_root: str) -> str:
@@ -77,7 +73,7 @@ def failure(error: BaseException, model: Path, project_root: str) -> dict[str, A
     the error came through that file, the line."""
     text = f"{type(error).__name__}: {error}"[:MAX_TEXT]
     found: dict[str, Any] = {
-        "code": CODE_STEP_INVALID if isinstance(error, StepInvalid) else CODE_MODEL_FAILED,
+        "code": getattr(error, "code", CODE_MODEL_FAILED),
         "message": text,
         "file": _relative(model, project_root),
     }
@@ -95,9 +91,18 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def _record(request: dict[str, Any], read: step.ReadBack, step_path: Path) -> dict[str, Any]:
+def _record(
+    request: dict[str, Any],
+    read: step.ReadBack,
+    layout: glb.Layout,
+    verdict: readback.Agreement,
+) -> dict[str, Any]:
+    step_path, glb_path = Path(request["step"]), Path(request["glb"])
     pn = request["pn"]
     low, high = read.bounds_mm
+    warned = _kept_warnings()
+    if verdict.status == readback.UNKNOWN:
+        warned = [*warned, f"kernel.agreement_unknown: {verdict.reason}"[:MAX_TEXT]][:MAX_WARNINGS]
     record: dict[str, Any] = {
         "pn": pn,
         "kernel": {"name": request["kernel"], "version": request["kernel_version"]},
@@ -106,7 +111,8 @@ def _record(request: dict[str, Any], read: step.ReadBack, step_path: Path) -> di
                 "path": f"parts/{pn}.step",
                 "sha256": _sha256(step_path),
                 "step_data_sha256": step.data_section_sha256(step_path.read_bytes()),
-            }
+            },
+            {"path": f"parts/{pn}.glb", "sha256": _sha256(glb_path)},
         ],
         "metrics": {
             "volume_mm3": read.volume_mm3,
@@ -117,46 +123,95 @@ def _record(request: dict[str, Any], read: step.ReadBack, step_path: Path) -> di
         "readback": {
             "valid": read.valid,
             "solids_match": read.solids == request["expected_solids"],
-            "agreement": "unknown",
+            "agreement": verdict.status,
         },
-        "warnings": _kept_warnings(),
+        "glb": {"faces": layout.faces, "edges_node": layout.edges_node},
+        "warnings": warned,
     }
+    if request.get("manufacture") is not None:
+        manufactured = Path(request["manufacture_step"])
+        record["outputs"].append(
+            {
+                "path": f"parts/{pn}.manufacture.step",
+                "sha256": _sha256(manufactured),
+                "step_data_sha256": step.data_section_sha256(manufactured.read_bytes()),
+            }
+        )
     reported = report.collected()
     if reported:
         record["report"] = reported
     return record
 
 
-def _check_readback(read: step.ReadBack, expected: int) -> None:
-    """``StepInvalid`` when the read-back shape isn't valid or hasn't ``expected`` solids."""
-    if not read.valid:
-        raise StepInvalid("the STEP file reads back as an invalid shape (BRepCheck)")
-    if read.solids != expected:
-        solids = f"{read.solids} solid" + ("" if read.solids == 1 else "s")
-        raise StepInvalid(f"the STEP file reads back with {solids}, not the {expected} the request expects")
+def _depict(read: step.ReadBack, glb_path: Path) -> tuple[glb.Layout, readback.Agreement]:
+    """Write the GLB of the read-back shape and check that it depicts that shape (FR-023, FR-024). ``GlbDisagrees``
+    when it doesn't; the verdict is ``agree``, or ``unknown`` when the check abstained, which passes and is
+    recorded as such."""
+    layout = glb.write_part_glb(read.shape, glb_path)
+    verdict = readback.agreement(read.shape, glb_path.read_bytes())
+    if verdict.status == readback.DISAGREE:
+        raise readback.GlbDisagrees(verdict.reason)
+    return layout, verdict
+
+
+def _shapes(request: dict[str, Any], adapter: Any, runner: dict[str, Any]) -> tuple[Any, Any]:
+    """The installed shape and, when the record declares a different manufacturing state, the shape of that state,
+    both from the model's own hooks with the same parameters (FR-026, FR-027). The model is loaded and the
+    declaration checked against its hooks before any of them runs. Their text calls are bound to the pinned font's
+    verified copy (``benchhand_kernel.fonts.bound``)."""
+    path = Path(request["model"])
+    with fonts.bound(adapter, runner.get(fonts.FONT_PARAM)):
+        module = model.load_model(path)
+        declared = request.get("manufacture")
+        hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))
+        installed = adapter.shape_of(model.call(module, "build", runner=runner), path)
+        made = adapter.shape_of(model.call(module, manufacture.HOOK, runner=runner), path) if hook else None
+    return installed, made
+
+
+def _manufactured(
+    request: dict[str, Any], installed: step.ReadBack, shape: Any
+) -> tuple[Path, step.ReadBack]:
+    """Check the manufactured ``shape`` as the hook gave it, write it as its own STEP file, read it back and check that
+    against the ``installed`` read-back (FR-026)."""
+    path = Path(request["manufacture_step"])
+    manufacture.check_made(request["manufacture"]["state"], shape)
+    step.write_step(shape, request["name"], path)
+    made = step.read_step(path)
+    manufacture.check_state(
+        request["manufacture"]["state"], installed, made, request["manufacture"]["tolerance"]
+    )
+    return path, made
 
 
 def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any]:
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
-    of a warning or an error level from the STEP write and read: the writer's own banners are no news."""
-    model = Path(request["model"])
+    of a warning or an error level from the STEP write and read and the GLB: the writer's own banners are no news."""
+    model_path = Path(request["model"])
+    refused = request.get("font_refused")
+    fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:
-        shape = adapter.load_shape(model)
+        font = fonts.prepare(request.get("font"), refused, Path.cwd())
+        shape, made_shape = _shapes(request, adapter, {fonts.FONT_PARAM: font} if font else {})
     finally:
         logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]
+    glb_path = Path(request["glb"])
     try:
         step.write_step(shape, name, step_path)
         read = step.read_step(step_path)
+        if read.name != name:
+            raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
+        readback.check_solids(read, request["expected_solids"])
+        layout, verdict = _depict(read, glb_path)
+        if made_shape is not None:
+            _manufactured(request, read, made_shape)
     finally:
         logs += quiet.drain(("warning", "error"))
         quiet.drain()
-    if read.name != name:
-        raise step.StepError(f"the product name reads back as {read.name!r}, not {name!r}")
-    _check_readback(read, request["expected_solids"])
-    record = _record(request, read, step_path)
+    record = _record(request, read, layout, verdict)
     Path(request["record"]).write_bytes(
         (json.dumps(record, sort_keys=True, separators=(",", ":"), ensure_ascii=False) + "\n").encode("utf-8")
     )
@@ -164,13 +219,14 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
 
 
 def _remove(request: dict[str, Any]) -> None:
-    for each in (request["step"], request["record"]):
-        Path(each).unlink(missing_ok=True)
+    for each in (request["step"], request["glb"], request["record"], request.get("manufacture_step")):
+        if each:
+            Path(each).unlink(missing_ok=True)
 
 
 def build_part(request: dict[str, Any]) -> dict[str, Any]:
     """Build one part. ``request`` holds ``pn``, ``name`` (the STEP product name), ``model`` (its ``model.py``),
-    ``kernel`` and ``kernel_version``, ``step`` and ``record`` (the output paths), ``expected_solids`` and
+    ``kernel`` and ``kernel_version``, ``step``, ``glb`` and ``record`` (the output paths), ``expected_solids`` and
     ``project_root``."""
     warnings.clear()
     report.reset()

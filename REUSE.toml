@@ -88,6 +88,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The mixed-kernel AP242 fixture of spec 016 FR-073 (providers/kernel/tests/fixtures/mixed-kernel-ap242/): STEP
+# files that the kernel suites write and compare byte for byte, so they cannot take a header.
+[[annotations]]
+path = "providers/kernel/tests/fixtures/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # The showcase assets: images, a GIF and drawing PDFs copied from a design's record for the docs site
 # (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
 [[annotations]]

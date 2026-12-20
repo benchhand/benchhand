@@ -1,0 +1,242 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The build-time read-back of a part (spec 016, FR-024, FR-025; prototype ``cadmodel/agreement.py``).
+
+``check_solids`` is FR-025: a made part whose STEP file reads back as an invalid shape, or with another number of
+solids than its record declares, fails the build.
+
+``agreement`` is FR-024: whether a part's GLB depicts the STEP shape it is placed for. It never reports a pass it
+can't stand behind. Its answer is one of:
+
+- ``agree``: the two meshes lie within the reach of each other;
+- ``disagree``: a sample of one mesh lies farther from the other than the reach, so the GLB shows another shape,
+  another size or another place;
+- ``unknown``: the data can't judge, with the reason: a mesh with no triangles or a non-finite coordinate, a reference
+  mesh that lies beyond its budget from the B-rep, or two meshes too large to compare. Never a pass.
+
+How it judges. The GLB is meshed at a linear deflection ``d`` (``benchhand_kernel.glb``). The STEP shape is meshed
+again, on a copy, at ``d / 2``: the *reference*, which stands for the B-rep. The reference holds its deflection only
+if the mesher did, so the code measures it first: the largest triangles of each curved face, other than a plane, a
+cylinder or a cone, whose chord sag is the mesher's own, are projected onto the face's surface, and a distance past
+the budget, ``BUDGET_FACTOR * d``, makes the verdict unknown (the prototype's rule). The reach is
+``REACH_MARGIN * (d + d / 2) + EPS_MM``: twice the sum of the two deflections, which a mesh of the same shape can't
+exceed, plus 0.005 mm. Both meshes are then sampled, a few triangles of each primitive with their corners and centres,
+and each sample's distance to the other mesh's triangles must be within the reach."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Literal
+
+from benchhand_kernel import glb, step
+
+AGREE, DISAGREE, UNKNOWN = "agree", "disagree", "unknown"
+REACH_MARGIN = 2.0
+EPS_MM = 0.005
+REFERENCE_FACTOR = 0.5
+BUDGET_FACTOR = 1.25
+"""The most a reference mesh may lie from its surface, as a share of the GLB's deflection."""
+MAX_SAMPLES = 600
+MAX_WORK = 400_000_000
+"""The most sample-by-triangle distances one comparison computes; past it the verdict is unknown."""
+CHUNK = 250_000
+PER_FACE = 4
+SKIPPED_SURFACES = ("Plane", "Cylinder", "Cone")
+
+
+class StepInvalid(Exception):
+    """The STEP file a part wrote reads back as a shape the record can't credit."""
+
+    code = "kernel.step_invalid"
+
+
+class GlbDisagrees(Exception):
+    """A part's GLB depicts another shape than its STEP file (FR-024): the part fails and nothing is staged."""
+
+    code = "kernel.glb_disagrees"
+
+
+@dataclass(frozen=True)
+class Agreement:
+    """The verdict of ``agreement`` and its reason, which is empty for ``agree``."""
+
+    status: Literal["agree", "disagree", "unknown"]
+    reason: str = ""
+
+
+def check_solids(read: step.ReadBack, expected: int) -> None:
+    """``StepInvalid`` when the read-back shape isn't valid or hasn't ``expected`` solids (FR-025)."""
+    if not read.valid:
+        raise StepInvalid("the STEP file reads back as an invalid shape (BRepCheck)")
+    if read.solids != expected:
+        solids = f"{read.solids} solid" + ("" if read.solids == 1 else "s")
+        raise StepInvalid(f"the STEP file reads back with {solids}, not the {expected} the request expects")
+
+
+def reach_mm(deflection_mm: float) -> float:
+    """How far apart two meshes of one shape can lie when the GLB's deflection is ``deflection_mm``."""
+    return REACH_MARGIN * (deflection_mm + REFERENCE_FACTOR * deflection_mm) + EPS_MM
+
+
+def _reference(shape: Any, linear_mm: float, budget_mm: float) -> tuple[glb.FaceMesh, str | None]:
+    """The reference mesh of ``shape`` at ``linear_mm``, in mm, and the reason it lies beyond ``budget_mm`` from the
+    surface of a face, or None."""
+    import numpy as np  # noqa: PLC0415
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy  # noqa: PLC0415
+
+    copy = BRepBuilderAPI_Copy(shape, True).Shape()
+    glb.mesh_shape(copy, linear_mm)
+    points: list[Any] = []
+    triangles: list[Any] = []
+    groups: list[tuple[int, int]] = []
+    offset = count = 0
+    for face in glb.sub_shapes(copy, "Face"):
+        local, indices = glb.face_triangles(face)
+        meters = np.asarray(local, dtype=np.float64)
+        points.append(np.stack([meters[:, 0], -meters[:, 2], meters[:, 1]], axis=1) * 1000.0)
+        triangles.append(np.asarray(indices, dtype=np.int64) + offset)
+        groups.append((count, count + len(indices)))
+        offset += len(local)
+        count += len(indices)
+    mesh = glb.FaceMesh(np.concatenate(points), np.concatenate(triangles), groups, linear_mm)
+    return mesh, _deviation(copy, mesh, budget_mm)
+
+
+def _surface_name(face: Any) -> str:
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+
+    return str(BRepAdaptor_Surface(face).GetType()).rsplit("_", 1)[-1]
+
+
+def _deviation(copy: Any, mesh: glb.FaceMesh, budget_mm: float) -> str | None:
+    """The reason the reference ``mesh`` of ``copy`` lies beyond ``budget_mm`` from the surface of a face, or None."""
+    import numpy as np  # noqa: PLC0415
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.GeomAPI import GeomAPI_ProjectPointOnSurf  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+
+    worst: tuple[float, int, str] | None = None
+    for number, face in enumerate(glb.sub_shapes(copy, "Face")):
+        kind = _surface_name(face)
+        if kind in SKIPPED_SURFACES:
+            continue
+        start, end = mesh.groups[number]
+        corners = mesh.points[mesh.triangles[start:end]]
+        if not len(corners):
+            continue
+        cross = np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0])
+        largest = np.argsort(-np.linalg.norm(cross, axis=1), kind="stable")[:PER_FACE]
+        surface = BRep_Tool.Surface_s(face)
+        for centre in corners[largest].mean(axis=1):
+            projection = GeomAPI_ProjectPointOnSurf(gp_Pnt(*[float(each) for each in centre]), surface)
+            if projection.NbPoints() and (worst is None or projection.LowerDistance() > worst[0]):
+                worst = (float(projection.LowerDistance()), number, kind)
+    if worst is not None and worst[0] > budget_mm:
+        return (
+            f"the reference mesh lies {worst[0]:.4f} mm from face {worst[1] + 1} ({worst[2]}), "
+            f"beyond its {budget_mm:.4f} mm budget"
+        )
+    return None
+
+
+def _samples(mesh: glb.FaceMesh) -> Any:
+    """The sample points of ``mesh``: the corners and the centre of a few triangles of each primitive, thinned by an
+    even stride to ``MAX_SAMPLES`` when there are more."""
+    import numpy as np  # noqa: PLC0415
+
+    per_group = max(1, MAX_SAMPLES // (4 * max(1, len(mesh.groups))))
+    chosen: list[Any] = []
+    for start, end in mesh.groups:
+        count = end - start
+        if count:
+            chosen.append(
+                start + np.unique(np.linspace(0, count - 1, min(count, per_group)).astype(np.int64))
+            )
+    corners = mesh.points[mesh.triangles[np.concatenate(chosen)]]
+    found = np.concatenate([corners.reshape(-1, 3), corners.mean(axis=1)])
+    if len(found) > MAX_SAMPLES:
+        found = found[np.linspace(0, len(found) - 1, MAX_SAMPLES).astype(np.int64)]
+    return found
+
+
+def _nearest(points: Any, mesh: glb.FaceMesh) -> float:
+    """The largest, over ``points``, of the distance to the nearest triangle of ``mesh``."""
+    import numpy as np  # noqa: PLC0415
+
+    corners = mesh.points[mesh.triangles]
+    nearest = np.full(len(points), np.inf)
+    step_size = max(1, CHUNK // len(points))
+    for start in range(0, len(corners), step_size):
+        a, b, c = (corners[start : start + step_size, index][None, :, :] for index in range(3))
+        nearest = np.minimum(nearest, _triangle_distance(points[:, None, :], a, b, c).min(axis=1))
+    return float(nearest.max())
+
+
+def _triangle_distance(p: Any, a: Any, b: Any, c: Any) -> Any:
+    """The distance from each point ``p`` (S, 1, 3) to each triangle ``a b c`` (1, T, 3): to its plane when the
+    projection falls inside it, else to the nearest of its three edges."""
+    import numpy as np  # noqa: PLC0415
+
+    ab, ac = b - a, c - a
+    normal = np.cross(ab, ac)
+    area = (normal * normal).sum(axis=-1)
+    flat = area > 0
+    safe = np.where(flat, area, 1.0)
+    height = ((p - a) * normal).sum(axis=-1) / np.sqrt(safe)
+    foot = p - a - (((p - a) * normal).sum(axis=-1) / safe)[..., None] * normal
+    d00, d01, d11 = (ab * ab).sum(-1), (ab * ac).sum(-1), (ac * ac).sum(-1)
+    d20, d21 = (foot * ab).sum(-1), (foot * ac).sum(-1)
+    denominator = np.where(flat, d00 * d11 - d01 * d01, 1.0)
+    v = (d11 * d20 - d01 * d21) / denominator
+    w = (d00 * d21 - d01 * d20) / denominator
+    inside = flat & (v >= 0) & (w >= 0) & (v + w <= 1)
+    edges = np.minimum(
+        np.minimum(_distance_to_segment(p, a, b), _distance_to_segment(p, b, c)),
+        _distance_to_segment(p, c, a),
+    )
+    return np.where(inside, np.abs(height), edges)
+
+
+def _distance_to_segment(p: Any, a: Any, b: Any) -> Any:
+    import numpy as np  # noqa: PLC0415
+
+    edge = b - a
+    length = (edge * edge).sum(axis=-1)
+    along = np.clip(((p - a) * edge).sum(axis=-1) / np.where(length > 0, length, 1.0), 0.0, 1.0)
+    return np.linalg.norm(p - (a + along[..., None] * edge), axis=-1)
+
+
+def agreement(shape: Any, data: bytes, *, budget_mm: float | None = None) -> Agreement:
+    """Whether the GLB ``data`` of a part depicts ``shape``, the shape its STEP file reads back as (FR-024).
+    ``budget_mm`` is how far the reference mesh may lie from the surface: ``BUDGET_FACTOR`` times the GLB's
+    deflection when None."""
+    import numpy as np  # noqa: PLC0415
+
+    try:
+        document, binary = glb.unpack(data)
+        mesh = glb.read_face_mesh(document, binary)
+    except glb.GlbError as error:
+        return Agreement(UNKNOWN, f"the GLB can't be read: {error}")
+    linear = mesh.deflection_mm
+    if not linear > 0 or not np.isfinite(mesh.points).all() or not len(mesh.triangles):
+        return Agreement(UNKNOWN, "the GLB has no triangle, no deflection or a coordinate that isn't finite")
+    limit = BUDGET_FACTOR * linear if budget_mm is None else budget_mm
+    reference, doubt = _reference(shape, REFERENCE_FACTOR * linear, limit)
+    if doubt is not None:
+        return Agreement(UNKNOWN, doubt)
+    if len(mesh.triangles) * MAX_SAMPLES * 2 > MAX_WORK or len(reference.triangles) * MAX_SAMPLES > MAX_WORK:
+        return Agreement(UNKNOWN, "the meshes are too large to compare")
+    reach = reach_mm(linear)
+    away = _nearest(_samples(mesh), reference)
+    if away > reach:
+        return Agreement(
+            DISAGREE, f"a point of the GLB lies {away:.3f} mm from the STEP shape, beyond {reach:.3f} mm"
+        )
+    away = _nearest(_samples(reference), mesh)
+    if away > reach:
+        return Agreement(
+            DISAGREE, f"a point of the STEP shape lies {away:.3f} mm from the GLB, beyond {reach:.3f} mm"
+        )
+    return Agreement(AGREE)
