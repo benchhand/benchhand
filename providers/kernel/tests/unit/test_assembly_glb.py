@@ -90,6 +90,28 @@ def test_a_node_without_a_mesh_or_with_an_empty_or_broken_one_fails_the_node_che
         glb.check_nodes(document, len(binary))
 
 
+def test_a_byte_stride_under_the_element_width_is_refused_though_the_overlapping_elements_fit() -> None:
+    """Three float32 ``VEC3`` positions, 12 bytes each, with a stride of 4 span 20 bytes, which fit a 24-byte view
+    and chunk. The elements overlap, so the stride is refused, by the node check and by the merge that copies it."""
+    document, binary = part_glb()
+    document["bufferViews"][0].update(byteLength=24, byteStride=4)
+    document["buffers"][0]["byteLength"] = 24
+    binary = binary[:24]
+    root = {
+        "key": "product",
+        "label": "one",
+        "hidden": False,
+        "children": [{"occurrence": "one", "pn": "LMP-0001", "placement": IDENTITY}],
+    }
+
+    with pytest.raises(
+        glb.GlbError, match="accessor 0's elements overlap: its buffer view's byte stride is under 12"
+    ):
+        glb.check_nodes(document, len(binary))
+    with pytest.raises(glb.GlbError, match="byte stride is under 12"):
+        assembly_glb.assemble_glb(root, {"LMP-0001": (document, binary)})
+
+
 def test_an_empty_group_node_passes_the_node_check_and_an_empty_part_node_does_not() -> None:
     document, binary = part_glb()
     document["nodes"].append({"name": "[Purchased]", "extras": {"benchhand": {"kind": "group"}}})

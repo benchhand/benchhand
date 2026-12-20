@@ -129,6 +129,10 @@ def _check_accessor(document: dict[str, Any], index: Any, length: int, where: st
     if not unit or not _is_index(count) or count < 1 or not _is_index(start) or start < 0:
         raise GlbError(f"{where}: accessor {index} has no element type, no elements or no byte offset")
     _, size, stride = _view_span(views[view], length, f"{where}: accessor {index}")
+    if stride is not None and stride < unit:
+        raise GlbError(
+            f"{where}: accessor {index}'s elements overlap: its buffer view's byte stride is under {unit}"
+        )
     if start + (stride or unit) * (count - 1) + unit > size:
         raise GlbError(f"{where}: accessor {index} runs past its buffer view")
 

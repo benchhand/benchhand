@@ -488,6 +488,66 @@ def test_runner_refuses_text_without_font_path(tmp_path: Path) -> None:
     assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
 
 
+@pytest.mark.skipif(
+    SUITE != "cadquery",
+    reason="build123d's check runs on the file it resolved, which a change of directory can't make equal",
+)
+def test_a_cadquery_hook_that_changes_directory_never_draws_with_the_system_font(tmp_path: Path) -> None:
+    """``params['font_path']`` is relative to the part's scratch folder. A hook that enters a subfolder and passes it
+    unchanged names a file that isn't there, and CadQuery would draw with a system font: the check compares against
+    the copy as it resolved before the hook ran, so the part fails or draws with the verified copy."""
+    moving = TEXT_PARTS[SUITE].replace(
+        "def build(params):\n",
+        "def build(params):\n    os.makedirs('sub', exist_ok=True)\n    os.chdir('sub')\n",
+        1,
+    )
+
+    out, built = _text_run(tmp_path, "import os\n" + moving, "moving")
+
+    result = built.parts[0]
+    if result["status"] == "pass":
+        assert _record(out, "TXT-0001")["metrics"]["volume_mm3"] == pytest.approx(TEXT_VOLUME_MM3, abs=1e-6)
+    else:
+        assert (result["status"], result["error"]["code"]) == ("fail", "kernel.font_unusable"), result
+        assert result["error"]["message"].startswith("FontError: Compound.makeText uses the font file '../")
+
+
+CAUGHT_TEXT = {
+    "cadquery": (
+        "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n"
+        "    try:\n"
+        "        cq.Workplane('XY').text('LMP', 8, -0.6, fontPath='other.ttf')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    return cq.Workplane('XY').box(20, 30, 3)\n"
+    ),
+    "build123d": (
+        "from build123d import Box, Text\n\nPARAMS = {}\n\n\ndef build(params):\n"
+        "    try:\n"
+        "        Text('LMP', 8, font_path='other.ttf')\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "    return Box(20, 30, 3)\n"
+    ),
+}
+
+
+def test_a_hook_that_catches_the_font_refusal_and_returns_a_plain_solid_still_fails(tmp_path: Path) -> None:
+    """Naming another font fails the build: the first refusal is kept and fails the part when the hook returns,
+    with the line of the text call, even though the hook caught it and gave a valid solid."""
+    source = CAUGHT_TEXT[SUITE]
+
+    out, built = _text_run(tmp_path, source, "caught")
+
+    failed = built.parts[0]
+    assert (failed["status"], failed["error"]["code"]) == ("fail", "kernel.font_unusable"), failed
+    assert failed["error"]["message"].endswith(
+        "not params['font_path'], the verified copy of the pinned font"
+    )
+    assert failed["error"]["line"] == source.splitlines().index("    try:") + 2
+    assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
+
+
 @pytest.mark.parametrize("kernel", adapters.KERNELS)
 def test_runner_accepts_explicit_cadquery_and_build123d_font_paths(tmp_path: Path, kernel: str) -> None:
     calls = {

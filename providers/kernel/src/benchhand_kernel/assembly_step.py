@@ -169,7 +169,7 @@ def write_tree(root: Mapping[str, Any], parts: Mapping[str, Path], path: Path) -
     if writer.Write(str(path)) != IFSelect_RetDone:
         raise AssemblyError(f"OCCT couldn't write {path.name}")
     path.write_bytes(canonical(path.read_bytes()))
-    return {pn: name for pn, (_, name) in builder.shapes.items()}
+    return {pn: name for pn, (name, _) in builder.shapes.items()}
 
 
 def _text(label: Any) -> str:

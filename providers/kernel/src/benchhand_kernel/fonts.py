@@ -25,6 +25,9 @@ font the first one had.
   CadQuery ``Compound.makeText`` (``Workplane.text`` calls it) whose ``fontPath`` isn't the copy, and a build123d
   font that resolves to another file than the copy (``Text`` and ``Compound.make_text`` resolve it), fail the part
   with ``kernel.font_unusable``, and any text call of a request with no pinned font with ``kernel.font_refused``.
+  The copy is resolved to an absolute path before the model's code runs, so a hook that changes directory can't
+  pass the check with a relative path that now names another file. The first refusal is kept, and fails the part
+  when the hooks return even if a hook caught it.
   The build fails closed rather than draw with a font that wasn't verified. CadQuery's free ``text`` function
   takes no ``fontPath`` keyword, so ``refuse_without_font_path`` refuses every call of it before the model runs."""
 
@@ -150,29 +153,40 @@ def prepare(copy: Mapping[str, Any] | None, refused: Mapping[str, str] | None, s
     return os.path.relpath(copy["path"], scratch)
 
 
-def _checker(copy: str | None) -> Check:
-    """The check of one text call against the request's ``copy``, a path relative to the working directory."""
+def _checker(copy: str | None, latch: list[FontError]) -> Check:
+    """The check of one text call against the request's ``copy``, an absolute path resolved before any model code
+    ran, so a hook that changes directory can't make a relative path that names another file compare equal. Each
+    refusal is kept in ``latch`` as well as raised, so a hook that catches it still fails."""
 
     def check(used: Any, call: str) -> None:
         if copy is None:
-            raise FontError(
+            refusal = FontError(
                 CODE_REFUSED, f"{call} draws text and the request pins no font: no system font is used"
             )
-        if not used or os.path.realpath(os.fspath(used)) != os.path.realpath(copy):
-            raise FontError(
+        elif not used or os.path.realpath(os.fspath(used)) != copy:
+            refusal = FontError(
                 CODE_UNUSABLE,
                 f"{call} uses the font file {str(used)[:200]!r}, not params[{FONT_PARAM!r}], the verified copy of "
                 "the pinned font",
             )
+        else:
+            return
+        latch.append(refusal)
+        raise refusal
 
     return check
 
 
 @contextlib.contextmanager
 def bound(adapter: Any, copy: str | None) -> Iterator[None]:
-    """Bind ``adapter``'s kernel text calls to the request's ``copy`` while the block runs, and unbind them after."""
-    undo = adapter.bind_font(_checker(copy))
+    """Bind ``adapter``'s kernel text calls to the request's ``copy`` while the block runs, and unbind them after.
+    ``copy`` is relative to the working directory on entry, before any model code runs. The block's first font
+    refusal fails it on exit, even when the model caught it."""
+    latch: list[FontError] = []
+    undo = adapter.bind_font(_checker(None if copy is None else os.path.realpath(copy), latch))
     try:
         yield
     finally:
         undo()
+        if latch:
+            raise latch[0]
