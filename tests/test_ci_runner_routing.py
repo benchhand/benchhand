@@ -176,11 +176,17 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
 
 
 @pytest.mark.parametrize(
-    ("heavy", "recipes"),
-    [("true", ["test-shard 3 6", "test-fuzz"]), ("false", ["test-shard-no-cov 3 6", "test-fuzz-matrix"])],
+    ("heavy", "stops", "recipes"),
+    [
+        ("true", "false", ["test-shard 3 6", "test-fuzz"]),
+        ("false", "false", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
+        # The merge queue stops a shard at its first failed test (bead grp-tmu.7).
+        ("false", "true", ["test-shard-no-cov 3 6 --maxfail=1", "test-fuzz-matrix"]),
+        ("true", "true", ["test-shard 3 6 --maxfail=1", "test-fuzz"]),
+    ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
-    tmp_path: Path, heavy: str, recipes: list[str]
+    tmp_path: Path, heavy: str, stops: str, recipes: list[str]
 ) -> None:
     shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
@@ -197,7 +203,9 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         "HEAVY": heavy,
         "GROUP": "3",
         "SPLITS": "6",
+        "FIRST_FAILURE_STOPS": stops,
     }
+    assert shard["env"]["FIRST_FAILURE_STOPS"] == "${{ github.event_name == 'merge_group' }}"
     for step in (shard, fuzz):
         subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
 
@@ -432,7 +440,11 @@ def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() 
 # limit is `cancelled` with its test step `cancelled` (run 50582595564), a lost runner leaves a `failure` with steps
 # never completed (run 50577916650), and a failed test fails its step.
 def shard_job(
-    group: int, conclusion: str = "success", steps: str = "ok", runner: str = "pool-1"
+    group: int,
+    conclusion: str | None = "success",
+    steps: str = "ok",
+    runner: str = "pool-1",
+    status: str = "completed",
 ) -> dict[str, Any]:
     step_sets: dict[str, list[dict[str, Any]]] = {
         "ok": [{"name": "Shard", "status": "completed", "conclusion": "success"}],
@@ -450,6 +462,7 @@ def shard_job(
     }
     return {
         "name": f"tests ({group}/6)",
+        "status": status,
         "conclusion": conclusion,
         "runner_name": runner,
         "steps": step_sets[steps],
@@ -457,6 +470,7 @@ def shard_job(
 
 
 TIMEOUT = {"conclusion": "cancelled", "steps": "cancelled"}
+TIMED_OUT = {"conclusion": "timed_out", "steps": "cancelled"}
 LOST = {"conclusion": "failure", "steps": "unfinished"}
 NO_RUNNER = {"conclusion": "failure", "steps": "none", "runner": ""}
 FAILED_TEST = {"conclusion": "failure", "steps": "failed"}
@@ -482,7 +496,7 @@ def run_retry_plan(
     return completed, outputs
 
 
-def first_run(**stopped: dict[str, str]) -> list[dict[str, Any]]:
+def first_run(**stopped: dict[str, Any]) -> list[dict[str, Any]]:
     """Six shards that passed, except those named `g<k>`, plus jobs the plan must ignore."""
     jobs = [shard_job(g, **stopped.get(f"g{g}", {})) for g in range(1, 7)]
     return [
@@ -501,6 +515,10 @@ def first_run(**stopped: dict[str, str]) -> list[dict[str, Any]]:
         (first_run(g6=NO_RUNNER), [6]),
         (first_run(g6={**NO_RUNNER, "conclusion": "cancelled"}), [6]),
         (first_run(g1=TIMEOUT, g3=LOST, g5=NO_RUNNER), [1, 3, 5]),
+        # An explicit `timed_out`, also when it hit the limit before the test step started.
+        (first_run(g5=TIMED_OUT), [5]),
+        (first_run(g5={"conclusion": "timed_out", "steps": "none"}), [5]),
+        (first_run(g5={"conclusion": "timed_out", "steps": "none", "runner": ""}), [5]),
     ],
 )
 def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
@@ -523,6 +541,10 @@ def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
         (first_run(g2={"conclusion": "failure", "steps": "ok"}), "failed a step"),
         (first_run(g2={"conclusion": "failure", "steps": "none"}), "failed a step"),
         (first_run(g2={"conclusion": "cancelled", "steps": "ok"}), "failed a step"),
+        # A record that never completed, or a skipped one, is no evidence of a runner wait.
+        (first_run(g2={"conclusion": "skipped", "steps": "none", "runner": ""}), "failed a step"),
+        (first_run(g2={"conclusion": None, "steps": "none", "runner": ""}), "failed a step"),
+        (first_run(g2={**TIMEOUT, "status": "in_progress"}), "failed a step"),
         # The plan must see each shard exactly once.
         (first_run(g4=TIMEOUT)[1:], "one job for each"),
         ([*first_run(g4=TIMEOUT), shard_job(4)], "one job for each"),
@@ -609,3 +631,10 @@ def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
     assert verdict["runs-on"] == "ubuntu-latest"
     assert "test-shard" not in JOBS["ci-gate"]["needs"]
     assert "test-retry" not in JOBS["ci-gate"]["needs"]
+
+
+def test_the_shards_run_whatever_their_selectors_did_and_follow_the_plan() -> None:
+    # `!cancelled()` keeps a shard running when its selector was skipped or failed; the plan key is the verdict's.
+    assert JOBS["test-shard"]["if"] == (
+        "${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}"
+    )
