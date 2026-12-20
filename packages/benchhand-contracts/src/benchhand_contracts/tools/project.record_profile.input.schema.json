@@ -1,0 +1,547 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/project.record_profile.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "benchhand project.record_profile arguments and spec 005's profile tool payloads, provisional",
+  "description": "Provisional: the arguments of project.record_profile (spec 005, FR-002 to FR-007, FR-077, FR-082 and FR-087). answers holds, for each field that applies, the value the user gave or accepted_default true; a field the call leaves out is neither. Each value takes its field's own product contract, an enum, a boolean or a number, so the input holds no free text. decision is the new decision's id; without it the transaction takes the next free DR-###. A refusal is an error whose first finding is the skipped option, an answer to a field that doesn't apply (profile.option_skipped, FR-004), then one finding per field neither answered nor accepted (profile.answer_missing) or both (profile.answer_conflict), each at the field's pointer; nothing is written. Its x-tool-result holds an example refusal, which the tool's bundled output schema carries. The payload is RecordedProfile. The $defs hold the payloads of the three profile tools and the arguments of the two that take none",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "answers"
+  ],
+  "properties": {
+    "answers": {
+      "$ref": "#/$defs/project.profile.ProfileAnswers"
+    },
+    "decision": {
+      "description": "The new decision's id, which must not exist yet. Absent takes the next free DR-###",
+      "$ref": "#/$defs/record.common.decision"
+    }
+  },
+  "examples": [
+    {
+      "answers": {
+        "fea": {
+          "value": {
+            "enabled": false
+          }
+        },
+        "stack_up": {
+          "accepted_default": true
+        },
+        "critique": {
+          "value": "light"
+        },
+        "storage": {
+          "sealed_binaries": {
+            "value": "lfs"
+          }
+        }
+      }
+    },
+    {
+      "answers": {
+        "fea": {
+          "accepted_default": true
+        },
+        "stack_up": {
+          "accepted_default": true
+        },
+        "critique": {
+          "accepted_default": true
+        },
+        "processes": {
+          "fdm": {
+            "orientation": {
+              "value": "propose"
+            },
+            "supports": {
+              "value": "free"
+            },
+            "overhang_deg": {
+              "value": 45
+            },
+            "bridge_mm": {
+              "value": 10
+            },
+            "min_wall_mm": {
+              "value": 1.2
+            },
+            "min_feature_mm": {
+              "accepted_default": true
+            },
+            "warp": {
+              "accepted_default": true
+            },
+            "cosmetic_faces": {
+              "value": true
+            },
+            "print_in_place": {
+              "value": true
+            },
+            "pip_clearance_mm": {
+              "xy": {
+                "value": 0.3
+              },
+              "z": {
+                "accepted_default": true
+              }
+            }
+          }
+        },
+        "storage": {
+          "sealed_binaries": {
+            "accepted_default": true
+          }
+        }
+      },
+      "decision": "DR-007"
+    }
+  ],
+  "$defs": {
+    "project.profile.ProfileAnswers": {
+      "description": "The answers, by the profile field each fills, nested as the product record nests them: flow.profile's fields at the top, processes.fdm's below processes, and storage.sealed_binaries below storage",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fea": {
+          "$ref": "#/$defs/project.profile.ProfileFeaAnswer"
+        },
+        "stack_up": {
+          "$ref": "#/$defs/project.profile.ProfileStackUpAnswer"
+        },
+        "critique": {
+          "$ref": "#/$defs/project.profile.ProfileCritiqueAnswer"
+        },
+        "processes": {
+          "$ref": "#/$defs/project.profile.ProfileProcessAnswers"
+        },
+        "storage": {
+          "$ref": "#/$defs/project.profile.ProfileStorageAnswers"
+        }
+      }
+    },
+    "project.profile.ProfileBooleanAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "type": "boolean"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileClearanceAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.clearance"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileClearanceAnswers": {
+      "description": "The answers that fill flow.profile.processes.fdm.pip_clearance_mm",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "xy": {
+          "$ref": "#/$defs/project.profile.ProfileClearanceAnswer"
+        },
+        "z": {
+          "$ref": "#/$defs/project.profile.ProfileClearanceAnswer"
+        }
+      }
+    },
+    "project.profile.ProfileCritiqueAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.$defs.profile.properties.critique"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileFdmAnswers": {
+      "description": "The answers that fill flow.profile.processes.fdm, which apply only when the product plans an FDM process; the print-in-place clearances only while print_in_place is true",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "orientation": {
+          "$ref": "#/$defs/project.profile.ProfileOrientationAnswer"
+        },
+        "supports": {
+          "$ref": "#/$defs/project.profile.ProfileSupportsAnswer"
+        },
+        "overhang_deg": {
+          "$ref": "#/$defs/project.profile.ProfileOverhangAnswer"
+        },
+        "bridge_mm": {
+          "$ref": "#/$defs/project.profile.ProfileLimitAnswer"
+        },
+        "min_wall_mm": {
+          "$ref": "#/$defs/project.profile.ProfileLimitAnswer"
+        },
+        "min_feature_mm": {
+          "$ref": "#/$defs/project.profile.ProfileLimitAnswer"
+        },
+        "warp": {
+          "$ref": "#/$defs/project.profile.ProfileWarpAnswer"
+        },
+        "cosmetic_faces": {
+          "$ref": "#/$defs/project.profile.ProfileBooleanAnswer"
+        },
+        "print_in_place": {
+          "$ref": "#/$defs/project.profile.ProfileBooleanAnswer"
+        },
+        "pip_clearance_mm": {
+          "$ref": "#/$defs/project.profile.ProfileClearanceAnswers"
+        }
+      }
+    },
+    "project.profile.ProfileFeaAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.fea"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileLimitAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.limit"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileOrientationAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.$defs.fdm_profile.properties.orientation"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileOverhangAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.$defs.fdm_profile.properties.overhang_deg"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileProcessAnswers": {
+      "description": "The answers that fill flow.profile.processes",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "fdm": {
+          "$ref": "#/$defs/project.profile.ProfileFdmAnswers"
+        }
+      }
+    },
+    "project.profile.ProfileSealedBinariesAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.properties.storage.properties.sealed_binaries"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileStackUpAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.$defs.profile.properties.stack_up"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileStorageAnswers": {
+      "description": "The answers that fill the product's storage",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "sealed_binaries": {
+          "$ref": "#/$defs/project.profile.ProfileSealedBinariesAnswer"
+        }
+      }
+    },
+    "project.profile.ProfileSupportsAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.$defs.fdm_profile.properties.supports"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "project.profile.ProfileWarpAnswer": {
+      "description": "How one field is settled: value, the answer the user gave, or accepted_default true, the user accepting the field's default. The recording refuses a field that holds both or neither",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "value": {
+          "description": "The user's answer, in the field's product contract",
+          "$ref": "#/$defs/record.product.$defs.fdm_profile.properties.warp"
+        },
+        "accepted_default": {
+          "description": "The user accepts the field's default; only ever true",
+          "const": true
+        }
+      }
+    },
+    "record.common.decision": {
+      "description": "A decision record id; design/decisions/DR-###-<slug>.md holds it",
+      "type": "string",
+      "pattern": "^DR-[0-9]{3}$"
+    },
+    "record.product.$defs.fdm_profile.properties.orientation": {
+      "type": "string",
+      "enum": [
+        "user",
+        "propose"
+      ],
+      "default": "user"
+    },
+    "record.product.$defs.fdm_profile.properties.overhang_deg": {
+      "oneOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "exclusiveMaximum": 90
+        },
+        {
+          "type": "string",
+          "enum": [
+            "calibrated",
+            "off"
+          ]
+        }
+      ],
+      "default": "calibrated"
+    },
+    "record.product.$defs.fdm_profile.properties.supports": {
+      "type": "string",
+      "enum": [
+        "allowed",
+        "free",
+        "off"
+      ],
+      "default": "allowed"
+    },
+    "record.product.$defs.fdm_profile.properties.warp": {
+      "type": "string",
+      "enum": [
+        "calibrated",
+        "off"
+      ],
+      "default": "calibrated"
+    },
+    "record.product.$defs.profile.properties.critique": {
+      "description": "light: both reviewers at the L2 light-review scope, rerun on the analysed version",
+      "type": "string",
+      "enum": [
+        "full",
+        "light",
+        "off"
+      ],
+      "default": "full"
+    },
+    "record.product.$defs.profile.properties.stack_up": {
+      "description": "auto turns on when SPECIFY names a critical interface or a stack case",
+      "type": "string",
+      "enum": [
+        "auto",
+        "on",
+        "off"
+      ],
+      "default": "auto"
+    },
+    "record.product.clearance": {
+      "oneOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "string",
+          "enum": [
+            "calibrated"
+          ]
+        }
+      ]
+    },
+    "record.product.fea": {
+      "description": "Whether and how FEA runs, the shape agreed with package A. mode is required when enabled. fast escalates a case to accurate when the fast result lies within fast_band_pct of its criterion limit, |limit - result| / limit x 100 <= fast_band_pct; without fast_band_pct, the analysis uses its measured default band, twice the worst-case bias.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "default": true
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "fast",
+            "accurate"
+          ],
+          "default": "accurate"
+        },
+        "fast_band_pct": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "maximum": 50
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enabled": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "mode"
+            ]
+          },
+          "else": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "mode"
+                  ]
+                },
+                {
+                  "required": [
+                    "fast_band_pct"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "fast_band_pct"
+            ]
+          },
+          "then": {
+            "required": [
+              "mode"
+            ],
+            "properties": {
+              "mode": {
+                "const": "fast"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "record.product.limit": {
+      "oneOf": [
+        {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        {
+          "type": "string",
+          "enum": [
+            "calibrated",
+            "off"
+          ]
+        }
+      ]
+    },
+    "record.product.properties.storage.properties.sealed_binaries": {
+      "description": "Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice",
+      "type": "string",
+      "enum": [
+        "ignored",
+        "lfs",
+        "git"
+      ],
+      "default": "ignored"
+    }
+  }
+}
