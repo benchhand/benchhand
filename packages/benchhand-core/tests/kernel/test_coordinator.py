@@ -42,6 +42,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobStatus, ProcessIdentity
 from benchhand_contracts.models.jobs.tools_schema import JobStartInput
 from benchhand_contracts.models.kernel.build_jobs_schema import BuildJobResult
+from benchhand_contracts.models.provider.protocol_schema import KernelPartRequest
 from benchhand_core.jobs import (
     JobKinds,
     JobService,
@@ -53,9 +54,16 @@ from benchhand_core.jobs import (
     start_kind_job,
 )
 from benchhand_core.jobs.journal import JobJournal, StartUndetermined
-from benchhand_core.kernel import build, header
+from benchhand_core.kernel import build, header, keys
 from benchhand_core.kernel.build import Plan
-from benchhand_core.kernel.coordinator import BuildOrder, Pending, Preflight, Waited, estimate_seconds
+from benchhand_core.kernel.coordinator import (
+    BuildOrder,
+    PartOrder,
+    Pending,
+    Preflight,
+    Waited,
+    estimate_seconds,
+)
 from benchhand_core.kernel.jobs import (
     ASSEMBLE_KIND,
     PARENT_KIND,
@@ -64,6 +72,7 @@ from benchhand_core.kernel.jobs import (
     child_start,
     parent_start,
 )
+from benchhand_core.kernel.staging import BuiltPart
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.middleware import findings as codes
 from benchhand_core.storage.hashing import snapshot
@@ -80,6 +89,7 @@ from kernel.build_bench import (
     INPUTS,
     RAW_OUTPUT,
     Bench,
+    artifact,
     order,
     part,
     part_key,
@@ -1561,6 +1571,84 @@ def test_a_snapshot_is_read_only_to_its_workers(project: Path, tmp_path: Path) -
     plan.release()
     assert not root.exists()
     assert not root.parent.exists()
+
+
+REUSE_ENABLED = keys.Runtime("kernel-cadquery", "e" * 64)
+"""A runtime whose environment key covers the provider's code, so its stored parts may stand in (``keys.eligible``)."""
+
+
+def _keyed(made: PartOrder, plan: Plan) -> PartOrder:
+    """``made`` with the part key of the plan's snapshot, as the order's maker keys it with reuse enabled."""
+    outputs = {"step": "/out/part.step", "glb": "/out/part.glb", "record": "/out/build.json"}
+    request = KernelPartRequest.model_validate({**made.request, "outputs": outputs})
+    files = keys.part_files(plan.inputs, made.pn)
+    return replace(made, part_key=keys.part_key(request, files, REUSE_ENABLED))
+
+
+def _stored_from(staged: Path, made: PartOrder) -> BuiltPart:
+    """The part ``made`` as the staged build at ``staged`` holds it, with ``made``'s part key as the current one."""
+    pn, parts = made.pn, staged / "build" / "parts"
+    files = {"step": f"{pn}.step", "glb": f"{pn}.glb", "part-build": f"{pn}.build.json"}
+    names = {"step": "part.step", "glb": "part.glb", "part-build": "build.json"}
+    artifacts = {
+        role: artifact(f"parts/{pn}/{names[role]}", role, (parts / name).read_bytes())
+        for role, name in files.items()
+    }
+    return BuiltPart(pn, made.source_sha256, artifacts, made.part_key, made.rev)
+
+
+def test_an_edit_to_a_consumed_dotfile_input_prevents_reuse_of_the_part_built_before_it(
+    benches: Any, project: Path
+) -> None:
+    """Review P1 on PR #797, FR-020: with reuse enabled, ``LMP-0001`` is built from a snapshot that holds the
+    ``.cad/dimensions.json`` beside its model, which a model reads relative to its own file. The key's files are
+    the files the snapshot copied, a dot-prefixed one too, so once that file is edited the part's key changes and
+    the row the first build staged isn't reused: admission refuses it. With the file as it was, the same row
+    is reused."""
+    _lamp_arm(project)
+    dimensions = project / "design" / "parts" / "LMP-0001" / ".cad" / "dimensions.json"
+    dimensions.parent.mkdir()
+    original = b'{"width_mm": 20}\n'
+    dimensions.write_bytes(original)
+    bench = benches()
+    pn = LAMP_ARM_MADE[0]
+    call = {**BENCH_CALL, "parts": [pn]}
+
+    def planned() -> tuple[Plan, PartOrder]:
+        plan = build.prepare(project, LockEnvironments())
+        assert isinstance(plan, Plan)
+        assert "parts/LMP-0001/.cad/dimensions.json" in plan.inputs
+        return plan, _keyed(_lamp_arm_order(project, plan.inputs).parts[0], plan)
+
+    first, made = planned()
+    built = bench.start(
+        BuildOrder(requested=(pn,), parts=(made,), inputs=first.inputs), call, Preflight(first)
+    )
+    assert built.handle.status is JobStatus.succeeded
+    staged = _stored_from(bench.staging(built.handle.job_id), made)
+    assert json.loads(staged.artifacts["part-build"].data)["part_key"] == made.part_key
+
+    dimensions.write_bytes(b'{"width_mm": 99}\n')
+    edited, current = planned()
+    assert current.part_key != made.part_key
+    reusing = BuildOrder(
+        requested=(pn,), reused=(replace(staged, part_key=current.part_key),), inputs=edited.inputs
+    )
+    answer = bench.start(reusing, {**call, "idempotency_key": "build:edited"}, Preflight(edited))
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert "no part key equal to the current one" in output["findings"][0]["message"]
+    assert output["payload"]["parts"] == [{"pn": pn, "state": "not_run"}]
+
+    dimensions.write_bytes(original)
+    restored, again = planned()
+    assert again.part_key == made.part_key
+    control = BuildOrder(
+        requested=(pn,), reused=(replace(staged, part_key=again.part_key),), inputs=restored.inputs
+    )
+    reused = bench.start(control, {**call, "idempotency_key": "build:restored"}, Preflight(restored))
+    assert reused.handle.status is JobStatus.succeeded
+    assert bench.output(reused.handle.job_id)["parts"] == [{"pn": pn, "state": "reused"}]
 
 
 def test_a_cached_row_of_another_model_than_the_plans_is_refused_at_admission(benches: Any) -> None:

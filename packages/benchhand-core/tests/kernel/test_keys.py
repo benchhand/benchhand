@@ -458,6 +458,8 @@ def test_each_of_expected_solids_tolerance_product_name_and_font_changes_the_key
 
 
 def test_a_finish_only_edit_leaves_the_key_unchanged(tmp_path: Path) -> None:
+    """The key's files are the part folder's files the snapshot copies, but ``part.yaml``: junk is never keyed,
+    and a dot-prefixed file such as ``.cad/dimensions.json`` is, since a model can read it beside its file."""
     folder = tmp_path / "design" / "parts" / "LMP-0003"
     for relative, data in (
         ("model.py", b"PARAMS = {}\n"),
@@ -465,7 +467,7 @@ def test_a_finish_only_edit_leaves_the_key_unchanged(tmp_path: Path) -> None:
         ("sources/vendor.step", b"ISO-10303-21;\n"),
         (".DS_Store", b"x"),
         ("__pycache__/model.cpython-312.pyc", b"x"),
-        (".cad-work/scratch.py", b"x"),
+        (".cad/dimensions.json", b'{"width_mm": 20}\n'),
     ):
         (folder / relative).parent.mkdir(parents=True, exist_ok=True)
         (folder / relative).write_bytes(data)
@@ -473,6 +475,7 @@ def test_a_finish_only_edit_leaves_the_key_unchanged(tmp_path: Path) -> None:
     (tmp_path / "design" / "parts" / "LMP-0030" / "model.py").write_bytes(b"another part's\n")
     files = part_files(snapshot(tmp_path), "LMP-0003")
     assert files == {
+        ".cad/dimensions.json": hashlib.sha256(b'{"width_mm": 20}\n').hexdigest(),
         "model.py": hashlib.sha256(b"PARAMS = {}\n").hexdigest(),
         "sources/vendor.step": hashlib.sha256(b"ISO-10303-21;\n").hexdigest(),
     }
@@ -480,8 +483,11 @@ def test_a_finish_only_edit_leaves_the_key_unchanged(tmp_path: Path) -> None:
 
     (folder / "part.yaml").write_bytes(b"PN: LMP-0003\nfinish: anodised black\n")
     assert part_key(_request(), part_files(snapshot(tmp_path), "LMP-0003"), _covered()) == base
+    (folder / ".cad" / "dimensions.json").write_bytes(b'{"width_mm": 99}\n')
+    dotted = part_key(_request(), part_files(snapshot(tmp_path), "LMP-0003"), _covered())
+    assert dotted != base
     (folder / "model.py").write_bytes(b"PARAMS = {'length_mm': 120}\n")
-    assert part_key(_request(), part_files(snapshot(tmp_path), "LMP-0003"), _covered()) != base
+    assert part_key(_request(), part_files(snapshot(tmp_path), "LMP-0003"), _covered()) not in (base, dotted)
 
 
 def test_the_part_files_are_the_plans_and_no_later_read_of_the_live_folder(tmp_path: Path) -> None:
