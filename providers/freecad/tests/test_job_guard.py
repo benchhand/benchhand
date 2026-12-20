@@ -1,0 +1,352 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The job watchdog on its own, with no runner (spec 015, FR-031, FR-043, FR-047, FR-051, FR-066; task T014).
+
+Each test starts ``job_guard.py`` as the runner will: ``python -I job_guard.py <fd> <program> ...`` in a session of its
+own, with the read end of a pipe passed in and the write end held here (or by a stand-in provider process the test
+kills). The stand-in ``freecadcmd`` is a small Python program that records its pid and open descriptors in a folder.
+"""
+
+from __future__ import annotations
+
+import ast
+import os
+import signal
+import subprocess
+import sys
+import textwrap
+import time
+from collections.abc import Callable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import pytest
+from benchhand_cad_app_freecad import job_guard
+
+GUARD = Path(job_guard.__file__)
+WAIT = 10.0
+GONE_WITHIN = 5.0
+
+STAND_IN = textwrap.dedent(
+    """
+    import os, signal, subprocess, sys, time
+
+    mode, folder = os.environ["STAND_IN_MODE"], os.environ["STAND_IN_DIR"]
+
+    def note(name, text):
+        with open(os.path.join(folder, name + ".tmp"), "w") as handle:
+            handle.write(text)
+        os.rename(os.path.join(folder, name + ".tmp"), os.path.join(folder, name))
+
+    def is_open(fd):
+        try:
+            os.fstat(fd)
+        except OSError:
+            return False
+        return True
+
+    note("pid", str(os.getpid()))
+    note("fds", ",".join(str(fd) for fd in range(3, 256) if is_open(fd)))
+    if mode in ("ignore-term", "hang"):
+        def on_term(_number, _frame):
+            note("term", "1")
+        signal.signal(signal.SIGTERM, on_term)
+    if mode == "hang":
+        helper = subprocess.Popen(
+            [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(600)"]
+        )
+        note("helper", str(helper.pid))
+    note("ready", "1")
+    while True:
+        time.sleep(0.1)
+    """
+)
+"""``plain`` dies of ``SIGTERM``. ``ignore-term`` records it and keeps running. ``hang`` also keeps a helper that
+ignores ``SIGTERM`` and holds the stand-in's stdout and stderr pipes, as a FreeCAD stuck before ``job_main.py`` might."""
+
+PROVIDER = textwrap.dedent(
+    """
+    import os, subprocess, sys, time
+
+    guard, program = sys.argv[1], sys.argv[2]
+    read_fd, write_fd = os.pipe()
+    child = subprocess.Popen(
+        [sys.executable, "-I", guard, str(read_fd), sys.executable, program],
+        pass_fds=(read_fd,), start_new_session=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+    )
+    os.close(read_fd)
+    print(child.pid, flush=True)
+    time.sleep(600)
+    """
+)
+"""A stand-in provider: it holds the pipe's write end and starts the watchdog, then waits to be killed."""
+
+
+def is_alive(pid: int) -> bool:
+    """Whether ``pid`` is a running process; a zombie that nobody has reaped yet isn't one."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    state = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True, check=False)
+    return bool(state.stdout.strip()) and not state.stdout.strip().startswith("Z")
+
+
+def wait_until(condition: Callable[[], bool], what: str, timeout: float = WAIT) -> None:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            pytest.fail(f"timed out after {timeout} s waiting for {what}")
+        time.sleep(0.02)
+
+
+@dataclass
+class Job:
+    """One watchdog and the folder its stand-in writes to."""
+
+    folder: Path
+    guard_pid: int = 0
+    process: subprocess.Popen[bytes] | None = None
+    """The watchdog, when this test started it; ``None`` when a stand-in provider did."""
+    write_fd: int | None = None
+    pids: set[int] = field(default_factory=set)
+
+    def note(self, name: str) -> str:
+        return (self.folder / name).read_text()
+
+    def wait_ready(self) -> None:
+        wait_until((self.folder / "ready").exists, "the stand-in freecadcmd to be ready")
+        self.pids |= {int(self.note(name)) for name in ("pid", "helper") if (self.folder / name).exists()}
+
+    def close_writer(self) -> None:
+        if self.write_fd is not None:
+            os.close(self.write_fd)
+            self.write_fd = None
+
+    def survivors(self) -> list[int]:
+        return [pid for pid in self.pids | {self.guard_pid} if pid > 0 and is_alive(pid)]
+
+    def stop(self) -> None:
+        """Ask the watchdog to stop, as the provider will, and wait for it to be reaped."""
+        assert self.process is not None
+        self.process.send_signal(signal.SIGTERM)
+        self.process.wait(timeout=WAIT)
+
+    def assert_group_gone(self) -> None:
+        wait_until(
+            lambda: not self.survivors(),
+            f"every process of the job's group to end ({self.survivors()})",
+            GONE_WITHIN,
+        )
+
+
+@pytest.fixture
+def stand_in(tmp_path: Path) -> Path:
+    script = tmp_path / "freecadcmd.py"
+    script.write_text(STAND_IN)
+    return script
+
+
+@pytest.fixture
+def jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable[[str, str], Job]]:
+    """Make jobs; at the end, kill every group a test left and close every descriptor it kept."""
+    made: list[Job] = []
+
+    def make(name: str, mode: str) -> Job:
+        folder = tmp_path / name
+        folder.mkdir()
+        monkeypatch.setenv("STAND_IN_DIR", str(folder))
+        monkeypatch.setenv("STAND_IN_MODE", mode)
+        job = Job(folder)
+        made.append(job)
+        return job
+
+    yield make
+    for job in made:
+        job.close_writer()
+        for pid in job.pids:
+            _kill(os.kill, pid)
+        _kill(os.killpg, job.guard_pid)
+        if job.process is not None:
+            job.process.wait()
+            for stream in (job.process.stdout, job.process.stderr):
+                if stream is not None:
+                    stream.close()
+
+
+def _kill(send: Callable[[int, int], None], pid: int) -> None:
+    if pid <= 0:  # 0 or less names the caller's own process group: pytest itself
+        return
+    try:
+        send(pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        pass
+
+
+def start(job: Job, stand_in: Path) -> None:
+    """Start the watchdog as the runner will: its own session, the read end passed in, the write end kept here."""
+    read_fd, job.write_fd = os.pipe()
+    job.process = subprocess.Popen(
+        [sys.executable, "-I", str(GUARD), str(read_fd), sys.executable, str(stand_in)],
+        pass_fds=(read_fd,),
+        start_new_session=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    os.close(read_fd)
+    job.guard_pid = job.process.pid
+    job.wait_ready()
+
+
+def start_under_a_provider(job: Job, stand_in: Path) -> subprocess.Popen[str]:
+    """Start the watchdog from a separate provider process, which the test can then kill outright."""
+    provider = subprocess.Popen(
+        [sys.executable, "-c", PROVIDER, str(GUARD), str(stand_in)],
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    assert provider.stdout is not None
+    job.guard_pid = int(provider.stdout.readline())
+    job.wait_ready()
+    return provider
+
+
+def test_job_ends_when_the_provider_is_killed(jobs: Callable[[str, str], Job], stand_in: Path) -> None:
+    job = jobs("killed", "plain")
+    provider = start_under_a_provider(job, stand_in)
+    assert job.survivors() != []
+
+    provider.kill()
+    provider.wait()
+
+    job.assert_group_gone()
+
+
+def test_job_ends_when_the_provider_dies_before_job_main(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
+    """The stand-in hangs as a FreeCAD stuck before the script would, ignores TERM, and its helper holds the pipes."""
+    job = jobs("hung", "hang")
+    provider = start_under_a_provider(job, stand_in)
+    assert len(job.pids) == 2
+
+    provider.kill()
+    provider.wait()
+
+    job.assert_group_gone()
+
+
+def test_guard_stop_request(jobs: Callable[[str, str], Job], stand_in: Path) -> None:
+    """TERM first, the fixed grace for a job that ignores it, then KILL; the watchdog is reaped by its parent."""
+    job = jobs("stop", "ignore-term")
+    start(job, stand_in)
+    assert job.process is not None
+
+    began = time.monotonic()
+    job.stop()
+    waited = time.monotonic() - began
+    status = job.process.returncode
+
+    assert job.note("term") == "1"
+    assert waited >= job_guard.GRACE_SECONDS
+    assert status == -signal.SIGKILL
+    assert job.survivors() == []
+
+
+def test_guard_stop_request_ends_a_job_that_exits_on_term_at_once(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
+    job = jobs("stop-plain", "plain")
+    start(job, stand_in)
+    began = time.monotonic()
+    job.stop()
+
+    assert time.monotonic() - began < job_guard.GRACE_SECONDS
+    assert job.survivors() == []
+
+
+def test_guard_start_failure(tmp_path: Path) -> None:
+    read_fd, write_fd = os.pipe()
+    missing = tmp_path / "no-such-freecadcmd"
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", str(GUARD), str(read_fd), str(missing)],
+            pass_fds=(read_fd,),
+            start_new_session=True,
+            capture_output=True,
+            text=True,
+            timeout=WAIT,
+            check=False,
+        )
+    finally:
+        os.close(read_fd)
+        os.close(write_fd)
+
+    assert done.returncode == 127
+    assert f"cannot start {missing}" in done.stderr
+    assert "No such file" in done.stderr
+
+
+def test_pipe_write_end_not_inherited(jobs: Callable[[str, str], Job], stand_in: Path) -> None:
+    """FreeCAD holds no descriptor above 2, and no copy of the write end keeps the pipe open past its owner."""
+    job = jobs("fds", "plain")
+    start(job, stand_in)
+    assert job.process is not None
+
+    assert job.note("fds") == ""
+
+    job.close_writer()
+    assert job.process.wait(timeout=GONE_WITHIN) == -signal.SIGKILL
+    assert job.survivors() == []
+
+
+def test_stopping_one_job_leaves_a_sibling_running(jobs: Callable[[str, str], Job], stand_in: Path) -> None:
+    first = jobs("first", "plain")
+    start(first, stand_in)
+    sibling = jobs("sibling", "plain")
+    start(sibling, stand_in)
+
+    first.stop()
+
+    assert first.survivors() == []
+    assert len(sibling.survivors()) == 2
+
+
+def forbidden_imports(source: str) -> list[str]:
+    """The imports (and string names handed to an import function) that name FreeCAD or the in-FreeCAD job script."""
+    forbidden = ("FreeCAD", "benchhand_cad_app_freecad.job_main")
+    found = []
+    for node in ast.walk(ast.parse(source)):
+        names: list[str] = []
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            names = [node.module or "", *[f"{node.module}.{alias.name}" for alias in node.names]]
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            names = [node.value]
+        found += [
+            name for name in names if any(name == bad or name.startswith(bad + ".") for bad in forbidden)
+        ]
+    return found
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import FreeCAD",
+        "import FreeCAD as App",
+        "from FreeCAD import Base",
+        "import benchhand_cad_app_freecad.job_main",
+        "from benchhand_cad_app_freecad import job_main",
+        "from benchhand_cad_app_freecad.job_main import run",
+        "import importlib\nimportlib.import_module('FreeCAD')",
+    ],
+)
+def test_guard_import_check_catches_freecad_and_job_main(source: str) -> None:
+    assert forbidden_imports(source) != []
+
+
+def test_guard_imports_neither_freecad_nor_job_main() -> None:
+    assert forbidden_imports(GUARD.read_text()) == []
