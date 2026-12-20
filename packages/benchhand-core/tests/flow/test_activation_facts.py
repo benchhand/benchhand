@@ -49,6 +49,7 @@ from benchhand_core.flow.migration import NOT_AVAILABLE, preview
 from benchhand_core.flow.routing import finding_ref, route_findings
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
+from record.evidence import conftest as evidence_conftest
 from record.evidence.conftest import build, seal_check, sha256
 from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
 
@@ -740,11 +741,87 @@ def test_a_rerun_on_an_unchanged_design_is_not_an_attempt_on_another_seal(
 def test_a_rerun_on_a_changed_design_is_an_attempt_on_the_whole_design(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
+    # The unchanged reseal of v2 is no attempt, so v3's change alone counts (review fix2, ruling 1's fail-on-old).
     _rerun(lamp_arm, "v1", subject={"product": True})
-    _edit_model(lamp_arm)
     _rerun(lamp_arm, "v2", subject={"product": True})
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v3", subject={"product": True})
 
-    assert _attempts(lamp_arm, hybrid_flow, "v2") == 2
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
+
+
+def _record_decision(root: Path) -> None:
+    """A change to the decision record DR-003, as recording a decision makes."""
+    (path,) = (root / DECISIONS).glob("DR-003-*.md")
+    path.write_text(path.read_text(encoding="utf-8") + "\nRecorded again.\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    "record_workflow",
+    [
+        pytest.param(
+            lambda root: _waive(root, root / ".benchhand/sealed/checks/v1/route"), id="a-disposition"
+        ),
+        pytest.param(_record_decision, id="a-decision-record"),
+    ],
+)
+def test_workflow_metadata_recorded_before_a_reseal_is_no_change_of_the_whole_design(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, record_workflow: Any
+) -> None:
+    # The host's seal snapshots the whole record tree, findings.yaml and decisions/ among it (storage.seal
+    # `_read_record`); a disposition of v1's finding or a decision changes a snapshot file but no design input
+    # (review fix2 P1).
+    decisions = sorted(
+        p.relative_to(lamp_arm / "design").as_posix() for p in (lamp_arm / DECISIONS).iterdir()
+    )
+    whole = (*evidence_conftest.SNAPSHOT_DOCUMENTS, "manufacturing/findings.yaml", *decisions)
+    monkeypatch.setattr(evidence_conftest, "SNAPSHOT_DOCUMENTS", whole)
+    _rerun(lamp_arm, "v1", subject={"product": True})
+    record_workflow(lamp_arm)
+    _rerun(lamp_arm, "v2", subject={"product": True})
+    sealed = [
+        read_sealed_version(lamp_arm, _record(lamp_arm), label, legacy_record=True) for label in ("v1", "v2")
+    ]
+
+    assert sealed[0] is not None and sealed[1] is not None
+    assert sealed[0].record != sealed[1].record
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
+
+
+def _install_arm_sub(root: Path) -> None:
+    """A step that places the arm sub-build as one unit into the base plate, as `assembly.tsp`'s example does."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["operations"].append(
+        {
+            "id": "arm_install",
+            "kind": "place",
+            "part": "arm_sub",
+            "into": "LMP-0001",
+            "direction": [0, 0, -1],
+            "acceptance": {"kind": "seated", "features": ["arm_pivot_face"]},
+            "retained_by": {"status": "unknown", "reason": "TST"},
+        }
+    )
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_a_rerun_of_an_unchanged_sub_build_install_is_not_an_attempt(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # `part: arm_sub` names a sub-build, so its members' sources are its inputs, not a PN no part has (fix2 P1).
+    _install_arm_sub(lamp_arm)
+    subject = {"assembly_operation": "arm_install"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _rerun(lamp_arm, "v2", subject=subject)
+    model = lamp_arm / "design/parts/LMP-0002/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    _rerun(lamp_arm, "v3", subject=subject)
+
+    assert sealed_assembly(lamp_arm, _record(lamp_arm), legacy_record=True)("v1") is not None
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
 
 
 def _unknown_operations(root: Path) -> None:

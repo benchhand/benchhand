@@ -8,8 +8,9 @@
 `Replay.fingerprint` (`tools/replay/phase_replay/replay.py`, the oracle): the sha256 of the sealed version's view of
 the finding's subject and of its run's own inputs. A finding on a part reads that part's `source_sha256` from the
 sealed manifest. A finding on an assembly operation reads the operation as the version's sealed record holds it,
-with the sealed `source_sha256` of each part it names. Any other subject, or an operation the sealed record's
-operation list doesn't hold, depends on the whole sealed design: its record snapshot's files and its parts'
+with the sealed `source_sha256` of each part it names, each member of a sub-build it installs as one unit among
+them. Any other subject, or an operation the sealed record's operation list doesn't hold, depends on the whole
+sealed design: its record snapshot's files but the workflow-only ones (`WORKFLOW_ONLY`), and its parts'
 `source_sha256`, as the version's verified manifest lists them. Unlike the replay, which hashes the version
 manifest's raw bytes there, the seal's own identity, such as the version label, is left out, so an unchanged
 rerun on another seal is no attempt; the manifest digest stays the finding's evidence identity (`FindingRef`).
@@ -34,7 +35,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cache, partial
 from pathlib import Path
 from typing import Any
@@ -50,7 +51,9 @@ from benchhand_core.flow.routing import (
     VersionObservation,
 )
 from benchhand_core.flow.snapshot import sealed_record
+from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import Packet
+from benchhand_core.record.model import Assembly as RecordAssembly
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.storage.labels import taken_labels
 from benchhand_core.storage.layout import ProjectLayout
@@ -68,8 +71,26 @@ WHOLE_RECORD_DEPENDENCIES = ("version_manifest", "assembly_yaml", "interfaces_ya
 """The dependencies of a run that stand for the whole record. A finding with a subject reads the subject's own
 inputs instead."""
 
-Assembly = tuple[Mapping[str, Mapping[str, Any]], Mapping[str, str]]
-"""A sealed record's assembly operations by id, as its file states them, and the PN of each occurrence id."""
+WORKFLOW_ONLY = tuple(
+    f"record/{path.removeprefix(f'{documents.DESIGN}/')}"
+    for path in (f"{documents.MANUFACTURING_DIR}/findings.yaml", f"{documents.DECISIONS_DIR}/")
+)
+"""The keys of the record snapshot files that hold workflow metadata only, the findings' dispositions and the
+decision records, as prefixes. The sealed design leaves them out, so recording a disposition or a decision is no
+change of design; a run that reads one records it among its own inputs (`BundleManifest.inputs`)."""
+
+
+@dataclass(frozen=True)
+class Assembly:
+    """A sealed record's assembly operations by id, as its file states them, the PN of each explicit occurrence id,
+    and the PN of each member of each sub-build by its subassembly id: the subassembly's own members and those of the
+    subassemblies nested below it, None for an occurrence it names that the record doesn't list. A subassembly id
+    defined more than once has the one unknown member None."""
+
+    operations: Mapping[str, Mapping[str, Any]]
+    occurrences: Mapping[str, str]
+    units: Mapping[str, tuple[str | None, ...]] = field(default_factory=dict)
+
 
 _UNKNOWN: Any = object()
 """The inputs of a subject that can't be derived."""
@@ -96,13 +117,20 @@ def _part_inputs(seal: Seal, pn: str) -> Any:
     return _UNKNOWN if sha is None else {"part": sha}
 
 
-def _named_parts(operation: Mapping[str, Any], occurrences: Mapping[str, str]) -> list[str | None]:
-    """The PN of each part `operation` names, `part` and `into`, through the occurrence an `@` name places; None
-    for an occurrence the sealed record doesn't place."""
+def _named_parts(assembly: Assembly, operation: Mapping[str, Any]) -> list[str | None]:
+    """The PN of each part `operation` names, `part` and `into`: through the occurrence an `@` name places, and each
+    member of the sub-build a subassembly id names (`assembly.tsp` `assembly_operation.part`); None for an occurrence
+    the sealed record doesn't place."""
     names = [str(operation[key]) for key in ("part", "into") if operation.get(key) is not None]
-    return [
-        occurrences.get(name[1:]) if name.startswith("@") else occurrences.get(name, name) for name in names
-    ]
+    found: list[str | None] = []
+    for name in names:
+        if name.startswith("@"):
+            found.append(assembly.occurrences.get(name[1:]))
+        elif name in assembly.units:
+            found.extend(assembly.units[name])
+        else:
+            found.append(assembly.occurrences.get(name, name))
+    return found
 
 
 def _operation_inputs(seal: Seal, operation: str) -> Any:
@@ -112,11 +140,10 @@ def _operation_inputs(seal: Seal, operation: str) -> Any:
     assembly = seal.assembly()
     if assembly is None or seal.parts is None:
         return _UNKNOWN
-    operations, occurrences = assembly
-    found = operations.get(operation)
+    found = assembly.operations.get(operation)
     if found is None:
         return None
-    pns = _named_parts(found, occurrences)
+    pns = _named_parts(assembly, found)
     shas = {pn: seal.parts.get(pn) for pn in pns if pn is not None}
     if None in pns or None in shas.values():
         return _UNKNOWN
@@ -177,11 +204,13 @@ def _observed(seal: Seal, packet: Packet) -> list[tuple[FindingRef, FindingObser
 
 
 def _design_sha256(sealed: SealedVersion, parts: Mapping[str, str | None]) -> str | None:
-    """The sha256 of the sealed design of `sealed`: its record snapshot's files and its parts' source sha256, as
-    its verified manifest lists them; None when it lists no record file or a part has no source sha256."""
-    if not sealed.record or None in parts.values():
+    """The sha256 of the sealed design of `sealed`: its record snapshot's files but the workflow-only ones
+    (`WORKFLOW_ONLY`), and its parts' source sha256, as its verified manifest lists them; None when it lists no
+    other record file or a part has no source sha256."""
+    design = {path: sha for path, sha in sealed.record.items() if not path.startswith(WORKFLOW_ONLY)}
+    if not design or None in parts.values():
         return None
-    return _sha256({"record": dict(sealed.record), "parts": dict(parts)})
+    return _sha256({"record": design, "parts": dict(parts)})
 
 
 def _seal(sealed: SealedVersion, assembly: Callable[[], Assembly | None]) -> Seal:
@@ -239,11 +268,41 @@ def sealed_assembly(
         listed = snapshot.assembly.operations
         if not isinstance(listed, list):
             return None
-        return {op.id: as_json(op) for op in listed}, {
-            occurrence.id: occurrence.pn for occurrence in snapshot.assembly.occurrences or ()
-        }
+        occurrences = {occurrence.id: occurrence.pn for occurrence in snapshot.assembly.occurrences or ()}
+        operations = {op.id: as_json(op) for op in listed}
+        return Assembly(operations, occurrences, _units(snapshot.assembly, occurrences))
 
     return read
+
+
+def _units(assembly: RecordAssembly, occurrences: Mapping[str, str]) -> dict[str, tuple[str | None, ...]]:
+    """The PN of each member of each sub-build by its subassembly id (`Assembly.units`)."""
+    own: dict[str, tuple[str | None, ...]] = {}
+    children: dict[str, list[str]] = {}
+    for sub in assembly.subassemblies:
+        if sub.id in own:
+            own[sub.id] = (None,)
+            continue
+        refs = (occurrences.get(ref[1:]) if ref.startswith("@") else None for ref in sub.occurrences or ())
+        own[sub.id] = (*(sub.parts or ()), *refs)
+        if sub.parent is not None:
+            children.setdefault(sub.parent, []).append(sub.id)
+    return {ident: _below(ident, own, children) for ident in own}
+
+
+def _below(
+    ident: str, own: Mapping[str, tuple[str | None, ...]], children: Mapping[str, list[str]]
+) -> tuple[str | None, ...]:
+    """The members of subassembly `ident` and of every subassembly nested below it, each visited once."""
+    seen: set[str] = set()
+    stack, found = [ident], []
+    while stack:
+        current = stack.pop()
+        if current not in seen:
+            seen.add(current)
+            found.extend(own[current])
+            stack.extend(children.get(current, ()))
+    return tuple(found)
 
 
 def read_history(

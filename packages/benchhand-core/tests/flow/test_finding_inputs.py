@@ -11,6 +11,7 @@ so an unchanged rerun on another seal is no attempt (lead ruling 1 on review fix
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping
 from dataclasses import replace
@@ -52,7 +53,7 @@ def _folder(root: Path) -> str:
 
 
 def _seal(design: str | None, *, readable: bool = True) -> Seal:
-    assembly: Assembly = ({"fit-arm": _OPERATION}, _OCCURRENCES)
+    assembly = Assembly({"fit-arm": _OPERATION}, _OCCURRENCES)
     return Seal(
         design,
         {_PART: _SHA, _OTHER: _OTHER_SHA} if readable else None,
@@ -62,7 +63,7 @@ def _seal(design: str | None, *, readable: bool = True) -> Seal:
 
 def _assembly(operations: Mapping[str, Mapping[str, Any]], occurrences: Mapping[str, str]) -> Seal:
     """A seal of the cases' parts whose sealed record holds `operations` and places `occurrences`."""
-    found: Assembly = (operations, occurrences)
+    found = Assembly(operations, occurrences)
     return Seal("f" * 64, {_PART: _SHA, _OTHER: _OTHER_SHA}, lambda: found)
 
 
@@ -186,3 +187,42 @@ def test_an_operation_that_names_one_part_reads_that_part() -> None:
 
     assert before == "9bd262217843e3b163989479c31c4565a6f3b94559e29f5b54696ca9fe53f1d2"
     assert finding_inputs_sha256(moved, _DEPENDENCIES, {"assembly_operation": "place-arm"}) != before
+
+
+_INSTALL = {"id": "arm_install", "kind": "place", "part": "arm_sub", "into": _OTHER}
+
+
+def _unit(members: tuple[str | None, ...], parts: Mapping[str, str | None]) -> Seal:
+    """A seal of `parts` whose sealed record installs the sub-build arm_sub, of `members`, into the other part."""
+    found = Assembly({"arm_install": _INSTALL}, {}, {"arm_sub": members})
+    return Seal("f" * 64, parts, lambda: found)
+
+
+def test_an_operation_that_installs_a_sub_build_reads_the_sub_builds_members() -> None:
+    # The contract's `part: arm_sub` names a sub-build, not a PN: its members' source sha256 are the inputs (review
+    # fix2 P1), so an unchanged rerun keeps its digest and a changed member changes it.
+    subject = {"assembly_operation": "arm_install"}
+    parts = {_PART: _SHA, _OTHER: _OTHER_SHA}
+    before = finding_inputs_sha256(_unit((_PART,), parts), _DEPENDENCIES, subject)
+    changed = finding_inputs_sha256(_unit((_PART,), {**parts, _PART: "9" * 64}), _DEPENDENCIES, subject)
+
+    members = {"operation": _INSTALL, "parts": {_PART: _SHA, _OTHER: _OTHER_SHA}}
+    expected = {"subject": members, "run": {"geometry": _GEOMETRY}}
+
+    assert before == hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+    assert finding_inputs_sha256(_unit((_PART,), parts), _DEPENDENCIES, subject) == before
+    assert changed is not None
+    assert changed != before
+
+
+@pytest.mark.parametrize(
+    "members",
+    [
+        pytest.param((_PART, None), id="an-occurrence-not-listed"),
+        pytest.param((_PART, "LMP-0009"), id="a-member-not-sealed"),
+    ],
+)
+def test_a_sub_build_with_a_member_that_cannot_be_read_has_no_digest(members: tuple[str | None, ...]) -> None:
+    seal = _unit(members, {_PART: _SHA, _OTHER: _OTHER_SHA})
+
+    assert finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "arm_install"}) is None
