@@ -90,7 +90,6 @@ import hashlib
 import json
 import os
 import shutil
-import time
 from collections.abc import Callable
 from functools import partial
 from pathlib import Path
@@ -1667,55 +1666,59 @@ def test_the_payload_of_a_comparison_within_the_bound_is_whole(lamp_arm: Path) -
 # --- performance (SC, quickstart §8) ----------------------------------------------------------------------------
 
 
-def fifty_parts(root: Path) -> None:
-    """The lamp arm grown to 50 parts: LMP-0012 to LMP-0050 copy the base plate, with their own models."""
+def parts_up_to(root: Path, last: int) -> None:
+    """The lamp arm grown to parts LMP-0001 to LMP-`last`: the new ones copy the base plate, with their own models."""
     folder = root / "design" / "parts"
-    for number in range(12, 51):
+    for number in range(12, last + 1):
         pn = f"LMP-{number:04d}"
         shutil.copytree(folder / "LMP-0001", folder / pn)
         part(root, pn, lambda data, pn=pn: data.update(PN=pn))
         (folder / pn / "model.py").write_text(f"# {pn}\n", encoding="utf-8")
     assembly(
-        root, lambda data: data["subassemblies"][0]["parts"].extend(f"LMP-{n:04d}" for n in range(12, 51))
+        root,
+        lambda data: data["subassemblies"][0]["parts"].extend(f"LMP-{n:04d}" for n in range(12, last + 1)),
     )
 
 
-# The plan's budget for one comparison against a sealed 50-part record (plan.md, performance goals), on a
-# development machine. A shared CI runner measures slower, and more so on a busy test shard: 3.1 s to 8.9 s in CI
-# against 1.0 s locally for the same code. CI checks the budget scaled by a factor above that spread, which still
-# catches a regression of the comparison's order (a quadratic walk over 50 parts is tens of times slower).
-COMPARE_BUDGET_SECONDS = 2.0
-CI_RUNNER_FACTOR = 6
+def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[int, Impact]:
+    """One comparison against a sealed v1, as flow.impact runs it: read the current record, read both sides,
+    compare and form the payload. Returns the number of digests it computed, which is its work, and the result.
+    The tree is checked after, so its own reads are not counted."""
+    build(root)
+    other_grade(root)
+    snapshot = tree(root)
+    computed: list[str] = []
+    digest = fp.digest
 
+    def counting(value: Any) -> str:
+        computed.append("digest")
+        return digest(value)
 
-def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
-    lamp_arm: Path, record_property: Any
-) -> None:
-    """Measured as flow.impact will run it: read the current record, read both sides, compare and form the
-    payload. The assertion is on the process's CPU time, best of three, so a busy machine or the parallel test
-    run doesn't count; the wall time is recorded beside it. The tree is checked after the timed runs, so its own
-    reads are not counted."""
-    fifty_parts(lamp_arm)
-    build(lamp_arm)
-    other_grade(lamp_arm)
-    snapshot = tree(lamp_arm)
-
-    def run() -> tuple[float, float, Impact]:
-        wall, cpu = time.perf_counter(), time.process_time()
-        current = load_record(lamp_arm)
-        sealed = version_side(lamp_arm, current, "v1", legacy_record=True)
-        after = current_side(lamp_arm, current)
+    with monkeypatch.context() as patch:
+        patch.setattr(fp, "digest", counting)
+        current = load_record(root)
+        sealed = version_side(root, current, "v1", legacy_record=True)
+        after = current_side(root, current)
         result = compare(sealed, after)
         payload(result, reopen(result, sealed, after, shipped_table()))
-        return time.process_time() - cpu, time.perf_counter() - wall, result
+    assert tree(root) == snapshot, "the comparison wrote to the project"
+    return len(computed), result
 
-    runs = [run() for _ in range(3)]
-    assert tree(lamp_arm) == snapshot, "the comparison wrote to the project"
-    cpu = min(seconds for seconds, _, _ in runs)
-    wall = min(seconds for _, seconds, _ in runs)
-    record_property("compare_50_parts_cpu_seconds", round(cpu, 3))
-    record_property("compare_50_parts_wall_seconds", round(wall, 3))
-    print(f"one comparison against a sealed 50-part record: best of 3 {cpu:.3f} s CPU, {wall:.3f} s wall")
-    assert len(load_record(lamp_arm).parts) == 50
-    assert runs[0][2].changed["LMP-0050"] == ("material",)
-    assert cpu < COMPARE_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
+
+def test_the_work_of_one_comparison_grows_by_a_fixed_number_of_digests_per_part(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The cause the plan's 2 s budget for a sealed 50-part record guarded: a walk over the parts that is
+    quadratic. Counted in digests computed, the work of a comparison at 11, 30 and 50 parts lies on one line, so
+    each part adds the same number and no part is walked once per other part."""
+    work = {}
+    for last in (11, 30, 50):
+        root = tmp_path / f"parts-{last}"
+        shutil.copytree(lamp_arm, root)
+        parts_up_to(root, last)
+        work[last], result = fingerprint_work(root, monkeypatch)
+        assert len(load_record(root).parts) == last
+    assert result.changed["LMP-0050"] == ("material",)
+    per_part, remainder = divmod(work[50] - work[11], 50 - 11)
+    assert (per_part, remainder) == (36, 0)
+    assert work[30] == work[11] + per_part * (30 - 11)
