@@ -2,13 +2,13 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The build123d adapter (spec 016, FR-008, FR-010): a model's ``build`` result as a build123d shape. Importing it
-imports build123d, so only a provider whose environment holds build123d does
-(``benchhand_kernel.adapters.adapter_for``)."""
+"""The build123d adapter (spec 016, FR-008, FR-010, FR-027): a model's ``build`` result as a build123d shape, and
+the binding of build123d's text to the pinned font. Importing it imports build123d, so only a provider whose
+environment holds build123d does (``benchhand_kernel.adapters.adapter_for``)."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -31,3 +31,25 @@ def shape_of(result: Any, path: Path) -> bd.Shape:
 def load_shape(path: Path, overrides: Mapping[str, Any] | None = None) -> bd.Shape:
     """Load the model at ``path``, call its ``build`` and return the build123d shape."""
     return shape_of(build_result(path, overrides), path)
+
+
+def bind_font(check: Callable[[Any, str], None]) -> Callable[[], None]:
+    """Have ``Compound.resolve_font``, which ``Text`` and ``Compound.make_text`` call, pass the font file it resolved
+    to ``check``, and give the function that undoes it. build123d resolves a ``font_path`` that doesn't load, and
+    one that names no file, to a system font, so the check runs on the file it resolved
+    (``benchhand_kernel.fonts.bound``)."""
+    owner = bd.Compound
+    original = owner.__dict__["resolve_font"]
+    function = original.__func__
+
+    def resolve_font(*args: Any, **kwargs: Any) -> Any:
+        resolved = function(*args, **kwargs)
+        check(resolved[1], "Text")
+        return resolved
+
+    owner.resolve_font = staticmethod(resolve_font)
+
+    def undo() -> None:
+        owner.resolve_font = original
+
+    return undo

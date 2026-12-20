@@ -20,6 +20,7 @@ names the bytes the run used."""
 from __future__ import annotations
 
 import errno
+import functools
 import json
 import os
 import re
@@ -82,7 +83,14 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.providers import InputRoots, ProviderFailure, ProviderHost, discovery, failure_finding
+from benchhand_core.providers import (
+    InputRoots,
+    ProviderFailure,
+    ProviderHost,
+    builtin,
+    discovery,
+    failure_finding,
+)
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
 from benchhand_core.providers.inputs import open_inputs, read_file, settings_file
@@ -179,21 +187,26 @@ class Host:
     """The platform's user configuration directory for benchhand, the folder of the ``user-config`` root."""
     home: Path | None
     package_dir: Path
-    """The installed ``benchhand_core`` package, the folder of the ``package`` root: its guides and the manifests and
-    locks of the built-in providers, which are its package data (spec 010, FR-042). Never the ``site-packages`` that
-    holds it, which holds every other distribution too. It authorizes no write (``rules_compile.PACKAGED_RULES``)."""
+    """The installed ``benchhand_core`` package, the first folder of the ``package`` root: its guides and the manifests
+    and locks of the built-in providers, which are its package data (spec 010, FR-042). Never the ``site-packages``
+    that holds it, which holds every other distribution too, nor the ``benchhand`` package. It authorizes no write
+    (``rules_compile.PACKAGED_RULES``)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
     """The process environment, read for ``BENCHHAND_STATE_DIR`` and ``BENCHHAND_CACHE_DIR``, once, when the edge is
     built."""
-    provider_dir: Path | None = None
-    """The site-packages folder an installed provider's manifest must lie under, the folder of the ``provider`` root
-    (spec 011, FR-065), or None: then no installed provider is read."""
+    provider_dirs: tuple[Path, ...] = ()
+    """The site-packages folders discovery searches for an installed provider's package: ``purelib`` and, when it
+    differs, ``platlib``. Empty: no installed provider is read. They are never a root of a call's I/O: the
+    ``provider`` root is the package folders discovery verified below them (spec 002, FR-046)."""
+    builtin_dir: Path = field(default_factory=lambda: Path(builtin.__file__).parent)
+    """The built-in providers' folder, ``benchhand_core.providers.builtin``: discovery's built-in folder, and a folder
+    of the ``package`` root, so a built-in manifest is named under ``package`` (spec 010, FR-066)."""
     profiles_dir: Path = field(default_factory=lambda: Path(str(PACKAGED_PROFILES)))
-    """The packaged CEL profiles, ``benchhand_contracts/cel``, which ``rules.compile`` reads: the second folder of
-    the ``package`` root, mounted alone, so ``package_dir`` need not hold ``benchhand_contracts`` (spec 009,
-    FR-058)."""
+    """The packaged CEL profiles, ``benchhand_contracts/cel``, which ``rules.compile`` reads: a folder of the
+    ``package`` root, mounted alone, so ``package_dir`` need not hold ``benchhand_contracts`` (spec 002, FR-046;
+    spec 009, FR-058)."""
     uv: str | None = None
     """The ``uv`` program the environment builder runs, found once as an absolute path, or None: then no ``uv``
     provider is started."""
@@ -207,8 +220,8 @@ class Host:
     def current(cls) -> Host:
         """This process's host: the working directory, the platform's folders, the shipped flags file, the process
         environment, the server environment's site-packages, where discovery looks for an installed provider's
-        manifest (its first, the pure-Python one), the packaged CEL profiles, and the ``uv`` on ``PATH``, made
-        absolute."""
+        package (``purelib`` and, when it differs, ``platlib``), the built-in providers' and the CEL profiles'
+        folders, and the ``uv`` on ``PATH``, made absolute."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
@@ -216,7 +229,8 @@ class Host:
             package_dir=Path(benchhand_core.__file__).parent,
             flag_provider=file_provider,
             environ=os.environ,
-            provider_dir=discovery.provider_roots()[0],
+            provider_dirs=discovery.provider_roots(),
+            builtin_dir=Path(builtin.__file__).parent,
             profiles_dir=Path(str(PACKAGED_PROFILES)),
             uv=_absolute(shutil.which("uv", path=os.environ.get("PATH"))),
         )
@@ -254,8 +268,9 @@ class EdgeInputs:
     policy_folders: PolicyFolders = lambda _call: ()
     """The folder of each policy provider the host discovers for a call, the only provider folders ``rules
     compile`` may write a bundle in (spec 009, FR-043): discovery runs when the body asks, inside or outside a
-    project, and reads an entry point's manifest only under the call's ``provider`` root. Each file it and the
-    loader read goes into the call's stamp first, or the call is refused (``_policy_folders``)."""
+    project, and reads an entry point's manifest only in a provider package folder it verified, a folder of the
+    call's ``provider`` root. Each file it and the loader read goes into the call's stamp first, or the call is
+    refused (``_policy_folders``)."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -301,9 +316,9 @@ class Edge:
     project_root: Path | None
     """The resolved project folder, or None outside a project."""
     user_config_root: Path
-    package_root: Path
-    """The ``benchhand_core`` package, resolved: the first folder of the ``package`` root."""
-    provider_root: Path | None
+    package_roots: tuple[Path, ...]
+    """The folders of the ``package`` root, resolved: the ``benchhand_core`` package, the built-in providers and the
+    CEL profiles."""
     home: Path | None
     """The host's home folder, resolved, which every human-readable output shows as ``~`` (FR-065), or None."""
     state_dir: Path | None
@@ -316,8 +331,17 @@ class Edge:
     """The run's provider host, or None outside a project. ``main()`` closes it when the command is done."""
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
-    profiles_root: Path | None = None
-    """The packaged CEL profiles, resolved: the second folder of the ``package`` root (``Host.profiles_dir``)."""
+    discovered_packages: Callable[[], tuple[Path, ...]] = lambda: ()
+    """Outside a project, which has no provider host, the provider package folders a discovery of the run's settings
+    verified, run once when first asked: the ``provider`` root there, so ``rules compile`` can stamp a registered
+    policy provider's manifest and lists outside a project too (spec 009, FR-043, FR-058)."""
+
+    @property
+    def provider_roots(self) -> tuple[Path, ...]:
+        """The folders of the ``provider`` root: the provider package folders the run's host discovered and verified
+        (``ProviderHost.input_roots``), the folders its files are placed under; outside a project, which has no host,
+        those of ``discovered_packages``. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
+        return self.discovered_packages() if self.providers is None else self.providers.input_roots.provider
 
     def context(self, surface: Surface = Surface.cli) -> CallContext:
         """The context of one call from this run, with its own call id, on ``surface``: ``cli`` for a command, and
@@ -329,9 +353,8 @@ class Edge:
             benchhand_version=self.benchhand_version,
             surface=surface,
             user_config_root=self.user_config_root,
-            package_root=self.package_root,
-            profiles_root=self.profiles_root,
-            provider_root=self.provider_root,
+            package_roots=self.package_roots,
+            provider_roots=self.provider_roots,
             state_dir=self.state_dir,
         )
 
@@ -534,14 +557,12 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
-    package_root = _resolved(host.package_dir)
-    roots = InputRoots(
-        project=project,
-        user_config=user_config_root,
-        package=package_root,
-        provider=None if host.provider_dir is None else _resolved(host.provider_dir),
+    package_roots = tuple(
+        dict.fromkeys(_resolved(each) for each in (host.package_dir, host.builtin_dir, host.profiles_dir))
     )
+    roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
     providers = _provider_host(loaded, roots, host, limits)
+    search = _Search(_resolved(host.builtin_dir), tuple(_resolved(each) for each in host.provider_dirs))
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -554,7 +575,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         _config=loaded.config,
         session=_one_shot_session(project, given),
         providers=providers,
-        policy_folders=lambda call: _policy_folders(loaded, call),
+        policy_folders=lambda call: _policy_folders(loaded, search, call),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
@@ -564,15 +585,14 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         project_given=given,
         project_root=project,
         user_config_root=user_config_root,
-        package_root=package_root,
-        provider_root=roots.provider,
+        package_roots=package_roots,
         home=host.resolved_home(),
         state_dir=state_dir,
         registry=registry,
         chain=chain,
         benchhand_version=version(APP_NAME),
         providers=providers,
-        profiles_root=_resolved(host.profiles_dir),
+        discovered_packages=functools.cache(lambda: search.discover(loaded).packages),
     )
 
 
@@ -581,26 +601,42 @@ def _provider_host(
 ) -> ProviderHost | None:
     """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
     roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
-    with none mounts no provider subcommand. Discovery reads an installed provider's manifest only under the
-    ``provider`` root, the folder the opener holds it to, and none when the run has no such root. The host's
+    with none mounts no provider subcommand. Discovery searches the host's site-packages folders for an installed
+    provider's package, and the host gives the package folders it verified as the ``provider`` root; it reads the
+    built-in providers from the host's built-in folder, a folder of the ``package`` root. The host's
     environment builder (``_builder``) builds a ``uv`` provider's environment. Discovery runs when the host is first
     asked, and starts nothing (FR-074)."""
     if roots.project is None:
         return None
-    installed = [] if roots.provider is None else [roots.provider]
     return ProviderHost(
         loaded,
         project_root=roots.project,
-        roots=installed,
+        builtin_root=_resolved(host.builtin_dir),
+        roots=[_resolved(each) for each in host.provider_dirs],
         builder=_builder(host, limits),
         input_roots=roots,
     )
 
 
-def _policy_folders(loaded: LoadedConfig[BenchhandConfig], call: CallState) -> tuple[Path, ...] | Finding:
+@dataclass(frozen=True)
+class _Search:
+    """Where a discovery of the run looks, as the provider host's does: the built-in providers' folder and the
+    site-packages folders an installed provider's package must lie strictly below (``Host.provider_dirs``)."""
+
+    builtin_root: Path
+    roots: tuple[Path, ...]
+
+    def discover(self, loaded: LoadedConfig[BenchhandConfig]) -> discovery.Discovery:
+        """A discovery of ``loaded`` in these folders. It starts nothing (spec 010, FR-074)."""
+        return discovery.discover(loaded, builtin_root=self.builtin_root, roots=self.roots)
+
+
+def _policy_folders(
+    loaded: LoadedConfig[BenchhandConfig], search: _Search, call: CallState
+) -> tuple[Path, ...] | Finding:
     """The folders of the policy providers that the user's settings list or an entry point registers, found by a
-    discovery of ``loaded`` that reads an entry point's manifest only under the call's ``provider`` root, as the
-    provider host's does. It starts nothing (spec 010, FR-074).
+    discovery of ``loaded`` in ``search`` that reads an entry point's manifest only in a provider package folder it
+    verified, as the provider host's does. It starts nothing (spec 010, FR-074).
 
     The inputs that decide them go into the call's stamp first (spec 009, FR-058): each ``benchhand.toml`` the
     loader read, the user's file that lists a provider among them, and each manifest the discovery read, the
@@ -613,13 +649,12 @@ def _policy_folders(loaded: LoadedConfig[BenchhandConfig], call: CallState) -> t
     authorized (fail closed). Another file the stamp leaves out refuses nothing: provenance reports it with
     ``chain.provenance.field_invalid``."""
     context = call.context
-    root = _resolved(context.provider_root) if context.provider_root is not None else None
-    found = discovery.discover(loaded, roots=[] if root is None else [root])
+    found = search.discover(loaded)
     roots = InputRoots(
         project=context.project_root,
         user_config=context.user_config_root,
-        package=context.package_root,
-        provider=context.provider_root,
+        package=context.package_roots,
+        provider=context.provider_roots,
     )
     files = [settings_file(read, roots) for read in loaded.reads]
     files += [read_file(read, roots) for read in found.reads]

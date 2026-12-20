@@ -22079,8 +22079,8 @@
         "file": "specs/013-selection-change-impact/spec.md",
         "line": 118,
         "ref": "US2 scenario 5",
-        "text_sha256": "2e60ca2dc85623b0a3838f0f3cc648e68029b061aaf5953a46d58c198928551f",
-        "text": "**Given** a printed translucent diffuser and a printed see-through window, **When** they are assessed, **Then** the diffuser stays a candidate and the window does not (IR-067).",
+        "text_sha256": "67ccac250b905af9ff9993ef366709270a0c2ba91ed42c467611c439fa23944a",
+        "text": "**Given** a printed translucent diffuser and a printed see-through window, **When** they are assessed, **Then** the diffuser has no `see_through` result, and the window's `see_through` result is not assessed: neither candidate is eliminated or held back for it, and the window's reason says the user verifies transparency (IR-067, FR-012). Superseded by the owner's decision of 2026-12-20 (bead bhn-h0b4.speckit.implement.3).",
         "spec": "013"
       },
       "report_only": false
@@ -22090,7 +22090,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 120,
+        "line": 123,
         "ref": "US2 scenario 6",
         "text_sha256": "d083a29a5e0ac612dc9f0bcea6ac9c634f55cd981bfa553aafffc217e64a234e",
         "text": "**Given** a list-valued primary role, **When** the selection is assessed, **Then** it gives a schema finding and no crash (IR-080).",
@@ -22103,7 +22103,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 122,
+        "line": 125,
         "ref": "US2 scenario 7",
         "text_sha256": "21711c45d673b980b1910a4d961015a7c3bea9cdf8b43337488804a9225135ca",
         "text": "**Given** any input, **When** the selection is assessed, **Then** the record on disk is byte-identical afterwards.",
@@ -22116,7 +22116,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 127,
+        "line": 130,
         "ref": "US3",
         "text_sha256": "2528264512b7a8d002ce2a82037cfd129b4bd479f2e193bfc4fc5fd62aeb32c6",
         "text": "User Story 3 - The agent gets what a change affects (Priority: P1)",
@@ -22129,7 +22129,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 143,
+        "line": 146,
         "ref": "US3 scenario 1",
         "text_sha256": "3d2df0f8d1842c9a1f1cb654949eb67e5a107ce1556148d136018ea3fcf21f15",
         "text": "**Given** a grade change, **When** impact is computed, **Then** the engineering, fit, support and test obligations of that part are stale and its geometry read-back is not.",
@@ -22142,7 +22142,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 145,
+        "line": 148,
         "ref": "US3 scenario 2",
         "text_sha256": "bc9bd4dbd211c1d3bbe901596e72037eb27e1862e483cc50a1b3e99292fc7a05",
         "text": "**Given** a colour change, **When** impact is computed, **Then** only a check family that declares `appearance` goes stale.",
@@ -22155,7 +22155,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 147,
+        "line": 150,
         "ref": "US3 scenario 3",
         "text_sha256": "c2974ae38b426324751ce776e6c97df4aa59d12e2d6afe2374c77e2c81688ee4",
         "text": "**Given** evidence whose inputs did not change, **When** impact is computed, **Then** it is listed as a carry-forward candidate, with a note that it is a candidate only. Evidence with no dependency metadata is stale as `unrecorded`.",
@@ -22168,7 +22168,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 150,
+        "line": 153,
         "ref": "US3 scenario 4",
         "text_sha256": "1c20b780be3cd875fc309c490e22c1d80b711469cee3d2c6f3d2885d2c984401",
         "text": "**Given** no change, **When** impact is computed, **Then** the result's status is `unchanged` (FR-057).",
@@ -22181,7 +22181,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 151,
+        "line": 154,
         "ref": "US3 scenario 5",
         "text_sha256": "d4c6103e2c0f49c601405020f47b7718f74fd30d83a843abf29ce7ed830b3426",
         "text": "**Given** a materials change since a built version, **When** impact is computed against that version, **Then** it reports the material domain, the stale creep obligation and a changed selection. It writes nothing to the record.",
@@ -22194,7 +22194,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 157,
+        "line": 160,
         "ref": "US4",
         "text_sha256": "290baa5fdfc61a0faab23b73cbb0e73a2fe280334795b46c616b97ed2ac0da9e",
         "text": "User Story 4 - A change reopens the right checks and approvals, not the stage (Priority: P2)",
@@ -22207,7 +22207,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 172,
+        "line": 175,
         "ref": "US4 scenario 1",
         "text_sha256": "c33b4f89007cc8336526ceae6625c75dc27250aa55adf4873c4732a1ed8e3969",
         "text": "**Given** a record at `analysis` with `recheck_from: layout`, **When** an orientation changes, **Then** the proposed recheck threshold stays `layout` and `flow.stage` is not proposed to move.",
@@ -22220,7 +22220,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 174,
+        "line": 177,
         "ref": "US4 scenario 2",
         "text_sha256": "d9a74284ad954519942b872ed79abac50d8491c4f1a0c910b4a681385afbb161",
         "text": "**Given** a use-case purpose change, **When** impact is computed, **Then** the proposed recheck threshold is `intent`, and `flow.stage` is not proposed to move.",
@@ -22233,7 +22233,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 176,
+        "line": 179,
         "ref": "US4 scenario 3",
         "text_sha256": "f8ee87dd3eb1e4a4a7a1735f2cd6eef5678afcf8dfd9ab4dd226890f5a4e29cd",
         "text": "**Given** a frozen design, **When** a part changes, **Then** impact names that part and every part that depends on it as the engineering change's affected parts.",
@@ -22246,7 +22246,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 178,
+        "line": 181,
         "ref": "US4 scenario 4",
         "text_sha256": "19ae0747e6eee8b25f2b266689b0406421c166cbe4aabcd9ce452397a813f751",
         "text": "**Given** a new part, **When** impact is computed, **Then** it is an addition and no earlier stage's approval is reported reopened.",
@@ -22259,7 +22259,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 183,
+        "line": 186,
         "ref": "US5",
         "text_sha256": "42d23379c1445482119550bb526df6c45116b9e0ef9bf231445be4abee1f1285",
         "text": "User Story 5 - A changed guideline set stales only the parts it applies to (Priority: P2)",
@@ -22272,7 +22272,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 195,
+        "line": 198,
         "ref": "US5 scenario 1",
         "text_sha256": "3c5159d04ec96dde240138abebce39866230491ecbc7893f0256d57617ff0e57",
         "text": "**Given** a set scoped to material A, **When** it is edited, **Then** a part of A goes stale and a part of B stays fresh.",
@@ -22285,7 +22285,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 197,
+        "line": 200,
         "ref": "US5 scenario 2",
         "text_sha256": "2ac0c0e9821579ba0a9830544956e6c929a91395fc586dbb9605aace6aacad26",
         "text": "**Given** a part with no material, or a material missing from the record, **When** any set of its profile changes, **Then** it goes stale.",
@@ -22298,7 +22298,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 199,
+        "line": 202,
         "ref": "US5 scenario 3",
         "text_sha256": "8918de0fa0a18d2950704e10ab5dae70b4a90e7e77adcd7f744e5b30b5c9046e",
         "text": "**Given** a set that cannot apply, **When** it is edited, **Then** no fingerprint changes.",
@@ -22311,7 +22311,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 203,
+        "line": 206,
         "ref": "US6",
         "text_sha256": "0c34678e723804b6541993648607d3bf91f0f987aebf0665dfd9e83e6c1dfb40",
         "text": "User Story 6 - A commit of design changes carries a current recheck stamp (Priority: P3)",
@@ -22324,7 +22324,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 218,
+        "line": 221,
         "ref": "US6 scenario 1",
         "text_sha256": "289c0d846445c1699d43ea70bc86e236897688c2d3c7aa79596333c04c8af232",
         "text": "**Given** the approving gate decision and the stage advance are staged at 23:59, and a stamp is made then, **When** the stamp is verified at 00:01 against the unchanged staged tree, **Then** it passes, because it binds to the transition and not to a date (RULE-35, IR-087, FR-047).",
@@ -22337,7 +22337,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 221,
+        "line": 224,
         "ref": "US6 scenario 2",
         "text_sha256": "d8a6446c86f9ccb1e16dde0dab717b6137a3f8e30b49ef210b0faf3859e9609a",
         "text": "**Given** a malformed stamp or gate input, **When** verify runs, **Then** it gives one named finding in an `error` envelope (FR-037, FR-064).",
@@ -22350,7 +22350,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 223,
+        "line": 226,
         "ref": "US6 scenario 3",
         "text_sha256": "b94c765311eaabad7cfdd87696c29dfb3bae4b2326170246ff9ce2b28e04f25c",
         "text": "**Given** an edit of a staged record input after the stamp, **When** verify runs, **Then** the stamp is stale.",
@@ -22363,7 +22363,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 224,
+        "line": 227,
         "ref": "US6 scenario 4",
         "text_sha256": "5a62261a36b69286a8956079e0ba860c3d0e7a164d99e71c1bffbf63cc585ffc",
         "text": "**Given** a packet with a due unknown check or a partial changed-only check, **When** a stamp is requested, **Then** it is refused.",
@@ -22376,7 +22376,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 226,
+        "line": 229,
         "ref": "US6 scenario 5",
         "text_sha256": "0379f7f4a5011f37e9f40a7ff40fbad1b732183192c07d4d5ea1c1e6215749ef",
         "text": "**Given** a stamp below `recheck_from`, or two stages behind `flow.stage`, **When** verify runs, **Then** it is refused.",
@@ -22389,7 +22389,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 231,
+        "line": 234,
         "ref": "edge case 1",
         "text_sha256": "2ef2e5654aab7f95a49096a8e5b343aecc0c522cef7334173440267a537f15f7",
         "text": "The record fails its schema or has an unsupported record version: each service gives a named finding, writes nothing, and never crashes (RULE-08).",
@@ -22402,7 +22402,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 233,
+        "line": 236,
         "ref": "edge case 2",
         "text_sha256": "7b4ba91cc7bd2555f7750321441868ef90451aad4fbc2babc1cc033c466bd85f",
         "text": "An occurrence reference names a part by occurrence: selection and impact resolve it to its part through one resolver and keep its requirement and fingerprint (IR-068).",
@@ -22415,7 +22415,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 235,
+        "line": 238,
         "ref": "edge case 3",
         "text_sha256": "be4f986964c01623743bd320fa36020d53e1a0225cd2b271460a1c442b7ea458",
         "text": "A part loses its last explicit occurrence, or an occurrence moves without a new operation: the purchase-mounting evidence of that part goes stale, and an unrelated part keeps its fingerprint.",
@@ -22428,7 +22428,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 237,
+        "line": 240,
         "ref": "edge case 4",
         "text_sha256": "6c9b82984abd7cbcc79f88b636b571105a713b9dfbee2b538dcd181bd55fd646",
         "text": "The evidence ledger changes: it is never a dependency of any fingerprint.",
@@ -22441,7 +22441,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 238,
+        "line": 241,
         "ref": "edge case 5",
         "text_sha256": "1d1336f828d0ee427fa5cfccae03b39b093dce3589633d10a9cb98008134e88b",
         "text": "Neither side of an impact comparison has a selection record: the selection is reported not compared, never unchanged (FR-022).",
@@ -22454,7 +22454,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 240,
+        "line": 243,
         "ref": "edge case 6",
         "text_sha256": "9e0b0cd52a4b770b01792dda58a12f19879856730280db71922f83a79cb564ff",
         "text": "A project guideline file is refused: the loaded record carries it as a problem, and the set list stays as loaded. Impact reports the comparison `incomplete` (FR-070).",
@@ -22467,7 +22467,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 242,
+        "line": 245,
         "ref": "edge case 7",
         "text_sha256": "1225e82cd6fbdc1485f01ac87be2d8d3f3cea9884ece2e4cf7c5519fbc36d008",
         "text": "A recheck folder below the repository root: stamp and verify find the project's record folder and refuse a raised threshold there.",
@@ -22480,7 +22480,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 251,
+        "line": 254,
         "ref": "FR-001",
         "text_sha256": "9275f513a3177bd63ad5293826fcafe9bb1d9abbd49be015635efab78e495def",
         "text": "**FR-001**: The selection digest MUST be the SHA-256 of the canonical form of the record inputs the selection reads. A part's colour and the confirmation of the choice MUST NOT be selection inputs, and a material profile MUST be one. (Source: `test_impact.py` class `Selection`; contract `record/manufacturing-selection`, `assessment.input_sha256`.)",
@@ -22493,7 +22493,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 255,
+        "line": 258,
         "ref": "FR-002",
         "text_sha256": "9982672b49369824ab5be3d286a55b363235600dd70a4bdabc6832093c7c13ee",
         "text": "**FR-002**: A refresh service MUST re-run the selection assessment on the current record. It MUST record the result with the digest of the inputs it read, so that no placeholder digest or record is ever needed. It MUST NOT write the current digest without re-running the assessment. (Source: IR-077, IR-083; spec 001 FR-051; owner, 2026-12-03, Q1.)",
@@ -22506,7 +22506,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 259,
+        "line": 262,
         "ref": "FR-003",
         "text_sha256": "059637f059db07b4f710171dfce21ecf12c7d859c5e6a5cbbf57b33fbeff6e1a",
         "text": "**FR-003**: The refresh MUST NOT record a confirmed choice as current when its inputs changed since the confirmation, and MUST NOT restamp it. It MUST report the choice reopened, for the next human gate to confirm. (Source: `test_impact.py` `a_changed_selection_input_reopens_the_confirmed_choice`; ADR-0019 §2 and §3; constitution V; owner, 2026-12-03, Q1.)",
@@ -22519,7 +22519,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 263,
+        "line": 266,
         "ref": "FR-004",
         "text_sha256": "3317fc8060e634fd1a7235616fb9de4d6c98296e47205c7bca2e3bcfd89fcc0f",
         "text": "**FR-004**: The refresh MUST be callable by the flow engine at each stage advance through a service interface that spec 001's end-to-end test calls in place of its stub (bead `bhn-58gb`). It MUST write through the record store and nothing else. (Source: lead 001-Q6; spec 001 FR-051.)",
@@ -22532,7 +22532,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 266,
+        "line": 269,
         "ref": "FR-005",
         "text_sha256": "2b396fd4b8a5d4014b5c5f2264074086e80e241f2d853e124fad8822de4f76fb",
         "text": "**FR-005**: A recorded assessment whose digest differs from the current one MUST give `selection.assessment_stale`, severity error. Superseded by analyze (bead bhn-h0b4.speckit.analyze): spec 008's finding has the severities error, warning and info only, and FR-065 lists each code's severity. (Source: `test_selection.py` `a_recorded_assessment_goes_stale_when_its_inputs_change`.)",
@@ -22545,7 +22545,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 274,
+        "line": 277,
         "ref": "FR-006",
         "text_sha256": "f9be0af8e9c25dee753d499ebcc168e76e0a3c0e153021aab2624e73007f80ae",
         "text": "**FR-006**: The selection assessment MUST be read-only: the record MUST be byte-identical after it. (Source: `test_selection.py` `the_report_is_read_only`; constitution VI.)",
@@ -22558,7 +22558,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 276,
+        "line": 279,
         "ref": "FR-007",
         "text_sha256": "8aaf8ebf2554e7ab53c45bd2cf42610502990e95602c31c7a8a55de63794d40f",
         "text": "**FR-007**: For each decision, the assessment MUST give every candidate's result per hard constraint and requirement as pass, fail, unknown or not applicable, with the reason for each unknown. Candidates for different parts MUST be separate decisions. (Source: `test_selection.py`; constitution V.)",
@@ -22571,7 +22571,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 279,
+        "line": 282,
         "ref": "FR-008",
         "text_sha256": "3df5c0945bece5b15bb321c68a22b6c24386044766bace051a208949322ce512",
         "text": "**FR-008**: An unassessed or incomplete use case MUST allow only a conditional recommendation, and each missing fact that could change the choice or safety MUST name its question. (Source: `test_selection.py` `an_unassessed_use_case_allows_only_a_conditional_report`.)",
@@ -22584,7 +22584,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 282,
+        "line": 285,
         "ref": "FR-009",
         "text_sha256": "c1e8994cc11b30dcb9916f756aab1465f4fb3949517dfd85241a420fa8b88e45",
         "text": "**FR-009**: A candidate MUST be a final primary only when no mandatory requirement fails or is unknown. A score MUST NOT compensate a mandatory failure, and a conditional candidate MUST NOT be a final primary. A recorded final choice of an eliminated candidate MUST block. (Source: `test_selection.py`; RULE-34.)",
@@ -22597,7 +22597,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 285,
+        "line": 288,
         "ref": "FR-010",
         "text_sha256": "27a0bb413d30b13a478419d80ff30c4c21ba13ff3505edc6e93ac41434e908ff",
         "text": "**FR-010**: A result or approval MUST match a candidate on its full identity: provider, operation, capability, thickness, dimension state and test conditions. An unknown stock coating MUST stay unknown. (Source: IR-065.)",
@@ -22610,7 +22610,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 288,
+        "line": 291,
         "ref": "FR-011",
         "text_sha256": "67752e45804339256e699d0a76f570cf9c94f716318826e47d877acc6cd173b5",
         "text": "**FR-011**: A proposed candidate with no part record MUST be judged on its own declared evidence. (Source: IR-066.)",
@@ -22623,10 +22623,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 290,
+        "line": 293,
         "ref": "FR-012",
-        "text_sha256": "f9289fe820e2449251c9b3069077cdb0944731fda8ed783f4f4edd9bfa021b83",
-        "text": "**FR-012**: Only a see-through optical requirement MUST rule out an additive route; a translucent one MUST NOT. (Source: IR-067; contract `record/part`, transmission.)",
+        "text_sha256": "57b688f07568b41eb3e77f9db5be818409cbaa2e1991f6f68143a4db94f5f203",
+        "text": "**FR-012**: The assessment MUST NOT pass or fail a see-through part on its optics. There is no transparency threshold in 0.3.0, and no route, additive (3D-printed) or other, is ruled out for it: the user verifies transparency. A part declared transparent MUST get a `see_through` result on every route that is `unknown`, never a pass, and not mandatory, so it neither eliminates the candidate nor keeps it conditional. Its reason MUST say that see-through is not assessed and the user verifies transparency, and recommend checking the supplier's light transmission and haze data or picking a clear grade such as PMMA or PC. A translucent part MUST get no `see_through` result. A part that names an optical function and states no transparency MUST stay an unknown that keeps the candidate conditional. The purchase constraint of a proposed part MUST NOT ask for an optical grade. (Source: owner decision of 2026-12-20, bead bhn-h0b4.speckit.implement.3; IR-067; contract `record/part`, transparency.)",
         "spec": "013"
       },
       "report_only": false
@@ -22636,7 +22636,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 292,
+        "line": 303,
         "ref": "FR-013",
         "text_sha256": "26414a588a095761a610c71390a102be5ee031e41c68e555be5a2808c077ad14",
         "text": "**FR-013**: Coverage MUST count only the chosen alternative's evidence. (Source: IR-070.)",
@@ -22649,7 +22649,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 293,
+        "line": 304,
         "ref": "FR-014",
         "text_sha256": "f8c9bcd3a510dd01d577babdcc5bef08342aa75471f557bfd04473109a825b18",
         "text": "**FR-014**: The assessment MUST read the typed, validated record, and a value of the wrong shape MUST be a schema finding. (Source: IR-080; constitution V.)",
@@ -22662,7 +22662,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 295,
+        "line": 306,
         "ref": "FR-015",
         "text_sha256": "7dc081e819c7a57da18e38f23a2fc5b127efa90648d32ae0abb3e2266f5b55a5",
         "text": "**FR-015**: Typical values and family guidance MUST NOT pass a production requirement. A value measured at another temperature MUST NOT pass at the operating temperature. An authored pass MUST NOT override a computed failure, a computed unknown or a stricter criterion. (Source: `test_selection.py`; IR-069.)",
@@ -22675,7 +22675,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 298,
+        "line": 309,
         "ref": "FR-016",
         "text_sha256": "32fa94b95dfe27100efe9bc6af858b4a979faa4ad1a6bbabced2a1c344ebeaac",
         "text": "**FR-016**: Bounds MUST follow the criterion: the limit itself fails a strict bound and meets a non-strict one, and an interval that straddles a strict limit is unknown. A ratio MUST pass as a number or as a percent. (Source: `test_selection.py`; IR-074.)",
@@ -22688,7 +22688,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 301,
+        "line": 312,
         "ref": "FR-017",
         "text_sha256": "04e60a179d81ae43d2b5cfe5272796587dc2d4f3bf52bd25c7197bb2b4856060",
         "text": "**FR-017**: When no candidate is feasible, the assessment MUST name the route families not yet considered. (Source: `test_selection.py` `no_feasible_candidate_names_the_route_families_not_yet_considered`.)",
@@ -22701,7 +22701,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 303,
+        "line": 314,
         "ref": "FR-018",
         "text_sha256": "bc1eeb64684de85e5a938e7db8f15432044a1142cc6e168b725e6e6d0152d4c7",
         "text": "**FR-018**: The report MUST be deterministic for the same record. (Source: `test_selection.py` `the_report_is_deterministic_and_renders_every_column`.)",
@@ -22714,7 +22714,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 308,
+        "line": 319,
         "ref": "FR-019",
         "text_sha256": "35f686534a89c442d4ce73eceb24a417b69589abed7308306baac0305913a676",
         "text": "**FR-019**: Change impact MUST compare two states of the record, the current one against a sealed version or an earlier state, over the dependency domains of the evidence fingerprints. It MUST reuse the domain fingerprints of spec 007's evidence assessment and MUST NOT define a second set. (Source: ADR-0019 §1; spec 007; constitution II.)",
@@ -22727,7 +22727,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 312,
+        "line": 323,
         "ref": "FR-020",
         "text_sha256": "1d3c89807c7f6cc329983a76368446f25e2e2ebcaaef774629f9f5999564c476",
         "text": "**FR-020**: The result MUST list these: - per subject, the domains that changed; - each stale obligation and each stale evidence entry, with the domains that made it stale; - evidence with no dependency metadata, as stale with reason `unrecorded`. (Source: `test_impact.py` classes `Variants` and `EvidenceAndFlow`.)",
@@ -22740,7 +22740,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 318,
+        "line": 329,
         "ref": "FR-021",
         "text_sha256": "3912eac5b42b169afbb03408262eedbf4181462ec6e94b85ffc6cb1462c75619",
         "text": "**FR-021**: Evidence whose inputs did not change MUST be listed as a carry-forward candidate, marked as a candidate only. Impact MUST NOT accept a carry-forward itself. (Source: `test_impact.py` `changed_evidence_is_stale_and_unchanged_evidence_is_only_a_carry_forward_candidate`; IR-053.)",
@@ -22753,7 +22753,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 321,
+        "line": 332,
         "ref": "FR-022",
         "text_sha256": "53482e802dc78beb9dabd74d3b0532620bc07d4bedf083e2a3de7caead2d4bab",
         "text": "**FR-022**: The result MUST say whether the selection inputs changed, by the digest of FR-001. Each side's digest MUST be `input_digest()` of that side's own inputs, and never the digest its recorded assessment holds, so an input edit can't hide behind two equal recorded digests. Impact MUST report \"not compared\" when either side has no `manufacturing/selection.yaml` or its selection inputs can't be read. A side whose selection inputs can't be read also leaves the comparison `incomplete` (FR-070). Whether a recorded assessment is current stays FR-044's fact, not part of this comparison. Superseded by analyze (C5; bead bhn-h0b4.speckit.analyze). (Source: `test_impact.py` `without_digests_the_selection_is_not_compared`, which passes no digest for either side.)",
@@ -22766,7 +22766,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 329,
+        "line": 340,
         "ref": "FR-023",
         "text_sha256": "824dbd2b10aaf8fba32295bd4b2ab1c3dc1bb0eb9d15aeceaac803affd1057cb",
         "text": "**FR-023**: An opt-in domain (`appearance`, `occurrences`) MUST stale only the check families that declare it. An entry that declares a domain MUST record it, and a declared domain the subject lacks counts only when the entry recorded it. (Source: `test_impact.py` class `OptInDomain`.)",
@@ -22779,7 +22779,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 332,
+        "line": 343,
         "ref": "FR-024",
         "text_sha256": "c3e79631f2a228deace5daa61bea20f16cc9fd95ac97070d5b79368f35a75777",
         "text": "**FR-024**: Obligations derived from the record MUST be recomputed, never reported stale. The evidence ledger MUST NOT be a dependency. (Source: `test_impact.py` `record_derived_obligations_are_recomputed_never_stale`, `the_evidence_ledger_is_never_a_dependency`.)",
@@ -22792,7 +22792,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 335,
+        "line": 346,
         "ref": "FR-025",
         "text_sha256": "4c1384fc04ae05c2f638f58cb8a66e3cfd90cfd0df5c55ffcf86c73fb6d2cba6",
         "text": "**FR-025**: An occurrence reference MUST resolve to its part in one resolver that selection and impact both read, through spec 006's assembly inventory, so no requirement or fingerprint is dropped. A reference that resolves to no occurrence MUST give one `selection.occurrence_unresolved` finding that names it. (Source: IR-068; `docs/specs/record-validation.md`, deferred to selection-assessment.)",
@@ -22805,7 +22805,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 339,
+        "line": 350,
         "ref": "FR-026",
         "text_sha256": "1c339c1bc7c688bf894c079b6897d4d015634d7384a1c5c8c64185f3ea434d10",
         "text": "**FR-026**: Impact MUST propose the earliest stage whose checks must run again as a recheck threshold. The proposal MUST NOT be later than the recorded `recheck_from`. Impact MUST NOT write `recheck_from` and MUST NOT propose a change to `flow.stage`; spec 001's flow engine applies the proposal (FR-043). (Source: ADR-0019 §2; `test_impact.py` `a_reopened_stage_never_raises_the_recheck_threshold`; owner, 2026-12-03, Q3.)",
@@ -22818,7 +22818,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 343,
+        "line": 354,
         "ref": "FR-027",
         "text_sha256": "62c0df090528683f7d21916d573984981ae5324031d75c55e331b65d86afc903",
         "text": "**FR-027**: Impact MUST give the change set that the approvals spec's affected-items rule reads: the changed subjects and domains, and each new subject as an addition. It MUST NOT evaluate the affected-items rule, compute approved-item fingerprints or compute `changed_since_approval`; the approvals spec (list item 16) owns all three. (Source: ADR-0019 §1, §2, §4; design plan, design changes after an approval; owner, 2026-12-03, Q4.)",
@@ -22831,7 +22831,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 348,
+        "line": 359,
         "ref": "FR-028",
         "text_sha256": "e157311d6593960d8571fe435f7dcca1d3491274a5c618e3f2f83c072c4f7e69",
         "text": "**FR-028**: After design freeze, impact MUST name the changed parts and every part that depends on them as the engineering change's affected parts. (Source: ADR-0019 §5; contract `record/product`, `flow.change`.)",
@@ -22844,7 +22844,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 350,
+        "line": 361,
         "ref": "FR-029",
         "text_sha256": "0c79d34a604fab3a97e28d9697ebd32a6aded714ed8b1fe0bd3b8a0a51930e47",
         "text": "**FR-029**: A guideline set's edit MUST change the `source` fingerprint of only the parts whose capability profile and material the set applies to. A part with no material, a missing material or an unknown component material MUST take every set of its profile. A set without a material scope MUST apply to every part on its profile. (Source: `test_guideline_staleness.py`; `test_guideline_material_staleness.py`.)",
@@ -22857,7 +22857,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 354,
+        "line": 365,
         "ref": "FR-030",
         "text_sha256": "b5680c00ff4428c89ac12a4128e8761adf120dbe1a876bd6e88c73c97f6d3663",
         "text": "**FR-030**: Impact MUST be read-only and MUST write nothing to the record. (Source: `test_impact.py` `a_material_change_since_a_built_version_is_reported_and_nothing_is_written`; constitution VI.)",
@@ -22870,7 +22870,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 356,
+        "line": 367,
         "ref": "FR-031",
         "text_sha256": "9e7594ff10346b31dba0d996f833cff622ff241eaad4b93e5584a4657f682e5d",
         "text": "**FR-031**: A broken assembly inventory MUST give a named problem, never an empty result, and MUST NOT fingerprint like a valid one. (Source: `test_impact.py` class `PurchaseMountingStaleness`; constitution V.)",
@@ -22883,7 +22883,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 361,
+        "line": 372,
         "ref": "FR-032",
         "text_sha256": "3c1696edf4b2a34824da4820a9e12aad6c9bedbc39b0d3b92f8c82ab32f9b355",
         "text": "**FR-032**: A recheck stamp MUST bind the evidence packet of the staged record to the gate transition that approved its stage, as the decision record states it, and MUST NOT bind to a date. (Source: RULE-35; IR-087.)",
@@ -22896,7 +22896,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 363,
+        "line": 374,
         "ref": "FR-033",
         "text_sha256": "da75c4fcf9c17820f5fcd43ee086940e07511f2116a7f875f3368b074d169552",
         "text": "**FR-033**: A stamp MUST be refused when its packet has a due unknown check, a partial changed-only check, a blocking result, or belongs to another record or stage. (Source: `test_recheck.py`.)",
@@ -22909,7 +22909,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 365,
+        "line": 376,
         "ref": "FR-034",
         "text_sha256": "f6e1af025c78dd02fd1a1aa793366fa110f56732554faf6cc509c3b3522618f9",
         "text": "**FR-034**: Verify MUST refuse a missing stamp at or after the recheck threshold, a stale stamp, a stamp below `recheck_from`, a stamp two stages behind `flow.stage`, and, in staged mode, a stray untracked file in the record folder (FR-060, FR-063). Superseded by analyze (SEC-006; bead bhn-h0b4.speckit.analyze): committed mode reads HEAD only. (Source: `test_recheck.py`.)",
@@ -22922,7 +22922,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 370,
+        "line": 381,
         "ref": "FR-035",
         "text_sha256": "6cf06e71dcb8d41fcfd05af45900d2058f737133e627052095e0aa87495b210a",
         "text": "**FR-035**: Verify MUST read the decision and the profile from the same tree it judges: the index for a staged check, and HEAD for a committed check. A decision only in the working tree MUST NOT count. Verify MUST compare the stamp manifest's `blob` values with the blob ids of that same tree (FR-079). Superseded by FR-079 (bead bhn-h0b4.speckit.analyze). (Source: `test_recheck.py`; lead, 2026-12-03, D2.)",
@@ -22935,7 +22935,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 376,
+        "line": 387,
         "ref": "FR-036",
         "text_sha256": "32476269427b6697a0cc5f3e6bc6fbc8cb31c538c9e1a3419bd8cb882fdcecaf",
         "text": "**FR-036**: The recheck threshold MAY move earlier and MUST NOT move later than the baseline of FR-063. (Source: `test_recheck.py` `the_recheck_threshold_may_move_earlier_but_never_later`.)",
@@ -22948,7 +22948,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 378,
+        "line": 389,
         "ref": "FR-037",
         "text_sha256": "b473d4e4a96066a00feb556b3412a1a641b365bdbc88c1c8f77e92cef320c1f2",
         "text": "**FR-037**: Malformed stamp, decision or gate input MUST give one named finding on every path, in an envelope with `status: error`, as spec 008 FR-035 requires of malformed input (FR-064). Superseded by analyze (C7; bead bhn-h0b4.speckit.analyze): this spec defines no command line, so it names no exit code; a command that calls the service maps the envelope through spec 009's exit table. (Source: IR-087; RULE-08.)",
@@ -22961,7 +22961,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 383,
+        "line": 394,
         "ref": "FR-038",
         "text_sha256": "5771c0486757cb34251f15c56bceece18653315d9c5fa7f6e581e79840ceb2ef",
         "text": "**FR-038**: When verify finds a stale stamp, its finding MUST list the record inputs that changed since the stamp. The catalogue drops a separate `recheck.diff` tool, because the prototype's `stamp.py` has no diff mode. (Source: capability `design-recheck`; catalogue, `recheck.diff` dropped.)",
@@ -22974,7 +22974,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 389,
+        "line": 400,
         "ref": "FR-039",
         "text_sha256": "1d3f66c99349267097a37b4e3fb228119c28d41f489669ae31039435f699f8a6",
         "text": "**FR-039**: `selection.assess`, `flow.impact` and `recheck.verify` MUST be read tools, and `recheck.stamp` a write tool, each with stage-gate class `none`, described as spec 011 tool descriptors and bound in Phase 3. This spec MUST NOT specify their validation, policy check, audit, provenance, caching or telemetry. (Source: spec 011 FR-001, FR-006, FR-008; owner, 2026-11-28; owner, 2026-12-03, Q2.)",
@@ -22987,7 +22987,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 393,
+        "line": 404,
         "ref": "FR-040",
         "text_sha256": "ad8c8aeef159638a6d3f75fd8142d4bb23ec63d1d3526fa4595461ce800c033e",
         "text": "**FR-040**: A service whose work exceeds the synchronous budget MUST return a job through spec 004. (Source: ADR-0018; spec 004.)",
@@ -23000,7 +23000,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 395,
+        "line": 406,
         "ref": "FR-041",
         "text_sha256": "09e5d54645c8513bcac42b3674210081641573b5256e3ed1659146a7198c06a1",
         "text": "**FR-041**: Every bound this spec needs MUST be a fixed, named constant with one definition, listed in FR-061. None is a setting or a limit-registry entry, and no `impact` table is added to `contracts/config/benchhand.tsp`. No key of this spec ever shipped, so none is retired. Superseded by the ADR-0024 amendment of 2026-12-06 and ADR-0026 decision 3 (analyze; bead bhn-h0b4.speckit.analyze). (Source: ADR-0024 §2.)",
@@ -23013,7 +23013,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 401,
+        "line": 412,
         "ref": "FR-042",
         "text_sha256": "c056b8a31d9baea811d1962cc84d2dd5b623349dd68825b9828081fc684cc607",
         "text": "**FR-042**: Every finding MUST carry spec 008's finding shape, and every result MUST be spec 008's envelope. (Source: spec 008; constitution V.)",
@@ -23026,7 +23026,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 406,
+        "line": 417,
         "ref": "FR-043",
         "text_sha256": "451abf091a5cace6bb86474e0fe019937c252a536f97e0e261c55fdbb6de49c6",
         "text": "**FR-043**: The proposed recheck threshold of FR-026 MUST be in the form spec 001's flow engine reads at the next transition. The engine applies it only when it lowers `recheck_from`, and writes a decision record when it does. This spec MUST NOT provide a writer of `recheck_from`. (Source: owner, 2026-12-03, Q3; spec 001, the flow engine as the only writer of the flow state; IR-083.)",
@@ -23039,7 +23039,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 410,
+        "line": 421,
         "ref": "FR-044",
         "text_sha256": "e82b27dabe034222157b4f00e75583088d150d74fef39c200f2a13e5ec1f2634",
         "text": "**FR-044**: This spec MUST produce the selection-currency fact: `current` is true when the recorded assessment's digest equals the digest of the current selection inputs. It is absent when no assessment is recorded, or when the current digest can't be computed (FR-069). The fact fills the optional `current` field of `SelectionFacts` that spec 001 adds, and `layout_freeze` requires it under a `has()` guard, so a missing fact fails the gate and never passes it. Superseded by FR-069 (bead bhn-h0b4.speckit.analyze). (Source: owner, 2026-12-03, Q5; spec 001 FR-060; constitution V.)",
@@ -23052,7 +23052,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 419,
+        "line": 430,
         "ref": "FR-045",
         "text_sha256": "07cc398537bbfa7b675018e2bdb385c430a0102a7d9533e03bd5ff46b22d2143",
         "text": "**FR-045**: The recheck stamp MUST be tool state outside the record, at `.benchhand/recheck.json`. It MUST NOT be written under `design/`. It MUST be written only while holding the project lock (spec 003 FR-069). A new stamp MUST replace the current one atomically at that same path: the new bytes go to a temporary file in `.benchhand/` under a fresh name, which is then renamed over `recheck.json` in one step. A reader MUST see either the old stamp whole or the new one whole. (Source: lead, 2026-12-03, D2; spec 003 FR-003; spec 001 FR-061; review round 1.)",
@@ -23065,7 +23065,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 425,
+        "line": 436,
         "ref": "FR-046",
         "text_sha256": "57a9922beca283cc6bbe4c013fed16fd58ca678ab51c40983ab3a22cde1c65fd",
         "text": "**FR-046**: A reopened selection MUST be confirmed again by a design decision the user makes in chat before the gate. The user first reviews a fresh assessment report (FR-069). The design-decision tool records it by calling this spec's confirmation (FR-049). Once it is recorded, the currency fact is true and `layout_freeze` is not blocked by the selection. (Source: owner, 2026-12-03, D3; ADR-0019 §3.)",
@@ -23078,7 +23078,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 432,
+        "line": 443,
         "ref": "FR-047",
         "text_sha256": "6b80f931e073f91773d9820b98a0db5cd07e77b20292fa6a2557d8fb63aa4573",
         "text": "**FR-047**: A stamp MUST be refused with `recheck.decision_not_staged` until the gate decision that approves the stage, and the stage advance it approves, are both in the index. The stamp MUST bind that staged decision (FR-032). (Source: RULE-35; IR-087; review round 1.)",
@@ -23091,7 +23091,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 435,
+        "line": 446,
         "ref": "FR-048",
         "text_sha256": "17e04ae27bf0426b494561b90661c6a7db26f33f7b3c9b7c50f9ee1f2e76fb46",
         "text": "**FR-048**: A stamp MUST hold a manifest that maps each record file of the tree it stamped, by project-relative path, to its Git blob id (`blob`) and the SHA-256 of its bytes (`sha256`), as FR-079 says. When a path's `blob` differs, or a path is added or deleted, verify MUST list each added, edited and deleted path (FR-038), cut as FR-052 says. Superseded by FR-079 (bead bhn-h0b4.speckit.analyze). The manifest's entry count MUST be bounded by the fixed constant `RECHECK_MAX_MANIFEST_ENTRIES` (FR-061), and a tree past it MUST be refused, never stamped with a partial manifest. Superseded by analyze (SEC-003, SEC-005; bead bhn-h0b4.speckit.analyze). (Source: FR-038; lead, review round 1.)",
@@ -23104,7 +23104,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 446,
+        "line": 457,
         "ref": "FR-049",
         "text_sha256": "4796bceba579167f00feea7d3c0a34579aae8c25802e0982b8f98997e205cdf8",
         "text": "**FR-049**: The confirmation MUST take the digest of the selection assessment report the user reviewed. Holding the project lock (spec 003 FR-069), it MUST re-run the assessment on the current record. It MUST refuse, writing nothing, with `selection.confirm_stale` when the new report's digest differs from the reviewed one, and with `selection.confirm_ineligible` when the chosen candidate is ineligible in the new report. Otherwise it MUST give the write of that assessment with its input digest, `status: confirmed` and the decision, published as FR-051 says. (Source: FR-002; FR-018; owner, 2026-12-03, D3; lead, review round 1.)",
@@ -23117,7 +23117,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 455,
+        "line": 466,
         "ref": "FR-050",
         "text_sha256": "a8012fb3859cd23f92e0d9b5edc1048526f95cc8982af1a5b79c897c7bcbbc12",
         "text": "**FR-050**: `report_sha256` MUST be the digest, through spec 007's `fingerprints.digest`, of the report payload with the `report_sha256` field left out. It is attached after hashing, so `selection.assess` and the confirmation compute it the same way. (Source: FR-018; FR-049; review round 2.)",
@@ -23130,7 +23130,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 458,
+        "line": 469,
         "ref": "FR-051",
         "text_sha256": "0b5c70ee5b60838b046357dda1ba5be6f6a3c3610c71cdbdbf70778a05782602",
         "text": "**FR-051**: The confirmation MUST validate the reviewed digest and the candidate under the project lock (spec 003 FR-069) before either write is published. The design decision and the selection write MUST be written together as one record transaction through spec 001's write boundary (its FR-061), or not at all. A refusal MUST leave neither the decision nor the selection write behind. (Source: spec 001 FR-061; owner, 2026-12-03, D3; review round 2.)",
@@ -23143,7 +23143,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 462,
+        "line": 473,
         "ref": "FR-052",
         "text_sha256": "d333b64fa1eeeccefbf6d3e7387e4063819cca77df1efeb55fbb105358d1dac4",
         "text": "**FR-052**: When verify's changed paths exceed the fixed constant `RECHECK_MAX_CHANGED_INPUTS` (FR-061), it MUST keep the first paths in sorted order by project-relative path, and MUST report the count of the paths it left out. The cut applies to the finding only: the comparison runs on the whole manifest. Superseded by analyze (SEC-005; bead bhn-h0b4.speckit.analyze). (Source: FR-038; FR-048; review round 2.)",
@@ -23156,7 +23156,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 470,
+        "line": 481,
         "ref": "FR-053",
         "text_sha256": "f06d7c53e40dc7220c73139e833d81584935374697c55987a1654f36ee51e61f",
         "text": "**FR-053**: The selection digest's scope MUST be the one FR-067 defines. That includes the occurrence-to-part bindings the resolver of FR-025 reads for the selection, and the evidence the rules of FR-010, FR-013 and FR-015 read. FR-067 gives the test of each layer. A second test MUST show that changing only an occurrence binding changes the digest and makes the old assessment not current. Superseded by FR-067 (bead bhn-h0b4.speckit.analyze). (Source: critique C1; FR-001; FR-044.)",
@@ -23169,7 +23169,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 477,
+        "line": 488,
         "ref": "FR-054",
         "text_sha256": "cd9ed108e100f310d5aed90d338063d25a704a19934990a0a232656ccfb4e22c",
         "text": "**FR-054**: The confirmation's decision MUST name one part's decision and one candidate in it. The candidate is eligible only when the recomputed report lists it under that part's decision with status `final`, and FR-068 holds for that decision. Superseded by FR-068 (bead bhn-h0b4.speckit.analyze). Each of these MUST give `selection.confirm_ineligible`, with neither write published (FR-051): - a conditional or an eliminated candidate; - a candidate the report doesn't list; - a candidate listed under another part. A recorded final choice whose candidate is `eliminated` in the current report MUST give `selection.choice_eliminated` in the report, so `selection.assess`, the refresh and the confirmation all carry it. That finding is the block of FR-009. (Source: critique C2; checklist rules CHK003, CHK004; FR-009; FR-049.)",
@@ -23182,7 +23182,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 490,
+        "line": 501,
         "ref": "FR-055",
         "text_sha256": "ee3d44111428394c435013cccb8ffc2d2ae47252ee97d73d447b8470f4c1c272",
         "text": "**FR-055**: The refresh MUST hold the project lock from its read of `selection.yaml` through its write (spec 003 FR-069). It runs after the advance's record transaction is done, so the advance MUST stay committed whatever the refresh's outcome. It returns its plan (`unchanged`, `assessed`, `reopened` or `absent`) with its findings, and spec 001's engine adds them to the result of the committed advance. A refused refresh writes nothing and leaves the record as it was, and the currency fact follows FR-069. Superseded by FR-069 (bead bhn-h0b4.speckit.analyze). The next advance runs the refresh again, and a confirmation (FR-049) re-runs the assessment. With no `manufacturing/selection.yaml` the refresh MUST give `absent`, write nothing and never write a placeholder, and the currency fact stays absent. (Source: critique C4; checklist data CHK004 to CHK006; research R3.)",
@@ -23195,7 +23195,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 500,
+        "line": 511,
         "ref": "FR-056",
         "text_sha256": "cbd6f1e8bcff020138d7e782c944d05037bc83a0a0230eaafd090e4c6ba7dc4a",
         "text": "**FR-056**: Impact MUST compute the change set, the stale lists, the proposed recheck threshold and the affected parts from the whole comparison, before any cut. The in-process `ChangeImpact`, which list item 16's affected-items rule and spec 001's engine read, MUST never be cut. Only the `flow.impact` payload is cut. Each list and map in it is sorted by its key (subject key, obligation id, evidence id or PN) and keeps its first `IMPACT_MAX_ENTRIES` entries (FR-061). `truncated` names each cut list with the count left out. A reader of the payload MUST treat a non-empty `truncated` as an incomplete result, never as proof that an omitted item is unaffected. (Source: critique C3; checklist rules CHK015; FR-027; FR-028.)",
@@ -23208,7 +23208,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 507,
+        "line": 518,
         "ref": "FR-057",
         "text_sha256": "1c25d613665400f7a85f5d63cb6f57842c7bf22d755c6d7d6db6e4532bf2b9e5",
         "text": "**FR-057**: A change set key MUST be a subject key of spec 007's `fingerprints.subject_key`: a PN, an interface id, `op:<assembly operation id>`, a requirement id, or `product`. A subject only on the later side is an addition (FR-027). A subject only on the earlier side MUST be listed as a removal. A removal counts toward `status` and toward the threshold of FR-058 with every domain the earlier side recorded for it. An addition counts toward `status` only. `unchanged` is the one name for a comparison that reads both sides in full and finds no changed domain, no addition, no removal and no changed selection input. When it can't read a side, the comparison is `incomplete` (FR-070). Superseded by FR-070 (bead bhn-h0b4.speckit.analyze). (Source: checklist api CHK010, CHK014, rules CHK014; `fingerprints.py` `subject_key`.)",
@@ -23221,7 +23221,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 517,
+        "line": 528,
         "ref": "FR-058",
         "text_sha256": "f15c17caed20aa9aef83667e35e77399007ed8b022cd5860cb4027415b2f7ac3",
         "text": "**FR-058**: The proposed recheck threshold MUST be the earlier of the recorded `recheck_from` and the earliest reopened stage at or before `flow.stage`. A stage reopens when its `recheck_domains` names a domain that changed on a subject of both sides or on a removal. A stage later than `flow.stage` reopens nothing, because its checks haven't run, and an addition reopens no stage. `proposed_recheck_from` MUST be absent when no domain changed, or when no `recheck_from` is recorded and no stage at or before `flow.stage` reopens. (Source: checklist rules CHK016; FR-026; R7.)",
@@ -23234,7 +23234,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 523,
+        "line": 534,
         "ref": "FR-059",
         "text_sha256": "039bdac58ca71e2431e45a84da2696a20b09fb467dfbe4f98d1a7e92dbf7fcdc",
         "text": "**FR-059**: When a project guideline file is refused on either side, impact MUST carry the loader's finding and report the comparison as FR-070 says. Superseded by FR-070 (bead bhn-h0b4.speckit.analyze). (Source: checklist rules CHK019; Edge Cases; constitution V.)",
@@ -23247,7 +23247,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 528,
+        "line": 539,
         "ref": "FR-060",
         "text_sha256": "94f6cd0c92a7ba4b13a96a5db4c4e6c048ee8120d1f88a35c2ad02803e7c203a",
         "text": "**FR-060**: Stamp and verify MUST each read one Git snapshot. Both first resolve HEAD to one commit, which FR-063's baseline uses, and staged mode checks that HEAD didn't move as FR-073 says. Staged mode then takes the index as one tree with `git write-tree`, which adds tree objects to the object store and changes nothing else. Committed mode takes that commit's tree. Every path list and file MUST come from that tree by object id, never from the moving names `:<path>` or `HEAD:<path>`. An index with unmerged entries, or a ref that exists but doesn't resolve, MUST give `recheck.snapshot_unavailable`. An unborn HEAD is not an error (FR-073). Superseded by FR-073 (bead bhn-h0b4.speckit.analyze). - The record files are the tracked files under the project's record folder in that tree. `.benchhand/` is outside the folder, and a file Git ignores is never listed and never stray. - The stray-file check of FR-034 MUST run in staged mode only, over the untracked files Git doesn't ignore under the record folder. - Committed mode MUST NOT read the working tree, so a working-tree edit never changes its verdict. (Source: security review SEC-001, SEC-006; checklist data CHK013; FR-034; FR-035.)",
@@ -23260,7 +23260,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 543,
+        "line": 554,
         "ref": "FR-061",
         "text_sha256": "eecf3160690f12182ddbbbc2a90087a3b480c27a140835e3399edb0bb4022cbe",
         "text": "**FR-061**: Each bound is a fixed constant with one definition. The values are estimates, and the review gate measures them: - `IMPACT_MAX_ENTRIES`, 1,000 entries per list of the `flow.impact` payload (FR-056), in `benchhand_core.record.impact.limits`; - `RECHECK_MAX_CHANGED_INPUTS`, 100 paths in verify's stale finding (FR-052); - `RECHECK_MAX_MANIFEST_ENTRIES`, 20,000 record files in one snapshot (FR-048); - `RECHECK_MAX_FILE_BYTES`, 64 MiB for one record file, and `RECHECK_MAX_READ_BYTES`, 1 GiB for every file of one snapshot; - `RECHECK_DEADLINE_S`, 30 s for all Git calls of one stamp or verify. The project lock keeps its own bounded wait (ADR-0026). The five recheck constants are in `benchhand_core.recheck.limits`. Stamp and verify MUST hold the path count while Git lists the tree and check the file sizes Git lists before they read any file (FR-072). They read each file through `env.probe.run_probe`, with output capped at the listed size and the time left of the deadline, and a blob of size 0 isn't read (FR-072). Past a work bound or the deadline, the Git child is ended and the call gives `recheck.read_limit` naming the bound. No manifest, no verdict and no stamp is produced. The display cap `RECHECK_MAX_CHANGED_INPUTS` is not a work bound (FR-052, FR-072). Superseded by FR-072 (bead bhn-h0b4.speckit.analyze). (Source: security review SEC-003, SEC-005; checklist data CHK015, CHK017; ADR-0024 amendment of 2026-12-06.)",
@@ -23273,7 +23273,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 564,
+        "line": 575,
         "ref": "FR-062",
         "text_sha256": "ed2cebd7b10f6cc19d95299eb83e41fb5ab2dd76447750f46fbe23d80ee9ebb4",
         "text": "**FR-062**: The stamp MUST assess the bytes it stamps: its evidence assessment reads the blobs of the pinned index snapshot, never the working tree (FR-071). Verify compares manifests by blob object id and never parses a guideline. A refused guideline file is judged by its blob like any other file, so verify has no `incomplete` status (FR-070). A blob verify can't read gets the read refusal of FR-061. Superseded by FR-071 (bead bhn-h0b4.speckit.analyze). The packet MUST be spec 007's `EvidenceAssessment` of the version the staged record names: its `version` and `manifest_sha256` match, and its `build_staleness` is `computed`. FR-033's terms are defined over that assessment: - an obligation is due when its `stage` is at or before the stamped stage in the flow's stage order; - a due unknown check is a due obligation whose result is `unknown`, `not_assessed`, `planned` or `stale`; - a partial changed-only check is an assessment with `complete: false`; - a blocking result is a due obligation whose result is `fail`, or any entry in `critical`. Each gives `recheck.packet_refused`, naming the obligation or the field, and no stamp is written. (Source: security review SEC-002; checklist rules CHK022; contract `record/evidence-assessment`.)",
@@ -23286,7 +23286,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 582,
+        "line": 593,
         "ref": "FR-063",
         "text_sha256": "2e311dda813eeb6b5b8ab25da3f89b6c5b4fc3e7ff73facd09e8f332e8f428b0",
         "text": "**FR-063**: The baseline threshold MUST be the `flow.recheck_from` of the baseline commit. That is HEAD in staged mode and HEAD's first parent in committed mode, each resolved once (FR-060). - With no baseline commit, or no product record in it, there is no baseline and no raise to check. A first commit in committed mode, which has a judged tree and no parent, and an unborn HEAD in staged mode are this case. A committed verify on an unborn HEAD has no tree to judge and refuses with `recheck.no_target` (FR-077). Superseded by FR-077 (bead bhn-h0b4.speckit.analyze). - A baseline product record that can't be read, or lacks a known `recheck_from`, MUST give `recheck.baseline_unreadable`. - Verify MUST check for a raise before it decides whether a stamp is needed. A judged `recheck_from` later than the baseline's gives `recheck.threshold_raised`. The earlier of the two decides whether the stage is at or after the threshold. - A judged product record without a known `recheck_from` gives `recheck.threshold_missing`. - A stamp passes the stage check when its stage equals `flow.stage`, or is the stage just before it in the flow's stage order, the gate just passed. An earlier stage, a later one, or a stage below `recheck_from` gives `recheck.stamp_stage`. (Source: security review SEC-004; checklist rules CHK023, CHK024; `test_recheck.py`.)",
@@ -23299,7 +23299,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 600,
+        "line": 611,
         "ref": "FR-064",
         "text_sha256": "7eef72fbbb881a50da647833081d5350d0d2c36d725f81cc99e0b730431a7c1b",
         "text": "**FR-064**: Each service MUST return spec 008's envelope as follows. A malformed input is `status: error` (spec 008 FR-035). - `selection.assess`: `status: ok` with the `record/selection-assessment` payload. A record that fails its schema or has an unsupported version gives `status: error` with the loader's finding. - `flow.impact`: `status: ok` with the `record/change-impact` payload, also when its `status` is `incomplete` (FR-070). A `since_version` that names no sealed version, as in every call in a project with none, gives `status: refused` with `impact.version_unknown`. - `recheck.stamp`: `status: ok` with the written `record/recheck-stamp` as its payload. A refusal of FR-033, FR-047, FR-071 or FR-073 gives `status: refused` with one finding and writes nothing. Superseded by FR-071 and FR-073 (bead bhn-h0b4.speckit.analyze). - `recheck.verify`: `status: ok` with the `recheck/verify` payload. Its verdict is `pass` when the payload's status is `pass` or `not_required`, and `fail`, with the finding, when it is `fail`. A HEAD that moves during capture gives `status: refused` with `recheck.snapshot_moved` (FR-073). A committed verify on an unborn HEAD gives `status: refused` with `recheck.no_target` and no verdict (FR-077). - For stamp and verify, malformed input, a read limit or an unavailable snapshot gives `status: error` with one finding and no payload, as does git missing, with `recheck.git_unavailable`. Each tool's contract MUST carry an example of a success and one of a refusal or an error. (Source: critique C7; checklist api CHK003, CHK004, CHK006; spec 008 FR-034, FR-035.)",
@@ -23312,7 +23312,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 619,
+        "line": 630,
         "ref": "FR-065",
         "text_sha256": "f8abdc701ba44a569aae8467c34f1f9ca6e9fe07012eaf5c42588bb98fe76ad0",
         "text": "**FR-065**: This spec's own finding codes MUST be these, each with severity `error`. A record, inventory or guideline problem keeps the code of the spec that owns its loader (specs 005, 006 and 007). - Selection: `selection.assessment_stale`, `selection.choice_eliminated`, `selection.confirm_stale`, `selection.confirm_ineligible` and `selection.occurrence_unresolved` (FR-025; IR-068). - Impact: `impact.version_unknown`. - Recheck: `recheck.git_unavailable`, `recheck.snapshot_unavailable`, `recheck.snapshot_moved`, `recheck.comparison_incomplete`, `recheck.read_limit`, `recheck.decision_not_staged`, `recheck.packet_refused`, `recheck.stamp_missing`, `recheck.stamp_stale`, `recheck.stamp_stage`, `recheck.threshold_missing`, `recheck.threshold_raised`, `recheck.baseline_unreadable`, `recheck.stray_file`, `recheck.no_target` and `recheck.malformed`. Superseded by FR-070, FR-071 and FR-073 (bead bhn-h0b4.speckit.analyze). (Source: checklist api CHK005; spec 008.)",
@@ -23325,7 +23325,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 637,
+        "line": 648,
         "ref": "FR-066",
         "text_sha256": "bfcce39e9d61e7a8dd6261d6d06625c6dca51ce32bfd58f8218e02854a878385",
         "text": "**FR-066**: A missing use-case fact could change the choice or safety when its open question has `material_to_choice` or `safety_relevant` set (contract `record/requirements`), as spec 007's use-case assessment reads them. Each such question MUST keep the recommendation conditional (FR-008). The route families of FR-017 MUST be the closed list `additive`, `hybrid`, `machined`, `purchased` and `sheet`, one constant in the rules module. Each route kind maps to a family as the ported `test_selection.py` cases fix it. (Source: checklist rules CHK007, CHK008; `test_selection.py`.)",
@@ -23338,7 +23338,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 646,
+        "line": 657,
         "ref": "FR-067",
         "text_sha256": "48a4b650cf6cbe4c05d77b0714336734af0eeca33c7a9ef6f91d6948593c34d7",
         "text": "**FR-067**: The selection digest MUST cover every record value that the assessment rules (FR-007 to FR-017, FR-066) read. Metadata that only displays or diagnoses the recorded choice MUST be left out by name: the confirmation and the recorded choice (`status` and `recommendation`) and the recorded assessment metadata (`assessment`). The report's `recorded` field and FR-054's `selection.choice_eliminated` finding read that metadata. Each layer has its own test: - the rules layer: changing any field outside `DIGEST_SCOPE` leaves `input_sha256` and every rule output (`use_case`, `decisions` and each `recommendation`) unchanged; - the display layer: changing only the named metadata leaves `input_sha256` unchanged and changes no field of the report other than `recorded`, the `selection.choice_eliminated` finding, the `selection.assessment_stale` finding and `report_sha256` (FR-075). Superseded by FR-075 (bead bhn-h0b4.speckit.analyze). (Source: review r1 of PR #332, finding 1; FR-001; FR-053; FR-054.)",
@@ -23351,7 +23351,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 660,
+        "line": 671,
         "ref": "FR-068",
         "text_sha256": "919f0b23d6b8c7ea3125efd87497dd97fa69c62612715ad8cd1fd7cd3387fbf1",
         "text": "**FR-068**: The confirmation MUST write only when the chosen candidate is `final` in the recomputed report (FR-054) and the recommendation of its decision isn't conditional. A decision-level condition, such as an unassessed or incomplete use case (FR-008) or an open question with `material_to_choice` or `safety_relevant` set (FR-066), MUST give `selection.confirm_ineligible` with neither write published, even when the reviewed digest matches. A confirmation test MUST port the oracle case `an_unassessed_use_case_allows_only_a_conditional_report` (`test_selection.py` lines 126 to 139). Its feasible candidate under an unassessed use case gets no write when the reviewed digest matches. (Source: review r1, finding 2; FR-008, FR-049, FR-054 and FR-066.)",
@@ -23364,7 +23364,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 668,
+        "line": 679,
         "ref": "FR-069",
         "text_sha256": "a257d6ca4917996871eff64e604c2384e54f0f484bd8f4dcb1555af422a1e3a9",
         "text": "**FR-069**: A refused refresh MUST write nothing and leave the record as it was. The currency fact is then computed as usual (FR-044): true when the recorded assessment's digest still equals the digest of the current inputs, and false when it doesn't. Apart from FR-044's case of no recorded assessment, the fact MUST be absent only when the failure means the current digest can't be computed, such as a record that fails its schema. An absent fact fails `layout_freeze` closed. A reopened selection MUST be confirmed only after a fresh `selection.assess` and the user's review of that report. A confirmation that cites a digest reviewed before the inputs changed gets `selection.confirm_stale` (FR-049, FR-050). (Source: review r1, finding 3; FR-044; FR-046; FR-055.)",
@@ -23377,7 +23377,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 675,
+        "line": 686,
         "ref": "FR-070",
         "text_sha256": "64666d815f48d208a0bd653c74c6f4fb2019039987ed2bcb175cab4399ddc606",
         "text": "**FR-070**: When impact can't read a side, it MUST report `status: incomplete`. That is the case when a project guideline file is refused on either side, or when a selection side's inputs can't be read (FR-022). Impact MUST NOT report a domain change it hasn't proved, and MUST NOT report `unchanged`. `incomplete` lists each unread input by project-relative path, with the subjects it might affect: - a guideline file: every part whose route resolves to the profile of that file, whether or not the part's current `source` already holds a guideline set. None of those parts' evidence is a carry-forward candidate; - a selection input: every part that has a decision on either side. Carry-forward stays as computed, because no fingerprint domain reads the selection. The result's `recheck` is `incomplete` for a window of stages: each stage at or before `flow.stage` whose `recheck_domains` names a domain that an unread input feeds, `source` for a guideline file. The result carries `recheck.comparison_incomplete`, which names the subjects it couldn't read. `proposed_recheck_from` still comes only from proved changes (FR-058), and impact invents no `source` change. A gate or reader that needs a recheck verdict MUST treat a stage in the window as not passed, never as needing no recheck, and MUST NOT take `incomplete` as proof that a listed subject is unaffected. The next comparison, with every input readable, decides as usual. A selection side that can't be read opens the window of FR-076. Superseded by FR-076 (bead bhn-h0b4.speckit.analyze). A test MUST show that an unreadable guideline gives an incomplete verdict with its window. A gate over that window MUST NOT pass. (Source: review r1, finding 4, and the lead's rulings on it; FR-022; FR-056 to FR-059.)",
@@ -23390,7 +23390,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 696,
+        "line": 707,
         "ref": "FR-071",
         "text_sha256": "ebbc2e53c5563bc750911a74c89155c0bdc27a555de81fd8fd19dfbb6ba38d76",
         "text": "**FR-071**: The stamp's evidence assessment MUST read its inputs as blobs of the pinned index snapshot (FR-060), by object id, and never the working tree. An unstaged edit, or an edit made and undone during the assessment, then can't change the result, so the stamp takes no second snapshot and compares nothing with the working tree. A stray file still refuses the stamp, with `recheck.stray_file` (FR-060). A test MUST show that an edit made and undone during the assessment doesn't change the result. (Source: review r1, finding 5; security review SEC-002; FR-062.)",
@@ -23403,7 +23403,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 702,
+        "line": 713,
         "ref": "FR-072",
         "text_sha256": "17b58b9b04d052aa047076028084e9e2adc30e703b23dfa0b028718d3fc73a87",
         "text": "**FR-072**: Each work bound of FR-061 MUST hold while Git lists the tree, not only after the list is read: - the snapshot's listing and the staged stray-file scan each stop after `RECHECK_MAX_MANIFEST_ENTRIES` + 1 entries, and reaching that last entry gives `recheck.read_limit`; - a blob that Git lists with size 0 is taken as empty without a read, so no read has an output budget of 0. \"No manifest, no verdict and no stamp\" applies past a work bound only: the manifest entries, the bytes of one file and of the snapshot, and the deadline. The display cap `RECHECK_MAX_CHANGED_INPUTS` shortens verify's stale finding, and verify still returns its verdict (FR-052). (Source: review r1, finding 6; security review SEC-003; FR-052; FR-061.)",
@@ -23416,7 +23416,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 711,
+        "line": 722,
         "ref": "FR-073",
         "text_sha256": "40abfbe1ce5766b2de43d67e94088641492ab345809ad3e5b78d700c6efec77c",
         "text": "**FR-073**: Staged capture MUST read HEAD, then take the index tree, then read HEAD again. When the second read differs from the first, as in a branch switch during capture, the call MUST refuse with `recheck.snapshot_moved` and write nothing. - An unborn HEAD, on a branch with no commit yet, is not an error. In staged mode it means there is no baseline, so FR-063's no-baseline path applies. In committed mode there is no tree to judge, so verify refuses with `recheck.no_target` (FR-077). Superseded by FR-077 (bead bhn-h0b4.speckit.analyze). - A ref that exists but doesn't resolve MUST give `recheck.snapshot_unavailable` (FR-060). Tests MUST cover a branch switch during capture, a first commit in staged mode, a first commit in committed mode, and a broken ref. (Source: review r1, finding 7; security review SEC-001, SEC-004; FR-060; FR-063.)",
@@ -23429,7 +23429,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 722,
+        "line": 733,
         "ref": "FR-074",
         "text_sha256": "17209b07e34c7486ba7390e4bc2227f8a8e22d1f122cac0b836083d1ff13d9f2",
         "text": "**FR-074**: The handoff to spec 001 MUST be as follows: - `SelectionFacts.current` is an optional boolean, not `Presence`. An absent fact is unavailable, and `layout_freeze` fails closed (FR-044, FR-069); - the `layout_freeze` guard ships in a new profile revision, and the pinned legacy profile doesn't change (spec 001 FR-002, FR-075); - `FlowStage.recheck_domains` (bead `bhn-mol-g7o.14`) is a prerequisite, and the engine's side is bead `bhn-mol-g7o.15`. Each stage's `recheck_domains` data ships in the new profile revision too (FR-078). (Source: review r1, finding 8; FR-043; FR-044; FR-058.)",
@@ -23442,7 +23442,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 734,
+        "line": 745,
         "ref": "FR-075",
         "text_sha256": "20ee030d70ed617bd3d8f6ffae074059b71bc05a7cbfc8a436cd8b476dc8a161",
         "text": "**FR-075**: FR-067's display-layer test MUST allow `selection.assessment_stale`. When only the recorded digest changes from matching to mismatching, the report gains that finding (FR-005), and the input digest still leaves the recorded metadata out. The case comes from `test_selection.py` lines 282 to 294, `a_recorded_assessment_goes_stale_when_its_inputs_change`. The test MUST check that `input_sha256` is unchanged and that `selection.assessment_stale` is present. (Source: review r2 of PR #332, finding 1, with FR-005 and FR-067.)",
@@ -23455,7 +23455,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 740,
+        "line": 751,
         "ref": "FR-076",
         "text_sha256": "54c5ece3c478bfb6ad0115af7f3a9fa3479f8ee2496957221e688008a13d1abf",
         "text": "**FR-076**: When either selection side can't be read (FR-022), the comparison MUST fail closed. The result's `recheck` is `incomplete`, and its window covers every stage whose gate reads the selection: in the hybrid fixture, the stage that `layout_freeze` gates. The result carries `recheck.comparison_incomplete`, which names the selection input. With the earlier side unread, the current digest can still match and the currency fact can still be true (FR-044), so only the window stops the gate. Carry-forward stays as FR-070 computes it, and impact invents no `source` change. Tests MUST cover each side: an unreadable earlier side with a matching current digest, and an unreadable current side. In each, the result is `incomplete` with the window, and the gate over it doesn't pass. (Source: review r2, finding 4, and the lead's rulings on it, with FR-022, FR-044, FR-069 and FR-070.)",
@@ -23468,7 +23468,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 749,
+        "line": 760,
         "ref": "FR-077",
         "text_sha256": "727538c02cec86e1e454710bdec4026addf2e5cc4f6545f7c40dcf1f44639853",
         "text": "**FR-077**: Verify MUST tell an unborn branch apart from a first commit: - in committed mode, an unborn HEAD has no committed snapshot to judge. Verify MUST refuse with `recheck.no_target`, as `status: refused` with no verdict, so the result never counts as passing; - in committed mode, a first commit has a judged tree and no parent, so FR-063's no-baseline path applies; - in staged mode, an unborn HEAD takes FR-063's no-baseline path, as before. Tests MUST show that a committed verify on an unborn HEAD refuses with `recheck.no_target` and gives no verdict, and that verify of a first commit judges its tree with no raise check. (Source: review r2, finding 7, with FR-060, FR-063, FR-064 and FR-073.)",
@@ -23481,7 +23481,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 758,
+        "line": 769,
         "ref": "FR-078",
         "text_sha256": "8689e50f5120e74a6085514e4531def74369a36e6389241723ace7a6eda37fcf",
         "text": "**FR-078**: Each stage's `recheck_domains` data, and B5's swap from the test flow to it, MUST go in the new profile revision of FR-074. The shipped legacy `flow.yaml` stays pinned and unchanged (spec 001 FR-002, FR-075), because domains added to it would change which edits reopen checks in existing projects. (Source: review r2, finding 8, with FR-074 and D1.)",
@@ -23494,7 +23494,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 762,
+        "line": 773,
         "ref": "FR-079",
         "text_sha256": "537390d18c872b7b9277e512f04e5f6c1e9583d91209c0b17d9775046c50c8f0",
         "text": "**FR-079**: Each stamp manifest entry MUST hold two fields: - `blob`: the Git object id of the file's blob, as Git reports it, in the repository's own hash algorithm; - `sha256`: the SHA-256 of the file's raw bytes, kept for evidence and display. `recheck.verify` MUST compare `blob` values only, path by path, and never `sha256`. Verify keeps its statuses `pass`, `not_required` and `fail`, and gains no `incomplete`. The stamp holds no `record_sha256`. Tests MUST stamp and verify in a SHA-1 repository and in a SHA-256 repository made with `git init --object-format=sha256`. The SHA-256 case is skipped when the installed Git doesn't support that format. (Source: review r2's new contradiction and the lead's ruling on it, with FR-035, FR-048 and FR-062.)",
@@ -23507,7 +23507,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 794,
+        "line": 805,
         "ref": "SC-001",
         "text_sha256": "f948d789768dd57cced2e85bd39e3b2eb63b689f0e3f60a1d7313980a8b853cb",
         "text": "**SC-001**: Spec 001's end-to-end test runs with this spec's refresh in place of its stub, and `git grep 'STUB(bhn-58gb)'` returns nothing.",
@@ -23520,7 +23520,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 796,
+        "line": 807,
         "ref": "SC-002",
         "text_sha256": "61a36beeed174488693a87579d94241bd0e34e2049279cf282c05beaa4157fd1",
         "text": "**SC-002**: An empty synthetic project goes from `intent` to `layout` with 0 placeholder records or digests (IR-077).",
@@ -23533,7 +23533,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 798,
+        "line": 809,
         "ref": "SC-003",
         "text_sha256": "f5531d06c0a8f4578ff2703ff6042c1244eaad430d4681ccfe6abaee190aedf5",
         "text": "**SC-003**: Every ported case passes: 37 selection, 61 impact, 28 guideline staleness and 61 recheck cases, or each one not ported is listed with its reason.",
@@ -23546,7 +23546,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 800,
+        "line": 811,
         "ref": "SC-004",
         "text_sha256": "8b5f36090f3da255bd1e8847a345fc261ba27729b4a5f6e0a6a0adadf69ca4e4",
         "text": "**SC-004**: The acceptance test of each register entry this spec closes (IR-065, IR-066, IR-067, IR-068, IR-070, IR-077, IR-080, IR-083, IR-087) passes. IR-083's runs in spec 001's end-to-end test through the swap `bhn-58gb`.",
@@ -23559,7 +23559,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 803,
+        "line": 814,
         "ref": "SC-005",
         "text_sha256": "133ac6b5011b430f1fa8ce7026896103fa37423f919ccc1d3a1994ca59826339",
         "text": "**SC-005**: In 100% of the read-only cases, the record tree's digest is unchanged after `selection.assess` or `flow.impact`.",
@@ -23572,7 +23572,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/013-selection-change-impact/spec.md",
-        "line": 805,
+        "line": 816,
         "ref": "SC-006",
         "text_sha256": "a349e7534a5d359010951167b92bfb134ce1f66ff7934261ed50b136cb978729",
         "text": "**SC-006**: 0 crashes on the malformed-input cases: each gives one named finding.",

@@ -16,17 +16,25 @@ host discovered a provider's; those bundles go beside the list. A bundle carries
 (ADR-0026).
 
 Write authority and provenance are separate (FR-043, FR-058). The call's ``package`` and ``provider`` roots are where
-the stamp names the files read from the installed packages: ``package`` is ``benchhand_core`` and the packaged CEL
-profiles, and ``provider`` the ``site-packages`` that holds every other distribution, so neither authorizes a write. Only ``PACKAGED_RULES`` and the folder of a policy
-provider the host discovered do: one whose manifest declares the ``policy`` kind, listed in the user's settings or
-registered by an entry point, found by ``policy_folders``, the edge's discovery, only when the root is no project's
-and no benchhand's. A provider folder that holds a root of the call authorizes nothing, so a manifest placed at the
-top of ``site-packages``, or above it, can't open every distribution. Any other folder under the ``package`` or
-``provider`` root is ``rules.compile.not_policy_provider``, and nothing is listed or written. The discovery reports
-what it read to the call first, the manifest that authorizes the folder and the settings file that lists it among
-them; when it can't, the run is refused with that finding, ``rules.compile.provider_unreported`` for a file under no
-root of the call and ``rules.compile.provider_unstampable`` for one at a path the stamp can't carry, and nothing is
-listed or written.
+the stamp names the files read from the installed packages: ``package`` is ``benchhand_core``, the built-in providers
+and the packaged CEL profiles, and ``provider`` the provider package folders discovery verified, never a
+site-packages folder itself nor a package beside a provider's (spec 002, FR-046), so neither authorizes a write. Only
+``PACKAGED_RULES`` and the folder of a policy provider the host discovered do: one whose manifest declares the
+``policy`` kind, listed in the user's settings or registered by an entry point, found by ``policy_folders``, the
+edge's discovery, only when the root is no project's and no benchhand's. A provider folder that holds a root of the
+call authorizes nothing, so a manifest placed at the top of ``site-packages``, or above it, can't open every
+distribution; a registered provider's own package folder, a folder of the ``provider`` root, is no other root's and
+still authorizes its own lists. Any other folder under a ``package`` or ``provider`` folder is
+``rules.compile.not_policy_provider``, and nothing is listed or written; a root under no folder of any root, a
+site-packages folder among them, is ``rules.compile.root_invalid``. The discovery reports what it read to the call
+first, the manifest that authorizes the folder and the settings file that lists it among them; when it can't, the
+run is refused with that finding, ``rules.compile.provider_unreported`` for a file under no root of the call and
+``rules.compile.provider_unstampable`` for one at a path the stamp can't carry, and nothing is listed or written.
+
+The ``package`` and ``provider`` folders are taken as the call was given them, the paths the edge and discovery
+verified: one that is a link now, or resolves elsewhere, such as a package moved away and left behind as a link,
+refuses the run with ``rules.compile.root_invalid`` before anything is read or walked, and its new place is never
+judged.
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
 that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
@@ -90,6 +98,7 @@ from benchhand_core.middleware import (
     ToolBody,
     ToolReport,
 )
+from benchhand_core.middleware.containment import moved
 from benchhand_core.record.finding import Severity
 
 __all__ = ["TOOL", "provider_unreported", "provider_unstampable", "rules_compile_body", "run_rules_compile"]
@@ -214,6 +223,10 @@ def _note(severity: Severity, code: str, message: str, action: str | None = None
 def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Target | Finding:
     """Where ``root`` is, and which origin its lists have, or the finding that refuses it. The root is resolved
     with its links followed and must then lie in an origin's folder; nothing under it is listed before that."""
+    if any(moved(folder) for folder in (*context.package_roots, *context.provider_roots)):
+        return _invalid(
+            "a package or provider folder of the call no longer resolves to the folder it was given"
+        )
     project = _resolved(context.project_root)
     given = Path(root)
     if not given.is_absolute() and project is None:
@@ -255,38 +268,38 @@ def _origin(
     found = policy_folders()
     if isinstance(found, Finding):
         return found
-    if any(
-        directory.is_relative_to(folder) for folder in _provider_folders(found, _call_roots(context, project))
-    ):
+    if any(directory.is_relative_to(folder) for folder in _provider_folders(found, context, project)):
         return _Target(Origin.provider, directory, directory, directory)
-    # the package and provider roots are provenance only: a wheel's site-packages holds every distribution's files
-    installed = (_resolved(context.package_root), _resolved(context.provider_root))
-    if any(folder is not None and directory.is_relative_to(folder) for folder in installed):
+    # the package and provider folders are provenance only, as verified, never resolved again (``_target``): the
+    # package root holds benchhand's own files, and a provider package that isn't a policy one authorizes nothing
+    installed = (*context.package_roots, *context.provider_roots)
+    if any(directory.is_relative_to(folder) for folder in installed):
         message = "the root lies under the installed packages, in no folder of a policy provider benchhand discovered"
         return _note(Severity.error, NOT_POLICY_PROVIDER, message, _PROVIDER_ACTION)
     return None
 
 
 def _call_roots(context: CallContext, project: Path | None) -> tuple[Path, ...]:
-    """Each root of the call, resolved."""
-    folders = (
-        project,
-        context.user_config_root,
-        context.package_root,
-        context.profiles_root,
-        context.provider_root,
-    )
-    return tuple(folder for folder in map(_resolved, folders) if folder is not None)
+    """Each folder of the call's project, ``user-config`` and ``package`` roots: the project resolved, the user's
+    folder resolved now, and the ``package`` folders as verified (``_target``)."""
+    folders = (project, _resolved(context.user_config_root), *context.package_roots)
+    return tuple(folder for folder in folders if folder is not None)
 
 
-def _provider_folders(folders: Sequence[Path], roots: Sequence[Path]) -> list[Path]:
+def _provider_folders(folders: Sequence[Path], context: CallContext, project: Path | None) -> list[Path]:
     """The policy providers' folders, resolved, less each that holds a root of the call: such a folder would
-    authorize every folder of that root."""
+    authorize every folder of that root. A provider package folder of the ``provider`` root counts as held only
+    from above, so a registered policy provider's own package, whose manifest is at its top, still authorizes it."""
+    roots = _call_roots(context, project)
     resolved = (_resolved(folder) for folder in folders)
     return [
         folder
         for folder in resolved
-        if folder is not None and not any(root.is_relative_to(folder) for root in roots)
+        if folder is not None
+        and not any(root.is_relative_to(folder) for root in roots)
+        and not any(
+            package != folder and package.is_relative_to(folder) for package in context.provider_roots
+        )
     ]
 
 

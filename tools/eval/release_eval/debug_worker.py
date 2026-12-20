@@ -87,7 +87,7 @@ _WRITE_ATOMIC_NAME = _WRITE_ATOMIC.__name__
 
 def _host(project: Path, user_config: Path) -> Host:
     """The project's host, with the production package root ``Host.current()`` gives: the ``benchhand_core``
-    package, and the packaged CEL profiles as its second folder."""
+    package first, then the built-in providers and the packaged CEL profiles."""
     return Host(
         cwd=project,
         user_config_dir=user_config,

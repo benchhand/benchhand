@@ -380,14 +380,16 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
-    # the production package root, as Host.current() gives it: benchhand_core itself, and the CEL profiles beside it
+    # the production package root, as Host.current() gives it: benchhand_core itself first, then the built-in
+    # providers and the CEL profiles beside it
     core = Path(benchhand_core.__file__).resolve().parent
-    assert context.package_root is not None
-    assert (context.package_root, context.package_root.name) == (core, "benchhand_core")
-    assert (context.package_root / "providers" / "builtin").is_dir()
-    assert context.profiles_root is not None
-    assert context.profiles_root.parts[-2:] == ("benchhand_contracts", "cel")
-    assert (context.profiles_root / "rule_list.dispatch.profile.json").is_file()
+    first = context.package_roots[0]
+    assert (first, first.name) == (core, "benchhand_core")
+    assert any((folder / "providers" / "builtin").is_dir() for folder in context.package_roots)
+    [profiles] = [
+        folder for folder in context.package_roots if folder.parts[-2:] == ("benchhand_contracts", "cel")
+    ]
+    assert (profiles / "rule_list.dispatch.profile.json").is_file()
     return context, _inputs(envelope)
 
 

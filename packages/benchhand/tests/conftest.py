@@ -92,8 +92,10 @@ def make_edge(
 ) -> MakeEdge:
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
     given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060).
-    ``package_dir`` is the folder of the ``package`` root, by default the production one, the ``benchhand_core``
-    package, as ``Host.current()`` gives it; the packaged CEL profiles are its second folder, as there."""
+    ``package_dir`` is the first folder of the ``package`` root, by default the production one, the ``benchhand_core``
+    package, as ``Host.current()`` gives it; the built-in providers and the packaged CEL profiles follow it, as there.
+    ``provider_dirs`` are the site-packages folders discovery searches for an installed provider's package, by default
+    none."""
 
     def make(  # noqa: PLR0913  (each knob of the edge a test may set)
         argv: Sequence[str] = (),
@@ -103,6 +105,7 @@ def make_edge(
         bodies: Mapping[str, BodyFactory] | None = None,
         registry_folder: Path | None = None,
         package_dir: Path | None = None,
+        provider_dirs: tuple[Path, ...] = (),
     ) -> Edge:
         host = Host(
             cwd=Path.cwd(),
@@ -112,6 +115,7 @@ def make_edge(
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
+            provider_dirs=provider_dirs,
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))

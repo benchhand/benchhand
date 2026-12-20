@@ -15,7 +15,6 @@ import hashlib
 import json
 import shutil
 from collections.abc import Callable
-from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -95,12 +94,13 @@ def run(  # noqa: PLR0913  (a command line, where it runs, and the roots it runs
     provider: Path | None = None,
     package_dir: Path | None = None,
 ) -> Result:
-    """Run ``benchhand <args>`` in ``cwd``, with ``provider`` the folder of the ``provider`` root, the
-    ``site-packages`` an installed provider lies in, which the host gives the edge, and ``package_dir`` the folder of
-    the ``package`` root, by default the production one, ``benchhand_core``."""
+    """Run ``benchhand <args>`` in ``cwd``, with ``provider`` the ``site-packages`` an installed provider lies in,
+    which the host gives the edge as discovery's search folder (the ``provider`` root is the package folders
+    discovery verifies below it, spec 002, FR-046), and ``package_dir`` the first folder of the ``package`` root, by
+    default the production one, ``benchhand_core``."""
     monkeypatch.chdir(cwd)
-    edge = make_edge(args, package_dir=package_dir)
-    return CliRunner().invoke(cli_app, args, obj=replace(edge, provider_root=provider))
+    edge = make_edge(args, package_dir=package_dir, provider_dirs=() if provider is None else (provider,))
+    return CliRunner().invoke(cli_app, args, obj=edge)
 
 
 def policy_manifest(folder: Path, name: str = "acme-policy", kinds: str = "policy") -> Path:
@@ -117,7 +117,9 @@ def policy_manifest(folder: Path, name: str = "acme-policy", kinds: str = "polic
 
 def listed_policy(user_config: Path, folder: Path, kinds: str = "policy") -> Path:
     """A provider in ``folder`` that the user's ``benchhand.toml`` lists, through a link in the user's folder, as a
-    listed location lies under the file that lists it: discovery follows the link to ``folder``."""
+    listed location lies under the file that lists it: discovery follows the link to ``folder``. The stamp names its
+    manifest only when ``folder`` lies under a root of the call, such as the user's folder itself: a site-packages
+    folder is none (spec 002, FR-046)."""
     policy_manifest(folder, kinds=kinds)
     (user_config / "providers").mkdir(exist_ok=True)
     (user_config / "providers" / "acme").symlink_to(folder)
@@ -154,17 +156,11 @@ def test_synthetic_provider_bundles_load(
     selected: Path,
     user_config_dir: Path,
 ) -> None:
-    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
     listing(provider, "dispatch.celpolicy")
     listing(provider, "checks_by_iteration.celpolicy", CHECKS)
 
-    result = run(
-        make_edge,
-        monkeypatch,
-        ["rules", "compile", str(provider), "--json"],
-        cwd=tmp_path,
-        provider=provider.parent,
-    )
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
 
     assert result.exit_code == 0, result.output
     assert [(b["file"], b["reason"], b["bundle"]) for b in envelope_of(result)["payload"]["bundles"]] == [
@@ -189,12 +185,10 @@ def test_synthetic_provider_bundles_load(
 def test_missing_tool_exits_2(
     tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, user_config_dir: Path
 ) -> None:
-    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
     listing(provider, "dispatch.celpolicy")
 
-    result = run(
-        make_edge, monkeypatch, ["rules", "compile", str(provider)], cwd=tmp_path, provider=provider.parent
-    )
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider)], cwd=tmp_path)
 
     assert result.exit_code == 2
     assert result.stdout.splitlines()[0].startswith("error infra.celcheck.missing ")
@@ -261,17 +255,11 @@ def test_compile_stamp_lists_inputs(
     selected: Path,
     user_config_dir: Path,
 ) -> None:
-    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
     listing(provider, "dispatch.celpolicy")
     listing(provider, "sub/dispatch.celpolicy")
 
-    result = run(
-        make_edge,
-        monkeypatch,
-        ["rules", "compile", str(provider), "--json"],
-        cwd=tmp_path,
-        provider=provider.parent,
-    )
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
 
     assert result.exit_code == 0, result.output
     inputs = [(item["root"], item["path"]) for item in envelope_of(result)["provenance"]["inputs"]]
@@ -285,9 +273,9 @@ def test_compile_stamp_lists_inputs(
         ("package", "rule_list.fidelity.profile.json"),
         ("package", "rule_list.rigor.binpb"),
         ("package", "rule_list.rigor.profile.json"),
-        ("provider", "acme/benchhand-provider.toml"),  # the manifest that authorizes the write
-        ("provider", "acme/dispatch.celpolicy"),
-        ("provider", "acme/sub/dispatch.celpolicy"),
+        ("user-config", "acme/benchhand-provider.toml"),  # the manifest that authorizes the write
+        ("user-config", "acme/dispatch.celpolicy"),
+        ("user-config", "acme/sub/dispatch.celpolicy"),
         ("user-config", "benchhand.toml"),  # the user's file that lists it
     ]
 
@@ -355,7 +343,7 @@ def test_a_provider_compile_whose_listing_settings_the_stamp_cant_name_is_refuse
     """The user's ``benchhand.toml`` that lists the policy provider links to a contained file whose path has a
     backslash, which POSIX allows in a name but a stamp can't carry: the run is refused, and the provider's folder,
     its old bundle among it, is left byte for byte."""
-    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
+    provider = listed_policy(user_config_dir, user_config_dir / "acme")
     listing(provider, "dispatch.celpolicy")
     (provider / "dispatch.celbundle.json").write_text("an old bundle")
     settings = user_config_dir / "benchhand.toml"
@@ -363,13 +351,7 @@ def test_a_provider_compile_whose_listing_settings_the_stamp_cant_name_is_refuse
     settings.symlink_to("settings\\local.toml")
     before = tree(provider)
 
-    result = run(
-        make_edge,
-        monkeypatch,
-        ["rules", "compile", str(provider), "--json"],
-        cwd=tmp_path,
-        provider=provider.parent,
-    )
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
 
     envelope = envelope_of(result)
     assert tree(provider) == before
@@ -478,8 +460,8 @@ def test_a_subroot_compile_refuses_a_list_that_links_to_a_sibling_folder(
 def test_another_distribution_in_site_packages_gets_no_bundle(
     tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
 ) -> None:
-    """For a wheel the provider root is all of site-packages: it names what the stamp reads, and authorizes no
-    write beside another distribution's lists."""
+    """Site-packages is only where discovery searches, never a root (spec 002, FR-046): another distribution in it,
+    which registers no provider, is under no root of the call, and its lists are refused before the walk."""
     site = tmp_path / "site-packages"
     other = site / "otherdist"
     listing(other, "dispatch.celpolicy")
@@ -490,11 +472,11 @@ def test_another_distribution_in_site_packages_gets_no_bundle(
 
     envelope = envelope_of(result)
     assert (result.exit_code, envelope["status"]) == (1, "error")
-    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.not_policy_provider"]
+    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.root_invalid"]
     assert list(other.glob("*.celbundle.json")) == []
 
 
-# --- the wheel layout: the package and provider roots are one site-packages (FR-043) --------------------------
+# --- the wheel layout: the package root and discovery's search folder are one site-packages (FR-043) ------------
 
 PRIOR_BUNDLE = b'{"a bundle": "otherdist shipped"}\n'
 
@@ -520,8 +502,9 @@ def wheel(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def wheel_run(make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, root: Path, site: Path) -> Result:
-    """``rules compile ROOT`` with ``site``, laid out by ``wheel``, both the package root and the provider root:
-    the roots coincide, so neither may decide where the compile writes."""
+    """``rules compile ROOT`` with ``site``, laid out by ``wheel``, both the package root and the folder discovery
+    searches for a provider's package: the package root holds every distribution, so it may not decide where the
+    compile writes."""
     args = ["rules", "compile", str(root), "--json"]
     return run(make_edge, monkeypatch, args, cwd=site.parent, provider=site, package_dir=site)
 
@@ -574,7 +557,8 @@ def test_a_registered_policy_provider_gets_its_bundles_and_its_neighbour_none(
     tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
 ) -> None:
     """An entry point's policy provider in a site-packages beside the package root that holds the profile
-    manifests: its lists compile beside them, and the unrelated package beside it is refused."""
+    manifests, outside a project: its lists compile beside them, and the unrelated package beside it, under no root
+    of the call, is refused before the walk (spec 002, FR-046)."""
     site = tmp_path / "site-packages"
     provider = registered_policy(site, "acmepolicy", monkeypatch)
     listing(provider, "dispatch.celpolicy")
@@ -588,7 +572,7 @@ def test_a_registered_policy_provider_gets_its_bundles_and_its_neighbour_none(
 
     assert (ours["status"], ours["findings"]) == ("ok", []), ours
     assert [b["bundle"] for b in ours["payload"]["bundles"]] == ["dispatch.celbundle.json"]
-    assert [finding["code"] for finding in theirs["findings"]] == ["rules.compile.not_policy_provider"]
+    assert [finding["code"] for finding in theirs["findings"]] == ["rules.compile.root_invalid"]
     assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE
 
 
