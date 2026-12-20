@@ -28,6 +28,9 @@ with `answered` and the time. The config's keys:
 - `helper`: `{"name", "read", "hold"}`. Each part's geometry is built from the file `name` beside its `model`, as a
   model's local import reads it: its STEP names that file's sha256. Once read, the file `read` is put in the
   `release` folder, and the answer waits until the file `hold` is there.
+- `write_input`: `{"name", "data", "force"}`. Before each part is built, `data` is written over the file `name`
+  beside its `model`, as a model that saves a generated input beside itself does; with `force`, the file's mode is
+  first made writable. A write that fails fails the part with `kernel.model_failed`.
 """
 
 from __future__ import annotations
@@ -122,10 +125,28 @@ def helper_of(part: dict[str, Any]) -> str:
     return f" with helper {sha(data)}"
 
 
+def write_input(part: dict[str, Any]) -> dict[str, Any] | None:
+    """What the `write_input` config does before a part's build: None once written, else the part's error."""
+    if "write_input" not in CONFIG:
+        return None
+    given = CONFIG["write_input"]
+    target = Path(part["model"]).parent / given["name"]
+    try:
+        if given.get("force"):
+            target.chmod(0o644)
+        target.write_bytes(given["data"].encode())
+    except OSError as failure:
+        return {"code": "kernel.model_failed", "message": f"{type(failure).__name__}: {failure.strerror}"}
+    return None
+
+
 def built_part(part: dict[str, Any], out_dir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     pn = part["pn"]
     if pn in CONFIG.get("fail", {}):
         return {"pn": pn, "status": "fail", "error": CONFIG["fail"][pn], "warnings": []}, []
+    refused = write_input(part)
+    if refused is not None:
+        return {"pn": pn, "status": "fail", "error": refused, "warnings": []}, []
     step = f"ISO-10303-21; {pn} by {CONFIG['kernel']}{helper_of(part)}".encode()
     glb = f"glTF {pn} by {CONFIG['kernel']}".encode()
     outputs = part["outputs"]

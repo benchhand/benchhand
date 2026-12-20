@@ -1503,6 +1503,66 @@ def test_a_helper_edited_and_restored_while_its_part_builds_is_built_and_credite
     assert not plan.snapshot.root.exists()
 
 
+@pytest.mark.parametrize(
+    ("force", "code"),
+    [
+        pytest.param(
+            False,
+            "kernel.model_failed",
+            id="the-write-raises",
+            marks=pytest.mark.skipif(os.geteuid() == 0, reason="root writes past a read-only mode"),
+        ),
+        pytest.param(True, "kernel.build_failed", id="the-write-is-allowed"),
+    ],
+)
+def test_a_model_that_overwrites_a_part_local_input_before_it_builds_gets_no_credit(
+    benches: Any, project: Path, force: bool, code: str
+) -> None:
+    """Review P0 on PR #797, FR-020: ``LMP-0001``'s model writes a generated ``dimensions.json`` over the one beside
+    it, in the plan's snapshot, before it builds from it. The snapshot is read-only, so the write fails and so does
+    the part; a write the worker makes possible all the same, by giving the file its write mode back, is found when
+    the snapshot is hashed again once the child is over. Either way the build fails, nothing is staged, and the live
+    file and the plan's inputs keep the original bytes."""
+    _lamp_arm(project)
+    dimensions = project / "design" / "parts" / "LMP-0001" / "dimensions.json"
+    original = b'{"width_mm": 20}\n'
+    dimensions.write_bytes(original)
+    plan = build.prepare(project, LockEnvironments())
+    assert isinstance(plan, Plan)
+    assert plan.snapshot is not None
+    assert plan.inputs["parts/LMP-0001/dimensions.json"] == sha(original)
+    full = _lamp_arm_order(project, plan.inputs)
+    built = replace(full, requested=(LAMP_ARM_MADE[0],), parts=full.parts[:1])
+    generated = {"name": "dimensions.json", "data": '{"width_mm": 99}\n', "force": force}
+    bench = benches(cadquery={"write_input": generated})
+
+    answer = bench.start(built, {**BENCH_CALL, "parts": [LAMP_ARM_MADE[0]]}, Preflight(plan))
+
+    output = assert_failed_and_unstaged(bench, answer, code)
+    if force:
+        assert "design/parts/LMP-0001/dimensions.json" in output["findings"][0]["message"]
+    assert dimensions.read_bytes() == original
+    assert plan.snapshot.released
+    assert not plan.snapshot.root.exists()
+
+
+def test_a_snapshot_is_read_only_to_its_workers(project: Path, tmp_path: Path) -> None:
+    """Review P0 on PR #797: every file and folder of a plan's snapshot, its root included, is read-only once
+    copied, and its release removes it all the same."""
+    _lamp_arm(project)
+    plan = build.prepare(project, LockEnvironments())
+    assert isinstance(plan, Plan)
+    assert plan.snapshot is not None
+    root = plan.snapshot.root
+    entries = [root, *root.rglob("*")]
+    assert len(entries) > 2
+    assert all(entry.stat().st_mode & 0o222 == 0 for entry in entries)
+    assert plan.snapshot.changes(plan.inputs) is None
+    plan.release()
+    assert not root.exists()
+    assert not root.parent.exists()
+
+
 def test_a_cached_row_of_another_model_than_the_plans_is_refused_at_admission(benches: Any) -> None:
     """Review P1, FR-020: plan A holds ``LMP-0001``'s ``model.py`` as the bench record has it. The order reuses a
     genuine stored build whose part key matches the current one, but which was built from model B, a temporary

@@ -33,6 +33,7 @@ the plan's findings.
 
 from __future__ import annotations
 
+import os
 import shutil
 import tempfile
 import threading
@@ -56,8 +57,9 @@ from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly as assembly_rules
 from benchhand_core.record.rules import completeness, nesting
 from benchhand_core.record.store import RecordRead, read_consistent, read_pass
-from benchhand_core.storage.hashing import PATH_REFUSED, TreeRefusedError, copy_snapshot
+from benchhand_core.storage.hashing import PATH_REFUSED, TreeRefusedError, copy_snapshot, snapshot
 from benchhand_core.storage.observed import observing
+from benchhand_core.storage.record_changes import RecordChanges, compare_record
 
 MODEL_FILE = "model.py"
 RECORD_TOO_LARGE = "record.too_large"
@@ -81,10 +83,31 @@ class Environments(Protocol):
         ...
 
 
+def _read_only(root: Path) -> None:
+    """Take write permission off every file and folder at and below ``root``, the folders after their files."""
+    for folder, _, names in root.walk(top_down=False):
+        for name in names:
+            os.chmod(folder / name, 0o444)
+        os.chmod(folder, 0o555)
+
+
+def _remove(folder: Path) -> None:
+    """Remove ``folder`` and everything below it, giving each folder back its write permission first."""
+    for below, _, _ in folder.walk(on_error=lambda _: None):
+        try:
+            os.chmod(below, 0o700)
+        except OSError:
+            continue
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 class Snapshot:
     """The private copy of ``design/`` a plan was read from: ``root`` is a folder that holds that copy as its
     ``design/``, so a part's ``model.py`` and every other file of its folder are at their project paths below it.
     ``inputs`` is the sha256 of each file copied, hashed from the bytes copied (``storage.hashing.copy_snapshot``).
+    Once copied, every file and folder of it, ``root`` included, is made read-only, so a worker's write to an input
+    fails; every output goes to a folder of its own. The mode stops a write, not a worker that changes it back:
+    ``changes`` hashes the copy again, which catches any change that lasts.
 
     One build owns it: ``claim`` answers True once, for the build that runs from it, and that build releases it
     once every worker it started has exited. A plan that no build claims is released by whoever holds it.
@@ -101,15 +124,17 @@ class Snapshot:
     @classmethod
     def take(cls, project: Path, scratch: Path | None = None) -> Snapshot:
         """A fresh copy of ``project``'s ``design/`` in a private folder of its own, below ``scratch`` when given,
-        else the system's temporary folder. Raises ``TreeRefusedError`` or ``OSError``, with nothing left behind,
-        when the tree can't be copied."""
+        else the system's temporary folder, made read-only. Raises ``TreeRefusedError`` or ``OSError``, with nothing
+        left behind, when the tree can't be copied."""
         folder = Path(tempfile.mkdtemp(prefix="benchhand-snapshot-", dir=scratch))
         try:
             root = folder / "project"
             root.mkdir(mode=0o700)
-            return cls(folder, root, copy_snapshot(project, root))
+            inputs = copy_snapshot(project, root)
+            _read_only(root)
+            return cls(folder, root, inputs)
         except BaseException:
-            shutil.rmtree(folder, ignore_errors=True)
+            _remove(folder)
             raise
 
     @property
@@ -125,11 +150,21 @@ class Snapshot:
             self._claimed = True
             return True
 
+    def changes(self, inputs: Mapping[str, str]) -> RecordChanges | None:
+        """How the copy differs from ``inputs`` now, hashed again, or None when it holds exactly their bytes. A copy
+        that can't be hashed again, gone or refused, differs in every path."""
+        try:
+            with observing(_unobserved):
+                found = compare_record(inputs, snapshot(self.root))
+        except OSError:
+            return RecordChanges(changed=(), added=(), removed=tuple(sorted(inputs)))
+        return found if found else None
+
     def release(self) -> None:
         """Remove the copy. A later read of it fails: nothing is ever read from elsewhere in its place."""
         with self._lock:
             self._released = True
-        shutil.rmtree(self._folder, ignore_errors=True)
+        _remove(self._folder)
 
 
 @dataclass(frozen=True)

@@ -61,7 +61,9 @@ snapshot than its preflight is refused, and so is a build whose launch snapshot 
 inputs. The build reads nothing of the live ``design/`` to build: it claims the plan's private snapshot, the copy
 ``build.prepare`` read, sends each part's ``model.py`` there and that copy as the request's ``projectRoot``, so a
 model and every helper beside it are the bytes the plan hashed, and releases it once every child's request is
-over (FR-020). A preflight with no snapshot, or one another build claimed, builds nothing. Each part to build sends
+over (FR-020). The copy is read-only to the workers, and a build whose copy, hashed again once its children are
+over, no longer holds the plan's inputs publishes nothing. A preflight with no snapshot, or one another build
+claimed, builds nothing. Each part to build sends
 its header's ``model.py`` to its header's kernel, and a reused record names its header's kernel and was built from
 the model source the plan hashed. A fresh part earns credit only when its record names the kernel its
 request asks for and measures the solids it expects, and its raw reply meets the provider's output contract and
@@ -1392,6 +1394,22 @@ class _Build:
         )
         return f"{len(held)} parts are built or reused for {len(requested)} requested: {named}"
 
+    def _snapshot_changed(self) -> str | None:
+        """Why the build can't publish from its snapshot, or None: hashed again once every child is over, the copy
+        its workers read must still hold exactly the plan's inputs, the bytes the staged build credits. The copy is
+        read-only, so a write fails; this catches a change that lasted all the same."""
+        assert self._snapshot is not None  # _admitted refused a build without one
+        changes = self._snapshot.changes(self._order.inputs)
+        if changes is None:
+            return None
+        paths = [*changes.changed, *changes.added, *changes.removed]
+        named = ", ".join(f"{documents.DESIGN}/{path}" for path in paths[:5])
+        more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+        return (
+            f"the build's private snapshot of the record changed while its workers ran ({named}{more}), so nothing "
+            "it built is credited"
+        )
+
     def _stage(self) -> None:
         with self._state:
             if self._stopping:
@@ -1399,6 +1417,10 @@ class _Build:
             unaccounted = self._unaccounted()
         if unaccounted is not None:  # no part is published that the build doesn't hold, nor left out (FR-064)
             self._fail([error(BUILD_FAILED, self.path, unaccounted)])
+            return
+        changed = self._snapshot_changed()
+        if changed is not None:  # a worker changed an input it was built from: what it built has no credit
+            self._fail([error(BUILD_FAILED, self.path, changed)])
             return
         with self._state:
             if self._stopping:
