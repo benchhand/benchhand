@@ -1,0 +1,236 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A fake kernel provider for the build coordinator's tests: `python fake_kernel_provider.py '<json config>'`.
+
+It speaks the protocol over the runtime's framing and answers each `kernel/build` request as a kernel provider
+would, with no kernel: at the `parts` stage it writes each part's STEP, GLB and `PartBuildRecord` to the request's
+destinations, and at the `assemble` stage each model's four files, then lists them as artifacts with their sizes
+and sha256. Each request it reads is appended to the file `log` of the config as one JSON line, with the process id,
+the stage, the part numbers or models, the workers it was granted and `time.monotonic()`; each answer appends a line
+with `answered` and the time. The config's keys:
+
+- `log`: the file above; `kernel`: `cadquery` or `build123d`, the kernel it reports;
+- `release`: a folder; `hold`: a name. When both are set, a request is answered only once the file of that name is
+  in the folder, and a `$/cancelRequest` answers it `request-cancelled` at once;
+- `progress`: fractions sent as `$/progress` for each request as soon as it arrives;
+- `fail`: part numbers whose build fails, each with the `error` its result carries;
+- `bad_output`: the result's `output` has no `stage`, which no build output lacks.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from benchhand_provider import framing
+
+CONFIG = json.loads(sys.argv[1])
+OUT = sys.stdout.buffer
+SEND_LOCK = threading.Lock()
+HELD: set[int] = set()  # the ids of the held requests that are unanswered
+
+
+def send(message: dict[str, Any]) -> None:
+    with SEND_LOCK:
+        OUT.write(framing.encode_frame(framing.dumps(message)))
+        OUT.flush()
+
+
+def log(entry: dict[str, Any]) -> None:
+    with SEND_LOCK, Path(CONFIG["log"]).open("a") as file:
+        file.write(json.dumps({"pid": os.getpid(), "at": time.monotonic(), **entry}) + "\n")
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def write(path: str, data: bytes, role: str) -> dict[str, Any]:
+    Path(path).write_bytes(data)
+    return {
+        "path": path,
+        "mediaType": "application/octet-stream",
+        "role": role,
+        "bytes": len(data),
+        "sha256": sha(data),
+    }
+
+
+def kernel() -> dict[str, str]:
+    return {"name": CONFIG["kernel"], "version": "1.0.0"}
+
+
+def record(pn: str, step: bytes, glb: bytes) -> bytes:
+    document = {
+        "pn": pn,
+        "kernel": kernel(),
+        "outputs": [
+            {"path": f"parts/{pn}.step", "sha256": sha(step), "step_data_sha256": sha(b"data of " + step)},
+            {"path": f"parts/{pn}.glb", "sha256": sha(glb)},
+        ],
+        "metrics": {
+            "volume_mm3": 1200.0,
+            "solids": 1,
+            "faces": 6,
+            "bounds_mm": {"min": [0.0, 0.0, 0.0], "max": [20.0, 10.0, 6.0]},
+        },
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "glb": {"faces": 6, "edges_node": 1},
+        "warnings": [],
+    }
+    return json.dumps(document).encode()
+
+
+def built_part(part: dict[str, Any], out_dir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    pn = part["pn"]
+    if pn in CONFIG.get("fail", {}):
+        return {"pn": pn, "status": "fail", "error": CONFIG["fail"][pn], "warnings": []}, []
+    step = f"ISO-10303-21; {pn} by {CONFIG['kernel']}".encode()
+    glb = f"glTF {pn} by {CONFIG['kernel']}".encode()
+    outputs = part["outputs"]
+    artifacts = [
+        write(outputs["step"], step, "step"),
+        write(outputs["glb"], glb, "glb"),
+        write(outputs["record"], record(pn, step, glb), "part-build"),
+    ]
+    relative = outputs["record"].removeprefix(out_dir.rstrip("/") + "/")
+    return {"pn": pn, "status": "pass", "seconds": 0.1, "warnings": [], "record": relative}, artifacts
+
+
+def parts_result(given: dict[str, Any], out_dir: str) -> dict[str, Any]:
+    rows, artifacts = [], []
+    for part in given["parts"]:
+        row, files = built_part(part, out_dir)
+        rows.append(row)
+        artifacts += files
+    status = "fail" if any(row["status"] == "fail" for row in rows) else "pass"
+    output = {"stage": "parts", "kernel": kernel(), "parts": rows}
+    return {"coverage": {"status": status}, "artifacts": artifacts, "output": output}
+
+
+def assemble_result(given: dict[str, Any]) -> dict[str, Any]:
+    models, artifacts = [], []
+    roles = {
+        "productStep": "product-step",
+        "sceneStep": "scene-step",
+        "productGlb": "product-glb",
+        "sceneGlb": "scene-glb",
+    }
+    digests = ",".join(f"{entry['pn']}={entry['step']['sha256']}" for entry in given["geometry"])
+    for output in given["outputs"]:
+        files = []
+        for field, role in roles.items():
+            files.append(write(output[field], f"{role} of {output['model']}: {digests}".encode(), role))
+        artifacts += files
+        models.append(
+            {"model": output["model"], "files": [{"path": f["path"], "sha256": f["sha256"]} for f in files]}
+        )
+    return {
+        "coverage": {"status": "pass"},
+        "artifacts": artifacts,
+        "output": {"stage": "assemble", "kernel": kernel(), "models": models},
+    }
+
+
+def result_of(params: dict[str, Any]) -> dict[str, Any]:
+    given = params["input"]
+    if given["stage"] == "parts":
+        result = parts_result(given, params["outDir"])
+    else:
+        result = assemble_result(given)
+    if CONFIG.get("bad_output"):
+        result["output"] = {key: value for key, value in result["output"].items() if key != "stage"}
+    return result
+
+
+def answer(message: dict[str, Any]) -> None:
+    send({"jsonrpc": "2.0", "id": message["id"], "result": result_of(message["params"])})
+    log({"answered": message["id"]})
+
+
+def on_hook(message: dict[str, Any]) -> None:
+    given = message["params"]["input"]
+    names = [part["pn"] for part in given.get("parts", [])] or [
+        output["model"] for output in given.get("outputs", [])
+    ]
+    log(
+        {
+            "request": message["id"],
+            "stage": given.get("stage"),
+            "names": names,
+            "workers": given.get("workers"),
+        }
+    )
+    for fraction in CONFIG.get("progress", []):
+        send(
+            {"jsonrpc": "2.0", "method": "$/progress", "params": {"id": message["id"], "fraction": fraction}}
+        )
+    if "hold" in CONFIG:
+        HELD.add(message["id"])
+        threading.Thread(target=answer_when_released, args=(message,), daemon=True).start()
+        return
+    answer(message)
+
+
+def answer_when_released(message: dict[str, Any]) -> None:
+    name = Path(CONFIG["release"]) / CONFIG["hold"]
+    while not name.exists() and message["id"] in HELD:
+        time.sleep(0.01)
+    with SEND_LOCK:
+        held = message["id"] in HELD
+        HELD.discard(message["id"])
+    if held:
+        answer(message)
+
+
+def on_cancel(message: dict[str, Any]) -> None:
+    with SEND_LOCK:
+        held = message["params"]["id"] in HELD
+        HELD.discard(message["params"]["id"])
+    if held:
+        error = {"code": -32005, "message": "stopped", "data": {"code": "request-cancelled"}}
+        send({"jsonrpc": "2.0", "id": message["params"]["id"], "error": error})
+        log({"cancelled": message["params"]["id"]})
+
+
+def initialize_result() -> dict[str, Any]:
+    return {
+        "protocolVersion": 1,
+        "provider": {"name": f"kernel-{CONFIG['kernel']}", "version": "1.0.0"},
+        "hooks": [{"kind": "kernel", "id": "build"}],
+        "features": {"required": [], "optional": []},
+        "limits": {"maxMessageBytes": 1048576, "maxInFlight": 4},
+        "needs": {"freecad": False, "chromium": False, "network": False},
+    }
+
+
+def main() -> None:
+    stdin = sys.stdin.buffer
+    while True:
+        body = framing.read_frame(stdin, lambda: 1 << 25)
+        if body is None:
+            return
+        message = json.loads(body)
+        method = message.get("method")
+        if method == "initialize":
+            send({"jsonrpc": "2.0", "id": message["id"], "result": initialize_result()})
+        elif method == "shutdown":
+            send({"jsonrpc": "2.0", "id": message["id"], "result": None})
+        elif method == "exit":
+            return
+        elif method == "$/cancelRequest":
+            on_cancel(message)
+        elif method is not None and "id" in message:
+            on_hook(message)
+
+
+if __name__ == "__main__":
+    main()

@@ -37,14 +37,18 @@ part was built or reused (FR-019). ``build.json`` keeps its job id and completio
 so its digest is not compared; its ``inputs`` and ``outputs`` maps are.
 
 Not here: the check for an accepted cancel under the project lock just before ``build.json`` is written
-(FR-071), which belongs to the coordinator that calls ``stage_build``."""
+(FR-071), which belongs to the coordinator that calls ``stage_build``. It passes the writer it started when the
+parent job did, so the record is snapshot as the build began, and a publication that takes the project lock,
+checks the cancel under it and hands the held lock to spec 003's ``complete``, which writes ``build.json`` under
+it. ``discard`` removes a build's unpublished folder."""
 
 from __future__ import annotations
 
 import os
 import shutil
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -59,6 +63,7 @@ from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts
 from benchhand_core.providers.diagnostics import ProviderFailure
 from benchhand_core.providers.kernel_reply import KERNEL_REPLY_TOO_LARGE, MAX_FILE_BYTES
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.staging import BuildWriter
 
 KERNEL_DESTINATION_REFUSED = "kernel.destination_refused"
@@ -339,28 +344,58 @@ def _remove_unpublished(writer: BuildWriter) -> None:
         shutil.rmtree(writer.folder, ignore_errors=True)
 
 
+def discard(writer: BuildWriter) -> None:
+    """Remove the staging folder ``writer`` made for a build that won't publish, unless it already holds
+    ``build.json``. Safe to call again."""
+    _remove_unpublished(writer)
+
+
+Publication = Callable[[], AbstractContextManager[ProjectLock]]
+"""The publication point of a build (FR-071): a context that holds the project lock, checks under it that the build
+may still publish, raising when it may not, and gives the held lock to ``complete``."""
+
+
+@dataclass(frozen=True)
+class Publishing:
+    """How a coordinator stages its build: into the folder ``writer`` made when the build began, with
+    ``build.json`` written inside ``publication``."""
+
+    writer: BuildWriter
+    publication: Publication
+
+
 def stage_build(
-    layout: ProjectLayout, job_id: str, contents: BuildContents, *, completed_at: datetime | None = None
+    layout: ProjectLayout,
+    job_id: str,
+    contents: BuildContents,
+    *,
+    completed_at: datetime | None = None,
+    publishing: Publishing | None = None,
 ) -> str:
     """Stage the build of job ``job_id``: each part's verified copies and record, each model's files, then
     ``build.json`` last. Returns the build digest.
 
-    Everything is read and checked before the staging folder is made, and a failure after that removes it, so a
-    failed build leaves no folder. Raises ``KernelStagingError`` for a refusal, and spec 003's ``StagingError``
-    (``storage.disk_full`` for a full disk) or ``OSError`` for a write that failed."""
+    Everything is read and checked before the staging folder is made, unless ``publishing`` names the folder's
+    writer that the build started earlier, and a failure after that removes it, so a failed build leaves no
+    folder. With ``publishing``, ``build.json`` is written inside its publication, under the lock it holds. Raises
+    ``KernelStagingError`` for a refusal, spec 003's ``StagingError`` (``storage.disk_full`` for a full disk) or
+    ``OSError`` for a write that failed, and what the publication raises."""
     parts, models = contents.parts, contents.models
     _refuse_duplicates((part.pn for part in parts), "the part")
     _refuse_duplicates((model.model for model in models), "the model")
     _refuse_oversized_copies(parts, models)
     staged_parts = {part.pn: _stage_part(part) for part in sorted(parts, key=lambda part: part.pn)}
     staged_models = [_stage_model(model) for model in sorted(models, key=lambda model: model.model)]
-    writer = BuildWriter.start(layout, job_id)
+    writer = BuildWriter.start(layout, job_id) if publishing is None else publishing.writer
     try:
         for staged in (*staged_parts.values(), *staged_models):
             for relative, data in staged.files.items():
                 writer.write_output(relative, data)
         rows = {pn: staged.row for pn, staged in staged_parts.items() if staged.row is not None}
-        return writer.complete(contents.inputs, rows, completed_at=completed_at)
+        if publishing is None:
+            return writer.complete(contents.inputs, rows, completed_at=completed_at)
+        with publishing.publication() as lock:
+            return writer.complete(contents.inputs, rows, completed_at=completed_at, lock=lock)
     except BaseException:
         _remove_unpublished(writer)
         raise
