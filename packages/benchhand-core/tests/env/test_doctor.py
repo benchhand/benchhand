@@ -609,6 +609,46 @@ def test_output_at_the_cap_is_read_and_one_byte_past_it_is_refused(size: int, ou
         assert (result.returncode, len(result.output)) == (0, 100)
 
 
+def test_a_probe_whose_stdin_can_t_be_written_closes_its_temporary_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """P2 (delta3): the write and the seek of the stdin file run under the same cleanup as the start, so a full disk
+    there closes the file before the error propagates."""
+    opened: list[Any] = []
+
+    class _FullDisk:
+        closed = False
+
+        def write(self, _data: bytes) -> int:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        def seek(self, _offset: int) -> int:
+            return 0
+
+        def close(self) -> None:
+            self.closed = True
+
+    def _temporary_file() -> _FullDisk:
+        opened.append(_FullDisk())
+        return opened[-1]
+
+    monkeypatch.setattr(probe_module.tempfile, "TemporaryFile", _temporary_file)
+
+    with pytest.raises(OSError, match="No space left"):
+        run_probe(["cat"], ProbeLimits(10, 100), {"PATH": "/usr/bin:/bin"}, stdin=b"a")
+
+    assert [feed.closed for feed in opened] == [True]
+
+
+def test_a_probe_reads_the_stdin_it_is_given_and_nothing_by_default() -> None:
+    """`cat` echoes the given bytes; without them its stdin is /dev/null, so it ends at once with no output."""
+    environ, limits = {"PATH": "/usr/bin:/bin"}, ProbeLimits(10, 100)
+    fed = run_probe(["cat"], limits, environ, stdin=b"a\0b\0")
+    assert (fed.outcome, fed.returncode, fed.output) == (ProbeOutcome.done, 0, b"a\0b\0")
+    default = run_probe(["cat"], limits, environ)
+    assert (default.outcome, default.returncode, default.output) == (ProbeOutcome.done, 0, b"")
+
+
 @pytest.mark.parametrize(
     ("script", "outcome"),
     [

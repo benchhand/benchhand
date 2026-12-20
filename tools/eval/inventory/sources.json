@@ -5036,8 +5036,8 @@
         "file": "specs/003-project-storage/spec.md",
         "line": 426,
         "ref": "FR-015",
-        "text_sha256": "bf6b07ea26b4547d03732e067060eb28aa0ae43755de00974d83853522f81423",
-        "text": "**FR-015**: `version.seal` MUST capture the whole authored record and the latest staged build's outputs under `.benchhand/sealed/versions/<V>/`, with its generated binaries in the object store. Every file of the record snapshot is a required member, whatever its extension: a supplier STEP or a model source is never an optional binary. The version's manifest MUST name the digest of the staged build it sealed. A build MUST NOT write under `.benchhand/sealed/`. (Source: owner decision, 2026-11-28, the separate seal; ADR-0023 Decision 2; capability `version-snapshots`; plan-review C2.)",
+        "text_sha256": "af82bc719b7731e191c6c99be80cc9fd10fd7e0623af919ba8f0285f1db4a8bf",
+        "text": "**FR-015**: `version.seal` MUST capture the whole authored record and the latest staged build's outputs under `.benchhand/sealed/versions/<V>/`, with its generated binaries in the object store. Every file of the record snapshot is a required member, whatever its extension: a supplier STEP or a model source is never an optional binary. The version's manifest MUST name the digest of the staged build it sealed. A build MUST NOT write under `.benchhand/sealed/`. A file that the record's own ignore rules (a `.gitignore` inside `design/`) exclude is not part of the record, and the snapshot leaves it out (FR-071, owner decision of 2026-12-19). (Source: owner decision, 2026-11-28, the separate seal; ADR-0023 Decision 2; capability `version-snapshots`; plan-review C2.)",
         "spec": "003"
       },
       "report_only": false
@@ -5047,7 +5047,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 432,
+        "line": 434,
         "ref": "FR-016",
         "text_sha256": "3794f39613350cfc64ba8a5aec6c20f6c91c8de97d36413f388fababea15bf36",
         "text": "**FR-016**: Each new version label MUST be one more than the highest label on the main line, and a label MUST never be reused. (Source: ADR-0023 Decision 11.)",
@@ -5060,7 +5060,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 434,
+        "line": 436,
         "ref": "FR-017",
         "text_sha256": "d587f1c55a847c705fc7e7f0a1500b074c66f49a8844d1e38984113fffc11de2",
         "text": "**FR-017**: Snapshot, seal, verify and every copy of the record MUST skip OS and tool junk by one fixed rule set. The rule set MUST depend neither on git nor on the user's global excludes. The same record in and outside git MUST give the same snapshot. (Source: IR-012.)",
@@ -5073,7 +5073,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 437,
+        "line": 439,
         "ref": "FR-018",
         "text_sha256": "d5425e8d6ddafddcb62add4e3655f639a4fc677d9e7c31a0aeb188a1491ef1de",
         "text": "**FR-018**: Junk written into a sealed folder after sealing MUST NOT stale the version. A version sealed before a change to the junk rule set MUST still verify. (Source: IR-012.)",
@@ -5086,10 +5086,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 439,
+        "line": 441,
         "ref": "FR-019",
-        "text_sha256": "1f35cff6b5a1ebbe85296a61338f4815823f78a036aaa7c623e51fb79ecd4242",
-        "text": "**FR-019**: The seal MUST be refused when a record file differs from the record inputs that the staged build recorded, or changes while the seal runs. The refusal MUST name each changed path and the record root, and its next action MUST be a rebuild. A build during which a record file changes MUST fail and name the same. (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the separate seal.)",
+        "text_sha256": "a83a29660d326f88379d69e0cae97430f3c55223838e4a795bffe7ef7d6a8bd7",
+        "text": "**FR-019**: The seal MUST be refused when a record file differs from the record inputs that the staged build recorded, or changes while the seal runs. The refusal MUST name each changed path and the record root, and its next action MUST be a rebuild. A build during which a record file changes MUST fail and name the same. The build inputs may list a record-ignored file; the seal leaves it out of every comparison. Each input is judged as the file it was at build time, so an input replaced by a record-ignored folder is removed. An input key that isn't a normalized relative POSIX path below `design/` is refused with `storage.path_refused`, by the build and by the seal. Two paths the seal or setup judges, among the record walk's files and folders, its rule files and the build's input keys, that differ in spelling but are equal casefolded refuse both with `ignores.case_collision`, naming one of them, in and outside git and whatever the file system. (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the separate seal; owner decision, 2026-12-19, option A, bhn-nsrm.)",
         "spec": "003"
       },
       "report_only": false
@@ -5099,7 +5099,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 444,
+        "line": 453,
         "ref": "FR-020",
         "text_sha256": "57596f3674a94db0f5efb1af0e033f380b76ee2ada79c91aad5d1cfd51000037",
         "text": "**FR-020**: A sealed version MUST verify against its own sealed bytes after any later change to the record or the rules. The change that follows a release MUST be validated at its reopened stage under the current rules. (Source: IR-051.)",
@@ -5112,7 +5112,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 447,
+        "line": 456,
         "ref": "FR-021",
         "text_sha256": "42b07389b74dd9cd01b2989f397023495658b79f4a4a33cbcf2feb3cbcdeb68c",
         "text": "**FR-021**: A comparison with a baseline, the freeze or `--since-version`, MUST compare only with a sealed version. When the project has no freeze, a comparison with the freeze MUST say so, and MUST NOT report drift against the latest build. (Source: IR-086; design plan, Steps, Phase 2.)",
@@ -5125,7 +5125,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 450,
+        "line": 459,
         "ref": "FR-022",
         "text_sha256": "49b9a06b55e264e4be8378c1aa8421bb5548fc1027b06c154eb06eb5342aa145",
         "text": "**FR-022**: A build MUST assemble its outputs in the staging folder `.benchhand/staging/<job-id>/`, named by the job id its caller passes. Its complete mark is `build.json`, written last. While the folder has no `build.json`, the job service removes it when its job has ended (spec 004, FR-033 to FR-038). A completed staged build is not a stale staging folder, and it stays until a seal removes it (FR-058). A leftover staging folder MUST NOT block garbage collection. This is the one statement of the staging layout and complete mark that spec 004 cites. The coordination between the build writer and the job service's removal is spec 004's FR-052, cited here, not restated: the removal runs under the project lock (FR-069). On this side, the build writer MUST create its staging folder once, when the build starts, and MUST NOT recreate it: a folder that is gone fails the build with `staging.build_gone` and no `build.json`. (Source: owner decision, clarify 2026-11-28; IR-202; edit-loop design note, gain 5. Also beads `bhn-l9w` and `bhn-98o`, ledger 004-M6, spec 004, FR-052, commit `2bb68fa8`, and ADR-0026.)",
@@ -5138,7 +5138,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 463,
+        "line": 472,
         "ref": "FR-054",
         "text_sha256": "d02a93cbbc76a4efb2dd2d9237d67c54b59108b7812e5208b5ece49a36399da3",
         "text": "**FR-054**: A completed staged build MUST have a manifest that maps each record input it read and each output it wrote to its sha256, and lists for each part the outputs that belong to it. An output that no part lists is assembly-wide. Its identity MUST be its build digest: the sha256 of that manifest in RFC 8785 canonical JSON. A staged build has no version label. (Source: owner decision, 2026-11-28, \"checks before a seal cite the staged build\"; design plan §5, the JCS rule; plan-review C3.)",
@@ -5151,7 +5151,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 468,
+        "line": 477,
         "ref": "FR-055",
         "text_sha256": "31427b00ccf03b7e15993df33998fb888ad2326c1cc1d3ebac7e7835738dcd97",
         "text": "**FR-055**: A check of a staged build MUST record the build digest it ran against and the sha256 of each other input it read. It MUST name artifacts by sha256, never by a staging path, and MUST write its result to staging beside the build, outside `sealed/`. Until a seal carries it, a staged check result is scratch for the evidence reader (FR-012). (Source: owner decision, 2026-11-28; ADR-0023 Context, \"A sealed path is part of the seal\".)",
@@ -5164,7 +5164,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 473,
+        "line": 482,
         "ref": "FR-056",
         "text_sha256": "6d33547bbe7a0c79579a8aa47f211fc02af962bd7468cfc60a6ed6d1dc98b027",
         "text": "**FR-056**: The seal MUST carry forward each staged check result that meets four conditions, and MUST NOT rerun any check. The conditions: its build digest is the sealed build's, its staged manifest verifies, its writer is confirmed (FR-062), and each input it recorded matches the snapshot's bytes. Each carried result MUST be sealed byte for byte under `.benchhand/sealed/<kind>/<V>/<S>/`, with a manifest that names its sealed path, the build digest and the version digest (FR-059). (Source: owner decision, 2026-11-28; the reasons are in the Assumptions; plan-review S2.)",
@@ -5177,7 +5177,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 479,
+        "line": 488,
         "ref": "FR-057",
         "text_sha256": "d08dd90e2f14a645ef2c16e82157e09e767afdbe02eee6f3770048be0e3c36ab",
         "text": "**FR-057**: The seal's result MUST list each carried check with its staged identity and its sealed path. It MUST also list each staged check it didn't carry, with its reason: another build, a changed input, a manifest that doesn't verify, or a writer it can't confirm. Spec 007 decides how the ledger cites a carried check. (Source: constitution V, RULE-05.)",
@@ -5190,7 +5190,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 483,
+        "line": 492,
         "ref": "FR-058",
         "text_sha256": "52b872b35b46f2596f406cda63cdbd14edd5c33c4a5f4dc56e6e814fad82bea5",
         "text": "**FR-058**: After the version publishes and its carried checks are sealed, the seal MUST remove the staged build it sealed and every staged build before it in the order of FR-061, with their staged check results. It MUST keep a staged build after it in that order, and the staging folder of a running job. A seal refused or failed before its commit point MUST leave staging unchanged; after the commit point, FR-060 applies. Objects that the version cites stay in the object store (FR-035). (Source: owner decision, 2026-11-28; plan-review C4.)",
@@ -5203,7 +5203,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 491,
+        "line": 500,
         "ref": "FR-023",
         "text_sha256": "36b92fdcd67f739b9b4bc8308cbf9da5dff0dfacfe32ac0d45838d995bfdb650",
         "text": "**FR-023**: A version MUST be sealed only on the project's main line: the branch recorded at setup in `design/product.yaml` `storage.main_line`. A confirmed non-repository (no `.git` in the project folder or an ancestor, and neither `GIT_DIR` nor `GIT_WORK_TREE` set) MUST count as on the main line. Otherwise the service runs `git symbolic-ref -q HEAD` with a timeout and strips `refs/heads/`. A seal on another branch or on a detached `HEAD` MUST be refused with a reason that names the recorded branch. A Git project whose git is missing, fails or times out MUST be refused with `version.git_unavailable` and a fix. (Source: owner decision, clarify 2026-11-28; lead decision 003-Q2; ADR-0023 Decision 11; ADR-0026. Also constitution VI, plan-review S7 and analyze check S7.)",
@@ -5216,7 +5216,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 499,
+        "line": 508,
         "ref": "FR-024",
         "text_sha256": "4f58f1564a4114b7e6a782ff5a53d104194215ccc52c512dee36e8f194c4ca80",
         "text": "**FR-024**: When a merge brings two different seals of one label, validation MUST report the collision and name both seals. The next seal and the next freeze MUST be refused until the collision is resolved. It is resolved when the user deletes the losing seal's label claim in git, and the version folder verifies against the one claim left. (Source: ADR-0023 Decision 11 and Consequences; owner answer 003-Q1.)",
@@ -5229,7 +5229,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 503,
+        "line": 512,
         "ref": "FR-025",
         "text_sha256": "b0e2e91eac3a78732cf9042abda7a3fef2d05d58dd0f49814b7737e877bde7ee",
         "text": "**FR-025**: A work unit MUST build in `.benchhand/work/<unit>/` and MUST NOT seal a version. Its folder MUST record its reserved record-ID block. This applies when the scratch workspaces are built, in Phase 4, by spec 48 (`bhn-n7f1`). (Source: ADR-0023 Decision 11 and Consequences; RULE-37; capability `scratch-workspaces`; analyze check, Deferrals.)",
@@ -5242,7 +5242,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 510,
+        "line": 519,
         "ref": "FR-026",
         "text_sha256": "52ee8024c605f0c9b2918764517e11d63422582f5ab7ef9a61df427066cb52ec",
         "text": "**FR-026**: benchhand MUST write and keep `.benchhand/.gitignore` and `.benchhand/.gitattributes`, and MUST write no other git ignore or attributes file. The user's top-level `.gitignore` MUST stay byte-identical. (Source: ADR-0023 Decision 3; IR-012.)",
@@ -5255,7 +5255,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 513,
+        "line": 522,
         "ref": "FR-027",
         "text_sha256": "601390d863be61c8573509c166384e40675efda6a7057de84b8b992769438fda",
         "text": "**FR-027**: The managed `.gitignore` MUST ignore everything under `.benchhand/` by default, so a new machine-local file needs no new rule. It MUST un-ignore the sealed text, `*.json`, `*.yaml`, `*.csv` and `*.md` under `sealed/`, and every file of each version's record snapshot, `sealed/versions/<V>/record/`, whatever its extension. Only generated binaries follow the storage choice (FR-028). (Source: ADR-0023 Decisions 3 and 4; plan-review C2.)",
@@ -5268,7 +5268,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 518,
+        "line": 527,
         "ref": "FR-028",
         "text_sha256": "076ab1e827e79fe0712bedcf89826addf1a0ede7a528954b0536092d28a20664",
         "text": "**FR-028**: The sealed binaries MUST follow the project's storage choice: ignored, git LFS, or plain git. Ignored MUST be the default. The choice MUST be recorded as a project setting in `design/`, so that a clone knows which bytes to expect absent. The setting's shape MUST have one source in `contracts/`. (Source: owner decision, clarify 2026-11-28; ADR-0023 Decision 4; ADR-0017.)",
@@ -5281,7 +5281,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 522,
+        "line": 531,
         "ref": "FR-029",
         "text_sha256": "7c8c26fcd32cfb1a8e610caba349722aa8700ec6f2849cb9527a75efbe81c738",
         "text": "**FR-029**: The managed `.gitattributes` MUST mark the sealed folders `linguist-generated -diff -text`, so that no checkout conversion changes a hashed byte. Under the git LFS choice, it MUST also route the generated binaries under `sealed/` to LFS, and MUST NOT route a record snapshot file. (Source: ADR-0023 Decisions 3 and 4; plan-review C2.)",
@@ -5294,7 +5294,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 526,
+        "line": 535,
         "ref": "FR-030",
         "text_sha256": "03f425a0ca1bcd49cf183e07b6bea66fdfabb3d4f1a19b8d50dd48ad272a3aea",
         "text": "**FR-030**: Setup and every seal MUST restore the two managed files to their managed content, and MUST report a restore. (Source: capability `managed-ignores`.)",
@@ -5307,7 +5307,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 528,
+        "line": 537,
         "ref": "FR-031",
         "text_sha256": "293035b1bef4858b457358c65d81f95488470241b3d5ca640c3f6797d41eb0a4",
         "text": "**FR-031**: The managed files MUST ignore nothing in `design/`, and MUST NOT cover `releases/`. The user's own git rules decide whether a release is committed. (Source: ADR-0023 Decision 3 and Consequences.)",
@@ -5320,7 +5320,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 533,
+        "line": 542,
         "ref": "FR-032",
         "text_sha256": "4567c812cee619ff63455b6ed0107f5f78d694f2ce074aa62c6db160b5900014",
         "text": "**FR-032**: Each binary output (STEP, STL, 3MF, GLB, PNG, PDF, SVG, FCStd) MUST be stored once under `.benchhand/objects/sha256/`, named by its sha256, and hard-linked into each sealed bundle that holds it. (Source: ADR-0023 Decision 1; constitution VI.)",
@@ -5333,7 +5333,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 536,
+        "line": 545,
         "ref": "FR-033",
         "text_sha256": "555a16630095b091773b5d4b8453229b0cc0fa428cb86b5c1fe50cc6d9f2e00e",
         "text": "**FR-033**: Where a hard link can't be made, the store MUST copy the bytes. The bundle MUST verify the same as with a link. (Source: ADR-0023 Decision 8; the fallback is an assumption below.)",
@@ -5346,7 +5346,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 538,
+        "line": 547,
         "ref": "FR-034",
         "text_sha256": "d608a54861c3f53910eee47e98ccaa0ad28d72289214d51715bf5cbde3efc727",
         "text": "**FR-034**: An object MUST be complete, and its bytes MUST match its name, before any bundle names it. It is written under a temporary name and renamed into place. (Source: constitution VI; plan-review S3; ADR-0026.)",
@@ -5359,7 +5359,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 540,
+        "line": 549,
         "ref": "FR-035",
         "text_sha256": "6f86532b6cf69fdd57138770562663337d49e6d6c45cb66ceb4507f4435fd1f7",
         "text": "**FR-035**: Garbage collection MUST hold the project lock (FR-069). It MUST NOT remove an object that a sealed manifest, a staged build, a staging folder of a running job or of an unknown owner, or a borrowed part names. It MUST NOT remove an unreferenced object younger than 24 hours. It MUST work from the manifests, not from the object index alone, so this holds with the state database unavailable. (Source: ADR-0023 Decision 5 (`objects_index` is derivable), IR-202, plan-review S3, analyze check S3 and ADR-0026.)",
@@ -5372,7 +5372,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 545,
+        "line": 554,
         "ref": "FR-036",
         "text_sha256": "d7e550863998d33f3555d8e4c27c0afb8b4acf01cf1b2ebd83bd51e0fc563308",
         "text": "**FR-036**: The object store MUST belong to one project and sit inside it, so that copying the project folder copies every object. (Source: ADR-0023 Decision 8.)",
@@ -5385,7 +5385,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 547,
+        "line": 556,
         "ref": "FR-037",
         "text_sha256": "05b966621288427c70c3bd09d88711d4a15b85c4a0138e36958ad4193eca415c",
         "text": "**FR-037**: A freeze or a release MUST be refused while a cited artifact's bytes are absent, and the refusal MUST name each absent artifact. This spec builds the presence check, and a freeze calls it; release packaging, spec 36 (`bhn-b4an`), calls it in Phase 4. (Source: ADR-0023 Consequences; IR-012.)",
@@ -5398,7 +5398,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 550,
+        "line": 559,
         "ref": "FR-038",
         "text_sha256": "4013b63276611cb1a5bddc803f8e59dc3962bb8a06c2c46d639bb2882546ce5d",
         "text": "**FR-038**: The object store MUST hold a borrowed library part's sealed files with their provenance outside any version, and garbage collection MUST keep them while the record names the part. Borrowing is built in Phase 4 with part sourcing. (Source: owner decision, 2026-11-28, shared parts, IR-228.)",
@@ -5411,7 +5411,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 556,
+        "line": 565,
         "ref": "FR-039",
         "text_sha256": "6766976a1188cf71b653c865b3bd77574d4f1801f7f86cdd760bbe17028ebc76",
         "text": "**FR-039**: The state database MUST be one SQLite file in WAL mode at `.benchhand/state.sqlite`. (Source: ADR-0023 Decision 5.)",
@@ -5424,7 +5424,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 558,
+        "line": 567,
         "ref": "FR-040",
         "text_sha256": "cdc3026b5345ed767c338bf6cf4bb8a0b848f06d1c17cfc09bbe74a4e3c5f854",
         "text": "**FR-040**: A table is disposable unless it is registered as kept. The `jobs` table (spec 004) is kept: a schema change never drops it. Deleting the file at any point MUST lose no sealed bundle, record file, decision or log, and the next call of any operation that doesn't need the job journal MUST succeed. A keyed job start needs the journal and is refused while it is unavailable (spec 004, FR-025). Deleting the file costs the jobs it held. Sidecars left without their file are moved aside before the next open, never applied to the fresh file. Only storage resets the file (FR-041); no other service deletes or recreates it. (Source: ADR-0023 Decision 5, as ADR-0026 amends it; constitution VI.)",
@@ -5437,7 +5437,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 565,
+        "line": 574,
         "ref": "FR-041",
         "text_sha256": "f58306c70d1e1d1f433ce873406cb062092b6b143c6952c315fef9949341ba35",
         "text": "**FR-041**: A table's version is the statements its owner registers, compared in the form SQLite stores them, and a table is named without regard to case, as SQLite names it, so a `Jobs` table is the `jobs` table. A disposable table whose statements in the file differ MUST be dropped and recreated on its own, with no reset of the file. A kept table whose statements differ MUST NOT be dropped: the open refuses with `state.kept_table_changed`, keeps the file unchanged and the work runs without it. A file with confirmed corruption (`SQLITE_CORRUPT` or `SQLITE_NOTADB` on open, or a `quick_check` that fails twice) MUST be moved aside with its `-wal` and `-shm`, under the project lock and only when no other connection holds it (`BEGIN EXCLUSIVE` succeeds, or the file isn't a database), held until the move is done. `BEGIN EXCLUSIVE` doesn't detect a WAL-mode reader: the file is then moved aside under it, and nothing is lost. The file moves before its sidecars. Sidecars found without their file mean a move cut short: the next open, under the open gate held exclusively, moves each one after the newest kept copy that lacks it, or to a fresh kept name, before it connects. Completing a kept copy reports `state.reset` and `jobs.journal_reset` for it, as below; `connect_project_database` adds them to the `findings` list its caller passes. The job journal no longer opens through it: since bhn-3hdo it opens through the registry. *Superseded by bhn-egh9t:* the journal keeps the registry's findings from each open until `JobService.take_findings()` takes them, which clears them; the service's start takes the start's into `StartReport.findings`, and a reset by a later reconnect reaches the next take. *",
@@ -5450,7 +5450,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 592,
+        "line": 601,
         "ref": "FR-042",
         "text_sha256": "e2653298f7c6a7f00e66354151f1ec1a653eeda27c364cc336f4fbe625075427",
         "text": "**FR-042**: `BENCHHAND_STATE_DIR` MUST move the database out of the project. Unset, the user state folder is the platform default, `platformdirs.user_state_path(\"benchhand\")`, and one helper names it together with the user cache folder. The state folder MUST hold one subfolder per project, named by 32 hex digits of the sha256 of the project's absolute path, with a file in it that records that path. It also holds spec 011's `logs/audit/` for calls with no project, which a hex name can't clash with. With the variable set, benchhand MUST write no database inside the project. It MUST NOT read a subfolder whose recorded path differs from the project's path, so two projects that share the directory never read each other's state. (Source: owner decision, clarify 2026-11-28; ADR-0023 Decision 5 and Consequences; ledger 003-M11 and 010-M5; spec 011, FR-045.)",
@@ -5463,7 +5463,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 601,
+        "line": 610,
         "ref": "FR-043",
         "text_sha256": "a6a161269a6286314ba0da2e70b41836240d326c65950a63d31a954f9b052ca2",
         "text": "**FR-043**: Phase 2 MUST build the database with the `jobs`, `objects_index`, `object_uses` and `staged_results` tables. The list has no `leases` table. A table's owner MUST register its table through one registry, as disposable or kept (FR-040), and MUST learn from it whether the database is available, with the reason when it isn't. Spec 004 owns the shape and lifecycle of `jobs`. Its journal holds the path of each finished job's result file under `logs/jobs/`, and the result stays the file the job wrote. The database MUST hold no audit table. Each later table lands with the capability that fills it. (Source: owner decision, clarify 2026-11-28; spec 004, FR-010 and FR-032; spec 011, FR-045. Also ADR-0023 Consequences, and ledger 004-M5 and 004-M7.)",
@@ -5476,7 +5476,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 609,
+        "line": 618,
         "ref": "FR-044",
         "text_sha256": "14c271e8fa7eee92cffd43a2a693ff0a2edc22cf2b50aa36d824bb6077fc2c89",
         "text": "**FR-044**: Logs MUST stay files under `.benchhand/logs/` that can be read with `tail` while they are written. The audit entries of spec 011 MUST be log files there. The managed ignores MUST keep them out of git, and deleting them MUST cost only their history. (Source: ADR-0023 Decisions 6 and 7; spec 011, FR-045 and FR-047.)",
@@ -5489,7 +5489,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 616,
+        "line": 625,
         "ref": "FR-045",
         "text_sha256": "c6d0da70a9a9aa4ea9ac535aa281b307993fee180572b06c7594a2a69b3c1cc9",
         "text": "**FR-045**: A seal, a staged build's publication, a check result's admission, a GC and a staging cleanup MUST hold the project lock (FR-069) while they run. A CAD run MUST NOT hold it. (Source: ADR-0026; owner decision, clarify 2026-11-28, as amended.)",
@@ -5502,7 +5502,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 619,
+        "line": 628,
         "ref": "FR-046",
         "text_sha256": "c0dd4d1aa48cf9678f7c610fc1e4d8bfaa2c298e3c39a4f3e6bb23dcb0be52ea",
         "text": "**FR-046**: Removed (ADR-0026).",
@@ -5515,7 +5515,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 620,
+        "line": 629,
         "ref": "FR-047",
         "text_sha256": "5e3cddc7295a63e2f4a401dc20d7ca498e3214acf701739945a04d9d3712022b",
         "text": "**FR-047**: Removed (ADR-0026).",
@@ -5528,7 +5528,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 621,
+        "line": 630,
         "ref": "FR-048",
         "text_sha256": "5a08bcf9c63b5b986f3d1fb2dde09a9ed270d94a006ed5b93f2da47a8325b3f1",
         "text": "**FR-048**: Removed (ADR-0026). The run leases are gone: the project lock (FR-069) replaces them.",
@@ -5541,7 +5541,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 622,
+        "line": 631,
         "ref": "FR-049",
         "text_sha256": "e309dcafcf731f60f1896a48c86a8be8cbdc3868f6fd5c0f455573165632ce25",
         "text": "**FR-049**: Run guards MUST be `flock` locks, released when their process exits. Never PID files. (Source: owner decision, clarify 2026-11-28; ADR-0023 Decision 5; owner answer 003-Q4.)",
@@ -5554,7 +5554,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 627,
+        "line": 636,
         "ref": "FR-050",
         "text_sha256": "010eb6f0b7046374d29f4a7075c5143b84ae4708d99fe3b9475ae9f5dd82ae5b",
         "text": "**FR-050**: Each tool this spec owns MUST be declared by a spec 011 tool descriptor, with its input and payload contracts in TypeSpec under `contracts/`. Its result MUST be the envelope. This spec owns: - `version.parts`: read the parts of a sealed version, each with the outputs its staged build listed for it, and the assembly-wide outputs apart (FR-054). Access `read`, class `none`, mode `sync`, no idempotency key, phase 3, no flag. Its annotations are read-only, idempotent, not destructive and not open-world. Its precondition is a sealed version. A prototype version, whose manifest lists no outputs per part, gives its parts with no outputs; - `version.seal`: seal the latest staged build and the authored record as a new version `vN` (FR-016), carrying forward that build's check results. Its preconditions are a completed staged build whose recorded record inputs match the record, the main line (FR-023) and no unresolved label collision (FR-024). Access `write`, class `seal`, mode `sync-or-job`, idempotency key field `idempotency_key`, typed by spec 004's key scalar, with spec 004's replay and conflict rules. The descriptor lands once, with its typed key, never before it. Before any work, the seal estimates its hashing from the staged build's manifest and the record's size, and by spec 011's FR-011 threshold answers in the call or starts its own job, never through `jobs.start`. The service lands in Phase 2 for the freeze, and the MCP tool in phase 3, with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints all to false. (Source: spec 011, FR-001 to FR-017, FR-023 and FR-057; owner decision, 2026-11-28, the separate seal; the catalogue's `version.parts` entry. Also edit-loop design note, gain 5, for the key's field name, and plan-review C3 and C6.)",
@@ -5567,7 +5567,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 648,
+        "line": 657,
         "ref": "FR-051",
         "text_sha256": "fb2e5ccd322ca11ffd0d6260754bc1f9924b17aeb016fcef776325045b91127d",
         "text": "**FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.)",
@@ -5580,7 +5580,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 650,
+        "line": 659,
         "ref": "FR-052",
         "text_sha256": "7b3d7658b5d4fed99880c9f446940de506d70e5a92b3a0306af8b08f9930b962",
         "text": "**FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011; constitution V; RULE-08.)",
@@ -5593,7 +5593,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 653,
+        "line": 662,
         "ref": "FR-053",
         "text_sha256": "ab848b261f53e127f93ced92dad7754305402567c2c1c0d3c77033a9391a53af",
         "text": "**FR-053**: This spec MUST NOT define validation, stage-check, audit, provenance, cache or telemetry steps of its own: they belong to spec 011's chain. The stage rules for sealing come from spec 001 through that chain's policy step. No requirement here MAY read the audit to decide anything. (Source: spec 011, FR-039, FR-046 and FR-057; spec 001, FR-043 and FR-046.)",
@@ -5606,7 +5606,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 660,
+        "line": 669,
         "ref": "FR-059",
         "text_sha256": "6db3ab0e60918ba501c64d882d1b712e586b509c5148048ee05136957927f7f0",
         "text": "**FR-059**: A sealed version MUST be identified by its version digest: the sha256 of the raw bytes of its `manifest.json`. A carried result's `version_manifest_sha256`, the label claim, the tool payloads, the frozen marker and `approval.manifest_sha256` MUST all use it. It is a different value from the build digest (FR-054), which hashes the staged build manifest in canonical JSON. (Source: plan-review C7; ledger 005-M4.)",
@@ -5619,7 +5619,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 664,
+        "line": 673,
         "ref": "FR-060",
         "text_sha256": "670195c58267b733c7275edeb6c6c32645f33211842a1878936f9e168c4699f9",
         "text": "**FR-060**: A seal MUST hold the project lock (FR-069) from before it checks its policy until its staging cleanup ends, and MUST NOT release and retake it in between. A seal that can't get the lock within the bound is refused with `storage.busy`. Holding the lock, it MUST check its policy before it writes anything: the main line (FR-023) and no unresolved label collision (FR-024). A refusal there MUST leave `sealed/`, staging, the managed files and any interrupted earlier seal unchanged. The seal MUST then complete any interrupted seal (below), and only then choose its build and its label, under the same hold. Its build is the latest eligible completed staged build. A completed staged build whose build digest a label claim names is already sealed and isn't eligible. Its label is the next one. If a claim or version folder already stands at that label, the seal is refused with `version.label_taken`, naming the label; `version.label_taken` is for an occupied label only. Without an eligible build, a call that completed an interrupted seal answers with that version and `version.recovered`, so a retry needs no new build, and any other call answers `version.no_staged_build`. So when two seals race over one eligible build, the first to get the lock publishes, and the other is refused with `storage.busy` when it waits out the bound, or with `version.no_staged_build` when it gets the lock after the first one's cleanup. It publishes in this order, each step atomic: 1. its seal intent, `staging/<job-id>/seal.json`: the label, the version digest, the build digest, and the carried checks it chose, each by kind, subject and the sha256 of its staged manifest. The intent MUST be written to a temporary file, synced, renamed into place, and its folder synced, all before the commit point; 2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the version; after it, the version stands and is immutable. Once the publishing rename succeeds, the version counts as published. `sealed/versions/` MUST then be synced; if that `fsync` fails, the seal still succeeds, with the warning `storage.durability_unconfirmed`, and recovery treats the visible version as committed; 3. its label claim, which is derived from the version folder; 4. each carried check that the intent lists, one bundle at a time; 5. the managed files; 6. the cleanup of staging (FR-058), then garbage collection (FR-068). Before the cleanup discards the intent, the claim and each carried bundle MUST be synced, with their folders. The cleanup removes the staged builds before the sealed one and those that a label claim names, always excluding the build that holds the current intent, and then removes that intent before its build. A staging cleanup failure MUST be the warning `storage.cleanup_failed`, reported apart from a collection failure, and MUST NOT fail the seal. A reader MAY use a version once its folder is published. A missing claim or carried check is not assessed until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the version unpublished and hand the results back (FR-064). After it, the version MUST stay published, and the seal MUST NOT stop for a cancellation before step 5 ends. A failure after the commit point, a full disk included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left. Three failures after the commit point don't give that answer: the `fsync` failure of step 2 is the success warning `storage.durability_unconfirmed`, a staging cleanup failure (step 6) is the warning `storage.cleanup_failed`, and a garbage collection failure (step 6, FR-068) is a collection warning. Recovery MUST run under the project lock (a seal's own recovery runs inside its hold). A live seal holds that lock, so an intent that recovery finds belongs to an abandoned seal, since the lock ends with its process, and this holds without the state database. A recovery that can't take the lock within the bound is refused with `storage.busy`. An abandoned intent is eligible for completion when its version folder and that folder's `manifest.json` exist. Before any replay, the sha256 of that published `manifest.json` MUST equal the version digest the intent records; otherwise recovery answers `version.check_conflict`, naming the version, and changes nothing. Completion MUST hash the version's files against its manifest and write the claim. For each listed check it MUST hash every file of the staged result against its staged manifest, and that manifest against the listed sha256; a match is carried, and anything else is `version.carry_lost`, not assessed. A check already at its target with the same bytes is accepted; with other bytes, recovery refuses with `version.check_conflict`, naming the path. Completion then restores the managed files and cleans up, with `version.recovered`. It MUST NOT judge carry-forward again and MUST NOT need the state database. An abandoned intent with no version published and its staged build still complete comes from a seal stopped before its commit point; it is removed with the hand-back. One with no version published and its build gone is cleaned up, and the seal answers `version.seal_incomplete`, whose next action is a new build. A version with no claim and no intent, because staging was deleted, gets its claim once its files match its manifest, and its missing checks stay not assessed until a check of the sealed version adds them (FR-067). (Source: plan-review C1; analyze check C1, T2 and S4; re-check of `214c601c`, lead rulings 1 to 3; constitution VI.)",
@@ -5632,7 +5632,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 724,
+        "line": 733,
         "ref": "FR-061",
         "text_sha256": "6d565340086dbb666066f77756e7d7fde71b8ec964da860cfb292ecb65e6df05",
         "text": "**FR-061**: Staged builds MUST be ordered by their completion time, then by job id, and that one order MUST serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's staged check results in one atomic step, inside its hold of the project lock (FR-060). A result admitted before that step is judged for carry-forward, and every eligible result admitted before it MUST be carried. A result that would land after it MUST be refused with `staging.build_taken`. A seal that is refused or fails before its commit point MUST hand the results back unchanged; after the commit point, FR-060 applies. The take and each result's admission MUST exclude each other through the project lock (FR-069): the writer admits a result only while it holds that lock, finds the staged build and its `results/` by name, never through a folder handle it opened before, and finds the build still in staging with no seal intent and no label claim naming its build digest. When a seal intent or a label claim names that digest, the result MUST be refused with `staging.build_taken`, even if the seal has since removed the build's folder. The refusal's next action is one sequence: run seal recovery, then check the published version if one exists (FR-067), and retry staging only if the build is still eligible. The next seal can recover and consume the build under the same lock, and a recovery of a seal abandoned before its commit point hands the results back. A build whose folder is gone with no claim naming it is `staging.build_gone`. An admission that can't get the lock within the bound MUST be refused with `storage.busy` and admit nothing. The seal holds the lock from its take through its cleanup, so no result appears between the two, and it judges exactly the results it listed at the take. (Source: plan-review C4; analyze check C4.)",
@@ -5645,7 +5645,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 742,
+        "line": 751,
         "ref": "FR-062",
         "text_sha256": "7c0fdbf43c33bfaa0eb25f3b56af56fb05d996a064b2f49cbf921cbeb848595c",
         "text": "**FR-062**: The seal MUST hash the bytes it writes into the version as it writes them, and the manifest MUST list those hashes. An output whose bytes differ from the staged build manifest MUST refuse the seal with `version.build_changed` and a rebuild as next action. A staged check result MUST be carried only when benchhand's staged-result writer published it: the writer records each result it publishes in the `staged_results` table, and a result with no matching row is not carried, with the reason that its writer can't be confirmed. The trust boundary is the writer: the rule guards against a result that didn't come through it, such as a copy by hand, another tool's output or a stale folder. It doesn't guard against another process of the same user, which could write the table too. Holding the project lock, the writer inserts the row first and then renames the result in, so a writer interrupted between the two leaves a row with no result, which credits nothing, and the seal's take never sees a result whose row is still to come. A lost table costs the checks a rerun, never a false credit. No audit entry is the source of that trust (FR-053). (Source: plan-review S2; analyze check S2; constitution V.)",
@@ -5658,7 +5658,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 754,
+        "line": 763,
         "ref": "FR-063",
         "text_sha256": "e78f02274d4a8ac35498fac0ec16e3046a98a94cd97e18af1b6073340d7f74f4",
         "text": "**FR-063**: Storage MUST refuse, with a named finding, a path that resolves outside the project folder or the state folder. It MUST read only regular files, so a FIFO can't hang a read. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part. A path that breaks a rule MUST give a named finding, never an exception. Each caller passes its own allowed root. The allowed roots, with their access, are: - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, in one record transaction; - `.benchhand/sealed/`, `.benchhand/staging/` and `.benchhand/objects/`: read and write; - `.benchhand/flow/`: not read. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. - `.benchhand/jobs/`: read and write, for spec 004 only: the per-job fence files `<job-id>.fence`, each an `fcntl.flock` lock on an existing regular file. It stays out of git, because the managed `.gitignore` never un-ignores it, and garbage collection neither reads it as a root nor removes anything under it (spec 004, commit `6ff18a37`); - `.benchhand/logs/`: the folder and the storage log files (FR-065); - `.benchhand/lock`: the project lock file (FR-069); - `.benchhand/.gitignore` and `.benchhand/.gitattributes`: the two managed files (FR-026); - `.benchhand/` itself: only to create the folders above; - `hw/`: read, with the `record-migration` flag on. `.benchhand/rules/`, `.benchhand/work/` and `releases/` belong to the specs that produce them. The state database is opened by its path with stdlib `sqlite3`, in WAL mode (FR-039). Storage makes no link, owner, mode or identity check on it or on any other file. The project folder's own path is the user's choice. (Source: plan-review S1; analyze check S1; ADR-0026; CWE-22.)",
@@ -5671,7 +5671,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 779,
+        "line": 788,
         "ref": "FR-064",
         "text_sha256": "cc37dc44f899e5551b9855157e3ca29ac018927915c611af4393b6223ef209e9",
         "text": "**FR-064**: A full disk or a cancellation during a publish, a `put` or a seal before its commit point MUST leave the target unpublished, remove its temp files and give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MAY report the bytes that staging still holds, from sizes it already knows; it MUST NOT walk staging to count them. (Source: plan-review S4; analyze check S4; CWE-703; ADR-0026.) The caps on reads are fixed constants, not settings (ADR-0026 cut 8).",
@@ -5684,7 +5684,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 784,
+        "line": 793,
         "ref": "FR-065",
         "text_sha256": "6bd2ed28fa722bbef3ccdbc23ab054335eb479da98e871ede4ebbdabb37ae340",
         "text": "**FR-065**: A storage finding MUST name a path relative to the project when it is inside it, else the absolute path. It MUST escape control characters in a path or label. Folders and files use the default modes: storage sets no private mode and does no redaction. (Source: plan-review S5; analyze check S5; ADR-0026.)",
@@ -5697,7 +5697,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 788,
+        "line": 797,
         "ref": "FR-066",
         "text_sha256": "d888d17352072e11a1788b82c0cde137f099b60dee6395075f44d143fb1126a7",
         "text": "**FR-066**: A storage setup operation MUST record the current branch as `storage.main_line` in `design/product.yaml` when none is recorded, never overwriting one, and MUST restore the two managed files, reporting what it did. It is a library entry point in Phase 2, which the Phase 2 review gate uses. Spec 009's `benchhand setup` calls it in phase 3. (Source: lead decision 003-Q2; plan-review C5; spec 009, FR-039.)",
@@ -5710,7 +5710,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 793,
+        "line": 802,
         "ref": "FR-067",
         "text_sha256": "6d15ae0c6255b4032e669a181b1fe1c21296962c2a6d9cff43cece9389651831",
         "text": "**FR-067**: A check of a version that is already sealed MUST publish its own version-bound bundle under `sealed/<kind>/<V>/<S>/`, by the bundle rules of FR-008, and is class `none`. When a bundle already stands at that path, the check is refused and the sealed bundle stands. (Source: plan M2; ledger 003-M2; spec 001, FR-044.)",
@@ -5723,7 +5723,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 797,
+        "line": 806,
         "ref": "FR-068",
         "text_sha256": "6a02154e5a75794326a624c03777e97293e56eb34119b2387d3c869b5f9ed0bb",
         "text": "**FR-068**: This spec MUST invoke its own garbage collection: the seal runs it after its cleanup, and a library entry point runs it on request. A collection failure MUST be reported in the seal's result and MUST NOT fail the seal. Spec 004's job-service start removes stale staging folders and doesn't run collection, and no project open runs it either: the seal is its one automatic caller. (Source: plan M5; ledger 003-M5; spec 004, FR-033 to FR-038.)",
@@ -5736,7 +5736,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 802,
+        "line": 811,
         "ref": "FR-069",
         "text_sha256": "d1169cee59f0582401e15fb6d5d4b90b1f1fee8a485acc883f3405851cb312ae",
         "text": "**FR-069**: One project lock, an exclusive `fcntl.flock` on `.benchhand/lock`, MUST be held across each mutating step listed in FR-045, a record transaction and a flow write. A wait over 10 s MUST refuse with `storage.busy`. A CAD run and an ordinary reader take no lock. A reader of several record files checks the journal and then the transaction generation before and after, and reads again once (005 FR-081). A failure to take the lock that isn't contention (for example, a file system with no advisory locks) MUST refuse without changing anything; `storage.busy` is reserved for the wait timeout. A seal holds the lock from its policy check through its staging cleanup (FR-060). A standalone staged build publication, check result admission, GC or staging cleanup holds it for that one operation. The held lock is passed down as a value, so a nested step never takes it again. Processes of the previous release don't honour this lock: the user stops them before the first run of a build that contains it (ADR-0026, decision 5). (Source: analyze check C4, S2, S3 and S8; spec 001, FR-061; ADR-0026.)",
@@ -5749,7 +5749,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 813,
+        "line": 822,
         "ref": "FR-070",
         "text_sha256": "eb2af3a6bf4c0d560f96a8218ad825d7cfd77c08a2b326eb38cbe1fcefd1af1e",
         "text": "**FR-070**: Removed (ADR-0026). The flow commit folders, `.benchhand/flow/.lock` and the flow swap are gone. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. No build owns or reads `.benchhand/flow/` any more.",
@@ -5762,10 +5762,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 816,
+        "line": 825,
         "ref": "FR-071",
-        "text_sha256": "51f09da37a7a34059908643c5a4c4bdae4fb3e97eb766789feee6d0e46051fa8",
-        "text": "**FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a sealed text path ignored despite the managed exceptions. (Source: PR #200; ADR-0026.)",
+        "text_sha256": "7aabe7bcf4bda12130ce2872458235a3cc0bb0b2265b1c12860e379f611c6005",
+        "text": "**FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a sealed text path ignored despite the managed exceptions. A file that the record's own ignore rules exclude is not part of the record: the snapshot leaves it out, and FR-071 applies only to rules from outside the record. Only a file the record reader never opens may be left out: setup and the seal MUST refuse with `ignores.record_document_ignored` when a record rule excludes a record document, its name compared casefolded, such as `requirements.yaml` or `Requirements.yaml`, a part's `part.yaml`, a decision or a guideline set. Git judges the record's own `.gitignore` files alone, in an isolated scratch repository, in and outside git alike (FR-017), and only for a record with no two paths that differ only in case (FR-019). FR-071 still applies to a rule outside the record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule excludes isn't placed. (Source: PR #200; ADR-0026; owner decision, 2026-12-19, option A, bhn-nsrm.)",
         "spec": "003"
       },
       "report_only": false
@@ -5775,7 +5775,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 818,
+        "line": 836,
         "ref": "FR-072",
         "text_sha256": "dcf36cbba89fb66db037bbcfb0f6fe339b9a1c6a0933d09c88c721a0d383e8ab",
         "text": "**FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list when it assembles the version, so the version digest covers it and a completed seal keeps it after its intent is removed (FR-060). Verification MUST check each listed bundle where it should stand, and MUST report one whose folder is gone, or is a file, as `version.file_missing` on its `manifest.json`, never as a pass. A manifest without `carried`, such as a prototype manifest or one sealed before this requirement, lists none; verification still verifies the check folders that stand. (Source: owner decision, 2026-12-14, bhn-grlr9; `record/bundle-manifest` 2.1.0.)",
@@ -5788,7 +5788,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 874,
+        "line": 892,
         "ref": "SC-001",
         "text_sha256": "5339069d2b2c292535f41af212357536381e56cd601f27d94f7dad87db3800e5",
         "text": "**SC-001**: On the lamp-arm fixture after 3 builds, 3 check runs and 1 seal, `design/` gains 0 files, and a listing of `design/` is the same size as before the runs.",
@@ -5801,7 +5801,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 876,
+        "line": 894,
         "ref": "SC-002",
         "text_sha256": "379eb2b0f46474714199ec737b20d7c99f68d51b88d7f99c2efd74f6ba0d7820",
         "text": "**SC-002**: On a fresh clone with the default storage choice, 100% of sealed versions verify their text, and 100% of absent binaries are reported as not assessed, with 0 reported as pass.",
@@ -5814,7 +5814,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 878,
+        "line": 896,
         "ref": "SC-003",
         "text_sha256": "26d14715d4c5652961049508780285aaa7712de1c78ba7d3702181a1d25532dd",
         "text": "**SC-003**: Across setup and 10 seals, the user's top-level `.gitignore` changes by 0 bytes. With the default storage choice, git offers 0 files under `.benchhand/` other than the sealed text, the files of each version's record snapshot and the two managed files, and a fresh clone verifies 100% of record snapshot files, a supplier STEP included.",
@@ -5827,7 +5827,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 882,
+        "line": 900,
         "ref": "SC-004",
         "text_sha256": "fda9404f9a20232178d5a5c4b9d3335225ff37162ad216ecb40a6578378ccfa5",
         "text": "**SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written into a sealed folder afterwards stales 0 versions.",
@@ -5840,7 +5840,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 884,
+        "line": 902,
         "ref": "SC-005",
         "text_sha256": "feeb0d04f89a162cbdbe0136b040de4647377cde82d51dc8cf4941b7f86a733a",
         "text": "**SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.",
@@ -5853,7 +5853,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 885,
+        "line": 903,
         "ref": "SC-006",
         "text_sha256": "ab29e099a032f37b49c8c0a484ad8986f2734c351dd2cbcf6411a92f027d152b",
         "text": "**SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or logs are lost, and the next call of an operation that doesn't need the job journal succeeds.",
@@ -5866,7 +5866,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 887,
+        "line": 905,
         "ref": "SC-007",
         "text_sha256": "87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca",
         "text": "**SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.",
@@ -5879,7 +5879,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 891,
+        "line": 909,
         "ref": "SC-008",
         "text_sha256": "83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1",
         "text": "**SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt.",
@@ -5892,7 +5892,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 895,
+        "line": 913,
         "ref": "SC-009",
         "text_sha256": "937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99",
         "text": "**SC-009**: After a merge that brings two different seals of one label, validation reports the collision every time, and 0 versions are overwritten.",
@@ -5905,7 +5905,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 897,
+        "line": 915,
         "ref": "SC-010",
         "text_sha256": "a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc",
         "text": "**SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest names.",
@@ -5918,7 +5918,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 899,
+        "line": 917,
         "ref": "SC-011",
         "text_sha256": "8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00",
         "text": "**SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte, 0 checks are rerun, and 0 checks of another build are carried.",
@@ -5931,7 +5931,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 901,
+        "line": 919,
         "ref": "SC-012",
         "text_sha256": "3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d",
         "text": "**SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061 remain, and every staged build after it remains.",
@@ -5944,7 +5944,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 903,
+        "line": 921,
         "ref": "SC-013",
         "text_sha256": "0fce9ba6b7dcdfe599bda3c46b60a1dcdd441e911e6c2088067adeb541284eef",
         "text": "**SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the next seal completes it in 100% of 20 runs, with the state database present and with it deleted.",
@@ -5957,7 +5957,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 905,
+        "line": 923,
         "ref": "SC-014",
         "text_sha256": "64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78",
         "text": "**SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version.",
