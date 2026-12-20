@@ -180,7 +180,7 @@ def _reply(request: dict, edges: dict[Path, Edge], user_config: Path, host: CelH
     edge = _edge(project, edges, user_config)
     if request["op"] == "list":
         return {"offered": sorted(edge.registry.view(Surface.debug))}
-    context = dataclasses.replace(edge.context(), surface=Surface(request.get("surface", Surface.debug)))
+    context = edge.context(Surface(request.get("surface", Surface.debug)), request["tool"])
 
     def call() -> dict:
         envelope = edge.chain.call(request["tool"], request["arguments"].encode("utf-8"), context)

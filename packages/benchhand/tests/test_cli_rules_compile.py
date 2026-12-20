@@ -31,7 +31,7 @@ from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.middleware.audit import AUDIT_PATH
-from benchhand_core.providers import builtin
+from benchhand_core.providers import builtin, discovery
 from typer.testing import CliRunner, Result
 
 MakeEdge = Callable[..., Edge]
@@ -574,6 +574,95 @@ def test_a_registered_policy_provider_gets_its_bundles_and_its_neighbour_none(
     assert [b["bundle"] for b in ours["payload"]["bundles"]] == ["dispatch.celbundle.json"]
     assert [finding["code"] for finding in theirs["findings"]] == ["rules.compile.root_invalid"]
     assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE
+
+
+@pytest.mark.parametrize("root", ["otherdist", "."])
+def test_a_listed_policy_folder_that_holds_the_searched_site_packages_authorizes_no_write(  # noqa: PLR0913
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+    root: str,
+) -> None:
+    """A site-packages folder that discovery searches lies below the user's folder, with benchhand installed
+    elsewhere and no provider registered in it, and the user's settings list a policy manifest at its top. The
+    stamp could name that manifest under ``user-config``, but its folder holds the searched site-packages, so it
+    authorizes no write in it: another distribution there gets no bundle, and the one it shipped stays, byte for
+    byte (spec 009, FR-043; spec 002, FR-046)."""
+    site = user_config_dir / "site-packages"
+    policy_manifest(site)
+    location = "site-packages/benchhand-provider.toml"
+    (user_config_dir / "benchhand.toml").write_text(f"[providers]\nmanifests = {json.dumps([location])}\n")
+    other = installed_elsewhere(site)
+    before = tree(site)
+
+    result = run(
+        make_edge, monkeypatch, ["rules", "compile", str(site / root), "--json"], cwd=tmp_path, provider=site
+    )
+
+    envelope = envelope_of(result)
+    assert tree(site) == before
+    assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE  # not overwritten
+    assert (result.exit_code, envelope["status"]) == (1, "error"), result.output
+    assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.root_invalid"]
+
+
+def test_a_call_outside_a_project_that_needs_no_provider_authority_reads_no_provider_manifest(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, user_config_dir: Path
+) -> None:
+    """``config list`` outside a project reports the loaded configuration alone, so it runs no discovery and reads
+    no provider manifest: neither a built-in one nor the one the user's settings list through a link to a folder
+    outside every root of the call (spec 010, FR-074)."""
+    listed_policy(user_config_dir, tmp_path / "elsewhere")
+    reads: list[Path] = []
+    real_read = discovery.read_manifest
+
+    def recorded(path: Path) -> Any:
+        reads.append(path)
+        return real_read(path)
+
+    monkeypatch.setattr(discovery, "read_manifest", recorded)
+
+    result = run(
+        make_edge, monkeypatch, ["config", "list", "--json"], cwd=tmp_path, provider=tmp_path / "site"
+    )
+
+    assert envelope_of(result)["status"] == "ok", result.output
+    assert reads == []
+
+
+def test_a_compile_outside_a_project_runs_one_discovery_for_its_roots_and_its_inputs(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """``rules compile`` outside a project discovers once: the provider package folders of that one snapshot are
+    the call's ``provider`` root, and the same snapshot gives the manifests it reports and the policy folders it
+    may write in (spec 009, FR-043, FR-058)."""
+    site = tmp_path / "site-packages"
+    provider = registered_policy(site, "acmepolicy", monkeypatch)
+    listing(provider, "dispatch.celpolicy")
+    runs: list[object] = []
+    real_discover = discovery.discover
+
+    def counted(*args: Any, **kwargs: Any) -> discovery.Discovery:
+        runs.append(args)
+        return real_discover(*args, **kwargs)
+
+    monkeypatch.setattr(discovery, "discover", counted)
+
+    envelope = envelope_of(
+        run(
+            make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path, provider=site
+        )
+    )
+
+    assert (envelope["status"], envelope["findings"]) == ("ok", []), envelope
+    assert len(runs) == 1
+    inputs = {(item.get("root"), item["path"]) for item in envelope["provenance"]["inputs"]}
+    assert {
+        ("provider", "acmepolicy/benchhand-provider.toml"),
+        ("provider", "acmepolicy/dispatch.celpolicy"),
+    } <= inputs
 
 
 def test_a_settings_file_that_authorizes_nothing_and_the_stamp_cant_name_refuses_no_compile(
