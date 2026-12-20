@@ -373,6 +373,27 @@ def test_project_check_profile_on_a_defective_record_is_ok_with_the_verdict_fail
     assert payload["findings"] == [found.model_dump(mode="json", exclude_none=True) for found in expected]
 
 
+def test_a_failing_check_names_its_findings_in_the_envelope_and_the_audit_line(defective: Path) -> None:
+    """The verdict `fail` isn't a silent one: the envelope's findings and the audit entry's finding codes hold the
+    codes the payload holds (spec 011 FR-043; spec 005 FR-077), so a reader of either sees what failed."""
+    result = call(defective, CHECK, {})
+
+    expected = ["profile.decision_stale", "profile.not_asked", "profile.conflict"]
+    assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert codes(result) == expected
+    assert [found["code"] for found in wire(result)["payload"]["findings"]] == expected
+    (entry,) = entries_in(defective / AUDIT_PATH)
+    assert entry["finding_codes"] == expected
+
+
+def test_a_passing_check_has_no_finding_in_the_envelope_or_the_audit_line(printing: Path) -> None:
+    result = call(printing, CHECK, {})
+
+    assert (result.status, result.verdict, codes(result)) == (EnvelopeStatus.ok, Verdict.pass_, [])
+    (entry,) = entries_in(printing / AUDIT_PATH)
+    assert entry["finding_codes"] == []
+
+
 def test_project_check_profile_on_a_clean_record_is_ok_with_the_verdict_pass_and_no_finding(
     printing: Path,
 ) -> None:
@@ -444,6 +465,27 @@ def test_project_record_profile_answers_ok_with_the_decision_and_each_asked_entr
     product = yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8"))
     assert product["flow"]["profile"]["decision"] == "DR-011"
     assert check_profile(lamp_arm) == []
+
+
+def test_a_recording_that_conflicts_with_the_record_is_written_and_the_check_reports_the_conflict(
+    lamp_arm: Path,
+) -> None:
+    """Spec 005 FR-003 lists the only reasons to refuse a recording: an answer missing or given twice. A conflict of
+    FR-009 is the check's finding, because it depends on the requirements, parts and cases, which change after the
+    recording; the prototype's `record` wrote critique `light` with FEA on too. So critique `light` beside FEA's
+    default (on) is recorded, and the next check fails with `profile.conflict`."""
+    recorded = call(lamp_arm, RECORD, answers(critique={"value": "light"}))
+
+    assert (recorded.status, codes(recorded)) == (EnvelopeStatus.ok, [])
+    product = yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8"))
+    assert product["flow"]["profile"]["critique"] == "light"
+
+    checked = call(lamp_arm, CHECK, {})
+
+    assert (checked.status, checked.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert codes(checked) == ["profile.conflict"]
+    (conflict,) = wire(checked)["payload"]["findings"]
+    assert (conflict["code"], conflict["severity"]) == ("profile.conflict", "error")
 
 
 def test_project_record_profile_takes_the_decision_id_the_call_gives(lamp_arm: Path) -> None:
