@@ -46,7 +46,7 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
-# the `test-shard` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and
+# the `test-shard` matrix, and `lint` (one step per check) runs before them, in the fast stage. A pull request gets an answer fast and
 # leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and
 # no `shards` or `wheels`. The queue adds `shards` and `wheels` before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
@@ -270,8 +270,8 @@ jobs:
     # the merge queue, and merge groups of #742, #730 and #754 were ejected when a shard hit 20 minutes (run
     # 50582595564), so 35 minutes.
     timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}
-    # No fail-fast, in the merge queue too: a lost runner would cancel the other shards during their tests, and
-    # `test-retry-plan` never retries a shard stopped during its tests, so fail-fast would end every retry.
+    # No fail-fast, in the merge queue too: after a lost runner, fail-fast can cancel another shard during its tests,
+    # and `test-retry-plan` never retries a shard stopped during its tests, so fail-fast can prevent a valid retry.
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
