@@ -74,7 +74,7 @@ permissions:
 # (docs/select-runner.md). There is no idle check: a selector hashes the run id, the run attempt and its `job-key` into a
 # bucket (0..99) and sends the job to the org's self-hosted pool when the bucket is below the class's share, else to
 # ubuntu-latest. A routed job queues when the pool has no free slot; that queueing is accepted. `lint` is the light class
-# (`select-light`, `job-key: light`, `POOL_SHARE_LIGHT`, default 100), so it takes the pool on every event. Each test
+# (`select-light`, `job-key: light`, `POOL_SHARE_LIGHT`, default 100), so a trusted run takes the pool on every event. Each test
 # shard has its own heavy selector (`select-tests-<k>`, `job-key: tests-<k>`), so the shards draw independent buckets
 # against `POOL_SHARE` (a repository variable, 25 today): about a quarter of the shards take the pool, whatever the others
 # get. The shard selectors never run on a pull request, so the heavy runners stay free for the merge queue, and run on the
@@ -82,10 +82,11 @@ permissions:
 # shard on ubuntu-latest. Fork pull requests and Dependabot always get ubuntu-latest, and so does a dispatch on a branch
 # other than `main`. A merge group gets the pool only when its pull request and every one queued ahead of it come from
 # this repository: the selector reads the queue with this run's token, so each selector call grants `contents: read` and
-# `pull-requests: read`, and a failed read gives ubuntu-latest. A selector error also gives ubuntu-latest, unless the
-# repository variable POOL_FORCE is 'true': then a trusted run gets the pool labels. POOL_OFF 'true' sends every run to
-# ubuntu-latest and wins over POOL_FORCE. The selector needs no App key and no `min-idle` (both are deprecated and ignored).
-# `ci-gate` and `check` never need a selector, and a selector's failure never fails the run. `fuzz` stays on ubuntu-latest:
+# `pull-requests: read`, and a failed read gives ubuntu-latest. A selector that fails or produces no output leaves its
+# jobs on ubuntu-latest (the `|| '"ubuntu-latest"'` guard). POOL_FORCE 'true' gives a trusted run the pool labels whatever
+# the share, but a failed queue read still gives ubuntu-latest. POOL_OFF 'true' sends every run to ubuntu-latest and wins
+# over POOL_FORCE. The selector needs no App key and no `min-idle` (both are deprecated and ignored). `ci-gate` and `check`
+# never need a selector. `fuzz` stays on ubuntu-latest:
 # on the pool its oracle check fails in every merge-queue run (#667). `shards`, `wheels` and `provider-conformance` stay hosted.
 
 jobs:
@@ -165,10 +166,10 @@ jobs:
 
   # Heavy class: one selector per test shard, each with its own `job-key`, so each shard draws its own bucket. Best-effort
   # routing, see the top of this file.
-  # Each selector waits for `fast-gate`, so it checks the pool when its shard can start, and is skipped when the fast
-  # stage fails. Never on a pull request: a PR run would take the heavy runners and send the queued groups to hosted runners
-  # (owner, 2026-12-19). POOL_TESTS turns the pool on for the other events: the pool caps heavy jobs host-wide, which
-  # the selector cannot see, so a routed shard can wait for a slot.
+  # Each selector waits for `fast-gate`, so it draws its bucket when its shard can start, and is skipped when the fast
+  # stage fails. Never on a pull request: a PR run would take heavy slots that the queued merge groups need
+  # (owner, 2026-12-19). POOL_TESTS turns the pool on for the other events. The pool caps heavy jobs host-wide, which
+  # the selector cannot see: a shard sent to the pool waits for a slot, and is never redirected to a hosted runner.
   select-tests-1:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}
@@ -352,7 +353,7 @@ jobs:
   # for its busy workers, and an interrupted run writes no report), so a stop during or after the test step is
   # `hard`: a runner lost mid-tests fails the group rather than risk retrying a failed test. The retry runs only
   # when every shard that did not pass is `timeout`, `lost` or `no-runner`.
-  # `actions: read` is the only grant, to list the jobs; the selectors' App can read the pool's runners only.
+  # `actions: read` is the only grant, to list the jobs; the selectors need no App, and v1.8.0 ignores the key.
   test-retry-plan:
     needs: [changes, test-shard]
     if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(fromJSON('["failure", "cancelled"]'), needs.test-shard.result) }}
