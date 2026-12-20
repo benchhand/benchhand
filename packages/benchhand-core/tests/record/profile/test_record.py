@@ -24,6 +24,7 @@ port differs from the oracle, and why:
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -688,6 +689,41 @@ def test_a_decision_whose_front_matter_the_editor_cannot_supersede_refuses_the_r
     assert found.path == documents.decision_path(path.name)
     assert found.action is not None and "DR-001 by hand" in found.action
     assert tree(template) == before
+
+
+def _written_digest(root: Path) -> str:
+    """The sha256 of the canonical JSON of `flow.profile` without `decision`, as the written product.yaml reads back
+    (spec 005 FR-005), worked out here from the file and not through `profile_digest`."""
+    answers = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))["flow"]["profile"]
+    answers = {key: value for key, value in answers.items() if key != "decision"}
+    text = json.dumps(answers, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_each_recording_binds_its_decision_to_the_profile_it_wrote_and_supersedes_the_one_it_replaced(
+    template: Path,
+) -> None:
+    """Spec 005 FR-005: a decision carries the `subject` and the `subject_digest` of the profile it records, and a
+    second recording marks the decision that bound the replaced profile `superseded` by its own."""
+    record(template, accept=COMMON)
+    first_digest = _written_digest(template)
+    record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+    second_digest = _written_digest(template)
+    assert first_digest != second_digest
+
+    decisions = store.read_record(template).decisions
+    fronts: dict[str, DesignDecision] = {}
+    for id_ in ("DR-001", "DR-002"):
+        front = decisions[id_].front
+        assert isinstance(front, DesignDecision)
+        fronts[id_] = front
+    assert {id_: (front.subject, front.subject_digest) for id_, front in fronts.items()} == {
+        "DR-001": ("product.flow.profile", first_digest),
+        "DR-002": ("product.flow.profile", second_digest),
+    }
+    assert [fronts[id_].status.value for id_ in fronts] == ["superseded", "accepted"]
+    assert [str(ref) for ref in fronts["DR-001"].superseded_by or []] == ["DR-002"]
+    assert profile(template)["decision"] == "DR-002"
 
 
 def test_of_two_overlapping_recordings_the_later_reports_that_it_replaced_the_earlier(
