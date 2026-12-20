@@ -14,8 +14,9 @@ contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``,
 ``invalid-params``. A valid request this provider doesn't serve answers coverage ``unknown`` with a reason that names
 the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
 the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` stage of
-``kernel/build`` (``benchhand_kernel.build``) and the operations of ``kernel/inspect`` but ``diff``
-(``benchhand_kernel.inspection``) are served so far; each later K4, K5 and K7 task serves its own. The kernel
+``kernel/build`` (``benchhand_kernel.build``), the operations of ``kernel/inspect`` (``benchhand_kernel.inspection``)
+and its ``diff`` (``benchhand_kernel.diff``) are served so far; each later K4 and K5 task serves its own. A diff's
+budget runs from the moment the handler reads the request. The kernel
 and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
 provider reports none.
 """
@@ -23,6 +24,7 @@ provider reports none.
 from __future__ import annotations
 
 import importlib.metadata
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
@@ -32,6 +34,7 @@ from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import (
     KernelBuildInput,
     KernelBuildPartsInput,
+    KernelDiffInput,
     KernelExportInput,
     KernelIdentity,
     KernelInspectInput,
@@ -52,6 +55,7 @@ from benchhand_provider import (
 
 from . import __version__
 from .build import serve_parts
+from .diff import serve_diff
 from .inspection import OPERATIONS, serve_inspect
 
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
@@ -159,9 +163,12 @@ def unserved(kernel: KernelIdentity, asked: str) -> HookResultBase:
 
 def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, Context], HookResultBase]:
     def handle(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        started = time.monotonic()
         value = checked_input(hook, params)
         if isinstance(getattr(value, "root", None), KernelBuildPartsInput):
             return serve_parts(value.root, params, ctx, kernel)
+        if isinstance(getattr(value, "root", None), KernelDiffInput):
+            return serve_diff(value.root, params, ctx, kernel, started)
         if type(getattr(value, "root", None)) in OPERATIONS:
             return serve_inspect(value.root, params, ctx, kernel)
         return unserved(kernel, hook.asked(value))
