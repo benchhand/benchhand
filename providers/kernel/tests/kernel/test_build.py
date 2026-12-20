@@ -512,6 +512,34 @@ def test_a_cadquery_hook_that_changes_directory_never_draws_with_the_system_font
         assert result["error"]["message"].startswith("FontError: Compound.makeText uses the font file '../")
 
 
+@pytest.mark.skipif(
+    SUITE != "cadquery",
+    reason="build123d's check runs on the file it resolved, which a change of directory can't make equal",
+)
+def test_a_cadquery_hook_that_rebases_the_font_path_through_a_missing_folder_is_font_unusable(
+    tmp_path: Path,
+) -> None:
+    """After a change of directory, ``../missing/../<font_path>`` collapses to the copy in a non-strict ``realpath``
+    but names no file CadQuery can open, so it would draw with a system font: the path is resolved strictly and
+    the part fails with the latched ``kernel.font_unusable``."""
+    moving = (
+        TEXT_PARTS[SUITE]
+        .replace(
+            "def build(params):\n",
+            "def build(params):\n    os.makedirs('sub', exist_ok=True)\n    os.chdir('sub')\n",
+            1,
+        )
+        .replace("fontPath=params['font_path']", "fontPath='../missing/../' + params['font_path']")
+    )
+
+    out, built = _text_run(tmp_path, "import os\n" + moving, "rebased")
+
+    result = built.parts[0]
+    assert (result["status"], result["error"]["code"]) == ("fail", "kernel.font_unusable"), result
+    assert result["error"]["message"].startswith("FontError: Compound.makeText uses the font file '../missing/../")
+    assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
+
+
 CAUGHT_TEXT = {
     "cadquery": (
         "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n"
