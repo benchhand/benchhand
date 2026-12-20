@@ -299,7 +299,7 @@ export interface Artifact {
 export interface JobHandle {
   jobId: string;
   /**
-   * What the job does, named by whoever starts it, for example collision/sweep.
+   * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
    */
   kind: string;
   /**

@@ -89,6 +89,10 @@ export type KernelCode = string;
  */
 export type KernelBuildInput = KernelBuildPartsInput | KernelBuildAssembleInput;
 /**
+ * An exported model: an assembly or subassembly id, or a part number. A definition of its own, so that kernel/build-jobs references it
+ */
+export type KernelModelName = string;
+/**
  * A child of a tree node: another node, or a leaf
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
@@ -476,20 +480,14 @@ export interface KernelBuildAssembleInput {
    */
   outputs: [
     {
-      /**
-       * An exported model: an assembly or subassembly id, or a part number
-       */
-      model: string;
+      model: KernelModelName;
       productStep: KernelAbsPath;
       sceneStep: KernelAbsPath;
       productGlb: KernelAbsPath;
       sceneGlb: KernelAbsPath;
     },
     ...{
-      /**
-       * An exported model: an assembly or subassembly id, or a part number
-       */
-      model: string;
+      model: KernelModelName;
       productStep: KernelAbsPath;
       sceneStep: KernelAbsPath;
       productGlb: KernelAbsPath;
@@ -501,10 +499,7 @@ export interface KernelBuildAssembleInput {
  * One exported model's product and scene trees, from spec 006's resolver (research R14)
  */
 export interface ExportTree {
-  /**
-   * An exported model: an assembly or subassembly id, or a part number
-   */
-  model: string;
+  model: KernelModelName;
   product: ExportTreeNode;
   scene: ExportTreeNode;
 }
@@ -620,10 +615,7 @@ export interface KernelBuildAssembleOutput {
    */
   models: [
     {
-      /**
-       * An exported model: an assembly or subassembly id, or a part number
-       */
-      model: string;
+      model: KernelModelName;
       /**
        * @minItems 1
        * @maxItems 4
@@ -635,10 +627,7 @@ export interface KernelBuildAssembleOutput {
         | [KernelFileRef, KernelFileRef, KernelFileRef, KernelFileRef];
     },
     ...{
-      /**
-       * An exported model: an assembly or subassembly id, or a part number
-       */
-      model: string;
+      model: KernelModelName;
       /**
        * @minItems 1
        * @maxItems 4
@@ -650,6 +639,35 @@ export interface KernelBuildAssembleOutput {
         | [KernelFileRef, KernelFileRef, KernelFileRef, KernelFileRef];
     }[]
   ];
+}
+/**
+ * What one part's build says of itself, apart from the file it wrote: its part number, its status, the time it took, a failure and its location, and the kernel's warnings. A provider's KernelPartResult adds the record's path to it, and a build child job's result (kernel/build-jobs) states it without any path (FR-003, FR-060)
+ */
+export interface KernelPartDiagnostics {
+  pn: KernelPartNumber;
+  status: KernelPartStatus;
+  seconds?: number;
+  /**
+   * The failure and its location, so the envelope's first finding names the part number, the file and the line (FR-003). code names the rule, such as kernel.glb_disagrees or kernel.worker_died, and is never kernel.agreement_unknown
+   */
+  error?: {
+    /**
+     * A finding or error code, such as kernel.glb_disagrees
+     */
+    code: string;
+    message: KernelText;
+    /**
+     * The file, relative to the project root
+     */
+    file?: string;
+    line?: number;
+  };
+  /**
+   * Kernel warnings, for diagnosis only (FR-046)
+   *
+   * @maxItems 64
+   */
+  warnings: KernelText[];
 }
 /**
  * What a `kernel/export` request carries in `input` (FR-030 to FR-033, FR-065): the geometry of the version the host resolved, a sealed version from spec 003's snapshot or a staged build by its job id, each part's colour and material from that version's record, the formats, and one destination per part and format. The request names no version: the provider never resolves one, and the version selector stays on the host-facing model.export call. `geometry` holds exactly one entry per part of `parts`, and `outputs` exactly one per part and format
