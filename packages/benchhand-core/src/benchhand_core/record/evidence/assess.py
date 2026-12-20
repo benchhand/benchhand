@@ -10,8 +10,8 @@ reference_commit 412b5d9, lines 713-848), with `_disposition` and `_dispose` (10
 exactly one status, from three sources only: the record itself, the version's sealed packets and the
 accepted ledger. Pure over (record, built version, today): no I/O and no clock.
 
-Limit: the assessment still forms a digest after a packet.invalid finding, and its reader skips a sources folder
-that does not read; bead bhn-cv54 fixes both (FR-039).
+A packet the reader or the assessment refuses, carried or not, refuses the acceptance: no digest forms over it
+(FR-039). Limit: the reader skips a sources folder that does not read; bead bhn-cv54 fixes it.
 """
 
 from __future__ import annotations
@@ -53,7 +53,7 @@ from benchhand_core.record.evidence.results import LEVELS, NOT_REQUIRED, best, f
 from benchhand_core.record.evidence.use_case import assess_use_case
 from benchhand_core.record.evidence.view import JsonMap, RecordView, items, mapping, view
 from benchhand_core.record.evidence.waivers import WaiverScope, waiver_problem
-from benchhand_core.record.finding import Finding
+from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Decision, Record, as_json
 from benchhand_core.record.rules.assembly import Inventory, Occurrence, inventory, refuse_too_large
 from benchhand_core.record.rules.assembly_steps import Placement, build_facts, placements
@@ -641,15 +641,25 @@ def _verification(
             state.findings.append(unknown)
 
 
+def _packet_refusals(state: _State) -> list[Finding]:
+    """The blocking packet findings, carried or not: each one the reader gave (a bundle collection did not bind,
+    could not read or refused for its contract) and each `packet.invalid` the assessment gave (a packet that
+    contradicts itself or names another subject)."""
+    collected = state.built.packet_findings
+    return [
+        f
+        for f in state.findings
+        if f.severity is Severity.error and (f.code.startswith("packet.") or f in collected)
+    ]
+
+
 def _acceptance(state: _State) -> dict[str, Any]:
-    """The acceptance inventory and its digest, or why none is formed: a path refusal, a check bundle packet
-    collection did not bind or could not read, which validate's anchor refuses too (FR-046), or what
-    `acceptance_inventory` refuses, a bundle manifest that doesn't match its citation included (FR-039). A bundle
-    that reads but holds no packet, or a packet refused for its contract, does not stop it
-    (evidence.py:1326-1334)."""
+    """The acceptance inventory and its digest, or why none is formed: a path refusal, any blocking packet finding,
+    carried or not, which validate's anchor refuses too (FR-046), or what `acceptance_inventory` refuses, a bundle
+    manifest that doesn't match its citation included (FR-039). Unlike the prototype (evidence.py:1326-1334), a
+    packet refused for its contract stops it: no digest stands over a packet the assessment refused."""
     refusals = [f for f in state.findings if f.code in PATH_CODES or f.code == "evidence.refused_dependency"]
-    unread = set(state.built.unread_packets)
-    refusals += [f for f in state.built.packet_findings if f.path in unread]
+    refusals += _packet_refusals(state)
     refusals += state.built.unread_inputs
     if refusals:
         return {"status": "refused", "reason": "; ".join(f"{f.path}: {f.message}" for f in refusals)}

@@ -41,7 +41,7 @@ from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, Pi
 
 from benchhand_core.freecad.addons import MOD_FOLDER, addon_folders, install_addons
 from benchhand_core.freecad.limits import LIMITS
-from benchhand_core.freecad.lock import FreecadLock, read_lock
+from benchhand_core.freecad.lock import FreecadLock, WorkspaceWheel, read_lock
 from benchhand_core.freecad.python_tags import (
     USER_DATA_VARIABLE,
     USER_HOME_VARIABLE,
@@ -77,7 +77,8 @@ class FreecadEnvironment:
     ``interpreter`` is the selected FreeCAD's ``freecadcmd`` and ``freecad_version`` the version the lookup read.
     ``lock`` holds the bytes of the provider's lock, and ``lock_sha256`` is the manifest's ``lock.sha256``: the
     build refuses a lock whose bytes differ. ``addon_fetch_timeout_s`` is the resolved
-    ``freecad.addon_fetch_timeout_s``."""
+    ``freecad.addon_fetch_timeout_s``. ``workspace_wheels``, in development and CI, replace the lock's entries of
+    benchhand's own distributions with wheels built from the workspace (FR-060); a release build passes none."""
 
     provider: str
     interpreter: Path
@@ -87,11 +88,13 @@ class FreecadEnvironment:
     addons: tuple[FreecadAddon, ...] = ()
     files: tuple[PinnedFile, ...] = ()
     addon_fetch_timeout_s: float = DEFAULT_ADDON_FETCH_TIMEOUT_S
+    workspace_wheels: tuple[WorkspaceWheel, ...] = ()
 
 
 @dataclass(frozen=True)
-class _Steps:
-    """FreeCAD's steps in the builder's partial folder."""
+class FreecadSteps:
+    """FreeCAD's steps in the builder's partial folder. ``lock`` is what they install: the manifest's lock with the
+    workspace wheels in place, whose ``installer_requirements`` the installer reads."""
 
     lock: FreecadLock
     tags: PythonTags
@@ -127,12 +130,14 @@ def resolve_freecad_environment(
 ) -> ResolvedBuild:
     """The key and steps of ``environment``: it reads FreeCAD's tags and the lock and builds nothing. A lock that
     doesn't match its sha256, or doesn't pin an addon, and two addons with one folder under ``Mod/``, are refused
-    here, before any fetch and before the key is looked up, so a ready environment can't skip the check. The key's
+    here, before any fetch and before the key is looked up, so a ready environment can't skip the check. The
+    environment's workspace wheels then take the place of their lock entries, so the install and the key hold them.
+    The key's
     platform is the wheel platform the installer targets (``PythonTags.wheel_platform``). Raises
     ``EnvironmentBuildFailure``."""
     lock = read_lock(
         environment.lock, expected_sha256=environment.lock_sha256, default_index=builder.default_index
-    )
+    ).with_workspace_wheels(environment.workspace_wheels)
     folders = addon_folders([lock.addon(addon.url, addon.commit) for addon in environment.addons])
     builder.cache.mkdir(parents=True, exist_ok=True)
     bounds = Bounds(time.monotonic() + builder.build_timeout_s, cancel or threading.Event())
@@ -142,7 +147,7 @@ def resolve_freecad_environment(
         raise EnvironmentBuildFailure(stopped.reason, state="stopped", output=stopped.output) from None
     refs = tuple(AddonRef(addon.url.rstrip("/"), addon.commit) for addon in environment.addons)
     inputs = FreecadKeyInputs(tags.tag, environment.lock_sha256, refs)
-    steps = _Steps(lock, tags, environment.addons, environment.addon_fetch_timeout_s)
+    steps = FreecadSteps(lock, tags, environment.addons, environment.addon_fetch_timeout_s)
     request = BuildRequest(environment.provider, "", (), None, environment.files)
     return builder.resolve_freecad(
         request,

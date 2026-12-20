@@ -23,7 +23,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, DecisionFrontMatter
 from benchhand_contracts.models.record.policy_schema import Mode
-from benchhand_core.flow.activation import record_facts
+from benchhand_core.flow.activation import open_profile_findings, record_facts
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow, LoadedFlow
@@ -150,7 +150,7 @@ def test_a_freeze_on_a_recheck_record_is_no_frozen_record(lamp_arm: Path, cited:
     read = read_evaluation_record(lamp_arm)
     assert read.record is not None, read.findings
 
-    assert record_facts(read.record, NoLateFacts()).frozen.present is present
+    assert record_facts(read.record, NoLateFacts(), open_profile_findings(lamp_arm)).frozen.present is present
 
 
 # --- the gate policy (flow/policy.py) -----------------------------------------------------------------------

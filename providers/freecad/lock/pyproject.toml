@@ -1,0 +1,26 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The lock project of the FreeCAD provider's environment (spec 015, FR-046, FR-061; ruling D1). It holds the packages
+# benchhand-provider and benchhand-contracts bring, resolved for FreeCAD 1.1.4's CPython 3.11 on the three platforms
+# of freecad-versions.toml, so each compiled package, such as pydantic-core, has a wheel FreeCAD's Python accepts. Its
+# uv.lock pins every distribution with the sha256 of each file; `uv export` of it is the lock the manifest names
+# (packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/requirements.lock).
+[project]
+name = "freecad-provider-lock"
+version = "0.0.0"
+requires-python = "==3.11.*"
+dependencies = ["benchhand-provider", "benchhand-contracts"]
+
+[tool.uv]
+package = false
+environments = [
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "sys_platform == 'linux' and platform_machine == 'aarch64'",
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+
+[tool.uv.sources]
+benchhand-provider = { path = "../../../packages/benchhand-provider", editable = true }
+benchhand-contracts = { path = "../../../packages/benchhand-contracts", editable = true }

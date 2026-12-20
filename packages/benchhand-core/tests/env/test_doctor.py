@@ -60,6 +60,7 @@ from benchhand_core.env import (
     provider_id_segments,
     run_probe,
 )
+from benchhand_core.env import freecad_check as freecad_check_module
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
 from benchhand_core.env.providers import ProviderEnvironmentCheck, provider_checks
@@ -298,6 +299,32 @@ def test_results_unknown_is_passed_through() -> None:
     service = DoctorService([Source("a")], benchhand_version="1")
     assert service.run(results_unknown=True).results_unknown is True
     assert service.run().results_unknown is False
+
+
+class RaisingFlag:
+    """A source that runs fine and whose ``results_unknown`` raises when read, as a broken property would."""
+
+    id = "flaky"
+    title = "Flaky"
+    owner = "test"
+    required = False
+    probe = None
+
+    def run(self) -> Sequence[DoctorCheck]:
+        return [make("flaky", P, required=False)]
+
+    @property
+    def results_unknown(self) -> bool:
+        raise RuntimeError("the flag can't be read")
+
+
+def test_a_source_whose_results_unknown_cannot_be_read_is_unknown_and_the_report_is_still_built() -> None:
+    """FR-030: the flag is read inside the source's isolation. A raise there is that source's unknown check, and the
+    report's results are UNKNOWN, never a crash of the run and never a clean ``False``."""
+    report = report_of(Source("uv"), RaisingFlag())
+    assert [(c.id, c.status) for c in report.checks] == [("uv", P), ("flaky", U)]
+    assert report.checks[1].reason == "The check could not run (RuntimeError)."
+    assert report.results_unknown is True
 
 
 def test_provider_hyphen_maps_to_underscore() -> None:
@@ -1561,9 +1588,13 @@ class FakeLookup:
     result: Any = None
     error: BaseException | None = None
     asked: list[tuple[Host, VersionList, bool]] = field(default_factory=list)
+    probes: list[ProbeLimits | None] = field(default_factory=list)
 
-    def __call__(self, host: Host, *, versions: VersionList, allow_unsupported: bool) -> Any:
+    def __call__(
+        self, host: Host, *, versions: VersionList, allow_unsupported: bool, probe: ProbeLimits | None = None
+    ) -> Any:
         self.asked.append((host, versions, allow_unsupported))
+        self.probes.append(probe)
         if self.error is not None:
             raise self.error
         return self.result
@@ -1704,7 +1735,11 @@ def test_freecad_check_over_a_real_install_reports_its_version_and_location(tmp_
     environ = machine(tmp_path)
     command = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
     command.parent.mkdir(parents=True)
-    command.write_text("#!/bin/sh\necho 'FreeCAD 1.2.0, Libs: 1.2.0R39000'\n", encoding="utf-8")
+    # Like the real one, the stand-in answers only exactly ``--version``: any other argument list is exit 2.
+    command.write_text(
+        '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = "--version" ] || exit 2\necho \'FreeCAD 1.2.0, Libs: 1.2.0R39000\'\n',
+        encoding="utf-8",
+    )
     command.chmod(0o755)
     check = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
     assert check.status is P
@@ -1737,4 +1772,116 @@ def test_freecad_check_stamp(tmp_path: Path) -> None:
     expected = hashlib.sha256((package / "freecad" / "freecad-versions.toml").read_bytes()).hexdigest()
     assert [(item.root and item.root.value, item.path, item.sha256) for item in stamp.root.inputs] == [
         ("package", "freecad/freecad-versions.toml", expected)
+    ]
+
+
+def freecad_script(tmp_path: Path, body: str) -> dict[str, str]:
+    """A machine whose only FreeCAD is ``~/.local/bin/freecadcmd``, a Python script of ``body``."""
+    environ = machine(tmp_path)
+    command = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
+    command.parent.mkdir(parents=True)
+    command.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    command.chmod(0o755)
+    return environ
+
+
+def test_freecad_check_gives_the_lookup_the_fixed_probe_budget(tmp_path: Path) -> None:
+    """FR-066: the version read gets 5 seconds and 64 KiB, not the lookup's 15 s default."""
+    lookup = FakeLookup(Absent((), "run `benchhand setup`"))
+    only(FreeCADCheck(fixture_host(machine(tmp_path)), versions=LISTED, find=lookup))
+    assert lookup.probes == [ProbeLimits(timeout_s=5.0, max_output_bytes=65_536)]
+
+
+def test_freecad_check_keeps_a_smaller_probe_a_check_declares(tmp_path: Path) -> None:
+    lookup = FakeLookup(Absent((), "run `benchhand setup`"))
+    check = FreeCADCheck(fixture_host(machine(tmp_path)), versions=LISTED, find=lookup)
+    check.probe = Probe("freecadcmd", ("--version",), ProbeLimits(timeout_s=2.0, max_output_bytes=1024))
+    only(check)
+    assert lookup.probes == [ProbeLimits(timeout_s=2.0, max_output_bytes=1024)]
+
+
+def test_freecad_version_read_past_its_time_limit_is_unknown_with_its_code(tmp_path: Path) -> None:
+    """FR-066: a timeout is ``unknown`` with ``doctor.freecad.probe_timeout``, not the fail of a FreeCAD with no
+    version. The check declares 0.5 s so the test doesn't wait the fixed 5 s."""
+    environ = freecad_script(tmp_path, "import time\ntime.sleep(60)\n")
+    check = FreeCADCheck(fixture_host(environ), versions=LISTED)
+    check.probe = Probe("freecadcmd", ("--version",), ProbeLimits(timeout_s=0.5, max_output_bytes=65_536))
+    report = DoctorService([Source("uv"), check], benchhand_version="1").run()
+    found = next(item for item in report.checks if item.id == "freecad")
+    assert (found.status, found.reason) == (
+        U,
+        "FreeCAD's --version didn't end within the probe's time limit.",
+    )
+    assert facts_of(found)["code"] == "doctor.freecad.probe_timeout"
+    assert facts_of(found)["location"] == "~/.local/bin/freecadcmd"
+    assert report.status is DoctorStatus.pass_
+    assert report.results_unknown is False
+
+
+def test_freecad_version_read_past_its_output_cap_is_unknown_with_its_code(tmp_path: Path) -> None:
+    environ = freecad_script(tmp_path, "import sys\nsys.stdout.write('x' * 70000)\n")
+    found = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
+    assert (found.status, found.reason) == (U, "FreeCAD's --version wrote more than the probe's output cap.")
+    assert facts_of(found)["code"] == "doctor.freecad.probe_output"
+
+
+def test_freecad_version_read_past_a_limit_under_allow_unsupported_is_unknown_and_its_results_unknown(
+    tmp_path: Path,
+) -> None:
+    environ = freecad_script(tmp_path, "import sys\nsys.stdout.write('x' * 70000)\n")
+    check = FreeCADCheck(fixture_host(environ), versions=LISTED, allow_unsupported=True)
+    report = DoctorService([Source("uv"), check], benchhand_version="1").run()
+    found = next(item for item in report.checks if item.id == "freecad")
+    assert (found.status, facts_of(found)["code"]) == (U, "doctor.freecad.probe_output")
+    assert report.results_unknown is True
+
+
+def test_freecad_version_that_prints_none_is_still_a_fail_with_no_code(tmp_path: Path) -> None:
+    environ = freecad_script(tmp_path, "print('no number here')\n")
+    found = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
+    assert found.status is F
+    assert "code" not in facts_of(found)
+
+
+def test_freecad_check_stamp_and_verdict_use_the_bytes_it_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-058: the list is read once. A list edited after that read, by the lookup's time, changes neither the
+    verdict nor the stamp's digest."""
+    package = tmp_path / "package"
+    (package / "freecad").mkdir(parents=True)
+    versions_file = package / "freecad" / "freecad-versions.toml"
+    original = _TOML_ENTRY.format(version="1.2.0", status="supported", sha="ab" * 32).encode()
+    versions_file.write_bytes(original)
+    monkeypatch.setattr(freecad_check_module, "files", lambda _name: package / "freecad")
+
+    path = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
+    seen: list[list[str]] = []
+
+    def edit_then_find(
+        host: Host, *, versions: VersionList, allow_unsupported: bool, probe: Any = None
+    ) -> Any:
+        seen.append(versions.supported())
+        edited = _TOML_ENTRY.format(version="1.3.0", status="supported", sha="cd" * 32).encode()
+        versions_file.write_bytes(edited)
+        return Selected(path, FreecadLookupSource.appimage, "1.2.0", FreecadListedStatus.supported)
+
+    context = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version="1",
+        surface=Surface.cli,
+        package_root=package,
+    )
+    call = CallState(descriptor=None, context=context)
+    found = only(FreeCADCheck(fixture_host(machine(tmp_path)), find=edit_then_find, report=call.report))
+
+    stamp = ProvenanceStep({}).stamp(call)
+
+    assert seen == [["1.2.0"]]
+    assert found.status is P
+    assert facts_of(found)["supported"] == "1.2.0"
+    assert [(item.path, item.sha256) for item in stamp.root.inputs] == [
+        ("freecad/freecad-versions.toml", hashlib.sha256(original).hexdigest())
     ]

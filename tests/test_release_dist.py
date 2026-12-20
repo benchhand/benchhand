@@ -6,15 +6,29 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
+import shutil
 import subprocess
 import tarfile
+import tomllib
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
+from benchhand_core.freecad.lock import WORKSPACE_DISTRIBUTIONS
 from contracts_gen.breaking import last_release_tag
-from release_gate.dist import check_dist, stamp, stamp_text, workspace_packages
+from release_gate.dist import (
+    CORE_SOURCE,
+    FREECAD_BUILTIN,
+    FREECAD_PINS,
+    check_dist,
+    check_freecad_dist,
+    stamp,
+    stamp_text,
+    workspace_packages,
+)
 from release_gate.tags import RC, STABLE, parse_tag
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +132,186 @@ def test_the_workspace_stamps_every_package_and_nothing_else(tmp_path: Path) -> 
     )
     assert 'version = "0.0.0"' in (tmp_path / "pyproject.toml").read_text(encoding="utf-8")
     assert set(workspace_packages(ROOT)) >= {"benchhand", "benchhand-core", "benchhand-contracts"}
+
+
+BUILTIN = CORE_SOURCE / FREECAD_BUILTIN
+
+
+def test_the_release_checks_the_workspace_packages_the_runtime_replaces() -> None:
+    assert (
+        FREECAD_PINS
+        == WORKSPACE_DISTRIBUTIONS
+        == ("benchhand-contracts", "benchhand-freecad", "benchhand-provider")
+    )
+
+
+def _copy_workspace(target: Path, *, sources: bool = False) -> None:
+    """The workspace's pyproject.toml files and the FreeCAD manifest and lock under `target`; with `sources`, every
+    tracked file of each member, from the working tree, so the copy builds."""
+    shutil.copy(ROOT / "pyproject.toml", target / "pyproject.toml")
+    members = [path.parent.relative_to(ROOT) for path in workspace_packages(ROOT).values()]
+    if sources:
+        listed = subprocess.run(
+            ["git", "-C", str(ROOT), "ls-files", "-z", *map(str, members)], check=True, capture_output=True
+        ).stdout.decode()
+        files = [Path(name) for name in listed.split("\0") if name and (ROOT / name).is_file()]
+    else:
+        files = [member / "pyproject.toml" for member in members]
+        files += [BUILTIN / "benchhand-provider.toml", BUILTIN / "requirements.lock"]
+    for name in files:
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / name, target / name)
+
+
+def _fake_sha256(root: Path, name: str) -> str:
+    return hashlib.sha256(f"{root.name} {name}".encode()).hexdigest()
+
+
+def test_stamping_sets_the_freecad_manifests_version_with_its_provider_projects_and_pins_its_wheels(
+    tmp_path: Path,
+) -> None:
+    _copy_workspace(tmp_path)
+    written = stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    manifest = tomllib.loads((tmp_path / BUILTIN / "benchhand-provider.toml").read_text(encoding="utf-8"))
+    provider = tomllib.loads((tmp_path / "providers/freecad/pyproject.toml").read_text(encoding="utf-8"))
+    assert manifest["version"] == provider["project"]["version"] == "0.3.0rc1"
+    lock = (tmp_path / BUILTIN / "requirements.lock").read_bytes()
+    assert manifest["environment"]["lock"]["sha256"] == hashlib.sha256(lock).hexdigest()
+    for name in FREECAD_PINS:
+        assert f"{name}==0.3.0rc1 --hash=sha256:{_fake_sha256(tmp_path, name)}\n".encode() in lock
+    assert b"==0.0.0" not in lock
+    assert {BUILTIN / "benchhand-provider.toml", BUILTIN / "requirements.lock"} <= {
+        path.relative_to(tmp_path) for path in written
+    }
+
+
+def test_stamping_refuses_a_freecad_manifest_that_is_not_at_the_placeholder(tmp_path: Path) -> None:
+    _copy_workspace(tmp_path)
+    manifest = tmp_path / BUILTIN / "benchhand-provider.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace('version = "0.0.0"', 'version = "0.2.0"', 1)
+    )
+    before = (tmp_path / "providers/freecad/pyproject.toml").read_bytes()
+    with pytest.raises(ValueError, match="FreeCAD manifest's version is '0.2.0'"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    assert (tmp_path / "providers/freecad/pyproject.toml").read_bytes() == before
+
+
+def test_stamping_refuses_a_lock_that_no_longer_hashes_to_its_manifests_sha256_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    """A changed third-party hash would otherwise be blessed: the stamp would hash the changed lock into the
+    manifest, and the release check would find the two agree."""
+    _copy_workspace(tmp_path)
+    lock = tmp_path / BUILTIN / "requirements.lock"
+    text = lock.read_text(encoding="utf-8")
+    third_party = "7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7"  # typing-inspection's
+    assert text.count(third_party) == 1
+    lock.write_text(text.replace(third_party, "0" * 64), encoding="utf-8")
+    before = {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
+    with pytest.raises(ValueError, match="but its manifest declares .*; nothing was stamped"):
+        stamp(tmp_path, "0.3.0rc1", wheel_sha256=_fake_sha256)
+    assert {path: path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
+
+
+@pytest.mark.wheel
+@pytest.mark.skipif(shutil.which("uv") is None, reason="needs uv")
+def test_the_stamped_artifacts_carry_one_freecad_version_and_the_lock_pins_the_built_wheels(
+    tmp_path: Path,
+) -> None:
+    """The release's own steps on a copy of the checkout: stamp, then ``uv build`` of each package the FreeCAD
+    provider needs. The built benchhand-core wheel's manifest is at the benchhand-freecad wheel's version, and its
+    lock pins each built wheel by its sha256."""
+    root, dist = tmp_path / "root", tmp_path / "dist"
+    root.mkdir()
+    _copy_workspace(root, sources=True)
+    stamp(root, "0.3.0rc1")
+    for name in ("benchhand-core", *FREECAD_PINS):
+        subprocess.run(
+            ["uv", "build", "--package", name, "--quiet", "--out-dir", str(dist)],
+            cwd=root,
+            check=True,
+            timeout=600,
+        )
+    assert check_freecad_dist(dist, "0.3.0rc1") == []
+
+
+def _core_wheel(dist: Path, manifest: str, lock: str) -> None:
+    stem = "benchhand_core-0.3.0rc1"
+    with zipfile.ZipFile(dist / f"{stem}-py3-none-any.whl", "w") as wheel:
+        wheel.writestr(f"{stem}.dist-info/METADATA", _metadata("benchhand-core", "0.3.0rc1", []))
+        wheel.writestr(f"{FREECAD_BUILTIN}/benchhand-provider.toml", manifest)
+        wheel.writestr(f"{FREECAD_BUILTIN}/requirements.lock", lock)
+
+
+def _freecad_dist(
+    dist: Path,
+    manifest_version: str,
+    edit: Callable[[str], str] = lambda lock: lock,
+    path: str = "requirements.lock",
+) -> None:
+    for name in FREECAD_PINS:
+        _wheel(dist, name, "0.3.0rc1", [])
+    wheels = {name: dist / f"{name.replace('-', '_')}-0.3.0rc1-py3-none-any.whl" for name in FREECAD_PINS}
+    lock = edit(
+        "".join(
+            f"{name}==0.3.0rc1 --hash=sha256:{hashlib.sha256(path.read_bytes()).hexdigest()}\n"
+            for name, path in wheels.items()
+        )
+    )
+    digest = hashlib.sha256(lock.encode()).hexdigest()
+    manifest = f'version = "{manifest_version}"\n[environment.lock]\npath = "{path}"\nsha256 = "{digest}"\n'
+    _core_wheel(dist, manifest, lock)
+
+
+def test_the_freecad_dist_check_passes_a_manifest_and_lock_that_agree_with_the_wheels(tmp_path: Path) -> None:
+    _freecad_dist(tmp_path, "0.3.0rc1")
+    assert check_freecad_dist(tmp_path, "0.3.0rc1") == []
+
+
+def test_the_freecad_dist_check_fails_an_unstamped_manifest(tmp_path: Path) -> None:
+    _freecad_dist(tmp_path, "0.0.0")
+    assert check_freecad_dist(tmp_path, "0.3.0rc1") == [
+        "the FreeCAD manifest is at 0.0.0, benchhand_freecad-0.3.0rc1-py3-none-any.whl at 0.3.0rc1, "
+        "the release at 0.3.0rc1"
+    ]
+
+
+def test_the_freecad_dist_check_fails_a_lock_that_pins_another_wheel(tmp_path: Path) -> None:
+    _freecad_dist(tmp_path, "0.3.0rc1")
+    _wheel(tmp_path, "benchhand-contracts", "0.3.0rc1", ["attrs"])  # rebuilt: other bytes
+    assert check_freecad_dist(tmp_path, "0.3.0rc1") == [
+        "the FreeCAD lock pins benchhand-contracts==0.3.0rc1, not benchhand_contracts-0.3.0rc1-py3-none-any.whl"
+    ]
+
+
+def test_the_freecad_dist_check_fails_a_lock_that_omits_a_workspace_package(tmp_path: Path) -> None:
+    """The FreeCAD install runs with --no-deps, so nothing fills in a package the lock leaves out."""
+    _freecad_dist(
+        tmp_path,
+        "0.3.0rc1",
+        lambda lock: "".join(line + "\n" for line in lock.splitlines() if "provider" not in line),
+    )
+    assert check_freecad_dist(tmp_path, "0.3.0rc1") == ["the FreeCAD lock doesn't pin benchhand-provider"]
+
+
+def test_the_freecad_dist_check_reads_a_stale_pin_on_a_continued_line_as_the_runtime_does(
+    tmp_path: Path,
+) -> None:
+    def stale(lock: str) -> str:
+        return lock.replace("benchhand-provider==0.3.0rc1 --hash", "benchhand-provider==0.0.0 \\\n    --hash")
+
+    _freecad_dist(tmp_path, "0.3.0rc1", stale)
+    assert check_freecad_dist(tmp_path, "0.3.0rc1") == [
+        "the FreeCAD lock pins benchhand-provider==0.0.0, not benchhand_provider-0.3.0rc1-py3-none-any.whl"
+    ]
+
+
+def test_the_freecad_dist_check_fails_a_manifest_that_names_another_lock(tmp_path: Path) -> None:
+    _freecad_dist(tmp_path, "0.3.0rc1", path="other.lock")
+    assert check_freecad_dist(tmp_path, "0.3.0rc1") == [
+        "the FreeCAD manifest's lock path is 'other.lock', not 'requirements.lock'"
+    ]
 
 
 # --- the dist check ---

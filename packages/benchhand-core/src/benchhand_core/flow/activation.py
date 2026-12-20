@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import datetime
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from benchhand_contracts.base import ContractModel
@@ -58,7 +58,6 @@ from benchhand_core.flow.commitment_facts import NO_HISTORY, BasisHistory, commi
 from benchhand_core.flow.decision_request import IntervalAcceptance, IntervalFacts, accepting_decision
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader
-from benchhand_core.flow.findings import PROFILE_CHECK_UNAVAILABLE
 from benchhand_core.flow.gates import (
     DerivedGate,
     Edge,
@@ -86,7 +85,9 @@ from benchhand_core.record.evidence.reader import (
     label_of,
     read_built_version,
 )
+from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Record, cites_approval
+from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
 
 __all__ = [
@@ -102,6 +103,7 @@ __all__ = [
     "gate_phase",
     "interval_acceptances",
     "interval_facts",
+    "open_profile_findings",
     "read_sealed_version",
     "record_facts",
     "refused_sealed_version",
@@ -111,9 +113,6 @@ __all__ = [
 
 # The bundle folder whose packet is the version's full check (lead ruling, bhn-bmzl Q1): built.FULL_CHECK_BUNDLE.
 
-# STUB(bhn-bdbzh): spec 005's profile check has no producer yet, so one blocking finding stands in for its
-# unknown findings, and `record.profile.findings.size() == 0` fails.
-_PROFILE_UNAVAILABLE = ProfileFinding(code=PROFILE_CHECK_UNAVAILABLE)
 # STUB(bhn-2pbd): no sweep or drawing is assessed yet, but flow/activation requires `full_check.sweep` with its
 # `unproved_intervals` and `version.drawings`, so neither can be left absent, and an empty list would read as assessed
 # with none. One unproved interval makes `full_check.sweep.unproved_intervals.size() == 0` fail, and one unpublished
@@ -164,9 +163,17 @@ def _frozen(record: Record) -> bool:
     return frozen is not None and cites_approval(frozen.decision, record.decisions)
 
 
-def record_facts(record: Record, facts: FactReader) -> RecordFacts:
+def open_profile_findings(root: Path) -> tuple[Finding, ...]:
+    """The open findings of spec 005's profile check of the project at `root` (`check_profile`, FR-059): each
+    finding of severity error. A warning, such as `profile.storage_superseded`, is no open finding: in the record only
+    a finding of severity error keeps a pass from counting (spec 005, FR-087 and the bought-part decision table)."""
+    return tuple(found for found in check_profile(root) if found.severity is Severity.error)
+
+
+def record_facts(record: Record, facts: FactReader, profile: Sequence[Finding]) -> RecordFacts:
     """The record facts the shipped flow reads, derived from the validated `record` (data-model.md,
-    RecordFacts)."""
+    RecordFacts). `profile` is the open profile findings (`open_profile_findings`), which the shipped flow blocks
+    the edge out of specify and every later gate on (FR-059)."""
     requirements = [
         RequirementFacts(
             id=req.id, binds_visibility=getattr(req.verification.step, "value", None) == "visibility"
@@ -192,7 +199,7 @@ def record_facts(record: Record, facts: FactReader) -> RecordFacts:
         frozen=Presence(present=_frozen(record)),
         # STUB(bhn-bdbzh): the approved profile's settings.
         flow=RecordFlowFacts(profile=[]),
-        profile=ProfileFacts(findings=[_PROFILE_UNAVAILABLE]),
+        profile=ProfileFacts(findings=[ProfileFinding(code=found.code) for found in profile]),
     )
 
 
@@ -396,8 +403,8 @@ def _provisional(flow: LoadedFlow, record: Record, gate: str, label: str | None)
 
 @dataclass(frozen=True)
 class GateInputs:
-    """What one call derives its gate states from: the flow, the record, the effective policy and the late
-    facts."""
+    """What one call derives its gate states from: the flow, the record, the effective policy, the late facts and
+    the open profile findings."""
 
     flow: LoadedFlow
     record: Record
@@ -409,12 +416,14 @@ class GateInputs:
     history: BasisHistory = NO_HISTORY
     """The basis items of the sealed versions since each commitment (`commitment_facts.BasisHistory`), without
     which no commitment is current and its staleness is unknown."""
+    profile: tuple[Finding, ...] = field(kw_only=True)
+    """The open findings of spec 005's profile check of the project (`open_profile_findings`, FR-059)."""
 
 
 @dataclass(frozen=True)
 class GateContext:
     """What every gate activation of one call reads: the flow, the record, the effective policy, the derived
-    gate states and the late facts."""
+    gate states, the late facts and the open profile findings."""
 
     flow: LoadedFlow
     record: Record
@@ -423,6 +432,7 @@ class GateContext:
     facts: FactReader
     states: ItemStates | None = None
     history: BasisHistory = NO_HISTORY
+    profile: tuple[Finding, ...] = field(kw_only=True)
 
 
 def _commitment_states(context: GateContext) -> list[CommitmentFacts]:
@@ -463,7 +473,7 @@ def gate_activation(
         provisional=provisional,
         decisions=_decision_facts(context.record),
         gates=gate_states(judged),
-        record=record_facts(context.record, context.facts),
+        record=record_facts(context.record, context.facts, context.profile),
         unconfirmed_decisions=UnconfirmedDecisions(items=list(unconfirmed_decision_ids(context.record))),
         commitments=CommitmentStates(items=_commitment_states(context)),
     )
@@ -477,10 +487,11 @@ def gate_phase(context: GateContext, version: str | None = None) -> FlowPhase | 
     return phase_of(context.flow.flow, flow.stage, version, states, make_and_test=bool(flow.make_and_test))
 
 
-def edge_activation(record: Record, facts: FactReader) -> EdgeActivation:
-    """What an edge guard sees: the record facts, and the critique, bound as `{}` until its producer gives it."""
+def edge_activation(record: Record, facts: FactReader, profile: Sequence[Finding]) -> EdgeActivation:
+    """What an edge guard sees: the record facts with the open profile findings `profile`, and the critique, bound
+    as `{}` until its producer gives it."""
     critique = facts.critique()
-    return EdgeActivation(record=record_facts(record, facts), critique=critique or CritiqueFacts())
+    return EdgeActivation(record=record_facts(record, facts, profile), critique=critique or CritiqueFacts())
 
 
 def _full_step_holds(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: SealedVersion) -> bool:
@@ -528,7 +539,14 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
     checks = {label: version.checks for label, version in sealed.items()}
     decided = decided_gates(inputs.flow, inputs.record, cel, checks, inputs.facts)
     context = GateContext(
-        inputs.flow, inputs.record, inputs.policy, decided, inputs.facts, inputs.states, inputs.history
+        inputs.flow,
+        inputs.record,
+        inputs.policy,
+        decided,
+        inputs.facts,
+        inputs.states,
+        inputs.history,
+        profile=inputs.profile,
     )
     derived = []
     for gate in decided:

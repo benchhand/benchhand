@@ -257,3 +257,65 @@ def test_a_guard_that_is_not_well_formed_is_a_plain_value_error_before_any_boole
         with pytest.raises(ValueError) as raised:
             edit(BODY, INSIDE, **arguments)
         assert (type(raised.value), str(raised.value)) == (ValueError, message)
+
+
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({"require_change": ""}, "require_change must be True or False, got ''"),
+        ({"require_change": 1}, "require_change must be True or False, got 1"),
+        ({"require_change": None}, "require_change must be True or False, got None"),
+        (
+            {"expected_net_mm3": "5", "tolerance_mm3": 0.1},
+            "expected_net_mm3 must be a number of mm^3, got '5'",
+        ),
+        (
+            {"expected_net_mm3": 5.0, "tolerance_mm3": "0.1"},
+            "tolerance_mm3 must be a number of mm^3, got '0.1'",
+        ),
+        (
+            {"expected_net_mm3": True, "tolerance_mm3": 0.1},
+            "expected_net_mm3 must be a number of mm^3, got True",
+        ),
+        ({"expected_net_mm3": 5.0, "tolerance_mm3": [1]}, "tolerance_mm3 must be a number of mm^3, got [1]"),
+    ],
+)
+def test_a_guard_argument_of_the_wrong_type_is_refused_by_name_before_any_boolean(
+    arguments: dict[str, Any], message: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(_occ, "boolean", lambda operation, *_: calls.append(operation))
+    for edit in (safe_cut, safe_fuse):
+        with pytest.raises(ValueError) as raised:
+            edit(BODY, INSIDE, **arguments)
+        assert (type(raised.value), str(raised.value)) == (ValueError, message)
+    assert calls == []
+
+
+@pytest.mark.parametrize("flag", [0, "yes", 1.0])
+def test_single_solid_that_is_no_flag_is_refused_by_name_before_any_boolean(
+    flag: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[str] = []
+    monkeypatch.setattr(_occ, "boolean", lambda operation, *_: calls.append(operation))
+    with pytest.raises(ValueError) as raised:
+        safe_fuse(BODY, INSIDE, single_solid=flag)
+    assert str(raised.value) == f"single_solid must be True or False, got {flag!r}"
+    assert calls == []
+
+
+def test_whole_numbers_are_numbers_of_mm3_and_the_guard_still_reaches_the_kernel(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+
+    def counting(operation: str, argument: Any, tools: Any) -> Any:
+        calls.append(operation)
+        return real(operation, argument, tools)
+
+    real = _occ.boolean
+    monkeypatch.setattr(_occ, "boolean", counting)
+    assert volume(safe_cut(BODY, CHANNEL, require_change=True, expected_net_mm3=160, tolerance_mm3=1)) == (
+        pytest.approx(840.0, abs=1e-6)
+    )
+    assert calls == ["cut"]
