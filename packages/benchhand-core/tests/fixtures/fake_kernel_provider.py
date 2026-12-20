@@ -18,6 +18,7 @@ with `answered` and the time. The config's keys:
 - `fail`: part numbers whose build fails, each with the `error` its result carries;
 - `bad_output`: the result's `output` has no `stage`, which no build output lacks;
 - `record_elsewhere`: each part's result names a record path other than the one it wrote and lists;
+- `files_elsewhere`: each assembled model's first file names a path other than the one it wrote and lists;
 - `omit_rows`: part numbers built and listed as artifacts whose row the `parts` output leaves out, or `"*"` for
   every row;
 - `readback`: fields that replace those of each record's `readback`;
@@ -139,9 +140,10 @@ def assemble_result(given: dict[str, Any]) -> dict[str, Any]:
         for field, role in roles.items():
             files.append(write(output[field], f"{role} of {output['model']}: {digests}".encode(), role))
         artifacts += files
-        models.append(
-            {"model": output["model"], "files": [{"path": f["path"], "sha256": f["sha256"]} for f in files]}
-        )
+        refs = [{"path": f["path"], "sha256": f["sha256"]} for f in files]
+        if CONFIG.get("files_elsewhere"):
+            refs[0] = {**refs[0], "path": str(Path(refs[0]["path"]).with_name("elsewhere.step"))}
+        models.append({"model": output["model"], "files": refs})
     return {
         "coverage": {"status": "pass"},
         "artifacts": artifacts,

@@ -5,7 +5,9 @@
 """The bench of the build coordinator's tests: two fake kernel providers over spec 010's real host, spec 004's real
 job service and the coordinator with its own chain (spec 016, research R16).
 
-``Bench`` runs the fake providers of ``fixtures/fake_kernel_provider.py``, one process per lease, so each request
+``preflight`` is the ``Preflight`` of a record whose made parts are ``pns``, with each part's header built the way
+``build.prepare`` reads it; ``RECORD`` is the made parts of the record a bench's calls build unless a test names
+its own. ``Bench`` runs the fake providers of ``fixtures/fake_kernel_provider.py``, one process per lease, so each request
 has a connection of its own and the log of each request names the process that served it. ``order`` is a two-part
 ``BuildOrder``, one part per kernel, assembled into one model; ``Bench.release`` ends the requests the providers
 hold. The parent's finaliser is ``RAW_OUTPUT``: the parent's kept result is the build's own output, which the
@@ -27,7 +29,16 @@ from benchhand_contracts.models.provider.protocol_schema import ExportTree
 from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob
-from benchhand_core.kernel.coordinator import BuildCoordinator, BuildOrder, ChildChain, PartOrder, WorkerBound
+from benchhand_core.kernel import header
+from benchhand_core.kernel.build import Plan
+from benchhand_core.kernel.coordinator import (
+    BuildCoordinator,
+    BuildOrder,
+    ChildChain,
+    PartOrder,
+    Preflight,
+    WorkerBound,
+)
 from benchhand_core.kernel.staging import BuiltPart
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.middleware.digest import canonical_json
@@ -45,6 +56,8 @@ BUILD_CALL: dict[str, Any] = {"parts": ["LMP-0001", "LMP-0002"], "idempotency_ke
 INPUTS = {"design/assembly.yaml": hashlib.sha256(b"assembly").hexdigest()}
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 KERNELS = {"kernel-cadquery": "cadquery", "kernel-build123d": "build123d"}
+RECORD = tuple(f"LMP-{n:04d}" for n in range(1, 9))
+"""The made parts of the record a bench's calls build, unless a test names its own."""
 
 
 class RawOutput:
@@ -138,6 +151,19 @@ def order(root: Path, *parts: tuple[str, str], workers: int = 4, trees: bool = T
     )
 
 
+def preflight(pns: tuple[str, ...] = RECORD, inputs: dict[str, str] | None = None) -> Preflight:
+    """The preflight of a record whose made parts are ``pns``: ``LMP-0002``'s header names build123d, every other
+    part's cadquery. ``inputs`` are the snapshot's input hashes, ``INPUTS`` unless given."""
+    parts = []
+    for pn in pns:
+        kernel = "build123d" if pn == "LMP-0002" else "cadquery"
+        path = f"design/parts/{pn}/model.py"
+        text = f'# /// script\n# requires-python = ">=3.12"\n# dependencies = ["{kernel}"]\n# ///\n'
+        parts.append(header.PartHeader(pn, path, header.parse_header(text, path)))
+    plan = Plan(tuple(parts), header.group_by_kernel(parts))
+    return Preflight(plan, INPUTS if inputs is None else inputs)
+
+
 def artifact(name: str, role: str, data: bytes) -> VerifiedArtifact:
     return VerifiedArtifact(name, "application/octet-stream", role, len(data), sha(data), data)
 
@@ -217,28 +243,26 @@ class Bench:
         self,
         built: BuildOrder | None = None,
         call: dict[str, Any] | None = None,
-        selection: tuple[str, ...] | None = None,
+        checked: Preflight | None = None,
     ) -> Any:
-        """Start a build; ``selection`` is the record's buildable parts a call without ``parts`` requests."""
+        """Start a build of the record ``checked``, ``preflight()`` unless given."""
         return self.coordinator.start(
             call or BUILD_CALL,
             built or order(self.project),
             context(self.project),
             RAW_OUTPUT,
-            selection=selection,
+            preflight=checked or preflight(),
         )
 
     def start_in_thread(
         self,
         built: BuildOrder | None = None,
         call: dict[str, Any] | None = None,
-        selection: tuple[str, ...] | None = None,
+        checked: Preflight | None = None,
     ) -> list[Any]:
         """Start a build on a thread of its own, for a call that waits; the list gets its answer."""
         answers: list[Any] = []
-        threading.Thread(
-            target=lambda: answers.append(self.start(built, call, selection)), daemon=True
-        ).start()
+        threading.Thread(target=lambda: answers.append(self.start(built, call, checked)), daemon=True).start()
         return answers
 
     def release(self, *providers: str) -> None:
