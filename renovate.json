@@ -28,9 +28,6 @@
       "newLogLevel": "info"
     }
   ],
-  "vulnerabilityAlerts": {
-    "schedule": ["at any time"]
-  },
   "customManagers": [
     {
       "customType": "regex",
@@ -99,9 +96,8 @@
       "commitMessageTopic": "pinned download {{depName}}"
     },
     {
-      "description": "D2 and buf change committed generated output, so they go together and wait for approval on the dashboard.",
+      "description": "D2 and buf change committed generated output, so every update waits for approval on the dashboard. They do not share a group: a 0.x D2 minor would carry the major label and mix with a stable buf minor labelled deps:routine.",
       "matchPackageNames": ["terrastruct/d2", "d2", "bufbuild/buf", "buf"],
-      "groupName": "contract generator tools",
       "dependencyDashboardApproval": true
     },
     {
