@@ -92,7 +92,6 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
 UNSERVED = [
     ("kernel/build", "outside", "the assemble stage of kernel/build"),
     ("kernel/export", "call", "kernel/export"),
-    ("kernel/inspect", "call", "the step_query operation of kernel/inspect"),
     ("kernel/inspect", "outside", "the diff operation of kernel/inspect"),
 ]
 
@@ -111,6 +110,32 @@ def test_an_unserved_provider_operation_answers_unknown_with_a_reason_naming_the
             "reason": f"kernel-cadquery (cadquery 2.8.0) doesn't serve {asked} yet",
         },
         "artifacts": [],
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_a_served_inspect_operation_names_a_missing_input_file_without_a_kernel(tmp_path: Path) -> None:
+    """The conformance input's STEP file doesn't exist: the provider answers with the one finding and the kernel it
+    would have used, and never reads OCCT to say so."""
+    kit = _kit(tmp_path, "kernel-cadquery")
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(
+            session, "kernel/inspect", kit.hook_params(session, "kernel/inspect", "call")
+        )
+    assert reply.message["result"] == {
+        "coverage": {
+            "status": "fail",
+            "reason": "kernel.input_missing: the STEP file (bracket.step) doesn't exist",
+        },
+        "artifacts": [],
+        "output": {
+            "operation": "step_query",
+            "kernel": {"name": "cadquery", "version": "2.8.0"},
+            "invalid": {
+                "code": "kernel.input_missing",
+                "message": "the STEP file (bracket.step) doesn't exist",
+            },
+        },
     }
 
 
