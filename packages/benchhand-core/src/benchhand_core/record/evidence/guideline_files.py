@@ -17,7 +17,7 @@ import hashlib
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from functools import partial
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import ContractViolation
 from benchhand_contracts.validation import I_JSON_RULE
@@ -32,6 +32,7 @@ from benchhand_core.record.evidence.guidelines import (
 )
 from benchhand_core.record.evidence.source import FileSource
 from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
+from benchhand_core.record.ignore import is_junk
 from benchhand_core.storage.inside import PathOutsideRootError, read_regular
 from benchhand_core.storage.legacy import LegacyPathRefusedError
 
@@ -127,8 +128,11 @@ def load_shipped(directory: Path) -> ShippedGuidelines:
 
 
 def _path_files(directory: Path) -> list[_File]:
-    """The *.yaml files of `directory`, which is never entered through a link; a link among them is refused."""
-    paths = sorted(directory.glob("*.yaml")) if directory.is_dir() and not directory.is_symlink() else []
+    """The *.yaml files of `directory` but OS or tool junk (`is_junk`), which is never entered through a link; a
+    link among them is refused. OSError when `directory` exists and does not list."""
+    # iterdir raises when the folder does not list; glob would read it as holding no set
+    names = directory.iterdir() if directory.is_dir() and not directory.is_symlink() else ()
+    paths = sorted(path for path in names if path.match("*.yaml") and not is_junk(PurePosixPath(path.name)))
     return [
         _File(path.name, LINKED if path.is_symlink() else None, partial(read_regular, path, MAX_TEXT_BYTES))
         for path in paths
@@ -136,8 +140,9 @@ def _path_files(directory: Path) -> list[_File]:
 
 
 def _source_names(tree: FileSource, folder: str) -> list[str]:
-    """The *.yaml names in the folder `folder` of `tree`; none when it is absent, no folder, a link, or refused
-    (a link on its path under hw/). OSError (or PathOutsideRootError) when it exists and does not list."""
+    """The *.yaml names in the folder `folder` of `tree` but OS or tool junk (`is_junk`, which a sealed version's check
+    skips too); none when it is absent, no folder, a link, or refused (a link on its path under hw/).
+    OSError (or PathOutsideRootError) when it exists and does not list."""
     if tree.is_link(folder):
         return []
     try:
@@ -146,7 +151,7 @@ def _source_names(tree: FileSource, folder: str) -> list[str]:
         names = tree.names(folder)
     except (FileNotFoundError, LegacyPathRefusedError):
         return []
-    return [name for name in names if name.endswith(".yaml")]
+    return [name for name in names if name.endswith(".yaml") and not is_junk(PurePosixPath(name))]
 
 
 def _source_files(tree: FileSource, folder: str) -> list[_File]:

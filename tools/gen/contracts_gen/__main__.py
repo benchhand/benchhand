@@ -2,15 +2,18 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Command line: ``python -m contracts_gen {generate,check,breaking,bump,lint-allowed}`` (`just contracts`)."""
+"""Command line: ``python -m contracts_gen {generate,check,breaking,bump,lint-allowed,fixture-scopes}``
+(`just contracts`)."""
 
 from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from .breaking import GitError, check_against, last_release_tag
 from .bump import BumpGateError, check_bumps, default_base
+from .fixture_scopes import write_fixture_scopes
 from .generate import drift, generate
 from .lint import unexpected
 from .sources import REPO_ROOT
@@ -70,6 +73,12 @@ def _bump(args: argparse.Namespace) -> int:
     return 1 if problems else 0
 
 
+def _fixture_scopes(args: argparse.Namespace) -> int:
+    folder = write_fixture_scopes(Path(args.folder))
+    print(f"contracts: fixture scopes written to {folder}")
+    return 0
+
+
 def _lint_allowed(_args: argparse.Namespace) -> int:
     new, stale = unexpected(sys.stdin.read())
     for line in new:
@@ -106,6 +115,12 @@ def main(argv: list[str] | None = None) -> int:
     commands.add_parser(
         "lint-allowed", help="compare a `jsonschema lint --json` report on stdin with the kept findings"
     ).set_defaults(run=_lint_allowed)
+    fixture = commands.add_parser(
+        "fixture-scopes",
+        help="write the test-only scopes of tests/fixtures/cel/test-scopes.yaml into a folder",
+    )
+    fixture.add_argument("folder", help="the folder to write into; the scopes land in its cel/ folder")
+    fixture.set_defaults(run=_fixture_scopes)
     args = parser.parse_args(argv)
     return args.run(args)
 

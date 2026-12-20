@@ -11,11 +11,12 @@ parts gate decision staged, HEAD at stage ``ground``) and then judges it. The ve
 
 from __future__ import annotations
 
+import functools
 import json
 import re
 import shutil
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -25,11 +26,22 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.recheck import git as recheck_git
 from benchhand_core.recheck import limits
@@ -52,16 +64,19 @@ from benchhand_core.recheck.verify import (
 from benchhand_core.record import documents
 from benchhand_core.record.store import save_decision
 from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.tools import recheck_verify as recheck_verify_tool
 from benchhand_core.tools.recheck_verify import TOOL
 from recheck_support import (
     APPROVING,
     DAY,
     FLAGS_FILE,
+    V1_MANIFEST_PATH,
     decision,
     git,
     init,
     make_project,
     set_stage,
+    write_v1_manifest,
 )
 
 STAGED, COMMITTED = RecheckMode.staged, RecheckMode.committed
@@ -82,14 +97,14 @@ def _stamped(root: Path, today: Any = DAY) -> RecheckStamp:
 
 
 def _verdict(root: Path, mode: RecheckMode = STAGED) -> RecheckVerdict:
-    result = verify(root, mode)
+    result = verify(root, mode, assessor=APPROVING, today=DAY)
     assert isinstance(result, RecheckVerdict), result
     assert all(finding.severity is Severity.error for finding in result.findings)  # FR-065
     return result
 
 
 def _no_verdict(root: Path, code: str, mode: RecheckMode = STAGED) -> Finding:
-    result = verify(root, mode)
+    result = verify(root, mode, assessor=APPROVING, today=DAY)
     assert isinstance(result, Finding), result
     assert (result.code, result.severity) == (code, Severity.error)
     return result
@@ -156,7 +171,8 @@ def _project_over(
         product.unlink()
     else:
         product.write_text(head_product(text))
-    git(root, "add", documents.DESIGN)
+    write_v1_manifest(root)
+    git(root, "add", documents.DESIGN, V1_MANIFEST_PATH)
     git(root, "commit", "-q", "-m", "the record at ground")
     product.write_text(text)
     set_stage(root, "detail")
@@ -166,13 +182,14 @@ def _project_over(
 
 
 def _first_commit_project(tmp_path: Path, template_design: Path) -> Path:
-    """The staged record and its decision in a repository with no commit."""
+    """The staged record, its decision and v1's sealed manifest in a repository with no commit."""
     root = tmp_path / "project"
     assert init(root)
     shutil.copytree(template_design, root / documents.DESIGN)
+    write_v1_manifest(root)
     set_stage(root, "detail")
     save_decision(root, decision())
-    git(root, "add", documents.DESIGN)
+    git(root, "add", documents.DESIGN, V1_MANIFEST_PATH)
     return root
 
 
@@ -277,6 +294,26 @@ def test_a_missing_threshold_fails_with_threshold_missing(project: Path) -> None
 
     assert (verdict.required, _codes(verdict)) == (True, [THRESHOLD_MISSING, STAMP_MISSING])
     assert verdict.findings[0].path == documents.PRODUCT.path
+
+
+def test_a_product_with_no_threshold_is_not_checked_against_its_contract_and_fails_on_the_threshold(
+    project: Path,
+) -> None:
+    """The one case where verify skips the product contract check: with no known ``recheck_from`` the verdict is
+    ``recheck.threshold_missing`` (a fail, so never a pass) and a field the record also lacks is not reported."""
+    _set_threshold(project, None)
+    text = _product(project).read_text()
+    assert "id: example-product\n" in text
+    _product(project).write_text(text.replace("id: example-product\n", ""))
+    git(project, "add", documents.PRODUCT.path)
+
+    verdict = _verdict(project)
+
+    assert (verdict.required, verdict.status.value, _codes(verdict)) == (
+        True,
+        "fail",
+        [THRESHOLD_MISSING, STAMP_MISSING],
+    )
 
 
 @pytest.mark.parametrize(
@@ -604,6 +641,34 @@ def test_a_baseline_product_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(root, READ_LIMIT).message
 
 
+_YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def _past_the_yaml_limit(text: str) -> str:
+    """`text` padded by a comment to one byte past `record.yaml_max_bytes`, under every recheck bound."""
+    return text + "#" + "x" * (_YAML_LIMIT - len(text.encode()) - 1) + "\n"
+
+
+def test_a_judged_product_past_the_record_yaml_limit_gives_read_limit_and_no_verdict(project: Path) -> None:
+    """The product blob is bounded by `record.yaml_max_bytes`, as the record store's read is (bead bhn-kbhak)."""
+    _stamped(project)
+    product = _product(project)
+    product.write_text(_past_the_yaml_limit(product.read_text()))
+    git(project, "add", documents.PRODUCT.path)
+    assert int(git(project, "cat-file", "-s", f":{documents.PRODUCT.path}")) == _YAML_LIMIT + 1
+
+    assert "record.yaml_max_bytes" in _no_verdict(project, READ_LIMIT).message
+
+
+def test_a_baseline_product_past_the_record_yaml_limit_gives_read_limit_and_no_verdict(
+    tmp_path: Path, template_design: Path
+) -> None:
+    root = _project_over(tmp_path, template_design, _past_the_yaml_limit)
+    assert int(git(root, "cat-file", "-s", f"HEAD:{documents.PRODUCT.path}")) == _YAML_LIMIT + 1
+
+    assert "record.yaml_max_bytes" in _no_verdict(root, READ_LIMIT).message
+
+
 def test_a_baseline_commit_with_no_product_record_has_no_baseline(
     tmp_path: Path, template_design: Path
 ) -> None:
@@ -622,6 +687,7 @@ def test_a_project_below_the_repository_root_finds_its_record_folder_and_refuses
     assert init(repository)
     root = repository / "device"
     shutil.copytree(template_design, root / documents.DESIGN)
+    write_v1_manifest(root)
     _write_staged(repository, "design/elsewhere.md", "another project\n")
     git(repository, "add", "-A")
     git(repository, "commit", "-q", "-m", "the record at ground")
@@ -1017,6 +1083,44 @@ def test_a_stamp_past_the_file_bound_gives_read_limit_and_no_verdict(
     assert "RECHECK_MAX_FILE_BYTES" in _no_verdict(project, READ_LIMIT).message
 
 
+def _stage_sealed_file_past_the_file_bound(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An old artifact under hw/ past ``RECHECK_MAX_FILE_BYTES``, staged, with no record file over it."""
+    largest = max(
+        (root / path).stat().st_size for path in git(root, "ls-files", documents.DESIGN).splitlines()
+    )
+    _write_staged(root, "hw/history/old-scan.bin", " " * (largest + 100))
+    monkeypatch.setattr(limits, "RECHECK_MAX_FILE_BYTES", largest + 50)
+
+
+def test_a_sealed_file_past_the_file_bound_leaves_a_not_required_verdict_in_each_mode(
+    tmp_path: Path, template_design: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify lists hw/ only once it re-forms an assessment, so a sealed file it would never read stops nothing."""
+    root = _project_over(tmp_path, template_design, _threshold_at("release"))
+    _set_threshold(root, "release")
+    _stage_sealed_file_past_the_file_bound(root, monkeypatch)
+
+    staged = _verdict(root)
+    _commit(root)
+    committed = _verdict(root, COMMITTED)
+
+    assert (staged.status.value, committed.status.value) == ("not_required", "not_required")
+
+
+def test_a_sealed_file_past_the_file_bound_doesnt_hide_a_stale_stamp_in_each_mode(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stamped(project)
+    _edit(project, _INTERFACES)
+    _stage_sealed_file_past_the_file_bound(project, monkeypatch)
+
+    staged = _verdict(project)
+    _commit(project)
+    committed = _verdict(project, COMMITTED)
+
+    assert (_codes(staged), _codes(committed)) == (["recheck.stamp_stale"], ["recheck.stamp_stale"])
+
+
 @pytest.mark.parametrize("content", [b"{", b'{"stage": "detail"}'], ids=["unparsable", "invalid"])
 def test_a_malformed_stamp_gives_one_malformed_finding_below_the_threshold_in_each_mode(
     tmp_path: Path, template_design: Path, content: bytes
@@ -1144,12 +1248,31 @@ def test_verify_changes_nothing(project: Path) -> None:
 # --- the tool (FR-064; the lead's ruling (3)) -----------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _the_tool_re_forms_with_the_fixture_assessor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tool's body re-forms the assessment with the default assessor; these projects are stamped by
+    ``APPROVING``, so the tool's verify re-forms with it too."""
+    monkeypatch.setattr(
+        recheck_verify_tool, "verify", functools.partial(verify, assessor=APPROVING, today=DAY)
+    )
+
+
 @dataclass(frozen=True)
 class _RunInputs:
     """A run's inputs as the shipped wiring sees them, with no configuration file."""
 
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
+    home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()
@@ -1158,10 +1281,15 @@ class _RunInputs:
         return None
 
 
-def _call(root: Path | None, arguments: dict[str, Any] | None = None) -> Envelope:
-    """``recheck.verify`` through the shipped registry, wiring and chain."""
+def _call(
+    root: Path | None, arguments: dict[str, Any] | None = None, *, yaml_max_bytes: int | None = None
+) -> Envelope:
+    """``recheck.verify`` through the shipped registry, wiring and chain, with the run's resolved
+    ``record.yaml_max_bytes`` when given."""
     _registry, chain = build_chain(
-        _RunInputs(root), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=()
+        _RunInputs(root, yaml_max_bytes=yaml_max_bytes),
+        defined_flags=defined_flags(FLAGS_FILE),
+        enabled_flags=(),
     )
     context = CallContext(
         project_root=root,
@@ -1238,6 +1366,32 @@ def test_a_read_limit_is_an_error_with_no_verdict(project: Path, monkeypatch: py
     assert shown.status is EnvelopeStatus.error
     assert [finding.code for finding in shown.findings] == [READ_LIMIT]
     assert shown.payload is None and shown.verdict is None
+
+
+def test_the_tool_reads_the_product_under_a_raised_record_yaml_limit(project: Path) -> None:
+    """The run's resolved ``record.yaml_max_bytes`` is in force around the body, not the default (bhn-kbhak)."""
+    _stamped(project)
+    product = _product(project)
+    product.write_text(_past_the_yaml_limit(product.read_text()))
+    git(project, "add", documents.PRODUCT.path)
+
+    by_default, raised = _call(project), _call(project, yaml_max_bytes=2 * _YAML_LIMIT)
+
+    assert [finding.code for finding in by_default.findings] == [READ_LIMIT]
+    assert (raised.status, raised.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert [finding.code for finding in raised.findings] == [STAMP_STALE]
+
+
+def test_the_tool_refuses_the_product_under_a_lowered_record_yaml_limit(project: Path) -> None:
+    _stamped(project)
+    size = len(_product(project).read_bytes())
+
+    by_default, lowered = _call(project), _call(project, yaml_max_bytes=size - 1)
+
+    assert (by_default.status, by_default.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert lowered.status is EnvelopeStatus.error and lowered.verdict is None
+    [finding] = lowered.findings
+    assert finding.code == READ_LIMIT and "record.yaml_max_bytes" in finding.message
 
 
 def test_a_committed_verify_of_an_unborn_head_is_refused_and_points_at_the_staged_check(

@@ -112,7 +112,7 @@ Open stubs of spec 011, from [the tool chain gate](phase-2-tool-chain.md#open-st
 - `bhn-funs`: the provenance step's provider host and provider report.
 - `bhn-6t0`: `warm` from a host report on the failure path.
 - `bhn-mol-fvtx.5`: the MCP edge resolves `BENCHHAND_STATE_DIR`.
-- `bhn-gs4g4`: the chain takes about 16 milliseconds per call against the plan's 5 millisecond estimate. It is labelled rc.4.
+- `bhn-gs4g4`: done. The chain copies the arguments and input once per call, and the plan's overhead goal is revised to 10 milliseconds ([ruling](phase-2-tool-chain.md#overhead-per-call)).
 
 Open stubs and beads of spec 004, from [the jobs gate](phase-2-jobs.md#open-stubs-and-open-beads-of-spec-004):
 

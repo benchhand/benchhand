@@ -2,15 +2,14 @@
 // Source: contracts/tool/provenance.tsp
 
 /**
- * Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached
+ * Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
  */
-export type BenchhandProvenanceStampProvisional = BenchhandProvenanceStampProvisional1 &
-  BenchhandProvenanceStampProvisional2;
-export type BenchhandProvenanceStampProvisional1 = {
+export type ProvenanceStamp = ProvenanceStamp1 & ProvenanceStamp2;
+export type ProvenanceStamp1 = {
   [k: string]: unknown;
 };
 
-export interface BenchhandProvenanceStampProvisional2 {
+export interface ProvenanceStamp2 {
   /**
    * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
    */
@@ -88,4 +87,35 @@ export interface ProvenanceProvider {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   code_sha256?: string;
+  runtime?: RuntimeReport;
+}
+/**
+ * The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits
+ */
+export interface RuntimeReport {
+  /**
+   * The runtime's name, such as freecad
+   */
+  name: string;
+  /**
+   * The runtime's version, as the runtime reports it
+   */
+  version: string;
+  /**
+   * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
+   */
+  addons: RuntimeAddon[];
+}
+/**
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
+ */
+export interface RuntimeAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
 }

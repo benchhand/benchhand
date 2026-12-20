@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The reject cases of the supported profile (spec 002, FR-035, SC-001). Every case is refused by both checkers: the
+# compile tool's `check` and the host's `CelHost.check` give the code at the 1-based line and column, and none is
+# evaluated. kind is one of the four SC-001 kinds (wrong_field, wrong_operand, omitted_field, undeclared_variable)
+# or `other`.
+#
+# Every scope of contracts/cel/scopes.yaml has a wrong_field, a wrong_operand and an undeclared_variable case, and
+# an omitted_field case when the scope omits a field (`omit`): no shipped scope does yet, so the omitted_field cases
+# read the test-only scopes of tests/fixtures/cel/test-scopes.yaml, which omit `part.intent` and `row.evidence`. A
+# scope that gains an `omit` fails the run until it has the case.
+cases:
+  - {name: flow.gate.wrong_field, kind: wrong_field, scope: flow.gate, expression: 'gate.nope', code: cel.check.failed, line: 1, column: 5}
+  - {name: flow.gate.wrong_operand, kind: wrong_operand, scope: flow.gate, expression: 'gate == 1', code: cel.check.failed, line: 1, column: 6}
+  - {name: flow.gate.undeclared_variable, kind: undeclared_variable, scope: flow.gate, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: flow.edge.wrong_field, kind: wrong_field, scope: flow.edge, expression: 'critique.nope', code: cel.check.failed, line: 1, column: 9}
+  - {name: flow.edge.wrong_operand, kind: wrong_operand, scope: flow.edge, expression: 'critique == 1', code: cel.check.failed, line: 1, column: 10}
+  - {name: flow.edge.undeclared_variable, kind: undeclared_variable, scope: flow.edge, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: flow.reapproval_scope.wrong_field, kind: wrong_field, scope: flow.reapproval_scope, expression: 'item.nope', code: cel.check.failed, line: 1, column: 5}
+  - {name: flow.reapproval_scope.wrong_operand, kind: wrong_operand, scope: flow.reapproval_scope, expression: 'item == 1', code: cel.check.failed, line: 1, column: 6}
+  - {name: flow.reapproval_scope.undeclared_variable, kind: undeclared_variable, scope: flow.reapproval_scope, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: flow.void_scope.wrong_field, kind: wrong_field, scope: flow.void_scope, expression: 'stage.nope', code: cel.check.failed, line: 1, column: 6}
+  - {name: flow.void_scope.wrong_operand, kind: wrong_operand, scope: flow.void_scope, expression: 'stage == 1', code: cel.check.failed, line: 1, column: 7}
+  - {name: flow.void_scope.undeclared_variable, kind: undeclared_variable, scope: flow.void_scope, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: flow.stage_check.wrong_field, kind: wrong_field, scope: flow.stage_check, expression: 'stage.nope', code: cel.check.failed, line: 1, column: 6}
+  - {name: flow.stage_check.wrong_operand, kind: wrong_operand, scope: flow.stage_check, expression: 'stage == 1', code: cel.check.failed, line: 1, column: 7}
+  - {name: flow.stage_check.undeclared_variable, kind: undeclared_variable, scope: flow.stage_check, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: rule_list.checks_by_iteration.wrong_field, kind: wrong_field, scope: rule_list.checks_by_iteration, expression: 'unit.nope', code: cel.check.failed, line: 1, column: 5}
+  - {name: rule_list.checks_by_iteration.wrong_operand, kind: wrong_operand, scope: rule_list.checks_by_iteration, expression: 'unit == 1', code: cel.check.failed, line: 1, column: 6}
+  - {name: rule_list.checks_by_iteration.undeclared_variable, kind: undeclared_variable, scope: rule_list.checks_by_iteration, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: rule_list.dispatch.wrong_field, kind: wrong_field, scope: rule_list.dispatch, expression: 'obligation.nope', code: cel.check.failed, line: 1, column: 11}
+  - {name: rule_list.dispatch.wrong_operand, kind: wrong_operand, scope: rule_list.dispatch, expression: 'obligation == 1', code: cel.check.failed, line: 1, column: 12}
+  - {name: rule_list.dispatch.undeclared_variable, kind: undeclared_variable, scope: rule_list.dispatch, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: rule_list.fidelity.wrong_field, kind: wrong_field, scope: rule_list.fidelity, expression: 'stage_order.nope', code: cel.check.failed, line: 1, column: 12}
+  - {name: rule_list.fidelity.wrong_operand, kind: wrong_operand, scope: rule_list.fidelity, expression: 'stage_order == 1', code: cel.check.failed, line: 1, column: 13}
+  - {name: rule_list.fidelity.undeclared_variable, kind: undeclared_variable, scope: rule_list.fidelity, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: rule_list.rigor.wrong_field, kind: wrong_field, scope: rule_list.rigor, expression: 'policy.nope', code: cel.check.failed, line: 1, column: 7}
+  - {name: rule_list.rigor.wrong_operand, kind: wrong_operand, scope: rule_list.rigor, expression: 'policy == 1', code: cel.check.failed, line: 1, column: 8}
+  - {name: rule_list.rigor.undeclared_variable, kind: undeclared_variable, scope: rule_list.rigor, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: part.design_parameters.wrong_field, kind: wrong_field, scope: part.design_parameters, expression: 'part.nope', code: cel.check.failed, line: 1, column: 5}
+  - {name: part.design_parameters.wrong_operand, kind: wrong_operand, scope: part.design_parameters, expression: 'part == 1', code: cel.check.failed, line: 1, column: 6}
+  - {name: part.design_parameters.undeclared_variable, kind: undeclared_variable, scope: part.design_parameters, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: test.part.omitted_field, kind: omitted_field, scope: test.part, expression: part.intent, code: cel.check.failed, line: 1, column: 5}
+  - {name: test.verification.omitted_field, kind: omitted_field, scope: test.verification, expression: row.evidence, code: cel.check.failed, line: 1, column: 4}
+  - {name: flow.gate.output_type, kind: other, scope: flow.gate, expression: '"x"', code: cel.check.output_type, line: 1, column: 1}
+  - {name: rule_list.rigor.output_type, kind: other, scope: rule_list.rigor, expression: '"x"', code: cel.check.output_type, line: 1, column: 1}

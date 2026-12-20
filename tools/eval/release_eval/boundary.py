@@ -26,8 +26,8 @@ from typing import Any, Protocol
 
 from benchhand_contracts.validation import violations
 
-from release_eval.budget import Deadline
-from release_eval.fuzz import CaseSite, Judged, first_failure
+from release_eval.budget import NO_TIME_LEFT, Cap, dispatch_within
+from release_eval.fuzz import CaseSite, Judged, first_failure, not_dispatched
 from release_eval.mutate import contract_problems, csv_problems, document_text
 from release_eval.oracles import (
     O6_SAMPLE_EVERY,
@@ -97,7 +97,7 @@ def worst(*results: OracleResult) -> OracleResult:
     return results[0]
 
 
-def _record_changed(before: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
+def record_changed(before: Mapping[str, str], after: Mapping[str, str]) -> list[str]:
     return sorted(
         path
         for path in changed_paths(before, after)
@@ -180,10 +180,11 @@ def _intended_result(
 
 
 def call_bounded(run: ContainedRun | None, limit: CallLimit) -> OracleResult:
-    """O2 for one call. A call killed at its deadline before its own limit ran out was bounded by what was left
-    of the cap, so the cap ran out, not the call: O2 stays unobserved and the example unspent. Only a call that
-    runs past its own limit fails O2."""
-    if run is not None and run.breach is Breach.deadline and run.elapsed_seconds < limit.seconds:
+    """O2 for one call. A call killed at a deadline that was less than its own limit was bounded by what was left
+    of the cap, so the cap ran out, not the call: O2 stays unobserved and the example unspent. The deadline the
+    call was given says which it was, not the elapsed time, which the runner's poll can overshoot. Only a call
+    that runs past its own limit fails O2."""
+    if run is not None and run.breach is Breach.deadline and run.deadline_seconds < limit.seconds:
         return OracleResult(OracleId.O2, Outcome.incomplete, "the cap ran out before the call's own limit")
     return bounded(run, limit)
 
@@ -217,7 +218,7 @@ class CallCell:
     volatile: Collection[str]
     refuses: Callable[[Any], bool | None] = _never_refuses
     """Whether the published schema refuses an input, None when it can't tell: O4 is then unobserved."""
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
 
     def _seconds(self) -> float:
         return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
@@ -241,7 +242,7 @@ class CallCell:
         if sampled:
             results[OracleId.O6] = deterministic(envelope, envelopes[1], self.volatile)
         results[OracleId.O7] = self.copies.sentinel.judge(runs)
-        if _record_changed(before, after):
+        if record_changed(before, after):
             self.copies.reset()
         return first_failure(results, CaseSite(self.case_id, "F1", self.tool), run, first_code(envelope))
 
@@ -287,7 +288,7 @@ def read_fails_closed(envelope: Any, problems: list[str], path: str) -> OracleRe
 
 def read_leaves_no_trace(before: Mapping[str, str], after: Mapping[str, str]) -> OracleResult:
     """O5 over a read: validation and a read tool leave the record byte-identical."""
-    changed = _record_changed(before, after)
+    changed = record_changed(before, after)
     if changed:
         return OracleResult(OracleId.O5, Outcome.failed, f"reading the record changed {', '.join(changed)}")
     return OracleResult(OracleId.O5, Outcome.passed)
@@ -304,10 +305,23 @@ class RecordReader(Protocol):
 
 
 @dataclass(frozen=True)
+class Reading:
+    """What validation and the read tool gave on one project: their runs, the findings and the envelope. Not
+    ``whole`` when a call wasn't sent because no time was left of the cap."""
+
+    runs: list[ContainedRun]
+    findings: Any
+    envelope: dict[str, Any] | None
+    whole: bool = True
+
+
+@dataclass(frozen=True)
 class RecordCell:
-    """One F2 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
-    CSV kind read by header name names its columns in ``keyed_columns``. Each read is bounded by its limit or by
-    what is left of the target's cap."""
+    """One F2 or F3 cell: a record file kind, at its path in the seeded project, and how its documents are read. A
+    CSV kind read by header name names its columns in ``keyed_columns``. Each call, validation and read alike, is
+    bounded by its limit or by what is left of the target's cap, checked just before it is dispatched: none is sent
+    once no time is left, and an example whose calls weren't all sent leaves what they would have shown
+    unobserved."""
 
     case_id: str
     path: str
@@ -318,15 +332,30 @@ class RecordCell:
     limit: CallLimit
     volatile: Collection[str]
     keyed_columns: tuple[str, ...] | None = None
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
+    render: Callable[[Any], str] | None = None
+    """How a document becomes its file's text, for a kind that isn't plain YAML or CSV: F3's decision record, a
+    front matter and a body. Its contract is then that of the document."""
+    target: str = "F2"
 
-    def _seconds(self) -> float:
-        return self.limit.seconds if self.deadline is None else self.deadline.bound(self.limit.seconds)
+    def _text(self, document: Any) -> str:
+        return document_text(document, self.csv_rows) if self.render is None else self.render(document)
 
-    def _read(self, project: Path) -> tuple[list[ContainedRun], Any, dict[str, Any] | None]:
-        validated, findings = self.reader.validate_findings(project, self._seconds())
-        read, envelope = self.reader.call_envelope(project, READ_TOOL, "{}", self._seconds())
-        return [validated, read], findings, envelope
+    def _read(self, project: Path) -> Reading:
+        """Validation, then the read tool, each sent only while time is left of the cap."""
+        validated = dispatch_within(
+            self.limit.seconds, self.deadline, lambda seconds: self.reader.validate_findings(project, seconds)
+        )
+        if validated is None:
+            return Reading([], None, None, whole=False)
+        read = dispatch_within(
+            self.limit.seconds,
+            self.deadline,
+            lambda seconds: self.reader.call_envelope(project, READ_TOOL, "{}", seconds),
+        )
+        if read is None:
+            return Reading([validated[0]], validated[1], None, whole=False)
+        return Reading([validated[0], read[0]], validated[1], read[1])
 
     def _problems(self, document: Any, text: str) -> list[str]:
         """What the contract says is wrong with the written document: a CSV file as the record's own decoder
@@ -336,47 +365,75 @@ class RecordCell:
         return contract_problems(self.contract, document, csv_rows=False)
 
     def check(self, document: Any, index: int) -> Judged:
+        if self.deadline is not None and self.deadline.passed:
+            return not_dispatched(NO_TIME_LEFT)
         target = self.copies.work / self.path
         original = target.read_bytes() if target.is_file() else None
         target.parent.mkdir(parents=True, exist_ok=True)
-        text = document_text(document, self.csv_rows)
+        text = self._text(document)
         target.write_text(text, encoding="utf-8")
         sampled = index % O6_SAMPLE_EVERY == 0
         if sampled:
             self.copies.twin_from_work()
         before = tree_snapshot(self.copies.work)
-        runs, findings, envelope = self._read(self.copies.work)
+        reading = self._read(self.copies.work)
         after = tree_snapshot(self.copies.work)
-        twin = self._read(self.copies.twin) if sampled else ([], None, None)
-        problems = self._problems(document, text)
-        results = {
-            OracleId.O1: worst(*(no_crash(run, DOCUMENTED_EXIT_CODES) for run in runs + twin[0])),
-            OracleId.O2: worst(*(call_bounded(run, self.limit) for run in runs + twin[0])),
-            OracleId.O3: worst(
-                *self._contracts(findings, envelope), *(self._contracts(*twin[1:]) if sampled else ())
-            ),
-            OracleId.O4: worst(
-                record_fails_closed(findings, problems, self.path),
-                read_fails_closed(envelope, problems, self.path),
-            ),
-            OracleId.O5: read_leaves_no_trace(before, after),
-        }
-        if sampled:
-            results[OracleId.O6] = worst(
-                deterministic(findings, twin[1], ()), deterministic(envelope, twin[2], self.volatile)
-            )
-        results[OracleId.O7] = self.copies.sentinel.judge(runs + twin[0])
+        twin = self._read(self.copies.twin) if sampled and reading.whole else None
+        if reading.whole:
+            results = self._judged(document, text, reading, (before, after))
+        else:
+            results = {oracle: OracleResult(oracle, Outcome.incomplete, NO_TIME_LEFT) for oracle in OracleId}
+        if sampled and reading.whole:
+            results[OracleId.O6] = self._twin(reading, twin)
+        twin_runs = twin.runs if twin is not None else []
+        results[OracleId.O7] = self.copies.sentinel.judge(reading.runs + twin_runs)
+        if twin is not None and twin.runs:
+            results[OracleId.O1] = worst(results[OracleId.O1], *self._ran(twin))
+            bounds = (call_bounded(run, self.limit) for run in twin.runs)
+            results[OracleId.O2] = worst(results[OracleId.O2], *bounds)
+        if twin is not None and twin.whole:
+            results[OracleId.O3] = worst(results[OracleId.O3], *self._contracts(twin))
         self._restore(target, original, before, after)
-        return first_failure(results, CaseSite(self.case_id, "F2", READ_TOOL), runs[0])
+        first_run = reading.runs[0] if reading.runs else None
+        return first_failure(results, CaseSite(self.case_id, self.target, READ_TOOL), first_run)
+
+    def _judged(
+        self, document: Any, text: str, reading: Reading, tree: tuple[dict[str, str], dict[str, str]]
+    ) -> dict[OracleId, OracleResult]:
+        """O1 to O5 over the working copy's whole reading."""
+        problems = self._problems(document, text)
+        return {
+            OracleId.O1: worst(*self._ran(reading)),
+            OracleId.O2: worst(*(call_bounded(run, self.limit) for run in reading.runs)),
+            OracleId.O3: worst(*self._contracts(reading)),
+            OracleId.O4: worst(
+                record_fails_closed(reading.findings, problems, self.path),
+                read_fails_closed(reading.envelope, problems, self.path),
+            ),
+            OracleId.O5: read_leaves_no_trace(*tree),
+        }
+
+    def _twin(self, reading: Reading, twin: Reading | None) -> OracleResult:
+        """O6: the twin's reading is the working copy's, unobserved when its calls weren't all sent."""
+        if twin is None or not twin.whole:
+            return OracleResult(OracleId.O6, Outcome.incomplete, NO_TIME_LEFT)
+        return worst(
+            deterministic(reading.findings, twin.findings, ()),
+            deterministic(reading.envelope, twin.envelope, self.volatile),
+        )
 
     @staticmethod
-    def _contracts(findings: Any, envelope: dict[str, Any] | None) -> tuple[OracleResult, OracleResult]:
-        return findings_contract(findings), contract(envelope, READ_TOOL)
+    def _ran(reading: Reading) -> list[OracleResult]:
+        return [no_crash(run, DOCUMENTED_EXIT_CODES) for run in reading.runs]
+
+    @staticmethod
+    def _contracts(reading: Reading) -> tuple[OracleResult, OracleResult]:
+        return findings_contract(reading.findings), contract(reading.envelope, READ_TOOL)
 
     def _restore(
         self, target: Path, original: bytes | None, before: dict[str, str], after: dict[str, str]
     ) -> None:
-        if _record_changed(before, after):
+        if record_changed(before, after):
             self.copies.reset()
         elif original is None:
             target.unlink()

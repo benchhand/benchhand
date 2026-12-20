@@ -11,14 +11,14 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
-from benchhand_contracts.models.record.recheck_stamp_schema import BenchhandRecheckStampRecheckJsonProvisional
+from benchhand_contracts.models.record.recheck_stamp_schema import RecheckStamp
 
 RECHECK_STAMP_ID = "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json"
 RECHECK_STAMP_VALIDATOR = (
@@ -48,7 +48,7 @@ def test_the_example_validates_carries_a_manifest_entry_and_loads_into_the_gener
     stamp = _stamp()
     assert violations(RECHECK_STAMP_ID, stamp) == []
     assert set(stamp["manifest"][PART]) == {"blob", "sha256"}
-    model = BenchhandRecheckStampRecheckJsonProvisional.model_validate(stamp)
+    model = RecheckStamp.model_validate(stamp)
     assert model.decision == "DR-004"
 
 
@@ -86,11 +86,4 @@ def test_a_manifest_path_outside_the_record_is_refused() -> None:
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_agrees_with_the_schema() -> None:
     instances = [_stamp(), {**_stamp(), "record_sha256": "e" * 64}, {**_stamp(), "date": "2026-12-10"}]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(RECHECK_STAMP_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False, False]
+    assert ajv_verdicts(RECHECK_STAMP_VALIDATOR, instances) == [True, False, False]

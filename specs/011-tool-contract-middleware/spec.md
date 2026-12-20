@@ -672,21 +672,21 @@ their calls, and compare the envelopes.
     validation refused has no arguments digest;
   - the sha256 of each input file the tool reports it read, by project-relative path, or for a file outside the
     project by its named root and a path relative to that root (FR-065);
-  - each provider the call used, with its name, its version and its code digest when the provider reports one.
-    A policy provider whose contribution file the flow engine applied counts as a provider, not as an input
-    file;
+  - each provider the call used, with its name, its version, its code digest when the provider reports one, and
+    its runtime report when its process sent one (spec 015, FR-033). A policy provider whose contribution file
+    the flow engine applied counts as a provider, not as an input file;
   - whether a result came from the cache.
 
   (Source: owner, 2026-11-28; design plan §5, the JCS rule; edit-loop gain 1; ledgers 004-Q5 and 001-M10,
   analyze S3.)
-- **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes and the
-  same provider code MUST give equal stamps. Whatever fills the cache MUST store the miss's stamp with its
-  answer, because the body doesn't run on a hit and reports no inputs. The cache stores at commit, on the final
-  stamped envelope, so the stored envelope keeps that call's chain warnings. A hit's stamp is that stamp with `cached`
-  true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain
-  added on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes.
-  Time and call id go in the audit entry, not in the stamp. (Source: provider
-  protocol, "Reproducible"; analyze C9.)
+- **FR-050**: A stamp MUST be deterministic: two calls with the same arguments, the same input bytes, the same
+  provider code and the same runtime report MUST give equal stamps, and a different runtime version or addon
+  commit a different one (spec 015, FR-053). Whatever fills the cache MUST store the miss's stamp with its answer,
+  because the body doesn't run on a hit and reports no inputs. The cache stores at commit, on the final stamped
+  envelope, so the stored envelope keeps that call's chain warnings. A hit's stamp is that stamp with `cached`
+  true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain added
+  on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes. Time and
+  call id go in the audit entry, not in the stamp. (Source: provider protocol, "Reproducible"; analyze C9.)
 - **FR-051**: A tool MUST report each input file it read and each provider it called through the step
   interface. The provenance step MUST NOT guess inputs from paths, and MUST hash a file only inside the roots of
   FR-065. For a `seal`, `freeze` or `release` tool, the input digests MUST hash the bytes, never a fingerprint
@@ -777,11 +777,23 @@ their calls, and compare the envelopes.
   - refuse a `FinishedJob` whose tool name or arguments digest differ from the ones it holds, with status `error`
     and `chain.job.mismatch`;
   - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the
-    tool's result, gives status `error` with `chain.job.output_invalid`. Output whose arrays and objects nest
-    deeper than 64 levels, the outermost counting as one, is refused the same way, before the envelope is built:
-    a fixed cap, so the outbound pass can't exhaust the stack (lead decision on bhn-zjg6, 2026-12-08);
+    tool's result, gives status `error` with `chain.job.output_invalid`. Output in which any object repeats a
+    member name is refused the same way, because a decode that keeps the last one would hide a worker's mistake.
+    Output whose arrays and objects nest deeper than 64 levels, the outermost counting as one, is refused the
+    same way, before the envelope is built: a fixed cap, so the outbound pass can't exhaust the stack (lead
+    decision on bhn-zjg6, 2026-12-08);
   - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
-    message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29);
+    message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29). The one
+    exception is a *failure report*: output that is one JSON object holding only `findings`, a non-empty array of
+    contract findings, and optionally `payload`, an object. A `payload` of `null` is not an object, so it is not
+    a failure report, and a report without `payload` is. The envelope then keeps the report's findings and its
+    payload. Findings are in severity order, as the builder sorts any envelope, and keep the worker's order
+    within a severity. `chain.job.not_succeeded` is an error the finaliser adds after the worker's own, so it
+    follows the worker's errors and comes before its warnings and infos. The chain removes `after_cut` from the
+    worker's findings, because only the chain sets it (FR-028). The payload is checked against the tool's output
+    schema as any payload is. The
+    job's status stays `failed` or `cancelled`, so spec 004's keyed retry starts a fresh run (spec 004 FR-024,
+    FR-028). Output that is not a failure report is unused, as above (bhn-rv7g0; spec 016 critique C1);
   - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut:
     the kept bytes stay whole, and the `jobs.result` call that sends them is cut (lead decision on bhn-zjg6,
     2026-11-29);
@@ -814,7 +826,13 @@ their calls, and compare the envelopes.
   When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit
   beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`,
   `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding
-  that counts the left-out findings by severity. That finding is an error when a left-out finding is one. It
+  that counts the left-out findings by severity. As far as the budget allows, that finding's message also names
+  the left-out findings by code, in their order, each with its count and its first three paths, then one path,
+  then none, so a fail can still say why (bead bhn-s8kp4). The left-out findings are the saved result's, then the
+  findings the steps after the cut added that the fallback doesn't show. The summary in its shortest form takes
+  the place of the last such findings shown, which it then names; it is left out when it doesn't fit even with
+  none of them shown.
+  That finding is an error when a left-out finding is one. It
   carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008
   FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029
   says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029).

@@ -148,7 +148,7 @@ packages/benchhand-core/src/benchhand_core/record/
 ├── rules/
 │   ├── roles.py                     # B2 (new): ResolvedOccurrence, role, groups, category, identity, tree paths
 │   ├── assembly.py                  # B2: nesting, cycles, subassembly placement, final assembly
-│   ├── assembly_steps.py            # B3 (new): the pin's check_order; B4: the kinds, R14, R15
+│   ├── assembly_steps.py            # B3 (new): the pin's check_order; B4: the kinds, R15
 │   ├── interfaces.py                # B2: existing.interface_missing
 │   └── bom.py                       # B2: the quantity rule counts product and kit (research R10)
 ├── evidence/
@@ -263,7 +263,7 @@ What each block holds, with its tasks:
   - the `place` and `retained_by` rules (`bhn-02o2`);
   - the interference declarations (research R15; `bhn-gh8m`);
   - the hold rules (`bhn-b120`) and `assembly.hold_short` through spec 005's units (`bhn-6eef`);
-  - the direction-frame warning (research R14; `bhn-ghx`);
+  - no direction-frame warning (research R14, removed 2026-12-14; `bhn-65sel`);
   - the tool-envelope rules and each envelope's placement (research R19; `bhn-osfn`);
   - #334's cases, with `install` as `place`, each citing `95999a32` (FR-057);
   - the `versioning.md` entry.
@@ -365,7 +365,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 
 | Bead | Covers | Fit |
 | --- | --- | --- |
-| `bhn-ghx`, direction in the receiver frame | FR-028 | One task in B4. |
+| `bhn-ghx`, direction in the receiver frame | FR-028 | Removed 2026-12-14 (`bhn-65sel`); IR-220's access check replaces it. |
 | `bhn-cpd`, a product export separate from the check scene | FR-034, FR-035, FR-048 | It's the Phase 4 build's work. It stays for the Build kernel spec, and the `bhn-inqx` handoff cites it. |
 | `bhn-z5p2`, a stowed placement for kit tools and spares | FR-001, FR-010 (amended), FR-019 | B2's `role: kit` lets a stowed tool be recorded without a `retained_by`, and `bhn-ygtv` flags a kit item no joint names as stowed (research R18). The joint-bore and connection skips are Phase 4 checks (spec 31, through `bhn-inqx`). The bead stays unenrolled, and B2 cites it. |
 | `bhn-974`, build guide steps without an assembly drawing | none here | It stays with the Phase 4 build guide. |

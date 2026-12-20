@@ -17,8 +17,9 @@ and matched, and nothing stands in the folder that the manifest doesn't list. A 
   a listed file is verified by its bytes even where a later junk rule would match it (FR-010, FR-018), and the
   manifest alone decides what a version holds, so a change to the record or to the rules changes nothing here
   (FR-020).
-- `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted. A link is never
-  followed, hashed or walked into.
+- `version.symlink`: a link in the bundle, listed or not, unless it is junk-named and unlisted, or a bundle path
+  reached through a link (the bundle folder, or a folder above it below the project), which is then not verified.
+  A link is never followed, hashed or walked into.
 - `storage.path_refused`: the bundle resolves outside the project, or a listed key has an empty, `.` or `..` part.
 - `version.bytes_absent`: a listed binary (a key of the manifest's `binaries` outside `record/`, which is tracked
   under every storage choice) whose bytes the storage choice keeps out. Under `ignored` (or no choice) that is a
@@ -29,26 +30,33 @@ and matched, and nothing stands in the folder that the manifest doesn't list. A 
   bundle breaks its seal (ADR-0023). A manifest with no `path` is a prototype one and isn't checked.
 
 A file or folder that can't be read or listed raises `OSError`; nothing is skipped silently.
+
+`verify_bundle_strict` is the seal recovery's: every look it takes goes through `strict_read.strictly`, so a
+listed file or a manifest that is confirmed absent is `version.file_missing`, and one whose read fails otherwise,
+`EACCES` and `EIO` included, raises `Indeterminate` rather than becoming a finding. A file that isn't a regular one
+is `Indeterminate` there too (FR-060).
 """
 
 from __future__ import annotations
 
-import contextlib
+import hashlib
 import os
 import re
+import stat
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson as BundleManifest,
+    BundleManifest,
 )
 from benchhand_contracts.models.record.product_schema import SealedBinaries
 from pydantic import ValidationError
 
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.storage.bundles import MANIFEST, bundles_naming, read_manifest
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP, bundles_naming, parse_manifest
 from benchhand_core.storage.inside import (
     FileOverCapError,
     NotRegularFileError,
@@ -59,6 +67,14 @@ from benchhand_core.storage.inside import (
 )
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import escaped
+from benchhand_core.storage.strict_read import (
+    Absent,
+    lstat_strict,
+    read_strict,
+    sha256_strict,
+    strictly,
+    walk_strict,
+)
 
 FILE_CHANGED = "version.file_changed"
 FILE_MISSING = "version.file_missing"
@@ -67,20 +83,58 @@ SYMLINK = "version.symlink"
 BYTES_ABSENT = "version.bytes_absent"
 PATH_REFUSED = "storage.path_refused"
 
-_POINTER_CAP = 1024  # bytes; a larger file is no LFS pointer
+LFS_POINTER_CAP = 1024  # bytes; a larger file is no LFS pointer
 _POINTER = re.compile(
     rb"version https://git-lfs\.github\.com/spec/v1\noid sha256:([0-9a-f]{64})\nsize [0-9]+\n?"
 )
 _RECORD = "record/"  # a version's record snapshot: never a binary, tracked under every choice
 
 
-def _is_pointer_to(path: Path, sha256: str) -> bool:
+def is_lfs_pointer_to(data: bytes, sha256: str) -> bool:
+    """Whether `data` is a well-formed LFS pointer whose oid is `sha256`."""
+    found = _POINTER.fullmatch(data)
+    return found is not None and found[1].decode() == sha256
+
+
+def _is_pointer_to(path: Path, sha256: str, *, strict: bool = False) -> bool:
     """Whether `path` is a well-formed LFS pointer whose oid is `sha256`."""
+    if strict:  # a file over the pointer cap, no regular file or an absent one is confirmed to be no pointer
+        try:
+            return strictly("read", path, lambda: _is_pointer_to(path, sha256))
+        except Absent:
+            return False
     try:
-        found = _POINTER.fullmatch(read_regular(path, _POINTER_CAP))
+        return is_lfs_pointer_to(read_regular(path, LFS_POINTER_CAP), sha256)
     except (FileOverCapError, NotRegularFileError):
         return False
-    return found is not None and found[1].decode() == sha256
+
+
+def _strict_naming(layout: ProjectLayout, sha256: str) -> list[str]:
+    """`bundles.bundles_naming` by `strict_read`: the project paths of the sealed bundles whose manifest lists
+    `sha256`, sorted. A folder with no manifest, or one that isn't a bundle manifest, names none and hides none."""
+    named: list[str] = []
+    for folder, names, files in walk_strict(layout.sealed_root):
+        if MANIFEST not in files:
+            continue
+        try:
+            manifest = parse_manifest(read_strict(folder / MANIFEST, MANIFEST_CAP))
+        except Absent:
+            continue
+        if manifest is not None:
+            names.clear()
+            if sha256 in manifest.files.values():
+                named.append(folder.relative_to(layout.root).as_posix())
+    return sorted(named)
+
+
+def _is_link(path: Path, *, strict: bool) -> bool:
+    """Whether `path` is a link; strict, a look that fails otherwise than by absence raises `Indeterminate`."""
+    if not strict:
+        return path.is_symlink()
+    try:
+        return stat.S_ISLNK(lstat_strict(path).st_mode)
+    except Absent:
+        return False
 
 
 def _raise(error: OSError) -> None:
@@ -100,8 +154,15 @@ class _Verification:
     """One run over one bundle folder: the findings so far, the links seen, and the lazily asked naming."""
 
     def __init__(
-        self, layout: ProjectLayout, bundle: str, folder: Path, choice: SealedBinaries | None
+        self,
+        layout: ProjectLayout,
+        bundle: str,
+        folder: Path,
+        choice: SealedBinaries | None,
+        *,
+        strict: bool = False,
     ) -> None:
+        self._strict = strict
         self._layout = layout
         self._bundle = bundle
         self._folder = folder
@@ -113,8 +174,6 @@ class _Verification:
     def run(self) -> Verified:
         manifest = self._manifest()
         if manifest is not None:
-            with contextlib.suppress(OSError):
-                self._hashed[f"{self._bundle}/{MANIFEST}"] = sha256_regular(self._folder / MANIFEST)
             binaries = {key for key in manifest.binaries or () if not key.startswith(_RECORD)}
             for key, sha256 in sorted(manifest.files.items()):
                 self._listed(key, sha256, binary=key in binaries)
@@ -149,7 +208,7 @@ class _Verification:
         parts = key.split("/")
         for depth in range(1, len(parts) + 1):
             prefix = "/".join(parts[:depth])
-            if (self._folder / prefix).is_symlink():
+            if _is_link(self._folder / prefix, strict=self._strict):
                 self._links.add(prefix)
                 return True
         return False
@@ -157,7 +216,7 @@ class _Verification:
     def _manifest(self) -> BundleManifest | None:
         if self._linked(MANIFEST):
             return None
-        if not os.path.lexists(self._folder / MANIFEST):
+        if not self._manifest_stands():
             self._add(
                 FILE_MISSING,
                 Severity.error,
@@ -166,7 +225,7 @@ class _Verification:
                 "Restore the bundle from a copy or a Git checkout.",
             )
             return None
-        manifest = read_manifest(self._folder)
+        manifest = parse_manifest(self._read_manifest())
         if manifest is None:
             self._add(
                 FILE_CHANGED,
@@ -184,6 +243,27 @@ class _Verification:
                 "Put the bundle back where it was sealed, or seal it again.",
             )
         return manifest
+
+    def _manifest_stands(self) -> bool:
+        if not self._strict:
+            return os.path.lexists(self._folder / MANIFEST)
+        try:
+            lstat_strict(self._folder / MANIFEST)
+        except Absent:
+            return False
+        return True
+
+    def _read_manifest(self) -> bytes:
+        """The bytes of `manifest.json`, hashed as read before they are parsed, so a manifest that doesn't parse is
+        stamped too; b"" where it can't be read. One over the cap is read as absent and left unstamped: it is never
+        read past the cap (ADR-0026)."""
+        path = self._folder / MANIFEST
+        try:
+            data = read_strict(path, MANIFEST_CAP) if self._strict else read_regular(path, MANIFEST_CAP)
+        except (Absent, OSError):  # strict, an indeterminate read raises `Indeterminate`
+            return b""
+        self._hashed[f"{self._bundle}/{MANIFEST}"] = hashlib.sha256(data).hexdigest()
+        return data
 
     def _where(self) -> str:
         """The project-relative path of the folder being verified."""
@@ -204,8 +284,8 @@ class _Verification:
     def _listed_file(self, key: str, sha256: str, *, binary: bool) -> None:
         path = self._folder / key
         try:
-            actual = sha256_regular(path)
-        except (FileNotFoundError, NotADirectoryError):
+            actual = sha256_strict(path) if self._strict else sha256_regular(path)
+        except (Absent, FileNotFoundError, NotADirectoryError):
             self._missing(key, binary=binary)
         except NotRegularFileError:
             self._changed(key, sha256, binary=binary, why="isn't a regular file")
@@ -227,7 +307,11 @@ class _Verification:
             )
 
     def _differs(self, key: str, path: Path, sha256: str, *, binary: bool) -> None:
-        if binary and self._choice is SealedBinaries.lfs and _is_pointer_to(path, sha256):
+        if (
+            binary
+            and self._choice is SealedBinaries.lfs
+            and _is_pointer_to(path, sha256, strict=self._strict)
+        ):
             self._absent(key)
         else:
             self._changed(key, sha256, binary=binary, why="changed after it was sealed")
@@ -244,19 +328,30 @@ class _Verification:
     def _changed(self, key: str, sha256: str, *, binary: bool, why: str) -> None:
         message = f"{escaped(key)} {why}."
         if binary:
-            naming = ", ".join(escaped(name) for name in bundles_naming(self._layout)(sha256)) or "no bundle"
+            named = (
+                _strict_naming(self._layout, sha256) if self._strict else bundles_naming(self._layout)(sha256)
+            )
+            naming = ", ".join(escaped(name) for name in named) or "no bundle"
             message += f" Its object {sha256} is named by {naming}."
         self._add(
             FILE_CHANGED, Severity.error, key, message, "Restore the bundle from a copy or a Git checkout."
         )
 
+    def _walk(self) -> Iterator[tuple[str | Path, list[str], list[str]]]:
+        """The bundle folder's walk; a folder that can't be listed raises. Strict, it is `strict_read.walk_strict`,
+        each listing and each entry's type a look of its own."""
+        if self._strict:
+            yield from walk_strict(self._folder)
+        else:
+            yield from os.walk(self._folder, onerror=_raise)
+
     def _unlisted(self, listed: set[str]) -> None:
-        for folder, names, files in os.walk(self._folder, onerror=_raise):
+        for folder, names, files in self._walk():
             below = Path(folder).relative_to(self._folder)
             for name in names[:]:
                 if is_junk(below / name):
                     names.remove(name)  # a junk folder hides what is below it
-                elif (Path(folder) / name).is_symlink():
+                elif _is_link(Path(folder) / name, strict=self._strict):
                     self._links.add((below / name).as_posix())
                     names.remove(name)
             for name in files:
@@ -266,7 +361,7 @@ class _Verification:
         key = relative.as_posix()
         if key in listed or key == MANIFEST or is_junk(relative):
             return
-        if (self._folder / relative).is_symlink():
+        if _is_link(self._folder / relative, strict=self._strict):
             self._links.add(key)
         else:
             self._add(
@@ -279,27 +374,50 @@ class _Verification:
 
 
 def verify_bundle_hashing(
-    layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
+    layout: ProjectLayout,
+    bundle: str,
+    sealed_binaries: SealedBinaries | None = None,
+    *,
+    strict: bool = False,
 ) -> Verified:
     """`verify_bundle`, with each file it hashed (FR-051)."""
+    if _linked_component(
+        layout.root, bundle, strict=strict
+    ):  # before any resolution, which a loop would fail
+        return _through_a_link(bundle)
     try:
         folder = inside(layout.root, bundle)
     except PathOutsideRootError:
-        return Verified(
-            (
-                Finding.model_validate(
-                    {
-                        "code": PATH_REFUSED,
-                        "severity": Severity.error,
-                        "subject": escaped(bundle),
-                        "message": f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
-                        "action": "Name a bundle below the project folder.",
-                    }
-                ),
-            ),
-            {},
+        return _refused(
+            PATH_REFUSED,
+            bundle,
+            f"{escaped(bundle)} resolves outside the project, so it wasn't verified.",
+            "Name a bundle below the project folder.",
         )
-    return _Verification(layout, bundle, folder, sealed_binaries).run()
+    if folder != Path(os.path.normpath(layout.root.resolve() / bundle)):
+        return _through_a_link(bundle)
+    return _Verification(layout, bundle, folder, sealed_binaries, strict=strict).run()
+
+
+def _through_a_link(bundle: str) -> Verified:
+    return _refused(
+        SYMLINK,
+        bundle,
+        f"{escaped(bundle)} is reached through a link, which is never followed, so it wasn't verified.",
+        "Replace the link with the bundle itself, restored from a copy or a Git checkout.",
+    )
+
+
+def _linked_component(root: Path, bundle: str, *, strict: bool = False) -> bool:
+    """Whether the bundle path or a folder on it, below `root`, is a link."""
+    parts = bundle.split("/")
+    return any(_is_link(root / "/".join(parts[:depth]), strict=strict) for depth in range(1, len(parts) + 1))
+
+
+def _refused(code: str, bundle: str, message: str, action: str) -> Verified:
+    """The one finding of a bundle that isn't verified at all, as its folder can't be trusted to be its own."""
+    fields = {"code": code, "severity": Severity.error, "subject": escaped(bundle), "message": message}
+    return Verified((Finding.model_validate({**fields, "action": action}),), {})
 
 
 def verify_bundle(
@@ -309,3 +427,11 @@ def verify_bundle(
     choice `sealed_binaries` (`None` is the default, `ignored`). The findings are in the module docstring; no
     finding is a pass."""
     return verify_bundle_hashing(layout, bundle, sealed_binaries).findings
+
+
+def verify_bundle_strict(
+    layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
+) -> tuple[Finding, ...]:
+    """`verify_bundle` for the seal's recovery: a look that fails otherwise than by absence raises `Indeterminate`
+    (`strict_read`), so no unreadable file is ever reported as missing or changed."""
+    return verify_bundle_hashing(layout, bundle, sealed_binaries, strict=True).findings

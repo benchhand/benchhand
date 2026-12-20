@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import math
 import re
+from dataclasses import dataclass
 from typing import Any, NoReturn
 
 from benchhand_core.middleware import findings as codes
@@ -25,6 +26,19 @@ MAX_ARGUMENTS_BYTES = ENTRIES["chain.max_arguments_bytes"].default
 MAX_ARGUMENTS_DEPTH = ENTRIES["chain.max_arguments_depth"].default
 """The depth bound on a call's arguments, the default of the registry entry ``chain.max_arguments_depth``. The
 arguments object is level 1, and each object or array inside it adds a level."""
+
+
+@dataclass(frozen=True)
+class ArgumentBounds:
+    """The byte and depth bounds one chain applies to a call's arguments: the registry defaults, or the values in
+    force for a run (``--limit``, the user's file, the project's file; spec 009, FR-072)."""
+
+    max_bytes: int = MAX_ARGUMENTS_BYTES
+    max_depth: int = MAX_ARGUMENTS_DEPTH
+
+
+DEFAULT_BOUNDS = ArgumentBounds()
+"""The bounds a chain applies when no run gives its own."""
 
 _SIGNIFICANT = re.compile(r'["\\\[\]{}]')
 """The characters the depth scan acts on; it skips every other character without a step of its own."""
@@ -42,18 +56,18 @@ class ArgumentsRefused(ValueError):
         self.message = message
 
 
-def parse_arguments(raw: bytes) -> JsonObject:
+def parse_arguments(raw: bytes, bounds: ArgumentBounds = DEFAULT_BOUNDS) -> JsonObject:
     """The JSON object in the UTF-8 bytes ``raw``. It is refused when it passes the byte or depth bound, repeats
     a key, holds ``NaN``, an infinity, a number that overflows to one, an integer longer than Python's digit
     limit or a lone surrogate, or isn't one JSON object."""
-    if len(raw) > MAX_ARGUMENTS_BYTES:
-        _too_large(f"The arguments are {len(raw)} bytes, over the bound of {MAX_ARGUMENTS_BYTES} bytes.")
+    if len(raw) > bounds.max_bytes:
+        _too_large(f"The arguments are {len(raw)} bytes, over the bound of {bounds.max_bytes} bytes.")
     try:
         text = raw.decode("utf-8")
     except UnicodeDecodeError:
         _not_json("The arguments are not valid UTF-8.")
-    if nests_deeper_than(text, MAX_ARGUMENTS_DEPTH):
-        _too_large(f"The arguments are nested deeper than {MAX_ARGUMENTS_DEPTH} levels.")
+    if nests_deeper_than(text, bounds.max_depth):
+        _too_large(f"The arguments are nested deeper than {bounds.max_depth} levels.")
     value = _decoded(text)
     if not isinstance(value, dict):
         _not_json("The arguments are not a JSON object.")

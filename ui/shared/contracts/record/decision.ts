@@ -4,10 +4,8 @@
 /**
  * The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
  */
-export type BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd =
-  BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd1 &
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd2;
-export type BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd1 = GateDecision | DesignDecision;
+export type DecisionFrontMatter = DecisionFrontMatter1 & DecisionFrontMatter2;
+export type DecisionFrontMatter1 = GateDecision | DesignDecision;
 /**
  * A flow gate state. provisional: the fast checks passed and the flow may build on it until the full check and the human gate; approved: the gate is passed; void: a provisional or approved gate is withdrawn. An approved gate supersedes its provisional one, and a void supersedes what it withdraws. An approved gate carries its approval unless the policy mode of its gate is auto, which validation checks against design/policy.yaml. A provisional gate carries no approval, or one with channel auto: the engine records the provisional layout_freeze step itself (spec 001, FR-014 and FR-034). A void the user names carries their approval, and the engine's own VOIDs carry none; that a void's approval isn't channel auto is a validation rule (spec 012, FR-047). A decision that commits records the owner's commitment (spec 001, FR-069), so it is approved, in chat, and names who approved and quotes their words, each with at least one character that isn't whitespace (Common.nonblank_text), as the transition request's approval does; channel auto never commits. That by names the project owner (record/product's owner) is a validation rule, not a schema rule. The writer fills transition, scope and evidence_sha256 (spec 012, FR-015, FR-024 and FR-032); a gate decision in the 2.0.0 shape has none of them and authorises no transition (FR-063)
  */
@@ -46,13 +44,11 @@ export type GateDecision = {
    */
   version?: string;
   /**
-   * The result files the gate decided on
+   * The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
    *
    * @minItems 1
-   *
-   * Items: A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
    */
-  evidence?: [string, ...string[]];
+  evidence?: [string | string, ...(string | string)[]];
   supersedes?: Decisions;
   approval?: Approval;
   commits?: CommitmentScope;
@@ -210,7 +206,7 @@ export interface RemovedItem {
   id: string;
 }
 /**
- * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+ * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
  */
 export interface DesignDecision {
   /**
@@ -238,6 +234,8 @@ export interface DesignDecision {
   chosen_options?: [string, ...string[]];
   carry_forward?: CarryForward;
   policy?: PolicyScope;
+  accepts_unproved_intervals?: IntervalAcceptance;
+  recheck?: RecheckScope;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
@@ -317,7 +315,56 @@ export interface PolicyScope {
   before: string;
   after: string;
 }
-export interface BenchhandDecisionRecordFrontMatterDesignDecisionsDRSlugMd2 {
+/**
+ * The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+ */
+export interface IntervalAcceptance {
+  /**
+   * A built version label
+   */
+  version: string;
+}
+/**
+ * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
+ */
+export interface RecheckScope {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
+}
+export interface DecisionFrontMatter2 {
   /**
    * A decision record id; design/decisions/DR-###-<slug>.md holds it
    */
@@ -354,6 +401,15 @@ export interface AcceptanceScope1 {
    */
   bundle: string;
   result: string;
+}
+/**
+ * The version whose unproved between-sample intervals a decision accepts
+ */
+export interface IntervalAcceptance1 {
+  /**
+   * A built version label
+   */
+  version: string;
 }
 /**
  * The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once
@@ -413,4 +469,44 @@ export interface MigratedGate1 {
     | "reconcile"
     | "design_freeze"
     | "release";
+}
+/**
+ * A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't
+ */
+export interface RecheckScope1 {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
 }

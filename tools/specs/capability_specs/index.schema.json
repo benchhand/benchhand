@@ -4,7 +4,7 @@
   "title": "The front matter of docs/specs/README.md: the specs, in order, and the capabilities not yet specced",
   "type": "object",
   "additionalProperties": false,
-  "required": ["specs", "not_yet_specced"],
+  "required": ["specs", "not_yet_specced", "speckit"],
   "properties": {
     "specs": {
       "description": "Every spec id, each a file docs/specs/<id>.md. The order breaks ties in the suggested block order.",
@@ -13,13 +13,20 @@
       "items": { "$ref": "#/$defs/Id" }
     },
     "not_yet_specced": {
-      "description": "The Phase 2 capabilities that no spec covers yet.",
+      "description": "The Phase 2 capabilities that no spec covers yet, neither a docs/specs spec nor a SpecKit spec.",
       "type": "array",
       "uniqueItems": true,
       "items": { "$ref": "#/$defs/Id" }
+    },
+    "speckit": {
+      "description": "The Phase 2 capabilities that a SpecKit spec covers and no docs/specs spec does, each with the folder name under specs/.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/Id" },
+      "additionalProperties": { "$ref": "#/$defs/SpecKitDir" }
     }
   },
   "$defs": {
+    "SpecKitDir": { "type": "string", "pattern": "^[0-9]{3}-[a-z0-9]+(-[a-z0-9]+)*$" },
     "Id": { "type": "string", "pattern": "^[a-z][a-z0-9]*(-[a-z0-9]+)*$" }
   }
 }

@@ -392,7 +392,7 @@ export type TrialDue = "freeze" | "issue";
 /**
  * Requirements, preferences, assumptions and open questions, kept apart: a mandatory requirement is never downgraded into a preference or an assumption to pass, and an unknown with a filled-in reason is still unknown. Record version 2 carries all four lists; preferences, assumptions and open_questions may be empty.
  */
-export interface BenchhandRequirementsRecordDesignRequirementsYaml {
+export interface Requirements {
   /**
    * What ranks feasible options; a preference never compensates a mandatory failure
    */

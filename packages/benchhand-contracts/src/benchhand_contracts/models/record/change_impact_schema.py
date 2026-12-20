@@ -35,6 +35,7 @@ class TruncatedList(Enum):
     stale_evidence = "stale_evidence"
     carry_forward = "carry_forward"
     affected_parts = "affected_parts"
+    service_class_downgrade = "service_class_downgrade"
     findings = "findings"
 
 
@@ -95,6 +96,27 @@ class RecheckWindow(ContractModel):
     stages: list[common_schema.Stage]
 
 
+class ServiceClassDowngrade(ContractModel):
+    """
+    A product service class lower than on the earlier side, with each obligation that a ledger waiver covers now and that the earlier class would have refused. after is unknown when the current record names no known class. The list is sorted and cut at a fixed bound
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    before: common_schema.ServiceClass
+    after: common_schema.ServiceClass
+    waived_obligations: list[
+        Annotated[
+            str,
+            StringConstraints(
+                pattern=r"^[a-z][a-z0-9_]*(\.[a-z0-9][a-z0-9_]*)*@(product|[A-Z]{2,5}-[0-9]{4}(@[a-z][a-z0-9_-]*)?(\.[a-z][a-z0-9_]*)?(/[a-z][a-z0-9_]*)?(#[a-z][a-z0-9_]*(:[a-z][a-z0-9_]*)?)?|IF-[0-9]{3}(#[a-z][a-z0-9_]*)?|REQ-[0-9]{3}|op:[a-z][a-z0-9_-]*)$"
+            ),
+        ]
+    ]
+
+
 class CarryForwardCandidate(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -104,13 +126,14 @@ class CarryForwardCandidate(ContractModel):
     note: Annotated[str, Field(min_length=1)]
 
 
-class BenchhandChangeImpactFlowImpactPayloadProvisional(ContractModel):
+class ChangeImpact(ContractModel):
     """
     Provisional: the payload of flow.impact, computed and never stored (spec 013, FR-020 to FR-028, FR-056, FR-057, FR-070). It compares an earlier record state with the current one over spec 007's domain fingerprints: the changed domains per subject, the subjects added and removed, the obligations and evidence made stale with their domains, the evidence that may carry forward, the selection comparison, the proposed recheck threshold and the affected parts. Each list and map is sorted by its key and cut at a fixed bound; truncated names each cut list with the count left out, and a reader treats a non-empty truncated as an incomplete result. The in-process result is never cut
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand change impact (flow.impact payload), provisional",
         populate_by_name=True,
     )
     since: ImpactSince
@@ -192,8 +215,12 @@ class BenchhandChangeImpactFlowImpactPayloadProvisional(ContractModel):
     """
     After freeze only: the changed parts and their dependents
     """
+    service_class_downgrade: ServiceClassDowngrade | None = None
+    """
+    Present only when the product's service class is lower than on the earlier side (spec 007, FR-048)
+    """
     truncated: dict[TruncatedList, TruncatedAdditionalProperty]
     """
     Each cut list of this payload, with the count of entries left out
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]

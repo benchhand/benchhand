@@ -12,11 +12,9 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import ContractRefusal, Envelope, EvidenceAssessment, Finding
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
-from benchhand_contracts.models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
-from benchhand_contracts.models.record.evidence_assessment_schema import (
-    BenchhandEvidenceAssessmentOfOneBuiltVersion,
-)
+from benchhand_contracts.models.common import finding_schema
+from benchhand_contracts.models.envelope import envelope_schema
+from benchhand_contracts.models.record import evidence_assessment_schema
 
 BASE = {"code": "record.schema", "severity": "error", "message": "bad value"}
 ARGUMENT = {
@@ -67,14 +65,14 @@ def _assessment(*findings: Any) -> dict[str, Any]:
 @pytest.mark.parametrize("case", BREAKING.keys())
 def test_an_envelope_refuses_a_nested_finding_that_breaks_a_finding_rule(case: str) -> None:
     # The generated model alone accepts it: datamodel-codegen drops not, if/then and dependentRequired.
-    BenchhandMcpToolResultEnvelopeProvisional.model_validate(_envelope(BREAKING[case]))
+    envelope_schema.Envelope.model_validate(_envelope(BREAKING[case]))
     with pytest.raises(ContractRefusal, match="envelope.schema.json"):
         Envelope.model_validate(_envelope(BREAKING[case]))
 
 
 @pytest.mark.parametrize("case", BREAKING.keys())
 def test_an_evidence_assessment_refuses_a_nested_finding_that_breaks_a_finding_rule(case: str) -> None:
-    BenchhandEvidenceAssessmentOfOneBuiltVersion.model_validate(_assessment(BREAKING[case]))
+    evidence_assessment_schema.EvidenceAssessment.model_validate(_assessment(BREAKING[case]))
     with pytest.raises(ContractRefusal, match="evidence-assessment.schema.json"):
         EvidenceAssessment.model_validate(_assessment(BREAKING[case]))
 
@@ -82,7 +80,7 @@ def test_an_evidence_assessment_refuses_a_nested_finding_that_breaks_a_finding_r
 @pytest.mark.parametrize("case", BREAKING.keys())
 def test_a_nested_finding_built_from_the_generated_model_is_refused_too(case: str) -> None:
     # A model instance, not a dict, nested in the wrapper is checked from its wire form.
-    nested = BenchhandFinding.model_validate(BREAKING[case])
+    nested = finding_schema.Finding.model_validate(BREAKING[case])
     with pytest.raises(ContractRefusal, match="envelope.schema.json"):
         Envelope.model_validate(_envelope(nested))
     with pytest.raises(ContractRefusal, match="evidence-assessment.schema.json"):

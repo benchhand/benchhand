@@ -48,7 +48,8 @@ def run(repo_root: Path, write: bool) -> str:
     sizes = Counter(block["size"] for spec in specs for block in spec.blocks)
     return (
         f"specs: {len(specs)} specs, {sum(sizes.values())} blocks ({sizes['S']} S, {sizes['M']} M, {sizes['L']} L); "
-        f"{len(index.not_yet_specced)} Phase 2 capabilities not yet specced"
+        f"{len(index.speckit)} Phase 2 capabilities covered by a SpecKit spec, "
+        f"{len(index.not_yet_specced)} not yet specced"
     )
 
 

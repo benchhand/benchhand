@@ -12,7 +12,9 @@
 // - `@extension("x-tool-payload", <payload model>)`: the payload contract, which the emitter writes as a
 //   $ref to the payload model. It narrows the envelope's payload; a tool with no payload of its own names
 //   NoPayload.
-// The normaliser lifts both out of the published schemas into the generated tool registry (tool/registry).
+// - optionally `@extension("x-tool-result", #{ ... })`: a schema the tool's whole result must also match, and
+//   examples of that result, which the tool's bundled output schema adds beside the shared envelope's rules.
+// The normaliser lifts them out of the published schemas into the generated tool registry (tool/registry).
 // The rules that tie fields to each other, such as a read tool's class and hints, are the descriptor
 // check's (benchhand_core.middleware.descriptors), which names the tool in its finding.
 

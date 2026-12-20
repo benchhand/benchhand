@@ -86,12 +86,13 @@ func refuse(stdout, stderr io.Writer, findings []contracts.Finding) int {
 
 // options are the flags of a command that names a scope.
 type options struct {
-	scope  string // the scope's profile manifest
-	kind   string // the list's kind (compile)
-	root   string // the folder every list and bundle path must stay inside
-	file   string // the list's path relative to its origin's root, for the bundle (FR-012)
-	out    string // the bundle's path, when it isn't beside the list (compile)
-	bundle string // the bundle to judge, when it isn't beside the list (verify)
+	scope   string // the scope's profile manifest
+	kind    string // the list's kind (compile)
+	root    string // the folder every list and bundle path must stay inside
+	file    string // the list's path relative to its origin's root, for the bundle (FR-012)
+	out     string // the bundle's path, when it isn't beside the list (compile)
+	project string // a project list's path in the project, so that a finding names it by path (compile)
+	bundle  string // the bundle to judge, when it isn't beside the list (verify)
 }
 
 // runScoped runs a command that names a scope's manifest with --scope and one more argument: a list, or - for a
@@ -106,12 +107,18 @@ func runScoped(command string, args []string, stdin io.Reader, stdout, stderr io
 	flags.StringVar(&opts.root, "root", "", "the folder every path must stay inside (default: the folder of the list or bundle)")
 	flags.StringVar(&opts.file, "file", "", "the list's path relative to its origin's root, as the bundle records it (default: the list's path relative to --root)")
 	flags.StringVar(&opts.out, "out", "", "compile: the bundle's path (default: beside the list); needs --root")
+	flags.StringVar(&opts.project, "project-path", "", "compile, for a list on standard input only: the list's path in the project, as design/rules/<file>; a finding then names it by path, not host_path")
 	flags.StringVar(&opts.bundle, "bundle", "", "verify: the bundle's path (default: beside the list)")
 	if err := flags.Parse(args); err != nil {
 		return exitInfrastructure
 	}
 	if opts.scope == "" || flags.NArg() != 1 {
 		return infrastructure(stderr, fmt.Errorf("usage: %s --scope <manifest> <argument>", command))
+	}
+	given := false
+	flags.Visit(func(f *flag.Flag) { given = given || f.Name == "project-path" })
+	if err := checkProjectPath(command, given, opts.project, flags.Arg(0)); err != nil {
+		return infrastructure(stderr, err)
 	}
 	verified, built, code := loadEnv(opts.scope, stdout, stderr)
 	if built == nil {
@@ -147,7 +154,7 @@ func runCheck(verified *profile.Verified, built *cel.Env, expression string, std
 	if err != nil {
 		return loadFailure(err, stdout, stderr)
 	}
-	return checkExpression(built, string(verified.Manifest.Name), want, expression, stdout, stderr)
+	return checkExpression(verified, built, string(verified.Manifest.Name), want, expression, stdout, stderr)
 }
 
 func loadFailure(err error, stdout, stderr io.Writer) int {

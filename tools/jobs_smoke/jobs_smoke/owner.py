@@ -20,10 +20,10 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.envelope.builder import ResultParts, build
@@ -48,7 +48,7 @@ _CALLS = itertools.count(1)
 
 def _chain(service: JobService, started: list[Started]) -> Chain:
     """A chain with one tool, a stand-in for ``jobs.start``, whose body starts the job of the call it runs."""
-    descriptor = BenchhandToolDescriptorProvisional(
+    descriptor = ToolDescriptor(
         name=TOOL,
         title=TOOL,
         description=f"The synthetic tool {TOOL}.",

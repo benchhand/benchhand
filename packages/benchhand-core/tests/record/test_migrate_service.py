@@ -351,7 +351,7 @@ def test_a_product_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unrea
     product.write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert _codes(result.refusals) == ["record.unreadable"]
+    assert _codes(result.refusals) == ["record.too_large"]
     product.unlink()
     os.mkfifo(product)  # reading a FIFO with no writer would block
     assert _codes(migrate(root).refusals) == ["record.unreadable"]
@@ -362,9 +362,49 @@ def test_a_record_file_past_the_byte_cap_is_refused_unread_by_the_rewrite(tmp_pa
     (root / "hw" / "bom.csv").write_bytes(b"#" * (MAX_TEXT_BYTES + 1))
     result = migrate(root)
     assert result.status == MigrationStatus.refused
-    assert ("record.unreadable", "hw/bom.csv") in [
-        (finding.code, finding.path) for finding in result.refusals
+    assert ("record.too_large", "hw/bom.csv") in [(finding.code, finding.path) for finding in result.refusals]
+
+
+YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def _pad_past_the_yaml_limit(path: Path) -> None:
+    """Pad the file at `path` by a comment to one byte past `record.yaml_max_bytes`, under the 4 MiB cap."""
+    text = path.read_bytes()
+    path.write_bytes(text + b"#" + b"x" * (YAML_LIMIT - len(text) - 1) + b"\n")
+    assert path.stat().st_size == YAML_LIMIT + 1
+
+
+def test_the_yaml_limit_is_in_force_for_the_first_read_of_the_product_file(tmp_path: Path) -> None:
+    """hw/product.yaml is read bounded by `record.yaml_max_bytes` before its record version is known (bead
+    bhn-kbhak); the run's raised value reads it."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _pad_past_the_yaml_limit(root / "hw" / "product.yaml")
+
+    refused = migrate(root)
+    raised = migrate(root, yaml_max_bytes=2 * YAML_LIMIT)
+
+    assert (refused.status, refused.from_version) == (MigrationStatus.refused, None)
+    assert [(f.code, f.path, f.subject) for f in refused.refusals] == [
+        ("record.too_large", "hw/product.yaml", "record.yaml_max_bytes")
     ]
+    assert raised.from_version == 2
+    assert "record.too_large" not in _codes(raised.refusals)
+
+
+def test_the_validation_copy_reads_a_yaml_file_bounded_by_the_limit(tmp_path: Path) -> None:
+    """hw/assembly.yaml has no migrate rule, so only the validation copy reads it: bounded, so a file past
+    `record.yaml_max_bytes` is refused at hw/ before the copy is validated."""
+    root = _copy(LAMP_ARM_HW, tmp_path)
+    _pad_past_the_yaml_limit(root / "hw" / "assembly.yaml")
+
+    result = migrate(root)
+
+    assert result.status == MigrationStatus.refused
+    assert [(f.code, f.path, f.subject) for f in result.refusals] == [
+        ("record.too_large", "hw/assembly.yaml", "record.yaml_max_bytes")
+    ]
+    assert migrate(root, yaml_max_bytes=2 * YAML_LIMIT).status == MigrationStatus.ready
 
 
 def test_a_record_without_hw_is_refused(tmp_path: Path) -> None:
@@ -522,6 +562,22 @@ def test_a_symbolic_link_to_a_directory_is_refused(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "target", ["../absent.md", "removed/../product.yaml"], ids=["absent", "missing-folder"]
+)
+def test_a_symbolic_link_to_no_file_is_refused(tmp_path: Path, target: str) -> None:
+    """The validation copy holds a linked file as a regular file with its target's bytes, so a link to nothing
+    has nothing to copy and is refused, not followed by a write. A link through a folder that doesn't exist opens
+    nothing either, though a lexical `..` would land on a real file."""
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    (root / "hw" / "missing.md").symlink_to(target)
+    result = migrate(root)
+    assert [(finding.code, finding.path) for finding in result.refusals] == [
+        ("migrate.unsupported_layout", "hw/missing.md")
+    ]
+    assert not (root / "absent.md").exists()
+
+
 def test_a_symlinked_hw_is_refused_before_anything_is_read(tmp_path: Path) -> None:
     other = _copy(LAMP_ARM_HW, tmp_path / "other")
     root = tmp_path / "project"
@@ -626,3 +682,50 @@ def test_a_migrated_gate_the_migration_wrote_migrates_again_unchanged(tmp_path: 
     assert "migrated_gate:" in decision.read_text(encoding="utf-8")
     again = migrate(root)
     assert again.refusals == () and again.changes == ()
+
+
+def _two_level(root: Path) -> Path:
+    """A copy of the lamp-arm record whose arm subassembly nests in the base subassembly: two levels deep."""
+    _copy(LAMP_ARM_HW, root)
+    path = root / "hw" / "assembly.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert "  - id: arm_sub\n" in text
+    path.write_text(
+        text.replace("  - id: arm_sub\n", "  - id: arm_sub\n    parent: base_sub\n"), encoding="utf-8"
+    )
+    return root
+
+
+def test_migrate_validates_its_copy_against_the_depth_limit_it_is_given(tmp_path: Path) -> None:
+    root = _two_level(tmp_path / "project")
+
+    default = migrate(root)
+    lowered = migrate(root, max_depth=1)
+
+    assert "assembly.too_large" not in _codes(default.remaining)
+    assert lowered.status == MigrationStatus.refused
+    [refusal] = [item for item in lowered.remaining if item.code == "assembly.too_large"]
+    assert "past the limit of 1 (assembly.max_depth)" in refusal.message
+
+
+def test_migrate_validates_its_copy_against_the_quote_limit_it_is_given(tmp_path: Path) -> None:
+    """A finding names an evidence path only within `record.quote_max_chars`; past it, only "the evidence path"."""
+    root = _copy(LAMP_ARM_HW, tmp_path / "project")
+    matrix = root / "hw" / "verification.csv"
+    lines = matrix.read_text(encoding="utf-8").splitlines()
+    lines[1] = 'REQ-001,T,"Measure head travel.",pass,docs/no-such-evidence.txt'
+    matrix.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    default = migrate(root)
+    lowered = migrate(root, quote_max_chars=5)
+
+    named = [
+        item.message for item in default.remaining if "evidence docs/no-such-evidence.txt" in item.message
+    ]
+    assert len(named) == 1, [item.message for item in default.remaining]
+    [hidden] = [
+        item.message
+        for item in lowered.remaining
+        if item.message.startswith("row 0 (line 2): the evidence path")
+    ]
+    assert "no-such-evidence" not in hidden

@@ -26,13 +26,14 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.resources.abc import Traversable
 from types import MappingProxyType
+from typing import IO
 
 from benchhand_contracts.models.cel.profile_schema import (
-    BenchhandCelEnvironmentProfileManifestProvisional as EnvironmentProfile,
+    EnvironmentProfile,
 )
 from benchhand_contracts.models.cel.scope_schema import ScopeDeclaration
 from benchhand_contracts.validation import json_pointer, violations
@@ -256,24 +257,35 @@ class ScopeRefused(ValueError):
 @dataclass(frozen=True)
 class ScopeProfile:
     """A scope's verified profile: its manifest, its descriptor set's bytes, which match the manifest's SHA-256,
-    and its profile digest."""
+    its profile digest, and the manifest's bytes as read, which a compile hands the tool (FR-046)."""
 
     manifest: EnvironmentProfile
     descriptor_set: bytes
     profile_digest: str
+    manifest_bytes: bytes
+
+
+FileOpener = Callable[[str], IO[bytes]]
+"""Opens a file of the packaged profile folder by its name, for reading. The host passes one that reads through the
+caller's opener (FR-046); without one the file is read from the folder's own ``Traversable``."""
 
 
 def read_scope_profile(
-    root: Traversable, scope: str, *, max_artifact_bytes: int = MAX_ARTIFACT_BYTES
+    root: Traversable,
+    scope: str,
+    *,
+    max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
+    open_file: FileOpener | None = None,
 ) -> ScopeProfile:
     """Read and verify the profile of ``scope`` from ``root``, the folder of the packaged profiles, in this
     order: the manifest's size, its JSON, its FR-009 subset and profile digest, its extensions and options
     against the host's inventory, its contract, and the descriptor set's size and SHA-256. Raises
     ``ScopeRefused`` at the first step that refuses, and ``ValueError`` for a ``scope`` that isn't a scope
-    name or a bound that isn't an int of at least 1."""
+    name or a bound that isn't an int of at least 1. Each file is opened once, through ``open_file`` when given."""
     _check_arguments(scope, max_artifact_bytes)
+    opened = open_file or (lambda name: root.joinpath(name).open("rb"))
     manifest_file = f"{scope}{PROFILE_SUFFIX}"
-    data = _read_bounded(root, manifest_file, scope, max_artifact_bytes)
+    data = _read_bounded(opened, manifest_file, scope, max_artifact_bytes)
     document = _parsed(data, scope, manifest_file)
     digest = _digest(document, scope, manifest_file)
     unsupported = _inventory_refusals(document, scope, manifest_file)
@@ -281,26 +293,33 @@ def read_scope_profile(
         raise ScopeRefused(unsupported)
     manifest = _validated(document, scope, manifest_file)
     descriptor_file = manifest.descriptor_set.file
-    descriptor_set = _read_bounded(root, descriptor_file, scope, max_artifact_bytes)
+    descriptor_set = _read_bounded(opened, descriptor_file, scope, max_artifact_bytes)
     if hashlib.sha256(descriptor_set).hexdigest() != manifest.descriptor_set.sha256:
         message = (
-            f"{packaged_file(descriptor_file)}: the descriptor set's SHA-256 differs from the one its manifest "
-            f"{packaged_file(manifest_file)} records, so its types can't be trusted"
+            "the descriptor set's SHA-256 differs from the one its manifest records, "
+            "so its types can't be trusted"
         )
-        raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, message)])
-    return ScopeProfile(manifest, descriptor_set, digest)
+        raise ScopeRefused([profile_finding(DESCRIPTOR_SET_MISMATCH, scope, descriptor_file, message)])
+    return ScopeProfile(manifest, descriptor_set, digest, data)
 
 
 def read_scope_declaration(
-    root: Traversable, scope: str, *, max_artifact_bytes: int = MAX_ARTIFACT_BYTES
+    root: Traversable,
+    scope: str,
+    *,
+    max_artifact_bytes: int = MAX_ARTIFACT_BYTES,
+    open_file: FileOpener | None = None,
 ) -> ScopeDeclaration:
     """Read the packaged ``Cel.Scope.ScopeDeclaration`` of ``scope`` from ``root``, the folder of the packaged
     profiles, as ``read_scope_profile`` reads a manifest: its size, its JSON, its contract, and its name. The
     generator writes it from ``contracts/cel/scopes.yaml``; no caller supplies one. Raises ``ScopeRefused`` at the
-    first step that refuses, and ``ValueError`` as ``read_scope_profile`` does."""
+    first step that refuses, and ``ValueError`` as ``read_scope_profile`` does. The file is opened once, through
+    ``open_file`` when given."""
     _check_arguments(scope, max_artifact_bytes)
     file = f"{scope}{DECLARATION_SUFFIX}"
-    document = _parsed(_read_bounded(root, file, scope, max_artifact_bytes), scope, file, "declaration")
+    opened = open_file or (lambda name: root.joinpath(name).open("rb"))
+    data = _read_bounded(opened, file, scope, max_artifact_bytes)
+    document = _parsed(data, scope, file, "declaration")
     found = violations(SCOPE_DECLARATION_SCHEMA_ID, document)
     if found:
         at = found[0].pointer or "/"
@@ -327,12 +346,12 @@ def manifest_digest(scope: str, data: bytes) -> str:
 
 
 def _refused(code: str, scope: str, file: str, message: str) -> ScopeRefused:
-    return ScopeRefused([profile_finding(code, scope, f"{packaged_file(file)}: {message}")])
+    return ScopeRefused([profile_finding(code, scope, file, message)])
 
 
-def _read_bounded(root: Traversable, file: str, scope: str, bound: int) -> bytes:
+def _read_bounded(opened: FileOpener, file: str, scope: str, bound: int) -> bytes:
     try:
-        with root.joinpath(file).open("rb") as stream:
+        with opened(file) as stream:
             data = stream.read(bound + 1)
     except OSError:
         raise _refused(PROFILE_INVALID, scope, file, "the file isn't in the installed distribution") from None
@@ -407,18 +426,18 @@ def _extension_refusal(extension: object, scope: str, file: str) -> Finding | No
         return None
     shown = name if _NAME.fullmatch(name) else "an extension"
     message = (
-        f"{packaged_file(file)}: extension {shown} at version {version} isn't in cel-expr-python's inventory, "
+        f"extension {shown} at version {version} isn't in cel-expr-python's inventory, "
         "so the host can't build the environment the manifest names"
     )
-    return profile_finding(EXTENSION_UNSUPPORTED, scope, message)
+    return profile_finding(EXTENSION_UNSUPPORTED, scope, file, message)
 
 
 def _option_refusal(name: object, value: object, scope: str, file: str) -> Finding | None:
     if type(name) is str and type(value) is bool and value in OPTION_INVENTORY.get(name, frozenset()):
         return None
     shown = name if type(name) is str and _NAME.fullmatch(name) else "an option"
-    message = f"{packaged_file(file)}: checker option {shown} can't be set to that value on cel-expr-python"
-    return profile_finding(OPTION_UNSUPPORTED, scope, message)
+    message = f"checker option {shown} can't be set to that value on cel-expr-python"
+    return profile_finding(OPTION_UNSUPPORTED, scope, file, message)
 
 
 def _validated(document: JsonValue, scope: str, file: str) -> EnvironmentProfile:

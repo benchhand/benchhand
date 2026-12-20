@@ -5,24 +5,29 @@
  * Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
  */
 export interface BenchhandConfig {
-  providers?: BenchhandProviderSettingsProvisional;
+  providers?: ProviderSettings;
   flow?: FlowSettings;
   jobs?: JobSettings;
   assembly?: AssemblySettings;
   record?: RecordSettings;
+  evidence?: EvidenceSettings;
   chain?: ChainSettings;
   audit?: AuditSettings;
+  envelope?: EnvelopeSettings;
+  server?: ServerSettings;
+  freecad?: FreecadSettings;
+  kernel?: KernelSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
  */
-export interface BenchhandProviderSettingsProvisional {
+export interface ProviderSettings {
   /**
    * The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's
    *
    * Items: A manifest file a settings file lists: its path alone, or a PinnedManifest
    *
-   * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
+   * This interface was referenced by `ProviderSettings`'s JSON-Schema
    * via the `definition` "ProviderManifestEntry".
    */
   manifests?: (string | PinnedManifest)[];
@@ -50,11 +55,55 @@ export interface BenchhandProviderSettingsProvisional {
    * The deadline of solver/solve, collision/sweep and every cad-app hook without an override or a manifest timeout, in seconds
    */
   long_hook_timeout_s?: number;
+  /**
+   * The reply timer of initialize, in seconds (FR-019, protocol §8)
+   */
+  initialize_timeout_s?: number;
+  /**
+   * The reply timer of shutdown, in seconds, before the host sends exit (FR-022, protocol §2)
+   */
+  shutdown_timeout_s?: number;
+  /**
+   * The last bytes of a provider's standard error that the host keeps (FR-004). At least 64 KiB, so the failure tail always fits
+   */
+  stderr_ring_bytes?: number;
+  /**
+   * The bytes of standard error that the host shows when a provider fails (FR-004, FR-073). Its ceiling is the ring's minimum
+   */
+  stderr_tail_bytes?: number;
+  /**
+   * The time one environment build may take, in seconds (FR-075)
+   */
+  build_timeout_s?: number;
+  /**
+   * The time a build waits for another server's build lock on the same key, in seconds (FR-038, FR-075)
+   */
+  build_lock_wait_s?: number;
+  /**
+   * The time one pinned-file download may take, in seconds (FR-075)
+   */
+  download_timeout_s?: number;
+  /**
+   * The bytes one pinned-file download may hold (FR-075)
+   */
+  download_max_bytes?: number;
+  /**
+   * The environment builds that run at once (FR-036, FR-075)
+   */
+  warm_pool_size?: number;
+  /**
+   * The distinct environment keys that may wait for the build pool, across all providers; a build past it gets provider-busy (FR-075)
+   */
+  build_queue_keys?: number;
+  /**
+   * The requests that may wait for one provider, for a maxInFlight slot or for its environment's build; a request past it gets provider-busy (FR-075)
+   */
+  request_queue_length?: number;
 }
 /**
  * A manifest entry with a sha256, kept so files written before the pin was dropped still parse. The entry is read as its path and the sha256 is ignored: benchhand doesn't compare it with the manifest's bytes. It authorizes only in the user's own file, as a plain path there does
  *
- * This interface was referenced by `BenchhandProviderSettingsProvisional`'s JSON-Schema
+ * This interface was referenced by `ProviderSettings`'s JSON-Schema
  * via the `definition` "PinnedManifest".
  */
 export interface PinnedManifest {
@@ -127,13 +176,30 @@ export interface AssemblySettings {
   max_depth?: number;
 }
 /**
- * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16). The read bounds of a record file are fixed (ADR-0026)
+ * The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026)
  */
 export interface RecordSettings {
   /**
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
+  /**
+   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
+   */
+  yaml_max_bytes?: number;
+}
+/**
+ * The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16)
+ */
+export interface EvidenceSettings {
+  /**
+   * The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_packets?: number;
+  /**
+   * The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_bytes?: number;
 }
 /**
  * The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21)
@@ -160,6 +226,94 @@ export interface AuditSettings {
    * Bytes an audit file may reach before the audit rotates to a new one; it also rotates at each UTC day
    */
   rotate_bytes?: number;
+}
+/**
+ * The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19)
+ */
+export interface EnvelopeSettings {
+  /**
+   * The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound
+   */
+  result_bound_bytes?: number;
+  /**
+   * The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+   */
+  store_max_result_bytes?: number;
+  /**
+   * The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+   */
+  store_max_session_bytes?: number;
+  /**
+   * The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+   */
+  store_max_session_results?: number;
+  /**
+   * The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_retention_days?: number;
+  /**
+   * The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_max_rows?: number;
+}
+/**
+ * The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040)
+ */
+export interface ServerSettings {
+  /**
+   * The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038)
+   */
+  max_request_bytes?: number;
+  /**
+   * The most calls that run at once (spec 014, FR-039)
+   */
+  max_in_flight_calls?: number;
+  /**
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   */
+  max_waiting_calls?: number;
+  /**
+   * How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006)
+   */
+  shutdown_grace_s?: number;
+  /**
+   * How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026)
+   */
+  roots_discovery_timeout_s?: number;
+}
+/**
+ * The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026)
+ */
+export interface FreecadSettings {
+  /**
+   * How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007)
+   */
+  version_read_timeout_s?: number;
+  /**
+   * How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038)
+   */
+  probe_timeout_s?: number;
+  /**
+   * How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)
+   */
+  addon_fetch_timeout_s?: number;
+}
+/**
+ * The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)
+ */
+export interface KernelSettings {
+  /**
+   * The part builds that run at once in one kernel provider; the pool caps it at use by the CPU count and the number of parts (FR-018)
+   */
+  build_workers?: number;
+  /**
+   * The most time a diff's exact partition may take, in seconds; the budget in force is also capped by the host's remaining deadline less diff_reply_headroom_s (FR-040)
+   */
+  diff_time_budget_s?: number;
+  /**
+   * The time kept between the diff budget's end and the host's deadline for the reply, in seconds (FR-040)
+   */
+  diff_reply_headroom_s?: number;
 }
 /**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
@@ -199,6 +353,23 @@ export interface RecordSettings1 {
    * The most characters of a quote a finding shows (spec 007, FR-040)
    */
   quote_max_chars?: number;
+  /**
+   * The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14)
+   */
+  yaml_max_bytes?: number;
+}
+/**
+ * The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
+ */
+export interface EvidenceSettings1 {
+  /**
+   * The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_packets?: number;
+  /**
+   * The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044)
+   */
+  job_threshold_bytes?: number;
 }
 /**
  * The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
@@ -212,4 +383,46 @@ export interface ChainSettings1 {
    * How many levels the arguments of one call may nest (spec 011, FR-069)
    */
   max_arguments_depth?: number;
+}
+/**
+ * The server table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 014, FR-040)
+ */
+export interface ServerSettings1 {
+  /**
+   * The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038)
+   */
+  max_request_bytes?: number;
+  /**
+   * The most calls that run at once (spec 014, FR-039)
+   */
+  max_in_flight_calls?: number;
+  /**
+   * The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039)
+   */
+  max_waiting_calls?: number;
+  /**
+   * How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006)
+   */
+  shutdown_grace_s?: number;
+  /**
+   * How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026)
+   */
+  roots_discovery_timeout_s?: number;
+}
+/**
+ * The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12)
+ */
+export interface FreecadSettings1 {
+  /**
+   * How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007)
+   */
+  version_read_timeout_s?: number;
+  /**
+   * How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038)
+   */
+  probe_timeout_s?: number;
+  /**
+   * How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021)
+   */
+  addon_fetch_timeout_s?: number;
 }

@@ -9,7 +9,10 @@ and :78 (the report carries elapsed time)."""
 
 from __future__ import annotations
 
+import contextlib
+import dataclasses
 import errno
+import hashlib
 import json
 import os
 import shutil
@@ -20,17 +23,21 @@ import textwrap
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts import Finding
+from api.wheel_support import FakeUv
+from benchhand_contracts import Finding, validation
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorStatus
-from benchhand_core.config import ConfigPaths, load_config
+from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedStatus, FreecadLookupSource
+from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
+from benchhand_core.config import REGISTRY, ConfigPaths, ResolvedLimits, load_config, resolve_limits
 from benchhand_core.env import (
     CHROMIUM_PLACEHOLDER,
     DEFAULT_PROBE_LIMITS,
-    FREECAD_PLACEHOLDER,
+    FREECAD_PROBE,
     PROBE_MAX_OUTPUT_BYTES,
     PROBE_TIMEOUT_S,
     PROVIDER_NAMES_CHECK_ID,
@@ -40,6 +47,7 @@ from benchhand_core.env import (
     ConfigCheck,
     DoctorService,
     FeaSolverCheck,
+    FreeCADCheck,
     Probe,
     ProbeLimits,
     ProbeOutcome,
@@ -50,13 +58,26 @@ from benchhand_core.env import (
     phase3_sources,
     provider_id_segment,
     provider_id_segments,
-    provider_placeholders,
     run_probe,
 )
+from benchhand_core.env import freecad_check as freecad_check_module
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
+from benchhand_core.env.providers import ProviderEnvironmentCheck, provider_checks
+from benchhand_core.freecad.host import Host
+from benchhand_core.freecad.lookup import Absent, Candidate, Refused, Selected
+from benchhand_core.freecad.versions import VersionList, read_versions
+from benchhand_core.jobs.process import SupervisedProcess
+from benchhand_core.middleware import CallContext, CallState, Surface
+from benchhand_core.middleware.provenance import ProvenanceStep
+from benchhand_core.providers.environments import builder as builder_module
+from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
 from record_support import convert
+
+from .provider_support import SYSTEM, Session, manifest_text, select, selected, session, switch_link
+from .provider_support import UV as UV_ENVIRONMENT
 
 P, W, F, S, U = (
     CheckStatus.pass_,
@@ -280,6 +301,32 @@ def test_results_unknown_is_passed_through() -> None:
     assert service.run().results_unknown is False
 
 
+class RaisingFlag:
+    """A source that runs fine and whose ``results_unknown`` raises when read, as a broken property would."""
+
+    id = "flaky"
+    title = "Flaky"
+    owner = "test"
+    required = False
+    probe = None
+
+    def run(self) -> Sequence[DoctorCheck]:
+        return [make("flaky", P, required=False)]
+
+    @property
+    def results_unknown(self) -> bool:
+        raise RuntimeError("the flag can't be read")
+
+
+def test_a_source_whose_results_unknown_cannot_be_read_is_unknown_and_the_report_is_still_built() -> None:
+    """FR-030: the flag is read inside the source's isolation. A raise there is that source's unknown check, and the
+    report's results are UNKNOWN, never a crash of the run and never a clean ``False``."""
+    report = report_of(Source("uv"), RaisingFlag())
+    assert [(c.id, c.status) for c in report.checks] == [("uv", P), ("flaky", U)]
+    assert report.checks[1].reason == "The check could not run (RuntimeError)."
+    assert report.results_unknown is True
+
+
 def test_provider_hyphen_maps_to_underscore() -> None:
     assert provider_id_segment("kernel-cadquery") == "kernel_cadquery"
 
@@ -299,6 +346,74 @@ def test_invalid_provider_name_fails_closed() -> None:
     with pytest.raises(ProviderNameError):
         provider_id_segments(["Bad Name"])
     assert report_of(Source("uv"), provider_names=["Bad Name"]).status is DoctorStatus.fail
+
+
+_DOCTOR_SCHEMA = "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json"
+_ENV_ID = "provider.environment.kernel_cadquery"
+
+
+def _wire_check(**extra: Any) -> dict[str, Any]:
+    return {
+        "id": _ENV_ID,
+        "title": "env",
+        "owner": "provider-runtime",
+        "required": True,
+        "status": "pass",
+    } | extra
+
+
+def test_doctor_check_warm_is_an_optional_ref_to_the_warm_state_contract() -> None:
+    schema = json.loads(
+        (Path(validation.__file__).parent / "schemas" / "env" / "doctor.schema.json").read_text("utf-8")
+    )
+    check = schema["$defs"]["DoctorCheck"]
+    assert check["properties"]["warm"]["$ref"] == "../provider/warm-state.schema.json"
+    assert "warm" not in check["required"]
+    assert schema["x-version"] == "0.2.0"
+    assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", _wire_check()) == []
+    ok = _wire_check(warm={"state": "running", "progress": "resolving"})
+    assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", ok) == []
+    bad = _wire_check(warm={"state": "finished", "progress": "resolving"})
+    assert validation.violations(f"{_DOCTOR_SCHEMA}#/$defs/DoctorCheck", bad) != []
+
+
+def test_doctor_service_fills_warm_into_the_environment_check() -> None:
+    state = WarmState.model_validate({"state": "running", "progress": "Downloading cadquery (1.2 MiB)"})
+    report = report_of(
+        Source("uv"),
+        Source(_ENV_ID),
+        warm_states={_ENV_ID: state},
+    )
+    wire = [c.model_dump(mode="json", exclude_none=True) for c in report.checks]
+    assert wire[0].get("warm") is None
+    assert wire[1]["warm"] == {"state": "running", "progress": "Downloading cadquery (1.2 MiB)"}
+    assert report.status is DoctorStatus.pass_
+
+
+def test_doctor_service_leaves_warm_off_without_a_state() -> None:
+    report = report_of(Source(_ENV_ID))
+    assert report.checks[0].warm is None
+
+
+def test_doctor_service_makes_a_check_unknown_when_its_warm_state_breaks_the_contract() -> None:
+    state = WarmState.model_validate({"state": "finished", "progress": "resolving"})
+    report = report_of(Source(_ENV_ID), warm_states={_ENV_ID: state})
+    check = report.checks[0]
+    assert (check.status, check.reason, check.warm) == (
+        CheckStatus.unknown,
+        "The warm-up state breaks the doctor contract.",
+        None,
+    )
+    assert report.status is DoctorStatus.unknown
+
+
+def test_doctor_service_refuses_a_warm_state_for_a_check_that_is_not_an_environment() -> None:
+    with pytest.raises(ValueError, match="environment check only"):
+        DoctorService(
+            [Source("uv")],
+            benchhand_version="1",
+            warm_states={"uv": WarmState.model_validate({"state": "missing"})},
+        )
 
 
 def test_finding_message_and_action_reach_the_check() -> None:
@@ -381,6 +496,23 @@ def machine(tmp_path: Path, uv_script: str | None = None) -> dict[str, str]:
         uv.write_text("#!/bin/sh\n" + textwrap.dedent(uv_script), encoding="utf-8")
         uv.chmod(0o755)
     return {"PATH": str(bin_dir), "HOME": str(home), "XDG_CACHE_HOME": str(home / ".cache")}
+
+
+def freecad_for(environ: Mapping[str, str]) -> FreeCADCheck:
+    """The FreeCAD check over the fixture machine of ``environ`` (its HOME and its PATH), with spec 28's real lookup."""
+    return FreeCADCheck(fixture_host(environ))
+
+
+def fixture_host(environ: Mapping[str, str], **more: Any) -> Host:
+    home = Path(environ["HOME"])
+    return Host(
+        system="linux",
+        machine="x86_64",
+        home=home,
+        environ=dict(environ),
+        data_dir=home / ".local" / "share" / "benchhand",
+        **more,
+    )
 
 
 def only(source: CheckSource) -> DoctorCheck:
@@ -576,6 +708,68 @@ def test_a_check_keeps_a_smaller_declared_limit_and_is_held_to_the_budget() -> N
     assert Probe("x").limits_within(SMALL) == SMALL
 
 
+class _FakeChild:
+    """A child that has already exited with code 0 and left one version line on stdout, as ``Popen`` gives it: the
+    two pipes are real, so the production reader reads them."""
+
+    def __init__(self) -> None:
+        out_read, self._out_write = os.pipe()
+        err_read, self._err_write = os.pipe()
+        os.write(self._out_write, b"uv 0.9.7\n")
+        os.close(self._out_write)  # stdout ends; stderr stays open until the test ends
+        self.stdout = os.fdopen(out_read, "rb")
+        self.stderr = os.fdopen(err_read, "rb")
+        self.pid = 2**22 + 1
+
+    def poll(self) -> int:
+        return 0
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def kill(self) -> None:
+        os.close(self._err_write)
+
+    def close(self) -> None:
+        with contextlib.suppress(OSError):
+            os.close(self._err_write)
+
+
+class _FailingOs:
+    """``os`` as the probe module sees it: the second pipe read raises, and the fake child's group is already gone."""
+
+    def __init__(self, fail: Exception) -> None:
+        self._fail = fail
+        self._reads = 0
+
+    def read(self, fd: int, size: int) -> bytes:
+        self._reads += 1
+        if self._reads > 1:
+            raise self._fail
+        return os.read(fd, size)
+
+    def killpg(self, pid: int, sig: int) -> None:
+        raise ProcessLookupError(pid)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(os, name)
+
+
+def test_a_reader_failure_after_a_valid_version_line_is_unknown_never_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The child exited 0 and its first line parses, but the read of the rest of its output failed: the output isn't
+    known, so the check is ``unknown`` with the errno name, not ``pass`` on partial output."""
+    child = _FakeChild()
+    monkeypatch.setattr(probe_module.subprocess, "Popen", lambda *_args, **_kwargs: child)
+    monkeypatch.setattr(probe_module, "os", _FailingOs(OSError(errno.EIO, "input/output error")))
+    try:
+        check = only(UvCheck(machine(tmp_path, UV_OK)))
+    finally:
+        child.close()
+    assert (check.status, check.reason) == (U, "The check could not run (EIO).")
+
+
 @pytest.mark.parametrize(("timeout", "cap"), [(0, 1), (-1, 1), (1, 0), (float("nan"), 1)])
 def test_a_limit_must_be_positive(timeout: float, cap: int) -> None:
     with pytest.raises(ValueError, match="positive"):
@@ -703,14 +897,84 @@ def test_doctor_secret_absent(tmp_path: Path, template_product: dict[str, Any], 
     environ = {**machine(tmp_path, UV_OK), "API_TOKEN": SECRET}
     sources = phase3_sources(
         environ=environ,
-        config_findings=findings,
+        config=ConfigCheck(findings),
         project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_OFF}),
-        provider_names=["kernel-local"],
+        freecad=freecad_for(environ),
     )
     report = DoctorService(sources, benchhand_version="1").run()
     config = next(check for check in report.checks if check.id == "config")
     assert config.status is F
     assert SECRET not in report.model_dump_json()
+
+
+def resolved(
+    tmp_path: Path, user: str | None = None, project: str | None = None, cli: dict[str, int] | None = None
+) -> tuple[tuple[Finding, ...], ResolvedLimits]:
+    """The loader's findings and the limits of the real registry, from the files given and ``cli`` (FR-072)."""
+    home = tmp_path / "home"
+    user_file = home / ".config" / "benchhand" / "benchhand.toml"
+    project_file = tmp_path / "project" / "benchhand.toml"
+    for file, text in ((user_file, user), (project_file, project)):
+        if text is not None:
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text(text, encoding="utf-8")
+    loaded = load_config(
+        ConfigPaths(user_file=user_file, project_file=project_file, home=home),
+        limit_paths=REGISTRY.key_paths(),
+    )
+    return loaded.findings, resolve_limits(loaded.layers, cli)
+
+
+def test_config_lists_each_limit_off_its_default_with_its_source(tmp_path: Path) -> None:
+    findings, limits = resolved(
+        tmp_path,
+        user="[audit]\nretention_days = 7\n",
+        project="[jobs]\nmax_running_jobs = 2\n",
+        cli={"chain.max_arguments_depth": 10},
+    )
+    check = only(ConfigCheck(findings, limits))
+    assert check.status is P
+    assert [(fact.name, fact.value) for fact in check.facts or []] == [
+        ("audit.retention_days", "7 (user, ~/.config/benchhand/benchhand.toml)"),
+        ("chain.max_arguments_depth", "10 (cli)"),
+        ("jobs.max_running_jobs", "2 (project, benchhand.toml)"),
+    ]
+
+
+def test_config_with_no_files_passes_with_no_limit_facts(tmp_path: Path) -> None:
+    findings, limits = resolved(tmp_path)
+    check = only(ConfigCheck(findings, limits))
+    assert (check.status, check.facts) == (P, None)
+
+
+def test_config_fails_on_a_project_value_out_of_range_and_never_shows_it(tmp_path: Path) -> None:
+    findings, limits = resolved(tmp_path, project="[jobs]\nmax_running_jobs = 987654321\n")
+    check = only(ConfigCheck(findings, limits))
+    assert check.status is F
+    assert facts_of(check)["code"] == "settings.limit_out_of_range"
+    assert facts_of(check)["path"] == "benchhand.toml"
+    assert "987654321" not in check.model_dump_json()
+    assert not any(fact.name == "jobs.max_running_jobs" for fact in check.facts or [])
+
+
+def test_config_does_not_warn_when_a_project_value_raises_a_limit(tmp_path: Path) -> None:
+    """FR-074 (ADR-0026): the project's file raises a limit over the user's value, with no
+    ``settings.limit_project_raise`` warning; the bead's text for that warning is superseded."""
+    findings, limits = resolved(
+        tmp_path, user="[jobs]\nmax_running_jobs = 2\n", project="[jobs]\nmax_running_jobs = 64\n"
+    )
+    check = only(ConfigCheck(findings, limits))
+    assert check.status is P
+    assert facts_of(check) == {"jobs.max_running_jobs": "64 (project, benchhand.toml)"}
+
+
+def test_config_lists_no_fact_when_a_higher_layer_restores_the_default(tmp_path: Path) -> None:
+    """FR-076: the fact is for a value off its default, not for any value a file sets."""
+    findings, limits = resolved(
+        tmp_path, user="[jobs]\nmax_running_jobs = 2\n", project="[jobs]\nmax_running_jobs = 8\n"
+    )
+    check = only(ConfigCheck(findings, limits))
+    assert (check.status, check.facts) == (P, None)
 
 
 # fea.solver
@@ -793,7 +1057,7 @@ def test_a_missing_product_fails_with_the_record_finding(tmp_path: Path) -> None
 
 @pytest.mark.parametrize(
     ("placeholder", "required"),
-    [(CHROMIUM_PLACEHOLDER, True), (VIEWER_PLACEHOLDER, False), (FREECAD_PLACEHOLDER, False)],
+    [(CHROMIUM_PLACEHOLDER, True), (VIEWER_PLACEHOLDER, False)],
     ids=lambda value: getattr(value, "id", str(value)),
 )
 def test_a_placeholder_is_unknown_with_its_reason_and_fix(placeholder: CheckSource, required: bool) -> None:
@@ -803,36 +1067,13 @@ def test_a_placeholder_is_unknown_with_its_reason_and_fix(placeholder: CheckSour
     assert check.fix and check.fix.startswith("Upgrade benchhand")
 
 
-def test_provider_placeholders_per_name() -> None:
-    sources = provider_placeholders(["kernel-cadquery", "solver"])
-    assert [source.id for source in sources] == [
-        "provider.manifest.kernel_cadquery",
-        "provider.manifest.solver",
-        "provider.environment.kernel_cadquery",
-        "provider.environment.solver",
-    ]
-    check = only(sources[2])
-    assert (check.status, check.required, check.owner) == (U, True, "provider-runtime")
-    assert (check.reason, check.fix) == (
-        "The provider runtime isn't installed.",
-        "Upgrade benchhand to a version with the provider runtime.",
-    )
-
-
-def test_colliding_provider_names_give_no_placeholder_and_the_service_reports_them(tmp_path: Path) -> None:
-    names = ["a-b", "a_b"]
-    assert provider_placeholders(names) == ()
-    sources = phase3_sources(
-        environ=machine(tmp_path, UV_OK), config_findings=(), project_root=None, provider_names=names
-    )
-    report = DoctorService(sources, benchhand_version="1", provider_names=names).run()
-    assert [check.id for check in report.checks] == [PROVIDER_NAMES_CHECK_ID]
-
-
 def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -> None:
     environ = machine(tmp_path, UV_OK)
     report = DoctorService(
-        phase3_sources(environ=environ, config_findings=(), project_root=None), benchhand_version="1"
+        phase3_sources(
+            environ=environ, config=ConfigCheck([]), project_root=None, freecad=freecad_for(environ)
+        ),
+        benchhand_version="1",
     ).run()
     assert [check.id for check in report.checks] == [
         "uv",
@@ -844,7 +1085,7 @@ def test_phase3_report_is_unknown_and_freecad_never_changes_it(tmp_path: Path) -
     ]
     assert report.status is DoctorStatus.unknown
     optional_only = DoctorService(
-        [UvCheck(environ), ConfigCheck(()), FREECAD_PLACEHOLDER, VIEWER_PLACEHOLDER], benchhand_version="1"
+        [UvCheck(environ), ConfigCheck(()), freecad_for(environ), VIEWER_PLACEHOLDER], benchhand_version="1"
     ).run()
     assert optional_only.status is DoctorStatus.pass_
 
@@ -871,12 +1112,7 @@ def every_fix(tmp_path: Path, template: dict[str, Any]) -> dict[str, str]:
     )
     malformed = project_with(tmp_path / "bad", template, {**PROFILE, "fea": {"enabled": "yes"}})
     fixes["fea.malformed"] = only(FeaSolverCheck(malformed)).fix or ""
-    placeholders = [
-        *provider_placeholders(["kernel-local"]),
-        CHROMIUM_PLACEHOLDER,
-        VIEWER_PLACEHOLDER,
-        FREECAD_PLACEHOLDER,
-    ]
+    placeholders = [CHROMIUM_PLACEHOLDER, VIEWER_PLACEHOLDER, freecad_for(machine(tmp_path / "freecad"))]
     for source in placeholders:
         fixes[source.id] = only(source).fix or ""
     return fixes
@@ -899,13 +1135,17 @@ def test_probe_allowlist(
 ) -> None:
     """Each check is passive or runs its one named probe: only uv runs one, uv --version, and no check opens a
     network connection."""
+    environ = machine(tmp_path, UV_OK)
     sources = phase3_sources(
-        environ=machine(tmp_path, UV_OK),
-        config_findings=(),
+        environ=environ,
+        config=ConfigCheck([]),
         project_root=project_with(tmp_path, template_product, {**PROFILE, "fea": FEA_ON}),
-        provider_names=["kernel-local"],
+        freecad=freecad_for(environ),
     )
-    assert {source.id: source.probe for source in sources if source.probe is not None} == {"uv": UV_PROBE}
+    assert {source.id: source.probe for source in sources if source.probe is not None} == {
+        "uv": UV_PROBE,
+        "freecad": FREECAD_PROBE,
+    }
     assert UV_PROBE == Probe("uv", ("--version",))
 
     started: list[list[str]] = []
@@ -943,9 +1183,14 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
         """
         import json, sys
         from pathlib import Path
-        from benchhand_core.env import DoctorService, phase3_sources
+        from benchhand_core.env import ConfigCheck, DoctorService, FreeCADCheck, phase3_sources
+        from benchhand_core.freecad.host import Host
         environ, root = json.loads(sys.argv[1]), Path(sys.argv[2])
-        sources = phase3_sources(environ=environ, config_findings=(), project_root=root, provider_names=["k"])
+        home = Path(environ["HOME"])
+        host = Host("linux", "x86_64", home, environ, home / "data")
+        sources = phase3_sources(
+            environ=environ, config=ConfigCheck([]), project_root=root, freecad=FreeCADCheck(host)
+        )
         before = {name.split(".")[0] for name in sys.modules}
         DoctorService(sources, benchhand_version="1").run()
         after = {name.split(".")[0] for name in sys.modules}
@@ -957,3 +1202,686 @@ def test_running_the_sources_imports_no_new_package(tmp_path: Path, template_pro
         [sys.executable, "-c", script, environ, str(root)], capture_output=True, text=True, check=True
     )
     assert json.loads(done.stdout) == []
+
+
+# the provider checks over spec 010's real host (bhn-grp9; FR-019, FR-036)
+
+UV_MISSING_FIX = "Install uv, then run benchhand setup."
+MANIFEST_INVALID_FIX = "fix the manifest so it matches the provider/manifest schema"
+COLLISION_FIX = "rename the provider in its manifest, or remove all but one source"
+UNAUTHORIZED_FIX = "add the location to providers.manifests in the user's benchhand.toml"
+
+
+@pytest.fixture
+def nothing_runs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A provider spawn, an environment build and a pinned-file download fail the test that reaches them."""
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("a provider was started, or an environment built or downloaded")
+
+    monkeypatch.setattr(SupervisedProcess, "__init__", forbidden)
+    for method in ("build", "resolve", "build_resolved"):
+        monkeypatch.setattr(EnvironmentBuilder, method, forbidden)
+    monkeypatch.setattr(builder_module, "download_pinned", forbidden)
+
+
+def provider_report(tmp_path: Path, live: Session) -> Any:
+    """The doctor report over the provider checks of ``live``'s host and a passing ``uv``."""
+    sources = phase3_sources(
+        environ=machine(tmp_path, UV_OK),
+        config=ConfigCheck([]),
+        project_root=None,
+        freecad=freecad_for(machine(tmp_path, UV_OK)),
+        providers=provider_checks(live.host),
+    )
+    return DoctorService(sources, benchhand_version="1").run()
+
+
+def by_id(report: Any) -> dict[str, DoctorCheck]:
+    return {check.id: check for check in report.checks}
+
+
+def warm_up(live: Session) -> None:
+    assert live.warmer.start(live.host.discover()).ended.wait(120)
+
+
+@pytest.mark.usefixtures("nothing_runs")
+def test_doctor_manifest_checks_validate_without_starting_a_provider(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(
+        tmp_path,
+        wheels,
+        fake_uv,
+        {"alpha": SYSTEM, "beta": UV_ENVIRONMENT},
+        raw={"broken": "name = \n"},
+    )
+    report = provider_report(tmp_path, live)
+    checks = by_id(report)
+    assert [check.id for check in report.checks if check.id.startswith("provider.")] == [
+        "provider.manifests",
+        "provider.manifest.alpha",
+        "provider.manifest.beta",
+        "provider.environment.alpha",
+        "provider.environment.beta",
+    ]
+    assert checks["provider.manifest.alpha"].status is P
+    assert checks["provider.manifest.beta"].status is P
+    assert facts_of(checks["provider.manifest.beta"]) == {
+        "version": "1.0.0",
+        "source": "settings",
+        "kinds": "solver",
+    }
+    broken = checks["provider.manifests"]
+    assert (broken.status, broken.required, broken.fix) == (F, True, MANIFEST_INVALID_FIX)
+    assert facts_of(broken)["code"] == "infra.provider.manifest_invalid"
+    assert fake_uv.commands() == []
+    live.host.close()
+
+
+def test_doctor_environment_check_passes_after_a_build_and_fails_after_a_failed_one(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    before = by_id(provider_report(tmp_path, live))["provider.environment.beta"]
+    warm_up(live)
+    after = by_id(provider_report(tmp_path, live))["provider.environment.beta"]
+    live.host.close()
+    assert before.warm is not None and after.warm is not None
+    assert (before.status, before.warm.state.value) == (U, "missing")
+    assert before.fix and "benchhand setup" in before.fix
+    assert (after.status, after.fix, after.reason) == (P, None, None)
+    assert (after.warm.state.value, facts_of(after)) == (
+        "finished",
+        {"warm_up": "finished", "availability": "ready"},
+    )
+
+
+def test_doctor_environment_check_fails_with_its_own_fix_after_a_failed_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    warm_up(live)
+    report = provider_report(tmp_path, live)
+    live.host.close()
+    check = by_id(report)["provider.environment.beta"]
+    assert (check.status, check.required) == (F, True)
+    assert check.reason == "The last build of the environment failed."
+    assert facts_of(check)["code"] == "infra.provider.environment_failed"
+    assert check.fix == (
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again."
+    )
+    assert report.status is DoctorStatus.fail
+
+
+def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake_uv: FakeUv) -> None:
+    """FR-036: uv, a manifest and an environment each fail with an action of their own."""
+    fake_uv.set(FAKE_UV_FAIL="pip sync")
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT}, raw={"broken": "name = \n"})
+    warm_up(live)
+    sources = phase3_sources(
+        environ=machine(tmp_path, None),
+        config=ConfigCheck([]),
+        project_root=None,
+        freecad=freecad_for(machine(tmp_path, None)),
+        providers=provider_checks(live.host),
+    )
+    checks = by_id(DoctorService(sources, benchhand_version="1").run())
+    live.host.close()
+    fixes = [checks[name].fix for name in ("uv", "provider.manifests", "provider.environment.beta")]
+    assert fixes == [
+        UV_MISSING_FIX,
+        MANIFEST_INVALID_FIX,
+        "Read the finding of the failed build of beta, correct what it names, then run benchhand setup again.",
+    ]
+    assert [checks[name].status for name in ("uv", "provider.manifests", "provider.environment.beta")] == [
+        F,
+        F,
+        F,
+    ]
+
+
+def test_doctor_a_name_collision_fails_the_refused_manifest_with_the_collision_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM}, raw={"twin": manifest_text("alpha")})
+    checks = by_id(provider_report(tmp_path, live))
+    live.host.close()
+    manifest = checks["provider.manifest.alpha"]
+    assert (manifest.status, manifest.fix) == (F, COLLISION_FIX)
+    assert manifest.reason == "A name collision refused the manifest, so the provider isn't used."
+    assert facts_of(manifest) == {"code": "provider.name_collision"}
+    environment = checks["provider.environment.alpha"]
+    assert (environment.status, environment.reason) == (
+        S,
+        "The provider isn't used (a name collision refused it), so nothing builds its environment.",
+    )
+
+
+def test_doctor_an_unselected_provider_is_skipped_with_the_selection_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha",))
+    checks = by_id(provider_report(tmp_path, live))
+    live.host.close()
+    manifest = checks["provider.manifest.beta"]
+    assert (manifest.status, manifest.reason, manifest.fix) == (
+        S,
+        "providers.select doesn't name the provider, so it stays inert.",
+        "add beta to providers.select in the project's benchhand.toml",
+    )
+    assert checks["provider.environment.beta"].status is S
+    assert checks["provider.manifest.alpha"].status is P
+
+
+def test_doctor_a_location_only_the_project_names_warns_with_the_inspections_fix(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": SYSTEM}, project_listing=("evil/benchhand-provider.toml",)
+    )
+    check = by_id(provider_report(tmp_path, live))["provider.manifests"]
+    live.host.close()
+    assert (check.status, check.fix) == (W, UNAUTHORIZED_FIX)
+    assert facts_of(check) == {"location": "evil/benchhand-provider.toml", "reason": "project-only"}
+
+
+def test_doctor_a_system_provider_has_no_environment_to_build(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM})
+    report = provider_report(tmp_path, live)
+    live.host.close()
+    check = by_id(report)["provider.environment.alpha"]
+    assert (check.status, check.reason) == (S, "A system provider has no environment to build.")
+
+
+def inspected_as(live: Session, environment: EnvironmentState) -> Any:
+    """``live``'s host, its only provider's environment state replaced in what it inspects."""
+    inspection = live.host.inspect()
+    (entry,) = inspection.providers
+    replaced = dataclasses.replace(
+        inspection, providers=(dataclasses.replace(entry, environment=environment),)
+    )
+    return SimpleNamespace(inspect=lambda: replaced, check_inputs=live.host.check_inputs)
+
+
+@pytest.mark.parametrize(
+    ("environment", "status", "reason"),
+    [
+        (
+            EnvironmentState("beta", "running", "unavailable", "Downloading synthpkg"),
+            U,
+            "The environment is being built.",
+        ),
+        (
+            EnvironmentState("beta", "stopped", "unavailable"),
+            F,
+            "The warm-up ended and left no finished environment.",
+        ),
+        (
+            EnvironmentState("beta", "finished", "prebuilt"),
+            P,
+            None,
+        ),
+    ],
+    ids=["running", "stopped", "prebuilt"],
+)
+def test_doctor_environment_states_the_warmer_can_report(  # noqa: PLR0913 - the session's fixtures and one case
+    tmp_path: Path,
+    wheels: Path,
+    fake_uv: FakeUv,
+    environment: EnvironmentState,
+    status: CheckStatus,
+    reason: str | None,
+) -> None:
+    live = session(tmp_path, wheels, fake_uv, {"beta": UV_ENVIRONMENT})
+    inspect = inspected_as(live, environment)
+    live.host.close()
+    check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
+    assert (check.status, check.reason) == (status, reason)
+    assert check.warm == WarmState(state=WarmUpValue(environment.warm_up), progress=environment.progress)
+
+
+# --- r1 P1: a settings or manifest edit after discovery fails every provider check, never a pass -----------------
+
+PROVIDER_CHECKS = (
+    "provider.manifests",
+    "provider.manifest.alpha",
+    "provider.manifest.beta",
+    "provider.environment.alpha",
+    "provider.environment.beta",
+)
+CHANGED = "infra.provider.manifest_changed"
+CHANGED_FIX = (
+    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
+)
+
+
+def edit_manifest(live: Session) -> None:
+    (live.user / "beta" / "benchhand-provider.toml").write_text(
+        manifest_text("beta", UV_ENVIRONMENT).replace('version = "1.0.0"', 'version = "1.0.1"')
+    )
+
+
+def add_project_settings(live: Session) -> None:
+    (live.project / "benchhand.toml").write_text("[providers]\n")
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [edit_manifest, lambda live: select(live, "alpha"), add_project_settings],
+    ids=["manifest edited", "selection edited", "settings file appeared"],
+)
+def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_changed(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit: Any
+) -> None:
+    live = session(
+        tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
+    )
+    warm_up(live)
+    before = by_id(provider_report(tmp_path, live))
+    assert [before[name].status for name in PROVIDER_CHECKS] == [P, P, P, S, P]
+    built = fake_uv.commands()
+
+    edit(live)
+    report = provider_report(tmp_path, live)
+    live.host.close()
+
+    checks = by_id(report)
+    for name in PROVIDER_CHECKS:
+        check = checks[name]
+        assert (check.status, check.fix, facts_of(check)) == (F, CHANGED_FIX, {"code": CHANGED}), name
+        assert check.reason and "changed since the host discovered" in check.reason
+    assert report.status is DoctorStatus.fail
+    assert fake_uv.commands() == built
+
+
+# --- r2 P1: a settings or manifest link switched to another file fails every provider check, never a pass --------
+
+
+def switch_manifest(live: Session) -> None:
+    switch_link(
+        live.user / "beta" / "benchhand-provider.toml",
+        manifest_text("beta", UV_ENVIRONMENT).replace('version = "1.0.0"', 'version = "1.0.1"'),
+    )
+
+
+def switch_settings(live: Session) -> None:
+    listing = live.user / "benchhand.toml"
+    switch_link(listing, selected(listing.read_text(), "alpha"))
+
+
+@pytest.mark.parametrize(
+    "switch", [switch_manifest, switch_settings], ids=["manifest link switched", "settings link switched"]
+)
+def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_manifest_changed(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv, switch: Any
+) -> None:
+    # The old targets stay as discovery read them, so only the link shows the change.
+    live = session(
+        tmp_path,
+        wheels,
+        fake_uv,
+        {"alpha": SYSTEM, "beta": UV_ENVIRONMENT},
+        select=("alpha", "beta"),
+        linked=True,
+    )
+    warm_up(live)
+    before = by_id(provider_report(tmp_path, live))
+    assert [before[name].status for name in PROVIDER_CHECKS] == [P, P, P, S, P]
+
+    switch(live)
+    failure = live.host.check_inputs()
+    report = provider_report(tmp_path, live)
+    live.host.close()
+
+    assert failure is not None
+    assert failure.code == CHANGED
+    assert "leads to another file than the one discovery read" in failure.message
+    checks = by_id(report)
+    for name in PROVIDER_CHECKS:
+        assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name
+    assert report.status is DoctorStatus.fail
+
+
+# freecad (FR-028, FR-029, FR-035; ledger 009-Q4)
+
+_TOML_ENTRY = """
+[[versions]]
+version = "{version}"
+status = "{status}"
+release_url = "https://example.com/{version}"
+checksums_url = "https://example.com/{version}/"
+
+[[versions.platforms]]
+name = "linux-x86_64"
+kind = "appimage"
+url = "https://example.com/{version}/a.AppImage"
+sha256 = "{sha}"
+"""
+
+
+def versions_of(**statuses: str) -> VersionList:
+    """A supported-versions list with one entry per ``<major>_<minor>_<patch>=<status>`` argument."""
+    text = "".join(
+        _TOML_ENTRY.format(version=name.replace("_", "."), status=status, sha="ab" * 32)
+        for name, status in statuses.items()
+    )
+    listed = read_versions(text.encode("utf-8"))
+    assert listed.findings == ()
+    return listed
+
+
+LISTED = versions_of(
+    **{"1_2_0": "supported", "1_1_4": "supported", "1_0_0": "deprecated", "0_21_2": "removed"}
+)
+SUPPORTED_FACT = "1.2.0, 1.1.4"
+SETUP = "benchhand setup"
+
+
+@dataclass
+class FakeLookup:
+    """Spec 28's lookup, answering ``result`` (or raising ``error``) and recording what the check asked."""
+
+    result: Any = None
+    error: BaseException | None = None
+    asked: list[tuple[Host, VersionList, bool]] = field(default_factory=list)
+    probes: list[ProbeLimits | None] = field(default_factory=list)
+
+    def __call__(
+        self, host: Host, *, versions: VersionList, allow_unsupported: bool, probe: ProbeLimits | None = None
+    ) -> Any:
+        self.asked.append((host, versions, allow_unsupported))
+        self.probes.append(probe)
+        if self.error is not None:
+            raise self.error
+        return self.result
+
+
+def freecad_report(tmp_path: Path, lookup: FakeLookup, *, allow_unsupported: bool = False) -> Any:
+    """The report of a passing required check and the FreeCAD check over ``lookup``: whatever the FreeCAD check
+    says, the report must be free to pass."""
+    environ = machine(tmp_path)
+    check = FreeCADCheck(
+        fixture_host(environ), versions=LISTED, find=lookup, allow_unsupported=allow_unsupported
+    )
+    return DoctorService([Source("uv"), check], benchhand_version="1").run(), check
+
+
+def candidate(tmp_path: Path, version: str | None) -> Candidate:
+    return Candidate(
+        tmp_path / "home" / ".local" / "bin" / "freecadcmd", FreecadLookupSource.appimage, version
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "status", "results_unknown"),
+    [
+        ("unbuilt", U, False),
+        ("absent", W, False),
+        ("removed", F, False),
+        ("unlisted", F, False),
+        ("unlisted-allowed", U, True),
+        ("deprecated", W, False),
+        ("supported", P, False),
+    ],
+)
+def test_freecad_cases(tmp_path: Path, case: str, status: CheckStatus, results_unknown: bool) -> None:
+    """One case per FR-028 case, in its order. The check isn't required, so the report passes in every one."""
+    path = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
+    source = FreecadLookupSource.appimage
+    answers: dict[str, Any] = {
+        "unbuilt": FakeLookup(error=NotImplementedError("the lookup isn't built")),
+        "absent": FakeLookup(Absent((), "run `benchhand setup`")),
+        "removed": FakeLookup(Refused(candidate(tmp_path, "0.21.2"), "removed", (), "x")),
+        "unlisted": FakeLookup(Refused(candidate(tmp_path, "9.9.9"), "unlisted", (), "x")),
+        "unlisted-allowed": FakeLookup(Selected(path, source, "9.9.9", FreecadListedStatus.unlisted)),
+        "deprecated": FakeLookup(Selected(path, source, "1.0.0", FreecadListedStatus.deprecated)),
+        "supported": FakeLookup(Selected(path, source, "1.2.0", FreecadListedStatus.supported)),
+    }
+    lookup = answers[case]
+    report, _ = freecad_report(tmp_path, lookup, allow_unsupported=case == "unlisted-allowed")
+    check = next(item for item in report.checks if item.id == "freecad")
+    assert (check.status, check.required) == (status, False)
+    assert report.status is DoctorStatus.pass_
+    assert report.results_unknown is results_unknown
+    if case == "unbuilt":
+        assert check.reason == "The check could not run (NotImplementedError)."
+        assert (check.fix or "").startswith("Run benchhand doctor again")
+        return
+    assert [asked[2] for asked in lookup.asked] == [case == "unlisted-allowed"]
+    facts = facts_of(check)
+    if case == "absent":
+        assert SETUP in (check.fix or "")
+        assert (
+            check.reason == "No supported FreeCAD was found, so drawings, assemblies and FEA are unavailable."
+        )
+        assert facts == {"supported": SUPPORTED_FACT}
+        return
+    assert facts["location"] == "~/.local/bin/freecadcmd"
+    assert facts["supported"] == SUPPORTED_FACT
+    if case in ("removed", "unlisted"):
+        assert "supported: 1.2.0, 1.1.4" in (check.fix or "")
+        assert "download the managed FreeCAD" in (check.fix or "")
+        assert facts["version"] == ("0.21.2" if case == "removed" else "9.9.9")
+    elif case == "unlisted-allowed":
+        assert "UNKNOWN" in (check.reason or "")
+        assert facts["version"] == "9.9.9"
+    elif case == "deprecated":
+        assert SETUP in (check.fix or "") and SUPPORTED_FACT in (check.fix or "")
+        assert facts["version"] == "1.0.0"
+    else:
+        assert (check.reason, check.fix, facts["version"]) == (None, None, "1.2.0")
+
+
+def test_freecad_check_is_unknown_when_its_supported_list_is_refused(tmp_path: Path) -> None:
+    """An unreadable list judges nothing: the lookup would say absent, which the check must not turn into a warn."""
+    broken = read_versions(b"not = [toml")
+    assert broken.versions is None
+    lookup = FakeLookup(Absent((), "reinstall benchhand"))
+    check = only(FreeCADCheck(fixture_host(machine(tmp_path)), versions=broken, find=lookup))
+    assert (check.status, check.reason) == (U, "The supported FreeCAD list can't be read.")
+    assert lookup.asked == []
+
+
+def test_freecad_check_names_a_freecadcmd_that_cannot_be_used_as_a_failure(tmp_path: Path) -> None:
+    """A FREECADCMD that names nothing is refused with no fallback: setup can't fix it, so it isn't the warn of no
+    FreeCAD. The lookup is spec 28's real one."""
+    environ = {**machine(tmp_path), "FREECADCMD": str(tmp_path / "missing" / "freecadcmd")}
+    check = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
+    assert check.status is F
+    assert "supported: 1.2.0, 1.1.4" in (check.fix or "")
+    assert facts_of(check)["location"] == str(tmp_path / "missing" / "freecadcmd")
+
+
+def test_freecad_check_uses_spec28_lookup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Spec 28's real lookup on a fixture machine with no FreeCAD gives the warn that names ``benchhand setup``
+    (the port of test_preflight.py:554 under ledger 009-Q4). It starts no process and opens no connection."""
+    environ = machine(tmp_path)
+    started: list[list[str]] = []
+    network: list[str] = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(args: Sequence[str], *rest: Any, **kwargs: Any) -> Any:
+        started.append(list(args))
+        return real_popen(args, *rest, **kwargs)
+
+    def refuse(name: str) -> Any:
+        def refused(*args: Any, **kwargs: Any) -> Any:
+            network.append(name)
+            raise OSError(errno.ENETUNREACH, "no network in this test")
+
+        return refused
+
+    monkeypatch.setattr(probe_module.subprocess, "Popen", recording_popen)
+    for name in ("connect", "connect_ex", "sendto"):
+        monkeypatch.setattr(socket.socket, name, refuse(name))
+    monkeypatch.setattr(socket, "create_connection", refuse("create_connection"))
+    monkeypatch.setattr(socket, "getaddrinfo", refuse("getaddrinfo"))
+
+    report = DoctorService([Source("uv"), FreeCADCheck(fixture_host(environ))], benchhand_version="1").run()
+
+    check = next(item for item in report.checks if item.id == "freecad")
+    assert check.status is W
+    assert SETUP in (check.fix or "")
+    assert "drawings, assemblies and FEA" in (check.reason or "")
+    assert report.status is DoctorStatus.pass_
+    assert (started, network) == ([], [])
+
+
+def test_freecad_check_over_a_real_install_reports_its_version_and_location(tmp_path: Path) -> None:
+    environ = machine(tmp_path)
+    command = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
+    command.parent.mkdir(parents=True)
+    # Like the real one, the stand-in answers only exactly ``--version``: any other argument list is exit 2.
+    command.write_text(
+        '#!/bin/sh\n[ "$#" = 1 ] && [ "$1" = "--version" ] || exit 2\necho \'FreeCAD 1.2.0, Libs: 1.2.0R39000\'\n',
+        encoding="utf-8",
+    )
+    command.chmod(0o755)
+    check = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
+    assert check.status is P
+    assert facts_of(check) == {
+        "version": "1.2.0",
+        "location": "~/.local/bin/freecadcmd",
+        "supported": SUPPORTED_FACT,
+    }
+
+
+def test_freecad_check_stamp(tmp_path: Path) -> None:
+    """FR-058, M2: the call's stamp lists spec 28's supported-versions list under the ``package`` root, by the
+    digest of the bytes the check judged."""
+    import benchhand_core
+
+    package = Path(benchhand_core.__file__).parent
+    context = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version="1",
+        surface=Surface.cli,
+        package_root=package,
+    )
+    call = CallState(descriptor=None, context=context)
+    only(FreeCADCheck(fixture_host(machine(tmp_path)), report=call.report))
+
+    stamp = ProvenanceStep({}).stamp(call)
+
+    expected = hashlib.sha256((package / "freecad" / "freecad-versions.toml").read_bytes()).hexdigest()
+    assert [(item.root and item.root.value, item.path, item.sha256) for item in stamp.root.inputs] == [
+        ("package", "freecad/freecad-versions.toml", expected)
+    ]
+
+
+def freecad_script(tmp_path: Path, body: str) -> dict[str, str]:
+    """A machine whose only FreeCAD is ``~/.local/bin/freecadcmd``, a Python script of ``body``."""
+    environ = machine(tmp_path)
+    command = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
+    command.parent.mkdir(parents=True)
+    command.write_text(f"#!{sys.executable}\n{body}", encoding="utf-8")
+    command.chmod(0o755)
+    return environ
+
+
+def test_freecad_check_gives_the_lookup_the_fixed_probe_budget(tmp_path: Path) -> None:
+    """FR-066: the version read gets 5 seconds and 64 KiB, not the lookup's 15 s default."""
+    lookup = FakeLookup(Absent((), "run `benchhand setup`"))
+    only(FreeCADCheck(fixture_host(machine(tmp_path)), versions=LISTED, find=lookup))
+    assert lookup.probes == [ProbeLimits(timeout_s=5.0, max_output_bytes=65_536)]
+
+
+def test_freecad_check_keeps_a_smaller_probe_a_check_declares(tmp_path: Path) -> None:
+    lookup = FakeLookup(Absent((), "run `benchhand setup`"))
+    check = FreeCADCheck(fixture_host(machine(tmp_path)), versions=LISTED, find=lookup)
+    check.probe = Probe("freecadcmd", ("--version",), ProbeLimits(timeout_s=2.0, max_output_bytes=1024))
+    only(check)
+    assert lookup.probes == [ProbeLimits(timeout_s=2.0, max_output_bytes=1024)]
+
+
+def test_freecad_version_read_past_its_time_limit_is_unknown_with_its_code(tmp_path: Path) -> None:
+    """FR-066: a timeout is ``unknown`` with ``doctor.freecad.probe_timeout``, not the fail of a FreeCAD with no
+    version. The check declares 0.5 s so the test doesn't wait the fixed 5 s."""
+    environ = freecad_script(tmp_path, "import time\ntime.sleep(60)\n")
+    check = FreeCADCheck(fixture_host(environ), versions=LISTED)
+    check.probe = Probe("freecadcmd", ("--version",), ProbeLimits(timeout_s=0.5, max_output_bytes=65_536))
+    report = DoctorService([Source("uv"), check], benchhand_version="1").run()
+    found = next(item for item in report.checks if item.id == "freecad")
+    assert (found.status, found.reason) == (
+        U,
+        "FreeCAD's --version didn't end within the probe's time limit.",
+    )
+    assert facts_of(found)["code"] == "doctor.freecad.probe_timeout"
+    assert facts_of(found)["location"] == "~/.local/bin/freecadcmd"
+    assert report.status is DoctorStatus.pass_
+    assert report.results_unknown is False
+
+
+def test_freecad_version_read_past_its_output_cap_is_unknown_with_its_code(tmp_path: Path) -> None:
+    environ = freecad_script(tmp_path, "import sys\nsys.stdout.write('x' * 70000)\n")
+    found = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
+    assert (found.status, found.reason) == (U, "FreeCAD's --version wrote more than the probe's output cap.")
+    assert facts_of(found)["code"] == "doctor.freecad.probe_output"
+
+
+def test_freecad_version_read_past_a_limit_under_allow_unsupported_is_unknown_and_its_results_unknown(
+    tmp_path: Path,
+) -> None:
+    environ = freecad_script(tmp_path, "import sys\nsys.stdout.write('x' * 70000)\n")
+    check = FreeCADCheck(fixture_host(environ), versions=LISTED, allow_unsupported=True)
+    report = DoctorService([Source("uv"), check], benchhand_version="1").run()
+    found = next(item for item in report.checks if item.id == "freecad")
+    assert (found.status, facts_of(found)["code"]) == (U, "doctor.freecad.probe_output")
+    assert report.results_unknown is True
+
+
+def test_freecad_version_that_prints_none_is_still_a_fail_with_no_code(tmp_path: Path) -> None:
+    environ = freecad_script(tmp_path, "print('no number here')\n")
+    found = only(FreeCADCheck(fixture_host(environ), versions=LISTED))
+    assert found.status is F
+    assert "code" not in facts_of(found)
+
+
+def test_freecad_check_stamp_and_verdict_use_the_bytes_it_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-058: the list is read once. A list edited after that read, by the lookup's time, changes neither the
+    verdict nor the stamp's digest."""
+    package = tmp_path / "package"
+    (package / "freecad").mkdir(parents=True)
+    versions_file = package / "freecad" / "freecad-versions.toml"
+    original = _TOML_ENTRY.format(version="1.2.0", status="supported", sha="ab" * 32).encode()
+    versions_file.write_bytes(original)
+    monkeypatch.setattr(freecad_check_module, "files", lambda _name: package / "freecad")
+
+    path = tmp_path / "home" / ".local" / "bin" / "freecadcmd"
+    seen: list[list[str]] = []
+
+    def edit_then_find(
+        host: Host, *, versions: VersionList, allow_unsupported: bool, probe: Any = None
+    ) -> Any:
+        seen.append(versions.supported())
+        edited = _TOML_ENTRY.format(version="1.3.0", status="supported", sha="cd" * 32).encode()
+        versions_file.write_bytes(edited)
+        return Selected(path, FreecadLookupSource.appimage, "1.2.0", FreecadListedStatus.supported)
+
+    context = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version="1",
+        surface=Surface.cli,
+        package_root=package,
+    )
+    call = CallState(descriptor=None, context=context)
+    found = only(FreeCADCheck(fixture_host(machine(tmp_path)), find=edit_then_find, report=call.report))
+
+    stamp = ProvenanceStep({}).stamp(call)
+
+    assert seen == [["1.2.0"]]
+    assert found.status is P
+    assert facts_of(found)["supported"] == "1.2.0"
+    assert [(item.path, item.sha256) for item in stamp.root.inputs] == [
+        ("freecad/freecad-versions.toml", hashlib.sha256(original).hexdigest())
+    ]

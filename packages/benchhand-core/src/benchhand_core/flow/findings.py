@@ -26,7 +26,6 @@ DUPLICATE_KEY = "flow.load.duplicate_key"
 CONTRACT = "flow.load.contract"
 DUPLICATE_GATE = "flow.load.duplicate_gate"
 UNDECLARED_GATE = "flow.load.undeclared_gate"
-REAPPROVAL_SCOPE = "flow.load.reapproval_scope_unsupported"
 UNKNOWN_SLOT = "flow.load.unknown_slot"
 RESERVED_ROOT = "flow.load.reserved_root"
 EXPRESSION = "flow.load.expression_invalid"
@@ -42,6 +41,8 @@ COMMITMENT_MOVED = "flow.load.commitment_moved"
 COMMITMENT_UNDECLARED_GATE = "flow.load.commitment_undeclared_gate"
 COMMITMENT_NOT_ASKING = "flow.load.commitment_not_asking"
 ASKS_USER_MISSING = "flow.load.asks_user_missing"
+SWEEP_RULE_MISSING = "flow.load.sweep_rule_missing"
+FREEZE_EDGE_STAGED = "flow.load.freeze_edge_staged"
 ROUTE_ACTIVITY_UNDECLARED = "flow.load.route_activity_undeclared"
 FULL_SWEEP_REMAPPED = "flow.load.full_sweep_remapped"
 COMMITMENT_UNBOUND = "flow.load.commitment_unbound"
@@ -90,6 +91,10 @@ TRANSITION_TARGET_AMBIGUOUS = "flow.transition.target_ambiguous"
 
 # flow/transition.py
 STAGE_UNAPPROVED = "flow.stage.unapproved"
+REFRESH_FAILED = "flow.transition.refresh_failed"
+VOID_UNRECORDED = "flow.transition.void_unrecorded"
+VOID_NOT_ACTIVE = "flow.transition.void_not_active"
+RECHECK_INCOMPLETE = "flow.transition.recheck_incomplete"
 
 # flow/files.py
 OUTSIDE_ROOT = "flow.file.outside_root"
@@ -103,6 +108,7 @@ POLICY_UNDECLARED_GATE = "flow.policy.undeclared_gate"
 OVERRIDE_UNDECLARED_GATE = "flow.policy.override_undeclared_gate"
 KEY_GATE_AUTO = "flow.policy.key_gate_auto"
 RELAXATION_UNCITED = "flow.policy.relaxation_uncited"
+RELAXATION_NOT_APPROVING = "flow.policy.relaxation_not_approving"
 POLICY_UNREADABLE = "flow.policy.unreadable"
 
 # flow/invariant.py
@@ -127,9 +133,6 @@ OBLIGATION_NOT_DUE = "flow.obligation.not_due"
 OBLIGATION_CONCEPT_OVERLAY = "flow.obligation.concept_overlay"
 OBLIGATION_ACCEPTANCE_REFUSED = "flow.obligation.acceptance_refused"
 
-# flow/activation.py
-PROFILE_CHECK_UNAVAILABLE = "flow.profile.unavailable"
-
 # Every value is a plain string literal, never an f-string, a concatenation or a call.
 SUMMARIES: Mapping[str, str] = {
     NOT_YAML: "the file can't be read as YAML",
@@ -137,7 +140,6 @@ SUMMARIES: Mapping[str, str] = {
     CONTRACT: "a value of the file breaks its contract",
     DUPLICATE_GATE: "two gates have the same id",
     UNDECLARED_GATE: "an edge names a gate the flow doesn't declare",
-    REAPPROVAL_SCOPE: "reapproval_scope isn't supported yet",
     UNKNOWN_SLOT: "no slot of the flow takes an expression here",
     RESERVED_ROOT: "a rule list of the flow is in the folder reserved for policy providers",
     EXPRESSION: "an expression doesn't check",
@@ -153,6 +155,8 @@ SUMMARIES: Mapping[str, str] = {
     COMMITMENT_UNDECLARED_GATE: "a commitment names a gate the flow doesn't declare",
     COMMITMENT_NOT_ASKING: "a commitment gate's human step doesn't ask the user",
     ASKS_USER_MISSING: "a human step of a flow with phases doesn't say whether it asks the user",
+    SWEEP_RULE_MISSING: "a staged gate's human step doesn't read the full sweep's unproved intervals",
+    FREEZE_EDGE_STAGED: "the design freeze edge goes through a staged gate, and only a single human gate may guard it",
     ROUTE_ACTIVITY_UNDECLARED: "a finding route names a stage or a role the flow doesn't declare",
     FULL_SWEEP_REMAPPED: "the full sweep's evidence isn't its pinned bundle identity",
     COMMITMENT_UNBOUND: "a commitment's gate doesn't guard the transition the commitment protects",
@@ -187,6 +191,10 @@ SUMMARIES: Mapping[str, str] = {
     TRANSITION_TARGET_AMBIGUOUS: "a provisional request without `to` matches a recorded step and another candidate",
     KIND_CHANGED: "a decision update changes the decision's kind",
     STAGE_UNAPPROVED: "the stage is past a gate that no decision approves",
+    REFRESH_FAILED: "the selection refresh stopped after the advance was committed, which stands",
+    VOID_UNRECORDED: "a pending VOID the engine can't record holds its gate, or this step would hide it, so it is refused",
+    VOID_NOT_ACTIVE: "a VOID names a version its gate's active decision is not on, so it withdraws nothing",
+    RECHECK_INCOMPLETE: "the latest comparison couldn't read every input, so a gate over its window doesn't pass",
     OUTSIDE_ROOT: "a path leaves its root or passes through a symbolic link",
     NOT_REGULAR: "a path names something other than a regular file",
     UNVALIDATED: "the record can't be validated, so no evaluation reads it",
@@ -194,6 +202,7 @@ SUMMARIES: Mapping[str, str] = {
     OVERRIDE_UNDECLARED_GATE: "the test-only mode override names a gate the flow doesn't declare",
     KEY_GATE_AUTO: "a commitment gate always needs the user, so its mode can't be auto",
     RELAXATION_UNCITED: "a mode other than ask needs the decision that records the relaxation",
+    RELAXATION_NOT_APPROVING: "a relaxation cites a decision that doesn't approve, so the gate's mode stays as without it",
     POLICY_UNREADABLE: "the policy file can't be read, so no policy is taken in its place",
     FACTS_ABSENT: "the expected checks of the version weren't derived",
     VERSION_UNSEALED: "the version isn't sealed",
@@ -213,7 +222,6 @@ SUMMARIES: Mapping[str, str] = {
     OBLIGATION_NOT_DUE: "an obligation isn't due at this gate's stage, so this gate doesn't judge it",
     OBLIGATION_CONCEPT_OVERLAY: "an obligation rests on a concept overlay, which is no record geometry",
     OBLIGATION_ACCEPTANCE_REFUSED: "an accepted-not-verified row covers an obligation that doesn't read unknown",
-    PROFILE_CHECK_UNAVAILABLE: "the profile check isn't available yet, so its findings are unknown",
 }
 
 

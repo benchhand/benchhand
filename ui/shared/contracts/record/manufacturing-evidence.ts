@@ -42,7 +42,7 @@ export type Entry = Entry1 & {
   artifacts?: [FileHash, ...FileHash[]];
   bundle?: {
     /**
-     * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+     * the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
      */
     path: string;
     manifest_sha256: string;
@@ -293,13 +293,13 @@ export type FingerprintDomain =
 /**
  * Accepted evidence per requirement, part, component, interface or operation, one entry per evidence level: CAD-valid, geometrically manufacturable, process planned, simulation-supported and physically validated are independent facets. A pass or fail cites its artifacts or sealed bundle and the configuration, material, process and conditions it applies to; physically validated evidence also records the specimen, protocol, instrument calibration, results, date, approver and scope. Planned and unknown are never a pass, and waived stays waived
  */
-export interface BenchhandEvidenceLedgerDesignManufacturingEvidenceYaml {
+export interface ManufacturingEvidence {
   entries: Entry[];
 }
 export interface FileHash {
   /**
-   * project-relative, under design/
+   * project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
    */
-  path: string;
+  path: string | string;
   sha256: string;
 }

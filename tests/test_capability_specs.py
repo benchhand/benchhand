@@ -30,7 +30,8 @@ from capability_specs.specs import (
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
 POINTED = "docs/plan.md"
-"""A five-line file the fixture's requirements point into."""
+"""A five-line file the fixture's requirements point into. Its headings are `one` and `Gate decisions`; the
+third heading-like line is in a code fence."""
 
 Spec = dict[str, Any]
 
@@ -175,17 +176,29 @@ class Repo:
         self.root = root
         self.catalogue = _catalogue()
         self.register = _register()
-        self.index: dict[str, Any] = {"specs": ["engine", "decisions"], "not_yet_specced": ["snapshots"]}
+        self.index: dict[str, Any] = {
+            "specs": ["engine", "decisions"],
+            "not_yet_specced": ["snapshots"],
+            "speckit": {},
+        }
         self.specs = {"engine": _engine(), "decisions": _decisions()}
         self.bodies = copy.deepcopy(BODIES)
+        self.speckit: dict[str, dict[str, str]] = {}
+        """SpecKit folders under specs/: folder name, then page name and text."""
 
     def write(self) -> None:
         (self.root / SPECS_DIR).mkdir(parents=True, exist_ok=True)
         (self.root / "docs/architecture").mkdir(parents=True, exist_ok=True)
         (self.root / "docs/migration").mkdir(parents=True, exist_ok=True)
-        (self.root / POINTED).write_text("one\ntwo\nthree\nfour\nfive\n", encoding="utf-8")
+        (self.root / POINTED).write_text(
+            "# one\n## Gate decisions\n```\n# Not a heading\n```\n", encoding="utf-8"
+        )
         (self.root / CATALOGUE_FILE).write_text(yaml.safe_dump(self.catalogue), encoding="utf-8")
         (self.root / REGISTER_FILE).write_text(yaml.safe_dump(self.register), encoding="utf-8")
+        for folder, pages in self.speckit.items():
+            (self.root / "specs" / folder).mkdir(parents=True, exist_ok=True)
+            for name, text in pages.items():
+                (self.root / "specs" / folder / name).write_text(text, encoding="utf-8")
         (self.root / INDEX_FILE).write_text(_document(self.index, ["# Specs"]), encoding="utf-8")
         for spec_id, front in self.specs.items():
             body = self.bodies.get(spec_id, [f"# {spec_id}"])
@@ -315,7 +328,136 @@ def test_the_selection_change_impact_spec_has_the_block_sections_of_its_plan() -
         "SI-8",
     ]
     assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
-    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 23)]
+
+
+KERNEL_CAPABILITIES = ["model-build", "model-export", "model-inspect", "model-diff", "part-sdk"]
+
+
+def _build_kernel_interface() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "build-kernel-interface")
+
+
+def test_the_specs_index_lists_the_build_kernel_interface_spec_and_not_its_capabilities_as_unspecced() -> (
+    None
+):
+    index = load_index(REPO_ROOT)
+    spec = _build_kernel_interface()
+
+    assert (REPO_ROOT / SPECS_DIR / "build-kernel-interface.md").is_file()
+    assert "build-kernel-interface" in index.specs
+    assert spec.capabilities == KERNEL_CAPABILITIES
+    assert [c for c in KERNEL_CAPABILITIES if c in index.not_yet_specced or c in index.speckit] == []
+
+
+def test_the_generated_page_names_the_build_kernel_interface_spec_for_its_phase_4_capabilities() -> None:
+    page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
+
+    others = next(line for line in page.splitlines() if line.startswith("The specs also cover"))
+    for capability in KERNEL_CAPABILITIES:
+        assert f"`{capability}` (build-kernel-interface)" in others
+    assert (
+        "| [build-kernel-interface](build-kernel-interface.md) | Build kernel interface | in-progress | "
+        "`model-build`, `model-export`, `model-inspect`, `model-diff`, `part-sdk` | 10 | 1 S, 5 M, 4 L |"
+    ) in page.splitlines()
+
+
+def test_the_build_kernel_interface_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _build_kernel_interface()
+
+    assert joined_issues(spec, load_sources(REPO_ROOT)) == ["IR-130", "IR-160", "IR-162", "IR-202", "IR-227"]
+    assert spec.closes == []
+    assert sorted((entry["id"], entry["to"]) for entry in spec.defers) == [
+        ("IR-130", "step-import"),
+        ("IR-160", "assembly-steps-and-coupons"),
+        ("IR-162", "product-scene-structure"),
+        ("IR-202", "job-journal"),
+        ("IR-227", "product-scene-structure"),
+    ]
+
+
+def test_the_build_kernel_interface_spec_has_a_block_section_for_each_block_of_its_plan() -> None:
+    spec = _build_kernel_interface()
+
+    assert [block["id"] for block in spec.blocks] == [f"BK-{n}" for n in range(1, 11)]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [len(spec.block_sections()[block]) for block in sorted(spec.block_sections())] == [1] * 10
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 26)]
+
+
+def _freecad_runtime() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "freecad-runtime")
+
+
+def test_the_specs_index_lists_the_freecad_runtime_spec_and_not_its_capability_as_unspecced() -> None:
+    index = load_index(REPO_ROOT)
+    spec = _freecad_runtime()
+
+    assert "freecad-runtime" in index.specs
+    assert spec.capabilities == ["freecad-runtime"]
+    assert "freecad-runtime" not in index.not_yet_specced
+
+
+def test_the_specs_page_has_one_row_for_the_freecad_runtime_spec() -> None:
+    page = (REPO_ROOT / PAGE_FILE).read_text(encoding="utf-8")
+    rows = [line for line in page.splitlines() if line.startswith("| [freecad-runtime](")]
+
+    assert rows == [
+        "| [freecad-runtime](freecad-runtime.md) | FreeCAD runtime | approved | `freecad-runtime` | 7 | 1 S, 3 M, 3 L |"
+    ]
+
+
+def test_the_freecad_runtime_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _freecad_runtime()
+    joined = joined_issues(spec, load_sources(REPO_ROOT))
+    listed = sorted(entry["id"] for entry in [*spec.closes, *spec.defers])
+
+    assert joined == []
+    assert listed == []
+
+
+def test_the_freecad_runtime_spec_has_the_block_sections_of_its_plan() -> None:
+    spec = _freecad_runtime()
+
+    assert [block["id"] for block in spec.blocks] == ["FC-1", "FC-2", "FC-3", "FC-4", "FC-5", "FC-6", "FC-7"]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 22)]
+
+
+MCP_CAPABILITIES = ["mcp-server", "project-session"]
+
+
+def _mcp_server_spec() -> Any:
+    index = load_index(REPO_ROOT)
+    return next(spec for spec in load_specs(REPO_ROOT, index) if spec.id == "mcp-server")
+
+
+def test_the_specs_index_lists_the_mcp_server_spec_and_not_its_capabilities_as_unspecced() -> None:
+    index = load_index(REPO_ROOT)
+    spec = _mcp_server_spec()
+
+    assert "mcp-server" in index.specs
+    assert spec.capabilities == MCP_CAPABILITIES
+    assert [c for c in MCP_CAPABILITIES if c in index.not_yet_specced] == []
+    assert [c for c in MCP_CAPABILITIES if c in index.speckit] == []
+
+
+def test_the_mcp_server_spec_closes_or_defers_every_register_entry_joined_to_it() -> None:
+    spec = _mcp_server_spec()
+    joined = joined_issues(spec, load_sources(REPO_ROOT))
+
+    assert joined == []
+    assert spec.closes == []
+    assert spec.defers == []
+
+
+def test_the_mcp_server_spec_has_the_sourced_requirements_and_block_sections_of_its_plan() -> None:
+    spec = _mcp_server_spec()
+
+    assert [block["id"] for block in spec.blocks] == [f"MS-{n}" for n in range(1, 10)]
+    assert sorted(spec.block_sections()) == sorted(block["id"] for block in spec.blocks)
+    assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 18)]
 
 
 def test_the_index_and_the_page_are_where_the_justfile_expects() -> None:
@@ -383,13 +525,73 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     assert problem in problems
 
 
+def test_a_heading_anchor_is_a_source_that_survives_the_headings_moving(repo: Repo) -> None:
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decisions`."
+    assert repo.check() == []
+
+
+@pytest.mark.parametrize(
+    ("pointer", "problem"),
+    [
+        ("docs/plan.md#gate-decision", "docs/plan.md has no heading with the anchor #gate-decision"),
+        ("docs/plan.md#not-a-heading", "docs/plan.md has no heading with the anchor #not-a-heading"),
+        ("docs/missing.md#gate-decisions", "no file docs/missing.md"),
+    ],
+)
+def test_a_heading_anchor_that_does_not_resolve_is_a_problem_on_its_line(
+    repo: Repo, pointer: str, problem: str
+) -> None:
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `{pointer}`."
+    problems = "\n".join(repo.check())
+    lines = (repo.root / SPECS_DIR / "engine.md").read_text(encoding="utf-8").splitlines()
+    line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
+    assert f"{SPECS_DIR}/engine.md:{line}: {pointer}: {problem}" in problems
+
+
+def _cite_in_engine(repo: Repo, page: str, span: str) -> list[str]:
+    """The problems when REQ-1 cites `docs/plan.md:1` and ``span``, a pointer into docs/anchors.md of ``page``."""
+    (repo.root / "docs").mkdir(parents=True, exist_ok=True)
+    (repo.root / "docs/anchors.md").write_text(page, encoding="utf-8")
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `docs/plan.md:1`, `{span}`."
+    return repo.check()
+
+
+@pytest.mark.parametrize(
+    ("page", "span", "resolves"),
+    [
+        ("## [Scope](reference.md)\n", "docs/anchors.md#scope", True),
+        ("## [Scope](reference.md)\n", "docs/anchors.md#scopereferencemd", False),
+        ("# Real\n~~~\n## Hidden\n~~~\n", "docs/anchors.md#hidden", False),
+        ("# Gate-1\n## Gate\n## Gate\n", "docs/anchors.md#gate-2", True),
+        ("# Gate-1\n## Gate\n## Gate\n", "docs/anchors.md#gate-3", False),
+    ],
+)
+def test_a_heading_anchor_resolves_as_github_renders_it(
+    repo: Repo, page: str, span: str, resolves: bool
+) -> None:
+    assert (_cite_in_engine(repo, page, span) == []) is resolves
+
+
+def test_a_malformed_fragment_is_a_problem_on_its_line_beside_a_valid_source(repo: Repo) -> None:
+    span = "docs/anchors.md#gate.decisions"
+    problems = _cite_in_engine(repo, "## Gate decisions\n", span)
+    lines = (repo.root / SPECS_DIR / "engine.md").read_text(encoding="utf-8").splitlines()
+    line = next(number for number, text in enumerate(lines, start=1) if span in text)
+    assert problems == [f"{SPECS_DIR}/engine.md:{line}: {span}: an anchor is letters, digits, `-` and `_`"]
+
+
+def test_a_requirement_whose_only_source_is_an_unresolved_anchor_cites_no_source(repo: Repo) -> None:
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decision`."
+    assert any("REQ-1 cites no source" in problem for problem in repo.check())
+
+
 def test_a_span_that_isnt_a_pointer_is_not_checked(repo: Repo) -> None:
     repo.bodies["engine"].append("`flow.yaml#/gates/0` and `containers.md:flowEngine` and `hw/policy.yaml`.")
     assert repo.check() == []
 
 
-def test_a_phase_2_capability_needs_a_spec_or_the_not_yet_specced_list(repo: Repo) -> None:
-    assert "Phase 2 capability snapshots has no spec" in _problems_after(
+def test_a_phase_2_capability_needs_a_spec_a_speckit_entry_or_the_not_yet_specced_list(repo: Repo) -> None:
+    assert "Phase 2 capability snapshots has no spec and is in neither" in _problems_after(
         repo, lambda r: r.index["not_yet_specced"].clear()
     )
 
@@ -716,3 +918,93 @@ def test_an_entry_deferred_to_an_unspecced_capability_but_closed_by_another_spec
     assert "IR-003 is deferred to snapshots, which no spec covers, but spec decisions closes it" in "\n".join(
         repo.check()
     )
+
+
+SNAPSHOTS_SPEC = "010-snapshots"
+
+
+def _speckit_covers_snapshots(repo: Repo, pages: dict[str, str] | None = None) -> None:
+    repo.index["not_yet_specced"].clear()
+    repo.index["speckit"] = {"snapshots": SNAPSHOTS_SPEC}
+    repo.speckit[SNAPSHOTS_SPEC] = pages or {"spec.md": "# Snapshots\n\nThe `snapshots` capability.\n"}
+
+
+def test_a_capability_covered_by_a_speckit_spec_needs_no_not_yet_specced_entry(repo: Repo) -> None:
+    _speckit_covers_snapshots(repo)
+    assert repo.check() == []
+
+
+def test_the_page_links_a_speckit_covered_capability_to_its_spec(repo: Repo) -> None:
+    _speckit_covers_snapshots(repo)
+    assert repo.check() == []
+    page = (repo.root / PAGE_FILE).read_text(encoding="utf-8")
+    assert (
+        "| [snapshots](../architecture/capabilities.md#snapshots) | Snapshots | planned | "
+        "[SpecKit 010-snapshots](../../specs/010-snapshots/spec.md) |"
+    ) in page
+
+
+def test_a_capability_in_both_not_yet_specced_and_speckit_is_a_problem(repo: Repo) -> None:
+    _speckit_covers_snapshots(repo)
+    repo.index["not_yet_specced"].append("snapshots")
+    assert "not_yet_specced names snapshots, which a SpecKit spec covers" in "\n".join(repo.check())
+
+
+@pytest.mark.parametrize(
+    ("name", "problem"),
+    [
+        ("engine", "speckit engine: a spec of docs/specs/ covers it; list it there only"),
+        ("store", "speckit store: not a Phase 2 capability"),
+        ("nowhere", "speckit nowhere: not a capability"),
+    ],
+)
+def test_a_speckit_entry_names_only_a_phase_2_capability_that_no_docs_spec_covers(
+    repo: Repo, name: str, problem: str
+) -> None:
+    _speckit_covers_snapshots(repo)
+    repo.index["speckit"][name] = SNAPSHOTS_SPEC
+    assert problem in "\n".join(repo.check())
+
+
+def test_a_speckit_entry_without_its_spec_file_is_a_problem(repo: Repo) -> None:
+    _speckit_covers_snapshots(repo, {"plan.md": "The `snapshots` capability."})
+    assert "speckit snapshots: specs/010-snapshots/spec.md doesn't exist" in "\n".join(repo.check())
+
+
+def test_a_speckit_spec_that_doesnt_name_the_capability_is_a_problem(repo: Repo) -> None:
+    _speckit_covers_snapshots(repo, {"spec.md": "# Other\n\nThe `snapshots-more` capability.\n"})
+    assert "speckit snapshots: no page of specs/010-snapshots/ names the capability" in "\n".join(
+        repo.check()
+    )
+
+
+def test_a_speckit_folder_name_that_isnt_a_numbered_folder_is_a_schema_problem(repo: Repo) -> None:
+    _speckit_covers_snapshots(repo)
+    repo.index["speckit"]["snapshots"] = "snapshots"
+    assert "front matter /speckit/snapshots: 'snapshots' does not match" in "\n".join(repo.check())
+
+
+def test_an_index_without_a_speckit_key_is_a_schema_problem(repo: Repo) -> None:
+    del repo.index["speckit"]
+    assert "front matter /: 'speckit' is a required property" in "\n".join(repo.check())
+
+
+def test_the_index_lists_each_capability_that_a_speckit_spec_covers_with_its_folder() -> None:
+    index = load_index(REPO_ROOT)
+    assert index.not_yet_specced == []
+    assert {
+        capability: index.speckit[capability]
+        for capability in (
+            "middleware-chain",
+            "guide-service",
+            "version-snapshots",
+            "supplier-calibration",
+            "units-model",
+        )
+    } == {
+        "middleware-chain": "011-tool-contract-middleware",
+        "guide-service": "008-result-envelope-guidance",
+        "version-snapshots": "003-project-storage",
+        "supplier-calibration": "005-record-model-extensions",
+        "units-model": "005-record-model-extensions",
+    }

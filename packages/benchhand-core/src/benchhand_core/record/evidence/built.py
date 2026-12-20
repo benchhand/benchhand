@@ -4,9 +4,9 @@
 
 """What the evidence rules read about a built version, beside the record: the evidence service's only inputs.
 
-The reader (benchhand_core.record.evidence.reader) forms a BuiltVersion from the files of hw/versions/<V>/,
-hw/checks/<V>/ and the files the record cites. Phase 2's snapshot service can replace that reader; the rules
-read only these types.
+The reader (benchhand_core.record.evidence.reader) forms a BuiltVersion from the files of
+.benchhand/sealed/versions/<V>/, .benchhand/sealed/checks/<V>/ (or the prototype's hw/ equivalents) and the files
+the record cites. Phase 2's snapshot service can replace that reader; the rules read only these types.
 """
 
 from __future__ import annotations
@@ -23,13 +23,39 @@ from benchhand_core.record.finding import Finding
 
 @dataclass(frozen=True)
 class Packet:
-    """A sealed required-check packet: its bundle (hw/checks/<V>/<S>), the sha256 of the bundle's
+    """A sealed required-check packet: its bundle (.benchhand/sealed/checks/<V>/<S>), the sha256 of the bundle's
     manifest.json (what a finding disposition cites) and its result.json, which met the
     manufacturing-check-result contract."""
 
     bundle: str
     manifest_sha256: str
     data: Mapping[str, Any]
+
+
+# The folder name of a version's full check bundle, hw/checks/<V>/full.
+FULL_CHECK_BUNDLE = "full"
+
+
+class BundleKind(StrEnum):
+    """What a check bundle is by its folder name alone, since a stale bundle's packet is not read: the version's
+    `full` check, a `fast` check named by a check id, or a `partial` one, any other name (such as LMP-0001)."""
+
+    full = "full"
+    fast = "fast"
+    partial = "partial"
+
+
+@dataclass(frozen=True)
+class StaleBundle:
+    """A check bundle under hw/checks/<V>/ whose sealed content can't be confirmed: refused as packet.invalid, and
+    a fact every consumer fails closed on, never a bundle with no packet (ADR-0026, amendment of 2026-12-16)."""
+
+    path: str
+    kind: BundleKind
+
+    def holds(self, path: str) -> bool:
+        """Whether the project path `path` is this bundle or a file below it."""
+        return path == self.path or path.startswith(f"{self.path}/")
 
 
 @dataclass(frozen=True)
@@ -50,7 +76,7 @@ class NotComputed:
 
 @dataclass(frozen=True)
 class FileState:
-    """One file of the project, below design/ or a sealed bundle under hw/: its sha256, or why it cannot be read (missing, not regular, outside the project, not normalized)."""
+    """One file of the project, below design/ or a sealed bundle under .benchhand/sealed/ or hw/: its sha256, or why it cannot be read (missing, not regular, outside the project, not normalized)."""
 
     sha256: str | None = None
     problem: str | None = None
@@ -61,26 +87,33 @@ class BuiltVersion:
     """A built version and what was read about it. `current_geometry` maps each PN to the sha256 of its
     current design/parts/<PN>/model.py; `files` maps a project path to its state, for every file the acceptance
     inventory and the ledger entries cite; `path_verdicts` judges every path the ledgers
-    cite against the project's filesystem and git; `packet_findings` are the bundles the reader refused."""
+    cite against the project's filesystem and git; `packet_findings` are the bundles the reader refused: no
+    acceptance digest is formed beside any of them, as validate's anchor forms none."""
 
     label: str
     manifest_sha256: str
     staleness: ChangedSinceBuild | NotComputed
     packets: tuple[Packet, ...] = ()
     packet_findings: tuple[Finding, ...] = ()
-    # the paths of the packet_findings for the checks folder or a bundle that collection did not bind or whose
-    # result.json does not read: no acceptance digest is formed beside them, as validate's anchor forms none
-    unread_packets: tuple[str, ...] = ()
     # every check bundle sealed and bound to this build whose result.json is a required-check packet (it has
     # expected and outcomes), valid or not: the inventory holds them all (evidence.py:1207 collects them
     # before packet_problems refuses any)
     bound_bundles: tuple[str, ...] = ()
+    # every check bundle under hw/checks/<V>/ whose sealed content can't be confirmed, with its kind: a manifest
+    # that does not read or is bound to another build, a result.json that is missing, unreadable, past the text cap
+    # or no JSON, a listed file that is missing (but an absent binary), unreadable or changed, or a link or a name
+    # spelled otherwise. Each is refused as packet.invalid, and every consumer fails closed on it, never reading it
+    # as a bundle with no packet (ADR-0026, amendment of 2026-12-16)
+    stale_bundles: tuple[StaleBundle, ...] = ()
     current_geometry: Mapping[str, str | None] = field(default_factory=dict)
     # a finding for each input beside the inventory that exists and does not read (a model source, a folder of
     # guideline sets): the assessment reports them, and no acceptance digest is formed beside them
     unread_inputs: tuple[Finding, ...] = ()
     files: Mapping[str, FileState] = field(default_factory=dict)
     path_verdicts: Mapping[PathQuery, Verdict] = field(default_factory=dict)
+    # each path a ledger entry cites (`ledger.entry_citations`) that goes through a link or is named by another
+    # spelling than its own, with why (`FileSource.unstored`): the entry is refused (audit bhn-wg954 G6)
+    unstored_citations: Mapping[str, str] = field(default_factory=dict)
     # the current guideline catalog (the project's sets over the shipped ones) the `source` fingerprints
     # resolve through; `guideline_catalog_missing` when the build copied shipped sets but none are read now,
     # and then `catalog_missing_subjects` are the subject keys whose `source` resolves a guideline set in
@@ -90,6 +123,13 @@ class BuiltVersion:
     catalog_missing_subjects: frozenset[str] = frozenset()
     # the record is the prototype's under hw/ with no design/, so the acceptance inventory names its files there
     from_legacy: bool = False
+    # the built version's manifest.json and each file its manifest lists whose bytes matched the listed sha256: the
+    # only paths below a versions/<V>/ folder of either sealed root a ledger entry may rest on (`ledger`)
+    sealed_version_files: frozenset[str] = frozenset()
+    # the manifest.json of each check bundle bound to this build and each file it lists whose bytes matched the
+    # listed sha256: the only paths below a checks/<V>/ folder of either sealed root a ledger entry may rest on, or
+    # the acceptance digest hold (`ledger.unsealed_check_file`)
+    sealed_check_files: frozenset[str] = frozenset()
 
 
 class DigestRefusal(StrEnum):

@@ -1,0 +1,94 @@
+...@../../classes
+direction: right
+
+"aggregate__project_profile__ProfileProcessAnswers": {
+  class: aggregate
+  label: "ProfileProcessAnswers"
+  "project_profile__ProfileProcessAnswers": {
+    class: owned
+    label: "ProfileProcessAnswers  «type»"
+    shape: sql_table
+    "fdm": "ProfileFdmAnswers"
+  }
+  "project_profile__ProfileFdmAnswers": {
+    class: owned
+    label: "ProfileFdmAnswers  «type»"
+    shape: sql_table
+    "orientation": "ProfileOrientationAnswer"
+    "supports": "ProfileSupportsAnswer"
+    "overhang_deg": "ProfileOverhangAnswer"
+    "bridge_mm": "ProfileLimitAnswer"
+    "min_wall_mm": "ProfileLimitAnswer"
+    "min_feature_mm": "ProfileLimitAnswer"
+    "warp": "ProfileWarpAnswer"
+    "cosmetic_faces": "ProfileBooleanAnswer"
+    "print_in_place": "ProfileBooleanAnswer"
+    "pip_clearance_mm": "ProfileClearanceAnswers"
+  }
+  "project_profile__ProfileOrientationAnswer": {
+    class: owned
+    label: "ProfileOrientationAnswer  «type»"
+    shape: sql_table
+    "value": "orientation = user|propose"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileSupportsAnswer": {
+    class: owned
+    label: "ProfileSupportsAnswer  «type»"
+    shape: sql_table
+    "value": "supports = allowed|free|off"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileOverhangAnswer": {
+    class: owned
+    label: "ProfileOverhangAnswer  «type»"
+    shape: sql_table
+    "value": "overhang_deg"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileLimitAnswer": {
+    class: owned
+    label: "ProfileLimitAnswer  «type»"
+    shape: sql_table
+    "value": "limit"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileWarpAnswer": {
+    class: owned
+    label: "ProfileWarpAnswer  «type»"
+    shape: sql_table
+    "value": "warp = calibrated|off"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileBooleanAnswer": {
+    class: owned
+    label: "ProfileBooleanAnswer  «type»"
+    shape: sql_table
+    "value": "boolean"
+    "accepted_default": "const true"
+  }
+  "project_profile__ProfileClearanceAnswers": {
+    class: owned
+    label: "ProfileClearanceAnswers  «type»"
+    shape: sql_table
+    "xy": "ProfileClearanceAnswer"
+    "z": "ProfileClearanceAnswer"
+  }
+  "project_profile__ProfileClearanceAnswer": {
+    class: owned
+    label: "ProfileClearanceAnswer  «type»"
+    shape: sql_table
+    "value": "clearance"
+    "accepted_default": "const true"
+  }
+}
+
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers"."orientation" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileOrientationAnswer": "orientation [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers"."supports" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileSupportsAnswer": "supports [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers"."overhang_deg" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileOverhangAnswer": "overhang_deg [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileLimitAnswer": "bridge_mm, min_wall_mm, min_feature_mm [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers"."warp" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileWarpAnswer": "warp [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileBooleanAnswer": "cosmetic_faces, print_in_place [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileClearanceAnswers" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileClearanceAnswer": "xy, z [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers"."pip_clearance_mm" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileClearanceAnswers": "pip_clearance_mm [0..1]" { class: composition }
+"aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileProcessAnswers"."fdm" -> "aggregate__project_profile__ProfileProcessAnswers"."project_profile__ProfileFdmAnswers": "fdm [0..1]" { class: composition }

@@ -4,10 +4,10 @@
 /**
  * A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent.
  */
-export type BenchhandJob = JobJournalEntry | JobHandle;
+export type Job = JobJournalEntry | JobHandle;
 export type JobId = string;
 /**
- * What the job does, named by whoever starts it, for example collision/sweep.
+ * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
  */
 export type JobKind = string;
 /**
@@ -32,9 +32,10 @@ export type JobText = string;
 export type UtcTimestamp = string;
 export type OptionalUtcTimestamp = UtcTimestamp | null;
 /**
- * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal and release.package.
+ * A job kind that only its own tool starts, so jobs.start refuses it. The tool is the kind with / read as .: version.seal, release.package and model.build. kernel/build_parts and kernel/build_assemble are a build's child jobs, which only the build coordinator of a running model.build starts, each under the internal descriptor its kind names (spec 016, FR-061).
  */
-export type OwnToolJobKind = "version/seal" | "release/package";
+export type OwnToolJobKind =
+  "version/seal" | "release/package" | "model/build" | "kernel/build_parts" | "kernel/build_assemble";
 /**
  * A date-time, RFC 3339-shaped with an explicit offset: Z or a numeric one, after an uppercase T. The pattern refuses a lowercase t or z, which the validators of each language disagree on; it doesn't check that the date exists. The job service writes UTC.
  */

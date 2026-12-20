@@ -580,16 +580,19 @@
   kind: simple
   surface: internal
   expected:
-    requirement: 'Validate MUST port the prototype''s torque-path
-      rules. From the parts stage: - every revolute declares its
-      torque; - a fixed joint in a drive train declares its torque;
-      - a fixed joint that transmits names its `torque_path`; -
-      a hardware torque path names parts that resolve; - a decision
-      cited by a torque path exists. A joint declared `none` is
-      not the start of a drive train. One run reports every undeclared
-      joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`,
+    requirement: 'Validate MUST port the prototype''s torque-path rules.
+      From the parts stage: - every revolute declares its torque; -
+      a fixed joint in a drive train declares its torque; - a fixed
+      joint that transmits names its `torque_path`; - a hardware torque
+      path names parts that resolve; - a decision cited by a torque
+      path exists. A drive train starts at every revolute whose torque
+      isn''t `none`, whether it is declared `transmitted` or undeclared.
+      An undeclared revolute gets its own finding, and the fixed joints
+      downstream of it are reported in the same run. A joint declared
+      `none` is not the start of a drive train. One run reports every
+      undeclared joint. Source: REQ-4, `reference/skills/cad-record/tests/test_design_rules.py:127-198`,
       `docs/architecture/reference-map.yaml:756-761`.'
-  bound_sha256: d2f6bac7fa1f613a25a0405357eab46f12ebee9369f440a841dc2f05a699e783
+  bound_sha256: 49a9363f8d716ba062a356b83d149f8b47d6ad86749a460123b34f81fc9add25
 
 - id: S007-FR-020
   kind: simple
@@ -695,11 +698,16 @@
   expected:
     requirement: 'Each rule added here MUST keep the migrated reference
       records valid: they still migrate and validate with no findings.
-      A contract change that renames or restructures a prototype
-      field needs a migrate row and fixture in the same change;
-      the two additive changes here need none. Source: REQ-7, `docs/design-plan.md:548`,
-      `docs/design-plan.md:610`.'
-  bound_sha256: 72119fa7c6592dff94156de5e2a24150fb43a0ed224ae0543b1fdf58a6d0fb5a
+      A contract change that renames or restructures a prototype field
+      needs a migrate row and fixture in the same change; the two additive
+      changes here need none. The `record/verification-row` 2.0.0 change
+      (FR-005, FR-031) is a major bump but renames and restructures
+      no prototype field: it adds `not_applicable` and two optional
+      columns, and it narrows `waived`. No reference record holds a
+      `waived` row, so no migrate row or fixture is needed (`reference/examples/lamp-arm/hw/verification.csv`
+      and the other reference `verification.csv` files hold none). Source:
+      REQ-7, `docs/design-plan.md:548`, `docs/design-plan.md:610`.'
+  bound_sha256: 3fa7cf23781620dcf5aa9e6cc898e8732b5ed0f275d202429c2bb9ac9a1f94ee
 
 - id: S007-FR-030
   kind: simple
@@ -765,7 +773,7 @@
 - id: S007-FR-039
   kind: cited
   test: packages/benchhand-core/tests/record/evidence/test_evidence_anchor.py::test_a_bundle_citation_that_does_not_match_is_refused_by_assess_and_the_anchor
-  bound_sha256: 85e7cf2493016fb7ff8735a5b46caceef634e4537db2dc4f76bb3920ff735ab2
+  bound_sha256: 8a4454fa702ca2698457294689aabe6731929cb60229c549d4b673be9eb832ba
 
 - id: S007-FR-040
   kind: cited
@@ -859,6 +867,11 @@
       their directory from disk (`load_shipped`). `read_built_version_from`
       takes them already read and opens no directory.'
   bound_sha256: dcf9e56230842e3a9dd8ff582f3fd45c61de9c17f3f3589a4769ee345f14e684
+
+- id: S007-FR-048
+  kind: cited
+  test: packages/benchhand-core/tests/record/evidence/test_service_downgrade.py::test_validate_warns_of_a_class_lower_than_the_frozen_version_and_names_both
+  bound_sha256: fcc32d5d6d7bd21b9de2fb8f935cb7cb12653185d2d6e29f9ee5bd7edd04e55d
 
 - id: S007-SC-001
   kind: simple

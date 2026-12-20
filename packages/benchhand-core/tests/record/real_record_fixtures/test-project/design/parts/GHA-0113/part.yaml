@@ -1,0 +1,61 @@
+PN: GHA-0113
+rev: X1
+title: Releasable cable tie 7.6 mm wide, envelope (product not selected)
+material: not selected (releasable cable tie; product and grade open)
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-044
+procurement:
+  mode: catalog
+  designation: releasable cable tie, 7.6 mm wide; envelope 7.6 x 1.9 mm modelled cinched round the 25 mm reference bundle; product not
+    selected
+  open:
+    manufacturer: no product selected; the 7.6 mm width is the lead's envelope from the compaction study (DR-044)
+    manufacturer_part_number: no product selected
+    supplier_part_number: 'no product selected; needed from the supplier before selection: width (at most 7.6 mm to pass the 8.1 mm
+      tunnel), thickness (at most 1.9 mm for the 2.6 mm tunnel), bundle diameter range (one loop must close round a 35 mm bundle plus
+      the tab bar, as the RT250S it replaces closed on 12 to 50 mm), loop tensile strength, service temperature range (at least -10 to
+      +40 deg C), material and weather or UV resistance, release mechanism and head size'
+intent:
+  functions:
+  - function: structural
+    description: Two ties through the tab tunnels, one each side of the magnet band, cinch the bundle into the V seat (DR-044)
+    requirements:
+    - REQ-003
+    - REQ-007
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-003
+    - REQ-005
+    - REQ-007
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: unknown
+        reason: no product selected; the lead assigned the PN for a 7.6 mm releasable tie envelope (DR-044); the supplier is chosen at the
+          BOM step
+      specification:
+        status: unknown
+        reason: 'not sourced: width, thickness, bundle range, release mechanism and head size are needed from the product datasheet; the
+          model is an envelope (7.6 x 1.9 mm) without the head'
+      ratings:
+        status: unknown
+        reason: 'not sourced: loop tensile strength and service temperature range are needed; the REQ-003 slip pull test of the bundle with
+          the selected tie (10 and 35 mm bundles, wet and at -10 deg C) is repeated as a check before use'
+      availability:
+        status: unknown
+        reason: no product or supplier selected
+model_frame: part_local

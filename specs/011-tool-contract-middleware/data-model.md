@@ -84,11 +84,12 @@ gives a warning instead of a stamp (FR-048).
 | `contracts.input`, `contracts.payload` | each contract's `$id` and `x-version` | as in the registry | FR-049 |
 | `arguments_sha256` | sha256 of the validated arguments in RFC 8785 canonical JSON, less the idempotency key field | `Provider.Protocol.Sha256`; absent when validation refused | FR-049 |
 | `inputs` | `{root?, path, sha256}` for each input file the tool reported | Sorted by root and path. Without `root`, `path` is project-relative. With `root` (`user-config`, `package` or `provider`), `path` is relative to that root. Each passed the containment check. | FR-049, FR-051, FR-065 |
-| `providers` | `{name, version, code_sha256?}` for each provider used, policy providers included | sorted by name; the digest only when the provider reports one; fields from the host's report only | FR-049, FR-066 |
+| `providers` | `{name, version, code_sha256?, runtime?}` for each provider used, policy providers included | sorted by name; the digest only when the provider reports one; `runtime` is `common/runtime`'s `RuntimeReport`, only when the provider's process sent one (spec 015, FR-033); fields from the host's report only | FR-049, FR-066 |
 | `cached` | whether the result came from the cache | always `false` until the fact cache lands; a hit's stamp is the stored miss's stamp with `cached` true, so it's the only field they differ in | FR-049, FR-050, FR-053 |
 
-**Determinism**: no time and no call id. The same arguments, input bytes and provider code give the same stamp
-(FR-050).
+**Determinism**: no time and no call id. The same arguments, input bytes, provider code and runtime report give
+the same stamp, and a different runtime version or addon commit gives a different one (FR-050; spec 015,
+FR-053).
 
 **Shared path rule**: `inputs[].path` uses the same project-relative path rule as `Finding.path`. The rule is
 lifted into one named scalar in `contracts/common/finding.tsp`, which changes no accepted instance (a patch),

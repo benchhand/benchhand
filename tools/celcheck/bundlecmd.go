@@ -15,7 +15,6 @@ import (
 
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/bundle"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/policy"
 	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
 )
 
@@ -77,6 +76,27 @@ func listFile(opts options, arg string) (string, error) {
 	return filepath.ToSlash(rel), nil
 }
 
+// checkProjectPath refuses a given --project-path that can't name a project's list: one on any command but compile, or for
+// a list that isn't on standard input (a list on the host's disk is a host file, never a project's), or a value that
+// isn't a project-relative path: empty, absolute, or with a . or .. segment. A --project-path that isn't given is always accepted.
+func checkProjectPath(command string, given bool, project, arg string) error {
+	if !given {
+		return nil
+	}
+	if command != "compile" || arg != stdinPath {
+		return errors.New("--project-path names the list of a compile that reads it on standard input (-), and no other")
+	}
+	if strings.HasPrefix(project, "/") || strings.Contains(project, "\\") {
+		return fmt.Errorf("--project-path %s isn't a project-relative path", project)
+	}
+	for _, segment := range strings.Split(project, "/") {
+		if segment == "" || segment == "." || segment == ".." {
+			return fmt.Errorf("--project-path %s isn't a project-relative path: no empty, . or .. segment", project)
+		}
+	}
+	return nil
+}
+
 // checkListPath refuses a list file whose own path doesn't end in .celpolicy, before anything opens it. Standard
 // input has no path to check; --file names it instead.
 func checkListPath(arg string) error {
@@ -116,9 +136,9 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 	if err != nil {
 		return loadFailure(err, stdout, stderr)
 	}
-	compiled, err := policy.Compile(built, scope, arg, found.file, found.source, kind)
+	compiled, err := compileList(verified, built, found, arg, kind)
 	if err != nil {
-		return loadFailure(err, stdout, stderr)
+		return loadFailure(projectNamed(err, arg, opts.project), stdout, stderr)
 	}
 	tool, err := checker()
 	if err != nil {
@@ -132,6 +152,24 @@ func runCompile(verified *profile.Verified, built *cel.Env, opts options, arg st
 		return loadFailure(err, stdout, stderr)
 	}
 	return 0
+}
+
+// projectNamed names a project list's findings by its project path: each finding that names the list as the caller
+// gave it, in host_path, names project instead in path, with the line and column it has. An empty project, or an
+// error that isn't a refusal, comes back as it was.
+func projectNamed(err error, arg, project string) error {
+	var refusal *profile.Refusal
+	if project == "" || !errors.As(err, &refusal) {
+		return err
+	}
+	for i, finding := range refusal.Findings {
+		if finding.HostPath != nil && *finding.HostPath == arg {
+			refusal.Findings[i].HostPath = nil
+			named := contracts.ProjectPath(project)
+			refusal.Findings[i].Path = &named
+		}
+	}
+	return refusal
 }
 
 func compileDestination(opts options, arg string) (string, error) {

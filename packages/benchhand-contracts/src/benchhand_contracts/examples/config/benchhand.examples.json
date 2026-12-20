@@ -27,6 +27,17 @@
           },
           "audit": {
             "retention_days": 60
+          },
+          "server": {
+            "max_in_flight_calls": 4,
+            "shutdown_grace_s": 30
+          },
+          "freecad": {
+            "probe_timeout_s": 300
+          },
+          "kernel": {
+            "build_workers": 8,
+            "diff_time_budget_s": 60
           }
         }
       ],
@@ -74,6 +85,17 @@
             "audit": {
               "retention_days": 60
             },
+            "server": {
+              "max_in_flight_calls": 4,
+              "shutdown_grace_s": 30
+            },
+            "freecad": {
+              "probe_timeout_s": 300
+            },
+            "kernel": {
+              "build_workers": 8,
+              "diff_time_budget_s": 60
+            },
             "x-conformance-unknown": true
           }
         },
@@ -94,6 +116,17 @@
             },
             "audit": {
               "retention_days": 60
+            },
+            "server": {
+              "max_in_flight_calls": 4,
+              "shutdown_grace_s": 30
+            },
+            "freecad": {
+              "probe_timeout_s": 300
+            },
+            "kernel": {
+              "build_workers": 8,
+              "diff_time_budget_s": 60
             }
           }
         }

@@ -6,9 +6,9 @@
  * neither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived
  * row states both. A blank cell reads back as null, so a null reason or decision counts as absent.
  */
-export type BenchhandVerificationMatrixRowDesignVerificationCsv = BenchhandVerificationMatrixRowDesignVerificationCsv1;
+export type VerificationRow = VerificationRow1;
 
-export interface BenchhandVerificationMatrixRowDesignVerificationCsv1 {
+export interface VerificationRow1 {
   requirement: string;
   method: "I" | "A" | "D" | "T";
   criteria: string;

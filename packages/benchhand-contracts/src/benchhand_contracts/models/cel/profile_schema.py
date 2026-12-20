@@ -140,13 +140,14 @@ class Checker(ContractModel):
     """
 
 
-class BenchhandCelEnvironmentProfileManifestProvisional(ContractModel):
+class EnvironmentProfile(ContractModel):
     """
     Provisional: one rule scope's environment profile manifest, benchhand_contracts/cel/<scope>.profile.json (ADR-0020). The generator writes it from the published schemas and the scope file, beside the scope's descriptor set, and nobody writes it by hand. Every engine's adapter builds its CEL environment from it. The profile digest is the SHA-256 of the manifest's RFC 8785 canonical bytes; it isn't stored here, and the generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 - 1 in either sign. Each variable name appears once
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand CEL environment profile manifest, provisional",
         populate_by_name=True,
     )
     manifest_version: Literal[1]

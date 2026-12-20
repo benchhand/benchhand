@@ -127,6 +127,26 @@ def test_an_acceptance_that_names_no_version_counts_as_another_version(lamp_arm:
     ]
 
 
+@pytest.mark.parametrize(("accepted", "expected"), [("v3", []), ("v2", ["decision.intervals_version"])])
+def test_an_acceptance_of_unproved_intervals_is_on_the_version_its_scope_names(
+    lamp_arm: Path, accepted: str, expected: list[str]
+) -> None:
+    # FR-011: the decision the engine cites in accepts_intervals is on the version of its interval scope.
+    design = {
+        "id": "DR-021",
+        "kind": "design",
+        "title": "Accept",
+        "date": "2026-12-11",
+        "status": "accepted",
+        "accepts_unproved_intervals": {"version": accepted},
+    }
+    write_decision(lamp_arm, design)
+
+    found = _cited(lamp_arm, _gate(22, "v3", accepts_intervals="DR-021"))
+
+    assert [code for code, _, _ in found] == expected
+
+
 def test_a_relaxation_on_another_version_is_no_finding(lamp_arm: Path) -> None:
     """Only `accepts_intervals` is bound to the decision's own version (FR-051)."""
     write_decision(lamp_arm, _gate(21, "v2"))

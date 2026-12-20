@@ -27,7 +27,6 @@ from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config.limits import (
     REGISTRY,
-    SETTINGS_LIMIT_NOT_APPLIED,
     SETTINGS_LIMIT_OUT_OF_RANGE,
 )
 from benchhand_core.config.load import SETTINGS_RETIRED_KEY
@@ -182,6 +181,34 @@ SWEEP = [
     (["record", "migrate"], ["--resume", "hw"], REFUSED, "error migrate.deprecated hw"),
     (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
     (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
+    (["doctor"], [], REFUSED, "chromium (required)"),
+    (["debug", "call"], [], USAGE, "Missing argument"),
+    (["debug", "call"], ["no.such.tool", "{}"], USAGE, "It offers:"),
+    (["debug", "call"], ["env.setup", "{}"], USAGE, "It offers:"),
+    (["debug", "call"], ["env.doctor", "{"], REFUSED, "error cli.debug.json_invalid"),
+    (
+        ["debug", "call"],
+        ["env.doctor", '{"allow_unsupported": 1}'],
+        REFUSED,
+        "chain.validation.argument_invalid",
+    ),
+    (["doctor"], ["--no-such-option"], USAGE, "No such option"),
+    (["doctor"], ["\x00"], USAGE, "unexpected extra argument"),
+    (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
+    (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
+    (["config", "get"], [], USAGE, "Missing argument"),
+    (["config", "get"], ["chain.max_arguments_bytes"], OK, "chain.max_arguments_bytes = 1048576 (default)"),
+    (["config", "get"], ["chain.no_such_limit"], REFUSED, "error settings.limit_unknown"),
+    (["config", "get"], ["\x00"], REFUSED, "chain.validation.argument_invalid"),
+    (["config", "set"], [], USAGE, "Missing argument"),
+    (
+        ["config", "set"],
+        ["chain.max_arguments_bytes", "abc"],
+        REFUSED,
+        "error chain.validation.argument_invalid",
+    ),
+    (["config", "set"], ["chain.no_such_limit", "5"], REFUSED, "error settings.limit_unknown"),
+    (["config", "set"], ["chain.max_arguments_bytes", "0"], REFUSED, "error settings.limit_out_of_range"),
 ]
 
 
@@ -277,6 +304,7 @@ def test_the_sweep_covers_every_registered_command() -> None:
     leaves = _leaf_commands()
     assert ["version"] in leaves
     assert ["record", "migrate"] in leaves
+    assert ["config", "list"] in leaves
     assert {tuple(path) for path, *_ in SWEEP} == {tuple(leaf) for leaf in leaves}
 
 
@@ -303,7 +331,6 @@ def test_a_retired_key_is_warned_and_ignored(isolated_host: Path, capsys: pytest
         f"warning {SETTINGS_RETIRED_KEY}: benchhand.toml line 2: jobs.result_max_bytes is retired, so its value "
         "is ignored: a job's result is capped at a fixed 8 MiB\n  fix: remove the key\n"
     ) in err
-    assert SETTINGS_LIMIT_NOT_APPLIED not in err
     assert "5" not in err.replace("8 MiB", "")
 
 
@@ -311,14 +338,13 @@ def test_a_valid_project_raise_of_a_limit_lets_a_command_that_reads_no_limit_run
     isolated_host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A project's raise of flow.escalate_after_attempts is valid, so it applies and refuses nothing. ``version``
-    reads no limit, so the not-yet-applied guard (bhn-ut5o) doesn't stop it."""
+    reads no limit and nothing refuses it."""
     _write_config(isolated_host, project="[flow]\nescalate_after_attempts = 5\n")
 
     code, out, err = _run_main_split(["version"], capsys)
 
     assert code == OK, err
     assert out.startswith("0."), out
-    assert SETTINGS_LIMIT_NOT_APPLIED not in err
 
 
 BAD_LIMIT_VALUES: dict[str, tuple[str, str, str, str]] = {
@@ -484,8 +510,8 @@ def test_a_bad_limit_value_over_a_valid_lowered_one_leaves_the_config_reporter_r
 ) -> None:
     """PR #210 review r1, P1 (spec 009, FR-073 and FR-076): one layer sets flow.max_issues to a bad value and the
     other lowers it to a valid 37, so the value in force isn't the default. ``doctor`` still reaches dispatch, and
-    the edge hands it both the bad value's finding and the valid layer's value with its source; the default-only
-    guard of bhn-ut5o never stops the reporter. Every other command is still refused before dispatch."""
+    the edge hands it both the bad value's finding and the valid layer's value with its source. Every other command
+    is still refused before dispatch."""
     bad_layer, bad_text, code, valid_layer = case
     seen = _stand_in_reporter(monkeypatch)
     _write_config(isolated_host, **{bad_layer: bad_text, valid_layer: "[flow]\nmax_issues = 37\n"})
@@ -605,36 +631,6 @@ def test_a_misspelt_record_key_or_a_bad_provider_limit_refuses_the_command(
     assert f"  {code}: " in err
     assert '"30"' not in err and "99999999" not in err
     assert str(isolated_host.parent) not in err
-
-
-@pytest.mark.parametrize(
-    ("layer", "text", "name"),
-    [
-        pytest.param(
-            "project", "[flow]\nmax_issues = 37\n", "flow.max_issues", id="project lowers a moved limit"
-        ),
-        pytest.param(
-            "user", "[audit]\nretention_days = 3\n", "audit.retention_days", id="user lowers an audit limit"
-        ),
-    ],
-)
-def test_a_limit_changed_from_its_default_refuses_the_command(
-    layer: str, text: str, name: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """Until each consumer reads its resolved value (bhn-ut5o), a limit in force at a value other than its
-    default refuses the command before any call, as an edge failure (FR-064): exit 2, stderr only, naming the
-    limit and never the value or a path. ``version`` reads no limit, so it is exempt."""
-    _write_config(isolated_host, **{layer: text})
-
-    code, out, err = _run_main_split(["record", "migrate"], capsys)
-
-    assert code == 2, err
-    assert out == ""
-    assert err.startswith("error "), err
-    assert f"  {SETTINGS_LIMIT_NOT_APPLIED}: the limit {name} can't be changed from its default yet" in err
-    assert text.rstrip().rsplit(" ", 1)[1] not in err
-    assert str(isolated_host.parent) not in err
-    assert "Traceback" not in err
 
 
 @pytest.mark.parametrize(
@@ -805,3 +801,44 @@ def test_a_config_file_that_cant_be_parsed_or_checked_leaves_the_config_reporter
     with pytest.raises(edge_module.EdgeFailed) as refused:
         edge_module.require_readable_settings(edge, ["version"])
     assert [finding.code for finding in refused.value.findings] == [BROKEN_SETTINGS[kind][1]]
+
+
+PROVIDER_LIMITS = {
+    # spec 010, research R9: each entry this bead adds, its minimum and its ceiling.
+    "providers.initialize_timeout_s": (1, 960),
+    "providers.shutdown_timeout_s": (1, 80),
+    "providers.stderr_ring_bytes": (65_536, 1_048_576),
+    "providers.stderr_tail_bytes": (1, 65_536),
+    "providers.build_timeout_s": (1, 14_400),
+    "providers.build_lock_wait_s": (1, 14_400),
+    "providers.download_timeout_s": (1, 9_600),
+    "providers.download_max_bytes": (1, 34_359_738_368),
+    "providers.warm_pool_size": (1, 64),
+    "providers.build_queue_keys": (1, 256),
+    "providers.request_queue_length": (1, 1_024),
+}
+"""Each limit of spec 010 that bead bhn-mol-psm3.7 registers, with its minimum and ceiling."""
+
+
+@pytest.mark.parametrize("side", ["below the minimum", "past the ceiling"])
+@pytest.mark.parametrize("name", PROVIDER_LIMITS, ids=PROVIDER_LIMITS)
+def test_a_provider_limit_out_of_its_range_refuses_the_command_naming_the_key(
+    name: str, side: str, isolated_host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 010 FR-004, FR-019, FR-022 and FR-075 under spec 009 FR-073: a value of a provider limit below its
+    minimum or past its ceiling, in the user's file or the project's, refuses the command before dispatch with
+    settings.limit_out_of_range, whose message names the key and its range and never the value."""
+    minimum, ceiling = PROVIDER_LIMITS[name]
+    value = minimum - 1 if side == "below the minimum" else ceiling + 1
+    field = name.removeprefix("providers.")
+    for layer in ("user", "project"):
+        _write_config(isolated_host, **{layer: f"[providers]\n{field} = {value}\n"})
+
+        status, out, err = _run_main_split(["version"], capsys)
+
+        assert status == 2, (layer, err)
+        assert out == ""
+        assert f"  {SETTINGS_LIMIT_OUT_OF_RANGE}: " in err, err
+        assert f"{name} is out of range: it must be {minimum} to {ceiling} " in err, err
+        assert f"= {value}" not in err
+        _write_config(isolated_host, **{layer: ""})

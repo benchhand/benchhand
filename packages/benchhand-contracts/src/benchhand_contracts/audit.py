@@ -7,7 +7,7 @@ rules when it is built.
 
 datamodel-code-generator turns the schema's ``oneOf`` of ``tool`` and ``unknown_tool`` into an ordinary union
 whose branches each admit the other's field, and drops its ``dependentRequired`` and ``allOf``. So the
-generated ``BenchhandAuditEntryProvisional`` accepts an entry with both a tool and ``unknown_tool``, a reason code
+generated ``audit_schema.AuditEntry`` accepts an entry with both a tool and ``unknown_tool``, a reason code
 on an entry that isn't refused, or a pending entry without its job. This subclass runs the published schema on
 every entry's wire-form input through ``SchemaCheckedModel``, so no entry that breaks the contract is written
 (ADR-0017: every boundary validates at runtime), and the writer takes the line from ``to_wire_json``."""
@@ -19,13 +19,13 @@ from typing import ClassVar, Self
 from pydantic import model_validator
 
 from .checked import ContractRefusal, SchemaCheckedModel
-from .models.tool.audit_schema import BenchhandAuditEntryProvisional
+from .models.tool import audit_schema
 from .validation import ContractViolation
 
 AUDIT_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/audit.schema.json"
 
 
-class AuditEntry(SchemaCheckedModel, BenchhandAuditEntryProvisional):
+class AuditEntry(SchemaCheckedModel, audit_schema.AuditEntry):
     """An audit entry, refused with a ``ContractRefusal`` unless it matches the published schema and its
     ``reason_code`` is the first of its ``finding_codes``."""
 

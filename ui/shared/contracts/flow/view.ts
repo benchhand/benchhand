@@ -4,8 +4,7 @@
 /**
  * Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view
  */
-export type BenchhandPerPhaseViewDataProvisional =
-  ObligationsView | RisksAndOptionsView | IterationsAndCoverageView | PacketsView | TrialsView;
+export type PhaseView = ObligationsView | RisksAndOptionsView | IterationsAndCoverageView | PacketsView | TrialsView;
 /**
  * One of the owner's decision records, a gate decision or a design decision, as record/decision holds it
  */
@@ -51,13 +50,11 @@ export type GateDecision = {
    */
   version?: string;
   /**
-   * The result files the gate decided on
+   * The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
    *
    * @minItems 1
-   *
-   * Items: A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
    */
-  evidence?: [string, ...string[]];
+  evidence?: [string | string, ...(string | string)[]];
   supersedes?: Decisions;
   approval?: Approval;
   commits?: CommitmentScope;
@@ -323,7 +320,7 @@ export type Quantity = {
  * neither of the reason and decision columns. A not_applicable row states a reason or a decision id, and a waived
  * row states both. A blank cell reads back as null, so a null reason or decision counts as absent.
  */
-export type BenchhandVerificationMatrixRowDesignVerificationCsv = {
+export type VerificationRow = {
   requirement: string;
   method: "I" | "A" | "D" | "T";
   criteria: string;
@@ -341,7 +338,7 @@ export type BenchhandVerificationMatrixRowDesignVerificationCsv = {
 /**
  * The concept selection, whose candidates are the options. Absent until the document exists
  */
-export type BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml = {
+export type ManufacturingSelection = {
   status: "not_assessed" | "assessed" | "confirmed";
   assessment?: {
     /**
@@ -687,11 +684,11 @@ export interface ObligationsView {
    * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
-  requirements?: BenchhandRequirementsRecordDesignRequirementsYaml;
+  requirements?: Requirements;
   /**
    * The rows of design/verification.csv. Empty until the document exists
    */
-  verification: BenchhandVerificationMatrixRowDesignVerificationCsv[];
+  verification: VerificationRow[];
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
@@ -832,7 +829,7 @@ export interface RemovedItem {
   id: string;
 }
 /**
- * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+ * A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
  */
 export interface DesignDecision {
   /**
@@ -863,6 +860,8 @@ export interface DesignDecision {
   chosen_options?: [string, ...string[]];
   carry_forward?: CarryForward;
   policy?: PolicyScope;
+  accepts_unproved_intervals?: IntervalAcceptance;
+  recheck?: RecheckScope;
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result
@@ -941,6 +940,55 @@ export interface CarryForward {
 export interface PolicyScope {
   before: string;
   after: string;
+}
+/**
+ * The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+ */
+export interface IntervalAcceptance {
+  /**
+   * A built version label
+   */
+  version: string;
+}
+/**
+ * The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
+ */
+export interface RecheckScope {
+  /**
+   * A flow stage, in flow order
+   */
+  from:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  /**
+   * A flow stage, in flow order
+   */
+  to:
+    | "ground"
+    | "intent"
+    | "specify"
+    | "concept"
+    | "layout"
+    | "parts"
+    | "detail"
+    | "bom"
+    | "analysis"
+    | "critique"
+    | "reconcile"
+    | "design_freeze"
+    | "release";
+  impact: string;
 }
 /**
  * One result of an expected check. A result is applicable only when both due and in_scope hold (FR-072)
@@ -1037,7 +1085,7 @@ export interface ProducerBundle {
 /**
  * design/requirements.yaml, each requirement with its verification method. Absent until the document exists
  */
-export interface BenchhandRequirementsRecordDesignRequirementsYaml {
+export interface Requirements {
   /**
    * What ranks feasible options; a preference never compensates a mandatory failure
    */
@@ -1359,8 +1407,8 @@ export interface RisksAndOptionsView {
    * The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
    */
   findings_by_route: FindingsOfActivity[];
-  requirements?: BenchhandRequirementsRecordDesignRequirementsYaml1;
-  selection?: BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml;
+  requirements?: Requirements1;
+  selection?: ManufacturingSelection;
 }
 /**
  * The phase the record shows, derived from the stage, the commitments and the profile (FR-066). Its view is the variant's view
@@ -1404,7 +1452,7 @@ export interface FlowPhase1 {
 /**
  * design/requirements.yaml, each requirement with its risk. Absent until the document exists
  */
-export interface BenchhandRequirementsRecordDesignRequirementsYaml1 {
+export interface Requirements1 {
   /**
    * What ranks feasible options; a preference never compensates a mandatory failure
    */
@@ -2047,7 +2095,7 @@ export interface PacketsView {
    *
    * @maxItems 3200
    */
-  packets: BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle[];
+  packets: ManufacturingCheckResult[];
   /**
    * The version's expected checks at the release iteration, which keeps the freeze's checks (FR-072)
    */
@@ -2109,7 +2157,7 @@ export interface FlowPhase3 {
 /**
  * One producer's required-check packet for one version: the obligations it was asked to cover (enumerated from the record before it ran), one outcome per obligation, its findings, the dependency fingerprints it read and whether it covered every expected obligation. A producer cannot shrink its scope by omission: an expected obligation without an outcome makes the packet incomplete, and unknown never counts as pass. Ported to v3 from the prototype's manufacturing-check-result schema at reference_commit 412b5d9: its record_version is the v3 record_version
  */
-export interface BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle {
+export interface ManufacturingCheckResult {
   schema_version: 1;
   /**
    * The record format version these contracts describe. Any other value is refused, never guessed
@@ -2185,9 +2233,9 @@ export interface Obligation {
 }
 export interface FileHash {
   /**
-   * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+   * project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
    */
-  path: string;
+  path: string | string;
   sha256: string;
 }
 /**

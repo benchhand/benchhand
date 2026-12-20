@@ -272,6 +272,18 @@ func TestCheckAcceptsAnExpressionOfTheScope(t *testing.T) {
 	}
 }
 
+// assertExpressionFinding holds that a standalone expression's finding has no file to name: no path, host_path, line
+// or column, and the scope as its subject. Its position is in its message.
+func assertExpressionFinding(t *testing.T, found contracts.Finding) {
+	t.Helper()
+	if deref(found.Subject) != gateScope {
+		t.Errorf("finding %+v names no scope %s", found, gateScope)
+	}
+	if found.Path != nil || found.HostPath != nil || found.Line != nil || found.Column != nil {
+		t.Errorf("finding %+v names a file or a position in a field, though the expression has no file", found)
+	}
+}
+
 func TestCheckRefusesAnUndeclaredNameAtItsPosition(t *testing.T) {
 	path := filepath.Join(celPackageData, gateScope+".profile.json")
 	code, stdout, _ := runTool("check", "--scope", path, "true && nothing_here")
@@ -283,9 +295,7 @@ func TestCheckRefusesAnUndeclaredNameAtItsPosition(t *testing.T) {
 	if len(findings) != 1 || findings[0].Code != "cel.check.failed" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
-	if findings[0].Subject == nil || *findings[0].Subject != gateScope || findings[0].Line != nil || findings[0].Path != nil {
-		t.Fatalf("finding %+v names no subject or a location beside no path", findings[0])
-	}
+	assertExpressionFinding(t, findings[0])
 }
 
 func TestMissingManifestAndUsageErrorsAreInfrastructureErrors(t *testing.T) {
@@ -393,6 +403,7 @@ func TestCheckRefusesAnExpressionOfAnotherTypeThanItsSlot(t *testing.T) {
 	if len(findings) != 1 || findings[0].Code != "cel.check.output_type" || findings[0].Message != want {
 		t.Fatalf("findings %s", stdout)
 	}
+	assertExpressionFinding(t, findings[0])
 }
 
 // Each kind of slot has its own output type: a list of strings, a string, and bool.

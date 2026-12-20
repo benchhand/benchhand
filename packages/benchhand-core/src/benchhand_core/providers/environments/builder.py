@@ -1,0 +1,593 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The uv build lifecycle (spec 010, FR-030, FR-034, FR-035, FR-038, FR-075; research R9; critique C6; security
+review S3 and S6).
+
+``EnvironmentBuilder.build`` resolves a provider's dependencies, or takes the manifest's lock, into a resolved set
+and its environment key, then builds the key's folder once:
+
+1. ``uv python find`` names the interpreter, and a probe reads its exact version and platform tag. A lock is used as
+   it is. Without one, ``uv pip compile --generate-hashes`` resolves the dependencies, and the index and find-links
+   it used are part of the set it writes, so the key covers them.
+2. ``fcntl.flock`` on ``<cache>/envs/<key>.lock`` gives one build per key across threads and servers. A caller that
+   waits for it then finds the finished folder and builds nothing. The holder removes the partial folders of a
+   killed build of the key, whose lock was free, before it builds.
+3. ``uv venv --relocatable`` and ``uv pip sync --require-hashes`` build ``<cache>/envs/<key>.partial-<random>``, the marker is
+   written last inside it, and one rename makes it ``<cache>/envs/<key>``. A folder is finished or absent. The
+   venv is relocatable, so the scripts that installs put in it still run from the folder the rename gives it. The
+   lock is held by the supervisor of each tool too, so it is released only once the tool's group is gone, even
+   if the builder is killed. Both bounds are checked when the lock is taken and again before the rename.
+
+A failed build is ``provider-environment-failed`` with the end of the build output, cut at the stderr tail's limit
+and held as written (FR-073): the provider's hooks are UNKNOWN through it, and no other provider is touched. A time
+limit or a lock wait that passes, or a cancel, ends the build's processes, removes its partial folder and leaves the
+warm-up state ``stopped``; any other failure leaves it ``finished``, with the failure (data-model, EnvironmentState).
+
+The two limits are the registry's ``providers.build_timeout_s`` and ``providers.build_lock_wait_s``. The time limit
+bounds the resolution and the build each, all the tools of a phase together. The lock wait is not counted in it.
+
+A locked provider that is rebuilt after its folder was deleted gets the same key, because the key reads only the
+lock. An unlocked provider is resolved again on every call, so a rebuild may give another key: the result then
+carries ``changed_from``, the key this builder last returned for that provider's same declared inputs, and the host
+logs the change. Only a finished call is remembered, and one provider's history is never another's.
+
+Pinned files (FR-071, T021): after the install and before the marker, each file of the request is downloaded into
+``<partial>/files/<name>`` and kept only when its sha256 matches (``downloads.py``). The key covers the files' names
+and digests, and each download has the registry's ``providers.download_timeout_s`` and ``providers.download_max_bytes``.
+Each download ends by the earlier of its own time limit and the build's. A manifest whose file names differ only
+in case fails before anything is built. A download that fails or mismatches is a failed build; one past the byte cap
+or the time limit, or cancelled, leaves the state ``stopped`` (FR-075).
+
+Build steps (spec 015, FR-059): a ``freecad`` environment's key is made by spec 015, and its build adds steps of
+its own, a ``BuildSteps`` the resolved build carries. They run inside the partial folder after the files are
+downloaded and before the marker, under the build's lock, deadline and cancel (``StepContext``). A step that raises
+fails the build, which removes its partial folder and writes no marker. The resolved build names the folders the
+steps make (``ResolvedBuild.layout``), and a found folder that lacks one is rebuilt, never reused.
+
+Not here: the checks of a lock's path and sha256 (T022). The caller reads the lock
+once, checks it and gives its text.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import logging
+import os
+import shutil
+import sysconfig
+import tempfile
+import threading
+import time
+from collections.abc import Sequence
+from contextlib import contextmanager, suppress
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal, Protocol
+
+from benchhand_contracts.models.provider.manifest_schema import PinnedFile
+
+from benchhand_core.config.provider_limits import ENTRIES
+from benchhand_core.providers import sinks
+from benchhand_core.providers.diagnostics import PROVIDER_ENVIRONMENT_FAILED, ProviderFailure
+from benchhand_core.providers.environments.downloads import DownloadFailed, DownloadOverCap, download_pinned
+from benchhand_core.providers.environments.key import (
+    EnvironmentKey,
+    FreecadKeyInputs,
+    PinnedFileRef,
+    ResolvedDistribution,
+    environment_key,
+)
+from benchhand_core.providers.environments.lock import ResolvedSetError, parse_resolved_set
+from benchhand_core.providers.environments.runner import (
+    POLL_SECONDS,
+    Bounds,
+    ProgressCallback,
+    ToolStopped,
+    run_tool,
+)
+from benchhand_core.providers.environments.store import (
+    FILES_FOLDER,
+    environments_folder,
+    locate_environment,
+    write_marker,
+)
+
+log = logging.getLogger("benchhand.providers")
+
+# The registry's defaults; STUB(bhn-ut5o): the resolved values later. A caller passes the resolved ones.
+BUILD_TIMEOUT_SECONDS = float(ENTRIES["providers.build_timeout_s"].default)
+LOCK_WAIT_SECONDS = float(ENTRIES["providers.build_lock_wait_s"].default)
+DOWNLOAD_TIMEOUT_SECONDS = float(ENTRIES["providers.download_timeout_s"].default)
+DOWNLOAD_MAX_BYTES = int(ENTRIES["providers.download_max_bytes"].default)
+TAIL_BYTES = int(ENTRIES["providers.stderr_tail_bytes"].default)
+FILES_ONLY_INTERPRETER = "freecad"
+"""What the key of a files-only ``freecad`` environment holds where a ``uv`` one holds its interpreter's version."""
+DEFAULT_INDEX = "https://pypi.org/simple"
+"""The index uv uses when nothing configures one: the effective default of a lock that names none (FR-030)."""
+MAX_TAIL_BYTES = sinks.LOG_BYTES
+"""The most of a build's output a failure carries, whatever tail a caller asks for."""
+PROGRESS_BYTES = sinks.PROGRESS_MESSAGE_BYTES
+"""The build progress line is cut like a ``$/progress`` message (FR-073)."""
+PROBE = "import sys, sysconfig; print('.'.join(map(str, sys.version_info[:3])), sysconfig.get_platform())"
+
+WarmState = Literal["missing", "running", "stopped", "finished"]
+"""An environment's warm-up state, spec 009's four values (FR-036, critique C5). A failed build leaves ``stopped`` or
+``finished``."""
+
+
+class EnvironmentBuildFailure(ProviderFailure):
+    """A failed build, as the host diagnostic ``provider-environment-failed``. ``state`` is the warm-up state it
+    leaves: ``stopped`` when a bound passed or the build was cancelled, else ``finished`` with this failure."""
+
+    def __init__(
+        self, message: str, *, state: WarmState, output: bytes = b"", tail_bytes: int = TAIL_BYTES
+    ) -> None:
+        shown = sinks.stderr_tail(output, _capped_tail(tail_bytes)).decode("utf-8") if output else ""
+        text = f"{message}\nthe build output ended with:\n{shown}" if shown else message
+        super().__init__(PROVIDER_ENVIRONMENT_FAILED, "infra.provider.environment_failed", text)
+        self.state: WarmState = state
+        if shown:
+            raw = shown.encode("utf-8")
+            log.warning(
+                "the end of the build output (%d bytes): %s",
+                len(raw),
+                shown,
+                extra={"build_output_bytes": len(raw)},
+            )
+
+
+def _capped_tail(tail_bytes: int) -> int:
+    return max(0, min(tail_bytes, MAX_TAIL_BYTES))
+
+
+@dataclass(frozen=True)
+class BuildRequest:
+    """What one provider's environment is built from: its ``requires-python``, its declared dependencies and the
+    text of its lock, or None for a provider that ships none, and the pinned files its manifest lists."""
+
+    provider: str
+    requires_python: str
+    dependencies: tuple[str, ...]
+    lock: str | None = None
+    files: tuple[PinnedFile, ...] = ()
+
+    def file_refs(self) -> tuple[PinnedFileRef, ...]:
+        return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
+
+
+@dataclass(frozen=True)
+class BuiltEnvironment:
+    """A finished environment: its key and folder, whether this call built it, and the key an unlocked provider
+    resolved to the last time when that was another one."""
+
+    key: EnvironmentKey
+    path: Path
+    built: bool
+    changed_from: EnvironmentKey | None = None
+
+
+@dataclass(frozen=True)
+class StepContext:
+    """What a build step runs under: the ``uv`` the builder found, the folder tools start in, the build's bounds
+    (its deadline and cancel) and the deadline itself on the monotonic clock."""
+
+    uv: str
+    cwd: Path
+    bounds: Bounds
+    held_fds: tuple[int, ...] = ()
+    """The build lock's descriptor: a tool a step starts keeps it open until its group is gone, as the builder's own."""
+
+    @property
+    def cancel(self) -> threading.Event:
+        return self.bounds.cancel
+
+    @property
+    def due(self) -> float:
+        return self.bounds.due
+
+
+class BuildSteps(Protocol):
+    """The steps a kind adds to a build: called with the partial folder, before its marker is written. A failure is
+    an ``EnvironmentBuildFailure``; ``ToolStopped`` ends the build as a stopped one."""
+
+    def __call__(self, partial: Path, context: StepContext) -> None: ...
+
+
+@dataclass(frozen=True)
+class ResolvedBuild:
+    """A request resolved to its environment key: the resolved set as the text ``uv pip sync`` reads, the same set
+    parsed into ``distributions``, and the interpreter. ``build_resolved`` builds it."""
+
+    request: BuildRequest
+    key: EnvironmentKey
+    text: str
+    interpreter: str
+    distributions: tuple[ResolvedDistribution, ...]
+    files: tuple[PinnedFile, ...] = ()
+    files_only: bool = False
+    """A ``freecad`` environment: a folder for the pinned files and the marker, with no uv environment in it."""
+    steps: BuildSteps | None = None
+    """The steps of spec 015's build, run in the folder after the files."""
+    layout: tuple[str, ...] = ()
+    """The folders the steps make, relative to the environment: a folder without one of them isn't reused."""
+
+    def file_refs(self) -> tuple[PinnedFileRef, ...]:
+        return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
+
+
+@dataclass
+class _Call:
+    """One ``build`` call: its cancel flag, the tail and progress its tools use, and the time limit of the phase
+    under way, which ``begin`` starts."""
+
+    cancel: threading.Event
+    progress: ProgressCallback | None
+    tail_bytes: int
+    phase_seconds: float
+    due: float = 0.0
+    lock_fd: int | None = None
+    """The build lock's descriptor while it is held: each tool's supervisor keeps it open until its group is gone."""
+
+    def begin(self) -> None:
+        """Start a phase, the resolution or the build: its tools together get the time limit."""
+        self.due = time.monotonic() + self.phase_seconds
+
+    def check(self) -> None:
+        """Raise ``ToolStopped`` when a bound has passed: the cancel, or the phase's time limit."""
+        if (reason := self.bounds().stop_reason()) is not None:
+            raise ToolStopped(reason, b"")
+
+    def bounds(self) -> Bounds:
+        return Bounds(self.due, self.cancel)
+
+
+@dataclass
+class EnvironmentBuilder:
+    """Builds environments under ``cache``, with the ``uv`` found once at the server's start (T022)."""
+
+    uv: str
+    cache: Path
+    default_index: str = DEFAULT_INDEX
+    build_timeout_s: float = BUILD_TIMEOUT_SECONDS
+    lock_wait_s: float = LOCK_WAIT_SECONDS
+    download_timeout_s: float = DOWNLOAD_TIMEOUT_SECONDS
+    download_max_bytes: int = DOWNLOAD_MAX_BYTES
+    tail_bytes: int = TAIL_BYTES
+    _last_keys: dict[tuple[str, str, tuple[str, ...]], EnvironmentKey] = field(
+        default_factory=dict, repr=False
+    )
+    _history_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+
+    def build(
+        self,
+        request: BuildRequest,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel: threading.Event | None = None,
+    ) -> BuiltEnvironment:
+        """The finished environment of ``request``, built when it isn't there. Raises ``EnvironmentBuildFailure``,
+        which says the warm-up state it leaves."""
+        resolved = self.resolve(request, progress=progress, cancel=cancel)
+        return self.build_resolved(resolved, progress=progress, cancel=cancel)
+
+    def resolve(
+        self,
+        request: BuildRequest,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel: threading.Event | None = None,
+    ) -> ResolvedBuild:
+        """The key of ``request`` and what its build installs, under the time limit: it builds nothing. Raises
+        ``EnvironmentBuildFailure``."""
+        call, envs = self._begin(progress, cancel)
+        try:
+            return self._resolve(request, call, envs)
+        except ToolStopped as stopped:
+            raise _stopped(stopped, call) from None
+
+    def build_resolved(
+        self,
+        resolved: ResolvedBuild,
+        *,
+        progress: ProgressCallback | None = None,
+        cancel: threading.Event | None = None,
+    ) -> BuiltEnvironment:
+        """The finished environment of ``resolved``, built under the key's lock when it isn't there. Raises
+        ``EnvironmentBuildFailure``."""
+        call, envs = self._begin(progress, cancel)
+        try:
+            with _build_lock(envs / f"{resolved.key}.lock", self.lock_wait_s, call.cancel) as held:
+                call.lock_fd = held
+                path, built = self._ensure(resolved, call, envs)
+        except ToolStopped as stopped:
+            raise _stopped(stopped, call) from None
+        return BuiltEnvironment(resolved.key, path, built, self._note_key(resolved.request, resolved.key))
+
+    @staticmethod
+    def resolve_files_only(request: BuildRequest) -> ResolvedBuild:
+        """The key of the ``freecad`` kind's environment of ``request``: a folder that holds the pinned files and
+        the marker (FR-032, FR-071). It runs no process. The files don't depend on the FreeCAD that runs the
+        provider, so the key covers the platform and the files' names and digests; the addons and the lock that
+        spec 015's build puts in the folder are its own inputs. Raises ``EnvironmentBuildFailure``."""
+        _refuse_aliases(request.files)
+        try:
+            key = environment_key(FILES_ONLY_INTERPRETER, sysconfig.get_platform(), (), request.file_refs())
+        except ValueError as error:
+            raise EnvironmentBuildFailure(f"the files can't be keyed: {error}", state="finished") from None
+        return ResolvedBuild(request, key, "", "", (), request.files, files_only=True)
+
+    @staticmethod
+    def resolve_freecad(  # noqa: PLR0913 - the request and spec 015's inputs, each keyword-only
+        request: BuildRequest,
+        *,
+        freecad_version: str,
+        platform: str,
+        packages: tuple[ResolvedDistribution, ...],
+        inputs: FreecadKeyInputs,
+        steps: BuildSteps,
+        layout: tuple[str, ...] = (),
+    ) -> ResolvedBuild:
+        """The key and steps of a ``freecad`` environment of spec 015: spec 010's key over FreeCAD's version and
+        platform, the lock's packages and the pinned files, with ``inputs`` added (FR-024, FR-059). ``layout``
+        names the folders the steps make, which a found folder must hold to be reused. It runs no process. Raises
+        ``EnvironmentBuildFailure``."""
+        _refuse_aliases(request.files)
+        try:
+            key = environment_key(freecad_version, platform, packages, request.file_refs(), freecad=inputs)
+        except ValueError as error:
+            raise EnvironmentBuildFailure(
+                f"the environment can't be keyed: {error}", state="finished"
+            ) from None
+        return ResolvedBuild(
+            request, key, "", "", packages, request.files, files_only=True, steps=steps, layout=layout
+        )
+
+    def found(self, resolved: ResolvedBuild) -> BuiltEnvironment | None:
+        """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
+        nothing."""
+        ready = locate_environment(
+            resolved.key, resolved.file_refs(), cache=self.cache, layout=resolved.layout
+        ).found
+        if ready is None:
+            return None
+        return BuiltEnvironment(
+            resolved.key, ready.path, False, self._note_key(resolved.request, resolved.key)
+        )
+
+    def _begin(self, progress: ProgressCallback | None, cancel: threading.Event | None) -> tuple[_Call, Path]:
+        call = _Call(
+            cancel or threading.Event(),
+            self._capped(progress),
+            _capped_tail(self.tail_bytes),
+            self.build_timeout_s,
+        )
+        envs = environments_folder(self.cache)
+        envs.mkdir(parents=True, exist_ok=True)
+        call.begin()
+        return call, envs
+
+    @staticmethod
+    def _capped(progress: ProgressCallback | None) -> ProgressCallback | None:
+        if progress is None:
+            return None
+        return lambda line: progress(sinks.cap(line, PROGRESS_BYTES))
+
+    def _note_key(self, request: BuildRequest, key: EnvironmentKey) -> EnvironmentKey | None:
+        """Remember the key this call returned for an unlocked provider's declared inputs, and give the one it
+        returned last time when that differs. The history is per provider and changes under a lock."""
+        if request.lock is not None:
+            return None
+        declared = (request.provider, request.requires_python, request.dependencies)
+        with self._history_lock:
+            earlier = self._last_keys.get(declared)
+            self._last_keys[declared] = key
+        if earlier is None or earlier == key:
+            return None
+        log.warning(
+            "provider %s has no lock and resolved another set: its environment key changed from %s to %s",
+            request.provider,
+            earlier,
+            key,
+            extra={"provider_environment_key": key.digest},
+        )
+        return earlier
+
+    def _resolve(self, request: BuildRequest, call: _Call, envs: Path) -> ResolvedBuild:
+        """The key, the resolved set and the interpreter of ``request``."""
+        _refuse_aliases(request.files)
+        interpreter = self._interpreter(request.requires_python, call, envs)
+        version, platform = self._probe(interpreter, call, envs)
+        text = request.lock if request.lock is not None else self._compile(request, interpreter, call, envs)
+        try:
+            resolved = parse_resolved_set(text, default_index=self.default_index)
+            key = environment_key(version, platform, resolved, request.file_refs())
+        except (ResolvedSetError, ValueError) as error:
+            raise EnvironmentBuildFailure(
+                f"the resolved set can't be keyed: {error}", state="finished"
+            ) from None
+        return ResolvedBuild(request, key, text, interpreter, resolved, request.files)
+
+    def _run(self, command: Sequence[str], call: _Call, envs: Path, *, show: bool = False) -> bytes:
+        """A build tool's output once it succeeds. A tool that fails, or can't start, is a failed build."""
+        try:
+            code, output = run_tool(
+                command,
+                cwd=envs,
+                bounds=call.bounds(),
+                tail_bytes=call.tail_bytes,
+                progress=call.progress if show else None,
+                held_fds=() if call.lock_fd is None else (call.lock_fd,),
+            )
+        except OSError as error:
+            raise EnvironmentBuildFailure(f"can't run {command[0]!r}: {error}", state="finished") from None
+        if code != 0:
+            raise EnvironmentBuildFailure(
+                f"{Path(command[0]).name} {command[1]} ended with status {code}",
+                state="finished",
+                output=output,
+                tail_bytes=call.tail_bytes,
+            )
+        return output
+
+    def _interpreter(self, requires_python: str, call: _Call, envs: Path) -> str:
+        output = self._run([self.uv, "python", "find", requires_python], call, envs)
+        path = output.decode("utf-8", "replace").strip().splitlines()
+        if not path:
+            raise EnvironmentBuildFailure(f"no Python satisfies {requires_python!r}", state="finished")
+        return path[-1].strip()
+
+    def _probe(self, interpreter: str, call: _Call, envs: Path) -> tuple[str, str]:
+        """The interpreter's exact version and its platform tag, both part of the key. The probe runs isolated
+        (``-I``: no ``PYTHONPATH``, no user site, no current folder on the path), without ``site`` (``-S``: no
+        ``.pth`` hook or ``sitecustomize`` of the interpreter's own site-packages) and writes no bytecode (``-B``),
+        so no startup code of the user's, the project's or the interpreter's runs in it and it writes nothing
+        outside the cache."""
+        words = (
+            self._run([interpreter, "-I", "-S", "-B", "-c", PROBE], call, envs)
+            .decode("utf-8", "replace")
+            .split()
+        )
+        if len(words) != 2:
+            raise EnvironmentBuildFailure(
+                "the interpreter reported no version and platform", state="finished"
+            )
+        return words[0], words[1]
+
+    def _compile(self, request: BuildRequest, interpreter: str, call: _Call, envs: Path) -> str:
+        """Resolve the declared dependencies, with the hashes of the wheels, the index and the find-links."""
+        with tempfile.TemporaryDirectory(prefix="benchhand-resolve-") as scratch:
+            declared, resolved = Path(scratch, "requirements.in"), Path(scratch, "resolved.txt")
+            declared.write_text("".join(f"{line}\n" for line in request.dependencies), encoding="utf-8")
+            command = [self.uv, "pip", "compile", str(declared), "--generate-hashes", "--no-header"]
+            command += ["--emit-index-url", "--emit-find-links", "--python", interpreter, "-o", str(resolved)]
+            self._run(command, call, envs, show=True)
+            return resolved.read_text(encoding="utf-8")
+
+    def _ensure(self, plan: ResolvedBuild, call: _Call, envs: Path) -> tuple[Path, bool]:
+        """Under the key's lock: the finished folder, found or built."""
+        call.begin()
+        call.check()  # a cancelled build never answers, not even with a finished folder
+        key = plan.key
+        lookup = locate_environment(key, plan.file_refs(), cache=self.cache, layout=plan.layout)
+        if (found := lookup.found) is not None:
+            return found.path, False
+        for leftover in envs.glob(f"{key}.partial-*"):  # the lock is ours: no other build of the key is live
+            _remove(leftover)
+        partial = envs / f"{key}.partial-{os.urandom(4).hex()}"
+        try:
+            self._install(plan, partial, call, envs)
+            call.check()  # a sync that ended after a bound passed doesn't publish
+            final = envs / key.digest
+            _remove(final)  # a folder the marker, layout or file check refused
+            partial.rename(final)
+        except BaseException:
+            _remove(partial)
+            raise
+        return final, True
+
+    def _install(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:
+        if plan.files_only:
+            partial.mkdir()
+        else:
+            self._sync(plan, partial, call, envs)
+        self._download(plan, partial, call)
+        if plan.steps is not None:
+            held = () if call.lock_fd is None else (call.lock_fd,)
+            plan.steps(partial, StepContext(self.uv, partial.parent, call.bounds(), held))
+        write_marker(partial, plan.key)  # last: a folder without it isn't finished
+
+    def _sync(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:
+        self._run(
+            [self.uv, "venv", "--relocatable", "--python", plan.interpreter, str(partial)],
+            call,
+            envs,
+            show=True,
+        )
+        with tempfile.TemporaryDirectory(prefix="benchhand-sync-") as scratch:
+            pinned = Path(scratch, "requirements.txt")
+            pinned.write_text(plan.text, encoding="utf-8")
+            command = [self.uv, "pip", "sync", "--python", str(partial / "bin" / "python")]
+            self._run([*command, "--require-hashes", str(pinned)], call, envs, show=True)
+
+    def _download(self, plan: ResolvedBuild, partial: Path, call: _Call) -> None:
+        """Each pinned file into the folder's ``files``, kept only on a sha256 match. Each download ends by the
+        earlier of its own time limit and the build's; a cancel or a passed limit raises ``ToolStopped``."""
+        if not plan.files:
+            return
+        folder = partial / FILES_FOLDER
+        folder.mkdir()
+        for pinned in plan.files:
+            call.check()
+            try:
+                download_pinned(
+                    pinned,
+                    folder,
+                    timeout_s=self.download_timeout_s,
+                    max_bytes=self.download_max_bytes,
+                    cancel=call.cancel,
+                    build_due=call.due,
+                )
+            except DownloadFailed as failure:
+                state: WarmState = "stopped" if isinstance(failure, DownloadOverCap) else "finished"
+                raise EnvironmentBuildFailure(str(failure), state=state) from None
+
+
+def _refuse_aliases(files: tuple[PinnedFile, ...]) -> None:
+    """Fail a manifest with two file names that are one name when case is ignored: on a case-insensitive file
+    system, one would land on the other."""
+    seen: dict[str, str] = {}
+    for pinned in files:
+        if (other := seen.get(pinned.name.casefold())) is not None:
+            raise EnvironmentBuildFailure(
+                f"the pinned files {other} and {pinned.name} have the same name when case is ignored",
+                state="finished",
+            )
+        seen[pinned.name.casefold()] = pinned.name
+
+
+def _stopped(stopped: ToolStopped, call: _Call) -> EnvironmentBuildFailure:
+    return EnvironmentBuildFailure(
+        stopped.reason, state="stopped", output=stopped.output, tail_bytes=call.tail_bytes
+    )
+
+
+def _remove(path: Path) -> None:
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        with suppress(FileNotFoundError):
+            path.unlink()
+
+
+@contextmanager
+def _build_lock(  # noqa: ANN202 - a generator context
+    path: Path, wait_seconds: float, cancel: threading.Event
+):
+    """Hold ``flock`` on ``path``, waiting up to ``wait_seconds``, and give its descriptor. A cancel is checked
+    before each try, and the wait limit before each try after the first, so a cancelled caller never takes the lock
+    and one that waited too long doesn't either. Either is a failed build that leaves the state ``stopped``."""
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        due = time.monotonic() + wait_seconds
+        first = True
+        while True:
+            if cancel.is_set():
+                raise EnvironmentBuildFailure(
+                    "the build was cancelled while it waited for its lock", state="stopped"
+                )
+            if not first and time.monotonic() >= due:
+                raise EnvironmentBuildFailure(
+                    f"another build of this environment held its lock for more than {wait_seconds:g} s",
+                    state="stopped",
+                )
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                first = False
+                time.sleep(POLL_SECONDS)
+        yield descriptor
+    finally:
+        os.close(descriptor)  # closing releases the flock, unless a supervisor still holds the description

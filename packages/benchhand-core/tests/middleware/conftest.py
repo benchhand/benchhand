@@ -11,13 +11,13 @@ from typing import Any
 
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common.finding_schema import Finding
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.middleware.registry import ToolSchemas
@@ -44,7 +44,7 @@ def no_argument_schemas(name: str) -> ToolSchemas:
     )
 
 
-def assert_findings_match_contract(found: Sequence[BenchhandFinding]) -> None:
+def assert_findings_match_contract(found: Sequence[Finding]) -> None:
     """Each of ``found``, serialized as the chain sends it, matches common/finding.schema.json."""
     assert found
     for finding in found:
@@ -56,12 +56,10 @@ def encoded(arguments: Any) -> bytes:
     return json.dumps(arguments).encode("utf-8")
 
 
-def tool_descriptor(
-    name: str, access: Access = Access.read, flag: str | None = None
-) -> BenchhandToolDescriptorProvisional:
+def tool_descriptor(name: str, access: Access = Access.read, flag: str | None = None) -> ToolDescriptor:
     """A descriptor that passes the descriptor checks for ``access``."""
     read = access is Access.read
-    return BenchhandToolDescriptorProvisional(
+    return ToolDescriptor(
         name=name,
         title=name,
         description=f"The tool {name}.",
@@ -74,7 +72,7 @@ def tool_descriptor(
     )
 
 
-def write_registry(folder: Path, *descriptors: BenchhandToolDescriptorProvisional) -> Path:
+def write_registry(folder: Path, *descriptors: ToolDescriptor) -> Path:
     """A generated-registry folder: ``registry.json`` with one entry per descriptor, and each entry's bundled
     input and output schemas beside it. The entries name the ``NoArguments`` and ``NoPayload`` contracts; the
     bundled input schema has one property, ``value``, for the key field check, and every envelope passes the

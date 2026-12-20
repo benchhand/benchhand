@@ -27,7 +27,6 @@ from benchhand_core.middleware.descriptors import (
 )
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE
-from jsonschema.protocols import Validator
 from referencing import Registry
 
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
@@ -68,7 +67,7 @@ def _examples(contract: str) -> list[Any]:
     return copy.deepcopy(_published(contract)["examples"])
 
 
-def _bundle(name: str, side: str) -> Validator:
+def _bundle(name: str, side: str) -> ContractValidator:
     """A validator for the tool's bundled ``input`` or ``output`` schema alone, as a host reads it."""
     bundle = json.loads((TOOLS / f"{name}.{side}.schema.json").read_text())
     return ContractValidator(bundle, registry=Registry())
@@ -124,7 +123,7 @@ FAILED_RESULTS = {
 
 
 # The version of each contract that isn't at 0.1.0: the stamp requires its transition from 0.2.0.
-VERSION_OF = {"record/recheck-stamp.schema.json": "0.2.0"}
+VERSION_OF = {"record/recheck-stamp.schema.json": "0.2.0", "record/change-impact.schema.json": "0.2.0"}
 
 
 def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versions() -> None:

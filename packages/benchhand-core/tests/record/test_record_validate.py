@@ -20,7 +20,7 @@ import pytest
 import yaml
 from benchhand_contracts import validate as validate_contract
 from benchhand_contracts.models.flow.flow_schema import (
-    BenchhandFlowDefinitionFlowYamlProvisional as FlowDefinition,
+    Flow as FlowDefinition,
 )
 from benchhand_contracts.models.record.assembly_schema import Role
 from benchhand_contracts.models.record.common_schema import Stage
@@ -112,7 +112,24 @@ def test_the_shipped_flow_gives_the_data_model_stage_outputs() -> None:
     assert SHIPPED_OUTPUTS == DATA_MODEL_STAGE_OUTPUTS
 
 
-@pytest.mark.parametrize("stage", list(Stage))
+@pytest.mark.parametrize(
+    "stage",
+    [
+        Stage.ground,
+        Stage.intent,
+        Stage.specify,
+        Stage.concept,
+        Stage.layout,
+        Stage.parts,
+        Stage.detail,
+        Stage.bom,
+        Stage.analysis,
+        Stage.critique,
+        Stage.reconcile,
+        Stage.design_freeze,
+        Stage.release,
+    ],
+)
 def test_the_lamp_arm_record_gives_no_finding_at_any_stage_on_the_shipped_flow(
     lamp_arm: Path, stage: Stage
 ) -> None:
@@ -180,6 +197,7 @@ def test_the_producing_stage_comes_from_the_stage_output_map_not_from_validate(t
     assert validate(at_stage(template, Stage.layout), stage_outputs=late) == []
     assert found(validate(at_stage(template, Stage.release), stage_outputs=late)) == {
         ("record.missing", "design/assembly.yaml", None),
+        ("record.check_skipped", "design/assembly.yaml", None),  # the torque-path check, named once (FR-027)
         NO_PARTS,
     }
 
@@ -1992,7 +2010,8 @@ def test_us4_a_hold_whose_cure_temperature_has_no_datasheet_source_is_cure_unsou
 
 def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) -> None:
     """FR-025 (fail closed): a known duration that is no time, here a temperature, isn't left unknown for validate to
-    pass: it gives the one `intent.schema` error at assembly.yaml, and the message quotes no value."""
+    pass. The contract refuses it first (FR-053): validate gives the one `record.unit_dimension_mismatch` error at
+    assembly.yaml, which names the duration, the unit and the dimension that the field takes."""
 
     def wrong(assembly: dict[str, Any]) -> None:
         cure_hold(DATASHEET_SOURCE)(assembly)
@@ -2001,10 +2020,11 @@ def test_a_hold_duration_in_no_time_unit_is_refused_by_validate(lamp_arm: Path) 
     edit(lamp_arm, "assembly.yaml", wrong)
     findings = [finding for finding in validate(lamp_arm) if finding.code != "record.check_skipped"]
     assert [(finding.code, finding.severity, finding.path) for finding in findings] == [
-        ("intent.schema", Severity.error, "design/assembly.yaml")
+        ("record.unit_dimension_mismatch", Severity.error, "design/assembly.yaml")
     ]
-    assert "duration" in findings[0].message
-    assert "deg_C" not in findings[0].message
+    assert findings[0].message.endswith(
+        "/duration: unit 'deg_C' is a temperature unit, and the field takes time"
+    )
 
 
 def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm: Path) -> None:
@@ -2026,9 +2046,11 @@ def test_a_hold_with_a_reversed_duration_interval_is_a_blocking_finding(lamp_arm
     assert "10" not in findings[0].message
 
 
-def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_receiver(lamp_arm: Path) -> None:
+def test_an_assembly_frame_direction_of_a_rotated_receiver_gives_no_warning(lamp_arm: Path) -> None:
     """Spec 006 US8 scenario 3 (FR-028): base_sub turns the base plate LMP-0001 90 degrees about a diagonal, so
-    the bushing step's direction, -Z, is an assembly axis and none of the plate's. It warns and never blocks."""
+    the bushing step's direction, -Z, is an assembly axis and none of the plate's. FR-028 as amended: the record
+    can't tell that from a correct model-frame direction, so there is no direction-frame finding; IR-220's access
+    check is the replacement."""
     for pn in ("LMP-0001", "LMP-0008"):
         part = lamp_arm / "design/parts" / pn / "part.yaml"
         part.write_text(part.read_text(encoding="utf-8") + "model_frame: part_local\n", encoding="utf-8")
@@ -2038,12 +2060,7 @@ def test_direction_frame_warns_on_an_assembly_frame_direction_of_a_rotated_recei
         assembly["subassemblies"][0]["placement"] = {"rotation": {"axis": [1, 1, 0], "angle_deg": 90}}
 
     edit(lamp_arm, "assembly.yaml", rotate_base)
-    [warning] = validate(lamp_arm)
-    assert (warning.code, warning.severity) == ("assembly.direction_frame", Severity.warning)
-    assert (warning.path, warning.pointer) == ("design/assembly.yaml", "/operations/0/direction")
-    assert warning.subject == "heat_set_base_bushing"
-    assert "receiving part's model frame" in warning.message
-    assert "LMP-0001" not in warning.message
+    assert validate(lamp_arm) == []
 
 
 def test_a_part_modelled_in_assembly_coordinates_is_placed_once_at_the_identity(lamp_arm: Path) -> None:
@@ -2450,13 +2467,30 @@ def test_an_explicit_occurrence_of_a_part_with_no_record_is_unknown_and_not_cate
     assert codes == ["assembly.unknown_part"]
 
 
-def test_the_template_placeholder_is_covered_by_no_parts_from_the_parts_stage_on(template: Path) -> None:
-    parts_stage = SHIPPED_OUTPUTS["parts/"]
-    order = list(Stage)
-    for stage in order:
-        findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
-        expected = ["record.no_parts"] if order.index(stage) >= order.index(parts_stage) else []
-        assert [finding.code for finding in findings] == expected
+@pytest.mark.parametrize(
+    ("stage", "codes"),
+    [
+        (Stage.ground, []),
+        (Stage.intent, []),
+        (Stage.specify, []),
+        (Stage.concept, []),
+        (Stage.layout, ["record.no_parts"]),
+        (Stage.parts, ["record.no_parts"]),
+        (Stage.detail, ["record.no_parts"]),
+        (Stage.bom, ["record.no_parts"]),
+        (Stage.analysis, ["record.no_parts"]),
+        (Stage.critique, ["record.no_parts"]),
+        (Stage.reconcile, ["record.no_parts"]),
+        (Stage.design_freeze, ["record.no_parts"]),
+        (Stage.release, ["record.no_parts"]),
+    ],
+)
+def test_the_template_placeholder_is_covered_by_no_parts_from_the_layout_stage_on(
+    template: Path, stage: Stage, codes: list[str]
+) -> None:
+    """The expected findings are listed by stage, not derived from the shipped flow or the stage order."""
+    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
+    assert [finding.code for finding in findings] == codes
 
 
 PART_BREAKS = {
@@ -2477,6 +2511,51 @@ def test_a_placed_part_whose_part_yaml_is_refused_gives_the_readers_error_and_no
     assert refusals
     assert {finding.severity for finding in refusals} == {Severity.error}
     assert "assembly.category_ambiguous" not in {finding.code for finding in findings}
+
+
+LOOSE_PN = "LMP-0018"
+
+
+def _place_loose(root: Path, role: str) -> None:
+    """One explicit occurrence `loose` of LOOSE_PN with `role`, in the arm subassembly."""
+
+    def place(assembly: dict[str, Any]) -> None:
+        assembly["occurrences"].append({"id": "loose", "PN": LOOSE_PN, "role": role})
+        assembly["subassemblies"][1]["occurrences"].append("@loose")
+
+    edit(root, "assembly.yaml", place)
+
+
+def _summary(findings: list[Finding]) -> list[tuple[str, str | None, str | None, str | None]]:
+    return [(f.code, f.path, f.pointer, f.subject) for f in findings]
+
+
+@pytest.mark.parametrize("role", ["kit", "tooling", "context"])
+def test_a_non_product_occurrence_with_no_part_record_gives_unknown_part_and_no_category_finding(
+    lamp_arm: Path, role: str
+) -> None:
+    """FR-051: the occurrence gets no category, so validate adds no `assembly.category_ambiguous`; the inventory's
+    finding names the fault."""
+    _place_loose(lamp_arm, role)
+    assert _summary(validate(lamp_arm)) == [
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN", LOOSE_PN)
+    ]
+
+
+@pytest.mark.parametrize("role", ["kit", "tooling", "context"])
+def test_a_non_product_occurrence_of_an_unread_part_gives_the_readers_error_and_no_category_finding(
+    lamp_arm: Path, role: str
+) -> None:
+    """FR-051: the part.yaml exists but doesn't read, so the occurrence gets no category; the reader's error
+    blocks, beside the inventory's finding."""
+    folder = lamp_arm / "design/parts" / LOOSE_PN
+    folder.mkdir()
+    (folder / "part.yaml").write_text("PN: [\n", encoding="utf-8")
+    _place_loose(lamp_arm, role)
+    assert _summary(validate(lamp_arm)) == [
+        ("record.unreadable", f"design/parts/{LOOSE_PN}/part.yaml", None, None),
+        ("assembly.unknown_part", "design/assembly.yaml", "/occurrences/3/PN", LOOSE_PN),
+    ]
 
 
 def test_the_role_findings_quote_no_identity(lamp_arm: Path) -> None:

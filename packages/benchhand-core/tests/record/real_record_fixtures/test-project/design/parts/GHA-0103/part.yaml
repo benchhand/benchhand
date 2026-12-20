@@ -1,0 +1,88 @@
+PN: GHA-0103
+rev: X1
+title: Shoulder screw ISO 7379 d1 5 l1 20 M4, stainless
+material: stainless steel
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-005
+- DR-006
+- DR-007
+procurement:
+  mode: catalog
+  manufacturer: J.W. Winco (Ganter group)
+  manufacturer_part_number: ISO 7379-5-M4-20-NI
+  designation: ISO 7379 shoulder screw d1 5 f9, l1 20, M4, AISI 304
+  specification:
+    reference: 'J.W. Winco ISO 7379 socket shoulder screws, stainless steel, with collar (catalogue page 1113)'
+    revision: 'no edition printed; PDF created 2024-02-09 (file metadata); downloaded 2026-11-27'
+    artifact: parts/GHA-0103/sources/jwwinco-7379n-p1113.pdf
+    url: https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf
+    sha256: 4da75e622c849b1541e999cba16d0f1f939885d5c6981695aca380e5d76ecf28
+  open:
+    supplier_part_number: no European distributor order code verified (source-fasteners)
+intent:
+  functions:
+  - function: rotating
+    description: 'Hinge pin: the hanger swings on its shoulder'
+    requirements:
+    - REQ-009
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    - REQ-007
+    - REQ-009
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: known
+        value: J.W. Winco ISO 7379-5-M4-20-NI
+        sources:
+        - &id001
+          kind: supplier
+          reference: J.W. Winco (a Ganter company) ISO 7379 stainless shoulder screws, catalogue p.1113 metric table
+          url: https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      specification:
+        status: known
+        value: d1 5 f9, l1 20 +0.25, d2 M4, head 9 x 4 mm, thread length 8 mm, hex 2.5 mm, AISI 304, shoulder ground
+        sources:
+        - *id001
+        basis: supplier_typical
+      ratings:
+        status: known
+        value: no maker load or torque rating; AISI 304 without a property class, so rated conservatively as A2-50 (Rm at least 500, Rp0.2 at
+          least 210 N/mm2; Bossard p.37 notes unmarked parts often only reach A2-50); the 5 mm shoulder in double shear is far above the 45 N
+          hinge load; tighten snug only, as the maker limits torque by the small shoulder bearing area
+        sources:
+        - &id002
+          kind: supplier
+          reference: J.W. Winco ISO 7379 stainless shoulder screws, catalogue p.1113
+          url: https://live-catalog.jwwinco.com/pdf/winco/us/7379n.pdf
+          accessed: '2026-11-24'
+        - kind: datasheet
+          reference: Bossard Stainless steel fasteners, 01-2025, p.37
+          url: https://assets.eu.ctfassets.net/0vp0u5uh75zd/4x0XlZ4jmVDayHkCwm6bJa/9e75bd94ce96f715cfaf56a06860ebc5/029_038_Stainless_steel_fasteners_Fastening_EN_01_2025.pdf
+          accessed: '2026-11-24'
+        basis: supplier_typical
+      availability:
+        status: known
+        value: J.W. Winco (US) ISO 7379-5-M4-20-NI; no EU private-buyer source verified on 2026-11-24 (Ganter returned HTTP 403; Fabory family
+          51044 lists M5, not M4)
+        sources:
+        - *id002
+        basis: supplier_typical
+model_frame: part_local

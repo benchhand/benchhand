@@ -10,8 +10,9 @@ families read and write files the same way. Then come the random combinations of
 runnable tool of its family with its seed arguments on a fresh damaged copy, through the debug entry (FR-034, O1 to
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
-no runnable tool skips, naming each tool's reason; any other missing tool fails. Today only the ``recheck`` family
-runs: ``recheck.verify`` and ``recheck.stamp``."""
+no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
+(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.read`` and ``record.write_decision``),
+the ``result`` family (``result.retrieve``) and the ``version`` family (``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -42,9 +43,11 @@ from release_eval.tree_states import (
     Expect,
     ExpectedOutcome,
     Prepare,
+    Prepared,
     TreeDamage,
     TreeStateCell,
     damage_combinations,
+    fresh_copy,
 )
 from test_f01_tool_arguments import ENTRIES, OFF_FLAGS, STUB_BEADS, TOOLS, is_admin, seed_arguments
 
@@ -59,12 +62,17 @@ ARGUMENTS = {tool: json.dumps(seed_arguments(tool)) for tool in TOOLS}
 LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
 STRAY_FILE = "recheck.stray_file"
 NOT_STAGED = "recheck.decision_not_staged"
+NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
+"""``version.verify`` on the seeded project, which has no sealed version; it reads no part file and no stamp and
+takes no lock, so no damage reaches it."""
 
 
 def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     """The literal result of a recheck tool on an F6 example, from the damages it names. A content damage to the
     stamp is ``recheck.malformed`` for verify. A temporary file under ``design/`` is a stray file, which fails a
     verify and refuses a stamp. A stale lock is reclaimed, and no other damage reaches the tools."""
+    if tool == "version.verify":
+        return NOT_SEALED
     damages = [(DamageKind(item["kind"]), item.get("file", "")) for item in value["damages"]]
     lost = any(file == STAMP_FILE and kind in CONTENT_DAMAGES for kind, file in damages)
     stray = any(
@@ -78,6 +86,30 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         return ExpectedOutcome("ok", (), verdict="pass")
     if tool == "recheck.stamp":
         return ExpectedOutcome("refused", (STRAY_FILE if stray else NOT_STAGED,))
+    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
+    # reaches either.
+    # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
+    if tool in {"evidence.assess", "evidence.digest"}:
+        return ExpectedOutcome("error", ("evidence.version_unknown",))
+    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
+    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
+    if tool == "record.validate":
+        return ExpectedOutcome(
+            "ok",
+            (
+                "decision.transition_undeclared",
+                "decision.approval_missing",
+                "chain.provenance.input_outside_roots",
+            ),
+            verdict="fail",
+            path="design/decisions/DR-099-ground-gate.md",
+        )
+    if tool in {"record.read", "record.write_decision"}:
+        return ExpectedOutcome("ok", ())
+    if (
+        tool == "result.retrieve"
+    ):  # the seed's handle names no saved result in a fresh worker, whatever is damaged
+        return ExpectedOutcome("refused", ("envelope.handle_unknown",))
     raise AssertionError(f"no intended result for {tool}")
 
 
@@ -259,13 +291,19 @@ def assert_clean(cell: FuzzCell, round_dir: Path) -> None:
 def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> None:
     assert FAMILIES == [
         "config",
+        "contracts",
         "env",
+        "evidence",
         "flow",
         "jobs",
+        "model",
+        "project",
         "provider",
         "recheck",
+        "record",
         "result",
         "rules",
+        "sdk",
         "selection",
         "version",
     ]
@@ -277,17 +315,34 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
         "stale_lock",
         "half_written_temporary",
     ]
-    assert len(MATRIX_CASES) == 60
+    assert len(MATRIX_CASES) == 96
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_family_runs_on_debug_today(f06_context: TreeContext) -> None:
-    assert f06_context.families.runnable == {"recheck": ("recheck.stamp", "recheck.verify")}
+def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
+    f06_context: TreeContext,
+) -> None:
+    assert f06_context.families.runnable == {
+        "evidence": ("evidence.assess", "evidence.digest"),
+        "recheck": ("recheck.stamp", "recheck.verify"),
+        "record": ("record.read", "record.validate", "record.write_decision"),
+        "result": ("result.retrieve",),
+        "version": ("version.verify",),
+    }
+
+
+# The `unreadable` damage is `chmod 000`, which root reads through: on a runner that runs as root (the self-hosted pool)
+# the file stays readable and the damage does not exist.
+ROOT_READS_ANY_FILE = pytest.mark.skipif(
+    os.geteuid() == 0, reason="root reads any file, so chmod 000 damages nothing"
+)
 
 
 @pytest.mark.parametrize("case", MATRIX_CASES)
 def test_f06_matrix_cell(case: str, f06_run: FuzzRun, f06_context: TreeContext, round_dir: Path) -> None:
     kind, family = case.split("/")[1:]
+    if kind == DamageKind.unreadable and os.geteuid() == 0:
+        pytest.skip("root reads any file, so chmod 000 damages nothing")
     f06_context.families.require(family)
     cell = f06_run.cell(case)
 
@@ -296,6 +351,7 @@ def test_f06_matrix_cell(case: str, f06_run: FuzzRun, f06_context: TreeContext, 
     assert_clean(cell, round_dir)
 
 
+@pytest.mark.fuzz_generation
 def test_f06_random_combinations(
     f06_run: FuzzRun, f06_context: TreeContext, seed_project: Path, round_dir: Path
 ) -> None:
@@ -316,6 +372,52 @@ def test_a_random_example_never_draws_damage_that_reaches_no_recheck_input(examp
     }
 
     assert {(DamageKind(item["kind"]), item["file"]) for item in example["damages"]} <= reaching
+
+
+DAMAGED_DECISION = "design/decisions/DR-003-press-fit-pivot-pins.md"
+MALFORMED_DECISION = b"---\nid: DR-003\nkind: [design\ntitle: Press-fit pivot pins\n---\nA body.\n"
+UPDATE_DAMAGED = json.dumps({"decision_id": "DR-003", "title": "Press-fit pivot pins, again"})
+
+
+def record_files(root: Path) -> dict[str, bytes]:
+    """Every file of the project but Git's and the tool's own state."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file() and not {".git", ".benchhand"} & set(path.relative_to(root).parts)
+    }
+
+
+def test_an_update_of_a_malformed_decision_is_refused_and_its_bytes_stay(
+    debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
+) -> None:
+    """The matrix's damages never reach a decision file; this one does: the file an update reads doesn't parse. The
+    update is refused with `record.unreadable`, on that file, and not one byte of the project changes."""
+
+    def prepare(root: Path, _value: Any) -> Prepared:
+        fresh_copy(copies.work.parent, seed_project, root)
+        (root / DAMAGED_DECISION).write_bytes(MALFORMED_DECISION)
+        return Prepared((DAMAGED_DECISION,))
+
+    copies = ProjectCopies.plant(tmp_path, seed_project)
+    cell = TreeStateCell(
+        "F6/malformed_decision/record",
+        "F6",
+        {"record": ("record.write_decision",)},
+        {"record.write_decision": UPDATE_DAMAGED},
+        LIMITS,
+        debug_worker,
+        copies,
+        prepare,
+        lambda *_: ExpectedOutcome("refused", ("record.unreadable",), path=DAMAGED_DECISION),
+        f06_context.volatile,
+    )
+
+    judged = cell.check({"family": "record", "damages": []}, 1)
+
+    assert judged.failure is None, judged.detail
+    assert (copies.work / DAMAGED_DECISION).read_bytes() == MALFORMED_DECISION
+    assert record_files(copies.work) == {**record_files(seed_project), DAMAGED_DECISION: MALFORMED_DECISION}
 
 
 # The oracles catch a tool that loses data or passes a damaged record (FR-036)
@@ -426,6 +528,7 @@ def test_a_fixture_tool_that_passes_a_check_on_an_unreadable_stamp_fails_o4_as_a
     assert judged.results[OracleId.O3].outcome is Outcome.passed
 
 
+@ROOT_READS_ANY_FILE
 def test_the_real_tool_on_the_same_unreadable_stamp_is_malformed_and_passes_o4(
     debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
 ) -> None:
@@ -484,11 +587,12 @@ def stamp_state(root: Path, planted: bytes) -> dict[str, Any]:
             MALFORMED,
             STAMP_REFUSED,
         ),
-        (
+        pytest.param(
             "unreadable",
             {"is_dir": False, "readable": False},
             MALFORMED,
             STAMP_REFUSED,
+            marks=ROOT_READS_ANY_FILE,
         ),
         ("empty", {"size": 0, "is_dir": False}, MALFORMED, STAMP_REFUSED),
         (

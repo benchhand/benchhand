@@ -5,11 +5,14 @@
 """The benchhand CLI. Most subcommands arrive with Phase 3 (ADR-0001)."""
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated
+from typing import TYPE_CHECKING, Annotated, NoReturn
 
 import typer
 
-from benchhand.cli.edge import Edge
+from benchhand.cli.config import config
+from benchhand.cli.debug import debug
+from benchhand.cli.doctor import doctor
+from benchhand.cli.edge import Edge, LimitOption
 from benchhand.flags import FLAGS_FILE, RECORD_MIGRATION
 
 if TYPE_CHECKING:
@@ -18,6 +21,38 @@ if TYPE_CHECKING:
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
 record = typer.Typer(no_args_is_help=True, help="Work on a project's design/ record.")
 app.add_typer(record, name="record")
+app.add_typer(config, name="config")
+app.add_typer(debug, name="debug")
+
+CORE_COMMANDS = frozenset(
+    {
+        # FR-001: the launchers and the host registration
+        "mcp",
+        "serve",
+        "install",
+        # FR-001: the diagnosis and the settings
+        "doctor",
+        "setup",
+        "policy",
+        "rules",
+        "debug",
+        "config",
+        "version",
+        "record",
+        # FR-049: the first word of each read-only subcommand
+        "inspect",
+        "measure",
+        "parts",
+        "diff",
+        "view",
+        "docs",
+        "standards",
+        "docset",
+    }
+)
+"""The first word of every command the CLI offers of its own, registered here or not yet (spec 009, FR-001, FR-049).
+A provider named like one of them is never mounted, so it can't take the name, or what the command is granted, such
+as ``doctor``'s settings-check exemption, before the core command arrives (FR-053)."""
 
 
 @app.callback()
@@ -26,11 +61,14 @@ def root() -> None:
 
 
 @app.command()
-def version() -> None:
+def version(limit: LimitOption = None) -> None:
     """Print the benchhand version."""
     from importlib.metadata import version as v
 
     typer.echo(v("benchhand"))
+
+
+app.command("doctor")(doctor)
 
 
 @record.callback()
@@ -39,8 +77,9 @@ def record_group() -> None:
 
 
 @record.command("migrate")
-def record_migrate(
+def record_migrate(  # noqa: PLR0913  (each command takes --limit, FR-072)
     ctx: typer.Context,
+    limit: LimitOption = None,
     hw: Annotated[Path | None, typer.Argument(help="The project's prototype hw/ directory.")] = None,
     apply: Annotated[bool, typer.Option("--apply", help="Deprecated: refused, writes nothing.")] = False,
     resume: Annotated[bool, typer.Option("--resume", help="Deprecated: refused, writes nothing.")] = False,
@@ -69,11 +108,19 @@ def record_migrate(
     if hw is None or hw.absolute().name != LEGACY:
         raise typer.BadParameter(f"{hw}: expected the project's {LEGACY}/ directory")
     # every --apply and --resume form refuses with migrate.deprecated (FR-002), --resume alone included
-    result = migrate(hw.absolute().parent, apply=apply, resume=resume)
+    values = edge.limits.values
+    result = migrate(
+        hw.absolute().parent,
+        apply=apply,
+        resume=resume,
+        max_depth=values["assembly.max_depth"].value,
+        quote_max_chars=values["record.quote_max_chars"].value,
+        yaml_max_bytes=values["record.yaml_max_bytes"].value,
+    )
     _print_migration(result, diffs=not (apply or resume))
 
 
-def _refuse_disabled() -> None:
+def _refuse_disabled() -> NoReturn:
     """Print the feature.disabled finding for record migrate and exit 1, as for any refusal."""
     typer.echo(
         f"error feature.disabled {RECORD_MIGRATION.key}: benchhand record migrate is not offered in this "

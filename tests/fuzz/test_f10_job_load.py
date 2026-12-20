@@ -334,6 +334,7 @@ def f10_run(
     )
 
 
+@pytest.mark.fuzz_generation
 def test_f10_race_cell(f10_run: FuzzRun, round_dir: Path) -> None:
     cell = f10_run.cell("F10/race")
 

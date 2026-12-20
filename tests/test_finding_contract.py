@@ -14,12 +14,11 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from importlib import resources
-from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Finding, violations
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
@@ -143,21 +142,14 @@ AJV_VALIDATOR = REPO_ROOT / TYPESCRIPT_OUT / "common" / "finding.validate.js"
     shutil.which("node") is None or not (REPO_ROOT / "ui" / "shared" / "node_modules" / "ajv").is_dir(),
     reason="needs node and `pnpm install` in ui/",
 )
-def test_the_ajv_validator_agrees_on_every_location_rule(tmp_path: Path) -> None:
+def test_the_ajv_validator_agrees_on_every_location_rule() -> None:
     """The generated Ajv validator accepts every valid case and refuses every invalid one, as Python does."""
     cases = {"valid": VALID, "invalid": INVALID}
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(AJV_VALIDATOR.as_uri())});\n"
-        f"const cases = {json.dumps(cases)};\n"
-        "const results = {};\n"
-        "for (const [kind, named] of Object.entries(cases)) {\n"
-        "  results[kind] = Object.fromEntries(Object.entries(named).map(([name, v]) => [name, validate(v)]));\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    results = json.loads(output)
+    names = [(kind, name) for kind, named in cases.items() for name in named]
+    verdicts = ajv_verdicts(AJV_VALIDATOR, [cases[kind][name] for kind, name in names])
+    results: dict[str, dict[str, bool]] = {kind: {} for kind in cases}
+    for (kind, name), verdict in zip(names, verdicts, strict=True):
+        results[kind][name] = verdict
     assert results == {
         "valid": dict.fromkeys(VALID, True),
         "invalid": dict.fromkeys(INVALID, False),

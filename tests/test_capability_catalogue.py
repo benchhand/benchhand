@@ -15,7 +15,13 @@ import pytest
 import yaml
 from capability_catalogue import checks
 from capability_catalogue.catalogue import Catalogue, CatalogueError, load_catalogue
-from capability_catalogue.checks import check_catalogue, check_registry, cli_named, tool_named
+from capability_catalogue.checks import (
+    check_catalogue,
+    check_registry,
+    cli_named,
+    pointer_problem,
+    tool_named,
+)
 from capability_catalogue.cli import CATALOGUE_FILE, OUTPUT_FILE, REPO_ROOT, run
 from capability_catalogue.coverage import check_prototype_commands
 from capability_catalogue.render import render_page
@@ -107,11 +113,11 @@ def _catalogue() -> dict[str, Any]:
                 "name": "record migrate",
                 "capability": "jobs",
                 "status": "built",
-                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:42"],
+                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:80"],
                 "phase": 1,
                 "access": "write",
                 "role": "admin",
-                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:41"},
+                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:79"},
             }
         ],
         "prototype_commands": [
@@ -146,6 +152,47 @@ def _surface(**fields: Any) -> dict[str, Any]:
         "sources": [{"kind": "plan", "ref": "docs/design-plan.md:345"}],
     }
     return {**surface, "baseline": ["jobs.status"], **fields}
+
+
+FLOW = "docs/contract/flow.md"
+TRANSITION = f"{FLOW}#decided-2026-11-27-one-transition-tool"
+
+
+def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": TRANSITION})
+    assert [p for p in _problems(data) if TRANSITION in p] == []
+
+
+@pytest.mark.parametrize(
+    ("ref", "message"),
+    [
+        (f"{FLOW}#rule-lists", f"{FLOW}#rule-lists doesn't name flow.record_decision"),
+        (f"{FLOW}#decided-2026-11-27", f"{FLOW} has no heading with the anchor #decided-2026-11-27"),
+        (FLOW, f"its {FLOW} needs a path:LINE or a path#anchor"),
+    ],
+)
+def test_a_contract_source_cited_by_anchor_must_resolve_and_name_the_tool(ref: str, message: str) -> None:
+    data = _catalogue()
+    data["tools"][1].update(name="flow.record_decision", source={"kind": "contract", "ref": ref})
+    assert any(message in problem for problem in _problems(data)), _problems(data)
+
+
+@pytest.mark.parametrize(
+    ("page", "anchor", "resolves"),
+    [
+        ("## [Scope](reference.md)\n", "scope", True),
+        ("## [Scope](reference.md)\n", "scopereferencemd", False),
+        ("# Real\n~~~\n## Hidden\n~~~\n", "hidden", False),
+        ("# Gate-1\n## Gate\n## Gate\n", "gate-2", True),
+        ("# Gate-1\n## Gate\n## Gate\n", "gate-3", False),
+    ],
+)
+def test_a_pointer_anchor_resolves_as_github_renders_it(
+    tmp_path: Path, page: str, anchor: str, resolves: bool
+) -> None:
+    (tmp_path / "page.md").write_text(page, encoding="utf-8")
+    assert (pointer_problem(tmp_path, f"page.md#{anchor}") is None) is resolves
 
 
 def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_path: Path) -> None:
@@ -781,6 +828,25 @@ def test_a_missing_registry_file_is_a_problem_and_not_an_empty_registry(
     assert any("the tool registry" in problem and "doesn't exist" in problem for problem in problems)
 
 
+def test_the_committed_catalogue_lists_version_verify_with_its_contract() -> None:
+    """bhn-dl6r7: version.verify's entry names its arguments and its payload, and cites its descriptor."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    [tool] = [tool for tool in catalogue.tools if tool["name"] == "version.verify"]
+    assert {key: tool[key] for key in ("capability", "access", "gate", "envelope", "phase", "status")} == {
+        "capability": "version-snapshots",
+        "access": "read",
+        "gate": "none",
+        "envelope": "sync",
+        "phase": 3,
+        "status": "planned",
+    }
+    assert (tool["input"], tool["output"]) == (
+        "version/verify.schema.json",
+        "version/verify.schema.json#/$defs/VersionVerifyPayload",
+    )
+    assert tool["source"] == {"kind": "contract", "ref": "contracts/version/verify.tsp:17"}
+
+
 def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     """FR-017 to FR-019, FR-058 and FR-059, read from the catalogue file as committed."""
     catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
@@ -800,3 +866,85 @@ def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:
     mounted = [rows[name] for name in ("<provider> <cmd>", "<provider> <admin-cmd>")]
     assert [(row["access"], row["role"]) for row in mounted] == [("read", "provider"), ("admin", "admin")]
     assert [row.get("descriptor") for row in mounted] == [None, "provider.cli_admin"]
+
+
+def test_the_provider_admin_command_row_has_no_mcp_entry() -> None:
+    """Spec 011 FR-007: an `admin` command runs only from the command line."""
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    rows = {command["name"]: command for command in catalogue.cli}
+    assert rows["<provider> <admin-cmd>"].get("mcp", []) == []
+
+
+def test_the_committed_catalogue_names_the_freecad_runtimes_host_package_and_contracts() -> None:
+    """Spec 015, plan Decisions: the host side lives in benchhand-core, and F1 publishes the three env contracts."""
+    capability = load_catalogue(REPO_ROOT / CATALOGUE_FILE).capability("freecad-runtime")
+    assert capability["owner"] == ["packages/benchhand-core", "providers/freecad"]
+    assert capability["contracts"] == [
+        "provider/manifest.schema.json",
+        "env/freecad-versions.schema.json",
+        "env/freecad-install.schema.json",
+        "env/freecad-probe.schema.json",
+    ]
+
+
+# --- spec 016's kernel capabilities and tool rows (T002, bead bhn-nob7x) ---------------------------------------
+
+
+KERNEL_TOOL_ROWS = {
+    "model.build": ("model-build", "model/build.schema.json", "model/build.schema.json#/$defs/BuildPayload"),
+    "model.export": (
+        "model-export",
+        "model/export.schema.json",
+        "model/export.schema.json#/$defs/ExportPayload",
+    ),
+    "model.measure": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/MeasureInput",
+        "model/inspect.schema.json#/$defs/MeasurePayload",
+    ),
+    "model.section": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/SectionInput",
+        "model/inspect.schema.json#/$defs/SectionPayload",
+    ),
+    "model.mass_props": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/MassPropsInput",
+        "model/inspect.schema.json#/$defs/MassPropsPayload",
+    ),
+    "model.interference": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/InterferenceInput",
+        "model/inspect.schema.json#/$defs/InterferencePayload",
+    ),
+    "model.inspect": (
+        "model-inspect",
+        "model/inspect.schema.json#/$defs/InspectInput",
+        "model/inspect.schema.json#/$defs/InspectPartsPayload",
+    ),
+    "model.diff": ("model-diff", "model/diff.schema.json#/$defs/DiffInput", "model/diff.schema.json"),
+    "sdk.describe": (
+        "part-sdk",
+        "sdk/describe.schema.json",
+        "sdk/describe.schema.json#/$defs/SdkDescription",
+    ),
+}
+
+
+def test_the_model_capabilities_name_providers_kernel_as_their_owner() -> None:
+    data = yaml.safe_load((REPO_ROOT / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    owners = {entry["id"]: entry["owner"] for entry in data["capabilities"]}
+    for capability in ("model-build", "model-export", "model-inspect", "model-diff"):
+        assert owners[capability] == ["providers/kernel"], capability
+
+
+def test_the_kernel_and_sdk_tool_rows_name_their_inputs_outputs_and_flag() -> None:
+    data = yaml.safe_load((REPO_ROOT / CATALOGUE_FILE).read_text(encoding="utf-8"))
+    rows = {row["name"]: row for row in data["tools"]}
+    for name, (capability, input_ref, output_ref) in KERNEL_TOOL_ROWS.items():
+        row = rows[name]
+        assert (row["capability"], row["input"], row["output"]) == (capability, input_ref, output_ref), name
+        assert row.get("flag") == (None if name == "sdk.describe" else "kernel-tools"), name
+    part_sdk = next(entry for entry in data["capabilities"] if entry["id"] == "part-sdk")
+    assert part_sdk["mcp"]["baseline"] == ["sdk.describe"]
+    assert "baseline_missing" not in part_sdk["mcp"]

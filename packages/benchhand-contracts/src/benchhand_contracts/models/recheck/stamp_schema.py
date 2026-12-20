@@ -7,12 +7,13 @@ from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict
 
 
-class BenchhandRecheckStampArgumentsProvisional(ContractModel):
+class RecheckStampArguments(ContractModel):
     """
     Provisional: the arguments of recheck.stamp, which takes none: it stamps the staged record (spec 013, FR-032, FR-033, FR-039, FR-064). The payload is the written record/recheck-stamp
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand recheck.stamp arguments, provisional",
         populate_by_name=True,
     )

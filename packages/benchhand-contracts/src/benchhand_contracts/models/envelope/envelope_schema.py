@@ -31,6 +31,41 @@ class EnvelopeStatus(Enum):
     error = "error"
 
 
+class EnvelopeSettings(ContractModel):
+    """
+    The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    result_bound_bytes: Annotated[int, Field(ge=16384)] = 20000
+    """
+    The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound
+    """
+    store_max_result_bytes: Annotated[int, Field(ge=1)] = 16777216
+    """
+    The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+    """
+    store_max_session_bytes: Annotated[int, Field(ge=1)] = 67108864
+    """
+    The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+    """
+    store_max_session_results: Annotated[int, Field(ge=1)] = 256
+    """
+    The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+    """
+    handle_retention_days: Annotated[int, Field(ge=1)] = 14
+    """
+    The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+    """
+    handle_max_rows: Annotated[int, Field(ge=1)] = 1000
+    """
+    The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+    """
+
+
 class EnvelopeLeftOutFindings(ContractModel):
     """
     How many findings of each severity the part shown leaves out
@@ -95,13 +130,14 @@ class EnvelopeTruncation(ContractModel):
     """
 
 
-class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
+class Envelope(ContractModel):
     """
     Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand MCP tool result envelope, provisional",
         populate_by_name=True,
     )
     status: EnvelopeStatus
@@ -125,7 +161,7 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     """
     The tool's own result. Each tool's output schema narrows it
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     next_actions: list[EnvelopeNextAction]
     """
     What to do next, most useful first
@@ -143,9 +179,7 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
     The job that carries a long call's work, for a pending result
     """
     provenance: Annotated[
-        provenance_schema.BenchhandProvenanceStampProvisional1
-        | provenance_schema.BenchhandProvenanceStampProvisional2
-        | None,
+        provenance_schema.ProvenanceStamp1 | provenance_schema.ProvenanceStamp2 | None,
         Field(
             examples=[
                 {
@@ -179,10 +213,29 @@ class BenchhandMcpToolResultEnvelopeProvisional(ContractModel):
                     ],
                     "providers": [
                         {
+                            "name": "cad-app-freecad",
+                            "version": "1.0.0",
+                            "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                            "runtime": {
+                                "name": "freecad",
+                                "version": "1.0.2",
+                                "addons": [
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                                        "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+                                    },
+                                    {
+                                        "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                                        "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                                    },
+                                ],
+                            },
+                        },
+                        {
                             "name": "kicad-drc",
                             "version": "1.4.2",
                             "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8",
-                        }
+                        },
                     ],
                     "cached": False,
                 },

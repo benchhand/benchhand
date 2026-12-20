@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/version.verify.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json",
+    "version": "0.1.0"
+  },
+  "title": "version.verify arguments, provisional",
+  "description": "Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload",
+  "x-status": "provisional",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The sealed version to verify; absent verifies the latest sealed version alone, which keeps the sync call bounded (spec 011, FR-011)",
+      "$ref": "#/$defs/record.common.version"
+    }
+  },
+  "examples": [
+    {},
+    {
+      "version": "v4"
+    }
+  ],
+  "$defs": {
+    "record.common.version": {
+      "description": "A built version label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

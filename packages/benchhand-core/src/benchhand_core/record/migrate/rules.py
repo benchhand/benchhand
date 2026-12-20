@@ -15,9 +15,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from benchhand_core.record.documents import LEGACY
-from benchhand_core.record.finding import Finding
+from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.formats import FormatError
-from benchhand_core.record.migrate import decisions, product
+from benchhand_core.record.migrate import decisions, hand_edits, product, sub_builds
 from benchhand_core.record.migrate.inventory import matches
 from benchhand_core.record.migrate.renames import csv_columns, csv_numbers, yaml_keys
 from benchhand_core.record.migrate.rule import Rule
@@ -107,6 +107,46 @@ RULES: tuple[Rule, ...] = (
         ),
     ),
     Rule(
+        id="fit-limits-mm",
+        documents=(f"{LEGACY}/interfaces.yaml",),
+        changes="a fit's limits_mm key is refused until the user moves its limits into the fit's note and "
+        "deletes it; record version 3 has no field for explicit fit limits",
+        source="the test project's patched plugin (no prototype commit; prototype PR #348 is open)",
+        fixture=_fixture("fit-limits-mm"),
+        transform=hand_edits.fit_limits,
+    ),
+    Rule(
+        id="assembly-bench-unit",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="each bench step's unit becomes a record subassembly: sub_build is added to the bench step and to "
+        "every step of its unit, a subassembly that holds exactly the unit's members is keyed, or a child "
+        "subassembly is written (parent: the base's subassembly) and takes the members, and the step that "
+        "installs the unit takes the key as its part. Refuses a unit installed into another open unit, a key "
+        "another subassembly or unit has, a key that is a step's or an occurrence's id, a step reference that "
+        "names no one occurrence while a unit is open, and a move that would change a member's composed "
+        "placement, role or context group",
+        source="the test project's local bench kind (IR-005; no prototype commit)",
+        fixture=_fixture("assembly-bench-unit"),
+        transform=sub_builds.bench_sub_build,
+    ),
+    Rule(
+        id="assembly-bench-sub-build",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="a bench step with no sub_build is refused until the user names the sub-build it opens",
+        source="the test project (no prototype commit; the sub-build form is prototype #334)",
+        fixture=_fixture("assembly-bench-sub-build"),
+        transform=hand_edits.bench_sub_build,
+        yields_to="assembly-bench-unit",
+    ),
+    Rule(
+        id="assembly-place-retained-by",
+        documents=(f"{LEGACY}/assembly.yaml",),
+        changes="a step whose retained_by is one step id is refused until the user writes it as a list",
+        source="the test project (no prototype commit)",
+        fixture=_fixture("assembly-place-retained-by"),
+        transform=hand_edits.retained_by_scalar,
+    ),
+    Rule(
         id="decision-gate",
         documents=DECISIONS,
         changes="a MADR gate: {from, to} key becomes the migrated_gate trace; the decision stays kind: design "
@@ -154,16 +194,22 @@ class Rewritten:
 
 
 def rewrite(path: str, text: str) -> Rewritten:
-    """Run each rule that matches `path` on `text`, in table order. The migrate service plans every file
-    with it, and the evidence reader upgrades a sealed snapshot's documents with it."""
+    """Run each rule that matches `path` on `text`, in table order. A rule whose `yields_to` row refused the
+    file doesn't run on it: that refusal speaks for it. The migrate service plans every file with it, and the
+    evidence reader upgrades a sealed snapshot's documents with it."""
     applied: list[str] = []
     findings: list[Finding] = []
+    refused: set[str] = set()  # the rows that refused the file
     for rule in rules_for(path):
+        if rule.yields_to in refused:
+            continue
         try:
             rewrite_of_rule = rule.run(path, text)
         except FormatError as failure:
             return Rewritten(text, tuple(applied), tuple(findings), f"{rule.id}: {failure}")
         findings.extend(rewrite_of_rule.findings)
+        if any(finding.severity == Severity.error for finding in rewrite_of_rule.findings):
+            refused.add(rule.id)
         if rewrite_of_rule.text != text:
             text = rewrite_of_rule.text
             applied.append(rule.id)

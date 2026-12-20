@@ -12,12 +12,14 @@ import hashlib
 import json
 import os
 import shutil
+from collections import Counter
 from collections.abc import Callable, Iterable
 from datetime import date
 from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts.finding import Finding
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
@@ -37,24 +39,30 @@ from benchhand_core.record.store import load_record
 from benchhand_core.storage.inside import FileOverCapError, NotRegularFileError
 from benchhand_core.storage.legacy import LegacyPathRefusedError
 
-from .digest_case import write_case
+from .digest_case import SEALED, write_case
 
 TODAY = date(2026, 6, 1)
 READBACK = "design/docs/readback.txt"
 MODEL = "design/parts/LMP-0001/model.py"
 LEDGER = "design/manufacturing/evidence.yaml"
-RESULT = "hw/checks/v1/cad/result.json"
+RESULT = f"{SEALED}/checks/v1/cad/result.json"
 
 # What the default (working tree) source gives on the lamp-arm record with the digest case built as record
-# version 3. The values were computed on origin/main before the seam (c543c4309), so they show no stored digest moved.
-EVIDENCE_SHA256 = "3e963fea0435a915338efcfc2dccac43cbd8f0d46435f824017eec9169c662a8"
+# version 3. The values were computed on origin/main before the seam (c543c4309), so they show no stored digest
+# moved, and the evidence and assessment digests again once the case sealed v1 and its packet under
+# .benchhand/sealed/, which the reader credits only as a carried check (bhn-nshgn), and once more when the packet's
+# manifest recorded the path, kind and version a carried check's must name (bhn-nshgn, review r1), and once more
+# when the built case's packet stopped contradicting itself, since a refused packet refuses the digest (bhn-f9nh).
+EVIDENCE_SHA256 = "e6870fc93aa19efae5c594115b2495db4d0f7f0b41f6c8622072435f82b69886"
 EXPECTED_SHA256 = "8266cfbe60bde1f0ade1df93a299799df533bd44b596a7af5226d5cf1682c42b"
-ASSESSMENT_SHA256 = "479279ea6946d0dcb6b2259c9cdb57253bdb7bb0bec85967c950202b99c67ba7"
+ASSESSMENT_SHA256 = "679d997ff0f23ffd18a0c04fb39144c4a86bf98be1d0fc8a4a5f591572041c13"
 MODEL_SHA256 = "3a835e20d2d8b05e11bdd6a43f05253d38f257f3f86b158d61b4e47c821e4cca"
 # The shipped guideline sets of the prototype, at release.toml reference_commit.
 SHIPPED = Path(__file__).parents[5] / "reference/skills/cad-record/assets/manufacturing/guidelines"
-# The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309), with joint texts fixed and the status causes added (bhn-mol-t0l.3).
-GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "73788d840f175d6209a90c227e25064fc1bfe42fa092aa7df88db82c21f0cbe0"
+# The assessment with a folder named extra.yaml among the project's guideline sets, computed on main (c543c4309), with joint texts fixed and the status causes added (bhn-mol-t0l.3),
+# and again with the case sealed under .benchhand/sealed/ and its packet's manifest naming its path (bhn-nshgn), and
+# with the built case's packet consistent (bhn-f9nh).
+GUIDELINE_FOLDER_ASSESSMENT_SHA256 = "084c28ed053f7b5e4c230635e8bfa0d71adf99ae9324aedf9160d815bbe24be1"
 
 
 @pytest.fixture
@@ -65,11 +73,14 @@ def project(lamp_arm: Path) -> Path:
     return lamp_arm
 
 
+FOLDERS = ("design", "hw", ".benchhand")
+
+
 def files_of(root: Path) -> dict[str, bytes]:
-    """Every file below design/ and hw/ of `root`, by project path."""
+    """Every file below design/, hw/ and .benchhand/ of `root`, by project path."""
     return {
         path.relative_to(root).as_posix(): path.read_bytes()
-        for folder in ("design", "hw")
+        for folder in FOLDERS
         for path in sorted((root / folder).rglob("*"))
         if path.is_file()
     }
@@ -162,7 +173,7 @@ def delete_sealed_packet(root: Path) -> None:
 
 
 def delete_everything(root: Path) -> None:
-    for folder in ("design", "hw"):
+    for folder in FOLDERS:
         for path in sorted((root / folder).rglob("*"), reverse=True):
             path.unlink() if path.is_file() or path.is_symlink() else path.rmdir()
         (root / folder).rmdir()
@@ -203,6 +214,10 @@ class EditingWhileRead:
         self.edit()
         return self.inner.inventory_sha256(path)
 
+    def sha256(self, path: str, /) -> str:
+        self.edit()
+        return self.inner.sha256(path)
+
     def kind(self, path: str, /) -> Any:
         return self.inner.kind(path)
 
@@ -215,8 +230,14 @@ class EditingWhileRead:
     def is_link(self, path: str, /) -> bool:
         return self.inner.is_link(path)
 
+    def is_symlink(self, path: str, /) -> bool:
+        return self.inner.is_symlink(path)
+
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
+
+    def unstored(self, path: str, /) -> str | None:
+        return self.inner.unstored(path)
 
 
 def test_an_edit_made_during_the_assessment_changes_nothing(project: Path) -> None:
@@ -235,6 +256,49 @@ def test_an_edit_made_during_the_assessment_changes_nothing(project: Path) -> No
     assert sha256_of(result) == ASSESSMENT_SHA256
 
 
+class CountingOpens(FixedFiles):
+    """Fixed files that count each time a file is opened, to read or to hash."""
+
+    def __init__(self, files: dict[str, bytes]) -> None:
+        super().__init__(files)
+        self.opens: Counter[str] = Counter()
+
+    def read(self, path: str, cap: int) -> bytes:
+        self.opens[path] += 1
+        return super().read(path, cap)
+
+    def inventory_sha256(self, path: str) -> str:
+        self.opens[path] += 1
+        return super().inventory_sha256(path)
+
+    def sha256(self, path: str) -> str:
+        self.opens[path] += 1
+        return super().sha256(path)
+
+
+TRACE = f"{SEALED}/checks/v1/cad/trace.txt"
+
+
+def test_a_cited_file_its_bundle_manifest_lists_is_opened_once(project: Path) -> None:
+    """FR-039: packet collection hashes a bound bundle's listed sidecar against its manifest once, and nothing
+    opens it or the result.json again. The ledger names the sidecar in prose only, since an artifact path names
+    design/ or hw/ only."""
+    trace = hashlib.sha256(b"trace\n").hexdigest()
+    (project / TRACE).write_text("trace\n", encoding="utf-8")
+    manifest = json.loads((project / f"{SEALED}/checks/v1/cad/manifest.json").read_text(encoding="utf-8"))
+    manifest["files"]["trace.txt"] = trace
+    (project / f"{SEALED}/checks/v1/cad/manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    ledger = yaml.safe_load((project / LEDGER).read_text(encoding="utf-8"))
+    ledger["entries"][0]["note"] = f"see {TRACE}"
+    (project / LEDGER).write_text(yaml.safe_dump(ledger, sort_keys=False), encoding="utf-8")
+    source = CountingOpens(files_of(project))
+
+    built = read_built_version_from(source, load_record(project), "v1", shipped_guidelines=None)
+
+    assert built.packet_findings == ()
+    assert (source.opens[RESULT], source.opens[TRACE]) == (1, 1)
+
+
 def test_a_fixed_source_over_an_emptied_working_tree_still_assesses(project: Path) -> None:
     record = load_record(project)
     fixed = FixedFiles(files_of(project))
@@ -243,7 +307,7 @@ def test_a_fixed_source_over_an_emptied_working_tree_still_assesses(project: Pat
     built = read_built_version_from(fixed, record, "v1", shipped_guidelines=None)
 
     result = assess(record, built, TODAY).model_dump(mode="json", exclude_none=True)
-    assert not any((project / folder).exists() for folder in ("design", "hw"))
+    assert not any((project / folder).exists() for folder in FOLDERS)
     assert sha256_of(result) == ASSESSMENT_SHA256
 
 
@@ -389,6 +453,11 @@ class Unreadable:
             raise PermissionError(13, "Permission denied")
         return self.inner.inventory_sha256(path)
 
+    def sha256(self, path: str, /) -> str:
+        if path == self.broken:
+            raise PermissionError(13, "Permission denied")
+        return self.inner.sha256(path)
+
     def kind(self, path: str, /) -> Any:
         return self.inner.kind(path)
 
@@ -401,8 +470,14 @@ class Unreadable:
     def is_link(self, path: str, /) -> bool:
         return self.inner.is_link(path)
 
+    def is_symlink(self, path: str, /) -> bool:
+        return self.inner.is_symlink(path)
+
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         return self.inner.verdicts(queries)
+
+    def unstored(self, path: str, /) -> str | None:
+        return self.inner.unstored(path)
 
 
 def unreadable_model_findings(assessment: dict[str, Any]) -> list[dict[str, Any]]:
@@ -443,6 +518,25 @@ def test_a_model_source_a_fixed_source_does_not_read_refuses_the_acceptance(proj
     assert result["acceptance"]["status"] == "refused"
 
 
+def test_a_model_source_whose_part_folder_name_is_not_utf8_is_reported_at_the_parts_folder(
+    project: Path,
+) -> None:
+    """A POSIX folder name that is not UTF-8 decodes to a lone surrogate, which no finding can carry: the finding
+    is the parts folder's, with the fixed refusal text, and the assessment still completes."""
+    bad = "design/parts/\udcff9/model.py"
+    result = assessment_of(project, Unreadable(FixedFiles({**files_of(project), bad: b"x = 1\n"}), bad))
+
+    assert unreadable_model_findings(result) == [
+        {
+            "code": "record.unreadable",
+            "severity": "error",
+            "path": "design/parts",
+            "message": "A source file or folder has a name that is not valid UTF-8; rename it.",
+        }
+    ]
+    assert result["acceptance"]["status"] == "refused"
+
+
 def test_an_absent_model_source_is_no_finding(project: Path) -> None:
     held = {path: data for path, data in files_of(project).items() if path != MODEL}
 
@@ -476,7 +570,7 @@ class BundleKindRefused(FixedFiles):
         return super().kind(path)
 
 
-BUNDLE = "hw/checks/v1/cad"
+BUNDLE = f"{SEALED}/checks/v1/cad"
 
 
 def test_a_bundle_that_can_not_be_classified_refuses_the_acceptance_and_the_digest(project: Path) -> None:
@@ -494,15 +588,15 @@ def test_a_bundle_that_can_not_be_classified_refuses_the_acceptance_and_the_dige
 
 
 class ChecksAncestorRefused(FixedFiles):
-    """Fixed files whose checks folder the walk refuses at an ancestor, `hw/checks`."""
+    """Fixed files whose checks folder the walk refuses at an ancestor, `<sealed root>/checks`."""
 
     def names(self, path: str) -> Any:
-        if path == "hw/checks/v1":
+        if path == f"{SEALED}/checks/v1":
             finding = Finding.model_validate(
                 {
                     "code": "storage.path_refused",
                     "severity": "error",
-                    "path": "hw/checks",
+                    "path": f"{SEALED}/checks",
                     "message": "refused",
                 }
             )
@@ -513,14 +607,18 @@ class ChecksAncestorRefused(FixedFiles):
 def test_a_checks_folder_refused_at_an_ancestor_refuses_the_acceptance(project: Path) -> None:
     result = assessment_of(project, ChecksAncestorRefused(files_of(project)))
 
-    assert [f["path"] for f in result["findings"] if f["code"] == "storage.path_refused"] == ["hw/checks"]
+    assert [f["path"] for f in result["findings"] if f["code"] == "storage.path_refused"] == [
+        f"{SEALED}/checks"
+    ]
     assert result["acceptance"]["status"] == "refused"
 
 
 def test_a_version_the_source_does_not_hold_is_not_built(project: Path) -> None:
     from benchhand_core.record.evidence.reader import BuiltVersionError
 
-    held = {path: data for path, data in files_of(project).items() if not path.startswith("hw/versions/")}
+    held = {
+        path: data for path, data in files_of(project).items() if not path.startswith(f"{SEALED}/versions/")
+    }
 
     with pytest.raises(BuiltVersionError, match="v1 is not a built version"):
         read_built_version_from(FixedFiles(held), load_record(project), "v1", shipped_guidelines=None)
@@ -573,6 +671,27 @@ def test_a_guideline_folder_the_working_tree_does_not_list_refuses_the_acceptanc
     assert {**unlisted, "message": f"{GUIDELINES} is refused: does not list"} in guideline_findings(result)
     assert result["acceptance"]["status"] == "refused"
     assert f"{GUIDELINES}: {GUIDELINES} is refused: does not list" in result["acceptance"]["reason"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder whatever its mode")
+def test_a_shipped_guideline_folder_that_does_not_list_refuses_the_acceptance(
+    project: Path, tmp_path: Path
+) -> None:
+    """A shipped folder that exists and does not list is no empty catalog: the acceptance is refused, as it is
+    for the project's own folder."""
+    record = load_record(project)
+    folder = tmp_path / "shipped"
+    folder.mkdir()
+    (folder / "fdm.yaml").write_bytes(b"id: fdm\n")
+    folder.chmod(0)
+    try:
+        built = read_built_version(project, record, "v1", shipped_guidelines=folder, legacy_record=True)
+    finally:
+        folder.chmod(0o755)
+    result = assess(record, built, TODAY).model_dump(mode="json", exclude_none=True)
+
+    assert [f["code"] for f in guideline_findings(result)] == ["intent.guideline"]
+    assert result["acceptance"]["status"] == "refused"
 
 
 def test_a_guideline_folder_a_fixed_source_does_not_list_refuses_the_acceptance(project: Path) -> None:

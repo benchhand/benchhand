@@ -98,7 +98,7 @@
       "pattern": "\\S"
     },
     "Pointer": {
-      "description": "A repository path, optionally with :LINE or #anchor. The checker requires the file and the line to exist.",
+      "description": "A repository path, optionally with :LINE or #anchor. The checker requires the file and the line or heading to exist.",
       "type": "string",
       "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_./*-]*(:[0-9]+|#[A-Za-z0-9_-]+)?$"
     },

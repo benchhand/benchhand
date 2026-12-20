@@ -19,21 +19,25 @@ characters, with no ``"`` of its own, so it can't close its quote. No such value
 
 from __future__ import annotations
 
+import weakref
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import Envelope
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.jobs.tools_schema import JobStatusInput
 from benchhand_contracts.models.provider.protocol_schema import Artifact
 
-from benchhand_core.envelope.order import order_findings
+from benchhand_core.envelope.order import is_ordered, order_findings
 from benchhand_core.envelope.verdict import weakest
-from benchhand_core.envelope.warm import ProviderUse, warm_report
+from benchhand_core.envelope.warm import warm_report
 from benchhand_core.record.finding import Finding, Severity
+
+if TYPE_CHECKING:  # not at run time: the providers package reaches the middleware, which imports the envelope
+    from benchhand_core.providers.residency import ProviderUse
 
 QUOTE_MAX_CHARS = 200
 """The most characters of one quoted value in guidance, a fixed constant (FR-051; security cut: no setting)."""
@@ -59,6 +63,10 @@ WHOLE_ARGUMENTS = "the call's arguments"
 _LEFT_OUT = "Left out {count} of the items it was asked to cover: {items}. Why: {reason}"
 _JOB_FOLLOW_UP_REASON = "the work runs as a job; follow it until it finishes"
 _CUT = "…"
+
+_checked: weakref.WeakValueDictionary[int, Envelope] = weakref.WeakValueDictionary()
+"""The envelopes this module checked against the contract, by identity: only these take ``refresh_guidance``'s
+fast path. An entry goes when its envelope does, so a reused ``id`` never matches a stale one."""
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -89,8 +97,8 @@ class ResultParts:
     next_actions: Sequence[EnvelopeNextAction] = ()
     job: JobHandle | None = None
     provider_uses: Sequence[ProviderUse] = ()
-    """STUB(bhn-j8x5): tools with no provider pass none; fill it from spec 010's host report once it says, per
-    provider, whether it started for the call."""
+    """The providers the call used, as spec 010's host reports them (``LeasedCall.uses``); a tool with no provider
+    passes none. A provider that ``started`` for the call makes the result cold."""
     reason: str | None = None
     check: Sequence[Verdict] | None = None
     left_out: LeftOut | None = None
@@ -121,12 +129,42 @@ def build(parts: ResultParts) -> Envelope:
 def refresh_guidance(envelope: Envelope) -> Envelope:
     """``envelope`` with its findings in order again, its guidance re-derived from them, and a check's verdict
     held at ``not_assessed`` or weaker when a finding added after the build says it left items out (FR-005,
-    FR-036)."""
+    FR-036).
+
+    An envelope this module checked, built by ``build`` or returned by this call, that already is what the refresh
+    would give (its findings in order, its verdict held, its guidance the one its findings and next actions
+    derive) comes back as a shallow copy without the rebuild, which copies and checks every finding again: with
+    thousands of findings that costs seconds, and the chain calls this on every result. Any other envelope, such
+    as a ``model_copy(update=...)`` that skipped the contract check, is rebuilt and checked whole.
+
+    A stated limit: an attribute assigned in place on a checked envelope isn't seen, since the envelope keeps its
+    identity; a change made through ``model_copy`` is."""
     fields = {name: getattr(envelope, name) for name in envelope.model_fields_set}
+    held = fields.get("verdict")
+    if held is not None:
+        held = _held(held, fields["findings"])
+    if _checked.get(id(envelope)) is envelope and _settled(envelope, held):
+        return _remembered(envelope.model_copy())
     fields.pop("guidance", None)
-    if fields.get("verdict") is not None:
-        fields["verdict"] = _held(fields["verdict"], fields["findings"])
+    if held is not None:
+        fields["verdict"] = held
     return _finished(fields)
+
+
+def _settled(envelope: Envelope, held: Verdict | None) -> bool:
+    """Whether a refresh would change nothing: the findings are in order, the verdict is already ``held``, and
+    the guidance is the one the findings and next actions give."""
+    return (
+        is_ordered(envelope.findings)
+        and envelope.verdict == held
+        and envelope.guidance == _guidance(envelope.findings, envelope.next_actions)
+    )
+
+
+def _remembered(envelope: Envelope) -> Envelope:
+    """``envelope``, remembered as one this module checked against the contract."""
+    _checked[id(envelope)] = envelope
+    return envelope
 
 
 def _finished(fields: dict[str, Any]) -> Envelope:
@@ -134,7 +172,7 @@ def _finished(fields: dict[str, Any]) -> Envelope:
     findings = order_findings(fields["findings"])
     guidance = _guidance(findings, fields["next_actions"])
     extra: dict[str, Any] = {"findings": findings} | ({} if guidance is None else {"guidance": guidance})
-    return Envelope(**(fields | extra))  # not model_validate, which runs the schema check twice
+    return _remembered(Envelope(**(fields | extra)))  # not model_validate, which runs the schema check twice
 
 
 def _verdict(check: Sequence[Verdict] | None, findings: Sequence[Finding]) -> Verdict | None:
@@ -146,7 +184,7 @@ def _verdict(check: Sequence[Verdict] | None, findings: Sequence[Finding]) -> Ve
     return _held(weakest(check), findings)
 
 
-def _held(verdict: Verdict, findings: Sequence[BenchhandFinding]) -> Verdict:
+def _held(verdict: Verdict, findings: Sequence[finding_schema.Finding]) -> Verdict:
     """``verdict`` held at ``not_assessed`` or weaker when any of ``findings`` says the result left items out
     (FR-005). A verdict already weaker stays as it is."""
     if any(finding.code == ITEMS_LEFT_OUT for finding in findings):
@@ -167,14 +205,20 @@ def _next_actions(parts: ResultParts) -> list[EnvelopeNextAction]:
     actions = list(parts.next_actions)
     if parts.status is not EnvelopeStatus.pending or parts.job is None:
         return actions
-    arguments = JobStatusInput(job_id=parts.job.job_id).model_dump(mode="json")
+    follow_up = job_follow_up(parts.job)
+    arguments = dict(follow_up.arguments or {})
     kept = [action for action in actions if not (_polls(action, arguments) and action.needs_user)]
     if any(_polls(action, arguments) for action in kept):
         return kept
-    follow_up = EnvelopeNextAction(
+    return [follow_up, *kept]
+
+
+def job_follow_up(job: JobHandle) -> EnvelopeNextAction:
+    """The call that follows ``job``: ``jobs.status`` with its id, which never waits on the user (FR-006)."""
+    arguments = JobStatusInput(job_id=job.job_id).model_dump(mode="json")
+    return EnvelopeNextAction(
         tool=JOB_FOLLOW_UP_TOOL, arguments=arguments, reason=_JOB_FOLLOW_UP_REASON, needs_user=False
     )
-    return [follow_up, *kept]
 
 
 def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:
@@ -182,7 +226,9 @@ def _polls(action: EnvelopeNextAction, arguments: dict[str, Any]) -> bool:
     return action.tool == JOB_FOLLOW_UP_TOOL and action.arguments == arguments
 
 
-def _guidance(findings: Sequence[BenchhandFinding], next_actions: Sequence[EnvelopeNextAction]) -> str | None:
+def _guidance(
+    findings: Sequence[finding_schema.Finding], next_actions: Sequence[EnvelopeNextAction]
+) -> str | None:
     """The guidance of an envelope: the first finding, named, with nothing blocks when it isn't an error
     (FR-036), and the chat steps of the first next action that needs the user (FR-013)."""
     sentences: list[str] = []
@@ -197,7 +243,7 @@ def _guidance(findings: Sequence[BenchhandFinding], next_actions: Sequence[Envel
     return " ".join(sentences) or None
 
 
-def _described(finding: BenchhandFinding) -> str:
+def _described(finding: finding_schema.Finding) -> str:
     """A finding by its identity, subject, location and message, each value from outside quoted as data."""
     text = finding.code
     if finding.subject is not None:
@@ -208,7 +254,7 @@ def _described(finding: BenchhandFinding) -> str:
     return f"{text}: {_as_data(finding.message)}"
 
 
-def _location(finding: BenchhandFinding) -> str | None:
+def _location(finding: finding_schema.Finding) -> str | None:
     """Where a finding points, by what it names (FR-036, critique C6): ``path:line:column``, ``path:line``,
     ``path``, the argument's pointer, the ``host_path``, or None for the subject alone."""
     if finding.path is not None:

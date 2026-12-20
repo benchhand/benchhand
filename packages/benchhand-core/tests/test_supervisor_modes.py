@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import textwrap
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import suppress
@@ -30,6 +31,14 @@ from job_support import STARTUP_SECONDS, python, running, wait_until
 PRINTER = (
     "import os, sys; "
     "open(sys.argv[1], 'w').write('\\n'.join(sorted(n for n in os.environ if n != '__CF_USER_TEXT_ENCODING')))"
+)
+# A command that publishes its pid to a file a test reads once the file exists: it writes a temp file and renames it,
+# so the reader sees the whole pid or no file (an `open(..., 'w')` shows an empty file before the write).
+PUBLISH_PID = (
+    "def publish(path):\n"
+    "    with open(path + '.tmp', 'w') as out:\n"
+    "        out.write(str(os.getpid()))\n"
+    "    os.replace(path + '.tmp', path)\n"
 )
 PATH_ONLY = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
 
@@ -100,7 +109,7 @@ def test_provider_mode_execs_exactly_the_payload_never_the_supervisors_environme
     env = {**payload, "SOME_OTHER_NAME": "s", ENVIRONMENT_VARIABLE: json.dumps(payload)}
     supervisor, status = supervise(started, python(PRINTER, str(marker)), env, provider=True)
     assert supervisor.returncode == 0
-    assert status == b"started\n"
+    assert status == b"started\nexited 0\n"
     assert marker.read_text().split() == sorted(payload)
 
 
@@ -110,7 +119,7 @@ def test_provider_mode_starts_a_command_with_an_empty_environment(
     marker = tmp_path / "ran"
     env = {**PATH_ONLY, ENVIRONMENT_VARIABLE: "{}"}
     supervisor, status = supervise(started, python(f"open({str(marker)!r}, 'w')"), env, provider=True)
-    assert status == b"started\n"
+    assert status == b"started\nexited 0\n"
     assert supervisor.returncode == 0
     assert marker.exists()
 
@@ -122,7 +131,7 @@ def test_a_job_whose_environment_names_the_payload_variable_inherits_it_unchange
     env = {**PATH_ONLY, "BENCHHAND_JOB_MARK": "m", ENVIRONMENT_VARIABLE: json.dumps(PATH_ONLY)}
     supervisor, status = supervise(started, python(PRINTER, str(marker)), env, provider=False)
     assert supervisor.returncode == 0
-    assert status == b"started\n"
+    assert status == b"started\nexited 0\n"
     names = set(marker.read_text().split())
     assert {"BENCHHAND_JOB_MARK", ENVIRONMENT_VARIABLE, "PATH"} <= names
 
@@ -143,9 +152,11 @@ OWNER = textwrap.dedent("""
 """)
 # The command: records that it runs, and on TERM records that it cleaned up and exits.
 COMMAND = (
-    "import os, signal, sys, time; "
-    "signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[1], 'w').write('cleaned'), os._exit(0))); "
-    "open(sys.argv[2], 'w').write(str(os.getpid())); time.sleep(600)"
+    "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
+    "signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[1], 'w').write('cleaned'), os._exit(0)))\n"
+    "publish(sys.argv[2])\n"
+    "time.sleep(600)"
 )
 
 
@@ -197,14 +208,16 @@ PROVIDER_WITH_HELPER = textwrap.dedent("""
 # A helper whose TERM handler needs part of the grace: 0.5 s, then it records that it finished.
 SLOW_CLEANER = (
     "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
     "def term(*_):\n    time.sleep(0.5)\n    open(sys.argv[1], 'w').write('cleaned')\n    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, term)\n"
-    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    "publish(sys.argv[2])\n"
     "time.sleep(600)"
 )
 # A helper that cleans up on its first TERM and gives up on a second one, as many programs do.
 ABORTS_ON_SECOND_TERM = (
     "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
     "terms = []\n"
     "def term(*_):\n"
     "    terms.append(1)\n"
@@ -214,14 +227,15 @@ ABORTS_ON_SECOND_TERM = (
     "    open(sys.argv[1], 'w').write('cleaned')\n"
     "    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, term)\n"
-    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    "publish(sys.argv[2])\n"
     "time.sleep(600)"
 )
 # A helper that ignores TERM.
 DEAF_HELPER = (
     "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
     "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    "publish(sys.argv[2])\n"
     "time.sleep(600)"
 )
 
@@ -286,6 +300,37 @@ def test_a_helper_that_ignores_term_is_killed_after_the_whole_grace_when_the_pro
     assert wait_until(lambda: not running(int(helper_ready.read_text())), STARTUP_SECONDS)
 
 
+def test_the_supervisor_reports_an_end_it_signalled_first_as_ended(
+    started: list[subprocess.Popen[bytes]],
+) -> None:
+    """The command asks its supervisor for the kill, and lives on: the group is killed, not the command's own end."""
+    code = "import os, signal, time; os.kill(os.getppid(), signal.SIGUSR1); time.sleep(60)"
+    _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
+    # the supervisor's TERM, sent just before its KILL, got there first
+    assert status == b"started\nended -15\n"
+
+
+def test_the_supervisor_reports_an_exit_it_saw_before_it_acted_on_the_kill_as_exited(
+    started: list[subprocess.Popen[bytes]],
+) -> None:
+    """The kill request is in, but the command had ended before the supervisor looked at it: its exit, with status 3.
+    The command forks a helper that waits until the command is gone (its parent changes, which happens as the command
+    becomes a zombie) and only then sends the kill request: the exit precedes the request, whatever the scheduling."""
+    code = (
+        "import os, signal, time\n"
+        "me, supervisor = os.getpid(), os.getppid()\n"
+        "if os.fork() == 0:\n"
+        "    signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+        "    while os.getppid() == me:\n"
+        "        time.sleep(0.001)\n"
+        "    os.kill(supervisor, signal.SIGUSR1)\n"
+        "    os._exit(0)\n"
+        "os._exit(3)\n"
+    )
+    _, status = supervise(started, python(code), PATH_ONLY | {ENVIRONMENT_VARIABLE: "{}"}, provider=True)
+    assert status == b"started\nexited 3\n"
+
+
 def main_await_start(popen: Any, read_fd: int, program: str) -> None:
     """The oracle: origin/main's `SupervisedProcess._await_start` (d26f72d1), ported verbatim."""
     with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:
@@ -326,8 +371,15 @@ def outcome(parse: Callable[[int], None], record: bytes) -> tuple[object, ...]:
      b"error 2 a\xffb\n", b"\xff\n", b"x" * 300 + b"\n"],
 )  # fmt: skip
 def test_a_job_start_report_is_parsed_exactly_as_on_main(record: bytes) -> None:
-    job = object.__new__(SupervisedProcess)
-    job._popen = Ended()  # type: ignore[assignment]
-    job.command = ("program",)
+    def job_parse(fd: int) -> None:
+        job = object.__new__(SupervisedProcess)
+        job._popen = Ended()  # type: ignore[assignment]
+        job.command = ("program",)
+        job._status_fd, job._status_buffer, job._status_lock = fd, b"", threading.Lock()
+        try:
+            job._await_start()
+        finally:
+            job._close_status()  # a start that went on keeps the report open, for the owner to close
+
     expected = outcome(lambda fd: main_await_start(Ended(), fd, "program"), record)
-    assert outcome(job._await_start, record) == expected
+    assert outcome(job_parse, record) == expected

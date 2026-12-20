@@ -16,7 +16,7 @@ from typing import Any
 import benchhand_contracts
 import pytest
 from benchhand_contracts import ContractRefusal, ProviderManifest
-from benchhand_contracts.models.provider.manifest_schema import BenchhandProviderToml
+from benchhand_contracts.models.provider.manifest_schema import Manifest
 
 SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas/provider/manifest.schema.json"
 
@@ -74,7 +74,7 @@ DROPPED_RULES = {
 @pytest.mark.parametrize("case", DROPPED_RULES.keys())
 def test_building_a_manifest_that_breaks_a_schema_only_rule_is_refused(case: str) -> None:
     # The generated model alone accepts it: datamodel-codegen drops not and uniqueItems, and admits a null.
-    BenchhandProviderToml.model_validate(DROPPED_RULES[case])
+    Manifest.model_validate(DROPPED_RULES[case])
     with pytest.raises(ContractRefusal, match="manifest.schema.json"):
         ProviderManifest.model_validate(DROPPED_RULES[case])
 
@@ -91,6 +91,6 @@ def test_a_lock_given_as_none_is_refused_and_one_left_out_is_not() -> None:
     del manifest["environment"]["lock"]
     ProviderManifest.model_validate(manifest)
     manifest["environment"]["lock"] = None
-    BenchhandProviderToml.model_validate(manifest)
+    Manifest.model_validate(manifest)
     with pytest.raises(ContractRefusal, match="manifest.schema.json"):
         ProviderManifest.model_validate(manifest)

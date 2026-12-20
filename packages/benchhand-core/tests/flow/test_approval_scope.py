@@ -32,23 +32,32 @@ from benchhand_contracts.models.flow.flow_schema import (
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
-from benchhand_core.flow.decision_request import RequestContext, decision_for_request
+from benchhand_core.flow.decision_request import RequestContext
 from benchhand_core.flow.definition import Flow, LoadedFlow
 from benchhand_core.flow.records import read_evaluation_record
-from benchhand_core.flow.transition import transition
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.impact.sides import Side, current_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.store import decision_from_text
-from record.evidence.conftest import build
+from record.evidence.conftest import build_legacy as build
 from record.impact.test_guideline_staleness import guideline, nozzle, put
 from record_support import convert
 
 from .conftest import LAMP_ARM_HW
-from .test_decision_request import APPROVAL, DAY, DIGEST, _policy, _refused, _request, _write, _write_policy
+from .test_decision_request import (
+    APPROVAL,
+    DAY,
+    DIGEST,
+    _policy,
+    _refused,
+    _request,
+    _write,
+    _write_policy,
+    decide,
+)
 from .test_decision_request import hybrid as hybrid  # noqa: F401 - the fixture
-from .test_transition import _approval_request, _at, _decision, _project, _state
+from .test_transition import _approval_request, _approve, _at, _decision, _project, _state
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 TEMPLATE_HW = LAMP_ARM_HW.parents[2] / "skills" / "cad-record" / "assets" / "project-template" / "hw"
@@ -91,7 +100,7 @@ def _fingerprints(scope: ApprovalScope | ItemScope | None) -> dict[tuple[str, st
 
 def _approve_intent(root: Path, flow: LoadedFlow) -> Any:
     """The intent gate's approval through `transition`, on v1 built."""
-    return transition(_state(root, flow), version="v1", request=_approval_request())
+    return _approve(_state(root, flow), version="v1", request=_approval_request())
 
 
 def _ready(root: Path) -> None:
@@ -121,6 +130,27 @@ def test_a_human_gate_approval_records_every_item_of_the_record_with_its_fingerp
     )
     assert (found[("concept", "concept")], found[("envelope", "envelope")]) == (CONCEPT, ENVELOPE)
     assert all(item.reapproves is None for item in front.scope.items)
+
+
+def test_a_human_gate_approval_on_a_version_built_before_an_edit_is_refused_and_writes_nothing(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _ready(lamp_arm)  # v1 is built
+    path = lamp_arm / "design/interfaces.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["interfaces"][0]["description"] = "Edited after v1 was built."
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    before = _project(lamp_arm)
+
+    result = _approve_intent(lamp_arm, intent_flow)
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
+        ("approval.evidence_unavailable", "/version", None),
+        ("approval.evidence_unavailable", "/version", f"interface:{data['interfaces'][0]['id']}"),
+    ]
+    assert result.next_actions
+    assert _project(lamp_arm) == before
 
 
 def test_the_request_names_no_items_and_the_approval_leaves_its_manifest_digest_to_spec_005(
@@ -363,7 +393,7 @@ def _approved(root: Path, flow: Flow, scope: ItemScope) -> GateDecision:
     """The concept gate's approval on v3, written through the write boundary and read back."""
     _write_policy(root, {"policy_version": 1})
     context = RequestContext(flow, _policy(root, flow), Stage.specify, [], DIGEST, DAY, scope=scope)
-    decision = decision_for_request(context, _request(to="concept", version="v3", approval=APPROVAL))
+    decision = decide(context, _request(to="concept", version="v3", approval=APPROVAL))
     front = _write(root, decision, flow).front
     assert isinstance(front, GateDecision)
     return front

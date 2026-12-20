@@ -11,17 +11,17 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, SchemaCheckedModel, violations
 from benchhand_contracts.models.envelope.retrieve_schema import (
-    BenchhandRetrieveRequestProvisional,
     RetrievedPart,
+    RetrieveRequest,
 )
 from pydantic import BaseModel, ValidationError
 
@@ -229,7 +229,7 @@ REFUSED_PARTS: list[tuple[Any, bool]] = [
 ]
 
 
-class _CheckedRequest(SchemaCheckedModel, BenchhandRetrieveRequestProvisional):
+class _CheckedRequest(SchemaCheckedModel, RetrieveRequest):
     published_schema_id: ClassVar[str] = REQUEST_ID
 
 
@@ -260,14 +260,8 @@ def _pydantic_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
 def _ajv_accepts(schema_id: str, documents: list[Any]) -> list[bool]:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
-    module = json.dumps(AJV_VALIDATOR.as_uri())
     name = "validate" if schema_id == REQUEST_ID else "validateRetrievedPart"
-    script = (
-        f"const {{ {name}: validate }} = await import({module});\n"
-        f"console.log(JSON.stringify({json.dumps(documents)}.map((document) => validate(document))));\n"
-    )
-    command = ["node", "--input-type=module", "-e", script]
-    return json.loads(subprocess.run(command, capture_output=True, text=True, check=True).stdout)
+    return ajv_verdicts(AJV_VALIDATOR, documents, name)
 
 
 VALIDATORS: dict[str, Callable[[str, list[Any]], list[bool]]] = {
@@ -294,7 +288,7 @@ def test_every_validator_holds_the_request_and_the_part(
 @pytest.mark.parametrize(
     ("model", "accepted", "refused"),
     [
-        pytest.param(BenchhandRetrieveRequestProvisional, ACCEPTED_REQUESTS, REFUSED_REQUESTS, id="request"),
+        pytest.param(RetrieveRequest, ACCEPTED_REQUESTS, REFUSED_REQUESTS, id="request"),
         pytest.param(RetrievedPart, ACCEPTED_PARTS, REFUSED_PARTS, id="part"),
     ],
 )

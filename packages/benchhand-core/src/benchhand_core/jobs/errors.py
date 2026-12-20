@@ -13,6 +13,16 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ReRunCall
 from pydantic import JsonValue
 
+UNVERIFIABLE = "jobs.unverifiable"
+"""The code of `JobUnverifiable`, and of the operations' answer for a row that fails a read rule."""
+
+LAUNCH_FAILED = "jobs.launch_failed: the job's program could not be started"  # FR-050
+"""The `error` of a row whose launch failed. Its work may outlive the row when the launch's stop couldn't be
+confirmed, so the row records the supervisor it knew, and a seal waits until that one is gone (`job_ended`)."""
+
+JOURNAL_UNAVAILABLE = "jobs.journal_unavailable"
+"""The code of `JournalUnavailableRefusal`, and of the operations' answer for a journal that can't be used."""
+
 
 class JobError(RuntimeError):
     """A job cannot be started, found, or asked to do what was requested."""
@@ -34,7 +44,7 @@ class JobUnverifiable(JobError):
     """An unfinished job journaled on another host, or whose owner can't be checked from here. It answers neither
     running nor interrupted, and its row stays as written (spec 004 FR-016)."""
 
-    code = "jobs.unverifiable"
+    code = UNVERIFIABLE
 
 
 class JobResultTooLarge(JobError):

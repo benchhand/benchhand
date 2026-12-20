@@ -29,7 +29,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import AuditEntry, ProvenanceStamp, ProviderManifest, schema_at
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import StageGateClass
 from benchhand_contracts.models.tool.provenance_schema import ProvenanceInput, ProvenanceProvider
@@ -101,7 +101,7 @@ STAMP_ALLOWLIST = frozenset(
 )
 """FR-049 and data-model.md, "Provenance stamp"."""
 STAMP_INPUT_ALLOWLIST = frozenset({"root", "path", "sha256"})
-STAMP_PROVIDER_ALLOWLIST = frozenset({"name", "version", "code_sha256"})
+STAMP_PROVIDER_ALLOWLIST = frozenset({"name", "version", "code_sha256", "runtime"})
 TELEMETRY_ALLOWLIST = frozenset(
     {"tool", "access", "stage_gate_class", "status", "finding_codes", "duration_ms", "cached"}
 )
@@ -203,7 +203,7 @@ def reads_inputs(folders: Folders, status: EnvelopeStatus) -> Any:
             with call.report.open_input(path) as handle:
                 read += handle.read()
         call.report.provider(manifest().name)
-        found: list[BenchhandFinding] = [
+        found: list[finding_schema.Finding] = [
             Finding(
                 code="seeded.body_failed", severity=Severity.error, subject=COMPILE, message=read.decode()
             )

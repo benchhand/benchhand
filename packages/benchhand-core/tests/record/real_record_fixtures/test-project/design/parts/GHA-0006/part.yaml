@@ -1,0 +1,358 @@
+PN: GHA-0006
+rev: X1
+title: Drop tie tab, lower coupling
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target: null
+make_buy: make
+decisions:
+- DR-001
+- DR-059
+- DR-004
+- DR-005
+- DR-006
+- DR-007
+- DR-026
+- DR-044
+intent:
+  functions:
+  - function: structural
+    description: 'Tie mount: two 7.6 mm releasable ties (GHA-0113) through its two 8.1 x 2.6 mm tunnels, one each side of the magnet band
+      (DR-044), cinch the bundle (10 to 35 mm) into a 120 deg V seat with a truncated apex'
+    requirements:
+    - REQ-003
+  - function: other
+    description: Holds the lower magnets bonded in slip pockets (DR-026); drops away at the release class force
+    requirements:
+    - REQ-007
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-001
+    - REQ-003
+    - REQ-005
+    - REQ-007
+    loads:
+    - harness_weight
+    - harness_snag_pull
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+  - id: coupling_face
+    feature: coupling_face
+    role: seat
+    interfaces: [IF-006, IF-010]
+    requirements: [REQ-007]
+    criteria:
+    - id: coupling_face_flatness
+      property: flatness
+      operator: '<='
+      value: 0.04
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-006 tape shim GHA-0011 (5 strips of 80 um tesa 50600, 0.40 mm) and the REQ-007 release class
+        reason: >-
+          The release force of a class follows the magnet gap, which the shim sets at 0.40 mm in steps of one 80 um strip.
+          The two coupling faces together may open the gap by at most one strip (0.08 mm, 20 % of the 0.40 mm gap), so a
+          face error never exceeds the step the shim is tuned in; split equally between the hanger face and the tab face,
+          0.04 mm each. No supplier or calibration value is used.
+        date: '2026-11-25'
+      conditions: over the shim contact (the 50 x 13 mm shim on the magnet band, under the hanger plate) as printed and ironed, before
+        the magnets are bonded
+    finish: top surface as printed, ironed in the slicer
+    inspection: coupling_face_flatness_check
+    dimension_state: as_manufactured
+  - id: magnet_pocket
+    feature: magnet_pocket
+    role: bore
+    interfaces: [IF-010]
+    requirements: [REQ-007]
+    criteria:
+    - id: magnet_pocket_diameter
+      property: diameter
+      operator: between
+      value: [10.1, 11.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: >-
+          clearance seat for the epoxy bond, not an ISO fit: the user's FDM band of about +/-0.5 mm (decision 2026-11-25) about
+          the 10.60 mm modelled pocket; disc magnet GHA-0102 10.0 +/-0.1 mm (assumed, unsourced); Bison Kombi Metaal 2K, art.
+          6305951, TDS 2026-07-10 (https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf); wall
+          guideline fdm.nozzle.d0_4@1 (1.2 mm)
+        reason: >-
+          Lower limit: the largest assumed magnet (10.10 mm) still enters a 10.10 mm pocket, line to line, when the print is
+          0.5 mm undersize. Upper limit: a 9.90 mm magnet centred in an 11.10 mm pocket leaves a 0.60 mm radial bond gap when the
+          print is 0.5 mm oversize, inside the 1 mm layer thickness the TDS quotes for its consumption figure ("1 ml = ca. 10 cm2
+          bij een laagdikte van 1 mm"; gap filling "zeer goed"). The TDS states no maximum bond line, so the 1 mm is cited as the
+          thickness it quotes, not as a rated gap. 10.60 mm is the largest nominal that keeps the 1.2 mm guideline wall from the
+          unchanged pocket centres to the magnet band sides and ends. The magnet tolerance is not in the record.
+        date: '2026-11-25'
+      conditions: each pocket, as printed, measured over its full 5.2 mm depth above the standoffs
+    - id: magnet_bond_gap
+      property: radial_gap
+      operator: between
+      value: [0.0, 0.6]
+      units: mm
+      state: assembled
+      source:
+        kind: calculation
+        reference: pocket 10.10 to 11.10 mm (magnet_pocket_diameter) over the disc magnet 10.0 +/-0.1 mm (assumed, unsourced); Bison
+          Kombi Metaal 2K TDS 2026-07-10, 1 mm layer quoted for consumption
+        reason: >-
+          (10.10 - 10.10) / 2 = 0 mm at the tight corner, (11.10 - 9.90) / 2 = 0.60 mm at the loose corner, with the magnet on the
+          pocket axis. A magnet pushed against the wall leaves up to 1.20 mm on the far side, beyond the 1 mm TDS layer; no printed
+          centring feature can narrow that under the +/-0.5 mm band, so the bond coupon covers that state.
+        date: '2026-11-25'
+      conditions: magnet centred on the pocket axis during the cure; the pull-out coupon of DR-026 is printed at the upper pocket
+        limit with the magnet against the wall
+    inspection: magnet_pocket_check
+    dimension_state: as_manufactured
+  - id: magnet_seat
+    feature: magnet_standoff
+    role: seat
+    interfaces: [IF-006, IF-010]
+    requirements: [REQ-007]
+    criteria:
+    - id: magnet_seat_depth
+      property: seat_depth
+      operator: '>='
+      value: 5.0
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-010 disc magnet 10 x 5 mm (GHA-0102), bonded flush with the coupling face
+        reason: >-
+          The magnet face sits flush with the coupling face only when the standoff tops lie at least one magnet height
+          below it; a shallower seat leaves the magnet proud and opens the coupling gap of IF-006. The magnet height
+          tolerance is not measured (IF-010), so the bound is the 5 mm nominal height.
+        date: '2026-11-25'
+      conditions: depth of the standoff tops below the coupling face, against the measured height of the magnets to be bonded
+    inspection: magnet_seat_depth_check
+    dimension_state: as_manufactured
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      decision: DR-037
+      rotation:
+        axis: [0, 0, 1]
+        angle_deg: 0
+      note: >-
+        As installed (DR-037): the magnet band and the tie-band lands on the bed, the coupling face up as the top surface (iron it
+        in the slicer so the tape shim sees a flat, smooth face), and both magnet pockets open upward as vertical holes. The 8.1 mm
+        tie tunnels (detail-cradle-compact-r2, DR-044) exceed the 5 mm bridge limit in every pose that keeps a flat bed face, so their
+        1.4 mm roofs are supported from the tunnel floors; the V seat (60 deg), its 5.5 mm apex flat and the tie-band flanks
+        (52 deg) are supported from the bed. Flipping the tab would move supports into the magnet pockets and onto the tie-bearing
+        tunnel floors instead. Every horizontal face lies on the 0.2 mm layer grid.
+    supports:
+      strategy: reachable_noncritical
+      start_regions:
+      - feature: tunnel_floor
+      contact_regions:
+      - feature: tunnel_roof
+      - feature: v_seat
+      - feature: v_flat
+      - feature: tie_band_flank
+      material: ASA, the part material
+      removal:
+        tools: [flush cutters, needle-nose pliers, flat blade at most 7.5 mm wide and 2 mm thick, deburring blade]
+        access: both tunnels are open at x -14 and x +14; the V seat and its flat are open along the whole tab and from below; the
+          flanks are outer faces
+        path: push or pull the tunnel supports out along x; peel the V seat, flat and flank supports off from the bed side
+      affected_surfaces:
+      - feature: tunnel_roof
+      - feature: tunnel_floor
+      - feature: v_seat
+      - feature: v_flat
+      - feature: tie_band_flank
+      finish: deburr the tunnel floors, exit lands and flanks so the ties slide while cinching; smooth the V seat and its flat so they do
+        not mark the cable jackets; never pry against the 1.4 mm tunnel roof
+    post_processing:
+    - remove the tunnel, V seat, flat and flank supports
+    - deburr the tie path (tunnel floors, exit lands, flanks) and the V seat
+    inspection:
+    - id: coupling_face_flatness_check
+      feature: coupling_face
+      requirement: REQ-007
+      method: steel straightedge laid across the coupling face lengthwise, crosswise and on both diagonals; the 0.04 mm feeler leaf
+        must not pass under it anywhere on the shim contact; as printed, before the magnets are bonded
+      instrument: steel straightedge and feeler gauge set
+      state: as_manufactured
+    - id: magnet_pocket_check
+      feature: magnet_pocket
+      requirement: REQ-007
+      method: 'clearance seat, not an ISO fit: gauge pins in each pocket down to the standoffs, the 10.10 mm pin enters (go), the
+        11.10 mm pin does not (no-go); then measure each magnet to be bonded with the micrometer and dry-fit it: it drops onto the
+        standoffs without force. A magnet above 10.10 mm or below 9.90 mm is outside the assumed tolerance: recompute the gap
+        before bonding'
+      instrument: gauge pins 10.10 and 11.10 mm, outside micrometer 0 to 25 mm
+      state: as_manufactured
+    - id: magnet_seat_depth_check
+      feature: magnet_standoff
+      requirement: REQ-007
+      method: depth from the coupling face to the standoff tops in each pocket, compared with the measured height of the magnets to be
+        bonded; the seat must not be shallower than the magnet
+      instrument: caliper depth rod or depth micrometer
+      state: as_manufactured
+    - id: tie_tunnel_check
+      feature: tunnel_floor
+      requirement: REQ-003
+      method: 'after the tunnel supports are out: inside jaws across each tunnel at both mouths, 7.8 to 8.6 mm; a 2.1 mm feeler stack
+        or drill shank passes under the roof over the whole tunnel length and a 3.1 mm shank does not (height 2.1 to 3.1 mm); then
+        thread a tie of the selected product through each tunnel: it slides through without force'
+      instrument: caliper with inside jaws, feeler gauge set or 2.1 and 3.1 mm drill shanks
+      state: as_manufactured
+    - id: tunnel_roof_check
+      feature: tunnel_roof
+      requirement: REQ-003
+      method: 'after the tunnel supports are out: look into each tunnel against a light; the 1.4 mm roof is whole, with no hole, crack or
+        torn perimeter, and the caliper across the roof at each tunnel mouth (coupling face to roof underside) reads at least 1.2 mm'
+      instrument: caliper, inspection lamp
+      state: as_manufactured
+    - id: v_seat_check
+      feature: v_seat
+      requirement: REQ-003
+      method: 'after the V seat supports are off: a 25 mm rod or dowel laid in the V seat bears on both flanks along the whole tab and
+        does not touch the apex flat; a 10 mm rod bears on the flat; no support scar or string stands proud on either flank'
+      instrument: 25 mm and 10 mm rods or dowels, inspection lamp
+      state: as_manufactured
+model_frame: part_local
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: coupling_face, role: plane}
+    B: {feature: band_end_mx, role: plane}
+    C: {feature: band_side_my, role: plane}
+  coordinate_frame:
+    origin:
+      intersection: [A, B, C]
+    x: {normal_to: B, toward: band_end_px}
+    y: {normal_to: C, toward: band_side_py}
+  views:
+  - {id: top, kind: orthographic, normal_to: coupling_face}
+  - {id: front, kind: orthographic, normal_to: tab_end_my}
+  - {id: side, kind: orthographic, normal_to: band_end_px}
+  - {id: section_a, kind: section, through: magnet_pocket, normal_axis: y}
+  features:
+    coupling_face: {size: general}
+    band_end_px: {size: general}
+    band_end_mx: {size: general}
+    band_side_py: {size: general}
+    band_side_my: {size: general}
+    bed_chamfer: {size: general, presentation: general_note}
+    bed_face: {size: general}
+    tie_side_px: {size: general}
+    tie_side_mx: {size: general}
+    tie_band_flank: {size: general}
+    tab_end_py: {size: general}
+    tab_end_my: {size: general}
+    tunnel_floor: {size: general}
+    tunnel_roof: {size: general}
+    tunnel_inner_wall_my: {size: general}
+    tunnel_outer_wall_my: {size: general}
+    tunnel_inner_wall_py: {size: general}
+    tunnel_outer_wall_py: {size: general}
+    v_seat: {profile: controlled_model, profile_tolerance_mm: 0.4}
+    v_flat: {size: general}
+    magnet_pocket: {size: general, presentation: section}
+    magnet_standoff: {size: general, presentation: section}
+    standoff_side: {profile: controlled_model, profile_tolerance_mm: 0.2}
+  dimensions:
+  - id: seat_depth
+    operation: location
+    features: [magnet_standoff]
+    tolerance:
+      deviation_mm: [0.0, 0.1]
+    presentation: section
+  - id: pocket_depth
+    operation: depth
+    features: [magnet_pocket]
+    tolerance:
+      deviation_mm: [0.0, 0.1]
+    presentation: section
+  - id: pocket_diameter
+    operation: diameter
+    features: [magnet_pocket]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: roof_thickness
+    operation: thickness
+    features: [coupling_face, tunnel_roof]
+  - id: tunnel_height
+    operation: width
+    features: [tunnel_floor, tunnel_roof]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: tunnel_width_my
+    operation: width
+    features: [tunnel_outer_wall_my, tunnel_inner_wall_my]
+    tolerance:
+      deviation_mm: [-0.3, 0.5]
+  - id: tunnel_width_py
+    operation: width
+    features: [tunnel_inner_wall_py, tunnel_outer_wall_py]
+    tolerance:
+      deviation_mm: [-0.3, 0.5]
+  - id: end_wall_my
+    operation: thickness
+    features: [tunnel_outer_wall_my, tab_end_my]
+  - id: end_wall_py
+    operation: thickness
+    features: [tunnel_outer_wall_py, tab_end_py]
+  - id: bar_under_tunnel
+    operation: thickness
+    features: [tunnel_floor, v_flat]
+  - id: tunnel_floor_height
+    operation: thickness
+    features: [tunnel_floor, bed_face]
+  - id: pocket_floor_to_v_flat
+    operation: thickness
+    features: [v_flat, magnet_pocket]
+  - id: v_seat_width
+    operation: width
+    features: [v_seat]
+    at: bed_face
+  - id: v_seat_angle
+    operation: angle
+    features: [v_seat, bed_face]
+  geometric_tolerances:
+  - id: coupling_flatness
+    characteristic: flatness
+    features: [coupling_face]
+    zone_mm: 0.04
+  sheet:
+    sizes: [A3]
+    orientation: landscape
+    scale: '1:1'
+  edges:
+    external: [-0.3, 0.1]
+    internal: [0.0, 0.3]
+  surface_texture: {open: 'no basis for a value yet; the as-printed texture of the owner''s H2D with the chosen ASA is not
+      measured, and the coupling face is ironed in the slicer'}
+  notes:
+  - {kind: finish, text: 'As printed. Iron the coupling face in the slicer. Remove the tunnel, V seat, flat and flank supports
+      without prying on the tunnel roofs; deburr the tunnel floors, exit lands and flanks so the ties slide, and smooth the V seat
+      and its flat so they do not mark cable jackets. Before bonding the magnets, clear strings from the magnet pockets and the
+      coupling face.'}
+  - {kind: process, text: 'FDM on the owner''s Bambu Lab H2D (capability bambu_h2d_owner), print pose per the approved route
+      orientation (DR-037) as installed with the coupling face up; supports start on the tunnel floors and the bed.'}
+  - {kind: material, text: 'ASA, generic unfilled (material profile asa_generic_fdm); generic white-label filament (Q-018).'}
+  - {kind: inspection, text: 'All dimensions apply as printed. The magnet pockets are clearance seats for the epoxy bond with
+      their own limits, not ISO fits. The pocket limits, the seat depth, the tie tunnel limits and the coupling face flatness
+      are desired limits; the printer has no calibration yet, so the first-article inspections of the route decide acceptance.'}
+  - {kind: general, text: 'One print serves classes S and M (occurrences tab-s and tab-m) and both pair counts (two pairs; four
+      pairs add the inner pocket positions). The V seat flanks and the bond-line standoff sides are defined by the model within
+      their profile tolerance, with the seat width and flank angle stated. The tie tunnels take the 7.6 x 1.9 mm tie envelope
+      GHA-0113; recheck the tunnel against the selected tie.'}

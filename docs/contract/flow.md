@@ -59,7 +59,9 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 - `to` is the stage the step moves to, `version` the built version the step decides on, and `listing_sha256` the digest of the `GateView` the user saw, which a request that approves a human gate carries (FR-065).
 - The request names no items, and it has no field for the decision that accepts unproved between-sample intervals that the full sweep left. The engine supplies that citation from the record: the decision on the same version that accepts them. The owner decided this on 2026-11-27, at the Phase 0 and 1 gate.
 
-**Decided 2026-11-27: one transition tool.** The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `TransitionRequest` is its request. Superseded by `bhn-e8i` (flow/flow 0.5.0). History: "and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change."
+### Decided 2026-11-27: one transition tool
+
+The owner decided that one tool, `flow.transition {to?, version?, decision?, approval?}`, moves the flow. It replaces `flow.record_decision`, `flow.record_provisional` and the proposed `flow.advance`, and `TransitionRequest` is its request. Superseded by `bhn-e8i` (flow/flow 0.5.0). History: "and `GateDecisionRequest` becomes its request. The shape above stays on `main` until the Phase 2 contract change."
 
 - Which steps need an approval comes from the gate's `kind` in `flow.yaml` and its mode in `design/policy.yaml`. A plain edge needs no approval.
 - The provisional step of a staged gate needs `version`. It is refused unless every fast check for that version passed and is current: their fingerprints match. Each fast check the step requires, `version.provisional_checks`, must be among them. The engine writes the provisional decision itself, with `channel: auto`, and cites the evidence. The step is idempotent per gate and version, and never takes an `approval`.
@@ -67,7 +69,9 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 - A VOID the user names is `decision: void` with an approval, and cites the provisional decision.
 - A refusal names the missing step or approval in `next_actions`.
 
-**Decided 2026-11-28: stages, key gates and the freeze digest.** The owner answered three questions of the Phase 2 specs, in the Inbox thread "benchhand-next build".
+### Decided 2026-11-28: stages, key gates and the freeze digest
+
+The owner answered three questions of the Phase 2 specs, in the Inbox thread "benchhand-next build".
 
 - **Key gates are never `auto`.** The design-freeze gate and the release gate always need the user's explicit approval, so `design/policy.yaml` can't set either to `auto` ([policy](policy.md#the-projects-policy-file)). Another gate may be `auto` when the policy cites the decision that set it. Tests use a test-only override, not the policy file.
 - **Tool calls and the stage.** Building and checking run at any stage, so the user can explore. Only a tool that seals, freezes or releases has a stage check, and an out-of-order call fails it with a reason and a next action, as an out-of-order transition does.
@@ -83,7 +87,9 @@ The flow's list is evaluated last, and its result is final, so a flow's `[]` or 
 
 The decision contract doesn't refer to `ApprovalScope` yet. Phase 2 adds the reference.
 
-**Decided 2026-11-28: confirming migrated decisions.** A migrated decision has no approval scope, and the owner decided how it is confirmed.
+### Decided 2026-11-28: confirming migrated decisions
+
+A migrated decision has no approval scope, and the owner decided how it is confirmed.
 
 - At the next human gate, the gate card lists the migrated decisions. The user's approval through `flow.transition` confirms them, and the decision that approval writes records which migrated decisions it confirmed.
 - Freeze and release are refused until the migrated decisions are confirmed, and the refusal names them.
@@ -132,7 +138,7 @@ The flow loader checks what refers across the file. It refuses a stage in no pha
 
 ## Activations
 
-[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.7.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
+[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.9.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml`, each rule-list kind and a part's design-parameter rules have one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation`, `RigorActivation` and `DesignParametersActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
 
 Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.yaml) point at these models. Each scope declares one CEL variable per top-level field of its model and omits no field:
 
@@ -146,8 +152,9 @@ Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.ya
 | `rule_list.dispatch` | `dispatch` | `DispatchActivation` | `obligation`, `operation` |
 | `rule_list.fidelity` | `fidelity` | `FidelityActivation` | `stage`, `stage_order` |
 | `rule_list.rigor` | `rigor` | `RigorActivation` | `policy`, `record` |
+| `part.design_parameters` | design parameters | `DesignParametersActivation` | `part` |
 
-The approval-scope selector and the design parameters have no scope yet. The selector's model, `ReapprovalScopeActivation`, is in place, and spec 002's swap `bhn-efb0` declares its scope. The design parameters wait for spec 002's design-parameter work. Superseded by flow/activation 0.6.0 (bead `bhn-8pg19`). History: "The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work."
+The approval-scope selector has no scope yet. Its model, `ReapprovalScopeActivation`, is in place, and spec 002's swap `bhn-efb0` declares its scope. Superseded by flow/activation 0.6.0 (bead `bhn-8pg19`). The design parameters have a scope since flow/activation 0.9.0 (spec 002, FR-044; bead `bhn-fale`): the rules of a part's `parameter_rules` (`record/part` 2.1.0) read `part.parameters`, the part's parameters by name with each `default`, `min` and `max` in its dimension's canonical unit, and `benchhand_core.cel.parameters` checks and evaluates them when the flow loads. History: "The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work."
 
 - A CEL variable is a message or a scalar, never a list or a map ([CEL scopes](cel.md)). So a top-level list is wrapped in a message that holds it as `items`, and a top-level map in one that holds it as `entries`, as `ProvisionalChecks` holds `version.provisional_checks`. A rule reads `gates.items`, `decisions.items`, `unconfirmed_decisions.items`, `commitments.items` and `stale.items`, and `stage_order.entries` and, in `checks_by_iteration`, the map `gates.entries`. The field names didn't change in version `0.5.0`, only their shapes (`docs/contract/versioning.md`).
 

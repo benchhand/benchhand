@@ -118,7 +118,6 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.joint_tree` | error | a part that is the child of more than one joint (at the second joint's `child`), or joints that form a parent/child cycle (at the first joint of the cycle); only when every joint end resolves, and the inventory is not refused. A self joint stays `assembly.joint_reference`. Bead bhn-z5nd | FR-058 |
 | `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
-| `assembly.direction_frame` | warning | research R14 | FR-028 |
 
 `existing.base`, `existing.sub_build_member`, `existing.equipment_operated`, `assembly.context_group_without_context`,
 `assembly.category_ambiguous`, `assembly.place_interface_end`, `assembly.sub_build_nested`,
@@ -136,7 +135,7 @@ record. The implementer keeps a prototype code wherever #333 or #334 has one for
 | `existing.purchase`, `.route`, `.process`, `.form`, `.manufacture` | `PN` of an existing part | `process_planned`, `parts` | `not_applicable`, the role as reason | FR-005 |
 | `existing.purchase`, `.route`, `.process`, `.form`, `.manufacture` | a ledger entry's `obligation` naming one | `evidence.record_decided` (warning), at `/evidence/<i>/obligation`, subject the entry id | the entry's result is `unknown`; it credits no row | FR-059, bhn-iabc |
 | any family | a ledger entry's `obligation` naming an id the record doesn't expect (and isn't record-decided) | `evidence.unexpected_obligation` (warning), at `/evidence/<i>/obligation`, subject the entry id | the entry's result is `unknown`; it credits no row | FR-060, bhn-mol-592.2 |
-| `assembly.order`, `assembly.access` | each step | as today | none, apart from the next two rows | FR-029 |
+| `assembly.order`, `assembly.access` | each step | as today; the order row hashes the `from`, `to` and `pair` of the first entry of each interface id a `place` step cites, and the access row of a unit install hashes the unit's base as resolved | none, apart from the next two rows | FR-016, FR-029, FR-054 |
 | `assembly.access` | a `bench` step | as today | `not_applicable`, "a bench step moves nothing" | FR-021 |
 | `assembly.access` | a `hold` step with no `tools` | as today | `not_applicable` | FR-026 |
 | `assembly.access` | a `hold` step with `tools` | as today | none: it stays open for the access check | FR-026 |

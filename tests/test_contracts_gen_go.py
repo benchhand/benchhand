@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from buf_support import needs_buf
 from contracts_gen.emit import TSP
 from contracts_gen.generate import drift
 from contracts_gen.go_types import (
@@ -54,9 +55,6 @@ needs_go = pytest.mark.skipif(
 needs_tsp = pytest.mark.skipif(
     shutil.which("node") is None or not (REPO_ROOT / CONTRACTS_DIR / TSP).is_file(),
     reason="needs Node.js and the TypeSpec compiler (pnpm --dir contracts install)",
-)
-needs_buf = pytest.mark.skipif(
-    shutil.which("buf") is None and not IN_CI, reason="buf is not on PATH: run `mise install`"
 )
 needs_just = pytest.mark.skipif(JUST is None, reason="needs just")
 needs_golangci_lint = pytest.mark.skipif(
@@ -376,8 +374,12 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
         "schemas/common/cel.schema.json",
         "schemas/common/finding.schema.json",
         "schemas/common/quantity.schema.json",
+        "schemas/common/runtime.schema.json",
+        "schemas/common/url.schema.json",
         "schemas/flow/rules.schema.json",
+        "schemas/model/diff.schema.json",
         "schemas/provider/protocol.schema.json",
+        "schemas/record/common.schema.json",
         "scope_slots.go",
     ]
     for rel_path in (name for name in files if name.startswith("schemas/")):
@@ -438,6 +440,19 @@ def test_the_extension_proofs_run_both_engines_and_are_part_of_just_check() -> N
     assert len(lines) == 2
     assert lines[0].endswith("&& GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .")
     assert lines[1] == "uv run pytest packages/benchhand-core/tests/cel/test_extensions.py"
+
+
+@needs_just
+def test_the_conformance_run_has_both_engines_and_is_part_of_just_check() -> None:
+    dump = _just_dump()
+    assert "cel-conformance" in dump["assignments"]["checks"]["value"].split()
+    lines = [
+        "".join(part for part in line if isinstance(part, str))
+        for line in dump["recipes"]["cel-conformance"]["body"]
+    ]
+    assert len(lines) == 2
+    assert lines[0].endswith("&& GOTOOLCHAIN=local go test -count=1 -run '^TestConformance' .")
+    assert lines[1] == "uv run pytest packages/benchhand-core/tests/cel/test_conformance.py"
 
 
 @needs_just

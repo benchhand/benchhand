@@ -21,7 +21,7 @@ export type PinnedFileName = string;
 /**
  * A provider's manifest, benchhand-provider.toml: its name and version, the protocol version and kinds it serves, its hooks, how to start it (command, environment, timeouts), what it needs, and its CLI.
  */
-export interface BenchhandProviderToml {
+export interface Manifest {
   name: ProviderName;
   version: string;
   summary?: string;
@@ -176,7 +176,7 @@ export interface FreecadAddon {
   commit: string;
 }
 /**
- * The hashed lock of the pure-Python dependencies the addons need: a requirements file with a hash for every package
+ * The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit archive: a requirements file with a hash for every entry
  */
 export interface EnvironmentLock1 {
   /**

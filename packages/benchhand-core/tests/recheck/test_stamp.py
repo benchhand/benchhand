@@ -20,8 +20,8 @@ import json
 import os
 import shutil
 import subprocess
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,7 @@ from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.evidence_assessment_schema import AcceptedRow
+from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.env.probe import ProbeLimits, ProbeResult
 from benchhand_core.env.probe import run_probe as real_run_probe
@@ -39,6 +40,10 @@ from benchhand_core.middleware import (
     CallState,
     ChainSlots,
     Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
     Surface,
     ToolBody,
     ToolRegistry,
@@ -220,7 +225,7 @@ def test_a_staged_record_with_its_decision_stamps_each_file_by_blob_and_sha256(p
         "DR-001",
         "v1",
     )
-    assert wire["manifest_sha256"] == "a" * 64
+    assert wire["manifest_sha256"] == "759ad3cc219f1dc44435e2e13506b3727a25b9bfa50c235c430dde684602a740"
     assert wire["expected_sha256"] == "b" * 64
     assert wire["assessment_sha256"] == _digest(APPROVED)
     assert sorted(wire["manifest"]) == _staged_paths(project)
@@ -492,7 +497,16 @@ def test_a_packet_whose_manifest_hash_isnt_the_approved_one_refuses(project: Pat
 
 
 def test_a_packet_whose_manifest_hash_is_the_approved_one_stamps(project: Path) -> None:
-    save_decision(project, _decision("DR-002", approval={**_APPROVAL, "manifest_sha256": "a" * 64}))
+    save_decision(
+        project,
+        _decision(
+            "DR-002",
+            approval={
+                **_APPROVAL,
+                "manifest_sha256": "759ad3cc219f1dc44435e2e13506b3727a25b9bfa50c235c430dde684602a740",
+            },
+        ),
+    )
     _git(project, "add", documents.DESIGN)
 
     assert _stamped(project).decision == "DR-002"
@@ -590,31 +604,38 @@ def test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor
     assert (sealed_project / STAMP_PATH).read_bytes() == first
 
 
+def _other_metadata(manifest: bytes) -> bytes:
+    """The version manifest with its file inventory as sealed and only its metadata changed: its parts."""
+    return json.dumps({**json.loads(manifest), "parts": {}}, sort_keys=True).encode()
+
+
 @pytest.mark.parametrize(
     ("path", "staged", "subject"),
     [
-        pytest.param(_SEALED_MANIFEST, b"{", "assessment", id="a manifest that does not read"),
+        pytest.param(_SEALED_MANIFEST, lambda _: b"{", "assessment", id="a manifest that does not read"),
         pytest.param(
             _SEALED_MANIFEST,
-            b'{"files": {}, "parts": {}, "version": "v1"}',
+            _other_metadata,
             "evidence_sha256",
             id="a manifest other than the one the decision approved",
         ),
         pytest.param(
             _SEALED_PRODUCT,
-            b"an edit after the build\n",
-            "evidence_sha256",
+            lambda _: b"an edit after the build\n",
+            "assessment",
             id="a sealed file that fails its seal",
         ),
     ],
 )
 def test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet(
-    sealed_project: Path, path: str, staged: bytes, subject: str
+    sealed_project: Path, path: str, staged: Callable[[bytes], bytes], subject: str
 ) -> None:
-    """The stamp written before stays as it is."""
+    """The stamp written before stays as it is. A manifest whose file inventory still matches the folder but isn't
+    the approved one refuses at the approval's binding; a sealed file that fails its seal refuses as the version
+    folder is re-hashed, before the assessment is formed (ADR-0026, amendment of 2026-12-16)."""
     _default_stamp(sealed_project)
     first = (sealed_project / STAMP_PATH).read_bytes()
-    (sealed_project / path).write_bytes(staged)
+    (sealed_project / path).write_bytes(staged((sealed_project / path).read_bytes()))
     _git(sealed_project, "add", path)
 
     refusal = _default_stamp(sealed_project)
@@ -777,6 +798,67 @@ def test_a_file_past_the_file_bound_refuses_with_read_limit(
     refusal = _refused(project, READ_LIMIT)
 
     assert "RECHECK_MAX_FILE_BYTES" in refusal.message
+
+
+_YAML_LIMIT = 1_048_576  # record.yaml_max_bytes by default
+
+
+def test_a_staged_record_yaml_past_the_record_yaml_limit_refuses_with_read_limit_unread(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record YAML blobs are bounded by `record.yaml_max_bytes` at the Git read, as verify's are: the staged
+    product is neither fetched nor written to scratch (bead bhn-kbhak)."""
+    product = project / documents.PRODUCT.path
+    text = product.read_text()
+    product.write_text(text + "#" + "x" * (_YAML_LIMIT - len(text.encode()) - 1) + "\n")
+    _git(project, "add", documents.PRODUCT.path)
+    assert len(_index_bytes(project, documents.PRODUCT.path)) == _YAML_LIMIT + 1
+    fetched: list[str] = []
+    real_read = recheck_git.RecheckGit.read
+
+    def read(self: recheck_git.RecheckGit, file: recheck_git.TrackedFile, **bound: Any) -> object:
+        data = real_read(self, file, **bound)
+        if isinstance(data, bytes):
+            fetched.append(file.path)
+        return data
+
+    def materialise(_scratch: Path, _blobs: object) -> None:
+        pytest.fail("a blob was written to scratch")
+
+    monkeypatch.setattr(recheck_git.RecheckGit, "read", read)
+    monkeypatch.setattr(recheck_stamp, "_materialise", materialise)
+
+    refusal = _refused(project, READ_LIMIT)
+
+    assert "record.yaml_max_bytes" in refusal.message
+    assert documents.PRODUCT.path not in fetched
+
+
+def test_a_supporting_yaml_file_past_the_record_yaml_limit_is_stamped_and_hashed(project: Path) -> None:
+    """`record.yaml_max_bytes` bounds the YAML files the record loader parses. A supporting file the artifact
+    contract allows, such as a supplier export under `design/manufacturing/sources/`, is hashed and never parsed,
+    so it keeps the Git read's own bounds and doesn't block a stamp (bead bhn-kbhak)."""
+    export = f"{documents.MANUFACTURING_DIR}/sources/supplier-export.yaml"
+    (project / export).parent.mkdir(parents=True, exist_ok=True)
+    payload = b"quotes: [" + b"1, " * (_YAML_LIMIT // 3) + b"2]\n"
+    (project / export).write_bytes(payload)
+    _git(project, "add", export)
+    assert len(payload) > _YAML_LIMIT
+
+    written = _stamped(project)
+
+    assert written.manifest[export].sha256 == hashlib.sha256(payload).hexdigest()
+
+
+def test_a_record_document_past_the_record_yaml_limit_is_still_refused(project: Path) -> None:
+    """Each record document keeps the bound, as the loader's own read applies it."""
+    interfaces = project / documents.INTERFACES.path
+    interfaces.write_bytes(interfaces.read_bytes() + b"#" + b"x" * _YAML_LIMIT + b"\n")
+    _git(project, "add", documents.INTERFACES.path)
+
+    refusal = _refused(project, READ_LIMIT)
+
+    assert "record.yaml_max_bytes" in refusal.message
 
 
 def test_a_branch_switch_during_capture_refuses_with_snapshot_moved(
@@ -961,6 +1043,16 @@ class _RunInputs:
 
     project_root: Path | None
     config_files: tuple[ConfigRead, ...] = ()
+    yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
+    home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
+
+    @property
+    def limits(self) -> ResolvedLimits:
+        return resolve_limits(())
 
     def config(self) -> BenchhandConfig:
         return BenchhandConfig()

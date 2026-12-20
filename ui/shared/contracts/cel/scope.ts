@@ -19,7 +19,7 @@ export type ScopeSlot =
 /**
  * Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It declares every rule scope: the variables a CEL expression of the scope sees, each typed by one node of a published schema, and the fields the scope leaves out. The generator validates the file against this contract before it reads any scope, and writes each scope's descriptor set and environment profile manifest from it. profile holds the settings every scope shares. Each scope name appears once
  */
-export interface BenchhandCELRuleScopeFileProvisional {
+export interface RuleScopeFile {
   profile: ProfileSettings;
   /**
    * @minItems 1

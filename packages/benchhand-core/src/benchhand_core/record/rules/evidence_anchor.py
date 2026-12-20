@@ -14,15 +14,17 @@ validate.py at release.toml reference_commit 412b5d9, lines 871-898). The digest
 - a changed digest;
 - a cited file that is missing, which the finding names by its project path (FR-040);
 - a check bundle of the frozen version that packet collection refuses, for a missing result or manifest, a manifest
-  that does not read, another build, a result that does not parse, is no packet or breaks its contract;
+  that does not read, another build, a listed file that no longer matches the manifest, a result that does not
+  parse, is no packet or breaks its contract;
 - a checks folder, or its hw/checks parent, that is no directory, or a sources folder that does not read;
 - a ledger entry citing a bundle manifest by a sha256 the manifest does not read as;
 - an inventory that cannot form;
 - a manifest or packet that does not parse or is nested too deep;
 - a frozen version that is not built.
 
-A bundle's seal is not re-hashed here: that is `version.verify`'s, and the digest still shows a change to a cited
-file or manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
+The reader re-hashes the version folder against its manifest before it forms the digest: a frozen version whose folder
+doesn't match is `version.file_changed`, naming the first file that doesn't, never a version that is not built, and
+the digest still shows a change to a cited file or manifest. A freeze whose record did not read in full is `record.evidence_anchor_unassessed`, never the
 changed-digest finding: a digest over a partial record proves nothing either way. The prototype skips a frozen
 version that is not built, since its check_flow reports one; nothing here does, so it is a finding. A finding quotes
 no digest, version or error text (FR-040).
@@ -37,9 +39,11 @@ from pathlib import Path
 
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.evidence.built import DigestRefusal
+from benchhand_core.record.evidence.built import DigestRefusal, VersionDigest
 from benchhand_core.record.finding import Finding, error, info, pointer
-from benchhand_core.record.rules.assembly import AssemblyTooLargeError
+from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError, refuse_too_large
+from benchhand_core.record.rules.frozen_folder import FrozenFolder
 from benchhand_core.record.store import RecordRead
 
 EVIDENCE_ANCHOR = "record.evidence_anchor"
@@ -79,6 +83,12 @@ CHANGED = (
     "flow/frozen/evidence_sha256 is not the acceptance digest of the frozen version as it stands: the evidence, "
     "dispositions, verification, relied-on bundles or sources changed after the freeze"
 )
+SEAL_CHANGED = (
+    CANNOT_CHECK
+    + "a file of the frozen version's folder doesn't match the version's manifest, so its seal doesn't "
+    "check"
+)
+SEAL_ACTION = "Restore the file, or build a new version and record the change through an engineering change."
 UNASSESSED = (
     "flow/frozen/evidence_sha256 is not assessed: a record document did not read or is past a work bound, so no "
     "acceptance digest is formed over the record"
@@ -87,6 +97,12 @@ UNASSESSED = (
 
 def _anchor_error(message: str, action: str) -> Finding:
     return error(EVIDENCE_ANCHOR, documents.PRODUCT.path, message, pointer=ANCHOR_POINTER, action=action)
+
+
+def _seal_changed(code: str, path: str) -> Finding:
+    """The finding (`version.file_changed`) of a frozen version whose folder doesn't match its manifest, naming the
+    first file that doesn't."""
+    return error(code, path, SEAL_CHANGED, action=SEAL_ACTION)
 
 
 def _unassessed() -> Finding:
@@ -104,17 +120,41 @@ def _refused(refusal: DigestRefusal, missing: tuple[str, ...]) -> Finding:
     return _anchor_error(message, action)
 
 
+def _digest(
+    root: Path, record: Record, version: str | FrozenFolder, *, legacy_record: bool, from_legacy: bool
+) -> VersionDigest:
+    """The acceptance digest of `version`: a label, or the folder `validate()` hashed once for every rule. A
+    folder that doesn't read is refused as `version_digest` refuses a read that fails. AssemblyTooLargeError past
+    FR-055's work bound, before the folder is read, so such a record is unassessed whatever the folder holds."""
+    from benchhand_core.record.evidence.reader import version_digest
+
+    refuse_too_large(as_json(record.assembly))
+    try:
+        checked = version.get() if isinstance(version, FrozenFolder) else version
+    except OSError:
+        return VersionDigest(refusal=DigestRefusal.UNFORMED)
+    except (ValueError, RecursionError):
+        return VersionDigest(refusal=DigestRefusal.MALFORMED)
+    return version_digest(root, record, checked, legacy_record=legacy_record, from_legacy=from_legacy)
+
+
 def check(
-    root: Path, read: RecordRead, *, legacy_record: bool = False, from_legacy: bool = False
+    root: Path,
+    read: RecordRead,
+    *,
+    legacy_record: bool = False,
+    from_legacy: bool = False,
+    folder: FrozenFolder | None = None,
 ) -> list[Finding]:
     """The anchor finding of the project at `root`, whose record `read` holds: none without a frozen, anchored
     product.yaml. A product.yaml that did not read has its own finding and is not read again (FR-026). The frozen
     version's sealed history under hw/ is read only with `legacy_record`; with it off the version is not built.
     A frozen record read `from_legacy`, the prototype record under hw/ with no design/, has its digest formed over
-    its own files under hw/, which the prototype's anchor names."""
+    its own files under hw/, which the prototype's anchor names. `folder` is the frozen version's folder as
+    `validate()` hashes it once for every rule; without it the version is read here."""
     from benchhand_core.record.evidence.reader import (
+        BuiltVersionChangedError,
         BuiltVersionError,
-        version_digest,
     )  # see the module notes
 
     frozen = read.product.flow.frozen if read.product is not None else None
@@ -125,11 +165,19 @@ def check(
     except RecordError:
         return [_unassessed()]
     try:
-        result = version_digest(
-            root, record, frozen.version, legacy_record=legacy_record, from_legacy=from_legacy
+        # FR-055: the size bound comes first, so an oversized assembly is unassessed whatever the folder read gives
+        refuse_too_large(as_json(record.assembly))
+        result = _digest(
+            root,
+            record,
+            frozen.version if folder is None else folder,
+            legacy_record=legacy_record,
+            from_legacy=from_legacy,
         )
     except AssemblyTooLargeError:
         return [_unassessed()]  # FR-055: the size budget refuses the record; it is never read as empty
+    except BuiltVersionChangedError as changed:
+        return [_seal_changed(changed.code, changed.path)]
     except BuiltVersionError:
         return [_anchor_error(UNBUILT, "Build the frozen version again, or open an engineering change.")]
     if result.refusal is not None:

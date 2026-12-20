@@ -53,6 +53,7 @@ from benchhand_contracts.models.jobs.job_schema import (
 from benchhand_core.jobs.errors import JobError
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH, nests_deeper_than
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.lock import ProjectLock
 from benchhand_core.storage.state import (
     StateLimits,
     StateUnavailable,
@@ -81,8 +82,10 @@ JOBS_TABLE = TableSchema(
 # and every lookup would treat as a different key. SQLite has it since 3.37.0.
 _STRICT_SINCE = (3, 37, 0)
 
-_FINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
-_FINAL_VALUES = tuple(sorted(status.value for status in _FINAL))
+FINAL_STATUSES = frozenset(
+    {JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted}
+)
+_FINAL_VALUES = tuple(sorted(status.value for status in FINAL_STATUSES))
 # A key's claim moves to a fresh run only off a row that ended so (FR-028, research R5).
 _CLAIM_MOVES_FROM = frozenset({JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
 
@@ -243,10 +246,13 @@ class JobsStateDatabase:
     """Spec 003's state database, opened for the `jobs` table alone (FR-010). Each `connect` registers
     `JOBS_TABLE` with a registry of its own and opens it, so the journal gets a connection that it owns, never
     one shared with another owner. The open is spec 003's: it checks the entries, settles the table, never
-    drops a kept one, and moves a file with confirmed damage aside and starts a fresh one (FR-041)."""
+    drops a kept one, and moves a file with confirmed damage aside and starts a fresh one (FR-041). A caller that
+    already holds the project lock passes it as `project_lock`, so that reset runs under it and never waits on the
+    caller's own lock (spec 003 FR-069)."""
 
-    def __init__(self, project_root: Path) -> None:
+    def __init__(self, project_root: Path, *, project_lock: ProjectLock | None = None) -> None:
         self._layout = ProjectLayout(Path(os.path.abspath(project_root)))
+        self._project_lock = project_lock
         self._findings: list[Finding] = []
 
     def take_findings(self) -> tuple[Finding, ...]:
@@ -257,7 +263,9 @@ class JobsStateDatabase:
         if sqlite3.sqlite_version_info < _STRICT_SINCE:
             raise JournalUnavailable(JournalOffReason.sqlite_too_old)
         registry = TableRegistry((JOBS_TABLE,))
-        opening = registry.open(self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000))
+        opening = registry.open(
+            self._layout, limits=StateLimits(busy_timeout_s=wait_ms / 1000), project_lock=self._project_lock
+        )
         # A refused open is tried again by the next call, which reports the same finding once.
         self._findings.extend(finding for finding in opening.findings if finding not in self._findings)
         state = registry.available(JOBS_TABLE.name)

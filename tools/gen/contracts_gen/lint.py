@@ -9,8 +9,8 @@ the same object's ``properties``. A contract also requires a property in a condi
 enclosing object declares (``then``, ``else``, ``not``, an ``allOf`` branch), beside an ``allOf`` of
 ``$ref``s that declare it, or on a fact's value that the fact's ``$ref`` declares. Those findings are listed here by location and by the property name the
 ``required`` entry there holds. Any other finding fails, and so does a listed location whose name changed,
-so a misspelt name can't reuse an exemption, and an entry the lint no longer reports, so the list can't go
-stale.
+so a misspelt name can't reuse an exemption, a finding of another rule at a listed location, and an entry the
+lint no longer reports, so the list can't go stale.
 """
 
 from __future__ import annotations
@@ -19,9 +19,13 @@ import json
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+RULE = "required_properties_in_properties"
 CONDITION = "a condition on a property the enclosing object declares"
 BESIDE_REF = "beside an allOf of $refs that declare the property"
 BESIDE_FACT_REF = "on the value of a fact whose $ref, beside it, declares the value a quantity"
+SINGLE_VALUE = (
+    "a not, beside a quantity $ref that declares the interval bounds, that refuses the interval form"
+)
 
 ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/common.schema.json": {
@@ -59,6 +63,14 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     "record/part.schema.json": {
         "/$defs/existing/properties/dimensions/properties/value/required/0": ("lower", BESIDE_FACT_REF),
         "/$defs/existing/properties/dimensions/properties/value/required/1": ("upper", BESIDE_FACT_REF),
+        "/$defs/infill/properties/percentage/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/infill/properties/percentage/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/default/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/default/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/min/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/min/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/max/not/anyOf/0/required/0": ("lower", SINGLE_VALUE),
+        "/$defs/parameter_spec/properties/max/not/anyOf/1/required/0": ("upper", SINGLE_VALUE),
     },
     "record/manufacturing-materials.schema.json": {
         "/$defs/property/allOf/5/then/properties/conditions/not/required/0": ("gauge", CONDITION),
@@ -81,7 +93,7 @@ ALLOWED: dict[str, dict[str, tuple[str, str]]] = {
     },
 }
 """Published path -> JSON pointer -> (required name, reason), of each
-``required_properties_in_properties`` finding kept."""
+``RULE`` finding kept."""
 
 
 def _location(error: dict[str, Any]) -> tuple[str, str]:
@@ -100,18 +112,19 @@ def _named(error: dict[str, Any]) -> Any:
 
 
 def unexpected(report: str) -> tuple[list[str], list[str]]:
-    """The findings of a ``jsonschema lint --json`` report that aren't in ``ALLOWED`` with the same name,
-    and the entries of ``ALLOWED`` it doesn't report."""
+    """The findings of a ``jsonschema lint --json`` report that aren't in ``ALLOWED`` with the same rule and
+    name, and the entries of ``ALLOWED`` it doesn't report."""
     errors = json.loads(report).get("errors", [])
-    found = {_location(error): (error["id"], _named(error)) for error in errors}
+    found = sorted((*_location(error), error["id"], _named(error)) for error in errors)
     allowed = {
         (path, pointer): name for path, pointers in ALLOWED.items() for pointer, (name, _) in pointers.items()
     }
     new = [
         f"{path}#{pointer}: {rule} names {name!r}"
         + (f", the exemption {allowed[path, pointer]!r}" if (path, pointer) in allowed else "")
-        for (path, pointer), (rule, name) in sorted(found.items())
-        if allowed.get((path, pointer)) != name
+        for path, pointer, rule, name in found
+        if rule != RULE or allowed.get((path, pointer)) != name
     ]
-    stale = [f"{path}#{pointer}" for path, pointer in sorted(allowed.keys() - found.keys())]
+    reported = {(path, pointer) for path, pointer, rule, _ in found if rule == RULE}
+    stale = [f"{path}#{pointer}" for path, pointer in sorted(allowed.keys() - reported)]
     return new, stale

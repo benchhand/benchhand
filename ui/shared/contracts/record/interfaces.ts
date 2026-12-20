@@ -411,7 +411,7 @@ export type SemanticIds1 = [string, ...string[]];
 /**
  * The interfaces record, design/interfaces.yaml: each interface between two parts, from one to the other, with its type and description.
  */
-export interface BenchhandInterfacesRecordDesignInterfacesYaml {
+export interface Interfaces {
   interfaces: {
     id: string;
     from: string;

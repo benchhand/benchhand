@@ -27,7 +27,7 @@ export type Base64 = string;
 /**
  * Provisional: the rules bundle of one rule list, compiled by the pinned cel-go tool (ADR-0020). Every rule list has its own bundle, and its file name is the list's with .celpolicy replaced by .celbundle.json. The bundle of one of benchhand's own lists, or of a policy provider's, is <stem>.celbundle.json beside <stem>.celpolicy. A project's own list lives under design/rules/, and the host writes its bundle under .benchhand/rules/, at the list's path relative to design/rules/ with the bundle's file name, so no generated output goes into design/. Beside a project bundle the host keeps <stem>.celbundle.mac, the bundle's HMAC-SHA256 as a hex string under the per-user key, which isn't a contract shape. A bundle's identity is profile_sha256, checker and each payload's sha256. explanation is present exactly when every choice of the list has one
  */
-export interface BenchhandCELRulesBundleProvisional {
+export interface RulesBundle {
   /**
    * The profile digest the list was compiled against: the SHA-256 of the scope manifest's RFC 8785 bytes
    */

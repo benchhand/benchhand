@@ -508,7 +508,7 @@ export type ContextGroup = "mounting" | "existing" | "neighbours" | "reference";
 /**
  * The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.
  */
-export interface BenchhandAssemblyRecordDesignAssemblyYaml {
+export interface Assembly {
   /**
    * Record version 2 installation, placement, bench, hold, closure, fastening, adjustment, inspection and service operations, independent of drawings; unknown until recorded
    */

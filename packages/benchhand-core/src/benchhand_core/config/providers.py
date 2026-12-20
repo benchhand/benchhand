@@ -147,10 +147,10 @@ class _Entry:
 class _Refused(Exception):
     """A location the loader can't hand over: its reason, and the errno name when the OS refused it."""
 
-    def __init__(self, reason: UnauthorizedReason, code: str = "") -> None:
+    def __init__(self, reason: UnauthorizedReason, errno: str = "") -> None:
         super().__init__(reason.value)
         self.reason = reason
-        self.code = code
+        self.errno = errno
 
 
 def without_project_manifests(data: dict[str, Any], *, in_project: bool) -> dict[str, Any]:
@@ -275,7 +275,7 @@ def _select(handoff: _Handoff, layer: ConfigLayer, entry: _Entry) -> None:
     try:
         real_path: Path | None = _resolve(layer.file.parent, entry.location)[1]
     except _Refused as refused:
-        if refused.code and refused.code != "ENOENT":
+        if refused.errno and refused.errno != "ENOENT":
             handoff.refuse(layer, entry, refused.reason, _refused_finding(layer, entry, refused))
             return
         real_path = None
@@ -308,6 +308,29 @@ def _authorize(layer: ConfigLayer, entry: _Entry) -> tuple[Path, AuthorizedLocat
     return path, AuthorizedLocation(entry.location, layer.file, root, path)
 
 
+def collapsed_location(location: str, holder: Path) -> Path | None:
+    """The path a listed location names, as written, or None when it leaves its root: ``holder``, the directory of
+    the file that lists it, for a relative path; the path's own directory for an absolute one, which may hold no
+    ``..``. A relative path's ``..`` parts are collapsed first, so one that climbs out and comes back in is
+    checked where it ends, and that collapsed path is the one to read. The root itself isn't a manifest. Nothing
+    is opened or resolved (FR-074)."""
+    written = Path(location)
+    if written.is_absolute():
+        return None if ".." in written.parts else written
+    top = Path(os.path.abspath(holder))
+    named = Path(os.path.abspath(holder / written))
+    return named if named != top and named.is_relative_to(top) else None
+
+
+def resolve_listed(location: str, holder: Path, *, strict: bool = False) -> Path | None:
+    """The real path of the manifest a listed location names, or None when it leaves its root. The one order for
+    the loader and for discovery: collapse ``..`` first (``collapsed_location``), then follow links, so both read
+    and deduplicate the same file. ``strict`` makes a missing part an ``OSError``; a link loop is a
+    ``RuntimeError`` and a NUL a ``ValueError``."""
+    collapsed = collapsed_location(location, holder)
+    return None if collapsed is None else collapsed.resolve(strict=strict)
+
+
 def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     """The configured root of ``location`` and the manifest file's real path, both resolved, the file strictly
     under the root as written. A relative location's root is ``holder``, the directory of the file that lists it,
@@ -323,7 +346,7 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     named_root = written.parent if written.is_absolute() else holder
     try:
         root = named_root.resolve(strict=True)
-        path = (holder / written).resolve(strict=True)
+        path = resolve_listed(location, holder, strict=True)
     except OSError as error:
         raise _Refused(UnauthorizedReason.UNRESOLVED, errno_name(error)) from None
     except RuntimeError:
@@ -332,9 +355,7 @@ def _resolve(holder: Path, location: str) -> tuple[Path, Path]:
     except ValueError:
         # A path the OS can't hold; the message can quote it, so it is never kept.
         raise _Refused(UnauthorizedReason.UNRESOLVED, "EINVAL") from None
-    named_path = Path(os.path.abspath(holder / written))
-    named_top = Path(os.path.abspath(named_root))
-    if named_path == named_top or not named_path.is_relative_to(named_top):
+    if path is None:
         raise _Refused(UnauthorizedReason.OUTSIDE_ROOT)
     return root, path
 
@@ -361,7 +382,7 @@ def _refused_finding(layer: ConfigLayer, entry: _Entry, refused: _Refused) -> Fi
     if refused.reason is UnauthorizedReason.OUTSIDE_ROOT:
         what = f"{_key(entry)} leaves its root through .., so the provider stays unstarted"
         return layer.finding(SETTINGS_PROVIDER_OUTSIDE_ROOT, Severity.error, parts, what)
-    what = f"{_key(entry)} can't be resolved ({refused.code}), so the provider stays unstarted"
+    what = f"{_key(entry)} can't be resolved ({refused.errno}), so the provider stays unstarted"
     return layer.finding(SETTINGS_PROVIDER_UNRESOLVED, Severity.error, parts, what)
 
 

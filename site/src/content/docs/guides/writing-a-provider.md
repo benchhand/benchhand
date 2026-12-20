@@ -19,6 +19,9 @@ Its API is in the [Python API reference](/reference/python-api/benchhand-provide
 
 A provider in another language implements the rules below itself.
 
+The reference provider, `packages/benchhand-provider/examples/echo/`, is a small working example built on the runtime.
+It holds the provider (`provider.py`), its manifest (`benchhand-provider.toml`) with a lock, and the inputs the conformance kit needs (`conformance-inputs.json`).
+
 ## The manifest
 
 Each provider ships a `benchhand-provider.toml`, checked against the [manifest contract](/reference/contracts/provider/manifest/).
@@ -120,3 +123,15 @@ Its provider half is a fake host that runs the lifecycle against your provider:
 It checks every reply against the protocol schema and your manifest.
 Its valid and invalid messages come from the examples in the schema, so the kit and the contract agree.
 Run it before you publish the provider, then [install it](/guides/installing-providers/) in a project.
+
+The reference provider passes the kit.
+Run it from the repository root, with absolute paths, because the kit starts the provider in a scratch folder:
+
+```sh
+uv run benchhand-provider conformance \
+  --manifest "$PWD/packages/benchhand-provider/examples/echo/benchhand-provider.toml" \
+  --inputs "$PWD/packages/benchhand-provider/examples/echo/conformance-inputs.json" \
+  -- python "$PWD/packages/benchhand-provider/examples/echo/provider.py"
+```
+
+`just provider-conformance` runs the same kit against the reference provider and every built-in provider.

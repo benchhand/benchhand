@@ -3,9 +3,9 @@
 
 from __future__ import annotations
 
-from enum import Enum
 from typing import Annotated
-from pydantic import ConfigDict, Field, StringConstraints
+from pydantic import ConfigDict, Field, RootModel, StringConstraints
+from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
@@ -23,6 +23,32 @@ class BundleKind(Enum):
     captures = "captures"
     concept = "concept"
     docsets = "docsets"
+
+
+class SealedBundlePath(RootModel[str]):
+    root: Annotated[str, Field(pattern="^\\.benchhand/sealed/[^\\\\]+$")]
+    """
+    A new bundle's project-relative path, under .benchhand/sealed/, with no . or .. segment
+    """
+
+
+class CarriedBundle(ContractModel):
+    """
+    One check bundle a version carries, by the kind and subject of its sealed path .benchhand/sealed/<kind>/<V>/<S>
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kind: BundleKind
+    """
+    The check's bundle kind. A version is never a carried check, so the kind is never versions
+    """
+    subject: Annotated[str, Field(min_length=1, pattern="^[^/\\\\\\u0000]+$")]
+    """
+    The check's subject, the <S> folder of its sealed path, such as LMP-0001
+    """
 
 
 class VersionPart(ContractModel):
@@ -47,12 +73,13 @@ class VersionPart(ContractModel):
     """
 
 
-class BenchhandSealedBundleManifestManifestJson(ContractModel):
+class BundleManifest(ContractModel):
     """
     The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote, and only such a path, and only such a manifest may carry a null version_manifest_sha256. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
+        title="benchhand sealed bundle manifest (manifest.json)",
         populate_by_name=True,
     )
     files: dict[str, Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]]
@@ -94,6 +121,10 @@ class BenchhandSealedBundleManifestManifestJson(ContractModel):
     parts: dict[str, VersionPart] | None = None
     """
     A version's parts, by PN
+    """
+    carried: list[CarriedBundle] | None = None
+    """
+    A version manifest's list of the check bundles the seal carried into the version, each by kind and subject, sealed as .benchhand/sealed/<kind>/<V>/<S>/. It is the durable list that `version.verify` checks against, so a check folder removed from a completed version is reported. The seal writes it when it assembles the version, and the version digest covers it. Absent on a prototype manifest and on any manifest of another kind than versions; empty when the seal carried none. That it is sorted by kind, then subject, names each pair once, and only a versions manifest carries it, is a tool rule, not a schema rule
     """
     expected_when_run: bool | None = None
     """

@@ -1,6 +1,6 @@
 # ADR-0026: Threat model: honest mistakes, crashes, bugs and ordinary concurrent edits
 
-Status: accepted 2026-12-06, owner-decided. Source: the owner's direction and clarification of 2026-12-06 on the security cut (epic `bhn-5wqf`), and the lead's cut plan with its binding rulings. It applies D3 of [the plan](../design-plan.md) to storage, providers, settings and diagnostics. It supersedes parts of [ADR-0020](0020-cel-rule-pipeline.md), [ADR-0023](0023-storage-layout.md) and [ADR-0024](0024-settings-tunable-limits.md), as decision 7 lists.
+Status: accepted 2026-12-06, owner-decided. Source: the owner's direction and clarification of 2026-12-06 on the security cut (epic `bhn-5wqf`), and the lead's cut plan with its binding rulings. It applies D3 of [the plan](../design-plan.md) to storage, providers, settings and diagnostics. It supersedes parts of [ADR-0020](0020-cel-rule-pipeline.md), [ADR-0023](0023-storage-layout.md) and [ADR-0024](0024-settings-tunable-limits.md), as decision 7 lists. Amended 2026-12-16, owner-decided: a gate re-hashes the sealed inputs it credits when it reads them (see the amendment).
 
 ## Context
 
@@ -36,7 +36,7 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
    - schema validation of every contract-shaped input (ADR-0017);
    - gitleaks, osv-scanner and CodeQL in CI, beside actionlint, zizmor, pinact, the release gate, provenance and REUSE.
 3. **What goes, by class.**
-   - **Tamper and identity proofs:** held-folder walks, inode and file-identity re-checks, digest re-checks on read, folder chains synced from the root, and `SafeRoot`, `ProjectAnchor` and `StateAnchor`.
+   - **Tamper and identity proofs:** held-folder walks, inode and file-identity re-checks, folder chains synced from the root, and `SafeRoot`, `ProjectAnchor` and `StateAnchor`. Amended 2026-12-16: a gate re-hashes each sealed input it credits against its manifest when it reads it.
    - **Permission checks:** owner, mode, ACL and link checks, private file modes and umask rules.
    - **Git integrity:** the parser for git's config, protected ancestry and git version floors. benchhand runs `git` from `PATH` and takes its answer.
    - **Supply-chain trust:** `benchhand provider trust`, manifest content pins, the `config/trust` contract, the provider content-hash check and the environment allowlist refusals.
@@ -84,8 +84,33 @@ PR #207, unmerged, holds the number ADR-0025, for protected ancestry. It closes 
 ## Consequences
 
 - The removal runs as slices S2 to S26 under epic `bhn-5wqf`, each green under `just check`. `storage/paths.py`, `storage/mainline.py`, `storage/fences.py`, `storage/bundles.py`, `flow/commits.py` and `flow/swap.py` are deleted along the way.
-- A sealed file that bit-rots or is edited by hand is credited until `version.verify` runs or a release recomputes the acceptance digest. The freeze-to-release digest still catches every change to cited evidence.
+- The evidence reader refuses a check bundle whose files bit-rot or are edited by hand. It re-hashes them against the manifest (amendment, 2026-12-16). It re-hashes a version folder the same way, so it also refuses a changed record snapshot. The freeze-to-release digest still catches every change to cited evidence.
 - A local user, or a provider the user installed, can change what benchhand reads or runs. That was always true for anyone with the user's account. The docs now say so.
 - Git worktrees, submodules and new repository layouts work, because git reads them itself. A Git project without a working `git` refuses to seal, with a fix.
 - A retired setting gives a `settings.retired_key` warning and is ignored, so an existing `benchhand.toml` keeps loading.
 - Open PRs that only harden are closed or shrunk, as the cut plan lists.
+
+## Amendment, 2026-12-16
+
+Owner-decided, 2026-12-16, after the gate re-hash audit (bead `bhn-wg954`). Tamper evidence exists to catch an agent that cuts corners, which decision 1 covers. An example: an agent edits a failing check result to pass instead of fixing the design. A gate that credits a sealed file without hashing it can't tell that edit from a real result. So a gate re-hashes each sealed input it credits when it reads it:
+
+- **A check bundle:** the evidence reader hashes the `result.json` bytes it parses against the manifest's `files`. It also hashes every other file the manifest lists. It skips a listed binary (`binaries`) that the clone lacks, since no gate reads one. The reader refuses the bundle as `packet.invalid` when the manifest doesn't list `result.json`, or a listed file is absent or differs. The bundle then credits nothing, and the reader forms no acceptance digest (bead `bhn-8zr4a`).
+- **A stale bundle:** a bundle folder under `hw/checks/<V>/` that holds a `manifest.json` is stale when its sealed content can't be confirmed. That covers a manifest that doesn't read or binds another build, a `result.json` that is missing, unreadable, over the text cap or not JSON, and a listed file that is missing, unreadable or changed. The reader records each stale bundle with its kind: `full`, `fast` or `partial`. No consumer reads it as absent. A stale full check is a pending VOID on a staged gate of its version. Any stale bundle voids an approval on its version and keeps a provisional gate there from `full_passed`. A ledger entry that cites a stale bundle credits nothing. A folder with no `manifest.json` is a staged result, as the host's write path leaves one, and stays refused, not stale. A deleted manifest or bundle folder reads the same, a gap until the version manifest's `carried` list (audit gap G2, bead `bhn-nshgn`) names each bundle a seal carried.
+- **A sealed version's folder:** before it reads the record snapshot, the reader hashes every file the version manifest lists, with the same skip for a binary the clone lacks. An LFS pointer to the listed sha256 counts as a binary the clone lacks. The reader parses the snapshot from the bytes it hashed, so a file saved after the check is never read, and the acceptance inventory takes the hashes it checked. These also fail the check:
+  - a manifest key that names an entry in another case, checked before the binary skip;
+  - a file in `record/` that the manifest doesn't list and that isn't OS or tool junk (the guideline loader skips the same junk);
+  - a symbolic link anywhere in the version folder, the folder itself included, refused before it is followed, since a seal writes regular files only.
+
+  The same check covers a version published under `.benchhand/sealed/versions/`. One call that reads a version more than once checks its folder once. The reader refuses a version that doesn't match as `version.file_changed`, never as not built. Each consumer fails closed:
+  - The gates read every check bundle of the version as stale.
+  - The approval binding reads the evidence as changed.
+  - The freeze anchor reports the changed file.
+  - The impact comparison has no side for the version.
+  - An approval whose version's snapshot doesn't read or check is refused (audit gap G3, bead `bhn-2djw3`).
+
+The re-hash covers the files a gate reads. It isn't a tamper proof, and it brings back none of decision 3's other proofs. It doesn't prove that a check ran either: an agent that rewrites a result and its manifest together still passes (audit gap G2).
+
+The earlier text, kept as history:
+
+- **Decision 3, tamper and identity proofs:** "held-folder walks, inode and file-identity re-checks, digest re-checks on read, folder chains synced from the root, and `SafeRoot`, `ProjectAnchor` and `StateAnchor`."
+- **Consequences:** "A sealed file that bit-rots or is edited by hand is credited until `version.verify` runs or a release recomputes the acceptance digest. The freeze-to-release digest still catches every change to cited evidence."

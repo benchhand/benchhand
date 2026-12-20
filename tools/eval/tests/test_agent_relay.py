@@ -8,7 +8,9 @@ relay in front of the candidate's ``benchhand mcp`` waits for spec 014 (bhn-3ca0
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -17,13 +19,14 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from agent_fakes import DUMMY_ANTHROPIC, FIXTURES, harness_environ
 from release_eval.agent_hosts import PROFILES, RunPaths, listed_tools, server_environment
 from release_eval.agent_log import read_log
-from release_eval.agent_relay import call_entry, trace_line
+from release_eval.agent_relay import Relay, call_entry, main, trace_line
 from release_eval.agent_runner import RELEASE_EVAL_PARENT, waiting_gate
 
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
@@ -71,8 +74,16 @@ def test_the_relay_logs_each_call_with_its_envelope_and_the_paths_it_changed(tmp
     assert calls[0]["before"] == calls[0]["after"] == calls[1]["before"] != calls[1]["after"]
     assert sorted(calls[1]["changed"]) == ["design", "design/notes.txt"]
     assert waiting_gate(log) == (False, None)
-    assert [entry["kind"] for entry in log] == ["call_start", "call", "call_start", "call"]
-    assert waiting_gate(log[:2]) == (True, "variant")
+    assert [entry["kind"] for entry in log] == [
+        "relay_start",
+        "call_start",
+        "call",
+        "call_start",
+        "call",
+        "relay_end",
+    ]
+    assert log[0]["relay"] == log[-1]["relay"]
+    assert waiting_gate(log[:3]) == (True, "variant")
 
 
 def test_the_relay_logs_a_provider_host_trace_line_from_the_server_s_stderr(tmp_path: Path) -> None:
@@ -123,6 +134,31 @@ def test_a_json_rpc_error_or_a_missing_reply_is_an_error_call_with_no_envelope()
 
 def _stream(*events: dict[str, object]) -> bytes:
     return b"".join(json.dumps(event).encode() + b"\n" for event in events)
+
+
+@pytest.mark.parametrize("name", [DUMMY_ANTHROPIC, "sk-x y\nz", "version_parts", "Version.parts", None, 7])
+def test_a_tool_name_that_isn_t_exactly_a_registry_tool_id_is_logged_as_unlisted_by_the_relay(
+    name: object,
+) -> None:
+    request = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name}}
+
+    assert call_entry(request, None)["tool"] == "<unlisted tool>"
+    assert call_entry({**request, "params": {"name": "version.parts"}}, None)["tool"] == "version.parts"
+
+
+def test_a_credential_shaped_tool_name_reaches_neither_log_entry_of_its_call(tmp_path: Path) -> None:
+    server = [
+        sys.executable,
+        str(FIXTURES / "fake_benchhand.py"),
+        "--project",
+        str(tmp_path / "run" / "project"),
+    ]
+
+    log = _relay(tmp_path, server, [_call(1, "reject", DUMMY_ANTHROPIC)])
+
+    named = [(entry["kind"], entry["tool"]) for entry in log if "tool" in entry]
+    assert named == [("call_start", "<unlisted tool>"), ("call", "<unlisted tool>")]
+    assert DUMMY_ANTHROPIC not in (tmp_path / "run" / "log.jsonl").read_text(encoding="utf-8")
 
 
 def test_claude_s_stream_gives_the_session_the_turns_the_listed_tools_and_its_own_tool_uses() -> None:
@@ -210,15 +246,18 @@ def test_a_relay_killed_mid_call_leaves_the_call_s_start_in_the_log(tmp_path: Pa
     relay.stdin.write(json.dumps(_call(1, "hang")).encode() + b"\n")
     relay.stdin.flush()
     for _ in range(200):
-        if paths.log.read_text(encoding="utf-8"):
+        if '"call_start"' in paths.log.read_text(encoding="utf-8"):
             break
         time.sleep(0.05)
     os.killpg(relay.pid, signal.SIGKILL)
     relay.wait(10)
 
     log = read_log(paths.log)
-    assert [(entry["kind"], entry["tool"]) for entry in log] == [("call_start", "version.parts")]
-    assert isinstance(log[0]["at"], float)
+    assert [(entry["kind"], entry.get("tool")) for entry in log] == [
+        ("relay_start", None),
+        ("call_start", "version.parts"),
+    ]
+    assert isinstance(log[1]["at"], float)
 
 
 def test_a_traceback_on_the_server_s_stderr_is_logged_as_a_crash_without_its_text(tmp_path: Path) -> None:
@@ -233,3 +272,108 @@ def test_a_traceback_on_the_server_s_stderr_is_logged_as_a_crash_without_its_tex
 
     assert {"kind": "crash", "source": "server"} in log
     assert "Traceback" not in (tmp_path / "run" / "log.jsonl").read_text(encoding="utf-8")
+
+
+def test_a_crash_marker_the_stderr_reader_has_yet_to_log_is_not_lost_at_shutdown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+    paths.project.mkdir()
+    env_file = paths.root / "server-env.json"
+    env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
+    server = tmp_path / "server.py"
+    server.write_text(
+        "import sys\nsys.stderr.write('Traceback (most recent call last):\\n  boom\\n')\n"
+        "sys.stderr.flush()\nsys.stdin.read()\n",
+        encoding="utf-8",
+    )
+    original = Relay.server_stderr
+
+    def late(self: Relay, raw_file: Path) -> None:
+        time.sleep(0.5)  # the reader is scheduled late, after the server has already exited
+        original(self, raw_file)
+
+    monkeypatch.setattr(Relay, "server_stderr", late)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"")))
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=io.BytesIO()))
+
+    argv = ["--log", str(paths.log), "--project", str(paths.project), "--raw", str(paths.raw)]
+    code = main([*argv, "--server-env", str(env_file), "--", sys.executable, str(server)])
+
+    assert code == 0
+    log = read_log(paths.log)
+    assert [entry["kind"] for entry in log] == ["relay_start", "crash", "relay_end"]
+
+
+def _relay_main_argv(tmp_path: Path, server: Path) -> tuple[RunPaths, list[str]]:
+    paths = RunPaths(tmp_path / "run")
+    paths.make()
+    paths.project.mkdir()
+    env_file = paths.root / "server-env.json"
+    env_file.write_text(json.dumps(server_environment(paths, harness_environ(tmp_path))), encoding="utf-8")
+    argv = ["--log", str(paths.log), "--project", str(paths.project), "--raw", str(paths.raw)]
+    return paths, [*argv, "--server-env", str(env_file), "--", sys.executable, str(server)]
+
+
+def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    held = tmp_path / "held.pid"
+    server = tmp_path / "server.py"
+    server.write_text(  # a child it leaves behind holds the server's stderr open
+        "import subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(held)!r}, 'w').write(str(child.pid))\nsys.stdin.read()\n",
+        encoding="utf-8",
+    )
+    paths, argv = _relay_main_argv(tmp_path, server)
+    monkeypatch.setattr("release_eval.agent_relay.REAP_SECONDS", 0.5)
+    monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"")))
+    monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=io.BytesIO()))
+    try:
+        started = time.monotonic()
+        code = main(argv)
+        elapsed = time.monotonic() - started
+    finally:
+        for _ in range(100):
+            if held.exists() and held.read_text():
+                os.kill(int(held.read_text()), signal.SIGKILL)
+                break
+            time.sleep(0.05)
+
+    assert code == 0
+    assert elapsed < 10
+    assert [entry["kind"] for entry in read_log(paths.log)] == ["relay_start"]
+
+
+def test_a_relay_sent_sigterm_still_reads_the_server_s_stderr_to_its_end(tmp_path: Path) -> None:
+    server = tmp_path / "server.py"
+    server.write_text(
+        "import sys, time\nsys.stdin.read()\ntime.sleep(0.3)\n"
+        "sys.stderr.write('Traceback (most recent call last):\\n  boom\\n')\n",
+        encoding="utf-8",
+    )
+    paths, argv = _relay_main_argv(tmp_path, server)
+    relay_env = {**harness_environ(tmp_path), "PYTHONPATH": str(RELEASE_EVAL_PARENT)}
+    relay = subprocess.Popen(
+        [sys.executable, "-m", "release_eval.agent_relay", *argv],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        env=relay_env,
+        start_new_session=True,
+    )
+    try:
+        for _ in range(200):
+            if paths.log.exists() and paths.log.read_text(encoding="utf-8"):
+                break
+            time.sleep(0.05)
+        time.sleep(0.5)  # the relay is waiting on its input
+        relay.send_signal(signal.SIGTERM)
+        code = relay.wait(30)
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(relay.pid, signal.SIGKILL)
+
+    assert code == 0
+    assert [entry["kind"] for entry in read_log(paths.log)] == ["relay_start", "crash", "relay_end"]

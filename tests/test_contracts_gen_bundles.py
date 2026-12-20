@@ -10,6 +10,7 @@ A bundle must give the same verdict as the published contracts it was built from
 from __future__ import annotations
 
 import copy
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -17,6 +18,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.validation import ContractValidator
+from buf_support import needs_buf
 from contracts_gen.emit import TSP
 from contracts_gen.examples import contract_registry
 from contracts_gen.generate import drift, generate
@@ -31,7 +33,6 @@ from contracts_gen.sources import (
     load_contracts,
 )
 from contracts_gen.tools import ToolRegistryError, write_tool_registry
-from jsonschema.protocols import Validator
 from referencing import Registry, Resource
 
 needs_tsp = pytest.mark.skipif(
@@ -173,11 +174,11 @@ def bundles(tmp_path: Path) -> dict[str, Any]:
     return {path.name: json.loads(path.read_text()) for path in tmp_path.iterdir()}
 
 
-def _unbundled(schema_id: str) -> Validator:
+def _unbundled(schema_id: str) -> ContractValidator:
     return ContractValidator({"$ref": schema_id}, registry=contract_registry(_contracts()))
 
 
-def _bundled(bundle: dict[str, Any]) -> Validator:
+def _bundled(bundle: dict[str, Any]) -> ContractValidator:
     """A validator for ``bundle`` alone: any $ref out of it would fail to resolve."""
     return ContractValidator(bundle, registry=Registry())
 
@@ -428,6 +429,71 @@ def test_a_keyword_outside_the_subset_in_an_inlined_contract_names_that_contract
         _write(copy.deepcopy(WIDGET_SCHEMA), tmp_path, part)
 
 
+# widget.set's own rule over its whole result: an ok result carries a verdict and a payload, the rule's $ref is
+# inlined as the payload's is, and its example is an ok result.
+RESULT_RULE: dict[str, Any] = {
+    "if": {"properties": {"status": {"const": "ok"}}},
+    "then": {
+        "required": ["verdict", "payload"],
+        "properties": {"payload": {"$ref": "#/$defs/WidgetPayload"}},
+    },
+}
+
+
+def _with_result(result: dict[str, Any], out_dir: Path) -> dict[str, Any]:
+    tools = [dataclasses.replace(TOOLS[0], result=result), TOOLS[1]]
+    write_tool_registry(tools, _contracts(), REPO_ROOT / MODELS_OUT, out_dir)
+    return {path.name: json.loads(path.read_text()) for path in out_dir.iterdir()}
+
+
+def _ok_without_verdict(payload: Any) -> dict[str, Any]:
+    return {key: value for key, value in _ok(payload).items() if key != "verdict"}
+
+
+def test_a_tools_result_rule_and_examples_join_its_output_bundle_and_no_other(
+    bundles: dict[str, Any], tmp_path: Path
+) -> None:
+    example = _ok({"size": 3})
+    assert example["verdict"] == "pass"
+    written = _with_result({**RESULT_RULE, "examples": [example]}, tmp_path)
+    output = written["widget.set.output.schema.json"]
+    before = bundles["widget.set.output.schema.json"]
+    bundled = _bundled(output)
+
+    assert output["allOf"] == [
+        *before["allOf"],
+        {
+            **RESULT_RULE,
+            "then": {
+                **RESULT_RULE["then"],
+                "properties": {"payload": {"$ref": "#/$defs/generator-bundle-test.widget.WidgetPayload"}},
+            },
+        },
+    ]
+    assert output["examples"] == [example]
+    assert {key: value for key, value in output.items() if key not in ("allOf", "examples")} == {
+        key: value for key, value in before.items() if key != "allOf"
+    }
+    assert "examples" not in before
+    assert written["widget.get.output.schema.json"] == bundles["widget.get.output.schema.json"]
+    assert [
+        bundled.is_valid(envelope)
+        for envelope in (example, _ok_without_verdict({"size": 3}), _without_payload("error"))
+    ] == [
+        True,
+        False,
+        True,
+    ]
+
+
+def test_a_result_example_its_output_bundle_refuses_fails_the_bundle(tmp_path: Path) -> None:
+    with pytest.raises(
+        ToolRegistryError, match=r"widget\.set\.output\.schema\.json: example 0 of the tool's result"
+    ):
+        _with_result({**RESULT_RULE, "examples": [_ok_without_verdict({"size": 3})]}, tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_a_ref_to_no_published_contract_fails_the_bundle(tmp_path: Path) -> None:
     schema = copy.deepcopy(WIDGET_SCHEMA)
     schema["$defs"]["Shape"] = {"$ref": "../common/gone.schema.json"}
@@ -491,6 +557,7 @@ def contracts_dir(tmp_path: Path) -> Path:
 
 
 @needs_tsp
+@needs_buf
 def test_just_contracts_writes_the_bundles_and_the_drift_check_covers_them(
     contracts_dir: Path, tmp_path: Path
 ) -> None:

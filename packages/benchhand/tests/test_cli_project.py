@@ -32,27 +32,32 @@ from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import (
-    BenchhandToolRegistryProvisional,
+    ToolRegistry,
     ToolRegistryEntry,
 )
 from benchhand_core.middleware import (
+    BindRefused,
     BodyFactory,
     CallContext,
     CallState,
     Envelope,
+    JobServiceUnavailable,
+    ProjectBinding,
     RunInputs,
     Surface,
     ToolBody,
     logs_zone,
 )
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
+from benchhand_core.record.store import byte_limit
 from benchhand_core.storage import UserFolders
+from benchhand_core.tools import wiring
 from openfeature.evaluation_context import EvaluationContext
 from openfeature.flag_evaluation import FlagResolutionDetails
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
@@ -288,7 +293,7 @@ def test_main_decides_each_flag_once_per_run(tmp_path: Path, monkeypatch: pytest
 def _write_registry(folder: Path, name: str) -> Path:
     """A generated-registry folder holding one read tool ``name`` whose input contract is ``NoArguments``."""
     folder.mkdir()
-    descriptor = BenchhandToolDescriptorProvisional(
+    descriptor = ToolDescriptor(
         name=name,
         title=name,
         description=f"The synthetic tool {name}.",
@@ -307,7 +312,7 @@ def _write_registry(folder: Path, name: str) -> Path:
             "output_schema": f"{name}.output.schema.json",
         }
     )
-    registry = BenchhandToolRegistryProvisional(tools=[entry])
+    registry = ToolRegistry(tools=[entry])
     (folder / "registry.json").write_text(registry.model_dump_json(exclude_none=True))
     input_schema = {
         "$id": f"{CONTRACTS}tools/{name}.input.schema.json",
@@ -375,7 +380,7 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
-    assert context.package_root is not None and (context.package_root / "flags.yaml").is_file()
+    assert context.package_root is not None and (context.package_root / "providers" / "builtin").is_dir()
     return context, _inputs(envelope)
 
 
@@ -404,6 +409,104 @@ def test_a_body_factory_in_the_wiring_receives_the_run_s_inputs(
     assert inputs.flags is edge.flags
     assert (inputs.project_root, inputs.config_files) == (project.resolve(), edge.loaded.reads)
     assert CONFIG_TOOL in edge.registry.view(Surface.cli)
+
+
+def _inputs_of(make_edge: MakeEdge, argv: list[str], tmp_path: Path) -> RunInputs:
+    """The inputs ``build_chain`` hands the wiring's one factory for an edge built from ``argv``."""
+    given: list[RunInputs] = []
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        given.append(inputs)
+        return _config_body([])(inputs)
+
+    make_edge(
+        argv,
+        app=project_app,
+        bodies={CONFIG_TOOL: factory},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+    [inputs] = given
+    return inputs
+
+
+@pytest.mark.parametrize(
+    ("argv", "source"),
+    [(["--project", "project"], "option"), ([], "working_directory")],
+    ids=["option", "cwd"],
+)
+def test_the_edge_gives_the_bodies_a_one_shot_session_bound_at_start(
+    argv: list[str], source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """Spec 014, B1 and FR-019: the run's session is bound at start to the project the edge resolved, from the
+    ``--project`` option or the working directory, and ``bind`` changes nothing after start."""
+    project = _project(tmp_path / "project").resolve()
+    other = _project(tmp_path / "other")
+    monkeypatch.chdir(project if not argv else tmp_path)
+
+    session = _inputs_of(make_edge, argv, tmp_path).session
+
+    assert session.binding() == ProjectBinding(project, source)
+    assert session.bind(project) == ProjectBinding(project, source)
+    with pytest.raises(BindRefused):
+        session.bind(other)
+    assert session.binding() == ProjectBinding(project, source)
+
+
+def test_outside_a_project_the_one_shot_session_stays_unbound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """A project.open with a folder can't bind a run of one command after start (FR-019)."""
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    project = _project(tmp_path / "project")
+
+    session = _inputs_of(make_edge, [], tmp_path).session
+
+    assert session.binding() is None
+    with pytest.raises(BindRefused):
+        session.bind(project)
+    assert session.binding() is None
+
+
+def test_the_edge_gives_the_bodies_a_job_port_that_refuses_with_no_job_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    monkeypatch.chdir(_project(tmp_path / "project"))
+
+    jobs = _inputs_of(make_edge, [], tmp_path).jobs
+
+    with pytest.raises(JobServiceUnavailable):
+        jobs.run(lambda service: service.list_jobs())
+
+
+@pytest.mark.parametrize("value", [2_097_152, 65_536], ids=["raised", "lowered"])
+def test_a_built_body_runs_with_the_record_yaml_limit_the_run_resolved(
+    value: int, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """The project's ``[record] yaml_max_bytes`` reaches the edge's inputs, and the wiring puts it in force
+    around a built body called through the edge's chain, so a record read there applies it (bhn-kbhak)."""
+    project = _project(tmp_path / "project")
+    (project / "benchhand.toml").write_text(f"[record]\nyaml_max_bytes = {value}\n")
+    monkeypatch.chdir(tmp_path)
+    in_force: list[int] = []
+
+    def body(_call: CallState) -> Envelope:
+        in_force.append(byte_limit("design/product.yaml").value)
+        return Envelope(
+            status=EnvelopeStatus.ok, warm=True, warm_reason=NO_PROVIDER_RAN, findings=[], next_actions=[]
+        )
+
+    edge = make_edge(
+        ["--project", "project"],
+        app=project_app,
+        bodies={CONFIG_TOOL: wiring.built_factory(lambda: body)},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+    envelope = edge.call(CONFIG_TOOL, b"{}")
+
+    assert envelope.status is EnvelopeStatus.ok, envelope.findings
+    assert in_force == [value]
+    assert byte_limit("design/product.yaml").value == 1_048_576  # the default again outside the call
 
 
 def test_a_no_project_call_stamps_the_user_config_file_under_the_user_config_root(
@@ -682,8 +785,8 @@ def test_main_reads_the_state_directory_from_the_process_environment(
 ) -> None:
     built: list[Edge] = []
 
-    def build(given: Path | None, host: Host) -> Edge:
-        built.append(edge_module.build_edge(given, host))
+    def build(given: Path | None, host: Host, limits: Mapping[str, int]) -> Edge:
+        built.append(edge_module.build_edge(given, host, limits))
         return built[-1]
 
     monkeypatch.setattr(cli_module, "build_edge", build)

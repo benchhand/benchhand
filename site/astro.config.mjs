@@ -152,6 +152,7 @@ export default defineConfig({
             { label: "Overview", link: "/reference/" },
             { label: "MCP tools", link: "/reference/mcp-tools/" },
             { label: "CLI", link: "/reference/cli/" },
+            { label: "Finding codes", link: "/reference/codes/" },
             { label: "Flow", link: "/reference/contracts/flow/" },
             {
               label: "Contracts",

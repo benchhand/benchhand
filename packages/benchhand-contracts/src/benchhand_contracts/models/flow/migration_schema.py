@@ -76,13 +76,14 @@ class KeptGate(ContractModel):
     """
 
 
-class FlowMigrateArgumentsProvisional(ContractModel):
+class MigrationInput(ContractModel):
     """
     Provisional: the arguments of the flow.migrate tool (spec 001, FR-075). Without apply the call returns the preview and changes nothing. An apply carries back the preview_sha256 of the preview the user saw; the body previews again and refuses a different digest with flow.migration.preview_changed and the new preview, writing nothing. The engine refuses an apply whose preview doesn't show every section
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="flow.migrate arguments, provisional",
         populate_by_name=True,
     )
     apply: bool = False
@@ -197,7 +198,7 @@ class MigrationPreview(ContractModel):
     """
     The accepted design decisions that name no accepts scope and no owner confirmation confirms, in id order. They stay unscoped (FR-071)
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     """
     Why a section is not available, or why the record can't be previewed
     """

@@ -1,0 +1,23 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The accept cases of the supported profile (spec 002, FR-035): an expression of each shipped scope, and of each
+# extension the profile enables, that both checkers accept with the type of the scope's slot. The compile tool's
+# `check` and the host's `CelHost.check` give the verdict "accepted" for each, and the host gives the type named
+# here. scope names a scope of contracts/cel/scopes.yaml; type is the slot's CEL type.
+cases:
+  - {name: flow.gate, scope: flow.gate, expression: 'gate.id == "G1"', type: bool}
+  - {name: flow.edge, scope: flow.edge, expression: "record.use_case.present", type: bool}
+  - {name: flow.reapproval_scope, scope: flow.reapproval_scope, expression: 'item.id == "PN-1"', type: bool}
+  - {name: flow.void_scope, scope: flow.void_scope, expression: "stage.index > 1", type: bool}
+  - {name: flow.stage_check, scope: flow.stage_check, expression: "stage.index == 0", type: bool}
+  - {name: rule_list.checks_by_iteration, scope: rule_list.checks_by_iteration, expression: 'iteration == "1" ? ["intake", "scope"] : ["scope"]', type: list(string)}
+  - {name: rule_list.dispatch, scope: rule_list.dispatch, expression: 'obligation.family == "process" ? "process-check" : "other"', type: string}
+  - {name: rule_list.fidelity, scope: rule_list.fidelity, expression: 'stage == "release" ? "high" : "low"', type: string}
+  - {name: rule_list.rigor, scope: rule_list.rigor, expression: 'policy.rigor == "standard" ? ["a"] : ["b"]', type: list(string)}
+  - {name: part.design_parameters, scope: part.design_parameters, expression: 'part.parameters.all(name, part.parameters[name].role == "editable")', type: bool}
+  - {name: math-extension, scope: flow.gate, expression: "math.greatest(1, 2) == 2", type: bool}
+  - {name: optional-extension, scope: flow.gate, expression: "optional.of(1).hasValue()", type: bool}
+  - {name: lists-extension, scope: flow.gate, expression: "[3, 1, 2].sort() == [1, 2, 3]", type: bool}
+  - {name: sets-extension, scope: flow.gate, expression: "sets.contains([1, 2], [1])", type: bool}

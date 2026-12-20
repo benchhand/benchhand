@@ -144,7 +144,7 @@ packages/benchhand-core/src/benchhand_core/kernel/
 ├── tools.py                          # the model.* and sdk.describe handlers
 ├── build.py                          # model.build: budget, completeness, part keys, dispatch
 ├── coordinator.py                    # the parent build: one child job per provider, then the assembly, then staging (FR-057)
-├── jobs.py                           # the three job kinds and the out-of-band admission context (FR-060, FR-061)
+├── jobs.py                           # the three own-tool job kinds and the child start checks (FR-060, FR-061)
 ├── keys.py                           # the part key, on fingerprints.digest
 ├── trees.py                          # the product and scene tree message, from spec 006's resolver
 ├── staging.py                        # the writer half of the staged build, on spec 003's storage
@@ -164,12 +164,13 @@ Each new contract starts provisional at `0.1.0` (`docs/contract/versioning.md`).
 | `contracts/model/build.tsp` | New `Model.Build`: `BuildInput`, `BuildPayload` and the `model.build` descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/model/export.tsp` | New `Model.Export`: `ExportInput`, `ExportPayload` and the descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/model/inspect.tsp` | New `Model.Inspect`: one input model per tool, with five descriptors, and a shared `InspectPayload`. | new, 0.1.0 provisional | spec 016 |
-| `contracts/model/diff.tsp` | New `Model.Diff`: `DiffInput`, the descriptor, and `VersionDiffResult`, which is both the tool payload and the inspect result of the `diff` operation (FR-042). | new, 0.1.0 provisional | spec 016 |
+| `contracts/model/diff.tsp` | New `Model.Diff`: `DiffInput`, the descriptor, and `VersionDiffResult`, the tool payload, which the host builds from the `diff` operation's rows and its fast-path rows (FR-042). | new, 0.1.0 provisional | spec 016 |
 | `contracts/sdk/describe.tsp` | New `Sdk.Describe`: `DescribeInput`, `SdkDescription` and the `sdk.describe` descriptor. | new, 0.1.0 provisional | spec 016 |
 | `contracts/record/part-build.tsp` | New `Records.PartBuild`: `PartBuildRecord`, written per part into the staged build and listed in `build.json`'s `outputs`. | new, 0.1.0 provisional | spec 016 |
 | `contracts/kernel/settings.tsp` | New `Kernel.Settings`: `KernelSettings` with `build_workers`, `diff_time_budget_s` and `diff_reply_headroom_s`. | new, 0.1.0 provisional | spec 016 |
 | `contracts/kernel/build-jobs.tsp` | New `Kernel.BuildJobs`: `PartsJobInput`, `AssembleJobInput` and `BuildJobResult`, each naming the protocol's kernel build models by reference, and the internal descriptors `kernel.build_parts` and `kernel.build_assemble`, which no surface lists (FR-060; research R18). It doesn't exist on `main`, and no open PR touches it. Its contract task gets its own independent review on GPT-6.2-sol. | new, 0.1.0 provisional | spec 016 |
 | `contracts/config/benchhand.tsp` | An optional `kernel: Kernel.Settings.KernelSettings` table. | a separate minor after spec 009's `bhn-9ljy` bump lands, taking the next minor at that time | spec 009 (009 FR-062; requested here, made in spec 009's contract task) |
+| `contracts/jobs/job.tsp` | Three members added to `OwnToolJobKind`: `model/build`, `kernel/build_parts` and `kernel/build_assemble` (FR-061; analyze, security review S7). | additive minor | spec 004 (requested here; K1 makes it) |
 
 **Not changed**: `contracts/record/staged-build.tsp` and `bundle-manifest.tsp` (spec 003). The part build records are ordinary outputs of the staged build, so `build.json` needs no new field (research R3). `contracts/record/assembly.tsp` and `part.tsp` (specs 005 and 006): the tree message refers to their `role`, `context_group` and `purchased_class` as they are (spec 006 plan, M6).
 
@@ -191,8 +192,8 @@ Each block becomes one feature bead at the tasks step, with its tasks under it. 
 | **K5. Export** | K4a; K4b for the tool | none |
 | **K6. Inspect** | K4a; K4b for the tools | none |
 | **K7. Diff** | K6 (the inspect hook); spec 003's version snapshots | none |
-| **K8. Standalone script** | K2; list item 42 for the PyPI publish | SC-009 installs a locally built wheel of the same version (spec A-11). **Swap**: the test switches to the index once list item 42 publishes. |
-| **Closing** | K4b to K8, and K4b's `bhn-cy83` swap | The flag `kernel-tools` is removed once the end-to-end test passes. SC-003 needs reuse, so the closing test waits on that swap. |
+| **K8. Standalone script** | K2; list item 42 for the PyPI publish | SC-009 installs a locally built wheel of the same version (spec A-11), and the rc.9 gate repeats it with the candidate's prerelease wheel. **Swap**: the test switches to the index once list item 42 publishes. Nothing publishes to PyPI before Phase 7 (`release-candidate.yml`), so the swap, `bhn-w137b`, moved to spec 42's epic `bhn-x4uy` at phase 7 (analyze, lead decision 2026-12-18). |
+| **Closing** | K4b to K8, K4b's `bhn-cy83` swap, and the analyze swaps: the real-host uv launch (spec 010 `bhn-5lyd`), the `PARAMS` comparison on spec 005's service (`bhn-t069`), the failed-build envelope (needs-011) and full kernel conformance | The flag `kernel-tools` is removed once the end-to-end test passes. SC-003 needs reuse, so the closing test waits on that swap. The review gate runs the candidate's wheels against a copy of `benchhand-test-project` (task review T3). |
 
 K4b waits on these other specs:
 
@@ -218,10 +219,10 @@ What each block holds:
   - the kernel warnings of `bhn-a7y` (FR-046);
   - the fillet rule (FR-047), the hole helper, components and fonts;
   - the report hook, FR-013's SDK half;
-  - the build123d thread helper with its always-on guard (FR-048);
+  - the build123d thread helper with its always-on guard and its checked inputs (FR-048);
   - `describe.py` (FR-049);
   - the MPL-2.0 licence and the PyPI metadata (FR-054).
-- **K3** (FR-006 to FR-013, FR-063):
+- **K3** (FR-006 to FR-013, FR-063, and from analyze FR-066 to FR-068):
   - the distribution `benchhand-kernel`, two manifests and two locks, with the MPL-2.0 licence and the PyPI metadata (FR-063);
   - the inline header parser (FR-008) and the kernel adapters;
   - the worker pool, with results in request order (FR-018);
@@ -229,21 +230,22 @@ What each block holds:
   - quiet OCCT logs, beads `bhn-bjed` and `bhn-8ru` (FR-012);
   - the stdout and stderr capture, bead `bhn-i7m` (FR-013);
   - the pins, bead `bhn-s63`, and the bd_warehouse row audit (FR-009);
-  - the conformance kit in CI (FR-007);
+  - the conformance kit in CI (FR-007): a registration smoke case per manifest in K3, run by the kit's per-manifest runner with explicit inputs inside each pinned environment, and the full typed build, export and inspect cases once K5 to K7 land, before the flag goes (task review T7);
+  - the per-part scratch folder, the worker reset and the drained output (FR-066), the server-wide worker bound (FR-067) and each worker's own process group (FR-068);
   - the `just kernel-env` and `just kernel-test` recipes, and the CI job that runs the kernel suites.
-- **K4a** (FR-002 to FR-005, FR-019, FR-021 to FR-027, FR-058's provider half):
+- **K4a** (FR-002 to FR-005, FR-019, FR-021 to FR-027, FR-058's provider half, and from analyze FR-070 and FR-073):
   - STEP AP242, with the fixed header and the data-section sha256;
   - the per-face GLB and its edge layer;
   - the `assemble` stage: the product and scene files from the tree message and the verified geometry of every leaf, whichever kernel built the part or whether it was reused, bead `bhn-cpd` (research R17);
   - the GLB-to-STEP agreement, and the solid and validity read-back;
   - the manufacturing state, fonts and the error location.
-- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, FR-057, FR-058's host half, and FR-059 to FR-062):
+- **K4b** (FR-014 to FR-020, FR-028, FR-029, FR-051 to FR-053, FR-055, FR-057, FR-058's host half, FR-059 to FR-062, and from analyze FR-064, FR-065's host half, FR-069, FR-071 and FR-072):
   - the descriptor;
   - the budget and completeness checks before dispatch;
   - the part key on spec 010's environment key behind `STUB(bhn-cy83)`, the one eligibility rule for both caches, and reuse (research R4);
   - the tree message and the assembly key (research R17);
   - the build coordinator: every build as a parent job, a call that waits on it, one child job per provider, then the assembly job, the aggregated progress, cancel-all and the all-or-nothing staging write (research R16);
-  - the three job kinds, the out-of-band admission context, the wait-or-pending choice before launch, each child through the chain with its private descriptor, server ownership, the recovery action and the fail-fast slot rule (FR-016, FR-060 to FR-062; research R16, R18);
+  - the three own-tool job kinds, the child start checks of FR-061, the wait-or-pending choice before launch, each child through the chain with its private descriptor, server ownership, the recovery action and the fail-fast slot rule (FR-016, FR-060 to FR-062; research R16, R18);
   - the slot minimum in `docs/contract/kernel.md` (FR-062);
   - the `PARAMS` comparison and the limits.
 - **K5** (FR-030 to FR-033): STL, the 3MF writer, the mesh checks and `model.export`.
@@ -295,16 +297,20 @@ New cases from plan review round 1 (lead ruling, 2026-12-03):
   - `test_a_two_kernel_build_returns_one_handle_and_runs_one_request_per_provider_connection`: each fake provider counts the requests on its connection, and each count is 1;
   - `test_the_parent_progress_sums_the_parts_of_every_child_and_never_decreases`;
   - `test_cancelling_the_parent_cancels_every_active_child_and_stages_nothing`: both children are mid-request when the cancel arrives, and the staging folder holds no file afterwards;
-  - `test_a_failing_child_cancels_the_other_and_stages_nothing`, with every part's result still in the payload;
+  - `test_a_failing_child_cancels_the_other_and_stages_nothing`: the parent ends `failed`, and its payload lists each part as `built`, `failed`, `cancelled` or `not_run` with the model error first (FR-064);
+  - `test_a_failed_child_after_a_sibling_completed_keeps_the_siblings_rows_and_stages_nothing` (FR-064);
   - `test_staging_is_written_only_after_the_last_child_finishes`;
   - `test_a_child_refused_for_the_job_limit_fails_the_parent_at_once`: with `jobs.max_running_jobs` at 2, a two-kernel build fails with `jobs.too_many_running`, cancels the child that started, never waits, and stages nothing. With 3 it succeeds;
   - `test_a_build_that_ends_inside_the_sync_window_returns_the_parent_jobs_finalised_result`: the payload carries the parent's `job_id`, the bytes equal `jobs.result`'s, and the staging folder is named by that id;
   - `test_a_child_result_that_fails_its_contract_fails_the_parent`, with `chain.job.output_invalid` on the child;
   - `test_jobs_result_on_a_child_id_returns_a_chain_finalised_envelope`: the envelope validates against `kernel.build_parts`'s output schema, carries its stamp, and its payload is `BuildJobResult`;
-  - `test_the_journal_holds_no_admission_value`: after a two-kernel build, no journaled argument of the parent or a child holds the admission context, and the parent's arguments equal the `model.build` call's;
+  - `test_the_parents_journaled_arguments_equal_the_model_build_call`: no journaled argument of the parent or a child holds anything the call didn't send (FR-061);
   - `test_the_wait_or_pending_choice_is_made_before_the_parent_starts`: an estimate over 30 s returns `pending` with no wait, and one under it waits and returns the finalised bytes unchanged;
-  - `test_jobs_start_refuses_every_build_kind_without_admission`: `model/build`, `kernel/build-parts` and `kernel/build-assemble` are refused with `kernel.build_job_not_admitted`, and no journal row is written. A used admission context is refused the same way;
-  - `test_the_internal_descriptors_are_listed_on_no_surface`: `view(surface)` for `mcp`, `debug` and `cli` holds neither;
+  - `test_jobs_start_refuses_every_build_kind_as_an_own_tool_kind`: `model/build`, `kernel/build_parts` and `kernel/build_assemble` are refused with `jobs.kind_requires_own_tool`, and no journal row is written;
+  - `test_a_child_start_with_a_wrong_parent_stage_or_provider_is_refused_before_journaling`: a parent that isn't running or isn't this server's, a parts input on the assemble kind, and an unapproved provider each give `kernel.build_job_mismatch` or `jobs.provider_not_approved`, with no row (FR-061);
+  - `test_the_internal_descriptors_are_listed_and_dispatched_on_no_surface`: `view(surface)` for `mcp`, `debug` and `cli` holds neither, and a call naming either on each surface gets `chain.dispatch.unknown_tool` (FR-060);
+  - `test_a_child_payload_names_artifacts_by_role_and_digest_not_by_path`: a provider reply whose path differs from the verified artifact stages the verified copy only (FR-060, FR-069);
+  - `test_cancel_before_publication_leaves_no_build_json_and_after_it_the_build_stands`, `test_death_just_before_and_just_after_publication`, and `test_a_disk_error_in_the_staging_write_fails_the_parent_and_leaves_no_build_json` (FR-071);
   - `test_a_restart_mid_build_answers_interrupted_removes_staging_and_names_the_model_build_rerun`: the parent and both children answer `interrupted`, the next service start removes the folder, and each next action is the original `model.build` call;
   - `test_a_second_server_leaves_a_running_build_and_its_folder_alone`.
 - **The assembly request** (FR-058; research R17):
@@ -361,17 +367,17 @@ Each bead is enrolled under its block's feature at the tasks step with `bd updat
 | X7 | spec 009 | The `kernel` table in `config/benchhand.tsp` and the registry entries | Contract row above; `STUB(bhn-ektj)` until it lands. |
 | X8 | spec 011 | The descriptor, the chain and the provenance stamp | K1 declares the descriptors; K4b runs through the chain. |
 | X9 | spec 014 | Registration and the `sdk://describe` resource | Nothing to wait on. Spec 014 registers from the registry. |
-| X10 | spec 015 | None. The STEP file is the only boundary (015 A-3, X6). | This spec neither feeds spec 015 nor waits on it. |
+| X10 | spec 015 | The STEP file is the only boundary (015 A-3, X6). Analyze: the mixed-kernel AP242 fixture of FR-073, with its expected hierarchy, names and placements (critique C8) | This spec ships the fixture and waits on nothing. Spec 015's compatibility suite owns its FreeCAD read-back (015 FR-045), added by the first FreeCAD hook that reads a kernel STEP. The kernel providers never depend on FreeCAD. |
 | X11 | list items 30, 31, 33, 34, 35, 36, 39 | Consumers of K1 and K2 | They block on K1's or K2's contract bead. |
 | X12 | list item 42 | PyPI publishing of `benchhand-sdk` and `benchhand-kernel` at every release, in its release workflow (owner decision D1, 2026-12-03) | K8's swap. The first publish of each name is an owner action, which the orchestrator tracks on an owner-review bead. This spec plans no publishing task. |
 | X20 | spec 015 | One package per provider family (owner decision D1, 2026-12-03) | Spec 015's plan ships `providers/freecad` as `benchhand-freecad`, MPL-2.0, published at every release. This spec needs nothing from it. |
 | X13 | spec 010 and spec 015 | The kernel's pins (FR-005) | Spec 010's environment key (010 FR-030) is the single source. Spec 015's `RuntimeReport` reports what is installed and pins nothing, so this spec doesn't read it (lead ruling, 2026-12-03). |
 | X14 | spec 010 | A provider-backed job is one request on one connection (010 FR-047). This spec builds within that constraint and leaves spec 010 unchanged. | The build coordinator runs one child job per provider, and one for the assembly, under one parent build job (FR-057; research R16). Spec 010 stays unchanged (lead ruling, plan review round 1, 2026-12-03). |
 | X15 | spec 010 | The environment key before a provider starts (010 FR-030), and the code digest of 010 FR-029 as provenance only | Both reuse keys use the environment key, and the `initialize` digest stays provenance (FR-059; research R4). Spec 010 owns the key's rule. |
-| X16 | spec 010 (`bhn-cy83`) | A preflight accessor on spec 010's host that gives a provider's verified environment key from its manifest and lock, once the interpreter, platform and locked wheels are selected, before the environment is built or the provider starts | The lead filed the cross-epic request on `bhn-cy83` (plan review round 2, Q4). K4b uses `STUB(bhn-cy83)`, which gives no key, so nothing is reused. K4b's swap task, and through it the closing end-to-end test and SC-003, wait on it. No second copy of the key rule is kept (spec A-14). |
-| X17 | spec 004 | A `JobWork` that isn't a POSIX process (004 FR-056, FR-058), kinds registered with argument contracts and provider ids (004 FR-054), child jobs started through the same service, its cancel path, process-identity ownership and `interrupted` recovery (004 FR-032 to FR-035, FR-052), and its running-jobs limit (004 FR-055) | The parent build is such a `JobWork`, and every build is one. Spec 004 needs no parent field, because the coordinator holds its children's ids. An out-of-band admission context, never in the journaled arguments, keeps `jobs.start` from starting the build kinds. A refused child slot fails the build at once (FR-061, FR-062; research R16). |
+| X16 | spec 010 (`bhn-cy83`) | A preflight accessor on spec 010's host that gives a provider's verified environment key from its manifest and lock, once the interpreter, platform and locked wheels are selected, before the environment is built or the provider starts. Analyze: it reuses the builder's `resolve()`/`build_resolved()` split and returns the key and the resolved distributions apart (FR-072; critique C7) | The lead filed the cross-epic request on `bhn-cy83` (plan review round 2, Q4). K4b uses `STUB(bhn-cy83)`, which gives no key, so nothing is reused. K4b's swap task, and through it the closing end-to-end test and SC-003, wait on it. No second copy of the key rule is kept (spec A-14). |
+| X17 | spec 004 | A `JobWork` that isn't a POSIX process (004 FR-056, FR-058), kinds registered with argument contracts and provider ids (004 FR-054), child jobs started through the same service, its cancel path, process-identity ownership and `interrupted` recovery (004 FR-032 to FR-035, FR-052), and its running-jobs limit (004 FR-055) | The parent build is such a `JobWork`, and every build is one. Spec 004 needs no parent field, because the coordinator holds its children's ids. The three kinds are own-tool kinds, three additive members of `OwnToolJobKind`, so `jobs.start` refuses them (004 FR-048; analyze, security review S7). After a crash past publication spec 004 keeps the complete folder and the job answers `interrupted` (FR-071). A refused child slot fails the build at once (FR-061, FR-062; research R16). |
 | X18 | spec 010 (`bhn-cy83`) | A host dispatch seam that gives the time left on a request's deadline at dispatch. `Deadlines` holds configured durations only (010 FR-019; 010 data model) | The lead added the seam to the cross-epic request on `bhn-cy83` (addendum, 2026-12-03). K7's diff caps its budget with it, less the headroom (FR-040; research R13). Until it lands, `STUB(bhn-cy83)` gives no remaining budget, and the lowered-deadline tests wait on K4b's `bhn-cy83` swap. This spec keeps no copy of the timer rules. |
-| X19 | spec 011 | The chain and its finaliser of FR-062 for each child's private descriptor and for the parent's `model.build` result, and descriptors declared in TypeSpec (011 FR-003, FR-023) | Each child runs through the chain with its private descriptor, so `jobs.result` on a child's id returns a chain-finalised envelope (004 FR-049). Only the parent emits the public `model.build` result. No surface lists the private descriptors (FR-060; research R18). Specs 004 and 011 are unchanged. |
+| X19 | spec 011 | The chain and its finaliser of FR-062 for each child's private descriptor and for the parent's `model.build` result, and descriptors declared in TypeSpec (011 FR-003, FR-023) | Each child runs through the chain with its private descriptor, so `jobs.result` on a child's id returns a chain-finalised envelope (004 FR-049). Only the parent emits the public `model.build` result. No surface lists the private descriptors: they are generated into a registry that only the coordinator's chain loads (FR-060; research R18). Analyze: FR-064 needs 011 FR-062 to build the envelope from a failed job's typed output instead of discarding it (needs-011 item 1). Spec 004 gains only the three `OwnToolJobKind` members. |
 
 ## Constitution Check (after design)
 

@@ -4,11 +4,12 @@
 
 """``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), the helpers a source uses to build
 a ``DoctorCheck``, and the Phase 3 sources of research R7: ``uv``, ``config``, the ``fea.solver`` gate and the
-placeholders of the owners that aren't installed yet. The check and report shapes are the generated
-``env/doctor`` models (ADR-0017).
+placeholders of the owners that aren't installed yet. The FreeCAD check is spec 28's, in ``freecad_check``. The
+check and report shapes are the generated ``env/doctor`` models (ADR-0017).
 
 Each source declares how it inspects (FR-066; security S6): ``probe`` is ``None`` for a passive check, which reads
-a file or looks up a path, or the one named local probe it runs. Only ``uv`` runs a probe, ``uv --version``; no
+a file or looks up a path, or the one named local probe it runs. Only ``uv`` (``uv --version``) and the FreeCAD
+check (``<freecad> --version``, run by spec 28's lookup) run a probe; no
 source uses the network or imports provider code. A check's reason and facts hold fixed text, finding codes and
 the values a check owns, never a host path, a record or configuration value or the system's own text. The
 reasons and fixes beyond the contract's examples are provisional (bhn-cegg)."""
@@ -25,6 +26,7 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.env.doctor_schema import CheckStatus, DoctorCheck, DoctorFact
 
+from benchhand_core.config.limits import REGISTRY, LimitSource, ResolvedLimits
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import RecordError
 
@@ -154,13 +156,6 @@ def _finding_facts(finding: Finding) -> list[DoctorFact]:
     return [DoctorFact(name=name, value=value) for name, value in named if value is not None]
 
 
-def probe_finding_code(check_id: str, outcome: ProbeOutcome) -> str:
-    """``doctor.<check id>.probe_timeout`` or ``doctor.<check id>.probe_output`` (FR-066)."""
-    if outcome is ProbeOutcome.done:
-        raise ValueError("a probe that ended within its limits has no finding")
-    return f"doctor.{check_id}.probe_{outcome.value}"
-
-
 # --- uv ------------------------------------------------------------------------------------------------------
 
 UV_PROBE = Probe(program="uv", args=("--version",))
@@ -170,6 +165,8 @@ _UV_VERSION = re.compile(rb"\Auv ([0-9]+\.[0-9]+\.[0-9]+(?:[-+.][0-9A-Za-z.]+)?)
 _UV_MISSING_FIX = "Install uv, then run benchhand setup."
 _UV_BROKEN_FIX = "Reinstall uv, then run benchhand doctor again."
 _UV_LIMIT_FIX = "Check that uv --version ends on its own, then run benchhand doctor again."
+_UV_TIMEOUT_CODE = "doctor.uv.probe_timeout"
+_UV_OUTPUT_CODE = "doctor.uv.probe_output"
 _UV_REASONS = {
     ProbeOutcome.timeout: "uv --version didn't end within the probe's time limit.",
     ProbeOutcome.output: "uv --version wrote more than the probe's output cap.",
@@ -213,7 +210,7 @@ class UvCheck:
 
     def _judged(self, result: ProbeResult) -> DoctorCheck:
         if result.outcome is not ProbeOutcome.done:
-            code = probe_finding_code(self.id, result.outcome)
+            code = _UV_TIMEOUT_CODE if result.outcome is ProbeOutcome.timeout else _UV_OUTPUT_CODE
             return self._check(
                 CheckStatus.unknown,
                 reason=_UV_REASONS[result.outcome],
@@ -249,8 +246,12 @@ class UvCheck:
 
 
 class ConfigCheck:
-    """``config`` (required; owner ``cli``): passive. ``findings`` are the loader's (``LoadedConfig.findings``);
-    none is a pass, and otherwise the check carries them, failed when one is an error (FR-063)."""
+    """``config`` (required; owner ``cli``): passive. ``findings`` are the loader's (``LoadedConfig.findings``)
+    and, with ``limits``, the resolver's (``ResolvedLimits.findings``): none is a pass, and otherwise the check
+    carries them, failed when one is an error (FR-063, FR-073). ``limits`` also gives one fact per limit whose
+    value isn't its default, named by the limit, with the value and its source: ``user``, ``project`` or ``cli``,
+    and the file for the first two, shown as a finding shows it (FR-065, FR-076). A project value above the user's
+    is a plain override, never a warning (FR-074; ADR-0026)."""
 
     id = "config"
     title = "benchhand.toml"
@@ -258,14 +259,32 @@ class ConfigCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, findings: Iterable[Finding]) -> None:
-        self._findings = tuple(finding.model_copy(deep=True) for finding in findings)
+    def __init__(self, findings: Iterable[Finding], limits: ResolvedLimits | None = None) -> None:
+        resolved = limits.findings if limits is not None else ()
+        self._findings = tuple(finding.model_copy(deep=True) for finding in (*findings, *resolved))
+        self._limit_facts = _limit_facts(limits) if limits is not None else []
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if not self._findings:
-            return [DoctorCheck(**identity, status=CheckStatus.pass_)]
-        return [check_from_findings(self._findings, **identity)]
+            return [DoctorCheck(**identity, status=CheckStatus.pass_, facts=list(self._limit_facts) or None)]
+        check = check_from_findings(self._findings, **identity)
+        facts = [*(check.facts or []), *self._limit_facts]
+        return [check.model_copy(update={"facts": facts})]
+
+
+def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
+    """A fact for each limit not at its default, by name: ``<value> (<source>)``, with ``, <file>`` after a file's
+    source (FR-076)."""
+    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
+    facts = []
+    for name in sorted(limits.values):
+        limit = limits.values[name]
+        if limit.source is LimitSource.default or limit.value == defaults.get(name):
+            continue
+        where = limit.source.value if limit.file is None else f"{limit.source.value}, {limit.file}"
+        facts.append(DoctorFact(name=name, value=f"{limit.value} ({where})"))
+    return facts
 
 
 # --- fea.solver ----------------------------------------------------------------------------------------------
@@ -305,15 +324,23 @@ class FeaSolverCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, project_root: Path | None) -> None:
+    def __init__(
+        self, project_root: Path | None, on_read: Callable[[str, bytes], None] | None = None
+    ) -> None:
         self._root = project_root
+        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if self._root is None:
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
         try:
-            product = store.read_document(self._root, documents.PRODUCT)
+            data = store.read_bytes(self._root, documents.PRODUCT.path)
+            if self._on_read is not None:
+                self._on_read(documents.PRODUCT.path, data)
+            product = store.document_from_text(
+                documents.PRODUCT, store.decoded_text(documents.PRODUCT.path, data)
+            )
         except RecordError as error:
             return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
         profile = product.flow.profile
@@ -365,60 +392,33 @@ def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -
     )
 
 
-def provider_placeholders(provider_names: Iterable[str]) -> tuple[OwnerMissingCheck, ...]:
-    """``provider.manifest.<name>`` for each name, then ``provider.environment.<name>`` (spec 010; swap bhn-grp9).
-    Names that break the id rule give none: the doctor service reports them on its own (``provider.names``)."""
-    names = tuple(provider_names)
-    try:
-        segments = provider_id_segments(names)
-    except ProviderNameError:
-        return ()
-    manifests = tuple(
-        _owner_missing(
-            f"provider.manifest.{segments[name]}",
-            f"{name} manifest",
-            "provider-runtime",
-            True,
-            "provider runtime",
-        )
-        for name in names
-    )
-    environments = tuple(
-        _owner_missing(
-            f"provider.environment.{segments[name]}",
-            f"{name} environment",
-            "provider-runtime",
-            True,
-            "provider runtime",
-        )
-        for name in names
-    )
-    return manifests + environments
-
-
 CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
 """Swap bhn-f2gy."""
 VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
 """Spec 39, Phase 5; not required."""
-FREECAD_PLACEHOLDER = _owner_missing("freecad", "FreeCAD", "freecad-runtime", False, "FreeCAD runtime")
-"""Spec 28, swap bhn-mfw8; not required (ledger 009-Q4), so its status never changes the report (FR-028 case 1)."""
 
 
-def phase3_sources(
+def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only and named
     *,
     environ: Mapping[str, str],
-    config_findings: Iterable[Finding],
+    config: ConfigCheck,
     project_root: Path | None,
-    provider_names: Iterable[str] = (),
+    freecad: CheckSource,
+    providers: Sequence[CheckSource] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
-    """The doctor's sources in research R7's order. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
+    """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
+    (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
+    ``--allow-unsupported`` flag and the call's report. ``host.<harness>`` has no source until spec 41 (Phase 6).
+    ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
+    caller can report them to the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
-        ConfigCheck(config_findings),
-        *provider_placeholders(provider_names),
+        config,
+        *providers,
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,
-        FREECAD_PLACEHOLDER,
-        FeaSolverCheck(project_root),
+        freecad,
+        FeaSolverCheck(project_root, on_read),
     )

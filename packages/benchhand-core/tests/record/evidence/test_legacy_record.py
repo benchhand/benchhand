@@ -24,6 +24,7 @@ import yaml
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import ChangedSinceBuild
 from benchhand_core.record.evidence.reader import (
+    BuiltVersionChangedError,
     BuiltVersionError,
     read_built_version,
     version_digest,
@@ -41,21 +42,23 @@ SEALED_HISTORY = ("hw/versions", "hw/checks", "hw/releases")
 CORE_SOURCE = Path(__file__).resolve().parents[3] / "src" / "benchhand_core"
 
 
+# The anchor `_frozen` records: the assessment forms none, since no seal carried the prototype's packet.
+ANCHOR = "f" * 64
+NOT_CARRIED = "hw/checks/v1/cad: the version's manifest doesn't list it as carried, so no seal carried it"
+
+
 def _frozen(root: Path) -> Path:
     """The lamp-arm project with a prototype tree under hw/: a sealed v1 with its record snapshot, a check packet
-    bound to it, a capture bundle and a release, frozen at v1 with the anchor the assessment forms."""
-    write_case(root, built_as=3)
+    bound to it, a capture bundle and a release, frozen at v1. No seal carried the packet, so the assessment forms
+    no anchor (audit G2, bhn-nshgn) and the freeze records `ANCHOR`."""
+    write_case(root, built_as=3, legacy=True)
     (root / "hw/releases/A").mkdir(parents=True)
     (root / "hw/releases/A/manifest.json").write_text('{"version": "v1"}\n', encoding="utf-8")
-    record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    acceptance = assess(record, built, TODAY).model_dump(mode="json")["acceptance"]
-    assert acceptance["status"] == "formed", acceptance
     frozen = {
         "version": "v1",
         "manifest_sha256": sha256(root / "hw/versions/v1/manifest.json"),
         "decision": "DR-001",
-        "evidence_sha256": acceptance["evidence_sha256"],
+        "evidence_sha256": ANCHOR,
     }
     product = root / "design/product.yaml"
     data = yaml.safe_load(product.read_text(encoding="utf-8"))
@@ -88,17 +91,20 @@ def _sealed_hashes(root: Path) -> dict[str, str]:
 def test_legacy_record_on_verifies_the_prototype_history_where_it_lies_and_changes_no_byte(
     lamp_arm: Path,
 ) -> None:
-    """US1 scenario 3: the sealed v1 verifies where it lies, its packet counts, the freeze's anchor matches the
-    digest, and every file under hw/versions/, hw/checks/ and hw/releases/ keeps its sha256."""
+    """US1 scenario 3: the sealed v1 verifies where it lies, its staleness is computed, and every file under
+    hw/versions/, hw/checks/ and hw/releases/ keeps its sha256. Its packet is one no seal carried, so it is refused
+    and no digest forms: the freeze's anchor fails closed (audit G2, bhn-nshgn; no legacy concession)."""
     root = _frozen(lamp_arm)
     before = _sealed_hashes(root)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
-    assert built.packet_findings == ()
-    assert "hw/checks/v1/cad/manifest.json" in built.files
-    assert version_digest(root, record, "v1", legacy_record=True).digest is not None
-    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+    assert isinstance(built.staleness, ChangedSinceBuild), built.staleness
+    assert built.packets == ()
+    assert [(f.code, f.message) for f in built.packet_findings] == [("packet.invalid", NOT_CARRIED)]
+    assert "hw/checks/v1/cad/manifest.json" not in built.files  # an uncredited packet is no input
+    assert version_digest(root, record, "v1", legacy_record=True).digest is None
+    [anchor] = [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR]
+    assert anchor.severity.value == "error"
     assert _sealed_hashes(root) == before
     assert "hw/releases/A/manifest.json" in before
 
@@ -155,27 +161,37 @@ def test_legacy_record_tripwire_an_unreadable_hw_tree_is_never_read_with_the_fla
             folder.chmod(0o755)
 
 
-def test_legacy_record_link_to_the_version_manifest_inside_hw_is_read(lamp_arm: Path) -> None:
-    """A link inside the prototype tree whose target stays inside hw/ is read there, through the legacy root."""
+def test_legacy_record_link_to_the_version_manifest_inside_hw_refuses_the_version_as_changed(
+    lamp_arm: Path, hw_opens: list[str]
+) -> None:
+    """A seal writes regular files only, so a sealed version folder holds no link, even one whose target stays
+    inside hw/: the seal check refuses it before the manifest is read, so no digest is known (ADR-0026, amendment of
+    2026-12-16)."""
     root = _frozen(lamp_arm)
     manifest = root / "hw/versions/v1/manifest.json"
-    sealed = sha256(manifest)
     copy = root / "hw/manifest-copy.json"
     shutil.copyfile(manifest, copy)
     manifest.unlink()
     manifest.symlink_to(copy)
     record = load_record(root)
-    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert built.manifest_sha256 == sealed
-    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
-    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+    hw_opens.clear()
+    with pytest.raises(BuiltVersionChangedError) as refused:
+        read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    assert (refused.value.path, refused.value.manifest_sha256) == ("hw/versions/v1/manifest.json", None)
+    found = [
+        f for f in validate(root, legacy_record=True) if f.code in (EVIDENCE_ANCHOR, "version.file_changed")
+    ]
+    assert [(f.code, f.path) for f in found] == [("version.file_changed", "hw/versions/v1/manifest.json")]
+    assert [
+        opened for opened in hw_opens if opened.endswith(("manifest-copy.json", "v1/manifest.json"))
+    ] == []
 
 
-def test_legacy_record_link_to_the_version_manifest_outside_hw_is_refused_with_storage_path_refused(
-    lamp_arm: Path,
+def test_legacy_record_link_to_the_version_manifest_outside_hw_refuses_the_version_as_changed(
+    lamp_arm: Path, hw_opens: list[str]
 ) -> None:
-    """A link inside the prototype tree whose target leaves hw/, even for a file in the project, is refused before
-    it is read."""
+    """A link inside the prototype tree whose target leaves hw/, even for a file in the project, is refused by lstat
+    before its target is resolved or read: a sealed version folder holds no link."""
     root = _frozen(lamp_arm)
     manifest = root / "hw/versions/v1/manifest.json"
     copy = root / "manifest-copy.json"
@@ -183,15 +199,20 @@ def test_legacy_record_link_to_the_version_manifest_outside_hw_is_refused_with_s
     manifest.unlink()
     manifest.symlink_to(copy)
     record = load_record(root)
-    with pytest.raises(BuiltVersionError) as refused:
+    hw_opens.clear()
+    with pytest.raises(BuiltVersionChangedError) as refused:
         read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     [finding] = refused.value.findings()
-    assert (finding.code, finding.path) == (PATH_REFUSED, "hw/versions/v1/manifest.json")
-    [anchor] = [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR]
-    assert anchor.severity.value == "error"
+    assert (finding.code, finding.path) == ("version.file_changed", "hw/versions/v1/manifest.json")
+    [changed] = [f for f in validate(root, legacy_record=True) if f.code == "version.file_changed"]
+    assert (changed.path, changed.severity.value) == ("hw/versions/v1/manifest.json", "error")
+    assert [
+        opened for opened in hw_opens if opened.endswith(("manifest-copy.json", "v1/manifest.json"))
+    ] == []
 
 
-def test_legacy_record_link_to_a_check_result_inside_hw_is_read(lamp_arm: Path) -> None:
+def test_legacy_record_link_to_a_check_result_inside_hw_is_stale(lamp_arm: Path) -> None:
+    """Sealing writes only regular files, so a check whose result.json is a link, even one inside hw/, is stale."""
     root = _frozen(lamp_arm)
     result = root / "hw/checks/v1/cad/result.json"
     copy = root / "hw/result-copy.json"
@@ -200,9 +221,10 @@ def test_legacy_record_link_to_a_check_result_inside_hw_is_read(lamp_arm: Path) 
     result.symlink_to(copy)
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
-    assert built.packet_findings == ()
-    assert [packet.bundle for packet in built.packets] == ["hw/checks/v1/cad"]
-    assert [f for f in validate(root, legacy_record=True) if f.code == EVIDENCE_ANCHOR] == []
+    [finding] = built.packet_findings
+    assert finding.code == "packet.invalid"
+    assert finding.message == "hw/checks/v1/cad: stale: hw/checks/v1/cad/result.json goes through a link"
+    assert (built.packets, [s.path for s in built.stale_bundles]) == ((), ["hw/checks/v1/cad"])
 
 
 def test_legacy_record_link_to_a_check_result_outside_hw_is_a_refused_packet_and_no_digest(

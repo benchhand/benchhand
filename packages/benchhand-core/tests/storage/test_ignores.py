@@ -28,6 +28,7 @@ from benchhand_core.storage.ignores import (
     render_gitattributes,
     render_gitignore,
     restore_managed_files,
+    stale_managed_files,
 )
 
 _CHOICES = list(SealedBinaries)
@@ -48,6 +49,8 @@ _IGNORED_ZONES = [
     f"{_MACHINE}/rules/rule.yaml",
     f"{_MACHINE}/work/scratch.md",
     f"{_MACHINE}/logs/storage.log",
+    f"{_MACHINE}/exports/v1/part.stl",
+    f"{_MACHINE}/exports/v1/part.3mf",
     f"{_MACHINE}/migrate-backups/b1/hw.tar",
     f"{_MACHINE}/flow/commits/DR-001/commit.json",
     f"{_MACHINE}/flow/.lock",
@@ -364,6 +367,27 @@ def test_a_machine_folder_linked_outside_is_refused_and_nothing_outside_is_writt
     result = _refused(project, SealedBinaries.lfs)
     assert str(tmp_path) not in result.finding.message
     assert list(outside.iterdir()) == []
+
+
+def test_the_stale_check_names_what_the_restore_would_replace_and_writes_nothing(project: Path) -> None:
+    layout = ProjectLayout(project)
+    assert stale_managed_files(layout, None) == (GITIGNORE, GITATTRIBUTES)
+    assert not (project / _MACHINE).exists()
+
+    restore_managed_files(layout, None)
+    assert stale_managed_files(layout, None) == ()
+    assert stale_managed_files(layout, SealedBinaries.lfs) == (GITIGNORE, GITATTRIBUTES)
+    (project / _MACHINE / GITATTRIBUTES).write_bytes(b"edited\n")
+    assert stale_managed_files(layout, None) == (GITATTRIBUTES,)
+
+
+def test_the_stale_check_refuses_a_machine_folder_linked_outside(project: Path, tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (project / _MACHINE).symlink_to(outside, target_is_directory=True)
+    result = stale_managed_files(ProjectLayout(project), None)
+    assert isinstance(result, IgnoresRefused)
+    assert result.finding.code == "storage.path_refused"
 
 
 @pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])

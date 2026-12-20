@@ -41,7 +41,7 @@ The module writes nothing. `item_scope` reads the model sources and the cited fi
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from benchhand_contracts.models.flow.flow_schema import (
@@ -56,11 +56,11 @@ from benchhand_core.flow.basis import scope_items
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.view import RecordView, mapping
-from benchhand_core.record.finding import Finding
+from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.impact.sides import NoSide, Side, current_side
 from benchhand_core.record.model import Record, as_json
 
-__all__ = ["ItemScope", "item_scope", "side_scope"]
+__all__ = ["SCOPE_ACTION", "ItemScope", "item_scope", "side_scope", "unreadable_finding"]
 
 _ORDER = {kind: index for index, kind in enumerate(ApprovedItemKind)}
 _VALUE_KINDS = frozenset(
@@ -73,6 +73,21 @@ _VALUE_KINDS = frozenset(
 )
 # A cited file's state while the scope asks whether an item relies on it: no sha256 and not ABSENT.
 _PROBE = "unread"
+
+_ITEM_DOCUMENTS = {
+    ApprovedItemKind.concept: documents.manufacturing("selection").path,
+    ApprovedItemKind.envelope: documents.ASSEMBLY.path,
+    ApprovedItemKind.interface: documents.INTERFACES.path,
+    ApprovedItemKind.joint: documents.ASSEMBLY.path,
+}
+_ITEM_UNREADABLE = (
+    "the item's fingerprint can't be computed, because a file it relies on doesn't read or is refused; a finding "
+    "on that file says why when it is refused"
+)
+SCOPE_ACTION = (
+    "Make each named file read again, or fix what its finding names, then repeat the call; nothing was written. "
+    "Don't leave the item out or edit the decision by hand; ask the user when the file can't be restored."
+)
 
 Key = tuple[ApprovedItemKind, str]
 Fingerprints = dict[Key, str]
@@ -88,6 +103,8 @@ class ItemScope:
     incomplete: tuple[GateViewIncompleteItem, ...] = ()
     # The findings that left no fingerprint formed, such as a refused assembly inventory or guideline file.
     causes: tuple[Finding, ...] = ()
+    # PN -> sha256 of the model source each part item's fingerprint read, None for a part with none (FR-066).
+    models: Mapping[str, str | None] = field(default_factory=dict)
 
     def scope(self) -> ApprovalScope:
         """The approval scope a decision records; an empty one covers no items (FR-057)."""
@@ -142,8 +159,9 @@ def _subject_keys(record: Record, side: Side) -> dict[Key, str]:
 
 def _fingerprints(side: Side, record_view: RecordView, held: Mapping[Key, str]) -> Fingerprints:
     """The fingerprint of each held subject item: `digest` over its per-domain fingerprints."""
-    subjects = fp.subject_fingerprints(record_view, side.inventory, side.geometry)
-    subjects.update(fp.item_subject_fingerprints(record_view, side.inventory, side.geometry))
+    values = fp.FingerprintView(record_view, side.inventory, side.geometry)
+    subjects = fp.subject_fingerprints(record_view, side.inventory, side.geometry, values)
+    subjects.update(fp.item_subject_fingerprints(record_view, side.inventory, side.geometry, values))
     return {key: fp.digest(subjects[subject]) for key, subject in held.items()}
 
 
@@ -222,10 +240,25 @@ def side_scope(record: Record, side: Side | NoSide) -> ItemScope:
     except (ValueError, RecursionError):  # a value no digest can hold forms no fingerprint
         return _scope(values, {}, _unformed(record, side))
     kept = {key: value for key, value in found.items() if key not in relying}
-    return _scope(values, kept, ItemScope((), _incomplete(relying, relying)))
+    scope = _scope(values, kept, ItemScope((), _incomplete(relying, relying)))
+    parts = (item.id for item in scope.items if item.kind is ApprovedItemKind.part)
+    return replace(scope, models={pn: side.geometry.get(pn) for pn in parts})
 
 
 def item_scope(root: Path, record: Record) -> ItemScope:
     """The scope of `record`, the current record of the project at `root`, with its model sources and cited files
     as they read now and the project's guideline sets."""
     return side_scope(record, current_side(root, record, shipped_guidelines=None))
+
+
+def unreadable_finding(entry: GateViewIncompleteItem) -> Finding:
+    """The finding on an item the approval scope can't fingerprint, at the file that doesn't read, or else at the
+    document that holds the item, with the item as its subject (FR-069)."""
+    where = entry.path or _ITEM_DOCUMENTS.get(entry.kind) or f"{documents.DESIGN}/parts/{entry.id}/part.yaml"
+    return error(
+        "approval.item_unreadable",
+        where,
+        _ITEM_UNREADABLE,
+        subject=f"{entry.kind.value}:{entry.id}",
+        action=SCOPE_ACTION,
+    )

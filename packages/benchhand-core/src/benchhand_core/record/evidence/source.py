@@ -4,9 +4,10 @@
 
 """The files the evidence reader reads, behind one seam (bead bhn-mol-opew.5; spec 013, FR-071).
 
-The reader (`reader.py`) names every file by its project path, `design/...` for the authored record and `hw/...`
-for the sealed history, and reads it only through a `FileSource`. `WorkingTree` is the default: the project folder
-on disk, with `hw/` read through the legacy tree. `FixedFiles` serves a fixed set of bytes, so a test, or the staged
+The reader (`reader.py`) names every file by its project path, `design/...` for the authored record,
+`.benchhand/sealed/...` for the sealed bundles and `hw/...` for the prototype's sealed history, and reads it only
+through a `FileSource`. `WorkingTree` is the default: the project folder on disk, with `hw/` read through the
+legacy tree. `FixedFiles` serves a fixed set of bytes, so a test, or the staged
 recheck over a pinned snapshot, can assess exactly those bytes whatever the working tree holds.
 
 A source reports a failure to read as the working tree does, so the reader fails closed the same way for every
@@ -30,8 +31,8 @@ from benchhand_core.record.evidence.digest import MANIFEST
 from benchhand_core.record.evidence.path_judge import cited_candidates, judge_all, managed
 from benchhand_core.record.evidence.paths import (
     HOME,
+    LEGACY_ROOT,
     OUTSIDE,
-    SEALED_ROOT,
     PathQuery,
     Verdict,
     project_location,
@@ -73,6 +74,11 @@ class FileSource(FileReader, Protocol):
         enters the inventory; any other file streamed, with no size limit."""
         ...
 
+    def sha256(self, path: str, /) -> str:
+        """The sha256 of the regular file `path`, streamed with no size limit whatever its name: how packet
+        collection hashes a file a bundle manifest lists that it does not parse."""
+        ...
+
     def walk(
         self, folder: str, /, onerror: Callable[[str], None]
     ) -> Iterator[tuple[str, list[str], list[str]]]:
@@ -88,8 +94,21 @@ class FileSource(FileReader, Protocol):
         """Whether `path` is a symbolic link, which a folder walk does not enter and a guideline set may not be."""
         ...
 
+    def is_symlink(self, path: str, /) -> bool:
+        """Whether the entry `path` itself is a symbolic link, by lstat and never followed, under hw/ too: a sealed
+        version folder holds none (ADR-0026, amendment of 2026-12-16). `is_link` answers False under hw/, where
+        the legacy tree follows a link that stays inside hw/."""
+        ...
+
     def verdicts(self, queries: Iterable[PathQuery], /) -> dict[PathQuery, Verdict]:
         """Where each cited path lies and whether the path rules accept it."""
+        ...
+
+    def unstored(self, path: str, /) -> str | None:
+        """Why the project path `path` names no file or folder by its own spelling: a part of it, from the project
+        root, is a link, or is found only by another spelling (another case or Unicode form); or a folder on it
+        can't be listed. None when every part is listed by that exact name and none is a link, or `path` names
+        nothing, which the read of it finds missing."""
         ...
 
 
@@ -113,7 +132,9 @@ def _capped_sha256(tree: LegacyTree, path: str) -> str:
 
 
 def _sealed(path: str) -> bool:
-    return path == SEALED_ROOT or path.startswith(f"{SEALED_ROOT}/")
+    """Whether `path` lies in the prototype's sealed history under hw/, which only the legacy tree reads. A sealed
+    bundle under `.benchhand/sealed/` is read as any file of the project."""
+    return path == LEGACY_ROOT or path.startswith(f"{LEGACY_ROOT}/")
 
 
 class WorkingTree:
@@ -127,10 +148,11 @@ class WorkingTree:
         self.root = root
         self._legacy = legacy
         self._from_legacy = from_legacy
+        self._listings: dict[Path, dict[str, bool]] = {}
 
     def _hw(self) -> LegacyTree:
         if self._legacy is None:
-            raise SealedNotReadError(f"{SEALED_ROOT}/ is read only with legacy_record")
+            raise SealedNotReadError(f"{LEGACY_ROOT}/ is read only with legacy_record")
         return self._legacy
 
     def _placed(self, path: str) -> str:
@@ -151,6 +173,12 @@ class WorkingTree:
         if target.name in TEXT_CAPPED:
             return hashlib.sha256(read_regular(target, MAX_TEXT_BYTES)).hexdigest()
         return sha256_regular(target)
+
+    def sha256(self, path: str) -> str:
+        path = self._placed(path)
+        if _sealed(path):
+            return self._hw().sha256(path)  # the legacy tree refuses a link on the path
+        return sha256_regular(inside(self.root, path))
 
     def kind(self, path: str) -> EntryKind | None:
         path = self._placed(path)
@@ -195,8 +223,40 @@ class WorkingTree:
         path = self._placed(path)
         return not _sealed(path) and (self.root / path).is_symlink()
 
+    def is_symlink(self, path: str) -> bool:
+        path = self._placed(path)
+        if _sealed(path):
+            self._hw()  # nothing under hw/ is looked at without the legacy record
+        return (self.root / path).is_symlink()
+
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
         return judge_all(self.root, queries, from_legacy=self._from_legacy)
+
+    def unstored(self, path: str) -> str | None:
+        folder = self.root
+        try:
+            if _sealed(placed := self._placed(path)):
+                self._hw()  # nothing under hw/ is read without the legacy record
+            for part in placed.split("/"):
+                linked = self._listing(folder).get(part)
+                if linked is None:
+                    os.lstat(folder / part)  # FileNotFoundError when no spelling names it
+                    return "is named by another spelling than its own"
+                if linked:
+                    return "goes through a link"
+                folder /= part
+        except (FileNotFoundError, NotADirectoryError):
+            return None
+        except OSError as error:
+            return f"can't be listed: {error}"
+        return None
+
+    def _listing(self, folder: Path) -> dict[str, bool]:
+        """The entries of `folder` by name, each with whether it is a link, listed once for this source."""
+        if folder not in self._listings:
+            with os.scandir(folder) as entries:
+                self._listings[folder] = {entry.name: entry.is_symlink() for entry in entries}
+        return self._listings[folder]
 
 
 # A stand-in project folder for the lexical location rule: a cited path is judged inside the project only when
@@ -210,12 +270,17 @@ def _lexical(cited: str) -> PurePosixPath:
 
 class FixedFiles:
     """A fixed set of files, project path to bytes: all that is read, whatever any folder holds. Nothing in it is a
-    link, and every file in it counts as tracked, as a file of a pinned snapshot is."""
+    link, and every file in it counts as tracked, as a file of a pinned snapshot is. `over_cap` names files that are
+    held but whose bytes, past the text cap, aren't kept: every read of one is refused as past the cap."""
 
-    def __init__(self, files: Mapping[str, bytes]) -> None:
+    def __init__(self, files: Mapping[str, bytes], over_cap: Iterable[str] = ()) -> None:
         self._files = dict(files)
+        self._over_cap = frozenset(over_cap)
+        self._files.update(dict.fromkeys(self._over_cap, b""))  # held, so it is listed and is a file
 
     def _file(self, path: str) -> bytes:
+        if path in self._over_cap:
+            raise FileOverCapError(Path(path), MAX_TEXT_BYTES)
         if path in self._files:
             return self._files[path]
         if self.kind(path) == "folder":
@@ -231,6 +296,9 @@ class FixedFiles:
     def inventory_sha256(self, path: str) -> str:
         if PurePosixPath(path).name in TEXT_CAPPED:  # nothing in it is a link
             return hashlib.sha256(self.read(path, MAX_TEXT_BYTES)).hexdigest()
+        return hashlib.sha256(self._file(path)).hexdigest()
+
+    def sha256(self, path: str) -> str:
         return hashlib.sha256(self._file(path)).hexdigest()
 
     def kind(self, path: str) -> EntryKind | None:
@@ -269,12 +337,18 @@ class FixedFiles:
     def is_link(self, path: str) -> bool:
         return False
 
+    def is_symlink(self, path: str) -> bool:
+        return False
+
     def verdicts(self, queries: Iterable[PathQuery]) -> dict[PathQuery, Verdict]:
         ordered = sorted(queries, key=lambda query: (query.cited, query.structured))
         return {query: self._verdict(query) for query in ordered}
 
     def _exists(self, full: PurePosixPath) -> bool:
         return full.is_relative_to(_PROJECT) and self.kind(full.relative_to(_PROJECT).as_posix()) is not None
+
+    def unstored(self, path: str) -> str | None:
+        return None  # nothing in it is a link, and a path names a file only by its own spelling
 
     def _verdict(self, query: PathQuery) -> Verdict:
         """`PathJudge.judge` over the fixed files, with no git: a file that is held is tracked."""

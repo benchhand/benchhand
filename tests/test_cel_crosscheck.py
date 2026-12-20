@@ -144,6 +144,20 @@ def test_it_exits_nonzero_when_both_checkers_refuse_an_expression_of_the_wrong_t
     )
 
 
+def test_both_checkers_refuse_an_unguarded_optional_read_and_accept_the_guarded_one(celcheck: Path) -> None:
+    scopes = {ScopeSlot.gate_requirement: "flow.gate"}
+    tool, host = tool_checker(celcheck, scopes), host_checker(scopes)
+    unguarded = Case("/gate", ScopeSlot.gate_requirement, "!record.selection.current")
+    guarded = Case(
+        "/gate", ScopeSlot.gate_requirement, "has(record.selection.current) && !record.selection.current"
+    )
+    refused, accepted = cross_check([unguarded, guarded], tool, host)
+    assert (refused.tool.accepted, refused.host.accepted) == (False, False)
+    assert refused.problems == ("both checkers refuse it",)
+    assert (accepted.tool, accepted.host) == (Verdict(True, "bool"), Verdict(True, "bool"))
+    assert accepted.problems == ()
+
+
 def test_a_case_fails_when_one_checker_accepts_and_the_other_refuses(celcheck: Path) -> None:
     # The same expression in two scopes: `voided` is declared by the void scope only.
     case = Case("/void_scope", ScopeSlot.void_scope, "stage.index > voided.stage.index")

@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MPL-2.0
 
 import "@typespec/json-schema";
+import "./bundle-manifest.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -13,7 +14,7 @@ namespace Records.ManufacturingEvidence;
 /** Accepted evidence per requirement, part, component, interface or operation, one entry per evidence level: CAD-valid, geometrically manufacturable, process planned, simulation-supported and physically validated are independent facets. A pass or fail cites its artifacts or sealed bundle and the configuration, material, process and conditions it applies to; physically validated evidence also records the specimen, protocol, instrument calibration, results, date, approver and scope. Planned and unknown are never a pass, and waived stays waived */
 @summary("benchhand evidence ledger (design/manufacturing/evidence.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-evidence.schema.json")
-@extension("x-version", "1.0.1")
+@extension("x-version", "2.0.0")
 model ManufacturingEvidence {
   entries: entry[];
 }
@@ -100,7 +101,9 @@ model entry {
   artifacts?: Common.file_hash[];
 
   bundle?: {
-    path: Common.project_path;
+    /** the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path */
+    path: BundleManifest.sealed_bundle_path | Common.project_path;
+
     manifest_sha256: Common.sha256;
   };
   tool?: Common.text;

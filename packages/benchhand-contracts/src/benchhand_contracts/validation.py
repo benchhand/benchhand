@@ -9,7 +9,10 @@ Schema ids are the ``$id`` of a contract, optionally with a JSON pointer fragmen
 
 The Python and the generated TypeScript (Ajv) validators agree: ``format`` is an annotation in both,
 ``pattern`` is an ECMAScript regular expression in both, NaN and Infinity are never valid numbers, and a string or
-object key that holds a lone surrogate is never valid I-JSON.
+object key that holds a lone surrogate is never valid I-JSON. The Python engine is jsonschema-rs, whose regular
+expressions are Rust's, so a ``pattern`` stays in the portable dialect on which both engines agree
+(tests/test_contracts.py). They disagree on one keyword, on purpose: ``x-dimension`` (spec 005, FR-053) is a rule
+here, which gives the unit of a quantity its dimension, and an annotation in the generated validators (FR-086).
 
 A violation's ``pointer`` is the real location of the offending value. Its ``quote`` is the rejected value when
 that is a scalar, cut to ``QUOTE_MAX_CHARS``; an object or array is never quoted (spec 005, FR-082).
@@ -21,23 +24,27 @@ import copy
 import json
 import math
 import re
+import threading
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass
-from functools import cache, lru_cache
+from dataclasses import dataclass, field
+from functools import cache
 from importlib.resources import files
 from importlib.resources.abc import Traversable
 from typing import Any
-from urllib.parse import unquote, urldefrag
+from urllib.parse import quote, unquote, urldefrag
 
-import attrs
-import regress
-from jsonschema import Draft202012Validator, validators
+import jsonschema_rs
+from jsonschema import Draft202012Validator
 from jsonschema.exceptions import ValidationError, best_match
 from referencing import Registry, Resource
 from referencing._core import Resolver
 from referencing.exceptions import NoSuchResource, Unresolvable
+from referencing.jsonschema import DRAFT202012
 
+from ._legacy_engine import LegacyValidator
+from ._rs_errors import ErrorTree
 from .models.config.benchhand_schema import RecordSettings
+from .quantity import dimension_mismatch
 
 SCHEMA_SUFFIX = ".schema.json"
 I_JSON_RULE = "i-json"
@@ -158,19 +165,25 @@ def violations(schema_id: str, instance: Any, *, registry: Registry | None = Non
 
     A NaN or Infinity is the only violation reported, since the schema can't judge one. So is a string or an
     object key that holds a lone surrogate, whose rule is ``I_JSON_RULE``: I-JSON (RFC 7493) forbids one, RFC 8785
-    can't write one, and no ECMAScript pattern the Rust engine also reads can refuse one. A list or object that
+    can't write one, and no portable pattern can refuse one. A list or object that
     holds itself, as a recursive YAML alias builds one, is refused with the same rule at the container that
     repeats its ancestor, since no JSON text can write it. So is an object with a key that isn't a string, at the
     object, and any other container, such as a tuple or a set, at that container.
 
     ``registry`` replaces the packaged contracts, for a caller that judges schemas it has just written, such as
-    the contracts generator. Nothing is cached for it."""
-    catalog = _default_catalog() if registry is None else _catalog_of(registry)
-    validator = _validator(schema_id) if registry is None else _validator_in(registry, schema_id)
-    boundary = _boundary_violation(schema_id, instance)
+    the contracts generator. The validators made for it are kept by the registry object, so a caller that judges
+    many instances passes the same one each time.
+
+    jsonschema-rs judges an instance only when it reads it as Python does (``_survives_the_bridge``) and a
+    registry only when the Rust copy resolves it as the registry does; the engine before it judges the rest."""
+    compiled = _compiled_for(_registry() if registry is None else registry)
+    catalog = compiled.catalog
+    validator = _validator(schema_id) if registry is None else compiled.validator(schema_id)
+    survives = _survives_the_bridge(instance)
+    boundary = None if survives else _boundary_violation(schema_id, instance)
     if boundary is not None:
         return [boundary]
-    errors = list(validator.iter_errors(instance))
+    errors = list(validator.errors_of(instance, survives_the_bridge=survives))
     if not errors:
         return []
     first = _best_match(errors, catalog)
@@ -191,35 +204,42 @@ class _Catalog:
     locations: Callable[[], dict[int, str]]
 
 
-def _default_catalog() -> _Catalog:
-    return _Catalog(_registry(), _schema_locations)
-
-
 def _catalog_of(registry: Registry) -> _Catalog:
     return _Catalog(registry, cache(lambda: _index_registry(registry)))
 
 
 def _best_match(errors: list[ValidationError], catalog: _Catalog) -> ValidationError:
-    """``best_match``, except at a ``oneOf`` whose branches tie and that a ``const`` discriminator decides.
+    """``best_match``, except at a ``oneOf`` that a ``const`` discriminator decides.
 
-    ``best_match`` stops at a ``oneOf`` when two branches fail equally deep, which happens whenever the
-    branches share a property, such as ``lock`` in each ``environment`` branch of provider/manifest. When the
-    instance's tags pick exactly one branch (``_discriminated_branch``), the report descends into that branch
-    instead."""
+    ``best_match`` picks among the branches of a ``oneOf`` by the depth of their errors, so a branch that the
+    instance's tags rule out can win, as the ``design`` branch of record/decision does when a gate decision has a
+    bad title: its ``kind`` error is as shallow as the title's. It stops at the ``oneOf`` when two branches fail
+    equally deep, which happens whenever the branches share a property, such as ``lock`` in each ``environment``
+    branch of provider/manifest. When the instance's tags pick exactly one branch (``_discriminated_branch``),
+    that branch's errors are all ``best_match`` sees of the ``oneOf``, and a tie among them is broken by the
+    best match of the branch's errors alone. Every other ``oneOf`` is left as it is. This edits ``context`` in
+    place, which nothing else reads."""
+    for error in errors:
+        _keep_the_discriminated_branch(error, catalog)
     best = best_match(errors)
-    while best.validator == "oneOf":
-        index = _discriminated_branch(best, catalog)
-        if index is None:
-            return best
-        branch = [
-            error
-            for error in best.context
-            if error.relative_schema_path and error.relative_schema_path[0] == index
-        ]
-        if not branch:
-            return best
-        best = best_match(branch)
+    while best.validator == "oneOf" and _discriminated_branch(best, catalog) is not None:
+        best = best_match(best.context)
     return best
+
+
+def _keep_the_discriminated_branch(error: ValidationError, catalog: _Catalog) -> None:
+    """Cut the ``context`` of ``error``, and of each error under it, to the errors of the branch that a
+    discriminator picks, wherever one does and that branch has errors."""
+    index = _discriminated_branch(error, catalog) if error.validator == "oneOf" else None
+    branch = [
+        found
+        for found in error.context or ()
+        if found.relative_schema_path and found.relative_schema_path[0] == index
+    ]
+    if branch:
+        error.context[:] = branch
+    for found in error.context or ():
+        _keep_the_discriminated_branch(found, catalog)
 
 
 def _discriminated_branch(error: ValidationError, catalog: _Catalog) -> int | None:
@@ -285,69 +305,222 @@ def _json_equal(one: Any, other: Any) -> bool:
     return type(one) is type(other) and one == other
 
 
+class ContractValidator:
+    """JSON Schema 2020-12 over jsonschema-rs, with the errors of ``jsonschema``.
+
+    ``registry`` holds the schemas that ``$ref`` names. ``format`` is an annotation and a ``pattern`` is an
+    ECMAScript regular expression in the portable dialect (no lookaround), which Rust's engine reads as ECMAScript
+    does and matches in linear time. Nothing is fetched.
+
+    jsonschema-rs judges an instance only when it reads it as Python does (``_survives_the_bridge``): it reads NaN
+    as null, Infinity as null and an object key that isn't a string as a string, and it may read a subclass of a
+    list or dict, an integer outside 64 bits, or a negative zero differently. It judges a registry only when its
+    copy resolves references as the registry does: not when the registry has a ``retrieve`` function or a resource
+    the copy can't import. The engine before it (``LegacyValidator``) judges what jsonschema-rs does not.
+    ``violations`` refuses NaN, Infinity and a lone surrogate first. A caller of the class itself does that too, or
+    has no such value."""
+
+    check_schema = Draft202012Validator.check_schema
+
+    def __init__(self, schema: Any, *, registry: Registry | None = None) -> None:
+        self.schema = schema
+        self._registry = Registry() if registry is None else registry
+        compiled = _compiled_for(self._registry)
+        self._catalog = compiled.catalog
+        self._engine_registry = compiled.engine_registry
+        self._engine = (
+            None if self._engine_registry is None else _engine(schema, self._engine_registry, base_uri=None)
+        )
+        self._legacy = LegacyValidator(schema, registry=self._registry)
+
+    def is_valid(self, instance: Any) -> bool:
+        if self._engine is None or not _survives_the_bridge(instance):
+            return self._legacy.is_valid(instance)
+        try:
+            return self._engine.is_valid(instance)
+        except (
+            ValueError
+        ):  # jsonschema-rs nests less deep than the engine before it: judged as that engine judged it
+            return self._legacy.is_valid(instance)
+
+    def iter_errors(self, instance: Any) -> Iterator[ValidationError]:
+        """Every error, in the order ``jsonschema`` yields them."""
+        return self.errors_of(instance, survives_the_bridge=_survives_the_bridge(instance))
+
+    def errors_of(self, instance: Any, *, survives_the_bridge: bool) -> Iterator[ValidationError]:
+        """``iter_errors`` for a caller that has already asked whether ``instance`` survives the bridge."""
+        if self._engine is None or not survives_the_bridge:
+            return self._legacy.iter_errors(instance)
+        try:
+            found = list(self._engine.iter_errors(instance))
+        except ValueError:  # "Recursion limit reached": the engine before jsonschema-rs judges it, as it did
+            return self._legacy.iter_errors(instance)
+        resolver = self._registry.resolver_with_root(Resource.from_contents(self.schema, DRAFT202012))
+        return iter(ErrorTree(self.schema, resolver, instance, self._valid_under).build(found))
+
+    def validate(self, instance: Any) -> None:
+        """Raise the first error, if any."""
+        for error in self.iter_errors(instance):
+            raise error
+
+    def _valid_under(self, subschema: Any, instance: Any) -> bool:
+        if isinstance(subschema, bool):
+            return subschema
+        assert self._engine_registry is not None  # only the jsonschema-rs errors are worded here
+        location = self._catalog.locations().get(id(subschema), "")
+        return _engine(
+            subschema, self._engine_registry, base_uri=location.partition("#")[0] or None
+        ).is_valid(instance)
+
+
+class _XDimension:
+    """The ``x-dimension`` keyword for jsonschema-rs, which builds one for each schema that holds it (spec 005,
+    FR-053). The verdict is ``dimension_mismatch``'s, as it is in the engine before it."""
+
+    def __init__(self, parent_schema: dict[str, Any], value: Any, schema_path: list[str | int]) -> None:
+        self._expected = value
+
+    def validate(self, instance: Any) -> None:
+        message = dimension_mismatch(instance, self._expected)
+        if message is not None:
+            raise ValueError(message)
+
+
+_KEYWORDS: dict[str, type[jsonschema_rs.KeywordValidator]] = {"x-dimension": _XDimension}
+
+
+def _engine(
+    schema: Any, engine_registry: jsonschema_rs.Registry, *, base_uri: str | None
+) -> jsonschema_rs.Draft202012Validator:
+    return jsonschema_rs.Draft202012Validator(
+        schema,
+        keywords=_KEYWORDS,
+        registry=engine_registry,
+        base_uri=base_uri,
+        validate_formats=False,
+        pattern_options=jsonschema_rs.RegexOptions(),
+        offline=True,
+    )
+
+
+def _lacking_resource(_uri: str) -> Any:
+    """What jsonschema-rs reads for a resource that the registry lacks, which it looks for when it builds the
+    copy, whether or not an instance reaches the reference: a schema that refuses everything, so nothing is
+    accepted through a reference that points nowhere."""
+    return False
+
+
+_NO_RETRIEVE = Registry()._retrieve  # noqa: SLF001 -- the function a registry made with no ``retrieve`` holds
+
+
+def _rust_copy(registry: Registry) -> jsonschema_rs.Registry | None:
+    """The jsonschema-rs copy of ``registry``, or None where the copy would resolve references differently: a
+    registry with a ``retrieve`` function, which the copy never calls, or a resource that the copy can't import.
+    Nothing is ever fetched either way."""
+    if registry._retrieve is not _NO_RETRIEVE:  # noqa: SLF001
+        return None
+    try:
+        return jsonschema_rs.Registry(
+            [(uri, registry.contents(uri)) for uri in registry],
+            draft=jsonschema_rs.Draft202012,
+            retriever=_lacking_resource,
+        )
+    except (ValueError, TypeError, jsonschema_rs.ReferencingError):
+        return None
+
+
+@dataclass
+class _Compiled:
+    """What is made once for a registry: its catalog, its jsonschema-rs copy (None when it can't be judged by
+    that engine) and a validator, with its compiled schema, for each schema id that was judged against it."""
+
+    registry: Registry
+    catalog: _Catalog
+    engine_registry: jsonschema_rs.Registry | None
+    validators: dict[str, ContractValidator] = field(default_factory=dict)
+
+    def validator(self, schema_id: str) -> ContractValidator:
+        """The validator of ``schema_id``, built with no lock held. Threads that miss together may each build
+        one; the first kept is the one every caller gets."""
+        with _compiled_lock:
+            found = self.validators.get(schema_id)
+        if found is not None:
+            return found
+        made = _validator_in(self.registry, schema_id)
+        with _compiled_lock:
+            return self.validators.setdefault(schema_id, made)
+
+
 # A fixed bound, not a setting.
-PATTERN_CACHE_SIZE = 256
-"""How many compiled patterns stay cached across calls. The packaged contracts hold under a hundred, and an
-explicit registry's patterns can't pile up past the bound."""
+COMPILED_REGISTRIES = 64
+"""How many registries keep their compiled validators: the packaged contracts and each tool's output schema, which
+core judges every result against. An entry is about 1 MiB and a recompile 1 to 2 ms, so a process that judges
+against many registries, such as the fuzz debug worker, which makes a fresh one per tool for each project, stays
+within its memory cap and recompiles an evicted one cheaply. An explicit registry that a caller makes anew each time
+can't pile up past it."""
+
+_compiled: dict[int, _Compiled] = {}
+"""By ``id`` of the registry, which the entry holds, so the id stays the registry's while the entry is kept, and an
+entry is returned only for the registry object it holds (``_kept``). The oldest goes first."""
+
+_compiled_lock = threading.Lock()
+"""Held for every read and change of ``_compiled`` and of an entry's ``validators``, and never while a registry or
+a schema is resolved, retrieved or compiled: a registry's ``retrieve`` may itself validate against that registry."""
 
 
-@lru_cache(maxsize=PATTERN_CACHE_SIZE)
-def _ecmascript_regex(pattern: str) -> regress.Regex:
-    # Ajv compiles patterns with the "u" flag.
-    return regress.Regex(pattern, "u")
+def _compiled_for(registry: Registry) -> _Compiled:
+    """The entry of ``registry``, compiled with no lock held. Threads that miss together may each compile one; the
+    first kept is the one every caller gets, and the others are dropped."""
+    with _compiled_lock:
+        found = _kept(registry)
+    if found is not None:
+        return found
+    made = _Compiled(registry, _catalog_for(registry), _rust_copy(registry))
+    with _compiled_lock:
+        found = _kept(registry)
+        if found is not None:
+            return found
+        while len(_compiled) >= COMPILED_REGISTRIES:
+            del _compiled[next(iter(_compiled))]
+        _compiled[id(registry)] = made
+    return made
 
 
-def _pattern(
-    validator: Any, pattern: str, instance: Any, _schema: dict[str, Any]
-) -> Iterator[ValidationError]:
-    # Python's re lets ``$`` match before a trailing newline, so "kernel\n" would match ^[a-z]+$.
-    if validator.is_type(instance, "string") and _ecmascript_regex(pattern).find(instance) is None:
-        yield ValidationError(f"{instance!r} does not match {pattern!r}")
+def _kept(registry: Registry) -> _Compiled | None:
+    """The entry of ``registry``; the caller holds ``_compiled_lock``."""
+    found = _compiled.get(id(registry))
+    return found if found is not None and found.registry is registry else None
 
 
-def _pattern_properties(
-    validator: Any, patterns: dict[str, Any], instance: Any, _schema: dict[str, Any]
-) -> Iterator[ValidationError]:
-    if not validator.is_type(instance, "object"):
-        return
-    for pattern, subschema in patterns.items():
-        for name, value in instance.items():
-            if _ecmascript_regex(pattern).find(name) is not None:
-                yield from validator.descend(value, subschema, path=name, schema_path=pattern)
-
-
-ContractValidator = validators.extend(
-    Draft202012Validator, {"pattern": _pattern, "patternProperties": _pattern_properties}
-)
-"""JSON Schema 2020-12 with ECMAScript regular expressions, as the TypeScript validators use."""
-
-
-def _evolve_keeping_the_class(self: Any, **changes: Any) -> Any:
-    """``evolve`` without the switch to the class that a subschema's ``$schema`` names. jsonschema picks the
-    class again at each subschema it descends into, so past a ``$ref`` to a contract's root, whose ``$schema``
-    is 2020-12, the stock validator would match patterns with Python's ``re`` and accept a final newline that
-    Ajv refuses. Every packaged contract is 2020-12, so the class stays."""
-    changes.setdefault("schema", self.schema)
-    for field in attrs.fields(type(self)):
-        if field.init and field.alias not in changes:
-            changes[field.alias] = getattr(self, field.name)
-    return type(self)(**changes)
-
-
-ContractValidator.evolve = _evolve_keeping_the_class
+def _catalog_for(registry: Registry) -> _Catalog:
+    """The catalog of ``registry``, read from ``registry`` alone: the packaged contracts are never loaded for the
+    sake of an explicit registry, so one that is missing or malformed can't stop it being judged."""
+    packaged = _packaged_catalog
+    return packaged if packaged is not None and registry is packaged.registry else _catalog_of(registry)
 
 
 @cache
-def _validator(schema_id: str) -> Any:
+def _validator(schema_id: str) -> ContractValidator:
     return _validator_in(_registry(), schema_id)
 
 
-def _validator_in(registry: Registry, schema_id: str) -> Any:
+def _validator_in(registry: Registry, schema_id: str) -> ContractValidator:
     try:
         _look_up(registry.resolver(), schema_id)
     except _LOOKUP_FAILURES as error:
         raise UnknownSchemaError(schema_id) from error
-    return ContractValidator({"$ref": schema_id}, registry=registry)
+    return ContractValidator({"$ref": _folded(schema_id)}, registry=registry)
+
+
+URI_FRAGMENT_SAFE = "/%~$:@!&'()*+,;="
+"""The characters of a JSON pointer that stay as they are in a URI fragment, and ``%``, so an escape isn't escaped again."""
+
+
+def _folded(schema_id: str) -> str:
+    """``schema_id`` as its URL parser reads it, which is how ``referencing`` reads it and jsonschema-rs does not:
+    the spellings of a contract's root that ``root_schema_id`` lists all fold to its ``$id``."""
+    uri, fragment = urldefrag(schema_id)
+    return f"{uri}#{quote(fragment, safe=URI_FRAGMENT_SAFE)}" if fragment else uri
 
 
 def _children(visit: _Visit) -> Iterable[tuple[str | int, Any]]:
@@ -446,8 +619,50 @@ def _holds_surrogate(visit: _Visit) -> bool:
 
 def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
     """The path to the first string in ``value`` that holds a surrogate, or to the value under a key that does.
-    Python's json reads ``"\\ud800"`` into one, and regress, the pattern engine, can't take it."""
+    Python's json reads ``"\\ud800"`` into one, and the engine can't take it."""
     return _first(value, _holds_surrogate)
+
+
+BRIDGE_INTEGERS = range(-(2**63), 2**64)
+"""The integers jsonschema-rs reads exactly: those of a signed or an unsigned 64 bits."""
+
+
+def _survives_the_bridge(value: Any) -> bool:
+    """Whether jsonschema-rs reads ``value`` as Python holds it, which also means that the walk for the first value
+    no schema judges finds nothing, and in C where it can. ``json`` refuses NaN and infinity, a lone surrogate (when
+    the text is encoded), a container that holds itself and anything but a str, number, bool, None, list or dict.
+    What it accepts, a walk then holds to exactly those built-in types, since a subclass can say what it likes
+    (an ``__eq__`` that is always true, a ``__getitem__`` that differs from its items) and the bridge reads it as
+    its base: a dict has only ``str`` keys, an integer is one of ``BRIDGE_INTEGERS``, and a float is finite and not
+    -0.0, which JSON writes with its sign and a schema reads as 0. A false answer only sends ``value`` to the
+    walk, which also gives the path, and then to the engine before jsonschema-rs (a value nested deeper than
+    ``json`` recurses is such a case)."""
+    try:
+        json.dumps(value, allow_nan=False, ensure_ascii=False).encode("utf-8")
+    except (ValueError, TypeError, RecursionError, OverflowError, UnicodeEncodeError):
+        return False
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        kind = type(item)
+        if kind is dict:
+            if not all(type(key) is str for key in item):
+                return False
+            pending.extend(item.values())
+        elif kind is list:
+            pending.extend(item)
+        elif not _is_bridge_scalar(item, kind):
+            return False
+    return True
+
+
+def _is_bridge_scalar(item: Any, kind: type) -> bool:
+    """Whether ``item``, of exactly type ``kind``, is a scalar that the bridge reads unchanged."""
+    if kind is int:
+        return item in BRIDGE_INTEGERS
+    if kind is float:
+        return not (item == 0.0 and math.copysign(1.0, item) < 0)
+    return kind is str or kind is bool or item is None
 
 
 def _boundary_violation(schema_id: str, instance: Any) -> ContractViolation | None:
@@ -477,8 +692,33 @@ def _lookup(resolver: Resolver, ref: str) -> list[_Node]:
     return [(resolved.contents, resolved.resolver)]
 
 
-@cache
+_packaged_catalog: _Catalog | None = None
+"""The packaged contracts and the index of their subschemas, made together once by ``_packaged``, so every
+validator of a packaged contract reports against the index of the registry it was built on."""
+
+_packaged_lock = threading.Lock()
+"""Held while ``_packaged`` reads the packaged contracts, so threads that ask together get the same catalog."""
+
+
 def _registry() -> Registry:
+    return _packaged().registry
+
+
+def _packaged() -> _Catalog:
+    global _packaged_catalog  # noqa: PLW0603 -- set the one time the packaged contracts are read
+    found = _packaged_catalog
+    if found is not None:
+        return found
+    with _packaged_lock:
+        if _packaged_catalog is None:
+            registry = _load_registry()
+            locations = _index_registry(registry)
+            _packaged_catalog = _Catalog(registry, lambda: locations)
+        return _packaged_catalog
+
+
+def _load_registry() -> Registry:
+    """The packaged contracts, read afresh."""
     root = files("benchhand_contracts") / "schemas"
     resources = []
     for path in _schema_files(root):
@@ -570,13 +810,8 @@ def _keyword_location(error: ValidationError, catalog: _Catalog) -> str:
     return location + json_pointer([error.validator])
 
 
-@cache
-def _schema_locations() -> dict[int, str]:
-    """``id()`` of every subschema of the packaged contracts -> its ``$id#pointer``."""
-    return _index_registry(_registry())
-
-
 def _index_registry(registry: Registry) -> dict[int, str]:
+    """``id()`` of every subschema of ``registry`` -> its ``$id#pointer``."""
     locations: dict[int, str] = {}
     for uri in registry:
         _index_schema(registry.contents(uri), f"{uri}#", locations)

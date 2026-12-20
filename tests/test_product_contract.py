@@ -12,16 +12,16 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_contracts.models.record.product_schema import (
-    BenchhandProductRecordDesignProductYaml,
+    Product,
     SealedBinaries,
 )
 from jsonschema import Draft202012Validator
@@ -53,7 +53,7 @@ def test_a_product_record_without_the_storage_block_is_valid() -> None:
 def test_a_product_records_its_sealed_binaries_choice_and_main_line(choice: str) -> None:
     product = _with_storage(sealed_binaries=choice, main_line="main")
     assert violations(PRODUCT_ID, product) == []
-    storage = BenchhandProductRecordDesignProductYaml.model_validate(product).storage
+    storage = Product.model_validate(product).storage
     assert storage is not None
     assert (storage.sealed_binaries, storage.main_line) == (SealedBinaries(choice), "main")
 
@@ -109,7 +109,7 @@ def test_a_main_line_git_refuses_as_a_branch_name_is_refused(branch: str) -> Non
 
 def test_the_generated_model_refuses_a_main_line_that_is_not_a_branch_name() -> None:
     with pytest.raises(ValidationError, match="main_line"):
-        BenchhandProductRecordDesignProductYaml.model_validate(_with_storage(main_line="a..b"))
+        Product.model_validate(_with_storage(main_line="a..b"))
 
 
 # Python's re.search, which the jsonschema library uses for `pattern`, lets `$` match before a final newline.
@@ -126,14 +126,7 @@ def test_the_published_schema_refuses_a_main_line_with_a_trailing_newline() -> N
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 def test_the_ajv_validator_refuses_a_main_line_with_a_trailing_newline() -> None:
     instances = [_with_storage(main_line="main"), _with_storage(main_line="main\n")]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(PRODUCT_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
-    assert json.loads(run.stdout) == [True, False]
+    assert ajv_verdicts(PRODUCT_VALIDATOR, instances) == [True, False]
 
 
 SHA_A = "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae"
@@ -171,7 +164,7 @@ def test_a_product_without_the_hybrid_fields_stays_valid() -> None:
 def test_a_product_records_its_commitments_with_the_sha256_of_each_basis_item() -> None:
     product = _with_flow(commitments=[_commitment(), _freeze()]) | {"owner": "A. Owner"}
     assert violations(PRODUCT_ID, product) == []
-    flow = BenchhandProductRecordDesignProductYaml.model_validate(product).flow
+    flow = Product.model_validate(product).flow
     assert flow.commitments is not None
     brief, freeze = flow.commitments
     assert (brief.kind, freeze.kind) == (CommitmentKind.brief, CommitmentKind.freeze)
@@ -256,7 +249,7 @@ def test_a_freeze_records_its_invalidations_append_only() -> None:
     ]
     product = _with_flow(commitments=[_freeze(invalidations=invalidations)])
     assert violations(PRODUCT_ID, product) == []
-    flow = BenchhandProductRecordDesignProductYaml.model_validate(product).flow
+    flow = Product.model_validate(product).flow
     assert flow.commitments is not None and flow.commitments[0].invalidations is not None
     assert [inv.observed_on for inv in flow.commitments[0].invalidations] == ["v5", "v6"]
 

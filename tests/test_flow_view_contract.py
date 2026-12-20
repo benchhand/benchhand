@@ -12,19 +12,19 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.view_schema import (
-    BenchhandPerPhaseViewDataProvisional,
     IterationsAndCoverageView,
     ObligationsView,
     PacketsView,
+    PhaseView,
     RisksAndOptionsView,
     TrialsView,
 )
@@ -252,7 +252,7 @@ def test_the_helper_definitions_refer_to_their_owners() -> None:
 def test_a_view_of_each_phase_of_the_hybrid_flow_validates_and_reads_as_its_variant(view: str) -> None:
     instance = _view(view)
     assert violations(VIEW_ID, instance) == []
-    parsed = BenchhandPerPhaseViewDataProvisional.model_validate(instance).root
+    parsed = PhaseView.model_validate(instance).root
     assert type(parsed) is VARIANTS[view][1]
     assert parsed.phase.view.value == view
 
@@ -357,17 +357,6 @@ def test_the_ajv_validator_accepts_each_variant_and_refuses_another_views_data()
         _view("iterations_and_coverage", {"phase": _phase("packets")}),
         _view("packets", {"release_checks": [{**RELEASE_CHECK, "iteration": "full"}]}),
     ]
-    script = (
-        'import { readFileSync } from "node:fs";\n'
-        f"const {{ validate }} = await import({json.dumps(VIEW_VALIDATOR.as_uri())});\n"
-        'const instances = JSON.parse(readFileSync(0, "utf8"));\n'
-        "console.log(JSON.stringify(instances.map((instance) => validate(instance))));\n"
+    assert ajv_verdicts(VIEW_VALIDATOR, [*accepted, *refused]) == [True] * len(accepted) + [False] * len(
+        refused
     )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        input=json.dumps([*accepted, *refused]),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(run.stdout) == [True] * len(accepted) + [False] * len(refused)

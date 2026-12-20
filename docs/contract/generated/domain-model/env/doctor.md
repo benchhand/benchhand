@@ -17,7 +17,10 @@ Relationships in diagram 1:
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
 | DoctorCheck | composition via `facts` | DoctorFact | 0..* |
+| DoctorCheck | association via `warm` | warm-state (provider/warm-state) | 0..1 |
 | DoctorReport | composition via `checks` | DoctorCheck | 0..* |
+
+Types of other contracts, drawn as stubs: [`provider/warm-state`](../provider/warm-state.md).
 
 ## Types
 
@@ -41,7 +44,7 @@ The doctor report. status covers the required checks only, folded as FR-022 says
 
 ### `DoctorCheck`
 
-One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). The fields of environment checks don't yet hold the warm-up state: spec 010's state model hasn't merged, and a minor version adds warm as a reference to it (STUB(bhn-84ii))
+One check of one owner. A skip and an unknown say why in reason; a warn, a fail and an unknown carry the fix that resolves them, which never names mise (FR-010, FR-020, FR-021). An environment check (provider.environment.\<name>) also holds the environment's warm-up state in warm (FR-024)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -53,6 +56,7 @@ One check of one owner. A skip and an unknown say why in reason; a warn, a fail 
 | `reason` | `string` | no | Why the check was skipped, or why it couldn't be assessed. Required for skip and unknown |
 | `fix` | `string` | no | The step that resolves the check. Required for warn, fail and unknown |
 | `facts` | `DoctorFact[]` | no | What the check found, from the check's own list of named facts, such as the FreeCAD version, its location and the supported versions. A location under the home folder shows it as ~ (FR-028, FR-065) |
+| `warm` | `warm-state` | no | The environment's warm-up state, for an environment check (FR-024). It is spec 010's WarmState, which owns its shape |
 
 ### `DoctorFact`
 

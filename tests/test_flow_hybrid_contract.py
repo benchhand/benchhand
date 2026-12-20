@@ -9,15 +9,15 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
-from benchhand_contracts.models.flow.flow_schema import BenchhandFlowDefinitionFlowYamlProvisional
+from benchhand_contracts.models.flow.flow_schema import Flow
 
 FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
 FIXTURES = Path(__file__).parent / "fixtures/flow/prototype-412b5d9"
@@ -52,7 +52,7 @@ def test_the_hybrid_flow_validates() -> None:
 
 
 def test_the_generated_model_reads_the_hybrid_flow() -> None:
-    flow = BenchhandFlowDefinitionFlowYamlProvisional.model_validate(_hybrid())
+    flow = Flow.model_validate(_hybrid())
     assert [phase.id for phase in flow.phases or []] == [
         "brief",
         "choose",
@@ -216,18 +216,4 @@ def test_a_legacy_human_gate_may_set_asks_user_on_either_gate_kind() -> None:
 def test_the_ajv_validator_accepts_the_hybrid_and_legacy_flows_and_refuses_each_broken_shape() -> None:
     accepted = [_hybrid(), _legacy(), *(_with(change) for change in ACCEPTED.values())]
     instances = [*accepted, *(_with(change) for change in REFUSED.values())]
-    # The cases go on stdin: as one argv string they pass Linux's 128 KiB MAX_ARG_STRLEN.
-    script = (
-        'import { readFileSync } from "node:fs";\n'
-        f"const {{ validate }} = await import({json.dumps(FLOW_VALIDATOR.as_uri())});\n"
-        'const instances = JSON.parse(readFileSync(0, "utf8"));\n'
-        "console.log(JSON.stringify(instances.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script],
-        input=json.dumps(instances),
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(run.stdout) == [True] * len(accepted) + [False] * len(REFUSED)
+    assert ajv_verdicts(FLOW_VALIDATOR, instances) == [True] * len(accepted) + [False] * len(REFUSED)

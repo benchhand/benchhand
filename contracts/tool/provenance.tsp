@@ -4,11 +4,13 @@
 
 // A result's provenance stamp (spec 011, FR-048 to FR-052). The provenance step builds it from its own
 // allowlist (FR-066), and spec 008 places it in the envelope as the optional provenance part. Determinism is the
-// stamp's rule (FR-050): the same arguments, input bytes and provider code give an equal stamp, so it holds no
-// time and no call id, which go in the audit entry.
+// stamp's rule (FR-050): the same arguments, input bytes, provider code and runtime report give an equal stamp, so
+// it holds no time and no call id, which go in the audit entry. A provider's runtime report is common/runtime's
+// RuntimeReport, the shape spec 010's initialize result refers to (spec 015, FR-050 and FR-053).
 
 import "@typespec/json-schema";
 import "../common/finding.tsp";
+import "../common/runtime.tsp";
 import "../provider/protocol.tsp";
 import "./descriptor.tsp";
 import "./registry.tsp";
@@ -19,10 +21,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/tool/provenance/")
 namespace Tool.Provenance;
 
-/** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes and provider code give equal stamps, and a cache hit's stamp differs from its miss's only in cached */
+/** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached */
 @summary("benchhand provenance stamp, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -79,6 +81,9 @@ model ProvenanceProvider {
 
   /** The sha256 of the provider's code, when the provider reports one */
   code_sha256?: Provider.Protocol.Sha256;
+
+  /** The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits */
+  runtime?: Common.Runtime.RuntimeReport;
 }
 
 // The contract ids are hypothetical, as in tool/registry's example: spec 24 owns version.seal's contracts.
@@ -115,6 +120,25 @@ model ProvenanceProvider {
       }
     ],
     providers: #[
+      #{
+        name: "cad-app-freecad",
+        version: "1.0.0",
+        code_sha256: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+        runtime: #{
+          name: "freecad",
+          version: "1.0.2",
+          addons: #[
+            #{
+              url: "https://github.com/shaise/FreeCAD_FastenersWB",
+              commit: "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382",
+            },
+            #{
+              url: "https://github.com/shaise/FreeCAD_SheetMetal",
+              commit: "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+            }
+          ],
+        },
+      },
       #{
         name: "kicad-drc",
         version: "1.4.2",

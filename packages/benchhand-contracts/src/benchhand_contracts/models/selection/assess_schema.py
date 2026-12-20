@@ -7,12 +7,13 @@ from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict
 
 
-class BenchhandSelectionAssessArgumentsProvisional(ContractModel):
+class SelectionAssessArguments(ContractModel):
     """
     Provisional: the arguments of selection.assess, which takes none (spec 013, FR-006 to FR-018, FR-039, FR-064). The payload is record/selection-assessment
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand selection.assess arguments, provisional",
         populate_by_name=True,
     )

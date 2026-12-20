@@ -107,6 +107,21 @@ class Status1(Enum):
     superseded = "superseded"
 
 
+class IntervalAcceptance(ContractModel):
+    """
+    The version whose unproved between-sample intervals a decision accepts
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
+    """
+    A built version label
+    """
+
+
 class CarryForward(ContractModel):
     """
     The version a decision carries evidence onto, and the ids of the evidence it carries, at least one and each once
@@ -151,6 +166,20 @@ class MigratedGate(ContractModel):
     to: common_schema.Stage
 
 
+class RecheckScope(ContractModel):
+    """
+    A lowered recheck threshold: from, the recorded flow.recheck_from before the change; to, the lowered value; impact, the sha256 of the RFC 8785 canonical JSON of the change-impact payload whose proposed_recheck_from was applied. to is earlier than from: the flow engine's decision writer checks that, and the schema doesn't
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    from_: Annotated[common_schema.Stage, Field(alias="from")]
+    to: common_schema.Stage
+    impact: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+
+
 class RemovedItem(ContractModel):
     """
     A removed approved item, by its kind and its id in the record
@@ -166,7 +195,7 @@ class RemovedItem(ContractModel):
 
 class DesignDecision(ContractModel):
     """
-    A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by
+    A design decision. superseded names the decisions that replace it in superseded_by; no other status has superseded_by. A decision with recheck is audit only: it carries none of accepts, confirms or migrated_gate, so it can scope no acceptance, confirm no migrated decision and trace no prototype gate. That exclusion is a validation rule (decision.recheck_exclusive), not a schema rule
     """
 
     model_config = ConfigDict(
@@ -266,9 +295,17 @@ class DesignDecision(ContractModel):
     """
     The policy change this decision authorises: the policy file's sha256 before and after. Only a decision with this scope authorises a policy change, and only the one it names (spec 012, FR-052)
     """
+    accepts_unproved_intervals: IntervalAcceptance | None = None
+    """
+    The version whose full sweep this decision accepts with its between-sample intervals left unproved. Only an accepted decision with this scope accepts them, and only on the version it names: a staged gate's human step on that version may then pass, and its approval cites the decision in accepts_intervals (spec 012, FR-011, FR-051)
+    """
+    recheck: RecheckScope | None = None
+    """
+    The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
+    """
 
 
-class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2(DesignDecision):
+class DecisionFrontMatter2(DesignDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -321,10 +358,15 @@ class GateDecision(ContractModel):
     The built version the gate decided on
     """
     evidence: Annotated[
-        list[Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]] | None, Field(min_length=1)
+        list[
+            Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+            | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+        ]
+        | None,
+        Field(min_length=1),
     ] = None
     """
-    The result files the gate decided on
+    The result files the gate decided on, project-relative: files of check bundles a seal carried under .benchhand/sealed/, or legacy hw/ paths
     """
     supersedes: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^DR-[0-9]{3}$")]] | None, Field(min_length=1)
@@ -366,7 +408,7 @@ class GateDecision(ContractModel):
     """
 
 
-class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1(GateDecision):
+class DecisionFrontMatter1(GateDecision):
     """
     The YAML front matter between the two --- lines at the top of a decision record; the Markdown body after it is kept verbatim and has no required sections. kind gate records a flow gate state (approved, provisional or void); kind design records a design decision (proposed, accepted, rejected or superseded). A decision cited as the approval of a freeze, an engineering change or the flow profile must be a gate decision with status approved or a design decision with status accepted
     """
@@ -381,15 +423,9 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1(GateDecision):
     kind: Literal["gate"]
 
 
-class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
-    RootModel[
-        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2
-    ]
-):
+class DecisionFrontMatter(RootModel[DecisionFrontMatter1 | DecisionFrontMatter2]):
     root: Annotated[
-        BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd1
-        | BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd2,
+        DecisionFrontMatter1 | DecisionFrontMatter2,
         Field(
             discriminator="kind",
             examples=[
@@ -518,6 +554,15 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
                     "confirms": ["DR-002"],
                 },
                 {
+                    "id": "DR-022",
+                    "kind": "design",
+                    "title": "The unproved sweep intervals of v4 accepted",
+                    "date": "2026-11-27",
+                    "status": "accepted",
+                    "decision_makers": ["A. Owner"],
+                    "accepts_unproved_intervals": {"version": "v4"},
+                },
+                {
                     "id": "DR-024",
                     "kind": "design",
                     "title": "Layout freeze on v4",
@@ -546,6 +591,19 @@ class BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd(
                     "policy": {
                         "before": "b5bb9d8014a0f9b1d61e21e796d78dccdf1352f23cd32812f4850b878ae4944c",
                         "after": "7d865e959b2466918c9863afca942d0fb89d7c9ac0c99bafc3749504ded97730",
+                    },
+                },
+                {
+                    "id": "DR-027",
+                    "kind": "design",
+                    "title": "Recheck from specify (was layout)",
+                    "date": "2026-12-01",
+                    "status": "accepted",
+                    "decision_makers": ["benchhand flow engine"],
+                    "recheck": {
+                        "from": "layout",
+                        "to": "specify",
+                        "impact": "3f79bb7b435b05321651daefd374cdc681dc06faa65e374e38337b88ca046dea",
                     },
                 },
                 {

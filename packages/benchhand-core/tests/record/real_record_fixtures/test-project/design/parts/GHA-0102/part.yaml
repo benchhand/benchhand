@@ -1,0 +1,59 @@
+PN: GHA-0102
+rev: X1
+title: Disc magnet 10 x 5 N35 (generic)
+material: NdFeB N35, Ni-Cu-Ni coated
+process: purchased
+finish: as supplied
+mass_target: null
+make_buy: buy
+decisions:
+- DR-005
+- DR-006
+- DR-007
+- DR-061
+procurement:
+  mode: catalog
+  designation: disc magnet 10 x 5 mm, NdFeB N35, nickel-plated (Ni-Cu-Ni), axially magnetised; generic, any seller (DR-061)
+  open:
+    manufacturer: no product selected; the user chose generic N35 magnets on 2026-11-28 because N42 is not sold where the user buys (DR-061)
+    manufacturer_part_number: no product selected
+    supplier_part_number: 'no product selected; check on the listing before ordering: 10.0 mm diameter, 5.0 mm height (not 3 mm), grade N35,
+      magnetised through the height (axial), nickel coating, and the working temperature (at least 80 deg C for a standard grade)'
+intent:
+  functions:
+  - function: other
+    description: Magnet pair half of the breakaway coupling; the REQ-007 pull test sets the release class
+    requirements:
+    - REQ-007
+  material_profile:
+    status: not_applicable
+    reason: purchased item
+  service:
+    requirements:
+    - REQ-005
+    - REQ-007
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+    status: not_applicable
+    reason: purchased catalogue item
+  route:
+  - id: purchase
+    kind: purchased
+    title: Purchase
+    purchase:
+      identity:
+        status: unknown
+        reason: no product selected; the user chose a generic N35 disc magnet, 10 x 5 mm (DR-061, 2026-11-28)
+      specification:
+        status: unknown
+        reason: 'not sourced: the diameter and height tolerances, the grade and the coating come from the seller; the model is a plain disc
+          10 x 5 mm, and the seat checks before bonding measure the magnets'
+      ratings:
+        status: unknown
+        reason: 'not sourced: no adhesive force is known for the generic N35 magnet; the lead estimates about 15 to 20 % less than the 25.5 N
+          that supermagnete gives for its N42 S-10-05-N (remanence about 1.17 to 1.22 T against 1.28 to 1.32 T), and the REQ-007 pull test
+          sets the release force'
+      availability:
+        status: unknown
+        reason: no seller selected
+model_frame: part_local

@@ -10,6 +10,7 @@ import json
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -23,6 +24,16 @@ BUNDLE = "contracts.schema.json"
 
 class TypeSpecError(Exception):
     """The TypeSpec compiler is missing, or it reported an error or a warning."""
+
+
+@dataclass(frozen=True)
+class Emitted:
+    """What the generators need from the source beside the published schemas."""
+
+    tools: list[LiftedTool]
+    """The tools lifted out of the schemas, for the tool registry."""
+    root_names: dict[str, str]
+    """The TypeSpec name of each contract's root, keyed by its path, which names the root's generated class."""
 
 
 def compile_bundle(contracts_dir: Path, output_dir: Path) -> dict[str, Any]:
@@ -49,15 +60,16 @@ def read_source(contracts_dir: Path) -> Source:
     return Source.from_json(json.loads(result.stdout))
 
 
-def write_published_schemas(contracts_dir: Path, out_dir: Path) -> list[LiftedTool]:
+def write_published_schemas(contracts_dir: Path, out_dir: Path) -> Emitted:
     """Write each contract's published schema, ``<dir>/<contract>.schema.json``, into ``out_dir``; the tools
-    lifted out of them, for the tool registry."""
+    lifted out of them and the name of each root."""
     with tempfile.TemporaryDirectory(prefix="contracts-tsp-") as scratch:
         bundle = compile_bundle(contracts_dir, Path(scratch))
-    published = normalise(bundle, read_source(contracts_dir))
+    source = read_source(contracts_dir)
+    published = normalise(bundle, source)
     tools = lift_tools(published)
     for rel_path, schema in published.items():
         target = out_dir / rel_path
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    return tools
+    return Emitted(tools, source.root_names)

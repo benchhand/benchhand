@@ -5,26 +5,31 @@ specs:
   - decisions-approvals
   - record-validation
   - selection-change-impact
-not_yet_specced:
-  - middleware-chain
-  - guide-service
-  - version-snapshots
-  - project-profile
-  - existing-equipment
-  - assembly-steps-and-coupons
-  - product-scene-structure
-  - annotation-set
-  - freecad-environment-pins
-  - purchased-part-fidelity
-  - supplier-calibration
-  - product-identity
-  - decision-manifest-hash
-  - state-database
-  - managed-ignores
-  - units-model
-  - object-store
-  - job-journal
-  - run-leases
+  - freecad-runtime
+  - build-kernel-interface
+  - mcp-server
+not_yet_specced: []
+speckit:
+  middleware-chain: 011-tool-contract-middleware
+  guide-service: 008-result-envelope-guidance
+  version-snapshots: 003-project-storage
+  project-profile: 005-record-model-extensions
+  existing-equipment: 006-assembly-structure
+  assembly-steps-and-coupons: 006-assembly-structure
+  product-scene-structure: 006-assembly-structure
+  annotation-set: 005-record-model-extensions
+  freecad-environment-pins: 005-record-model-extensions
+  purchased-part-fidelity: 005-record-model-extensions
+  supplier-calibration: 005-record-model-extensions
+  product-identity: 005-record-model-extensions
+  decision-manifest-hash: 005-record-model-extensions
+  state-database: 003-project-storage
+  managed-ignores: 003-project-storage
+  units-model: 005-record-model-extensions
+  design-parameters: 005-record-model-extensions
+  object-store: 003-project-storage
+  job-journal: 004-jobs
+  run-leases: 003-project-storage
 ---
 
 # Capability specs
@@ -37,9 +42,20 @@ A spec turns one or more capabilities of the [catalogue](../architecture/capabil
 
 - `README.md`: this page. Its front matter is the index of specs:
   - `specs` lists every spec id in order. The order breaks ties in the suggested block order.
-  - `not_yet_specced` lists the Phase 2 capabilities that no spec covers yet.
+  - `not_yet_specced` lists the Phase 2 capabilities that no spec covers yet, neither a spec of this folder nor a SpecKit spec.
+  - `speckit` maps each Phase 2 capability that a SpecKit spec covers, and no spec of this folder does, to that spec's folder under `specs/`. See [SpecKit coverage](#speckit-coverage).
 - `<spec>.md`: one spec. Its file name is its id.
 - `phase-2.md`: generated from the specs, the catalogue and the register. Don't edit it.
+
+## SpecKit coverage
+
+This folder is the index that came before the SpecKit specs under `specs/`. Its capability-spec schema asks for blocks with sizes and `REQ-n` ids, which a SpecKit spec (`spec.md` with `FR-nnn` requirements, and tasks as beads) doesn't state. So a SpecKit spec doesn't become a spec of this folder. It is indexed beside them:
+
+- A Phase 2 capability that a SpecKit spec covers, and no spec of this folder does, is a `speckit` entry of the index front matter: the capability id, then the spec's folder name, such as `units-model: 005-record-model-extensions`. It isn't in `not_yet_specced`.
+- A capability that a spec of this folder covers is listed only there, even when a SpecKit spec also covers it. The specs of this folder that were written first stay the capability's spec until the owner replaces them.
+- Only Phase 2 capabilities are indexed. A SpecKit spec's capabilities of other phases aren't listed.
+- A `capability:<id>` dependency of a block may name a capability that only a SpecKit spec covers: no spec of this folder defines a block for it.
+- [phase-2.md](phase-2.md) shows such a capability with a link to the SpecKit spec in its Spec column.
 
 ## Front matter
 
@@ -95,7 +111,8 @@ A Phase 2 register entry is joined to a spec when one of its `prototype_paths` m
 - The index and each spec's front matter match their schemas, and each spec's id is its file name. A front-matter key given twice is refused, so a second key can't hide the first. Every Markdown file in `docs/specs/` is a listed spec, this page or the generated page.
 - Every capability, open question, design rule and register id exists in the catalogue or the register, in the front matter and in the body.
 - Every span in a spec's body that reads as a pointer, a path then a colon and a digit, is a repository-relative `` `path:line` `` or `` `path:first-last` ``. It names a file of the repository and lines that it has, and a range doesn't run backwards.
-- A capability is covered by one spec at most. Each Phase 2 capability is covered by a spec or listed in `not_yet_specced`, and that list names only uncovered Phase 2 capabilities.
+- A capability is covered by one spec at most. Each Phase 2 capability is covered by a spec, a `speckit` entry or `not_yet_specced`, and that list names only capabilities that neither a spec nor a `speckit` entry covers.
+- Each `speckit` entry names a Phase 2 capability of the catalogue that no spec of this folder covers, and a folder under `specs/` that has a `spec.md` and a page that names the capability.
 - Block ids are unique. Each dependency resolves to a block, a listed question or an uncovered capability, and the blocks form no cycle.
 - The spec has a `## Requirements` section. Every top-level bullet in it is a well-formed REQ bullet, and no REQ bullet sits outside it. Each requirement cites a source that exists (a register id, a pointer that resolves, or `**Proposal**`), appears once and belongs to a block. Each block names only requirements of its spec.
 - Each block has exactly one section, with its scope and its acceptance.

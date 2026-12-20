@@ -27,6 +27,9 @@ Each is rechecked when the dependency is added.
 
 ## R2. The original argument bytes and the request bound
 
+- **Amended at analyze (2026-12-18, security review S3, S4)**: the kept slice travels with its request and is
+  freed on every end of it, and a duplicate in-flight `id` is refused (FR-057). Request memory is bounded, and an
+  over-bound line is discarded unkept to its next newline (FR-058). The error codes are in FR-038 and FR-057.
 - **Decision**: benchhand owns the input side of the stdio transport. Its reader claims file descriptor 0 the same
   way the SDK does (a private duplicate, `/dev/null` on 0), reads one line at a time up to `server.max_request_bytes`,
   and for each `tools/call` keeps the original bytes of the `arguments` member, keyed by connection and request id.
@@ -79,6 +82,9 @@ Each is rechecked when the dependency is added.
 
 ## R3. The binding seam
 
+- **Amended at analyze (2026-12-18, critique C1)**: superseded by `build_chain(RunInputs)` and spec 009's
+  `build_edge`, which `main` has. The ports below travel in `RunInputs`; `bound_registry()` and
+  `tools/bindings.py` aren't built (plan, amendment A1).
 - **Decision**: `benchhand_core.middleware.bound.bound_registry(enabled_flags, ports)` returns the loaded
   `ToolRegistry`. It imports `benchhand_core.tools.bindings` inside the function, and that module builds the
   name-to-body table and calls `ToolRegistry.load`. `ports` holds what a body needs from its edge: the session's
@@ -133,6 +139,10 @@ Each is rechecked when the dependency is added.
 
 ## R7. Loopback HTTP
 
+- **Amended at analyze (2026-12-18, security review S3, S5, S7)**: a request with no `Origin` passes, and a present
+  one must match exactly (FR-042). The token never reaches a context, envelope, provider environment, audit,
+  telemetry or log, and uvicorn's access log is off (FR-063). A body being read takes a waiting slot (FR-058).
+  Legacy profiles end with their SDK session (FR-008).
 - **Decision**: `--http` serves the SDK's streamable HTTP app under uvicorn on `127.0.0.1` with an ephemeral port.
   Three ASGI layers run before any MCP handling, in this order:
   1. benchhand's own `Host` and `Origin` check against `127.0.0.1:<port>` and `localhost:<port>` (with `http://`
@@ -151,8 +161,9 @@ Each is rechecked when the dependency is added.
   its default is 4 MiB (`server/transport_security.py:15`, `server/streamable_http_manager.py:95`). Left at the
   default, it would undercut a `server.max_request_bytes` above 4 MiB without a word. The server passes
   `max_request_body_size` set to the startup budget's `server.max_request_bytes` to `streamable_http_app`
-  (`server/lowlevel/server.py:740`). A project bound later can only lower the bound (FR-040), and the reader of
-  layer 3 applies the lower value, so the SDK's cap is never the tighter one. The B6 tests start with
+  (`server/lowlevel/server.py:740`). A project bound later never raises this bound above its startup value (FR-040's exception for
+  `server.max_request_bytes`), and the reader of layer 3 applies the lower value, so the SDK's cap is never the
+  tighter one. The B6 tests start with
   `--limit server.max_request_bytes=8388608`:
   - a 6 MiB `tools/call` whose bulk is in `arguments` gets the chain's audited
     `chain.validation.arguments_too_large` envelope, not a 413;
@@ -182,6 +193,9 @@ Each is rechecked when the dependency is added.
 
 ## R8. Project resolution
 
+- **Amended at analyze (2026-12-18, security review S2, S7)**: the product file must be a regular file inside the
+  resolved folder, and a special file or an outside target is refused unread (FR-055). The first binding is one
+  atomic step with one winner (FR-026). The read-only state is per client profile (FR-029).
 - **Decision**: a folder holds a record when `ProjectLayout(root).design` holds the product file, spec 003's rule.
   Each candidate is resolved with `Path.resolve(strict=True)` before the test, so a symlinked folder binds its
   target (ported case, plan). Roots arrive as `file://` URIs; any other scheme is ignored.
@@ -232,6 +246,10 @@ Each is rechecked when the dependency is added.
 
 ## R11. Shutdown
 
+- **Amended at analyze (2026-12-18, security review S6)**: intake stops and the token file is removed at `T`, not
+  at cleanup. No log flush holds the exit. A normal stop leaves no child when the server exits; a forced stop
+  relies on spec 004's and spec 010's supervisors, each within its own TERM-to-KILL grace after the exit, and the
+  tests check each with its own deadline (FR-006, SC-005).
 - **Decision**: shutdown and client cancellation are separate paths.
   - A client cancel only drops the response of its call (R4, FR-020).
   - Shutdown starts on end of input, or on SIGTERM, SIGINT or SIGHUP, at instant `T`. It fixes one absolute exit
@@ -278,6 +296,12 @@ Each is rechecked when the dependency is added.
 
 ## R12. The budget, at start and at a later binding
 
+- **Amended at analyze (2026-12-18, critique C2, task review T4)**: a binding swaps one snapshot that spec 009's
+  edge builder makes for the bound project: configuration, limits with `--limit` on top, registry and chain,
+  provider host and budget (FR-056). `bhn-ektj` is closed, so the cross-check below uses the argument bound of the
+  chain that snapshot installs, not `MAX_ARGUMENTS_BYTES`. A project file that fails the loader's check refuses the binding;
+  a value that only fails the cross-check is ignored for that limit (FR-040). The test of both bounds lowered now
+  expects the lowered chain bound to be enforced and the cross-check to pass against it.
 - **The startup budget**: the five `server.*` values that spec 009's `resolve_limits` gives from the default, the
   user's file and `--limit`, plus the `--project` folder's file when `--project` binds at start
   (`packages/benchhand-core/src/benchhand_core/config/limits.py:194`). The cross-checks run on it, and a failure of
@@ -301,11 +325,17 @@ Each is rechecked when the dependency is added.
   running call. A lower `server.shutdown_grace_s` applies to a shutdown that starts after the swap.
 - **Not here**: whether the chain applies a project's lower `chain.max_arguments_bytes` per call belongs to spec 011
   and spec 009's swap (`bhn-ektj`). This spec reads the enforced bound for its check; it doesn't apply it.
+- **The two exceptions**: FR-040's rule is plain precedence within the ceiling, and `server.max_request_bytes` and
+  `server.max_in_flight_calls` are the only limits that never exceed their startup values. The SDK's body cap (R7)
+  and the worker pool (R4) are fixed at start, so a project value above the startup value for either keeps the
+  startup value. Every other `server.*` value a project raises within its ceiling applies.
 - **Test** (B3): a project file lowers `server.max_request_bytes`, `server.max_in_flight_calls` and
-  `server.max_waiting_calls`, and tries to raise `server.shutdown_grace_s`. Before the binding, a request between
-  the lowered and the startup bound is read. After a late root binds the project, and again after `project.open`
-  binds it in a fresh server, that request is refused at the edge, the in-flight budget is the lowered one, and
-  the raise is ignored. A project value of `server.max_request_bytes` under the enforced chain bound plus 64 KiB
+  `server.max_waiting_calls`, and raises `server.shutdown_grace_s` within its ceiling. Before the binding, a request
+  between the lowered and the startup bound is read. After a late root binds the project, and again after
+  `project.open` binds it in a fresh server, that request is refused at the edge, the in-flight budget is the
+  lowered one, and a shutdown that starts after the swap waits the raised grace. A second project file raises
+  `server.max_request_bytes` and `server.max_in_flight_calls` above their startup values, and both keep the startup
+  values. A project value of `server.max_request_bytes` under the enforced chain bound plus 64 KiB
   keeps the startup value and reports `settings.limit_out_of_range`. A call admitted before the swap finishes
   under the old state.
 - **Test** (B3, both bounds lowered): a project file lowers `chain.max_arguments_bytes` to 256 KiB and

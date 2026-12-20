@@ -470,13 +470,17 @@
       The host ignores the answer and logs it.
   bound_sha256: 814321a530e6a7c7330945479a03a38961d220a08edd5441751b55c31b9eac3a
 
-- id: S010-EDGE-4-9244e7
+- id: S010-EDGE-4-1c1101
   kind: simple
   surface: internal
   expected:
-    outcome: A provider declares `maxInFlight` above 16. The host
-      caps it at 16.
-  bound_sha256: 9244e79a7d629779ae53a0cba25f727906eb1e11474267d773f054e91ed79fb0
+    outcome: >-
+      A provider declares `maxInFlight` above 16. The protocol schema
+      allows 1 to 16, so the host doesn't cap the value: the `initialize`
+      reply is a protocol violation, the host kills the provider's
+      process group and the load stops with `provider-protocol-violation`
+      (FR-009).
+  bound_sha256: 1c110101bef3af7904733ffbab8b6c908b54cb1589b83c27515618a315b891f5
 
 - id: S010-EDGE-5-e23624
   kind: simple
@@ -718,9 +722,10 @@
     requirement: Request ids MUST be integers that count up from
       1 and are never reused on a connection. The host MUST ignore
       and log a response to an unknown id. It MUST keep at most
-      the provider's `maxInFlight` requests pending, capped at 16
-      (protocol §8).
-  bound_sha256: ac30f3a30ec80ba120425b6b4b57f5ab6e5b7b1d5f9ea62bfee300dc43ea31d0
+      the provider's `maxInFlight` requests pending. A `maxInFlight`
+      above 16 is a protocol violation (FR-009), never a value to
+      cap (protocol §8).
+  bound_sha256: 147765f201f1432eb17ca5288d1ee14b44ad59f0eb1eea1ba797341a5860d649
 
 - id: S010-FR-011
   kind: simple
@@ -930,7 +935,7 @@
 - id: S010-FR-029
   kind: cited
   test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_restarted_provider_is_stamped_with_its_new_process_digest
-  bound_sha256: 069fc6dd39c0cfb13c4e555a544f585e46bddda6906ab930a4db0f53a3d78228
+  bound_sha256: b6c6c37557ef2fc1aa55cabca07f753feef2b2f96f33624318df5c143dfb1a03
 
 - id: S010-FR-030
   kind: simple
@@ -1055,14 +1060,19 @@
   kind: simple
   surface: internal
   expected:
-    requirement: 'The host MUST reuse a ready or prebuilt environment,
-      such as one in the container image, only when its marker records
-      the same complete key. A shared or prebuilt environment MUST
-      NOT be changed after its build: the host refuses an `admin`
-      subcommand of a provider whose environment is shared with
-      another provider or prebuilt, with `provider.cli_admin_shared_env`
-      (design plan D2 and §8; ADR-0026).'
-  bound_sha256: 532123785459e3c60a4ec34107b2dc9e489b25a56d7fe5efafb5340e3177121d
+    requirement: 'The host MUST reuse a ready or prebuilt environment, such as
+      one in the container image, only when its marker records the
+      same complete key. No subcommand MAY change an environment the
+      host built. Environment-changing admin commands aren''t
+      supported yet. The host can''t show that a built environment is
+      private to its provider across processes, sessions and projects.
+      So it MUST refuse every `admin` subcommand of a provider of any
+      kind but `system`, with `provider.cli_admin_shared_env`, and
+      start nothing. The host builds no environment for a `system`
+      provider, so its `admin` subcommands run. Bead `bhn-oc3v9` owns
+      admin subcommands on a private environment (design plan D2 and
+      §8, ADR-0026, lead ruling 2026-12-19 on PR #685).'
+  bound_sha256: f861da5a96adaaf16e1ababde5ec14c0de55da6a64b3024f2db6b017727d7605
 
 - id: S010-FR-040
   kind: simple
@@ -1495,6 +1505,24 @@
       the manifest (spec 005's plan, M19). (ADR-0026.)
   bound_sha256: a91f8c77b8310296c0720b56e695b9bae540386832c722df171ff872ac769d01
 
+- id: S010-FR-077
+  kind: simple
+  surface: internal
+  expected:
+    requirement: "`FreeCADPython.find()` MUST hand on the selection's
+      status with the interpreter: `supported`, `deprecated` or `unlisted`.
+      The host MUST keep that status for each `freecad` provider process
+      and MUST report UNKNOWN for every verdict of an `unlisted` process,
+      in a hook result and in a `cli/run` probe, even when the job
+      succeeded. A missing status, or one the host doesn't know, counts
+      as `unlisted`. The manifest's `environment.kind` says whether a
+      provider is a `freecad` one: a `freecad` start without a selection
+      is refused with `infra.provider.environment_failed`, and any other
+      kind keeps its verdicts. A probe report's `verdict` is `unknown` as
+      well as its coverage, and each downgrade carries the finding
+      `provider.freecad_unlisted` without failing the call."
+  bound_sha256: d193ccab2c350d8cf564fb192a076e96b0e8d57f8bcce8bf830d73558fe4cf5a
+
 - id: S010-SC-001
   kind: simple
   surface: internal
@@ -1543,9 +1571,12 @@
   kind: simple
   surface: internal
   expected:
-    requirement: A cold start that builds several environments takes
-      at most the time of the slowest single build plus 20%.
-  bound_sha256: cca489864c701658cc9bba6d9b6716dd6c8add65213f0c3df72c982794d2ce73
+    requirement: "A cold start that builds several environments has
+      two measures: the first response time, and the warm-up completion
+      time. Warm-up completion takes at most the time of the slowest
+      single build plus 20%, with both measured under the same offline
+      fixture conditions."
+  bound_sha256: ff2260415a06199946b62ec2f25059a21e4bf46b8a18a005660c1fbb13e36fcc
 
 - id: S010-SC-007
   kind: simple

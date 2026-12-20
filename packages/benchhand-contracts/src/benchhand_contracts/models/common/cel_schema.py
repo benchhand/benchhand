@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from pydantic import Field, RootModel
 
 
-class BenchhandCelExpressionTypesProvisional(RootModel[Any]):
+class Cel(RootModel[Any]):
     root: Annotated[
         Any,
         Field(

@@ -13,7 +13,6 @@ not_assessed never becomes pass, and a gate names each not_assessed obligation w
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -23,8 +22,9 @@ import yaml
 from benchhand_contracts import EvidenceAssessment
 from benchhand_contracts.models.flow.activation_schema import Iteration, ResultOutcome
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_contracts.models.record.common_schema import ServiceClass, Stage
+from benchhand_contracts.models.record.common_schema import EvidenceLevel, Stage
 from benchhand_contracts.models.record.decision_schema import DesignDecision
+from benchhand_contracts.models.record.evidence_assessment_schema import EvidenceResult
 from benchhand_core.flow import obligations
 from benchhand_core.flow.expected import (
     BundleRow,
@@ -50,16 +50,17 @@ from benchhand_core.record.evidence.built import BuiltVersion, Packet
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.model import Decision, Record
 from benchhand_core.record.store import load_record
-from record.evidence.conftest import build, seal, sha256, write_yaml
+from record.evidence.conftest import build, seal_check, sha256, write_yaml
 from record.evidence.test_evidence import APPROVED, READBACK, ROUTE, TODAY, packet, waiver
 
 READY = Stage.release
-CLASSES = (None, *(member.value for member in ServiceClass))
 SHA = "a" * 64
 SECOND = "cad.readback@LMP-0002"
 SEALED_BUNDLE = ".benchhand/sealed/checks/v1/route"
 # The cad_valid row REQ-001 asks for once it names that evidence (`_govern`): REQ-001 governs it.
 GOVERNED = "requirement.cad_valid@REQ-001"
+# A structural obligation, outside the fit_assembly class's families (service-scope.yaml), due at analysis.
+STRENGTH = "engineering.strength@LMP-0001"
 FINDINGS = Path("design/manufacturing/findings.yaml")
 # A producer finding that fails the route check (common.tsp `finding`): not critical, so a waiver may settle it.
 ROUTE_FAIL = {
@@ -80,10 +81,10 @@ ROUTE_FAIL = {
 
 
 def _write_bundle(root: Path, name: str, data: dict[str, Any], version_sha: str) -> Path:
-    bundle = root / "hw" / "checks" / "v1" / name
+    bundle = root / ".benchhand/sealed/checks/v1" / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
-    seal(bundle, version_manifest_sha256=version_sha)
+    seal_check(bundle, version_manifest_sha256=version_sha)
     return bundle
 
 
@@ -117,7 +118,7 @@ def _waive(root: Path, bundle: Path, **fields: Any) -> None:
     disposition = {
         "finding": "route_open",
         "producer": {
-            "bundle": f"hw/checks/v1/{bundle.name}",
+            "bundle": f".benchhand/sealed/checks/v1/{bundle.name}",
             "manifest_sha256": sha256(bundle / "manifest.json"),
         },
         "status": "accepted_waiver",
@@ -135,7 +136,7 @@ def _waive(root: Path, bundle: Path, **fields: Any) -> None:
 def test_a_process_check_fail_settled_by_an_approved_waiver_bound_to_its_bundle_does_not_block(
     lamp_arm: Path,
 ) -> None:
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("route",))
     _waive(lamp_arm, _failed_route(lamp_arm, version_sha))
     judgement = judge(_assess(lamp_arm), READY)
     found = _outcome(judgement, ROUTE)
@@ -144,7 +145,7 @@ def test_a_process_check_fail_settled_by_an_approved_waiver_bound_to_its_bundle_
 
 
 def test_the_same_fail_without_the_waiver_blocks(lamp_arm: Path) -> None:
-    _failed_route(lamp_arm, build(lamp_arm))
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     judgement = judge(_assess(lamp_arm), READY)
     found = _outcome(judgement, ROUTE)
     assert (found.status, found.result, found.blocks) == ("fail", "fail", True)
@@ -155,8 +156,12 @@ def test_the_same_fail_without_the_waiver_blocks(lamp_arm: Path) -> None:
 
 def test_a_waiver_bound_to_another_bundle_manifest_settles_nothing(lamp_arm: Path) -> None:
     """The disposition names its bundle by manifest sha256: another manifest is another bundle."""
-    bundle = _failed_route(lamp_arm, build(lamp_arm))
-    _waive(lamp_arm, bundle, producer={"bundle": "hw/checks/v1/route", "manifest_sha256": "f" * 64})
+    bundle = _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
+    _waive(
+        lamp_arm,
+        bundle,
+        producer={"bundle": ".benchhand/sealed/checks/v1/route", "manifest_sha256": "f" * 64},
+    )
     found = _outcome(judge(_assess(lamp_arm), READY), ROUTE)
     assert (found.status, found.blocks) == ("fail", True)
 
@@ -164,7 +169,7 @@ def test_a_waiver_bound_to_another_bundle_manifest_settles_nothing(lamp_arm: Pat
 def test_a_waiver_for_one_failing_bundle_does_not_settle_another_bundles_fail(lamp_arm: Path) -> None:
     """r1 P1: two bundles fail the same process check and an approved waiver covers only the first. The waiver binds
     its own bundle, so the second bundle's fail stands and the obligation still blocks."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("route", "route2"))
     first = _failed_route(lamp_arm, version_sha)
     _write_bundle(lamp_arm, "route2", packet(lamp_arm, {ROUTE: "fail"}, findings=[ROUTE_FAIL]), version_sha)
     _waive(lamp_arm, first)
@@ -177,7 +182,7 @@ def test_a_waiver_for_one_failing_bundle_does_not_settle_another_bundles_fail(la
 
 
 def test_waivers_for_every_failing_bundle_settle_the_obligation(lamp_arm: Path) -> None:
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("route", "route2"))
     first = _failed_route(lamp_arm, version_sha)
     second = _write_bundle(
         lamp_arm, "route2", packet(lamp_arm, {ROUTE: "fail"}, findings=[ROUTE_FAIL]), version_sha
@@ -205,7 +210,7 @@ def test_an_inconsistent_packet_followed_by_a_valid_pass_still_blocks(
 ) -> None:
     """The packet is read from disk, refused with packet.invalid, and its refusal reaches the gate: the passing rerun
     beside it doesn't make the obligation pass."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("liar", "rerun"))
     _write_bundle(lamp_arm, "rerun", packet(lamp_arm, {READBACK: "pass"}), version_sha)
     assert _outcome(judge(_assess(lamp_arm), READY), READBACK).result == "pass"
     liar = {**packet(lamp_arm, {READBACK: row}), "result": claimed}
@@ -222,7 +227,7 @@ def test_an_inconsistent_packet_followed_by_a_valid_pass_still_blocks(
 
 def test_the_gate_reads_the_assessment_not_the_raw_packet_outcome(lamp_arm: Path) -> None:
     """The packet's own outcome for the route check is fail, and the gate doesn't show it: the waived status does."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("route",))
     bundle = _failed_route(lamp_arm, version_sha)
     _waive(lamp_arm, bundle)
     raw = json.loads((bundle / "result.json").read_text(encoding="utf-8"))
@@ -302,7 +307,7 @@ def _not_assessed_packet(
 def test_an_incomplete_packet_is_unknown_even_with_not_assessed_outcomes(lamp_arm: Path) -> None:
     """test_evidence.py:133: a packet that gives not_assessed for one obligation and no outcome for the other reads
     unknown, so it can't state not_assessed; the obligation it leaves out reads unknown at the gate."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("tst",))
     data = _not_assessed_packet(lamp_arm)
     data = {**data, "outcomes": data["outcomes"][:1], "complete": False}
     _write_bundle(lamp_arm, "tst", {**data, "result": "not_assessed"}, version_sha)
@@ -317,13 +322,13 @@ def test_an_incomplete_packet_is_unknown_even_with_not_assessed_outcomes(lamp_ar
 
 def test_a_not_assessed_outcome_never_becomes_a_pass_for_its_obligation(lamp_arm: Path) -> None:
     """test_evidence.py:158."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("tst",))
     _write_bundle(lamp_arm, "tst", _not_assessed_packet(lamp_arm), version_sha)
     assessment = _assess(lamp_arm)
     (status,) = [s for s in assessment.statuses if s.obligation.id == READBACK]
     assert (status.result.value, status.sources, status.reasons) == (
         "not_assessed",
-        ["hw/checks/v1/tst"],
+        [".benchhand/sealed/checks/v1/tst"],
         ["calibration_off"],
     )
     found = _outcome(judge(assessment, READY), READBACK)
@@ -333,7 +338,7 @@ def test_a_not_assessed_outcome_never_becomes_a_pass_for_its_obligation(lamp_arm
 @pytest.mark.parametrize("stage", [Stage.parts, Stage.detail, Stage.design_freeze, Stage.release])
 def test_no_stage_gate_blocks_on_a_not_assessed_obligation(lamp_arm: Path, stage: Stage) -> None:
     """test_evidence.py:189."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("tst",))
     _write_bundle(lamp_arm, "tst", _not_assessed_packet(lamp_arm), version_sha)
     assessment = _assess(lamp_arm)
     shown = {s.obligation.id for s in assessment.statuses if s.result.value == "not_assessed"}
@@ -345,7 +350,7 @@ def test_no_stage_gate_blocks_on_a_not_assessed_obligation(lamp_arm: Path, stage
 @pytest.mark.parametrize("stage", [Stage.parts, Stage.design_freeze, Stage.release])
 def test_the_gate_names_each_not_assessed_obligation_without_an_error(lamp_arm: Path, stage: Stage) -> None:
     """test_evidence.py:194."""
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("tst",))
     _write_bundle(lamp_arm, "tst", _not_assessed_packet(lamp_arm), version_sha)
     assessment = _assess(lamp_arm)
     judgement = judge(assessment, stage)
@@ -355,25 +360,57 @@ def test_the_gate_names_each_not_assessed_obligation_without_an_error(lamp_arm: 
     assert named == dict.fromkeys(judged, "info")
 
 
-# --- FR-020, research R12: the scope function, until spec 007's table is swapped in --------------------------------
+# --- FR-020, research R12: the scope of spec 007's service-class table ------------------------------------------
 
 
-def test_the_scope_function_keeps_every_obligation_in_scope_and_carries_its_stub_marker(
-    lamp_arm: Path,
+def _with_strength(root: Path, result: EvidenceResult, *, only: bool = False) -> EvidenceAssessment:
+    """The lamp arm's assessment with one more status, `STRENGTH`, as the record of a structural part gives it
+    (obligations.py `engineering.strength`: simulation_supported, due at analysis) and reading `result`. With `only`
+    it is the one status."""
+    build(root)
+    assessment = _assess(root)
+    (route,) = [s for s in assessment.statuses if s.obligation.id == ROUTE]
+    obligation = route.obligation.model_copy(
+        update={
+            "id": STRENGTH,
+            "family": "engineering.strength",
+            "level": EvidenceLevel.simulation_supported,
+            "stage": Stage.analysis,
+        }
+    )
+    strength = route.model_copy(update={"obligation": obligation, "result": result})
+    kept = [] if only else list(assessment.statuses)
+    return assessment.model_copy(update={"statuses": [*kept, strength]})
+
+
+@pytest.mark.parametrize("stage", [Stage.analysis, Stage.design_freeze])
+def test_fit_assembly_out_of_scope(lamp_arm: Path, stage: Stage) -> None:
+    """US4 scenario 2 (IR-048): a fit_assembly design with unknown strength gives an information finding that names
+    the rule and the class, and blocks no gate; a production design with the same gap blocks."""
+    assessment = _with_strength(lamp_arm, EvidenceResult.unknown, only=True)
+    fit = judge(assessment, stage, "fit_assembly")
+    (found,) = fit.findings
+    assert (found.code, found.severity.value, found.subject) == (OBLIGATION_OUT_OF_SCOPE, "info", STRENGTH)
+    assert found.message == (
+        "the rule engineering.strength is out of scope for the service class fit_assembly, so it blocks no gate"
+    )
+    assert (fit.outcomes, fit.blocks) == ((), False)
+    production = judge(assessment, stage, "production")
+    assert OBLIGATION_OUT_OF_SCOPE not in {f.code for f in production.findings}
+    assert (_outcome(production, STRENGTH).result, production.blocks) == ("unknown", True)
+
+
+@pytest.mark.parametrize("service_class", [None, "unknown", "production", "safety_critical"])
+def test_an_unknown_or_absent_service_class_keeps_every_obligation_in_scope(
+    lamp_arm: Path, service_class: str | None
 ) -> None:
-    build(lamp_arm)
-    statuses = _assess(lamp_arm).statuses
-    assert statuses
-    for status in statuses:
-        for service_class in CLASSES:
-            assert obligations.in_scope(status.obligation, service_class), (
-                status.obligation.id,
-                service_class,
-            )
-    source = Path(obligations.__file__).read_text(encoding="utf-8")
-    marker = re.search(r"# STUB\((bhn-[a-z0-9]+)\)[^\n]*\n(?:#[^\n]*\n)*def in_scope\(", source)
-    assert marker is not None
-    assert marker.group(1) == "bhn-bwew"
+    assessment = _with_strength(lamp_arm, EvidenceResult.unknown)
+    assert len(assessment.statuses) > 1
+    for status in assessment.statuses:
+        assert obligations.in_scope(status.obligation, service_class), status.obligation.id
+    judgement = judge(assessment, Stage.release, service_class)
+    assert OBLIGATION_OUT_OF_SCOPE not in {f.code for f in judgement.findings}
+    assert len(judgement.outcomes) == len(assessment.statuses)
 
 
 def test_an_unknown_service_class_blocks_the_release(lamp_arm: Path) -> None:
@@ -389,42 +426,35 @@ def test_an_unknown_service_class_blocks_the_release(lamp_arm: Path) -> None:
     assert judgement.blocks
 
 
-def test_an_out_of_scope_obligation_gives_an_information_finding_and_blocks_nothing(
-    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """With the swap's scope judgement in place of the stub, a fail out of scope blocks no gate, and its result
-    isn't rewritten: the finding names the obligation and the class (FR-020)."""
-    _failed_route(lamp_arm, build(lamp_arm))
-    assessment = _assess(lamp_arm)
-    monkeypatch.setattr(obligations, "in_scope", lambda obligation, service_class: obligation.id != ROUTE)
-    judgement = judge(assessment, READY, "fit_assembly")
-    (found,) = [f for f in judgement.findings if f.code == OBLIGATION_OUT_OF_SCOPE]
-    assert (found.subject, found.severity.value) == (ROUTE, "info")
-    assert "fit_assembly" in found.message
-    assert ROUTE not in {o.obligation for o in judgement.outcomes}
-    assert _status(assessment, ROUTE) == "fail"
+def test_a_fail_out_of_scope_blocks_no_gate_and_its_result_isnt_rewritten(lamp_arm: Path) -> None:
+    """FR-020: the fail stays a fail in the assessment, shows as an information finding, and blocks nothing."""
+    assessment = _with_strength(lamp_arm, EvidenceResult.fail, only=True)
+    judgement = judge(assessment, Stage.design_freeze, "fit_assembly")
+    (found,) = judgement.findings
+    assert (found.code, found.severity.value, found.subject) == (OBLIGATION_OUT_OF_SCOPE, "info", STRENGTH)
+    assert (judgement.outcomes, judgement.blocks) == ((), False)
+    assert _status(assessment, STRENGTH) == "fail"
+    assert judge(assessment, Stage.design_freeze, "production").result == "fail"
 
 
 # --- FR-021: no obligation is dropped without a finding -----------------------------------------------------------
 
 
-def test_every_omitted_obligation_has_a_finding(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_every_omitted_obligation_has_a_finding(lamp_arm: Path) -> None:
     """Each obligation the gate doesn't judge, for any reason, gives a finding that names it: here some are out of
     scope for the class and the rest aren't due at the gate's stage."""
-    build(lamp_arm)
-    assessment = _assess(lamp_arm)
-    monkeypatch.setattr(obligations, "in_scope", lambda obligation, service_class: obligation.id != ROUTE)
-    judgement = judge(assessment, Stage.parts, "fit_assembly")
+    assessment = _with_strength(lamp_arm, EvidenceResult.unknown)
+    judgement = judge(assessment, Stage.design_freeze, "fit_assembly")
     every = {s.obligation.id for s in assessment.statuses}
     judged = {o.obligation for o in judgement.outcomes}
     omitted = every - judged
-    assert ROUTE in omitted
+    assert STRENGTH in omitted
     assert omitted
     assert judged
     for ident in omitted:
         assert _codes(judgement, ident) & {OBLIGATION_OUT_OF_SCOPE, OBLIGATION_NOT_DUE}, ident
     assert OBLIGATION_NOT_DUE in {f.code for f in judgement.findings}
-    assert OBLIGATION_OUT_OF_SCOPE in _codes(judgement, ROUTE)
+    assert OBLIGATION_OUT_OF_SCOPE in _codes(judgement, STRENGTH)
     assert judged | omitted == every
     assert judged & omitted == set()
 
@@ -640,10 +670,10 @@ def test_an_acceptance_of_a_fail_or_a_pass_is_refused_by_name_and_counts_for_not
 def test_the_gate_refuses_an_accepted_row_on_a_fail(lamp_arm: Path) -> None:
     """Even when an assessment lists an accepted row for an obligation that reads fail, the gate counts it for
     nothing, still blocks, and says it refused the row (FR-071)."""
-    _failed_route(lamp_arm, build(lamp_arm))
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     base = _assess(lamp_arm)
     wire = base.model_dump(mode="json", by_alias=True)
-    wire["accepted_not_verified"] = [{"bundle": "hw/checks/v1/route", "obligation": ROUTE}]
+    wire["accepted_not_verified"] = [{"bundle": ".benchhand/sealed/checks/v1/route", "obligation": ROUTE}]
     assessment = type(base).model_validate(_without_nulls(wire))
     judgement = judge(assessment, READY)
     found = _outcome(judgement, ROUTE)

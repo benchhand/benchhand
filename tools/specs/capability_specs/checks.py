@@ -13,12 +13,27 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from .specs import INDEX_FILE, PAGE_FILE, PHASE, REQUIREMENTS_HEADING, SPECS_DIR, Index, Sources, Spec
+from md_anchors import anchors
+
+from .specs import (
+    INDEX_FILE,
+    PAGE_FILE,
+    PHASE,
+    REQUIREMENTS_HEADING,
+    SPECKIT_DIR,
+    SPECS_DIR,
+    Index,
+    Sources,
+    Spec,
+)
 
 _SPAN = re.compile(r"`([^`\s]+)`")
 _POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*):(?P<first>[0-9]+)(?:-(?P<last>[0-9]+))?$")
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]")
-"""A span that reads as a pointer, a path then a colon and a digit, whether or not it is a well-formed one."""
+_ANCHOR_POINTER = re.compile(r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md)#(?P<anchor>[A-Za-z0-9_-]+)$")
+"""A pointer to a heading of a Markdown file: `path.md#anchor`. It survives edits that move lines."""
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[A-Za-z0-9_.][A-Za-z0-9_./-]*\.md#")
+"""A span that reads as a pointer, a path then a colon and a digit, or a Markdown path then `#`, whether or not
+it is a well-formed one."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -31,6 +46,7 @@ def check_specs(index: Index, specs: list[Spec], sources: Sources, repo_root: Pa
         *_files(index, specs, repo_root),
         *_references(specs, sources),
         *_coverage(index, specs, sources),
+        *_speckit(index, specs, sources, repo_root),
         *_block_ids(specs),
         *_dependencies(specs, sources),
         *_cycles(specs),
@@ -94,9 +110,44 @@ def _coverage(index: Index, specs: list[Spec], sources: Sources) -> Iterator[str
             yield f"{INDEX_FILE}: not_yet_specced names {capability}, which is not a Phase {PHASE} capability"
         elif capability in covered:
             yield f"{INDEX_FILE}: not_yet_specced names {capability}, which a spec covers"
+        elif capability in index.speckit:
+            yield f"{INDEX_FILE}: not_yet_specced names {capability}, which a SpecKit spec covers"
     for capability in sources.phase_capabilities():
-        if capability not in covered and capability not in index.not_yet_specced:
-            yield f"Phase {PHASE} capability {capability} has no spec and is not in {INDEX_FILE} not_yet_specced"
+        if (
+            capability not in covered
+            and capability not in index.not_yet_specced
+            and capability not in index.speckit
+        ):
+            yield (
+                f"Phase {PHASE} capability {capability} has no spec and is in neither {INDEX_FILE} "
+                "not_yet_specced nor its speckit"
+            )
+
+
+def _speckit(index: Index, specs: list[Spec], sources: Sources, repo_root: Path) -> Iterator[str]:
+    """Each speckit entry names a Phase 2 capability that no docs/specs spec covers, and a SpecKit spec that names it."""
+    covered = {capability for spec in specs for capability in spec.capabilities}
+    for capability, folder in index.speckit.items():
+        where = f"{INDEX_FILE}: speckit {capability}"
+        item = sources.capabilities.get(capability)
+        if item is None:
+            yield f"{where}: not a capability"
+        elif item.get("phase") != PHASE:
+            yield f"{where}: not a Phase {PHASE} capability"
+        elif capability in covered:
+            yield f"{where}: a spec of {SPECS_DIR}/ covers it; list it there only"
+        yield from _speckit_folder(
+            where, capability, repo_root / SPECKIT_DIR / folder, f"{SPECKIT_DIR}/{folder}"
+        )
+
+
+def _speckit_folder(where: str, capability: str, folder: Path, name: str) -> Iterator[str]:
+    if not (folder / "spec.md").is_file():
+        yield f"{where}: {name}/spec.md doesn't exist"
+        return
+    named = re.compile(rf"(?<![\w-]){re.escape(capability)}(?![\w-])")
+    if not any(named.search(page.read_text(encoding="utf-8")) for page in sorted(folder.glob("*.md"))):
+        yield f"{where}: no page of {name}/ names the capability"
 
 
 def _block_ids(specs: list[Spec]) -> Iterator[str]:
@@ -194,7 +245,8 @@ def _sourced(text: str, sources: Sources, repo_root: Path) -> bool:
     if PROPOSAL in text or any(_known_id(token, sources) for token in _ID.findall(text)):
         return True
     return any(
-        _POINTER.match(span) and pointer_problem(repo_root, span) is None for span in _SPAN.findall(text)
+        (_POINTER.match(span) or _ANCHOR_POINTER.match(span)) and pointer_problem(repo_root, span) is None
+        for span in _SPAN.findall(text)
     )
 
 
@@ -330,6 +382,11 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
         return None
     if span.startswith(("/", "~")):
         return f"{span}: a pointer is a path relative to the repository"
+    anchored = _ANCHOR_POINTER.match(span)
+    if anchored:
+        return _anchor_problem(repo_root, span, anchored["path"], anchored["anchor"])
+    if ".md#" in span:
+        return f"{span}: an anchor is letters, digits, `-` and `_`"
     found = _POINTER.match(span)
     if not found:
         return f"{span}: not a `path:line` or `path:first-last` pointer"
@@ -346,4 +403,15 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
         return f"{span}: the range runs backwards"
     if not 1 <= last <= count or first < 1:
         return f"{span}: {found['path']} has {count} lines"
+    return None
+
+
+def _anchor_problem(repo_root: Path, span: str, path: str, anchor: str) -> str | None:
+    if ".." in Path(path).parts:
+        return f"{span}: a pointer stays inside the repository"
+    target = repo_root / path
+    if not target.is_file():
+        return f"{span}: no file {path}"
+    if anchor not in anchors(target.read_text(encoding="utf-8")):
+        return f"{span}: {path} has no heading with the anchor #{anchor}"
     return None

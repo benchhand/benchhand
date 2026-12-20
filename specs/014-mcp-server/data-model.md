@@ -73,9 +73,9 @@ lands, its code default is a constant marked `STUB(bhn-ektj)` (ADR-0024).
 `server.max_in_flight_calls` would derive a ceiling of 128. The spec says 64, so the entry states 64 as its
 ceiling.
 At start the server also refuses a `server.max_request_bytes` below the argument bound the chain enforces plus
-64 KiB (FR-038). Until `bhn-ektj` lands, that bound is the chain's constant, whatever a project's file says. A
-user or `--limit` value below it is a start error. A project file's value below it is ignored at binding, the
-startup value stays, and the finding `settings.limit_out_of_range` reports it (research R12).
+64 KiB (FR-038). That bound is the one the binding's chain enforces, from the resolved limits (`bhn-ektj`, closed).
+A user or `--limit` value below it is a start error. A project file's value below it is ignored at binding, the
+startup value stays, and the finding `settings.limit_out_of_range` reports it (FR-040, FR-056).
 
 ## Server state (memory only)
 
@@ -86,8 +86,10 @@ One per process (FR-025, FR-050).
 - `session_id`: 32 random bytes, URL-safe, made at start. It holds no path, time or count.
 - `state`: one immutable SessionState, swapped whole under the session's lock (research R12).
 - `legacy_profiles`: one ClientProfile per legacy logical MCP session: the stdio connection, or one
-  `Mcp-Session-Id` on an HTTP revision before 2026-07-28. Never keyed by TCP connection (plan M7).
-- `read_only`: from the client profile that reported a sandbox state.
+  `Mcp-Session-Id` on an HTTP revision before 2026-07-28. Never keyed by TCP connection (plan M7). An entry is removed
+  when the SDK ends or expires that session (FR-008).
+- `read_only`: none on the session. It lives on each ClientProfile, and `project.open` reports the calling client's
+  (FR-029).
 - `roots_state`: `pending`, `complete` or `unavailable`, for the root discovery of research R8. The working
   directory binds only once it leaves `pending`.
 - `discovery_deadline`: the one absolute instant after which `roots_state` is `unavailable` if still `pending`: the
@@ -99,7 +101,12 @@ One per process (FR-025, FR-050).
 
 ### SessionState
 
+The binding snapshot of FR-056.
+
 - `binding`: the ProjectBinding, or none.
+- `edge`: spec 009's edge for that binding: the loaded configuration, the resolved limits, the registry and the
+  chain.
+- `providers`: the provider host built for that configuration (FR-054).
 - `budget`: the RequestBudget in force for that binding.
 
 A call reads the state once, when it is admitted, and keeps it to the end.
@@ -130,10 +137,16 @@ The five `server.*` values in force, and the chain's enforced argument bound the
 - **The startup budget**: from the default, the user's file and `--limit`, and the `--project` folder's file when
   `--project` binds at start. It fixes the SDK's HTTP body cap and the worker pool's size, and a failed cross-check
   of a user or `--limit` value is a start error (FR-038).
-- **At a later binding** (a root, the working directory or `project.open`): resolved again with the bound project's
-  file as the project layer. A project only lowers (FR-040). A project value that is out of range, or that breaks
-  the FR-038 cross-check, is ignored for that limit with `settings.limit_out_of_range`, and the startup value
-  stays. The new budget and the binding are swapped in one SessionState (research R12).
+- **At a later binding** (a root, the working directory or `project.open`): *amended at analyze* by FR-040 and
+  FR-056. Spec 009's edge builder runs for the bound project with the process's `--limit` values; a file that fails its
+  loader's check refuses the binding, and a value that fails only the FR-038 cross-check, against the new chain's bound,
+  keeps the startup value for that limit. The older text follows: resolved again with the bound project's
+  file as the project layer. A project's value outside the entry's minimum or ceiling, or of the wrong type, is
+  refused by the loader's one gate (spec 009 FR-073) with its finding; no new budget is swapped, so the startup
+  budget stays. A project value that breaks the FR-038 cross-check is ignored for that limit with
+  `settings.limit_out_of_range`, and the startup value stays. A project's value within its ceiling applies (FR-040), except that `server.max_request_bytes` and
+  `server.max_in_flight_calls` never exceed their startup values. The new budget and
+  the binding are swapped in one SessionState (research R12).
 
 ### JobThread
 
@@ -146,7 +159,7 @@ The one thread that owns the job service and its journal connection (research R4
 
 ### ToolPorts
 
-What `bound_registry()` hands the bodies (research R3). Each is a protocol defined in `benchhand_core.tools.ports`,
+What `build_chain`'s `RunInputs` carries to the bodies (research R3, as amended). Each is a protocol defined in `benchhand_core.tools.ports`,
 implemented by the edge:
 
 - `ProjectSession`: `binding()` and `bind(folder)`, used by `project.open`;
@@ -155,7 +168,7 @@ implemented by the edge:
   calling worker, so an SQLite connection is never used outside the thread that opened it (research R4).
   `jobs.start`'s body is bound only once spec 004's flag `jobs-start` is on its descriptor (ruling D2, C10);
   before that, this spec binds no `jobs.start` body;
-- `debug call` passes a one-shot session with no binding change after start.
+- spec 009's `debug call` passes a one-shot session with no binding change after start.
 
 ### Baseline table
 

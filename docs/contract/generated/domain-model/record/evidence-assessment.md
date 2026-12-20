@@ -82,7 +82,7 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 |---|---|---|---|
 | `finding` | `semantic_id` | yes |  |
 | `code` | `finding_code` | no |  |
-| `bundle` | `project_path` | yes |  |
+| `bundle` | `sealed_bundle_path or project_path` | yes | the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path |
 | `obligation` | `obligation_id` | no |  |
 | `consequence` | `text` | no |  |
 

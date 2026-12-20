@@ -351,7 +351,7 @@ export type Texts = [string, ...string[]];
 /**
  * One producer's required-check packet for one version: the obligations it was asked to cover (enumerated from the record before it ran), one outcome per obligation, its findings, the dependency fingerprints it read and whether it covered every expected obligation. A producer cannot shrink its scope by omission: an expected obligation without an outcome makes the packet incomplete, and unknown never counts as pass. Ported to v3 from the prototype's manufacturing-check-result schema at reference_commit 412b5d9: its record_version is the v3 record_version
  */
-export interface BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle {
+export interface ManufacturingCheckResult {
   schema_version: 1;
   /**
    * The record format version these contracts describe. Any other value is refused, never guessed
@@ -435,8 +435,8 @@ export interface FactUnknown {
 }
 export interface FileHash {
   /**
-   * project-relative, under design/
+   * project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
    */
-  path: string;
+  path: string | string;
   sha256: string;
 }

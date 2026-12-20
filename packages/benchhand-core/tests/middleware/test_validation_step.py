@@ -15,7 +15,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
-import re
+import shutil
 import subprocess
 import sys
 import types
@@ -28,19 +28,16 @@ from typing import Any, Generic, TypeVar
 import pytest
 from benchhand_contracts import Finding as ContractFinding
 from benchhand_contracts import violations
-from benchhand_contracts.models.envelope.envelope_schema import (
-    BenchhandMcpToolResultEnvelopeProvisional,
-    EnvelopeNextAction,
-    EnvelopeStatus,
-    Verdict,
-)
+from benchhand_contracts.models.envelope import envelope_schema
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus, Verdict
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildParams
 from benchhand_contracts.models.tool.descriptor_schema import (
-    BenchhandToolDescriptorProvisional,
     StageGateClass,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 from benchhand_contracts.models.version.seal_schema import VersionSealPayload
+from benchhand_core.envelope.store import ResultStore
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -72,9 +69,10 @@ from benchhand_core.middleware.validation import (
     unreadable_result,
 )
 from benchhand_core.record.finding import Finding, Severity
+from contracts_gen.emit import TSP, read_source
 from contracts_gen.normalise import LiftedTool
 from contracts_gen.python_models import DATAMODEL_CODEGEN_OPTIONS
-from contracts_gen.sources import MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
+from contracts_gen.sources import CONTRACTS_DIR, MODELS_OUT, REPO_ROOT, SCHEMAS_OUT, load_contracts
 from contracts_gen.tools import FLAGS_FILE, write_tool_registry
 from pydantic import AwareDatetime, BaseModel, ConfigDict, RootModel, ValidationError, create_model
 from referencing import Registry, Resource
@@ -97,6 +95,8 @@ ENVELOPE_ID = f"{CONTRACTS}envelope/envelope.schema.json"
 DESCRIPTOR_ID = f"{CONTRACTS}tool/descriptor.schema.json"
 STAND_IN_INPUTS = {ENVELOPE_TOOL: ENVELOPE_ID, DESCRIPTOR_TOOL: DESCRIPTOR_ID}
 KEY_FIELD = "warm_reason"
+TYPESPEC_READY = shutil.which("node") is not None and (REPO_ROOT / CONTRACTS_DIR / TSP).is_file()
+"""Whether ``read_source`` can run: it needs Node and the TypeSpec compiler, which ``just test-fast`` may lack."""
 SEED = "seed-5c9e"
 """A value no finding may quote (FR-026 style)."""
 VALID_ENVELOPE: JsonObject = {
@@ -177,7 +177,8 @@ class Bodies:
     def body(self, call: CallState) -> Envelope:
         self.calls.append(call)
         assert call.descriptor is not None
-        return self.result.get(call.descriptor.name, ok())
+        name = call.descriptor.name
+        return self.result.get(name, RULED_RESULTS[name]() if name in RULED_RESULTS else ok())
 
 
 def ok(payload: JsonObject | None = None) -> Envelope:
@@ -185,6 +186,15 @@ def ok(payload: JsonObject | None = None) -> Envelope:
         {"status": "ok", "warm": True, "warm_reason": NO_PROVIDER_RAN, "findings": [], "next_actions": []}
         | ({} if payload is None else {"payload": payload})
     )
+
+
+def _passing_check() -> Envelope:
+    return ok({"verdict": "pass", "findings": []}).model_copy(update={"verdict": Verdict.pass_})
+
+
+RULED_RESULTS = {"project.check_profile": _passing_check}
+"""The result a body gives by default for each tool whose output schema holds a rule of its own beyond the payload's
+contract (x-tool-result): project.check_profile's ok result carries its payload's verdict on the envelope."""
 
 
 @dataclass
@@ -325,8 +335,8 @@ def test_the_stand_ins_get_their_generated_models(tools: Tools) -> None:
     tools.call(DESCRIPTOR_TOOL, encoded(_descriptor("example.tool")))
 
     assert [type(call.input) for call in tools.bodies.calls] == [
-        BenchhandMcpToolResultEnvelopeProvisional,
-        BenchhandToolDescriptorProvisional,
+        envelope_schema.Envelope,
+        ToolDescriptor,
     ]
 
 
@@ -346,7 +356,7 @@ def test_an_unknown_argument_is_a_finding_that_quotes_neither_its_name_nor_its_v
 
 def test_a_boolean_sent_as_a_string_is_a_finding_and_never_reaches_the_model_as_false(tools: Tools) -> None:
     sent = VALID_ENVELOPE | {"warm": "false"}
-    lax = BenchhandMcpToolResultEnvelopeProvisional.model_validate(sent)
+    lax = envelope_schema.Envelope.model_validate(sent)
 
     result = tools.call(ENVELOPE_TOOL, encoded(sent))
 
@@ -542,8 +552,8 @@ def test_a_key_reaches_the_body_and_the_digest_leaves_it_out(tools: Tools) -> No
         chain.call(ENVELOPE_TOOL, encoded(VALID_ENVELOPE | {KEY_FIELD: key}), context())
 
     first, second = tools.bodies.calls
-    assert isinstance(first.input, BenchhandMcpToolResultEnvelopeProvisional)
-    assert isinstance(second.input, BenchhandMcpToolResultEnvelopeProvisional)
+    assert isinstance(first.input, envelope_schema.Envelope)
+    assert isinstance(second.input, envelope_schema.Envelope)
     assert (first.input.warm_reason, second.input.warm_reason) == ("key-one", "key-two")
     assert digests[0] == digests[1]
     assert first.arguments is not None and second.arguments is not None
@@ -674,6 +684,79 @@ def test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given(
 
     assert result.status is EnvelopeStatus.ok
     assert without_stamp(result).model_dump() == ok(payload).model_dump()
+
+
+CHECK_PROFILE_TOOL = "project.check_profile"
+FAILING_CHECK: JsonObject = {
+    "verdict": "fail",
+    "findings": [
+        {
+            "code": "profile.not_asked",
+            "severity": "error",
+            "path": "design/product.yaml",
+            "pointer": "/flow/profile/asked/critique",
+            "message": "/flow/profile/critique has no flow.profile.asked entry: its question was never asked",
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("verdict", "withheld"),
+    [(Verdict.pass_, True), (None, True), (Verdict.fail, False)],
+    ids=["pass-over-fail", "omitted", "fail"],
+)
+def test_a_check_profile_result_whose_envelope_verdict_is_not_its_payloads_is_withheld(
+    tools: Tools, verdict: Verdict | None, withheld: bool
+) -> None:
+    """project/profile's x-tool-result rule, in the bundled output schema the chain checks each result against."""
+    output = tools.registered.schemas(CHECK_PROFILE_TOOL).output_schema
+    given = ok(FAILING_CHECK)
+    tools.bodies.result[CHECK_PROFILE_TOOL] = (
+        given if verdict is None else given.model_copy(update={"verdict": verdict})
+    )
+
+    result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
+
+    assert len(tools.bodies.calls) == 1
+    if withheld:
+        assert (result.status, result.payload) == (EnvelopeStatus.error, None)
+        assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    else:
+        assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+@pytest.mark.parametrize("verdict", [Verdict.pass_, Verdict.fail], ids=["pass", "fail"])
+def test_a_check_profile_ok_result_without_its_payload_is_withheld(tools: Tools, verdict: Verdict) -> None:
+    """project/profile's x-tool-result rule: a body that leaves the payload out, as ``ResultParts.payload``'s
+    default does, can't report a bare verdict, so outbound validation withholds it."""
+    output = tools.registered.schemas(CHECK_PROFILE_TOOL).output_schema
+    tools.bodies.result[CHECK_PROFILE_TOOL] = ok().model_copy(update={"verdict": verdict})
+
+    result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
+
+    assert len(tools.bodies.calls) == 1
+    assert (result.status, result.verdict, result.payload) == (EnvelopeStatus.error, None, None)
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+def test_a_check_profile_result_over_its_bound_is_sent_as_the_chains_fallback(tools: Tools) -> None:
+    """The one ok result that leaves the payload out is the chain's fallback, which the rule takes: the chain
+    checks the fallback it sends and sends it, with the verdict, ``truncated`` and ``chain.result.over_bound``."""
+    output = tools.registered.schemas(CHECK_PROFILE_TOOL).output_schema
+    many = {**FAILING_CHECK, "findings": FAILING_CHECK["findings"] * 100}
+    tools.bodies.result[CHECK_PROFILE_TOOL] = ok(many).model_copy(update={"verdict": Verdict.fail})
+    slots = ChainSlots(stage_check=AnyStage(), store=ResultStore(), result_bound=8_192)
+
+    result = tools.registered.chain(slots).call(CHECK_PROFILE_TOOL, encoded({}), context())
+
+    assert (result.status, result.verdict, result.payload) == (EnvelopeStatus.ok, Verdict.fail, None)
+    assert result.truncated is not None
+    assert findings.RESULT_OVER_BOUND in [f.code for f in result.findings]
+    assert findings.VALIDATION_RESULT_INVALID not in [f.code for f in result.findings]
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
 
 
 SEAL_TOOL = "version.seal"
@@ -936,11 +1019,11 @@ def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
         input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
-def test_a_root_title_and_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
-    # emits FooBar, FooBar1 and FOOBAR, so no class name tells the root from a definition.
+    # emits FooBar, FooBar1 and FOOBAR, so no class name tells one definition from the other.
     schema = {
         "title": "FOOBAR",
         "type": "object",
@@ -1019,7 +1102,34 @@ def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_co
         )
 
 
+def test_a_root_whose_published_title_reads_as_a_defs_name_is_not_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # As if flow/guide's root were retitled "Guide payload": the title is prose and names no class, since the
+    # generator names the root GuideRequest after its TypeSpec declaration, not after the title.
+    named = {
+        "title": "GuideRequest",
+        "type": "object",
+        "properties": {"payload": {"$ref": "#/$defs/GuidePayload"}},
+        "$defs": {"GuidePayload": {"type": "object", "properties": {"x": {"type": "string"}}}},
+    }
+    _generate_collision_module(monkeypatch, tmp_path, named)
+    published = named | {"title": "Guide payload"}
+    monkeypatch.setattr(validation, "schema_at", lambda _document: published)
+    document = f"{CONTRACTS}tool/collision.schema.json"
+    schemas = no_argument_schemas("example.kernel")
+    schemas.input.id = document
+
+    Chain(
+        {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+        schemas={"example.kernel": schemas},
+    )
+    assert input_model(document).__name__ == "GuideRequest"
+    assert input_model(f"{document}#/$defs/GuidePayload").__name__ == "GuidePayload"
+
+
 def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
+    # The root's model is the one whose JSON Schema carries the contract's published title (bhn-difs).
     inputs = _registered_inputs()
     assert inputs
     for schema_id in inputs.values():
@@ -1028,15 +1138,23 @@ def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
         if fragment:
             assert model.__name__ == fragment.rsplit("/", 1)[-1]
         else:
-            assert model.__name__.lower() == re.sub(
-                r"[^0-9a-z]", "", validation.schema_at(document)["title"].lower()
-            )
+            assert model.model_json_schema()["title"] == validation.schema_at(document)["title"]
+
+
+@pytest.mark.skipif(not TYPESPEC_READY, reason="needs node and `pnpm install` in contracts/")
+def test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name() -> None:
+    # A root's model takes the name of its TypeSpec declaration (bhn-difs), which only the compiler reads.
+    root_names = read_source(REPO_ROOT / CONTRACTS_DIR).root_names
+    for schema_id in _registered_inputs().values():
+        document, _, fragment = schema_id.partition("#")
+        if not fragment:
+            assert input_model(schema_id).__name__ == root_names[document.removeprefix(CONTRACTS)]
 
 
 def test_a_contract_with_a_one_of_definition_resolves_to_its_root_not_the_parametrised_root_model() -> None:
     # flow/guide's GuidePayload is a RootModel of a union; pydantic adds RootModel[...] to the module too.
     guide = "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json"
-    assert input_model(guide).__name__ == "BenchhandGuideRequestProvisional"
+    assert input_model(guide).__name__ == "GuideRequest"
     assert input_model(f"{guide}#/$defs/GuidePayload").__name__ == "GuidePayload"
 
 

@@ -1,0 +1,251 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/provider/freecad-job.schema.json",
+  "title": "benchhand FreeCAD job shapes, provisional",
+  "description": "Provisional: the two files that pass between the FreeCAD provider's job runner and a FreeCAD job, a separate freecadcmd process (spec 015, FR-027 to FR-029, FR-048). The runner writes a JobSpec and the job writes a JobResult back, both in the call's scratch folder, and the root is either file. params and result refer to the params and result models that each hook's own spec adds to provider/protocol; this contract adds no hook payload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "anyOf": [
+    {
+      "$ref": "#/$defs/JobSpec"
+    },
+    {
+      "$ref": "#/$defs/JobResult"
+    }
+  ],
+  "examples": [
+    {
+      "run_id": "3f2a9c1e7b5d4086a1c2e3f405162738",
+      "status": "failed",
+      "finding": {
+        "code": "freecad.job_result_invalid",
+        "severity": "error",
+        "message": "The job ended without writing a result.",
+        "subject": "cad-app/drawing"
+      }
+    }
+  ],
+  "$defs": {
+    "FreecadJobRunId": {
+      "description": "A run's id: fresh for each call, and copied into the result so a stale result is refused (FR-029)",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "FreecadJobHook": {
+      "description": "A cad-app hook that runs as a FreeCAD job. cad-app/unfold runs flatmat outside FreeCAD (CAD-libraries D-44), so it isn't one",
+      "enum": [
+        "cad-app/drawing",
+        "cad-app/assembly",
+        "cad-app/fem"
+      ]
+    },
+    "FreecadJobStatus": {
+      "description": "ok: the hook ran and result holds its result. failed: the job couldn't give a result, and finding says why",
+      "enum": [
+        "ok",
+        "failed"
+      ]
+    },
+    "JobSpec": {
+      "description": "What the runner hands a FreeCAD job. It carries no deadline: spec 010's host owns the hook's deadline and sends $/cancelRequest, and the runner then ends the job's group (FR-062)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "hook",
+        "params",
+        "result_path"
+      ],
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/FreecadJobRunId"
+        },
+        "hook": {
+          "$ref": "#/$defs/FreecadJobHook"
+        },
+        "params": {
+          "description": "The hook's params, as the params model of the hook named in hook",
+          "$ref": "protocol.schema.json#/$defs/HookParamsBase"
+        },
+        "result_path": {
+          "description": "Where the job writes its JobResult: a path inside the call's private scratch folder, outside the request's outDir, which the runner removes before it answers (FR-068)",
+          "$ref": "protocol.schema.json#/$defs/AbsPath"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "cad-app/drawing"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "protocol.schema.json#/$defs/CadAppDrawingParams"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "cad-app/assembly"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "protocol.schema.json#/$defs/CadAppAssemblyParams"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "hook": {
+                "const": "cad-app/fem"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "params": {
+                "$ref": "protocol.schema.json#/$defs/CadAppFemParams"
+              }
+            }
+          }
+        }
+      ],
+      "examples": [
+        {
+          "run_id": "3f2a9c1e7b5d4086a1c2e3f405162738",
+          "hook": "cad-app/drawing",
+          "params": {
+            "projectRoot": "/home/ada/projects/gearbox",
+            "outDir": "/home/ada/projects/gearbox/.benchhand/out/drawing-0007",
+            "input": {
+              "part": "GB-001"
+            }
+          },
+          "result_path": "/tmp/benchhand-freecad-job-3f2a9c1e/result.json"
+        }
+      ]
+    },
+    "JobResult": {
+      "description": "What a FreeCAD job writes back. An ok result carries the hook's result and no finding; a failed one carries one finding and no result. The runner refuses a result that isn't complete JSON, fails this contract or carries another run_id (FR-029)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "run_id",
+        "status"
+      ],
+      "properties": {
+        "run_id": {
+          "description": "The JobSpec's run_id",
+          "$ref": "#/$defs/FreecadJobRunId"
+        },
+        "status": {
+          "$ref": "#/$defs/FreecadJobStatus"
+        },
+        "result": {
+          "description": "With ok: the hook's result, as the result model of the JobSpec's hook",
+          "anyOf": [
+            {
+              "$ref": "protocol.schema.json#/$defs/CadAppDrawingResult"
+            },
+            {
+              "$ref": "protocol.schema.json#/$defs/CadAppAssemblyResult"
+            },
+            {
+              "$ref": "protocol.schema.json#/$defs/CadAppFemResult"
+            }
+          ]
+        },
+        "finding": {
+          "description": "With failed: the one finding that says why, its text capped at the sink (FR-035, FR-067)",
+          "$ref": "../common/finding.schema.json"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "ok"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "result"
+            ],
+            "not": {
+              "required": [
+                "finding"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "const": "failed"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "finding"
+            ],
+            "not": {
+              "required": [
+                "result"
+              ]
+            }
+          }
+        }
+      ],
+      "examples": [
+        {
+          "run_id": "3f2a9c1e7b5d4086a1c2e3f405162738",
+          "status": "ok",
+          "result": {
+            "coverage": {
+              "status": "pass"
+            },
+            "artifacts": [
+              {
+                "path": "/home/ada/projects/gearbox/.benchhand/out/drawing-0007/GB-001.pdf",
+                "mediaType": "application/pdf",
+                "role": "drawing",
+                "bytes": 48211,
+                "sha256": "9c4e2a7b1d0f3e6a5b8c7d2e1f0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a"
+              }
+            ]
+          }
+        },
+        {
+          "run_id": "3f2a9c1e7b5d4086a1c2e3f405162738",
+          "status": "failed",
+          "finding": {
+            "code": "freecad.module_missing",
+            "severity": "error",
+            "message": "FreeCAD couldn't import TechDraw, which cad-app/drawing needs.",
+            "action": "Install a FreeCAD build with the TechDraw workbench, or run benchhand setup.",
+            "subject": "cad-app/drawing"
+          }
+        }
+      ]
+    }
+  }
+}

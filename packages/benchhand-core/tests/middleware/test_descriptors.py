@@ -23,10 +23,10 @@ import pytest
 from benchhand_contracts.models.tool import descriptor_schema
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
 
@@ -52,7 +52,7 @@ def declared(
 ) -> DeclaredTool:
     """A synthetic tool whose hints are what its access requires, except where ``changes`` say otherwise."""
     is_read = access is Access.read
-    descriptor = BenchhandToolDescriptorProvisional(
+    descriptor = ToolDescriptor(
         name=name,
         title="Example",
         description="Does one thing, given a part.",
@@ -173,9 +173,7 @@ def _separate_copy(tool: DeclaredTool, monkeypatch: pytest.MonkeyPatch) -> Decla
     module = importlib.util.module_from_spec(spec)
     monkeypatch.setitem(sys.modules, name, module)  # pydantic resolves the annotations in the module
     spec.loader.exec_module(module)
-    descriptor = module.BenchhandToolDescriptorProvisional.model_validate(
-        tool.descriptor.model_dump(mode="json")
-    )
+    descriptor = module.ToolDescriptor.model_validate(tool.descriptor.model_dump(mode="json"))
     assert type(descriptor.access) is not Access
     return dataclasses.replace(tool, descriptor=descriptor)
 
@@ -247,7 +245,7 @@ def test_the_mount_descriptors_pass_the_descriptor_check() -> None:
     for name in MOUNT_TOOLS:
         entry = _registry_entry(name)
         schema = json.loads((TOOLS / entry["input_schema"]).read_text())
-        descriptor = BenchhandToolDescriptorProvisional.model_validate(entry["descriptor"])
+        descriptor = ToolDescriptor.model_validate(entry["descriptor"])
         tools.append(
             DeclaredTool(
                 descriptor, entry["input_schema"], list(schema["properties"]), entry["payload"]["id"]

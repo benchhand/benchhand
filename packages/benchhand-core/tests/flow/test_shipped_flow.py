@@ -30,10 +30,10 @@ from benchhand_core.cel.findings import PRESENCE_UNGUARDED
 from benchhand_core.flow.cel import FlowCel
 from benchhand_core.flow.definition import FlowLoad, LoadedFlow
 from benchhand_core.flow.limits import file_bound
-from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, FLOW_SCHEMA, load_flow
+from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, EXPRESSION, FLOW_SCHEMA, load_flow
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 
-from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, verified_bundles
+from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, shipped_rule_lists
 
 ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 STAGES: list[str] = schema_at(
@@ -92,9 +92,7 @@ def _source(name: str) -> bytes:
 
 
 def _load(name: str) -> Shipped:
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles, which have the
-    # file names the shipped flow gives them.
-    load = load_flow(_source(name), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(_source(name), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     return Shipped(name, yaml.safe_load(_source(name)), load.flow)
 
@@ -277,14 +275,14 @@ def _human(shipped: Shipped, gate_id: str) -> list[Requirement]:
 
 @pytest.mark.parametrize("name", PROFILES)
 def test_the_shipped_profile_loads_with_no_issue(name: str) -> None:
-    load = load_flow(_source(name), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(_source(name), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.issues == ()
     assert load.flow is not None
 
 
 @pytest.mark.parametrize("name", PROFILES)
-def test_without_spec_002s_bundles_only_the_rule_lists_are_refused(name: str) -> None:
-    # STUB(bhn-6dy): production holds no bundle yet, so every list the flow names is refused, and nothing else is.
+def test_without_verified_lists_only_the_rule_lists_are_refused(name: str) -> None:
+    # A load with no verified list refuses every list the flow names, and nothing else.
     load = load_flow(_source(name), cel=SyntaxOnlyCel())
     assert [(issue.code, issue.pointer) for issue in load.issues] == [
         (BUNDLE_UNVERIFIED, f"/rules/{kind}")
@@ -512,13 +510,13 @@ _FLOW_HOST_SCOPES = {
     ScopeSlot.edge_guard: "flow.edge",
     ScopeSlot.void_scope: "flow.void_scope",
     ScopeSlot.stage_check: "flow.stage_check",
+    ScopeSlot.approval_scope_selector: "flow.reapproval_scope",
 }
 
 
 def _host_load(source: bytes) -> FlowLoad:
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists and bundles.
     host = cast(FlowCel, CelHost(_FLOW_HOST_SCOPES))
-    return load_flow(source, cel=host, rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    return load_flow(source, cel=host, rule_lists=shipped_rule_lists())
 
 
 def test_hybrid_revision_2_loads_on_the_cel_host_through_the_presence_lint() -> None:
@@ -537,6 +535,22 @@ def test_hybrid_revision_2_loads_on_the_cel_host_through_the_presence_lint() -> 
     assert [(issue.code, issue.pointer) for issue in refused.issues] == [
         (PRESENCE_UNGUARDED, "/gates/5/requires/human/5")
     ]
+
+
+def _with_selector(text: str) -> FlowLoad:
+    source = _source(HYBRID_2).replace(b"\nrules:\n", f"\nreapproval_scope: '{text}'\n\nrules:\n".encode(), 1)
+    return _host_load(source)
+
+
+def test_a_reapproval_scope_is_checked_at_load_against_the_selectors_scope() -> None:
+    clean = _with_selector("change.items.exists(c, c.kind == item.kind && c.id == item.id)")
+    unknown = _with_selector('item.nope == "x"')
+    not_bool = _with_selector("change.items.size()")
+
+    assert clean.issues == () and clean.flow is not None
+    assert clean.flow.program("/reapproval_scope") is not None
+    assert [(issue.code, issue.pointer) for issue in unknown.issues] == [(EXPRESSION, "/reapproval_scope")]
+    assert [(issue.code, issue.pointer) for issue in not_bool.issues] == [(EXPRESSION, "/reapproval_scope")]
 
 
 def test_each_gate_sits_on_at_most_one_edge(shipped: Shipped) -> None:
@@ -981,7 +995,7 @@ def test_the_stage_outputs_of_the_loaded_shipped_flow_are_the_shipped_map_and_no
         def eval(self, program: object, activation: Mapping[str, object]) -> object:
             raise AssertionError("the stage-output map evaluated an expression")
 
-    load = load_flow(_source(LEGACY), cel=Refusing(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(_source(LEGACY), cel=Refusing(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     assert stage_outputs(load.flow.flow) == shipped_stage_outputs()
     assert shipped_stage_outputs()["parts/"] == "layout"

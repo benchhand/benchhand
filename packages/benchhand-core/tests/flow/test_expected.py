@@ -16,8 +16,8 @@ import yaml
 from benchhand_contracts.models.flow.activation_schema import Iteration, ResultOutcome
 from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson,
     BundleKind,
+    BundleManifest,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_core.flow import loader
@@ -306,8 +306,8 @@ def test_a_failed_bundle_whose_check_cant_be_told_fails_closed() -> None:
         assert failed_checks((_analysis("hinge_torque", _row(ResultOutcome.fail), check=check),), SHA) is None
 
 
-def _manifest(**recorded: Any) -> BenchhandSealedBundleManifestManifestJson:
-    return BenchhandSealedBundleManifestManifestJson.model_validate(
+def _manifest(**recorded: Any) -> BundleManifest:
+    return BundleManifest.model_validate(
         {"files": {"result.json": SHA}, "version_manifest_sha256": SHA, **recorded}
     )
 

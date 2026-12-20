@@ -670,7 +670,7 @@
 - id: S003-FR-003
   kind: cited
   test: packages/benchhand-core/tests/storage/test_layout.py::test_every_path_lies_in_its_zone
-  bound_sha256: 677ddb50ed5615828eef5ae948c98e141e3a044e2686671fee1e990d72c2616a
+  bound_sha256: 45819e585d2ef98146fc8d3892a0f887cc8ffec494ccd9ec57662ad7c6675135
 
 - id: S003-FR-004
   kind: simple
@@ -1235,6 +1235,16 @@
       report `ignores.shadowed` when `git check-ignore` shows a
       sealed text path ignored despite the managed exceptions.'
   bound_sha256: 51f09da37a7a34059908643c5a4c4bdae4fb3e97eb766789feee6d0e46051fa8
+
+- id: S003-FR-072
+  kind: simple
+  surface: internal
+  expected:
+    requirement: '**FR-072**: A version''s `manifest.json` MUST list the
+      check bundles the seal carried into it, in `carried`, each by
+      kind and subject, and verification MUST report one whose folder
+      is gone, or is a file, as `version.file_missing`, never as a pass.'
+  bound_sha256: dcf36cbba89fb66db037bbcfb0f6fe339b9a1c6a0933d09c88c721a0d383e8ab
 
 - id: S003-SC-001
   kind: simple

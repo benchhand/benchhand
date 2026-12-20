@@ -8,7 +8,7 @@ Status: run for the owner's review gate (bead `bhn-kjc7`, spec 011, `specs/011-t
 - **The audit holds names, codes and digests only.** Each entry's tool, status, finding codes and arguments digest match what the run knows of its call. A random marker sat in every call's arguments and appears in no audit line, and neither does a sample of the long lines of the file the read tool read.
 - **The read tool leaves the record byte-identical.** So does the write tool. The tree digest of the copy's `hw/` is the same before the run, after the read calls and after the write calls.
 - **Each call gives the result it should.** The malformed call is an `error` with the finding `chain.validation.argument_invalid`. Every other call is `ok` with no finding, and every read's stamp names the one input it read, by path and digest.
-- **The chain misses the plan's overhead estimate.** The median is about 16 to 19 milliseconds per call, against an estimate of under 5 milliseconds. The plan calls the goal an estimate, and the run doesn't fail on it. The follow-up is `bhn-gs4g4`.
+- **The chain missed the plan's overhead estimate, and `bhn-gs4g4` fixed the cause and revised the goal.** The median was about 16 to 19 milliseconds per call, against an estimate of under 5 milliseconds. The chain now copies the arguments and input once per call, and the goal is 10 milliseconds ([ruling](#overhead-per-call)).
 - **`just check` exits 0.**
 
 ## Commands and exit codes
@@ -67,7 +67,18 @@ The overhead of a call is its time less the tool body's time. It includes the au
 Budgets checked:
 
 - **Under 5 milliseconds per call for arguments under 10 KB, input hashing excluded** (plan, Performance Goals): **not met**. The write tool reports no input, so its figures are the goal's basis. The read tool adds the hashing of one small file and measures the same. The plan calls this goal an estimate, and the acceptance test and `chain_run` report it and don't fail on it.
-- **Known follow-up `bhn-gs4g4`:** the chain takes about 16 milliseconds per call against the 5 millisecond estimate. Profiling in `bhn-56to` put about 59% of it in the deep copy the chain takes before each step, 16 copies per call. The bead asks for a new measurement that either meets the goal or revises it with a recorded ruling. It is open, at priority P3, labelled rc.4.
+- **Follow-up `bhn-gs4g4` (the chain's per-step copy):** profiling in `bhn-56to` put about 59% of the 16 milliseconds in the deep copy the chain took before each step, 16 copies per call. The chain now deep copies the validated arguments and input once per call (`_Held` in `chain.py`). A failing step's in-place change to them is undone from that copy, and a step that replaces them gets a new copy of that field. FR-067's rule that no step changes them after validation is enforced, not trusted (review r1 of #728): after each inbound step that passed, the chain compares the live arguments and input with the copy by `==`, and a change made in place undoes the step's changes and ends the call with the error `chain.arguments_changed`, naming the step, before the body runs. After the body and after each outbound or commit step, a change is undone, so the stamp, the audit and the cache credit the validated value, never the body's or a step's own edit. The descriptor, envelope, report and added findings are still copied per step; they are small.
+
+| Run of `test_the_chains_overhead_per_call_is_reported` (9,986-byte arguments, 200 calls, load average about 28) | Median (milliseconds) | p95 |
+|---|---|---|
+| Before, 3 runs | 32.07 to 32.11 | 32.51 to 32.73 |
+| After, 3 runs | 14.65 to 14.69 | 15.01 to 15.14 |
+| The parent commit `f5871517`, rerun on the host of the next row, 3 runs | 14.56 to 14.63 | 14.76 to 14.90 |
+| After the `==` checks (fix of review r1), 3 runs, median of the medians 15.34 | 15.19 to 15.36 | 15.42 to 15.66 |
+
+The `==` checks cost about 0.8 milliseconds a call on this host: about 0.25 for the inbound checks and the one after the body, and about 0.5 for the checks after each outbound and commit step. At 15.34 milliseconds the chain is over the revised 10 millisecond estimate on this host too; the figure is reported and the goal is not moved. The host was about twice as slow as the one of `bhn-56to` (its before figure is 32 against 16), so the same change is worth about 7 milliseconds there. The goal of 5 milliseconds is **not met**.
+
+- **Ruling (recorded by `bhn-gs4g4`, to be confirmed by the owner): the goal is revised from under 5 to under 10 milliseconds per call** for arguments under 10 KB, input hashing excluded. It stays an estimate that the test and `chain_run` report and never fail on. The remainder is mostly outside the chain's copies: three RFC 8785 serialisations of the arguments in pure Python (the model build in validation, and the arguments digest in audit and in provenance, about 4 of the 14.7 milliseconds), the cache step's deep copy of the call for its lookup, and the audit write. Cutting those needs another library or a changed cache contract, which this bead leaves out.
 - **Arguments over 1 MiB or 64 levels** (FR-069) and the audit rotation at 8 MiB or the UTC day (FR-071): checked by the tests in `just check` (quickstart scenarios 12 and 13). `chain_run` doesn't exercise them.
 
 ## The audit is best effort

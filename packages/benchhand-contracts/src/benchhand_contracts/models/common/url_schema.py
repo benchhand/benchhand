@@ -7,7 +7,7 @@ from typing import Annotated, Any
 from pydantic import Field, RootModel
 
 
-class BenchhandUrlShapes(RootModel[Any]):
+class Url(RootModel[Any]):
     root: Annotated[
         Any,
         Field(examples=["https://www.skf.com/group/products/productid-625-2Z"], title="benchhand URL shapes"),

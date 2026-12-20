@@ -62,11 +62,11 @@ class ObligationsView(ContractModel):
     """
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
-    requirements: requirements_schema.BenchhandRequirementsRecordDesignRequirementsYaml | None = None
+    requirements: requirements_schema.Requirements | None = None
     """
     design/requirements.yaml, each requirement with its verification method. Absent until the document exists
     """
-    verification: list[verification_row_schema.BenchhandVerificationMatrixRowDesignVerificationCsv]
+    verification: list[verification_row_schema.VerificationRow]
     """
     The rows of design/verification.csv. Empty until the document exists
     """
@@ -141,10 +141,7 @@ class PacketsView(ContractModel):
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
     packets: Annotated[
-        list[
-            manufacturing_check_result_schema.BenchhandManufacturingIntentCheckResultResultJsonOfABenchhandSealedChecksVSBundle
-        ],
-        Field(max_length=3200),
+        list[manufacturing_check_result_schema.ManufacturingCheckResult], Field(max_length=3200)
     ]
     """
     The packets: the version's validated manufacturing-check packets, each a result.json that spec 007's evidence reader collects from a sealed result bundle bound to the version and that meets record/manufacturing-check-result, upgraded in memory when it is the prototype's. A packet the reader refuses is never here: it stays its packet.invalid or packet.unupgradable finding, in the result envelope's findings. At most the ceiling of flow.max_view_packets, which counts these packets; a version with more than its tuned value refuses the view, which never drops a packet
@@ -231,20 +228,17 @@ class RisksAndOptionsView(ContractModel):
     """
     The version's findings, grouped by their FindingFacts.activity, the activity the profile's route table gives each (FR-070). The builder groups them by that field, and routes none itself
     """
-    requirements: requirements_schema.BenchhandRequirementsRecordDesignRequirementsYaml | None = None
+    requirements: requirements_schema.Requirements | None = None
     """
     design/requirements.yaml, each requirement with its risk. Absent until the document exists
     """
-    selection: (
-        manufacturing_selection_schema.BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml
-        | None
-    ) = None
+    selection: manufacturing_selection_schema.ManufacturingSelection | None = None
     """
     The concept selection, whose candidates are the options. Absent until the document exists
     """
 
 
-class BenchhandPerPhaseViewDataProvisional(
+class PhaseView(
     RootModel[ObligationsView | RisksAndOptionsView | IterationsAndCoverageView | PacketsView | TrialsView]
 ):
     root: Annotated[

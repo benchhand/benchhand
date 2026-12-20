@@ -18,7 +18,9 @@ import select
 import signal
 import subprocess
 import sys
-from collections.abc import Mapping, Sequence
+import threading
+import time
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
 from pathlib import Path
@@ -42,6 +44,7 @@ STOP_MARGIN_SECONDS = (
     5.0  # beyond the grace, for a stuck supervisor to end before it is killed, and again to reap it
 )
 START_SECONDS = 30.0  # for the supervisor to report that the command started; past it the start fails
+START_POLL_SECONDS = 0.1  # one locked slice of the start wait: a concurrent close waits at most this long
 
 
 @dataclass(frozen=True)
@@ -57,8 +60,10 @@ class SupervisedProcess:
     identity, and `provider_id` is None: no provider runs it."""
 
     provider_id: None = None
+    _command_over = False
+    _ended_on_its_own: bool | None = None  # what the supervisor said of the command's end, once it did
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the command's own inputs, each keyword-only
         self,
         command: Sequence[str],
         *,
@@ -66,9 +71,15 @@ class SupervisedProcess:
         env: Mapping[str, str] | ExactEnvironment,
         output: BoundedLog | None,
         grace_seconds: float = DEFAULT_GRACE_SECONDS,
+        on_spawn: Callable[[SupervisedProcess], None] | None = None,
+        held_fds: Sequence[int] = (),
     ) -> None:
         """The command's stdout and stderr go to `output` through the supervisor, or to pipes when it is None.
-        Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`, for example
+        `held_fds` are open descriptors the supervisor and its anchor inherit, and the command does not: they stay
+        open until the group is gone, so a `flock` on one is released only then, even if this process is killed.
+        `on_spawn` is given this process as soon as the supervisor runs, before it has reported that the command
+        started, so a caller that gives up meanwhile can `kill()` it; only `kill()`, `terminate()` and `wait()`
+        work until the constructor returns. Raises what `subprocess.Popen` raises when the command cannot be executed from `cwd`, for example
         FileNotFoundError or PermissionError, and TimeoutError when the supervisor reports nothing within
         START_SECONDS."""
         require_posix()
@@ -76,6 +87,10 @@ class SupervisedProcess:
             raise ValueError("a supervised process needs a command")
         self.command = tuple(command)
         self.grace_seconds = grace_seconds
+        self._status_fd: int | None = None  # the supervisor's report, until it is over
+        self._status_buffer = b""
+        self._status_lock = threading.Lock()
+        self._command_over = False
         piped = subprocess.PIPE if output is None else None
         exact = isinstance(env, ExactEnvironment)
         if isinstance(env, ExactEnvironment):
@@ -104,7 +119,7 @@ class SupervisedProcess:
                 stdout=output.file if output else piped,
                 stderr=subprocess.STDOUT if output else piped,
                 bufsize=0,
-                pass_fds=(write_fd,),
+                pass_fds=(write_fd, *held_fds),
                 start_new_session=True,
             )
         except BaseException:
@@ -112,15 +127,21 @@ class SupervisedProcess:
             raise
         finally:
             os.close(write_fd)
+        self._status_fd = read_fd
         try:
-            self._await_start(read_fd)
+            if on_spawn is not None:
+                on_spawn(self)
+            self._await_start()
             start_identity = process_identity(self.pid)  # the unreaped supervisor still has it
             if start_identity is None:
                 raise Unsupported(f"the supervisor {self.pid} ended before it could be identified")
             self.identity = ProcessIdentity(pid=self.pid, identity=start_identity)
         except BaseException:
-            self.terminate()
-            self._close_pipes()
+            try:
+                self.terminate()
+            finally:
+                self._close_status()
+                self._close_pipes()
             raise
 
     @property
@@ -147,13 +168,13 @@ class SupervisedProcess:
                 with suppress(OSError):
                     pipe.close()
 
-    def _await_start(self, read_fd: int) -> None:
-        with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:
-            if not select.select([status], [], [], START_SECONDS)[0]:
-                raise TimeoutError(f"the supervisor reported nothing within {START_SECONDS:g} s")
-            line = status.readline().strip()
+    def _await_start(self) -> None:
+        line = self._start_line()
+        if line is None:
+            raise TimeoutError(f"the supervisor reported nothing within {START_SECONDS:g} s")
         if line == "started":
             return
+        self._close_status()
         code = self._popen.wait(START_SECONDS)  # the report ended: the supervisor is ending too
         kind, _, rest = line.partition(" ")
         number, _, message = rest.partition(" ")
@@ -161,31 +182,140 @@ class SupervisedProcess:
             raise OSError(int(number), message, self.command[0])
         raise OSError(f"the supervisor ended with status {code} before it started {self.command[0]}")
 
+    def _start_line(self) -> str | None:
+        """The supervisor's first line, read in short slices under `_status_lock`, so a concurrent `kill()` (which
+        `on_spawn` makes possible) never closes the fd mid-read and the fd number is never read once reused. The
+        signal is sent without the lock; only the close waits, for one slice. A report closed meanwhile reads as "":
+        the supervisor ended."""
+        due = time.monotonic() + START_SECONDS
+        while True:
+            remaining = due - time.monotonic()
+            with self._status_lock:
+                line = self._status_line(min(START_POLL_SECONDS, max(0.0, remaining)))
+            if line is not None or remaining <= 0:
+                return line
+
+    def _status_line(self, timeout: float) -> str | None:
+        """The next line of the supervisor's report, or "" at its end; None when none came within `timeout`
+        seconds. The caller holds `_status_lock`, or is the constructor."""
+        due = time.monotonic() + timeout
+        while b"\n" not in self._status_buffer:
+            fd = self._status_fd
+            if fd is None:
+                break
+            if not select.select([fd], [], [], max(0.0, due - time.monotonic()))[0]:
+                return None
+            chunk = os.read(fd, 256)
+            if not chunk:
+                self._close_status_fd()
+                break
+            self._status_buffer += chunk
+        line, _, self._status_buffer = self._status_buffer.partition(b"\n")
+        return line.decode("utf-8", "replace").strip()
+
+    def _close_status_fd(self) -> None:
+        if self._status_fd is not None:
+            os.close(self._status_fd)
+            self._status_fd = None
+
+    def _close_status(self) -> None:
+        """Close the supervisor's report once the supervisor is reaped or its start failed."""
+        with self._status_lock:
+            self._close_status_fd()
+
+    def command_exited(self, timeout: float = 0.0) -> bool:
+        """Whether the command itself has ended, waiting up to `timeout` seconds for it. The supervisor reports it
+        before it ends the command's helpers, so this is true while the group's cleanup is still running; it is also
+        true once the supervisor is gone, whatever it reported."""
+        if self._command_over:
+            return True
+        with self._status_lock:
+            if self._popen.poll() is None:
+                self._read_exit(timeout)
+                return self._command_over
+            self._read_exit(0.0)  # what the supervisor said before it ended
+            self._command_over = True
+            self._close_status_fd()
+        return True
+
+    def _read_exit(self, timeout: float) -> None:
+        """Read the supervisor's report up to the command's end, waiting up to `timeout` seconds for it. The caller
+        holds `_status_lock`."""
+        while not self._command_over:
+            line = self._status_line(timeout)
+            if line is None:
+                return
+            timeout = 0.0
+            kind = line.partition(" ")[0]
+            if kind in ("exited", "ended"):
+                self._ended_on_its_own = kind == "exited"
+            self._command_over = kind in ("exited", "ended") or not line and self._status_fd is None
+
+    def ended_on_its_own(self) -> bool:
+        """Whether the supervisor saw the command end before it had signalled the group: an exit that was the
+        command's own, though a stop or a kill was asked for meanwhile. False when the supervisor said it had
+        signalled first, or said nothing: a supervisor that was killed before it reported."""
+        with self._status_lock:
+            self._read_exit(0.0)
+        return self._ended_on_its_own is True
+
     @property
     def pid(self) -> int:
         return self._popen.pid
 
     def exited(self) -> bool:
         """Whether the command is over and its group gone: the supervisor ended. Reaps it."""
-        return self._popen.poll() is not None
+        if self._popen.poll() is None:
+            return False
+        self._close_status()
+        return True
+
+    def settled(self) -> bool:
+        """Whether the command's outcome is decided: once it exited."""
+        return self.exited()
 
     def wait(self, timeout: float) -> int:
         """Wait up to `timeout` seconds for the supervisor to end, and reap it. Returns the command's exit status.
         Raises subprocess.TimeoutExpired when it has not ended by then."""
-        return self._popen.wait(timeout)
+        code = self._popen.wait(timeout)
+        self._close_status()
+        return code
 
-    def kill(self) -> int:
+    def kill(self, timeout: float | None = None) -> int:
         """Have the supervisor kill the group now, with no TERM and no grace: it is sent SIGUSR1.
         Returns the command's exit status. Bounded:
         a supervisor that has not ended within STOP_MARGIN_SECONDS is killed itself, and its anchor kills the group.
-        Raises subprocess.TimeoutExpired when it outlives that. Idempotent."""
+        `timeout`, when given, is the budget of the whole call, which each of its waits
+        takes what is left of. Raises subprocess.TimeoutExpired when the supervisor outlives that. Idempotent."""
+        due = time.monotonic() + (STOP_MARGIN_SECONDS * 2 if timeout is None else timeout)
+        try:
+            return self._kill(due)
+        finally:
+            with self._status_lock:
+                self._read_exit(0.0)  # whether the command's end was its own, before the report is closed
+            self._close_status()
+
+    def signal_kill(self) -> None:
+        """SIGKILL to the supervisor's own group now, with no wait: its anchor then kills the command's group. It is
+        sent under the lock every reap of the supervisor holds, so a supervisor reaped already, whose pid may be
+        another process's by now, is sent nothing."""
+        reaping: threading.Lock = self._popen._waitpid_lock  # noqa: SLF001  # pyright: ignore[reportAttributeAccessIssue]
+        with reaping:  # Popen's reap lock: every wait and poll takes it
+            if self._popen.returncode is None:
+                with suppress(ProcessLookupError):
+                    os.killpg(self._popen.pid, signal.SIGKILL)
+
+    def _kill(self, due: float) -> int:
         if self._popen.returncode is None:
             try:
                 self._popen.send_signal(KILL_SIGNAL)  # a no-op once the supervisor is reaped
-                return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
+                return self._popen.wait(timeout=_within(STOP_MARGIN_SECONDS, due))
             except subprocess.TimeoutExpired:
+                # A stalled supervisor is killed alone: the group's id is not ours to signal, since the supervisor
+                # reaps the anchor, which pins it, before it joins its log writer. Accepted gap: the anchor kills the
+                # group asynchronously, at its next poll after the supervisor is gone.
                 self._popen.kill()
-        return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
+        return self._popen.wait(timeout=_within(STOP_MARGIN_SECONDS, due))
 
     def terminate(self, grace_seconds: float | None = None) -> int:
         """Ask the supervisor to stop the command: TERM to its group, then KILL. The supervisor kills after the
@@ -193,14 +323,26 @@ class SupervisedProcess:
         this waits for it. Returns the command's exit status (a negative status is the signal that ended it).
         Every wait is bounded: raises subprocess.TimeoutExpired when the supervisor outlives its own KILL by
         STOP_MARGIN_SECONDS. Idempotent."""
-        grace = self.grace_seconds if grace_seconds is None else grace_seconds
+        code = self._terminate(self.grace_seconds if grace_seconds is None else grace_seconds)
+        self._close_status()
+        return code
+
+    def _terminate(self, grace: float) -> int:
         if self._popen.returncode is None:
             try:
                 self._popen.send_signal(signal.SIGTERM)  # a no-op once the supervisor is reaped
                 return self._popen.wait(timeout=grace + STOP_MARGIN_SECONDS)
             except subprocess.TimeoutExpired:
-                self._popen.kill()  # the supervisor's anchor then kills the group
+                # A stalled supervisor is killed alone: the group's id is not ours to signal, since the supervisor
+                # reaps the anchor, which pins it, before it joins its log writer. Accepted gap: the anchor kills the
+                # group asynchronously, at its next poll after the supervisor is gone.
+                self._popen.kill()
         return self._popen.wait(timeout=STOP_MARGIN_SECONDS)
+
+
+def _within(margin: float, due: float) -> float:
+    """`margin` seconds, or what is left until `due` when that is less."""
+    return max(0.0, min(margin, due - time.monotonic()))
 
 
 @dataclass(frozen=True)

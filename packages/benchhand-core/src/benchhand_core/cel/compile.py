@@ -1,0 +1,494 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The host's compile of a project's own rule list (spec 002, FR-040, FR-041, FR-045 to FR-049, FR-052; research
+R11 and R18).
+
+``compile_rule_list`` is a ``bundle.Compiler``: ``load_bundle`` calls it once for a project's list whose bundle
+isn't valid, and spec 009's ``benchhand rules compile`` calls the same entry point with another reason. It runs
+the pinned ``benchhand-celcheck`` tool, the one operation CI and a provider's author run too (FR-041).
+
+Trust comes first (FR-047). ``find_celcheck`` returns the absolute path that the installed ``benchhand-celcheck``
+distribution lists, else the development build that ``BENCHHAND_CELCHECK`` selects, else it refuses with
+``infra.celcheck.missing``. It never looks at the project, the working folder, ``PATH`` or a source checkout, and
+no ``benchhand.toml`` selects a build (FR-052). Only then does the host run the tool's ``version`` and compare it
+with the scope manifest's checkers of record: another one is ``infra.celcheck.version``.
+
+The host reads the list's bytes once and feeds them to the tool on standard input, so the bundle's
+``source_sha256`` is the hash of those bytes (FR-046). A load hands the compile the scope's profile as the load
+read it: the version check reads that manifest's checkers of record, and the tool reads copies of those manifest
+and descriptor-set bytes, written to its working folder, so it compiles against the profile the load reported. The tool publishes the bundle whole, a temporary file in
+the destination folder and a rename inside the confined open of that folder; the host publishes nothing itself.
+The tool runs from a direct argument list, in a fresh working folder, with an environment of ``HOME`` and
+``TMPDIR`` only. It has ``COMPILE_TIMEOUT_SECONDS`` and ``MAX_OUTPUT_BYTES``; a child past either is killed with its
+process group, the compile is refused and nothing is evaluated. Its error stream goes to ``/dev/null``: it is
+never read, so it is cut at no bytes and can't reach a finding (FR-048, FR-049). A refusal relays the tool's
+finding codes, when they are known compile codes, and line and column, and its text is the host's own."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import json
+import os
+import selectors
+import signal
+import stat
+import subprocess
+import tempfile
+import time
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+from typing import Final, NamedTuple
+
+from benchhand_contracts.checked import ContractRefusal
+from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile
+from pydantic import ValidationError
+
+from benchhand_core.cel.bundle import (
+    PATH_OUTSIDE_ROOT,
+    PROJECT_BUNDLES,
+    CompileRefused,
+    Origin,
+    RuleListSource,
+    _finding,
+)
+from benchhand_core.cel.findings import COMPILE_FAILED, LIMIT_EXCEEDED
+from benchhand_core.cel.host import PACKAGED_PROFILES
+from benchhand_core.cel.limits import COMPILE_TIMEOUT_SECONDS, MAX_ARTIFACT_BYTES, MAX_OUTPUT_BYTES
+from benchhand_core.cel.profile import PROFILE_SUFFIX, ScopeProfile, ScopeRefused, read_scope_profile
+from benchhand_core.record.finding import Finding, Severity
+from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
+
+DISTRIBUTION: Final = "benchhand-celcheck"
+"""The distribution that ships the compile tool, and the name of its executable (research R11)."""
+ENVIRONMENT_VARIABLE: Final = "BENCHHAND_CELCHECK"
+"""Selects a development build of the tool: an absolute path to a regular file outside the project (FR-047)."""
+
+CELCHECK_MISSING = "infra.celcheck.missing"
+CELCHECK_VERSION = "infra.celcheck.version"
+COMPILE_TIMEOUT = "cel.compile.timeout"
+
+SELECT_ACTION = (
+    f"Install the {DISTRIBUTION} distribution, or select a development build with an absolute path in "
+    f"{ENVIRONMENT_VARIABLE}. Don't work around this check."
+)
+VERSION_ACTION = "Install the benchhand-celcheck release this benchhand pins, or select a matching build."
+MAX_RELAYED = 50
+"""The most tool findings one refusal relays."""
+KILL_WAIT_SECONDS: Final = 2.0
+"""How long the host waits for a killed child to be reaped before it gives up on it."""
+
+COMPILE_CODES: Final = frozenset(
+    {
+        "cel.bundle.malformed",
+        "cel.bundle.missing",
+        "cel.bundle.payload_mismatch",
+        "cel.bundle.stale",
+        "cel.bundle.wrong_list",
+        "cel.check.failed",
+        "cel.check.output_type",
+        COMPILE_FAILED,
+        "cel.descriptor_set.mismatch",
+        "cel.extension.unsupported",
+        LIMIT_EXCEEDED,
+        "cel.option.unsupported",
+        PATH_OUTSIDE_ROOT,
+        "cel.policy.excluded_feature",
+        "cel.policy.explanation",
+        "cel.policy.slot_type",
+        "cel.presence.dynamic_receiver",
+        "cel.presence.has_on_required",
+        "cel.presence.unguarded",
+        "cel.profile.invalid",
+        "cel.profile.not_canonical",
+        "cel.profile.unknown_type",
+    }
+)
+"""The codes a compile tool's refusal may carry: the registry's ``cel.`` codes that the tool emits and the
+``cel.policy.`` codes only the tool defines. A code outside it is never relayed (FR-049)."""
+
+
+def find_celcheck(project: Path | None = None, environ: Mapping[str, str] | None = None) -> Path:
+    """The compile tool to run, by FR-047's order, or ``CompileRefused`` with ``infra.celcheck.missing``.
+
+    ``project`` is the loaded project's folder, which a selected build must lie outside. ``environ`` is the
+    process environment unless a caller gives one."""
+    installed = _installed()
+    if installed is not None:
+        return installed
+    selected = (os.environ if environ is None else environ).get(ENVIRONMENT_VARIABLE)
+    if not selected:
+        raise _missing(
+            f"the {DISTRIBUTION} distribution isn't installed and {ENVIRONMENT_VARIABLE} selects no build"
+        )
+    return _selected(selected, project)
+
+
+def _missing(message: str) -> CompileRefused:
+    finding = Finding.model_validate(
+        {
+            "code": CELCHECK_MISSING,
+            "severity": Severity.error,
+            "subject": DISTRIBUTION,
+            "message": message,
+            "action": SELECT_ACTION,
+        }
+    )
+    return CompileRefused([finding])
+
+
+def _installed() -> Path | None:
+    """The absolute path of the executable that the installed distribution lists, or None."""
+    try:
+        distribution = importlib.metadata.distribution(DISTRIBUTION)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+    for entry in distribution.files or ():
+        if entry.name == DISTRIBUTION:
+            path = Path(os.path.abspath(str(distribution.locate_file(entry))))  # noqa: PTH100
+            if path.is_file():
+                return path
+    return None
+
+
+def _selected(selected: str, project: Path | None) -> Path:
+    """The development build ``BENCHHAND_CELCHECK`` names, when it is absolute, a regular file and outside the
+    project."""
+    path = Path(selected)
+    if not path.is_absolute():
+        raise _missing(f"{ENVIRONMENT_VARIABLE} isn't an absolute path")
+    try:
+        regular = stat.S_ISREG(path.stat().st_mode)
+    except OSError:
+        regular = False
+    if not regular:
+        raise _missing(f"{ENVIRONMENT_VARIABLE} doesn't name a regular file")
+    if project is not None and path.resolve().is_relative_to(project.resolve()):
+        raise _missing(
+            f"{ENVIRONMENT_VARIABLE} names a file inside the project, which a project can't select"
+        )
+    return path
+
+
+# --- running the tool (FR-047, FR-048) -----------------------------------------------------------------------
+
+
+class _Outcome(Enum):
+    done = "done"
+    timeout = "timeout"
+    output = "output"
+
+
+@dataclass(frozen=True)
+class _Ran:
+    outcome: _Outcome
+    returncode: int | None = None
+    stdout: bytes = b""
+
+
+def _run(argv: list[str], stdin: bytes, work: Path) -> _Ran:
+    """Run ``argv`` directly, in ``work``, with the minimal environment and ``stdin`` as its input. Past the time
+    or the output bound the child's process group is killed. Raises ``OSError`` when it can't start."""
+    environment = {"HOME": str(work), "TMPDIR": str(work)}
+    with tempfile.TemporaryFile(dir=work) as feed:
+        feed.write(stdin)
+        feed.flush()
+        feed.seek(0)
+        process = subprocess.Popen(  # noqa: S603 - a resolved, trusted path with a fixed argument list, never a shell
+            argv,
+            stdin=feed,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            cwd=work,
+            env=environment,
+            start_new_session=True,
+            close_fds=True,
+        )
+    try:
+        return _wait(process, time.monotonic() + COMPILE_TIMEOUT_SECONDS)
+    finally:
+        _kill(process)
+
+
+def _wait(process: subprocess.Popen[bytes], deadline: float) -> _Ran:
+    """Read the child's output to its end and reap it, all before ``deadline``. Once the deadline has passed the
+    compile is refused as a timeout, even when the output is complete and the child has exited (FR-048)."""
+    gathered = _gather(process, deadline)
+    if isinstance(gathered, _Ran):
+        return gathered
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return _Ran(_Outcome.timeout)
+    try:
+        code = process.wait(remaining)
+    except subprocess.TimeoutExpired:
+        return _Ran(_Outcome.timeout)
+    if time.monotonic() >= deadline:
+        return _Ran(_Outcome.timeout)
+    return _Ran(_Outcome.done, code, bytes(gathered))
+
+
+def _gather(process: subprocess.Popen[bytes], deadline: float) -> bytearray | _Ran:
+    """The child's whole output, or the ``_Ran`` that ends the wait: a timeout or output past its bound."""
+    assert process.stdout is not None
+    collected = bytearray()
+    with selectors.DefaultSelector() as selector:
+        selector.register(process.stdout, selectors.EVENT_READ)
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not selector.select(remaining) or time.monotonic() >= deadline:
+                return _Ran(_Outcome.timeout)
+            chunk = os.read(process.stdout.fileno(), 65536)
+            if not chunk:
+                return collected
+            collected += chunk
+            if len(collected) > MAX_OUTPUT_BYTES:
+                return _Ran(_Outcome.output)
+
+
+def _kill(process: subprocess.Popen[bytes]) -> None:
+    """End the child's process group, so nothing it started outlives it, and reap it. The wait is bounded: a child
+    that is stuck in the kernel (a hung file system) isn't waited for, and the compile is refused anyway."""
+    try:
+        os.killpg(process.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        process.kill()
+    try:
+        process.wait(KILL_WAIT_SECONDS)
+    except subprocess.TimeoutExpired:
+        pass  # still there: the refusal stands and nothing blocks on it
+    if process.stdout is not None:
+        process.stdout.close()
+
+
+# --- the compile ----------------------------------------------------------------------------------------------
+
+
+def compile_rule_list(
+    source: RuleListSource, text: bytes, reason: CompileReason, profile: ScopeProfile | None = None
+) -> RuleListCompile:
+    """Compile ``source`` from ``text``, the list's bytes as the caller read them once, and return the compile it
+    ran. ``profile`` is the scope's profile as the caller read it; without one the packaged profile is read here.
+    The bundle is published by the tool at ``source.bundle_root``. Raises ``CompileRefused`` for no trusted
+    tool, a tool that isn't of record, a list that doesn't compile, a bound passed and a bundle that isn't the
+    list's."""
+    try:
+        tool = find_celcheck(source.root)
+    except CompileRefused as refused:
+        place = source.list_place
+        raise CompileRefused(
+            [_finding(source, place, found.code, found.message, found.action) for found in refused.findings]
+        ) from None
+    with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
+        work = Path(folder)
+        profile = profile if profile is not None else _packaged_profile(source)
+        _confirm_version(source, tool, work, profile)
+        manifest = _write_profile(source, profile, work)
+        root = _destination(source)
+        argv = [
+            str(tool),
+            "compile",
+            "--scope", str(manifest),
+            "--kind", source.kind.value,
+            "--root", str(root),
+            "--file", source.file,
+            "--out", str(root / source.bundle_file),
+            *_project_path(source),
+            "-",
+        ]  # fmt: skip
+        ran = _start(source, argv, text, work)
+    _judge_run(source, ran)
+    return RuleListCompile.model_validate(
+        {
+            "file": source.file,
+            "reason": reason.value,
+            "bundle": _bundle_name(source),
+            "sha256": _published_sha256(source, text),
+        }
+    )
+
+
+def _packaged_profile(source: RuleListSource) -> ScopeProfile:
+    """The packaged profile of the list's scope, for a compile that no load handed one."""
+    try:
+        return read_scope_profile(PACKAGED_PROFILES, source.scope)
+    except ScopeRefused as refused:
+        raise CompileRefused(list(refused.findings)) from None
+
+
+PROFILE_FOLDER: Final = "profile"
+"""The folder in the tool's working folder that holds the copies of the profile the compile was handed."""
+
+
+def _write_profile(source: RuleListSource, profile: ScopeProfile, work: Path) -> Path:
+    """The manifest the tool reads, with its descriptor set beside it: copies of ``profile``'s bytes in the
+    working folder, so the tool compiles against the bytes the load read and reported (FR-046, FR-050)."""
+    folder = work / PROFILE_FOLDER
+    folder.mkdir()
+    manifest = folder / f"{source.scope}{PROFILE_SUFFIX}"
+    manifest.write_bytes(profile.manifest_bytes)
+    (folder / Path(profile.manifest.descriptor_set.file).name).write_bytes(profile.descriptor_set)
+    return manifest
+
+
+def profile_files(scope: str) -> tuple[Path, ...]:
+    """The packaged files of ``scope``'s profile that a check of the scope reads: the manifest first, then the
+    descriptor set it names, which is left out when the manifest doesn't verify (the read of it refuses)."""
+    manifest = Path(str(PACKAGED_PROFILES)) / f"{scope}.profile.json"
+    try:
+        descriptor = read_scope_profile(PACKAGED_PROFILES, scope).manifest.descriptor_set.file
+    except ScopeRefused:
+        return (manifest,)
+    return manifest, manifest.with_name(descriptor)
+
+
+def _bundle_name(source: RuleListSource) -> str:
+    return (
+        f"{PROJECT_BUNDLES}/{source.bundle_file}" if source.origin is Origin.project else source.bundle_file
+    )
+
+
+def _destination(source: RuleListSource) -> Path:
+    """The folder the bundle goes into, made inside the project's folder when it is missing."""
+    relative = PROJECT_BUNDLES if source.origin is Origin.project else "."
+    try:
+        root = inside(source.root, relative)
+    except PathOutsideRootError:
+        message = f"the path {relative} resolves outside its root"
+        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)]) from None
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _project_path(source: RuleListSource) -> list[str]:
+    """The tool's flag that names a project's list by its project path, so a finding of its own carries ``path``."""
+    if source.origin is not Origin.project:
+        return []
+    return ["--project-path", source.list_place.name]
+
+
+def _start(source: RuleListSource, argv: list[str], stdin: bytes, work: Path) -> _Ran:
+    try:
+        return _run(argv, stdin, work)
+    except OSError:
+        raise _refusal(source, COMPILE_FAILED, "the compile tool didn't start") from None
+
+
+def _refusal(source: RuleListSource, code: str, message: str, action: str | None = None) -> CompileRefused:
+    place = source.list_place
+    return CompileRefused([_finding(source, place, code, message, action)])
+
+
+def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: ScopeProfile) -> None:
+    """Run the tool's ``version`` and refuse unless it is a checker of record of ``profile``, the list's scope's."""
+    if not _of_record(profile, _reported_version(tool, work)):
+        place = source.list_place
+        message = f"the compile tool isn't a checker of record for {source.scope}"
+        raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, VERSION_ACTION)])
+
+
+def tool_is_of_record(tool: Path, scopes: Iterable[str]) -> bool:
+    """Whether the tool's ``version`` is a checker of record of each scope in ``scopes``: the check a caller runs
+    before it knows which lists it compiles, so a run with no list still refuses a tool that isn't pinned."""
+    with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
+        reported = _reported_version(tool, Path(folder))
+    return all(_scope_of_record(scope, reported) for scope in scopes)
+
+
+def _reported_version(tool: Path, work: Path) -> object:
+    """The tool's ``version`` output, parsed, or None when it didn't answer with JSON and exit 0."""
+    try:
+        ran = _run([str(tool), "version"], b"", work)
+        return json.loads(ran.stdout) if ran.outcome is _Outcome.done and ran.returncode == 0 else None
+    except (OSError, ValueError):
+        return None
+
+
+def _scope_of_record(scope: str, reported: object) -> bool:
+    """Whether ``reported`` equals a checker of record of ``scope``'s packaged manifest; False when it doesn't read."""
+    try:
+        profile = read_scope_profile(PACKAGED_PROFILES, scope)
+    except ScopeRefused:
+        return False
+    return _of_record(profile, reported)
+
+
+def _of_record(profile: ScopeProfile, reported: object) -> bool:
+    """Whether ``reported``, the tool's ``version`` output, equals a checker of record of ``profile``'s manifest."""
+    if not isinstance(reported, dict):
+        return False
+    return any(
+        reported == {"engine": record.engine.value, "version": record.version, "cel_go": record.cel_go}
+        for record in profile.manifest.checkers_of_record
+        if record.engine.value == DISTRIBUTION
+    )
+
+
+def _judge_run(source: RuleListSource, ran: _Ran) -> None:
+    """Refuse a compile the tool didn't finish with exit 0."""
+    if ran.outcome is _Outcome.timeout:
+        message = f"the compile ran past {COMPILE_TIMEOUT_SECONDS} seconds, the fixed bound COMPILE_TIMEOUT_SECONDS (FR-048)"
+        raise _refusal(source, COMPILE_TIMEOUT, message)
+    if ran.outcome is _Outcome.output:
+        message = f"the compile tool wrote more than {MAX_OUTPUT_BYTES} bytes, the fixed bound MAX_OUTPUT_BYTES (FR-048)"
+        raise _refusal(source, LIMIT_EXCEEDED, message)
+    if ran.returncode != 0:
+        raise CompileRefused(_relayed(source, ran.stdout))
+
+
+def _relayed(source: RuleListSource, stdout: bytes) -> list[Finding]:
+    """The refusal of a list the tool didn't compile: its finding codes with their line and column, in the
+    host's words (FR-049), and ``cel.compile.failed`` first unless the tool gave it."""
+    place = source.list_place
+    relayed: list[Finding] = []
+    for line in stdout.splitlines()[:MAX_RELAYED]:
+        given = _tool_finding(line)
+        if given is None:
+            continue
+        message = f"the compile tool refused the list with {given.code}"
+        try:
+            relayed.append(_finding(source, place, given.code, message, None, **given.where))
+        except (ValidationError, ContractRefusal):
+            continue  # a code or a location the contract doesn't accept isn't relayed
+    if not any(finding.code == COMPILE_FAILED for finding in relayed):
+        message = "the list doesn't compile"
+        relayed.insert(0, _finding(source, place, COMPILE_FAILED, message))
+    return relayed
+
+
+class _ToolFinding(NamedTuple):
+    code: str
+    where: dict[str, int]
+
+
+def _tool_finding(line: bytes) -> _ToolFinding | None:
+    """The code and the line and column of one line of the tool's refusal, and nothing else of it."""
+    try:
+        document = json.loads(line)
+    except ValueError:
+        return None
+    code = document.get("code") if isinstance(document, dict) else None
+    if not isinstance(code, str) or code not in COMPILE_CODES:
+        return None
+    where = {name: document[name] for name in ("line", "column") if type(document.get(name)) is int}
+    return _ToolFinding(document["code"], where)
+
+
+def _published_sha256(source: RuleListSource, text: bytes) -> str:
+    """The SHA-256 of the bundle the tool published, once its ``source_sha256`` is the hash of ``text`` (FR-046)."""
+    try:
+        data = read_regular(inside(source.bundle_root, source.bundle_file), MAX_ARTIFACT_BYTES)
+        recorded = json.loads(data)["rule_list"]["source_sha256"]
+    except PathOutsideRootError:
+        raise CompileRefused(
+            [_finding(source, None, PATH_OUTSIDE_ROOT, "the bundle resolves outside its root")]
+        ) from None
+    except (OSError, ValueError, KeyError, TypeError):
+        raise _refusal(source, COMPILE_FAILED, "the compile tool published no readable bundle") from None
+    if recorded != hashlib.sha256(text).hexdigest():
+        raise _refusal(source, COMPILE_FAILED, "the bundle records another source hash than the list's bytes")
+    return hashlib.sha256(data).hexdigest()

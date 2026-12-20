@@ -12,13 +12,14 @@ from ..record import (
     common_schema,
     decision_schema,
     manufacturing_findings_schema,
+    part_schema,
     policy_schema,
     product_schema,
 )
 from . import flow_schema
 
 
-class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisional(RootModel[Any]):
+class Activation(RootModel[Any]):
     root: Annotated[
         Any,
         Field(
@@ -64,6 +65,26 @@ class BenchhandFlowActivationsTheVariablesEachFlowSlotAndRuleListKindSeesProvisi
                             "release": 12,
                         }
                     },
+                },
+                {
+                    "part": {
+                        "parameters": {
+                            "grip_diameter": {
+                                "description": "Outside diameter of the knob's grip",
+                                "default": {"value": 32, "units": "mm"},
+                                "min": {"value": 24, "units": "mm"},
+                                "max": {"value": 45, "units": "mm"},
+                                "role": "editable",
+                            },
+                            "rib_pitch_angle": {
+                                "description": "Angle between two neighbouring ribs",
+                                "default": {"value": 30, "units": "deg"},
+                                "min": {"value": 15, "units": "deg"},
+                                "max": {"value": 60, "units": "deg"},
+                                "role": "derived",
+                            },
+                        }
+                    }
                 },
             ],
             title="benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
@@ -948,7 +969,7 @@ class GateStates(ContractModel):
 
 class CommitmentFacts(ContractModel):
     """
-    One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069)
+    One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069). A brief's or an approach's staleness is judged over every sealed version since the commitment, so an item changed on a later version and put back stays changed; a freeze's or an issue's over its sealed files. Where that history isn't read yet, current, stale and changed_count are absent rather than false or 0: a typed read of an absent field gives its zero, so a rule guards each with has() and fails closed
     """
 
     model_config = ConfigDict(
@@ -964,21 +985,21 @@ class CommitmentFacts(ContractModel):
     """
     A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
-    current: bool
+    current: bool | None = None
     """
-    Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived
+    Every basis item is unchanged on every version since the commitment and now, and its decision is the owner's scoped decision. false when a change or an invalidation is known, or the commitment is unconfirmed. Absent when neither is known and the history its currency needs isn't read. Derived
     """
-    stale: bool
+    stale: bool | None = None
     """
-    A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived
+    A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Absent when no change is known and the history its staleness needs isn't read. Derived
     """
     unconfirmed: bool
     """
     The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived
     """
-    changed_count: Annotated[int, Field(ge=0, le=2147483647)]
+    changed_count: Annotated[int | None, Field(ge=0, le=2147483647)] = None
     """
-    How many basis items changed since the commitment. Derived
+    How many basis items changed since the commitment. Absent when the history its count needs isn't read, since items could have changed that no fact names yet. Derived
     """
     changed: (
         list[
@@ -994,7 +1015,7 @@ class CommitmentFacts(ContractModel):
         | None
     ) = None
     """
-    The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived
+    The basis items that changed since the commitment, each once. When changed_count is present, a producer supplies the complete list whenever it is above 0. When changed_count is absent, the list holds the items known to have changed, such as those of an invalidation, which may not be all. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived
     """
 
 
@@ -1131,6 +1152,18 @@ class DispatchActivation(ContractModel):
     """
     The route operation that obligation.subject.operation names, which the dispatcher supplies. The dispatcher always binds operation, as {} when the subject names no operation, so a list guards it with has(operation.kind)
     """
+
+
+class DesignParameterFacts(ContractModel):
+    """
+    One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parameters: dict[str, part_schema.ParameterSpec]
 
 
 class CommitmentStates(ContractModel):
@@ -1332,6 +1365,18 @@ class RigorActivation(ContractModel):
     )
     policy: RigorPolicy
     record: RecordFacts
+
+
+class DesignParametersActivation(ContractModel):
+    """
+    What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    part: DesignParameterFacts
 
 
 class GateActivation(ContractModel):

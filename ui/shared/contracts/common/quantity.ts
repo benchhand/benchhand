@@ -78,7 +78,7 @@ export type Quantity = {
 /**
  * The one quantity type of every benchhand contract: a value or a closed interval, in a unit of one closed list. Each unit has one dimension and an exact conversion to its dimension's canonical unit, which the x-units table of units gives. The record service adds the checks a schema cannot state: finite numbers, ordered intervals and unit dimensions
  */
-export interface BenchhandQuantityAndUnitTable {
+export interface QuantityTable {
   [k: string]: unknown;
 }
 export interface Quantity1 {

@@ -4,7 +4,7 @@
 /**
  * Provisional: the job id that jobs.status, jobs.result and jobs.cancel take, which their input models spread
  */
-export interface BenchhandJobIdInputProvisional {
+export interface JobIdInput {
   job_id: string;
 }
 /**
@@ -12,7 +12,7 @@ export interface BenchhandJobIdInputProvisional {
  */
 export interface JobStartInput {
   /**
-   * What the job does, named by whoever starts it, for example collision/sweep.
+   * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
    */
   kind: string;
   /**
@@ -59,7 +59,7 @@ export interface JobResult {
 export interface JobHandle {
   jobId: string;
   /**
-   * What the job does, named by whoever starts it, for example collision/sweep.
+   * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
    */
   kind: string;
   /**

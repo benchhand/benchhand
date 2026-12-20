@@ -9,7 +9,8 @@ requires-python = ">=3.12"
 package = false
 
 [tool.uv.workspace]
-members = ["packages/*"]
+# providers/freecad by name, not providers/*: providers/sheet-flatmat is its own uv project (spec 015, FR-060).
+members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
 dev = [
@@ -17,6 +18,7 @@ dev = [
   "ruff>=0.15",
   "mypy>=1.18",
   "jsonschema>=4.23",
+  "regress>=2026.9",                   # tests/test_contracts.py compiles every pattern as ECMAScript
   "pyyaml>=6.0",
   "datamodel-code-generator==0.101.0",
   "pyright==1.1.414",
@@ -28,11 +30,15 @@ dev = [
   "hypothesis==6.171.0",
   "hypothesis-jsonschema==0.23.2",
   "tzdata==2025.2",
+  "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
 ]
 
 [tool.ruff]
 line-length = 110
 target-version = "py312"
+# benchhand-contracts and benchhand-provider install under a provider's own Python, such as FreeCAD 1.1.4's 3.11, so
+# ruff reports any newer syntax in them (packages/benchhand-contracts/tests/test_python311.py).
+per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311", "packages/benchhand-sdk/**" = "py311", "providers/freecad/**" = "py311" }
 extend-exclude = [
   "reference",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
@@ -41,6 +47,7 @@ extend-exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/schemas",
   "packages/benchhand-contracts/src/benchhand_contracts/examples",
   "packages/benchhand-contracts/src/benchhand_contracts/tools",
+  "packages/benchhand-contracts/src/benchhand_contracts/internal_tools",
 ]
 
 [tool.ruff.lint]
@@ -53,26 +60,38 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "tests", "tools/eval/tests"]
+testpaths = [
+  "packages",
+  "providers/freecad/tests",
+  "providers/kernel/tests/unit",
+  "tests",
+  "tools/eval/tests",
+]
 pythonpath = [
   "tools/gen",
   "tools/equiv",
   "tools/map",
   "tools/inventory",
   "tools/issues",
+  "tools/anchors",
   "tools/catalogue",
   "tools/specs",
   "tools/replay",
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/cel_smoke",
+  "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
   "tools/cel_spec",
   "tools/eval",
+  "tools/pins",
+  "tools/kernel_env",
 ]
-# The fuzz targets run serially, on their own: `just test-fuzz`.
-addopts = "-q -m 'not wheel and not eval and not agent and not fuzz'"
+# The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
+# checks run only in spec 015's compatibility workflow.
+addopts = "-q -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -80,7 +99,11 @@ markers = [
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
+  "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; a pull request leaves it out (`just test-fuzz-matrix`)",
+  "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "agent: an agent-driven eval task (spec 017); never in CI",
+  "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
+  "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",
 ]
 
 [tool.pyright]
@@ -92,24 +115,29 @@ exclude = [
   "tools/probe",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
-# tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec and tools/eval are imported by their tests through pytest's pythonpath, not installed.
+# tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
   "tools/map",
   "tools/inventory",
   "tools/issues",
+  "tools/anchors",
   "tools/catalogue",
   "tools/specs",
   "tools/replay",
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/cel_smoke",
+  "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
   "tools/cel_spec",
   "tools/eval",
+  "tools/pins",
+  "tools/kernel_env",
 ]
 
 [tool.vulture]
@@ -128,25 +156,39 @@ ignore_decorators = [
   "@pytest.fixture",  # called by pytest
   "@record.command",  # a typer command (packages/benchhand/src/benchhand/cli/app.py)
   "@record.callback", # a typer group callback (packages/benchhand/src/benchhand/cli/app.py)
+  "@config.command",  # a typer command (packages/benchhand/src/benchhand/cli/config.py)
+  "@config.callback", # a typer group callback (packages/benchhand/src/benchhand/cli/config.py)
+  "@debug.command",   # a typer command (packages/benchhand/src/benchhand/cli/debug.py)
+  "@debug.callback",  # a typer group callback (packages/benchhand/src/benchhand/cli/debug.py)
   "@model_validator", # called by pydantic when it builds the model (benchhand_contracts/checked.py)
   "@field_validator", # called by pydantic when it validates the field (benchhand-contracts/tests/test_checked.py)
+  "@case",            # a conformance case, registered in CASES and run by name (benchhand_provider/conformance)
 ]
 ignore_names = [
-  "pytestmark",         # read by pytest: a test module's marks (tests/fuzz)
-  "pytest_configure",   # a pytest hook (tests/fuzz/conftest.py)
-  "model_config",       # read by pydantic
-  "__getattr__",        # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
-  "exc_type",           # the arguments of __exit__
+  "pytestmark",          # read by pytest: a test module's marks (tests/fuzz)
+  "pytest_configure",    # a pytest hook (tests/fuzz/conftest.py)
+  "model_config",        # read by pydantic
+  "__getattr__",         # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
+  "__signature__",       # read by inspect.signature: the options of a generated read-only command (benchhand/cli/readonly.py)
+  "__annotations__",     # read by typing.get_type_hints: the same
+  "exc_type",            # the arguments of __exit__
   "exc",
   "tb",
-  "__getattr__",        # the module hook (PEP 562) that loads storage.setup on first use (storage/__init__.py)
-  "missing_ok",         # a test's stand-in for Path.unlink keeps its signature
-  "form_class",         # a pydantic field a test assigns
-  "inferred",           # a field of docs/architecture/reference-map.yaml entries, which tools/map reads by name
-  "remove_by",          # a feature flag's removal date (benchhand/flags.py), for its owner and the cleanup chore
-  "get_metadata",       # an OpenFeature provider method (benchhand/flag_provider.py), called by the SDK
-  "evaluation_context", # a parameter of the OpenFeature provider methods, which the file provider ignores
-  "evolve",             # ContractValidator's method (benchhand_contracts/validation.py), called by jsonschema
+  "__getattr__",         # the module hook (PEP 562) that loads storage.setup on first use (storage/__init__.py)
+  "missing_ok",          # a test's stand-in for Path.unlink keeps its signature
+  "form_class",          # a pydantic field a test assigns
+  "inferred",            # a field of docs/architecture/reference-map.yaml entries, which tools/map reads by name
+  "remove_by",           # a feature flag's removal date (benchhand/flags.py), for its owner and the cleanup chore
+  "get_metadata",        # an OpenFeature provider method (benchhand/flag_provider.py), called by the SDK
+  "evaluation_context",  # a parameter of the OpenFeature provider methods, which the file provider ignores
+  "http_error_30[1378]", # urllib redirect handler methods (tools/pins/pins/download.py), called by name by urllib
+  "response_class",      # http.client.HTTPConnection reads it to build its response (providers/environments/downloads.py)
+  "do_GET",              # http.server calls a handler's do_<METHOD> by name (tests serving pinned files)
+  "log_message",         # http.server's logging hook, silenced in the tests
+  "daemon_threads",      # socketserver.ThreadingMixIn reads it
+  "evolve",              # LegacyValidator.evolve (benchhand_contracts/_legacy_engine.py), called by jsonschema
+  "parent_schema",       # jsonschema-rs's KeywordValidator protocol names it (validation.py _XDimension); unused
+  "schema_path",         # the same protocol's third argument of a keyword's constructor
   # The profile digest (benchhand_core/cel/profile.py); called by the profile generator once bhn-8un lands and by
   # the CEL host (spec 002 B3).
   "profile_canonical_json",
@@ -201,6 +243,12 @@ omit = [
   "tools/probe/*",
   "tools/equiv/*",
 ]
+
+# The CI shards run on hosted and on self-hosted runners, whose checkouts sit at different absolute paths; `coverage
+# combine` maps both onto this checkout, so `check` reports the shards together.
+[tool.coverage.paths]
+packages = ["packages/", "*/benchhand-next/benchhand-next/packages/"]
+tools = ["tools/", "*/benchhand-next/benchhand-next/tools/"]
 
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

@@ -8,13 +8,14 @@ from pydantic import ConfigDict, Field
 from typing import Annotated
 
 
-class BenchhandLabelClaimVSha12ClaimJsonProvisional(ContractModel):
+class LabelClaim(ContractModel):
     """
     Provisional: a label claim, .benchhand/sealed/versions/<V>.<first 12 hex digits of manifest_sha256>.claim.json, which a seal writes beside its version folder .benchhand/sealed/versions/<V>/. It names the version by its version digest, the sha256 of the raw bytes of that folder's manifest.json, and the staged build it sealed by its build digest, the sha256 of the build's build.json in RFC 8785 canonical JSON. The two digests are different values. Two seals of one label write two claims with different file names, so a git merge keeps both, and two claims that name one label are a label collision. The user resolves a collision by deleting the losing claim in git; the other seal stands. A claim is derived from its version folder, and a version folder without its claim gets it from the next seal
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand label claim (<V>.<sha12>.claim.json), provisional",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]

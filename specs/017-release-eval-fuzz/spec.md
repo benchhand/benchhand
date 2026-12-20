@@ -743,8 +743,8 @@ On `main` at `18629243`:
   (`packages/benchhand-contracts/src/benchhand_contracts/tools/registry.json`) holds 17 tools, each with its input
   and output JSON Schema. No MCP server is on `main`; spec 014 specifies it. No companion UI is on `main`.
 - **Limits.** `benchhand_core.config.limit_owners.LIMIT_OWNERS` lists every module that declares limits.
-- **Sources.** Specs 001 to 016 hold 124 user stories, 512 acceptance scenarios, 257 edge cases, 1,047 FRs and 185
-  SCs. `docs/migration/issue-register.yaml` holds 247 entries, each with an acceptance text. `reference/skills/`
+- **Sources.** At `4eab4a7c`, specs 001 to 016 hold 124 user stories, 512 acceptance scenarios, 257 edge cases, 1,052
+  FRs and 185 SCs (measured by `just eval-inventory`). `docs/migration/issue-register.yaml` holds 247 entries, each with an acceptance text. `reference/skills/`
   holds 13 of the prototype's 15 skills, as 114 test modules and no `SKILL.md`.
 - **Agent hosts.** `tools/probe/run-headless.sh` runs Claude Code, Codex, OpenCode, Kiro and Pi headless against
   an MCP server, for the capability probe.

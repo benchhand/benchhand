@@ -74,15 +74,15 @@ def _check_refusals(version: VersionFacts, missing_cases: Sequence[MissingCase])
     for facts in version.expected_checks:
         found = facts.present or facts.check in CASE_CHECKS
         faults = (
-            (CHECK_MISSING, not facts.present and facts.check not in by_case),
-            (CHECK_UNBOUND, found and not facts.bound),
-            (CHECK_SEAL_UNVERIFIED, found and not facts.sealed),
-            (CHECK_INCOMPLETE, found and not facts.complete),
+            (not facts.present and facts.check not in by_case, _refusal(CHECK_MISSING, path, facts.check)),
+            (found and not facts.bound, _refusal(CHECK_UNBOUND, path, facts.check)),
+            (found and not facts.sealed, _refusal(CHECK_SEAL_UNVERIFIED, path, facts.check)),
+            (found and not facts.complete, _refusal(CHECK_INCOMPLETE, path, facts.check)),
         )
-        for code, fault in faults:
-            if fault and (code, facts.check) not in seen:
-                seen.add((code, facts.check))
-                yield _refusal(code, path, facts.check)
+        for fault, finding in faults:
+            if fault and (finding.code, facts.check) not in seen:
+                seen.add((finding.code, facts.check))
+                yield finding
     for case in dict.fromkeys(case.case for case in missing_cases):
         yield _refusal(CASE_MISSING, path, case)
 

@@ -5,8 +5,8 @@
 """An OpenFeature provider over a flagd-format flags.yaml: boolean flags only, read on every evaluation.
 
 The flagd provider (openfeature-provider-flagd) is not used: it imports the generated flagd gRPC stubs at
-load, so it pulls grpcio and protobuf into the install even in file mode. Bead bhn-2dm documents that option
-and when to switch to it.
+load, so it pulls grpcio and protobuf into the install even in file mode. What it offers, its measured
+install cost and when to switch to it: docs/feature-flags.md, section "The flagd provider option".
 
 A flag is served from ``flags.<key>`` as its ``defaultVariant``'s value when ``state`` is ENABLED. Anything
 else serves the caller's default, with an error code: a missing or unreadable file (GENERAL), YAML that

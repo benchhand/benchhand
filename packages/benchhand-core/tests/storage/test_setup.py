@@ -20,6 +20,9 @@ import yaml
 from benchhand_contracts import validate
 from benchhand_core import storage
 from benchhand_core.storage import ProjectLayout, SetupRefused, SetupResult
+from benchhand_core.storage.project_setup import SetupIntent
+
+_MANAGED = (".gitignore", ".gitattributes")
 
 _PRODUCT_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
 _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false")
@@ -283,3 +286,102 @@ def test_a_malformed_product_record_is_refused_with_the_reader_s_finding_and_not
     assert (project / "design/product.yaml").read_bytes() == product_before
     assert not (project / ".benchhand/.gitignore").exists()
     assert not (project / ".benchhand/.gitattributes").exists()
+
+
+# --- bhn-lrtf fix round 1: a setup held to what a reviewed plan consented to ---------------------------------
+
+
+def test_setup_with_an_intent_for_another_branch_refuses_before_it_writes(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+    refusal = _refusal(storage.setup(ProjectLayout(project), SetupIntent("release", _MANAGED)))
+
+    assert [finding.code for finding in refusal.findings] == ["storage.setup_changed"]
+    assert _stored(project).get("storage") is None
+    assert not (project / ".benchhand/.gitignore").exists()
+
+
+def test_setup_with_an_intent_for_no_main_line_never_records_one(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+
+    refusal = _refusal(storage.setup(ProjectLayout(project), SetupIntent(None, _MANAGED)))
+
+    assert [finding.code for finding in refusal.findings] == ["storage.setup_changed"]
+    assert _stored(project).get("storage") is None
+
+
+def test_setup_with_the_intent_it_was_planned_with_does_what_it_names(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+
+    result = _result(storage.setup(ProjectLayout(project), SetupIntent("trunk", _MANAGED)))
+
+    assert (result.main_line, result.restored) == ("trunk", _MANAGED)
+
+
+def test_setup_refuses_a_record_with_a_journal_before_it_restores_anything(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+    journal = project / ".benchhand/record-txn/journal"
+    journal.parent.mkdir(parents=True)
+    journal.write_bytes(b"{}")
+
+    refusal = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [finding.code for finding in refusal.findings] == ["record.transaction_open"]
+    assert journal.read_bytes() == b"{}"
+    assert _stored(project).get("storage") is None
+
+
+def test_a_record_gitignore_that_ignores_a_record_file_refuses_setup_naming_its_snapshot_path(
+    tmp_path: Path,
+) -> None:
+    """FR-071 (bhn-hbkqa): the record's own `.gitignore`, deep in `design/`, lands in the snapshot and outranks the
+    managed un-ignore rule there, so setup refuses before it writes anything."""
+    project = _project(tmp_path / "project", branch="trunk")
+    (project / "design/sources/cad").mkdir(parents=True)
+    (project / "design/sources/.gitignore").write_text("*.step\n")
+    (project / "design/sources/cad/bracket.step").write_text("ISO-10303-21;\n")
+    product_before = (project / "design/product.yaml").read_bytes()
+
+    refused = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [(f.code, f.severity.value, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "error",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/record/sources/cad/bracket.step. Nothing was written.",
+        )
+    ]
+    assert (project / "design/product.yaml").read_bytes() == product_before
+    assert not (project / ".benchhand/.gitignore").exists()
+    assert not (project / ".benchhand/.gitattributes").exists()
+
+
+def test_a_record_gitignore_that_ignores_no_record_file_lets_setup_run(tmp_path: Path) -> None:
+    project = _project(tmp_path / "project", branch="trunk")
+    (project / "design/sources").mkdir()
+    (project / "design/sources/.gitignore").write_text("*.FCBak\n")
+
+    outcome = _result(storage.setup(ProjectLayout(project)))
+
+    assert outcome.main_line == "trunk"
+
+
+def test_a_rule_that_ignores_the_next_version_s_manifest_refuses_setup(tmp_path: Path) -> None:
+    """P2 (hbkqab r1): setup plans the next version's `manifest.json` and `build.json` as the seal does, so a rule
+    in `sealed/versions/` that hides every version's manifest refuses it before it writes."""
+    project = _project(tmp_path / "project", branch="trunk")
+    (project / ".benchhand/sealed/versions").mkdir(parents=True)
+    (project / ".benchhand/sealed/versions/.gitignore").write_text("*/manifest.json\n")
+    product_before = (project / "design/product.yaml").read_bytes()
+
+    refused = _refusal(storage.setup(ProjectLayout(project)))
+
+    assert [(f.code, f.message) for f in refused.findings] == [
+        (
+            "ignores.shadowed",
+            "Git ignores files the version would track, despite the managed exceptions: "
+            ".benchhand/sealed/versions/v1/manifest.json. Nothing was written.",
+        )
+    ]
+    assert (project / "design/product.yaml").read_bytes() == product_before
+    assert not (project / ".benchhand/.gitignore").exists()

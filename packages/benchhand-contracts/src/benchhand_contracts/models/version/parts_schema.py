@@ -8,13 +8,14 @@ from pydantic import ConfigDict, Field
 from typing import Annotated
 
 
-class VersionPartsArgumentsProvisional(ContractModel):
+class VersionPartsInput(ContractModel):
     """
     Provisional: the arguments of version.parts, which reads a sealed version and writes nothing (spec 003, FR-054). Without version it reads the latest sealed version; with pn it reads that one part. The root carries the VersionPartsTool descriptor, and the payload is VersionPartsPayload
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="version.parts arguments, provisional",
         populate_by_name=True,
     )
     version: Annotated[str | None, Field(pattern="^v[1-9][0-9]*$")] = None

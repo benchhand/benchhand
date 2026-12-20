@@ -148,7 +148,7 @@ In diagram 1.
 | `regime` | `enum iso\|asme` | yes |  |
 | `general_tolerance` | `number or string or fact_unknown` | yes | The general tolerance a drawing states for dimensions without their own: a linear value in mm or a standard label such as ISO 2768-m. A tunable, so it defaults to ISO 2768-m and the user changes it. Unknown, with the open question that would settle it, is also valid; validation refuses a drawing while it is unknown |
 | `license` | `object` | no | Explicit SPDX license expressions approved for the product's hardware and documentation, such as CERN-OHL-S-2.0 or (MIT OR Apache-2.0); omitted means not recorded. The expression's shape is meant to be checked (identifiers, LicenseRef-, +, WITH, AND, OR, parentheses) but bundles no SPDX license list, so an unlisted identifier such as CERN-OHL-S passes |
-| `identity` | `object` | no | Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) |
+| `identity` | `object` | no | Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) |
 | `flow` | `object` | yes |  |
 | `build_volume` | `object` | no | A printer envelope for the legacy build-volume diagnostic. The sizes are facts about the machine, not tunables, so they have no default: they come from the active capability profile's envelope. Margin is a tunable. Fitting it is not printability; a capability profile's envelope and an approved orientation govern manufacturability |
 | `design` | `object` | no | Product-wide design rules |
@@ -177,6 +177,7 @@ In diagram 1.
 | `maker` | `line` | no | The manufacturer or author, in one field |
 | `contact` | `line` | no | How to reach the maker |
 | `licensor` | `line` | no | Who grants the license terms |
+| `legal_owner` | `line` | no | The organisation that legally owns the product, the legal owner of an ISO 7200 title block. The owner sets it for each project; it may differ from the maker and the licensor |
 
 ### `product.build_volume`
 
@@ -460,6 +461,18 @@ What the release claims (spec 001, FR-073): the revision it issues, which every 
 | `revision` | `revision` | yes |  |
 | `claims_trial_evidence` | `boolean` | yes |  |
 
+### `fea`
+
+In diagram 4.
+
+Whether and how FEA runs, the shape agreed with package A. mode is required when enabled. fast escalates a case to accurate when the fast result lies within fast_band_pct of its criterion limit, |limit - result| / limit x 100 <= fast_band_pct; without fast_band_pct, the analysis uses its measured default band, twice the worst-case bias.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `enabled` | `boolean` | yes |  |
+| `mode` | `enum fast\|accurate` | no |  |
+| `fast_band_pct` | `number` | no |  |
+
 ### `profile`
 
 In diagram 4.
@@ -476,18 +489,6 @@ The user's answers to the project-start questions , recorded at INTENT with the 
 | `storage_results_in_git` | `boolean` | no | Whether generated results are tracked in git, the prototype's two-state storage answer. Superseded by storage.sealed_binaries, spec 003's storage choice: recording no longer writes it, so it has no default, and the field stays only so a record that holds it still validates (spec 005, FR-087) |
 | `asked` | `enum user\|asked-accepted-default by key` | no | How each project-start question was settled, keyed by its field path below flow.profile (fea, stack_up, processes/fdm/orientation, processes/fdm/pip_clearance_mm/xy, ...) |
 | `processes` | `object` | yes |  |
-
-### `fea`
-
-In diagram 4.
-
-Whether and how FEA runs, the shape agreed with package A. mode is required when enabled. fast escalates a case to accurate when the fast result lies within fast_band_pct of its criterion limit, |limit - result| / limit x 100 <= fast_band_pct; without fast_band_pct, the analysis uses its measured default band, twice the worst-case bias.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `enabled` | `boolean` | yes |  |
-| `mode` | `enum fast\|accurate` | no |  |
-| `fast_band_pct` | `number` | no |  |
 
 ### `profile.processes`
 

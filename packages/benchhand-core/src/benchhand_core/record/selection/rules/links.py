@@ -56,9 +56,7 @@ def _service_links(service: part_schema.Service, loads: Mapping[str, set[str]]) 
     return found
 
 
-def part_links(
-    part: part_schema.BenchhandPartRecordDesignPartsPnPartYaml, loads: Mapping[str, set[str]]
-) -> set[str]:
+def part_links(part: part_schema.Part, loads: Mapping[str, set[str]]) -> set[str]:
     """The requirement ids a part's intent names: its functions, component functions, critical surfaces, route
     operations and service, with the requirements of the use-case `loads` the service names."""
     intent = part.intent

@@ -54,7 +54,7 @@ flowchart LR
   subgraph workspace["uv workspace: packages/*"]
     benchhand["benchhand<br/>CLI: version, record migrate (flag off)<br/>requires-python >=3.12"]:::impl
     core["benchhand-core<br/>record and job services<br/>requires-python >=3.12"]:::impl
-    contracts["benchhand-contracts<br/>generated models and validators<br/>requires-python >=3.12"]:::impl
+    contracts["benchhand-contracts<br/>generated models and validators<br/>requires-python >=3.11"]:::impl
     provider["benchhand-provider<br/>empty stub<br/>requires-python >=3.11"]:::impl
     sdk["benchhand-sdk<br/>empty stub, no dependencies<br/>requires-python >=3.11"]:::impl
   end
@@ -62,7 +62,7 @@ flowchart LR
   typer["typer >=0.15"]:::ext
   pyyaml["pyyaml >=6.0"]:::ext
   pydantic["pydantic >=2.9"]:::ext
-  validation["jsonschema >=4.23<br/>referencing >=0.35<br/>regress >=2026.9"]:::ext
+  validation["jsonschema >=4.23<br/>referencing >=0.35<br/>jsonschema-rs >=0.66"]:::ext
 
   benchhand -->|"imported, by record migrate"| core
   benchhand --> typer

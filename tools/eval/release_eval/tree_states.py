@@ -11,7 +11,8 @@ the same state.
 F6 damages the copy with plain file operations: it truncates a file at an offset, makes one unreadable
 (``chmod 000``), empties one, replaces one with a folder, leaves a stale ``.benchhand/lock`` whose holder was
 killed, or leaves a half-written temporary file beside its target. The copy first gets a current recheck stamp,
-so an undamaged verify passes and a damaged stamp can't hide behind a missing one. The recheck tools read git
+with the approved gate decision whose assessment it records, so an undamaged verify passes and a damaged stamp
+can't hide behind a missing one. The recheck tools read git
 blobs, so a damage to a record file in the working tree never reaches them: the content damages go to the stamp,
 the one file they read from the working tree, and a half-written temporary file goes beside a record file, where
 they list it as a stray file. A call that changes a damaged file loses data, and a public passing verdict over a
@@ -39,14 +40,27 @@ import subprocess
 import sys
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
+from benchhand_contracts import EvidenceAssessment, Finding
+from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_contracts.models.record.recheck_stamp_schema import (
-    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+    RecheckStamp,
 )
+from benchhand_core.recheck.git import GitRefusal, RecheckGit
+from benchhand_core.recheck.stamp import (
+    assessment_sha256,
+    pinned_assessment,
+    read_pinned_blobs,
+    reformed_assessment,
+)
+from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.formats import parse_yaml
+from benchhand_core.record.model import Decision
+from benchhand_core.record.store import save_decision
 from hypothesis import strategies as st
 
 from release_eval.boundary import Caller, ProjectCopies, call_results, first_code, worst
@@ -70,6 +84,13 @@ LOCK_FILE = ".benchhand/lock"
 """The project lock's file (spec 003 FR-069)."""
 STAMP_FILE = ".benchhand/recheck.json"
 """The recheck stamp, the one file the recheck tools read from the working tree: their other inputs are git blobs."""
+STAMP_VERSION = "v1"
+STAMP_DECISION = "DR-099"
+"""The approved gate decision a planted stamp names, staged in the copy with the digest of the assessment."""
+SEALED_MANIFEST = f"hw/versions/{STAMP_VERSION}/manifest.json"
+SEALED_MANIFEST_BYTES = b'{\n "files": {},\n "parts": {},\n "version": "v1"\n}'
+"""The version a planted stamp binds, and the sealed manifest the copy stages for it: verify checks the stamp's
+version digest against the sha256 of that file in the index."""
 READ_FILES = frozenset({STAMP_FILE})
 """The files whose damage reaches a runnable tool, so a passing verdict over one is wrong."""
 GIT_FOLDER = ".git"
@@ -214,27 +235,85 @@ def damage_tree(scratch_root: Path, root: Path, damage: Damage) -> None:
         target.mkdir()
 
 
+def stage_sealed_manifest(scratch_root: Path, root: Path) -> str:
+    """Stage the sealed manifest.json of ``STAMP_VERSION`` in the copy, which verify hashes to bind the stamp's
+    version digest, and return its sha256."""
+    target = resolve_in_scratch(scratch_root, root / SEALED_MANIFEST)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(SEALED_MANIFEST_BYTES)
+    git(root, "add", SEALED_MANIFEST)
+    # The tree objects and the index's tree cache that the recheck tools' own write-tree would add: a refused call
+    # must leave .git as it found it (O5).
+    git(root, "write-tree")
+    return hashlib.sha256(SEALED_MANIFEST_BYTES).hexdigest()
+
+
+def _stage_gate_decision(root: Path, evidence_sha256: str) -> None:
+    """Stage ``STAMP_DECISION``: the approved ground gate decision of ``STAMP_VERSION`` with ``evidence_sha256``.
+    Its transition leads to intent, not to the seed's stage, so ``recheck.stamp`` still finds no staged decision."""
+    front = GateDecision.model_validate(
+        {
+            "id": STAMP_DECISION,
+            "kind": "gate",
+            "title": "The ground gate",
+            "date": "2026-12-10",
+            "status": "approved",
+            "gate": "ground",
+            "stage": "ground",
+            "version": STAMP_VERSION,
+            "transition": {"from": "ground", "to": "intent"},
+            "evidence_sha256": evidence_sha256,
+        }
+    )
+    save_decision(root, Decision(slug="ground-gate", front=front, body="Approved.\n"))
+    git(root, "add", "design/decisions")
+
+
+def _reformed(root: Path) -> EvidenceAssessment:
+    """The assessment verify re-forms from the copy's index for ``STAMP_DECISION``, on today's date."""
+    reader = RecheckGit(root)
+    snapshot = reader.capture_staged("design", sealed_folders=SEALED_ROOTS)
+    if isinstance(snapshot, GitRefusal):
+        raise RuntimeError(f"the seed copy can't be captured: {snapshot.code}")
+    blobs = read_pinned_blobs(reader, snapshot.files, snapshot.sealed_files)
+    if isinstance(blobs, Finding):
+        raise RuntimeError(f"the seed copy's blobs can't be read: {blobs.code}: {blobs.message}")
+    formed = reformed_assessment(blobs, STAMP_DECISION, pinned_assessment, date.today())
+    if formed is None:
+        raise RuntimeError("the seed copy's evidence assessment can't be formed")
+    return formed[0]
+
+
 def plant_stamp(scratch_root: Path, root: Path) -> None:
     """Write a recheck stamp that is current for the copy's staged record, so verify passes on it: its manifest is
-    the index's design/ files, each by its blob id and the sha256 of its bytes."""
+    the index's design/ files, each by its blob id and the sha256 of its bytes, and its version digest is that of
+    the sealed manifest.json it stages. Verify re-forms the assessment, so the copy gets ``STAMP_DECISION``, which
+    approves the assessment of ``STAMP_VERSION`` by its digest, and the stamp records that assessment."""
+    version_sha256 = stage_sealed_manifest(scratch_root, root)
+    _stage_gate_decision(root, "0" * 64)
+    assessment = _reformed(root)
+    # On this seed the assessment is the same whatever digest the decision records, so restaging the decision
+    # with it keeps the assessment; were that ever not so, an undamaged verify would fail as stale.
+    _stage_gate_decision(root, assessment_sha256(assessment))
+    git(root, "write-tree")  # the tree objects the recheck tools' own write-tree would add (O5)
     manifest = {}
     for line in git(root, "ls-files", "-s", "-z", "--", "design").split("\0"):
         if line:
             fields, path = line.split("\t", 1)
-            digest = hashlib.sha256((root / path).read_bytes()).hexdigest()
-            manifest[path] = {"blob": fields.split()[1], "sha256": digest}
+            file_sha256 = hashlib.sha256((root / path).read_bytes()).hexdigest()
+            manifest[path] = {"blob": fields.split()[1], "sha256": file_sha256}
     stage = parse_yaml((root / "design/product.yaml").read_text(encoding="utf-8"))["flow"]["stage"]
     stamp = RecheckStamp.model_validate(
         {
             "stage": stage,
-            "gate": "fuzz",
-            "decision": "DR-099",
+            "gate": "ground",
+            "decision": STAMP_DECISION,
             "transition": {"from": "ground", "to": "intent"},
-            "version": "v1",
-            "manifest_sha256": "0" * 64,
+            "version": STAMP_VERSION,
+            "manifest_sha256": version_sha256,
             "manifest": manifest,
-            "expected_sha256": "0" * 64,
-            "assessment_sha256": "0" * 64,
+            "expected_sha256": assessment.expected_sha256,
+            "assessment_sha256": assessment_sha256(assessment),
         }
     )
     target = resolve_in_scratch(scratch_root, root / STAMP_FILE)
@@ -262,6 +341,14 @@ class TreeDamage:
         return Prepared(kept, pass_is_wrong=any(file in READ_FILES for file in kept))
 
 
+def drawable_content_damages() -> frozenset[DamageKind]:
+    """The content damages that exist on this machine. `unreadable` is `chmod 000`, which root reads through, so a run
+    as root (the self-hosted pool) draws the others only."""
+    if os.geteuid() == 0:
+        return CONTENT_DAMAGES - {DamageKind.unreadable}
+    return CONTENT_DAMAGES
+
+
 def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.SearchStrategy[Any]:
     """F6's random combinations: one family, and one to six damages, each on its own file. A damage is drawn only
     where it reaches what the recheck tools read, as the matrix does: a content damage to the stamp, a temporary
@@ -271,7 +358,11 @@ def damage_combinations(families: Iterable[str], files: Iterable[str]) -> st.Sea
     offset = st.integers(0, OFFSET_LIMIT)
     damage = st.one_of(
         st.fixed_dictionaries(
-            {"kind": st.sampled_from(sorted(CONTENT_DAMAGES)), "file": st.just(STAMP_FILE), "offset": offset}
+            {
+                "kind": st.sampled_from(sorted(drawable_content_damages())),
+                "file": st.just(STAMP_FILE),
+                "offset": offset,
+            }
         ),
         st.fixed_dictionaries(
             {

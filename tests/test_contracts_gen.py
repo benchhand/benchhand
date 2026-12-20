@@ -18,17 +18,19 @@ import subprocess
 import sys
 import threading
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 import pytest
-from benchhand_contracts import ContractViolation, validate, violations
+from ajv_support import ajv_calls, run_ajv
+from benchhand_contracts import ContractViolation, validate, validation, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
+from buf_support import needs_buf
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import drift, generate, publish
-from contracts_gen.python_models import write_python
+from contracts_gen.generate import drift, generate, generate_from_schemas, publish
+from contracts_gen.python_models import PythonGenerationError, write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
     DOCS_OUT,
@@ -38,11 +40,14 @@ from contracts_gen.sources import (
     REPO_ROOT,
     SCHEMAS_OUT,
     TYPESCRIPT_OUT,
+    Contract,
     ContractSourceError,
     load_contracts,
     markdown_prose,
+    write_class_named,
 )
 from contracts_gen.typescript import write_typescript
+from pydantic import RootModel
 
 NODE_READY = (
     shutil.which("node") is not None
@@ -153,6 +158,134 @@ def test_load_contracts_discovers_every_schema_file(schemas_dir: Path) -> None:
         "provider/manifest.schema.json",
         f"{SYNTHETIC_DIR}/widget.schema.json",
     } <= set(rel_paths)
+
+
+def _write_files(schemas_dir: Path, bodies: dict[str, dict[str, Any]]) -> None:
+    """One ``generator-test/<name>.schema.json`` per entry; the body adds to an empty object schema."""
+    for name, body in bodies.items():
+        schema = {
+            **NEW_SCHEMA,
+            "$id": NEW_ID.replace("widget", name),
+            "properties": {},
+            "required": [],
+            **body,
+        }
+        (schemas_dir / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema))
+
+
+def _write_pair(schemas_dir: Path, *, second_ref: str) -> None:
+    """``generator-test/first`` refers to ``second``'s ``Other``; ``second`` refers to ``second_ref``."""
+    _write_files(
+        schemas_dir,
+        {
+            "first": {
+                "$defs": {"Mine": {"$ref": "second.schema.json#/$defs/Other"}, "Plain": {"type": "string"}}
+            },
+            "second": {"$defs": {"Other": {"$ref": second_ref}, "Plain": {"type": "string"}}},
+        },
+    )
+
+
+def _file(name: str) -> str:
+    return f"{SYNTHETIC_DIR}/{name}.schema.json"
+
+
+def test_load_contracts_refuses_a_cross_file_ref_cycle_and_names_both_schemas(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
+    first, second = _file("first"), _file("second")
+    with pytest.raises(ContractSourceError) as exc:
+        load_contracts(schemas_dir)
+    assert str(exc.value) == (
+        f"{first} and {second} refer to each other in a $ref cycle "
+        f"({first}#/$defs/Mine -> {second}#/$defs/Other -> {first}#/$defs/Mine)"
+    )
+
+
+def test_a_three_file_ref_cycle_is_printed_as_its_path(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"$defs": {"A": {"$ref": "b.schema.json#/$defs/B"}}},
+            "b": {"$defs": {"B": {"$ref": "c.schema.json#/$defs/C"}}},
+            "c": {"$defs": {"C": {"$ref": "a.schema.json#/$defs/A"}}},
+        },
+    )
+    a, b, c = _file("a"), _file("b"), _file("c")
+    with pytest.raises(ContractSourceError) as exc:
+        load_contracts(schemas_dir)
+    assert str(exc.value) == (
+        f"{a}, {b} and {c} refer to each other in a $ref cycle "
+        f"({a}#/$defs/A -> {b}#/$defs/B -> {c}#/$defs/C -> {a}#/$defs/A)"
+    )
+
+
+def test_a_cross_file_ref_cycle_through_a_property_pointer_is_refused(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"properties": {"x": {"$ref": "b.schema.json#/properties/y"}}},
+            "b": {"properties": {"y": {"$ref": "a.schema.json#/properties/x"}}},
+        },
+    )
+    with pytest.raises(ContractSourceError, match="refer to each other in a .ref cycle"):
+        load_contracts(schemas_dir)
+
+
+def test_refs_to_terminal_leaves_in_each_other_are_not_a_cycle(schemas_dir: Path) -> None:
+    _write_files(
+        schemas_dir,
+        {
+            "a": {
+                "properties": {"leaf": {"type": "string"}, "use": {"$ref": "b.schema.json#/properties/leaf"}}
+            },
+            "b": {
+                "properties": {"leaf": {"type": "string"}, "use": {"$ref": "a.schema.json#/properties/leaf"}}
+            },
+        },
+    )
+    assert {_file("a"), _file("b")} <= {c.rel_path for c in load_contracts(schemas_dir)}
+
+
+def test_a_ref_string_inside_instance_data_is_not_an_edge(schemas_dir: Path) -> None:
+    back = {"$ref": "a.schema.json#/$defs/A"}
+    _write_files(
+        schemas_dir,
+        {
+            "a": {"$defs": {"A": {"$ref": "b.schema.json#/$defs/B"}}},
+            "b": {
+                "$defs": {
+                    "B": {
+                        "type": "object",
+                        "examples": [back],
+                        "default": back,
+                        "const": back,
+                        "enum": [back],
+                    }
+                }
+            },
+        },
+    )
+    assert {_file("a"), _file("b")} <= {c.rel_path for c in load_contracts(schemas_dir)}
+
+
+def test_a_cross_file_ref_cycle_fails_before_datamodel_codegen_runs(
+    schemas_dir: Path, tmp_path: Path
+) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Mine")
+    out_root = tmp_path / "out"
+    with pytest.raises(ContractSourceError, match="refer to each other in a .ref cycle"):
+        generate_from_schemas(schemas_dir, out_root)
+    assert not out_root.exists()
+
+
+def test_files_that_refer_to_each_other_without_a_definition_cycle_load(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="first.schema.json#/$defs/Plain")
+    assert f"{SYNTHETIC_DIR}/second.schema.json" in [c.rel_path for c in load_contracts(schemas_dir)]
+
+
+def test_a_definition_that_refers_to_itself_within_one_file_loads(schemas_dir: Path) -> None:
+    _write_pair(schemas_dir, second_ref="#/$defs/Other")
+    assert f"{SYNTHETIC_DIR}/second.schema.json" in [c.rel_path for c in load_contracts(schemas_dir)]
 
 
 def test_load_contracts_refuses_an_absolute_ref(schemas_dir: Path) -> None:
@@ -287,6 +420,164 @@ def test_python_models_cover_a_new_schema_without_generator_changes(
         ) == {"part": "LMP-0003", "notes": notes}
         with pytest.raises(ValueError, match="Extra inputs"):
             widget.model_validate({"part": "LMP-0003", "colour": "red"})
+    finally:
+        for name in [name for name in sys.modules if name.startswith("generated_models")]:
+            del sys.modules[name]
+
+
+# A provisional root of the synthetic contract, whose prose title differs from its TypeSpec name.
+GADGET_TYPESPEC = f"""import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget/")
+namespace GeneratorTest.Widget;
+
+/** Provisional: a gadget. */
+@summary("benchhand gadget, provisional")
+@id("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model Gadget {{
+  part: PartNumber;
+}}
+
+@pattern("^[A-Z]{{3}}-[0-9]{{4}}$")
+scalar PartNumber extends string;
+
+@@example(Gadget, #{{ part: "LMP-0003" }});
+"""
+WIDGET_PATH = f"{SYNTHETIC_DIR}/widget.schema.json"
+
+
+@needs_node
+def test_a_generated_root_class_takes_the_typespec_name_and_the_schema_keeps_its_title(
+    contracts_dir: Path, tmp_path: Path
+) -> None:
+    _write_widget(contracts_dir, GADGET_TYPESPEC)
+    schemas, named = tmp_path / "schemas", tmp_path / "named"
+    emitted = write_published_schemas(contracts_dir, schemas)
+    assert emitted.root_names[WIDGET_PATH] == "Gadget"
+    widget = [contract for contract in load_contracts(schemas) if contract.rel_path == WIDGET_PATH]
+    write_class_named(widget, emitted.root_names, named)
+    write_python(widget, named, tmp_path / "models")
+    write_typescript(widget, schemas, tmp_path / "ts", named)
+
+    python = (tmp_path / "models" / "generator_test" / "widget_schema.py").read_text()
+    types = (tmp_path / "ts" / SYNTHETIC_DIR / "widget.ts").read_text()
+    assert re.findall(r"^class (\w+)\(", python, re.M) == ["Gadget"]
+    assert re.findall(r"^export (?:type|interface|enum) (\w+)\b", types, re.M) == ["PartNumber", "Gadget"]
+    published = json.loads((schemas / WIDGET_PATH).read_text())
+    assert (published["title"], published["x-status"]) == ("benchhand gadget, provisional", "provisional")
+    # The validator is compiled from the published schema, so it keeps the published title.
+    assert (
+        '"title":"benchhand gadget, provisional"'
+        in (tmp_path / "ts" / SYNTHETIC_DIR / "widget.validate.js").read_text()
+    )
+
+
+def test_a_root_name_that_a_defs_class_would_also_take_is_refused(tmp_path: Path) -> None:
+    schema = {
+        "$id": "https://benchhand.github.io/benchhand/contracts/demo/size.schema.json",
+        "$defs": {"size_unit": {}},
+    }
+    with pytest.raises(ContractSourceError, match="SizeUnit would name the same class as \\$defs/size_unit"):
+        write_class_named(
+            [Contract("demo/size.schema.json", schema)], {"demo/size.schema.json": "SizeUnit"}, tmp_path
+        )
+
+
+def test_a_root_class_the_generator_numbers_against_a_class_of_another_file_is_refused(
+    tmp_path: Path,
+) -> None:
+    # The case of record/decision's root named Decision: common's $defs/decision takes the class name Decision,
+    # so datamodel-codegen numbers the oneOf root (Decision3). No local $defs name collides with it.
+    base = "https://benchhand.github.io/benchhand/contracts/demo"
+    common = {
+        "$id": f"{base}/common.schema.json",
+        "title": "DemoCommon",
+        "$defs": {"decision": {"type": "string"}},
+    }
+    decision = {
+        "$id": f"{base}/decision.schema.json",
+        "title": "benchhand decision, provisional",
+        "type": "object",
+        "properties": {"id": {"$ref": "common.schema.json#/$defs/decision"}},
+        "oneOf": [{"$ref": "#/$defs/gate"}, {"$ref": "#/$defs/design"}],
+        "$defs": {
+            "gate": {"type": "object", "properties": {"g": {"type": "string"}}},
+            "design": {"type": "object", "properties": {"d": {"type": "string"}}},
+        },
+    }
+    contracts = [Contract("demo/common.schema.json", common), Contract("demo/decision.schema.json", decision)]
+    names = {"demo/common.schema.json": "DemoCommon", "demo/decision.schema.json": "Decision"}
+    write_class_named(contracts, names, tmp_path / "named")
+
+    with pytest.raises(PythonGenerationError, match=r"class is Decision\d+, not its TypeSpec name Decision"):
+        write_python(contracts, tmp_path / "named", tmp_path / "models", names)
+
+
+def _synthetic_schema(name: str, body: dict[str, Any]) -> dict[str, Any]:
+    base = f"https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/{name}.schema.json"
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$id": base,
+        "x-version": "1.0.0",
+        **body,
+    }
+
+
+# A contract whose own root is a oneOf, so datamodel-codegen gives it a root model, and a $defs scalar beside it.
+STAMP_SCHEMA = _synthetic_schema(
+    "stamp",
+    {
+        "title": "synthetic stamp",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {"tool": {"type": "string"}, "digest": {"$ref": "#/$defs/Digest"}},
+        "oneOf": [{"required": ["tool"]}, {"required": ["digest"]}],
+        "$defs": {"Digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"}},
+    },
+)
+# A contract that references the stamp's file root and its $defs scalar.
+HOLDER_SCHEMA = _synthetic_schema(
+    "holder",
+    {
+        "title": "synthetic holder",
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "stamp": {"$ref": "stamp.schema.json"},
+            "digest": {"$ref": "stamp.schema.json#/$defs/Digest"},
+        },
+    },
+)
+
+
+def test_python_models_keep_a_contract_root_that_another_contract_references(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schemas = tmp_path / "schemas"
+    (schemas / SYNTHETIC_DIR).mkdir(parents=True)
+    for name, schema in (("stamp", STAMP_SCHEMA), ("holder", HOLDER_SCHEMA)):
+        (schemas / SYNTHETIC_DIR / f"{name}.schema.json").write_text(json.dumps(schema, indent=2))
+    out = tmp_path / "out" / "generated_models"
+    write_python(load_contracts(schemas), schemas, out)
+    monkeypatch.syspath_prepend(str(out.parent))
+    try:
+        stamp = importlib.import_module(f"generated_models.{SYNTHETIC_PACKAGE}.stamp_schema")
+        holder = importlib.import_module(
+            f"generated_models.{SYNTHETIC_PACKAGE}.holder_schema"
+        ).SyntheticHolder
+        branches = (stamp.SyntheticStamp1, stamp.SyntheticStamp2)
+        # The referenced file root stays written in its own module, as it is when nothing references it.
+        assert issubclass(stamp.SyntheticStamp, RootModel)
+        assert get_args(stamp.SyntheticStamp.model_fields["root"].annotation) == branches
+        # The holder still inlines it, and the $defs scalar still collapses to a plain str, with no RootModel.
+        assert get_args(holder.model_fields["stamp"].annotation) == (*branches, type(None))
+        assert holder.model_fields["digest"].annotation == str | None
+        assert not hasattr(stamp, "Digest")
     finally:
         for name in [name for name in sys.modules if name.startswith("generated_models")]:
             del sys.modules[name]
@@ -512,15 +803,13 @@ def test_adding_a_schema_leaves_the_other_validators_unchanged(schemas_dir: Path
 
 
 @needs_node
-def test_ajv_validators_accept_examples_and_reject_fixtures(tmp_path: Path) -> None:
+def test_ajv_validators_accept_examples_and_reject_fixtures() -> None:
     """The generated ESM validators load in Node and agree with the Python fixtures."""
     examples_root = REPO_ROOT / EXAMPLES_OUT
     script = """
-import { readFileSync } from "node:fs";
-const [modulePath, fixturePath] = process.argv.slice(2);
-const validators = await import(modulePath);
+const validators = await import(cases.module);
 const results = [];
-for (const testCase of JSON.parse(readFileSync(fixturePath, "utf8")).cases) {
+for (const testCase of JSON.parse(readFileSync(cases.fixture, "utf8")).cases) {
   const name = "validate" + (testCase.schema_id.split("#/$defs/")[1] ?? "");
   const check = validators[name];
   results.push({
@@ -531,17 +820,12 @@ for (const testCase of JSON.parse(readFileSync(fixturePath, "utf8")).cases) {
 }
 console.log(JSON.stringify(results));
 """
-    runner = tmp_path / "run.mjs"
-    runner.write_text(script)
     fixtures = sorted(examples_root.rglob("*.examples.json"))
     assert fixtures
     for fixture in fixtures:
         stem = fixture.relative_to(examples_root).as_posix().removesuffix(".examples.json")
         module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
-        output = subprocess.run(
-            ["node", str(runner), module.as_uri(), str(fixture)], capture_output=True, text=True, check=True
-        ).stdout
-        for result in json.loads(output):
+        for result in run_ajv(script, {"module": module.as_uri(), "fixture": str(fixture)}):
             assert all(result["valid"]), result
             assert not any(result["invalid"]), result
 
@@ -566,11 +850,27 @@ _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "IdempotencyKey", "k" * 129, False),
     ("jobs/job", "IdempotencyKey", ".seal", False),
     ("jobs/job", "IdempotencyKey", "seal key", False),
-    # Spec 004 FR-048: only version.seal and release.package start their own kinds.
+    # Spec 004 FR-048: only version.seal and release.package start their own kinds, and spec 016 FR-061 adds a
+    # build's parent and child kinds.
     ("jobs/job", "OwnToolJobKind", "version/seal", True),
     ("jobs/job", "OwnToolJobKind", "release/package", True),
+    ("jobs/job", "OwnToolJobKind", "model/build", True),
+    ("jobs/job", "OwnToolJobKind", "kernel/build_parts", True),
+    ("jobs/job", "OwnToolJobKind", "kernel/build_assemble", True),
+    ("jobs/job", "OwnToolJobKind", "kernel/build-parts", False),
     ("jobs/job", "OwnToolJobKind", "collision/sweep", False),
     ("jobs/job", "OwnToolJobKind", "version.seal", False),
+    # The two child kinds hold an underscore, so JobKind admits one (spec 016 FR-061; #716 r1 P2 1).
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "kernel/build_parts"}, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "kernel/build_assemble"}, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "_kernel/build"}, False),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "Kernel/build_parts"}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "kind": "kernel/build_parts"}, True),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "kind": "kernel/build_assemble"}, True),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "kind": "kernel/build parts"}, False),
+    ("jobs/tools", "JobStartInput", {"kind": "kernel/build_parts", "arguments": {}}, True),
+    ("jobs/tools", "JobStartInput", {"kind": "kernel/build_assemble", "arguments": {}}, True),
+    ("jobs/tools", "JobStartInput", {"kind": "kernel/build parts", "arguments": {}}, False),
     ("jobs/job", "ReRunCall", {"tool": "version.parts", "arguments": {"version": "v3"}}, True),
     ("jobs/job", "ReRunCall", {"tool": "Version.Parts", "arguments": {}}, False),
     ("jobs/job", "ReRunCall", {"tool": "version.parts", "arguments": []}, False),
@@ -654,22 +954,14 @@ def _python_accepts(stem: str, name: str, instance: Any) -> bool:
 
 
 @needs_node
-def test_python_and_ajv_validators_agree_on_edge_cases(tmp_path: Path) -> None:
-    # json.dumps writes NaN and Infinity as the JavaScript literals, so the cases are a JS expression.
-    modules = {stem: (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri() for stem, *_ in EDGE_CASES}
-    cases = json.dumps([[modules[stem], name, instance] for stem, name, instance, _ in EDGE_CASES])
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const cases = {cases};\n"
-        "const results = [];\n"
-        "for (const [module, name, value] of cases) {\n"
-        "  results.push((await import(module))['validate' + name](value));\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+def test_python_and_ajv_validators_agree_on_edge_cases() -> None:
+    # The cases hold NaN and Infinity, which the helper carries across.
+    calls = [
+        (REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js", f"validate{name}", instance)
+        for stem, name, instance, _ in EDGE_CASES
+    ]
     expected = [valid for *_, valid in EDGE_CASES]
-    assert json.loads(output) == expected
+    assert ajv_calls(calls) == expected
     assert [_python_accepts(stem, name, instance) for stem, name, instance, _ in EDGE_CASES] == expected
 
 
@@ -691,23 +983,20 @@ LONE_SURROGATE_CASES: list[tuple[str, str, Any, str]] = [
 
 
 @needs_node
-def test_both_validators_refuse_a_lone_surrogate_at_the_same_place(tmp_path: Path) -> None:
+def test_both_validators_refuse_a_lone_surrogate_at_the_same_place() -> None:
     cases = []
     for stem, fragment, instance, _ in LONE_SURROGATE_CASES:
         name = "validate" + fragment.removeprefix("#/$defs/")
         cases.append([(REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js").as_uri(), name, instance])
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const cases = {json.dumps(cases)};\n"
-        "const results = [];\n"
-        "for (const [module, name, value] of cases) {\n"
-        "  const check = (await import(module))[name];\n"
-        "  results.push([check(value), check.errors.map((e) => [e.keyword, e.instancePath])]);\n"
-        "}\n"
-        "console.log(JSON.stringify(results));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
+    script = """
+const results = [];
+for (const [module, name, value] of cases) {
+  const check = (await import(module))[name];
+  results.push([check(value), check.errors.map((e) => [e.keyword, e.instancePath])]);
+}
+console.log(JSON.stringify(results));
+"""
+    assert run_ajv(script, cases) == [[False, [["i-json", pointer]]] for *_, pointer in LONE_SURROGATE_CASES]
     # Python ends the pointer at the object that holds a key with a lone surrogate, so the pointer is text a
     # finding can carry and names no member the instance lacks.
     for stem, fragment, instance, pointer in LONE_SURROGATE_CASES:
@@ -754,32 +1043,35 @@ def test_the_python_scan_walks_a_deep_array_without_recursing() -> None:
 
 
 @needs_node
-def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Path) -> None:
-    common = (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri()
-    job = (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri()
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(common)});\n"
-        f"const {{ validateJobHandle, validateJobText }} = await import({json.dumps(job)});\n"
-        f"const handle = {json.dumps(_JOB_HANDLE)};\n"
-        "function deep(innermost) {\n"
-        "  const root = [];\n"
-        "  let level = root;\n"
-        f"  for (let i = 0; i < {DEEP - 1}; i += 1) {{ const inner = []; level.push(inner); level = inner; }}\n"
-        "  level.push(...innermost);\n"
-        "  return root;\n"
-        "}\n"
-        "const out = {};\n"
-        "out.deepValid = validate(deep(['fine']));\n"
-        "out.deepInvalid = [validate(deep(['x', '\\ud800'])), validate.errors[0].instancePath.length];\n"
-        "const cxt = (instancePath) => ({ instancePath, parentData: {}, parentDataProperty: 'job', rootData: {} });\n"
-        "out.prefixed = [validateJobHandle({ ...handle, error: '\\ud800' }, cxt('/job')), validateJobHandle.errors];\n"
-        "out.cleared = [validateJobHandle(handle, cxt('/job')), validateJobHandle.errors];\n"
-        "out.text = [validateJobText('\\ud800', cxt('/job/error')), validateJobText.errors[0].instancePath];\n"
-        "out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.errors];\n"
-        "console.log(JSON.stringify(out));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
+def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path() -> None:
+    script = """
+const { validate } = await import(cases.common);
+const { validateJobHandle, validateJobText } = await import(cases.job);
+const handle = cases.handle;
+function deep(innermost) {
+  const root = [];
+  let level = root;
+  for (let i = 0; i < cases.depth - 1; i += 1) { const inner = []; level.push(inner); level = inner; }
+  level.push(...innermost);
+  return root;
+}
+const out = {};
+out.deepValid = validate(deep(['fine']));
+out.deepInvalid = [validate(deep(['x', '\\ud800'])), validate.errors[0].instancePath.length];
+const cxt = (instancePath) => ({ instancePath, parentData: {}, parentDataProperty: 'job', rootData: {} });
+out.prefixed = [validateJobHandle({ ...handle, error: '\\ud800' }, cxt('/job')), validateJobHandle.errors];
+out.cleared = [validateJobHandle(handle, cxt('/job')), validateJobHandle.errors];
+out.text = [validateJobText('\\ud800', cxt('/job/error')), validateJobText.errors[0].instancePath];
+out.textCleared = [validateJobText('ok', cxt('/job/error')), validateJobText.errors];
+console.log(JSON.stringify(out));
+"""
+    cases = {
+        "common": (REPO_ROOT / TYPESCRIPT_OUT / "record/common.validate.js").as_uri(),
+        "job": (REPO_ROOT / TYPESCRIPT_OUT / "jobs/job.validate.js").as_uri(),
+        "handle": _JOB_HANDLE,
+        "depth": DEEP,
+    }
+    output = run_ajv(script, cases)
     surrogate_error = {
         "instancePath": "/job/error",
         "schemaPath": "",
@@ -787,7 +1079,7 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
         "params": {},
         "message": "must not hold a lone surrogate",
     }
-    assert json.loads(output) == {
+    assert output == {
         "deepValid": True,
         "deepInvalid": [False, len("/0" * (DEEP - 1) + "/1")],
         "prefixed": [False, [surrogate_error]],
@@ -800,10 +1092,10 @@ def test_the_ajv_scan_walks_a_deep_array_and_keeps_the_callers_path(tmp_path: Pa
 def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> None:
     """jobs/job 1.1.0 (spec 004 B1) added the journal entry, 2.0.0 bounds the fields (FR-058) and 3.0.0 drops the
     two retired settings. 4.0.0 removes JobRecord, puts the entry in the root union and requires the handle's key
-    and digest (bhn-5qa)."""
+    and digest (bhn-5qa). 4.1.0 adds spec 016's three build kinds to OwnToolJobKind and changes none of this."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "4.0.0"
+    assert schema["x-version"] == "4.1.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
     assert "JobRecord" not in defs
     assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])
@@ -865,6 +1157,24 @@ def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) 
 
 
 @needs_node
+@needs_buf
+def test_generation_validates_fresh_schemas_without_the_packaged_ones(
+    contracts_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generator judges the schemas it has just written against their own registry, so packaged schemas that
+    are missing or malformed, as they are when they are being regenerated, don't stop it."""
+    packaged = tmp_path / "packaged"
+    (packaged / "schemas").mkdir(parents=True)
+    (packaged / "schemas" / "broken.schema.json").write_text("{ not json")
+    monkeypatch.setattr(validation, "files", lambda _package: packaged)
+    monkeypatch.setattr(validation, "_packaged_catalog", None)
+    monkeypatch.setattr(validation, "_compiled", {})
+    generate(tmp_path / "tree", contracts_dir)
+    assert drift(tmp_path / "tree", contracts_dir) == []
+
+
+@needs_node
+@needs_buf
 def test_generation_is_deterministic_and_drift_is_reported(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)

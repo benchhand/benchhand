@@ -25,26 +25,32 @@ The planner fails closed. A source that raises, or plans a step the contract ref
 missing": the plan, from its first call on, is refused with ``setup.source_failed``, and none of that source's
 steps is kept. A declined FreeCAD download adds the warning ``setup.freecad_declined``, with both ways to add
 FreeCAD later. The planner writes nothing of its own and registers no agent host (FR-038); every effect is a
-source's step. Its findings hold fixed messages, a step or source id and at most an errno or exception name,
-never a host path or a value a source returned. The three ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
+source's step. Its findings hold fixed messages, a step or source id and at most an errno, a provider host's
+finding code or an exception name, never a host path or a value a source returned. The three ``setup.*`` codes beyond the contract's two are provisional (data-model.md)."""
 
 from __future__ import annotations
 
 import errno
 import unicodedata
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Protocol
+from typing import Protocol, runtime_checkable
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
-from benchhand_contracts.models.env.setup_schema import BenchhandSetupArgumentsProvisional as SetupInput
-from benchhand_contracts.models.env.setup_schema import SetupResult, SetupStep, StepKind, StepState
+from benchhand_contracts.models.env.setup_schema import (
+    SetupInput,
+    SetupResult,
+    SetupStep,
+    StepKind,
+    StepState,
+)
 from pydantic import JsonValue
 
 from benchhand_core.middleware.digest import canonical_sha256
+from benchhand_core.providers.diagnostics import ProviderFailure
 
 __all__ = [
     "CONSENT_MISSING",
@@ -58,6 +64,7 @@ __all__ = [
     "SetupContext",
     "SetupInput",
     "SetupOutcome",
+    "NotingSource",
     "SetupPlanner",
     "StepDone",
     "StepFailed",
@@ -116,6 +123,9 @@ class SetupContext:
 
     root: Path
     home: Path | None
+    state: dict[str, object] = field(default_factory=dict, compare=False, repr=False)
+    """What a source keeps for this one call: the planner makes a new context for each call, so nothing a source
+    keeps here reaches the next call."""
 
     def display(self, path: Path) -> str:
         """``path`` as a plan shows it, with ``~`` for the home folder."""
@@ -166,6 +176,16 @@ class StepSource(Protocol):
 
     def run(self, step: SetupStep, context: SetupContext) -> StepOutcome:
         """Run one of the automatic steps this source planned, a copy of it."""
+        ...
+
+
+@runtime_checkable
+class NotingSource(Protocol):
+    """A source that also says what its plan leaves out, as ``info`` findings, such as why it plans no step. The
+    planner asks it after ``plan``, on the same context, and shows the findings with the plan."""
+
+    def notes(self, context: SetupContext) -> Sequence[Finding]:
+        """The findings for the plan this source just made on ``context``."""
         ...
 
 
@@ -241,7 +261,7 @@ class SetupPlanner:
                 plan, CONSENT_MISSING, message, "Run benchhand setup --yes, or answer yes at its prompt."
             )
         if not arguments.apply:
-            return SetupOutcome(plan.result())
+            return SetupOutcome(plan.result(), plan.findings)
         if arguments.plan_sha256 != plan.digest:
             message = "The plan changed after it was reviewed, so no step ran."
             return _refused(
@@ -260,8 +280,9 @@ class SetupPlanner:
             steps, failure = _source_steps(source, context, {item.step.id for item in planned})
             planned += [_Planned(source, step) for step in steps]
             findings += [] if failure is None else [failure]
-        refusal = SOURCE_FAILED if findings else None
-        return _Plan(context, tuple(planned), tuple(findings), refusal)
+        findings = findings or _notes(self._sources, context)
+        failed = any(finding.code == SOURCE_FAILED for finding in findings)
+        return _Plan(context, tuple(planned), tuple(findings), SOURCE_FAILED if failed else None)
 
 
 class _Freecad(Enum):
@@ -291,7 +312,7 @@ class _Run:
         downloads = any(item.step.id == FREECAD_DOWNLOAD_STEP for item in plan.planned)
         self.freecad = _Freecad.PENDING if downloads else _Freecad.PRESENT
         self.ran = False
-        self.findings: list[Finding] = []
+        self.findings: list[Finding] = list(plan.findings)
         self.written: list[str] = []
 
     def outcome(self) -> SetupOutcome:
@@ -323,8 +344,8 @@ class _Run:
                 return _settled(step, StepState.done)
             case StepSkipped(reason=reason):
                 return _settled(step, StepState.skipped, skip_reason=reason)
-            case StepFailed(code=code, fix=fix):
-                self.findings.append(_step_failure(step, code, fix, cause))
+            case StepFailed(fix=fix) as failed:
+                self.findings.append(_step_failure(step, failed.code, fix, cause))
                 return _settled(step, StepState.failed, fix=fix)
 
 
@@ -341,6 +362,23 @@ def _source_steps(
     if steps is None:
         return [], _source_failure(source, "a step the contract refuses")
     return steps, None
+
+
+def _notes(sources: Sequence[StepSource], context: SetupContext) -> list[Finding]:
+    """The notes of each source that gives them, in source order. A source whose notes can't be made fails the
+    plan with its ``setup.source_failed`` finding, in place of all the notes."""
+    notes: list[Finding] = []
+    for source in sources:
+        if not isinstance(source, NotingSource):
+            continue
+        try:
+            given = list(source.notes(context))
+        except Exception as error:  # A source that can't say what it left out fails the plan.
+            return [_source_failure(source, _cause(error))]
+        if not all(isinstance(note, Finding) for note in given):
+            return [_source_failure(source, "a note the contract refuses")]
+        notes += given
+    return notes
 
 
 def _normalised(planned: Iterable[object], taken: set[str]) -> list[SetupStep] | None:
@@ -432,7 +470,10 @@ def _resolved_root(root: Path) -> tuple[Path, str | None]:
 
 
 def _cause(error: BaseException) -> str:
-    """An errno name, such as EACCES, or the exception's type name: never its text, which can hold a host path."""
+    """An errno name, such as EACCES, a provider host's finding code, such as ``infra.provider.manifest_changed``,
+    or the exception's type name: never its text, which can hold a host path."""
+    if isinstance(error, ProviderFailure):
+        return error.code
     number = getattr(error, "errno", None)
     if isinstance(error, OSError) and isinstance(number, int) and number in errno.errorcode:
         return errno.errorcode[number]

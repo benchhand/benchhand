@@ -1,0 +1,754 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The provider half of the conformance kit against real provider processes (spec 010 FR-057, FR-059,
+SC-011, SC-012): a provider written without the runtime passes every case, each deliberate defect fails the
+case that guards it, and every message the kit sends or judges comes from the schema's examples."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_provider import command, contract, framing
+from benchhand_provider.conformance import EXIT_FAILED, EXIT_INCOMPLETE, EXIT_PASSED, Timers
+from benchhand_provider.conformance import messages as kit_messages
+from benchhand_provider.conformance import session as kit_session
+from benchhand_provider.conformance.cases import CASES, Kit, refusals
+from benchhand_provider.conformance.session import CaseFailure, Session, provider_environment
+
+PACKAGE = Path(__file__).resolve().parents[1]
+KIT = PACKAGE / "src" / "benchhand_provider" / "conformance"
+FIXTURES = Path(__file__).parent / "fixtures"
+FAULTY = FIXTURES / "faulty_provider.py"
+RAW = FIXTURES / "raw_provider.py"
+RAW_OPTIONS = [
+    "--manifest",
+    str(FIXTURES / "raw-provider.toml"),
+    "--inputs",
+    str(FIXTURES / "raw-inputs.json"),
+]
+FAULTY_OPTIONS = [
+    "--manifest",
+    str(FIXTURES / "faulty-provider.toml"),
+    "--inputs",
+    str(FIXTURES / "raw-inputs.json"),
+]
+FAST = ["--cancel-grace", "1", "--shutdown-timeout", "2"]
+FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)
+WAIT = 10.0
+SCHEMA_URL = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+
+
+def _kit(
+    capsys: pytest.CaptureFixture[str], script: Path, mode: str | None, *options: str, only: str | None = None
+) -> tuple[int, str]:
+    """The kit's command line against ``script``; its exit status and what it printed."""
+    selected = ["--only", only] if only else []
+    provider = [sys.executable, str(script), *([mode] if mode else [])]
+    status = command.main(["conformance", *options, *FAST, *selected, "--", *provider])
+    captured = capsys.readouterr()
+    return status, captured.out + captured.err
+
+
+def _published_invalid() -> set[tuple[str, int]]:
+    """Every invalid example of the published schema, read straight from the packaged file."""
+    path = files("benchhand_contracts") / "examples" / "provider" / "protocol.examples.json"
+    cases = json.loads(path.read_text(encoding="utf-8"))["cases"]
+    return {
+        (entry["schema_id"].rpartition("/")[2], index)
+        for entry in cases
+        for index, _ in enumerate(entry["invalid"])
+    }
+
+
+# The exit statuses ----------------------------------------------------------------------------------
+
+
+def test_the_kit_exits_0_for_a_provider_written_without_the_runtime(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
+    assert status == EXIT_PASSED == 0, out
+    assert f"{len(CASES)} passed, 0 failed, 0 incomplete, 0 not applicable" in out
+
+
+def test_the_raw_provider_imports_no_benchhand_code() -> None:
+    tree = ast.parse(RAW.read_text(encoding="utf-8"))
+    imported = {
+        name.split(".")[0]
+        for node in ast.walk(tree)
+        for name in (
+            [alias.name for alias in node.names]
+            if isinstance(node, ast.Import)
+            else [node.module or ""]
+            if isinstance(node, ast.ImportFrom)
+            else []
+        )
+    }
+    assert not {name for name in imported if "benchhand" in name}
+    assert imported <= set(sys.stdlib_module_names)
+
+
+def test_a_run_without_a_manifest_or_inputs_is_incomplete_and_exits_2(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status, out = _kit(capsys, RAW, None, only="initialize,cancel")
+    assert status == EXIT_INCOMPLETE == 2, out
+    assert "0 passed, 0 failed, 2 incomplete, 0 not applicable" in out
+    assert "no --manifest given" in out
+    assert "no `slow` input given for cli/run" in out
+
+
+def test_a_command_that_does_not_start_leaves_the_run_incomplete_and_exits_2(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status = command.main(["conformance", "--only", "initialize", "--", "/nonexistent/provider"])
+    assert status == 2
+    assert "provider-spawn-failed" in capsys.readouterr().err
+
+
+def test_a_failed_case_beats_an_incomplete_one_and_exits_1(capsys: pytest.CaptureFixture[str]) -> None:
+    status, out = _kit(
+        capsys,
+        FAULTY,
+        "needs-network",
+        "--manifest",
+        str(FIXTURES / "faulty-provider.toml"),
+        only="initialize,cancel",
+    )
+    assert status == EXIT_FAILED == 1, out
+    assert "FAIL           initialize" in out
+    assert "INCOMPLETE     cancel" in out
+
+
+# Each fault fails the case that guards it -------------------------------------------------------------
+
+# A defect a provider author can make with the runtime: (mode, case, what the failure must say).
+RUNTIME_FAULTS = [
+    ("hang", "cancel", "provider-timeout"),
+    ("crash", "call", "provider-exited with status 3"),
+    ("stray-stdout", "call", "provider-protocol-violation"),
+    ("write-outside", "call", "a write outside the request's outDir"),
+    ("edit-existing", "call", "product.yaml was modified"),
+    ("delete-existing", "call", "benchhand.toml was deleted"),
+    ("write-tmp", "call", "a write outside the request's outDir"),
+    ("deletes-earlier-out-dir", "call", "was deleted"),
+    ("fifo-in-out-dir", "call", "without listing them"),
+    ("depth-64-result", "call", "a reply that can't go on the wire"),
+    ("deep-error-detail", "call", "a reply that can't go on the wire"),
+    ("drops-bad-responses", "framing-recoverable", "a response without jsonrpc"),
+    ("unlisted-file", "call", "without listing them"),
+    ("bad-digest", "call", "doesn't match its bytes or sha256"),
+    ("ignores-artifacts-feature", "features", "sent artifacts without the feature"),
+    ("unknown-without-reason", "call", "the provider produced an invalid"),
+    ("raises", "call", "cli/run failed: RuntimeError"),
+    ("deep-output", "call", "the provider produced an invalid"),
+    ("strict-extras", "request-examples", "unknown fields are ignored"),
+    ("needs-network", "initialize", "provider-declaration-mismatch: needs"),
+    ("kernel-hook", "initialize", "provider-declaration-mismatch: kinds"),
+]
+# A violation the runtime prevents, so only a provider written on stdio can make it.
+RAW_FAULTS = [
+    ("close-stdout", "initialize", "closed its standard output but still ran"),
+    ("early-notify", "initialize", "$/log arrived before the host sent initialized"),
+    ("duplicate-reply", "cancel", "a second reply to request"),
+    ("progress-after-reply", "call", "which isn't a hook request in flight"),
+    ("late-cancel", "cancel", "within the 1 s cancel grace"),
+    ("log-flood", "timeout", "within the 1 s cancel grace"),
+    ("reply-after-shutdown", "shutdown-in-flight", "after the answer to shutdown"),
+    ("work-after-cancel", "cancel", "late.txt was created after the reply"),
+    ("delete-after-cancel", "cancel", "partial.txt was deleted after the reply"),
+    ("progress-after-shutdown", "shutdown-in-flight", "which isn't a hook request in flight"),
+    ("unsolicited-null-error", "call", "an unsolicited error with a null id"),
+    ("float-id", "call", ".0 is not a JSON integer"),
+    ("rejects-fifth", "concurrent", "call 5 of 16 got internal-error"),
+    ("no-max-in-flight", "initialize", "must state maxInFlight"),
+    ("unsafe-int-output", "call", "an integer outside"),
+    ("wrong-error-code", "unknown-method", "must have code -32601"),
+    ("unknown-notification", "call", "the notification $/cancelRequest"),
+    ("sends-request", "call", "the provider sent the request $/log"),
+    ("no-schema-path", "request-examples", "must carry the schema path of its violation"),
+    ("no-schema-path", "initialize-examples", "#/$defs/InitializeParams/required), not None"),
+    ("no-schema-path", "hook-examples", "#/$defs/CliRunParams/required), not None"),
+    ("lax-input", "hook-examples", "CliRunInput with remove-property /command must get invalid-params"),
+    ("lax-notifications", "cancel-examples", "Notification with remove-property /jsonrpc cancelled request"),
+    ("replays-ids", "request-ids", "a second reply to request"),
+    (
+        "rejects-extra-input",
+        "hook-examples",
+        "CliRunInput with add-unknown-property /x-conformance-unknown got error input-unsupported, "
+        "the same params without it coverage pass, 0 artifacts",
+    ),
+]
+# A provider that speaks 1..2 and always picks 2: without a manifest, only the offer itself refutes it.
+UNSTATED_RANGE_FAULTS = [
+    ("picks-highest", "call", "initialize chose protocol version 2, outside the offered range 1..1"),
+    ("picks-highest", "version-range", "initialize chose protocol version 2, outside the offered range 1..1"),
+]
+
+
+@pytest.mark.parametrize(("mode", "case", "expected"), RUNTIME_FAULTS)
+def test_a_fault_of_a_provider_on_the_runtime_fails_its_case_and_the_kit_exits_1(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
+) -> None:
+    status, out = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
+    assert status == EXIT_FAILED, out
+    assert f"FAIL           {case}:" in out
+    assert expected in out
+
+
+@pytest.mark.parametrize(("mode", "case", "expected"), RAW_FAULTS)
+def test_a_fault_of_a_provider_on_stdio_fails_its_case_and_the_kit_exits_1(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
+) -> None:
+    status, out = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
+    assert status == EXIT_FAILED, out
+    assert f"FAIL           {case}:" in out
+    assert expected in out
+
+
+@pytest.mark.parametrize(("mode", "case", "expected"), UNSTATED_RANGE_FAULTS)
+def test_a_version_outside_the_offered_range_fails_without_a_manifest(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, expected: str
+) -> None:
+    inputs = ["--inputs", str(FIXTURES / "raw-inputs.json")]
+    status, out = _kit(capsys, RAW, mode, *inputs, only=case)
+    assert status == 1, out
+    assert f"FAIL           {case}:" in out
+    assert expected in out
+
+
+def test_a_provider_that_floods_its_log_and_ignores_the_cancel_fails_and_exits_1(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``floods`` queues about 8 MB of $/log, then hangs: the kit reads all of it and times the call out."""
+    status, out = _kit(capsys, FAULTY, "floods", *FAULTY_OPTIONS, "--hook-timeout", "2", only="call")
+    assert status == 1, out
+    assert "FAIL           call:" in out
+    assert "provider-timeout: cli/run past its deadline got no answer within the 1 s cancel grace" in out
+    assert "flooding" in out  # the provider got past its last write: the kit kept reading
+
+
+@pytest.mark.parametrize(
+    ("mode", "case", "note"),
+    [
+        ("returns-after-cancel", "cancel", "coverage pass"),  # a single result after a cancel is allowed
+        ("requires-cancel", "features", "requires ['cancel']"),
+        ("requires-progress", "features", "requires ['progress']"),
+        ("requires-artifacts", "initialize-examples", "1 valid"),  # the example doesn't offer artifacts
+        ("prints-at-startup", "initialize", "manifest agrees"),
+    ],
+)
+def test_conformant_behaviour_that_looks_like_a_fault_passes(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
+) -> None:
+    status, out = _kit(capsys, FAULTY, mode, *FAULTY_OPTIONS, only=case)
+    assert status == EXIT_PASSED, out
+    assert note in out
+
+
+@pytest.mark.parametrize(
+    ("mode", "case", "note"),
+    [
+        ("relative-schema-path", "request-examples", "requests"),  # "#/$defs/..." names the same path
+        ("relative-schema-path", "initialize-examples", "mutations"),
+        ("relative-schema-path", "hook-examples", "1 valid"),
+        ("one-in-flight", "cancel-examples", "4 malformed each left a fresh call running"),  # never 2 at once
+    ],
+)
+def test_conformant_behaviour_of_a_provider_on_stdio_passes(
+    capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
+) -> None:
+    status, out = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
+    assert status == EXIT_PASSED, out
+    assert note in out
+
+
+def test_a_slow_call_that_may_have_finished_on_its_own_leaves_cancel_examples_incomplete(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """``finishes-soon`` answers each slow call with a result 0.75 s in: after a malformed cancel, timing
+    can't tell a call that kept running from one the cancel stopped."""
+    status, out = _kit(capsys, RAW, "finishes-soon", *RAW_OPTIONS, only="cancel-examples")
+    assert status == EXIT_INCOMPLETE, out
+    assert "INCOMPLETE     cancel-examples:" in out
+    assert "timing can't tell whether it kept running" in out
+
+
+def test_a_provider_that_claims_stdout_before_printing_passes_with_unbuffered_output() -> None:
+    report = _run_case([sys.executable, "-u", str(FAULTY), "claims-early"], "call")
+    assert report == ("pass", "")
+
+
+def test_output_flushed_to_stdout_before_the_claim_fails_the_kit() -> None:
+    status, detail = _run_case([sys.executable, "-u", str(FAULTY), "prints-at-startup"], "initialize")
+    assert status == "fail"
+    assert "provider-protocol-violation" in detail
+
+
+def _run_case(provider: list[str], case: str) -> tuple[str, str]:
+    from benchhand_provider.conformance import run_conformance
+
+    report = run_conformance(provider, only=[case], timers=FAST_TIMERS)
+    (result,) = report.results
+    return result.status, "" if result.status == "pass" else result.detail
+
+
+def test_a_notification_read_before_initialized_is_early_however_long_it_takes_to_judge(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The arrival time is taken when the frame is read, not once it is judged: judging the early $/log is
+    held here until after initialized was sent, and the $/log must still count as early."""
+    judge = Session._judge_frame
+    reading_log, release = threading.Event(), threading.Event()
+
+    def slow_judge(self: Session, body: bytes) -> dict[str, object]:
+        if b"$/log" in body:
+            reading_log.set()
+            release.wait(WAIT)
+        return judge(self, body)
+
+    monkeypatch.setattr(Session, "_judge_frame", slow_judge)
+    kit = Kit([sys.executable, str(RAW), "early-notify"], tmp_path, provider_environment([]), FAST_TIMERS)
+    with pytest.raises(CaseFailure, match=r"\$/log arrived before the host sent initialized"):  # noqa: PT012
+        with kit.session() as session:
+            kit.initialize(session)
+            assert reading_log.wait(WAIT)
+            session.initialized()
+            release.set()
+            session.sentinel()
+
+
+def test_closing_a_session_keeps_the_last_of_the_log_a_slow_stderr_reader_has_not_read_yet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_read = kit_session.os.read
+
+    def slow_read(fd: int, size: int) -> bytes:
+        if threading.current_thread().name == kit_session.STDERR_READER:
+            time.sleep(0.2)  # the reader lags behind a provider that has already exited
+        return real_read(fd, size)
+
+    monkeypatch.setattr(kit_session.os, "read", slow_read)
+    session = Session(
+        [sys.executable, "-c", "import sys; sys.stderr.write('last words')"],
+        project_root=tmp_path,
+        tmp_dir=tmp_path,
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+    )
+    session.process.wait(WAIT)
+    session.close()
+    assert session.stderr_tail() == "last words"
+
+
+# Every invalid example of the schema is refused with its schema path (SC-012) --------------------------
+
+
+def test_the_kit_judges_exactly_the_invalid_examples_of_the_published_schema() -> None:
+    judged = {invalid.key for invalid, _ in refusals()}
+    assert judged == _published_invalid()
+    assert len(judged) == 257
+
+
+def test_every_invalid_example_is_refused_with_its_schema_path() -> None:
+    paths = {invalid.key: path for invalid, path in refusals()}
+    assert set(paths) == _published_invalid()
+    assert all(path.startswith(SCHEMA_URL + "#/") for path in paths.values())
+    # Literal paths, one for each kind of mutation and each side of the wire.
+    assert paths[("HookDecl", 0)] == f"{SCHEMA_URL}#/$defs/HookDecl/required"
+    assert paths[("HookDecl", 1)] == f"{SCHEMA_URL}#/$defs/HookDecl/additionalProperties"
+    assert paths[("HookDecl", 2)] == f"{SCHEMA_URL}#/$defs/HookKind/enum"
+    assert paths[("InitializeParams", 0)] == f"{SCHEMA_URL}#/$defs/InitializeParams/required"
+    assert paths[("ErrorResponse", 2)] == f"{SCHEMA_URL}#/$defs/ErrorResponse/properties/jsonrpc/const"
+    assert paths[("protocol.schema.json", 0)] == f"{SCHEMA_URL}#/$defs/Request/required"
+
+
+def test_the_schema_refusals_case_passes_without_a_provider(capsys: pytest.CaptureFixture[str]) -> None:
+    status = command.main(["conformance", "--only", "schema-refusals", "--", "/nonexistent/provider"])
+    out = capsys.readouterr().out
+    assert status == EXIT_PASSED
+    assert "257 invalid examples refused, 27 of them also sent to the provider" in out
+
+
+# What the kit writes to a provider: every frame, read back off the wire ---------------------------------
+
+BOM = b"\xef\xbb\xbf"
+NOT_AN_OBJECT = "x-conformance"
+"""The one JSON value the kit sends that isn't an object: the probe of a message that isn't one."""
+EMPTY_BODIES = {b"", b"{}"}
+"""The bodies of the fatal framing probes, after a header block the provider must refuse before any body."""
+EXTRAS = {"x-conformance-unknown", "x-conformance-pad"}
+"""The fields a case adds to a copy of an example: an unknown field it must ignore, and padding."""
+SET = {
+    "Request": {"/id", "/method", "/params"},
+    "Notification": {"/method", "/params"},
+    # /jsonrpc is removed by the probe of a response without it.
+    "SuccessResponse": {"/id", "/result", "/jsonrpc"},
+    "ErrorResponse": {"/id", "/error/code", "/error/message", "/error/data/code"},
+    "InitializeParams": {
+        "/protocolVersion",
+        "/minProtocolVersion",
+        "/capabilities/hooks",
+        "/capabilities/features",
+        "/limits/maxMessageBytes",
+        "/projectRoot",
+    },
+    "HookParamsBase": {"/projectRoot", "/outDir", "/input"},
+    # The unmutated source of a hook's own tolerated mutation: moved onto scratch, or sent as the input.
+    "CliRunParams": {"/projectRoot", "/outDir"},
+    "CliRunInput": set(),
+    "CancelParams": {"/id"},
+    "protocol.schema.json": {"/id"},
+}
+"""For a copy of each valid example, the fields a case may set or remove. Everything else is the example's."""
+MOVED = {"/id", "/params", "/projectRoot", "/outDir", "/input"}
+"""For an invalid example: an id moved onto a fresh one, and params and paths moved onto scratch. Each
+keeps its JSON type and its presence, so the mutation itself goes on the wire unchanged."""
+OPAQUE = {"/input", "/result"}
+"""Case data rather than shape: a hook's input (from ``--inputs``) and the null result of a dropped response."""
+HOST_SENT = ("Request", "Notification", "InitializeParams", "HookParamsBase", "CancelParams")
+CLI_RUN_OWN = ("CliRunParams", "CliRunInput")
+
+
+def _json_type(value: Any) -> str:
+    return type(value).__name__ if not isinstance(value, dict) else "object"
+
+
+def _check_origin(value: Any) -> None:
+    """``value`` is a copy of its source example, changed only as ``SET`` or ``MOVED`` allows."""
+    if isinstance(value, list):  # the batch probe
+        for item in value:
+            _check_origin(item)
+        return
+    if value == NOT_AN_OBJECT:
+        return
+    assert isinstance(value, kit_messages.Message), f"a body that isn't a copy of an example: {value!r:.200}"
+    definition, kind, _ = value.source
+    changed = SET[definition] if kind == "valid" else MOVED
+    _compare(value, kit_messages.example_at(value.source), changed, kind == "invalid", "")
+
+
+def _compare(value: dict[str, Any], example: dict[str, Any], changed: set[str], moved: bool, at: str) -> None:
+    where = f"a copy of {getattr(value, 'source', 'the example')} at {at or '/'}"
+    for key in sorted(set(value) | set(example)):
+        path = f"{at}/{key}"
+        if key in EXTRAS and key not in example:
+            continue
+        if path in changed:
+            _check_changed(value, example, key, path, moved)
+            continue
+        assert key in value and key in example, f"{path} was added or removed in {where}"
+        if isinstance(value[key], kit_messages.Message):
+            _check_origin(value[key])
+        elif isinstance(value[key], dict) and isinstance(example[key], dict):
+            _compare(value[key], example[key], changed, moved, path)
+        else:
+            assert value[key] == example[key], f"{path} differs from the example in {where}"
+
+
+def _check_changed(value: dict[str, Any], example: dict[str, Any], key: str, path: str, moved: bool) -> None:
+    if moved:
+        assert (key in value) == (key in example), f"{path} of an invalid example was added or removed"
+        assert _json_type(value.get(key)) == _json_type(example.get(key)), f"{path} was retyped"
+    given = value.get(key)
+    if isinstance(given, kit_messages.Message):
+        _check_origin(given)
+    elif path in OPAQUE:
+        return
+    elif isinstance(given, dict):
+        assert isinstance(example.get(key), dict), f"{path} is an object written by hand"
+        _compare(given, example[key], set(), moved, path)
+
+
+def _lenient(body: bytes) -> Any:
+    """``body`` as JSON, a later duplicate key winning: the duplicate-key probe."""
+    return json.loads(body, object_pairs_hook=dict)
+
+
+def _decoded(body: bytes) -> list[Any]:
+    """What ``body`` can encode: itself, or one of the kit's byte-level probes undone (a missing last
+    byte, a byte order mark, a duplicate key)."""
+    found = []
+    for candidate in (body, body + b"}", body.removeprefix(BOM)):
+        try:
+            found.append(_lenient(candidate))
+        except ValueError:
+            continue
+    return found
+
+
+class Wire:
+    """Every frame a ``Session`` writes, each body resolved to the message object it encodes."""
+
+    def __init__(self) -> None:
+        self.objects: list[Any] = []
+        self.frames: list[tuple[bytes, Any]] = []
+
+    def resolve(self, raw: bytes) -> Any:
+        end = raw.find(b"\n\r\n")
+        body = b"" if end < 0 else raw[end + 3 :]
+        if body in EMPTY_BODIES:
+            return None
+        for value in _decoded(body):
+            for made in reversed(self.objects):
+                if made == value:
+                    return made
+            if value == NOT_AN_OBJECT:
+                return value
+        raise AssertionError(f"a body that no message of the kit encodes: {body[:200]!r}")
+
+    def sources(self) -> set[tuple[str, str, int]]:
+        found: set[tuple[str, str, int]] = set()
+        stack = [value for _, value in self.frames]
+        while stack:
+            value = stack.pop()
+            if isinstance(value, kit_messages.Message):
+                found.add(value.source)
+            if isinstance(value, dict):
+                stack.extend(value.values())
+            elif isinstance(value, list):
+                stack.extend(value)
+        return found
+
+
+def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
+    """Record every message the kit makes or encodes, and every frame it writes, checked as it goes."""
+    wire = Wire()
+    tag, dumps, send_bytes = kit_messages._tag, framing.dumps, Session.send_bytes
+
+    def made(value: Any, source: tuple[str, str, int]) -> kit_messages.Message:
+        message = tag(value, source)
+        wire.objects.append(message)
+        return message
+
+    def encoded(value: Any) -> bytes:
+        wire.objects.append(value)
+        return dumps(value)
+
+    def written(self: Session, raw: bytes, **options: Any) -> None:
+        value = wire.resolve(raw)
+        if value is not None:
+            _check_origin(value)
+        wire.frames.append((raw, value))
+        send_bytes(self, raw, **options)
+
+    monkeypatch.setattr(kit_messages, "_tag", made)
+    monkeypatch.setattr(framing, "dumps", encoded)
+    monkeypatch.setattr(Session, "send_bytes", written)
+    return wire
+
+
+def _published(definitions: tuple[str, ...]) -> set[tuple[str, int]]:
+    return {key for key in _published_invalid() if key[0] in definitions}
+
+
+def _published_root_requests() -> set[tuple[str, int]]:
+    """The root schema's invalid examples that mutate a request, read straight from the packaged file."""
+    path = files("benchhand_contracts") / "examples" / "provider" / "protocol.examples.json"
+    (root,) = [e for e in json.loads(path.read_text(encoding="utf-8"))["cases"] if "#" not in e["schema_id"]]
+    return {
+        ("protocol.schema.json", index)
+        for index, entry in enumerate(root["invalid"])
+        if {"id", "method"} <= set(root["valid"][entry["example"]])
+    }
+
+
+def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Read back off the wire, not from the kit's own list of what it sends: every invalid example of a
+    host message, of the root schema's requests, and of the declared ``cli/run`` hook's own params and
+    input."""
+    wire = _wire(monkeypatch)
+    kit = Kit(
+        [sys.executable, str(RAW)],
+        tmp_path,
+        provider_environment([]),
+        FAST_TIMERS,
+        inputs=json.loads((FIXTURES / "raw-inputs.json").read_text(encoding="utf-8")),
+    )
+    for name in ("request-examples", "initialize-examples", "hook-examples", "cancel-examples"):
+        (case,) = [c for c in CASES if c.name == name]
+        case.run(kit)
+    reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
+    expected = _published((*HOST_SENT, *CLI_RUN_OWN)) | _published_root_requests()
+    assert reached == expected
+    assert len(expected) == 27
+    assert _published(CLI_RUN_OWN) <= reached and len(_published(CLI_RUN_OWN)) == 6
+
+
+# Every message the kit sends comes from the schema's examples (FR-059) ---------------------------------
+
+
+def test_no_case_message_is_written_by_hand() -> None:
+    for path in sorted(KIT.glob("*.py")):
+        if path.name == "messages.py":
+            continue
+        assert not re.search(r"""["']jsonrpc["']\s*:""", path.read_text(encoding="utf-8")), path.name
+
+
+def test_the_message_builders_rebuild_no_nested_object() -> None:
+    """``messages.py`` copies each shape from an example and sets single fields; it writes no object with
+    fields (the empty input of a hook without a ``Request`` example aside)."""
+    tree = ast.parse((KIT / "messages.py").read_text(encoding="utf-8"))
+    literals = [node.lineno for node in ast.walk(tree) if isinstance(node, ast.Dict) and node.keys]
+    assert literals == []
+
+
+def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_path: Path) -> None:
+    kit = Kit([sys.executable, str(RAW)], tmp_path, provider_environment([]), FAST_TIMERS)
+    with kit.session() as session:
+        with pytest.raises(AssertionError, match="only messages that come from the schema's examples"):
+            session.send({"jsonrpc": "2.0", "id": 1, "method": "initialize"})
+        kit.initialize(session)
+        session.initialized()
+
+
+def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    wire = _wire(monkeypatch)
+    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
+    assert status == EXIT_PASSED, out
+    assert len(wire.frames) > 150
+    raw_probes = [
+        value for raw, value in wire.frames if value is None or not raw.startswith(b"Content-Length")
+    ]
+    assert len(raw_probes) >= 10  # the framing probes are read back too, not only what goes through send
+    assert {source[0] for source in wire.sources()} >= {
+        "Request",
+        "Notification",
+        "SuccessResponse",
+        "InitializeParams",
+        "HookParamsBase",
+        "CancelParams",
+        "CliRunParams",
+        "CliRunInput",
+        "protocol.schema.json",
+    }
+
+
+def test_the_wire_check_refuses_a_body_or_a_nested_object_written_by_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    wire = _wire(monkeypatch)
+    with pytest.raises(AssertionError, match="no message of the kit encodes"):
+        wire.resolve(framing.encode_frame(b'{"jsonrpc":"2.0","id":1,"method":"x-conformance/y"}'))
+    request = kit_messages.request(1, "cli/run", None)
+    request["params"] = {"projectRoot": "/a", "outDir": "/a/out", "input": {}}
+    with pytest.raises(AssertionError, match="/params/outDir differs from the example"):
+        _check_origin(request)
+    request["params"] = {"x-conformance/hand": True}
+    with pytest.raises(AssertionError, match="added or removed"):
+        _check_origin(request)
+    params = kit_messages.hook_params("cli/run", "/a", "/a/out", None)
+    params["outDir"] = 7
+    _check_origin(params)  # a valid example's outDir may be set to anything a case needs
+    invalid = kit_messages.invalid_examples()[0].instance
+    invalid["x"] = 1
+    with pytest.raises(AssertionError, match="added or removed"):
+        _check_origin(invalid)
+
+
+def test_an_initialize_message_is_the_example_with_only_the_fields_a_case_sets() -> None:
+    example = kit_messages.examples("InitializeParams")[0][0]
+    built = kit_messages.initialize_params(
+        features=("progress", "cancel"), versions=(1, 1), limit=16777216, project_root="/work/lamp"
+    )
+    assert built["host"] == example["host"]
+    assert built["limits"] == example["limits"]
+    assert built["projectRoot"] == example["projectRoot"]
+    assert built["protocolVersion"] == 1
+    assert built["capabilities"]["features"] == ["progress", "cancel"]
+    assert built["capabilities"]["hooks"][:2] == ["kernel", "cad-app"]
+
+
+def test_the_requests_the_kit_sends_to_a_hook_take_their_input_from_the_request_example() -> None:
+    assert kit_messages.default_input("cli/run") == {"command": "probe", "args": []}
+    assert kit_messages.default_input("kernel/build") == {}
+    assert contract.hook_method("cli", "run") == "cli/run"
+    assert framing.MAX_DEPTH == 64
+
+
+# What the kit can't check is reported ----------------------------------------------------------------
+
+
+def test_the_write_guarantee_outside_the_watched_directories_is_reported_unknown(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS, only="call")
+    assert status == 0, out
+    assert "UNKNOWN        write-scope: a hook writes only in its own outDir (protocol section 4)" in out
+    assert "package directory, HOME or any other path are unchecked" in out
+    status = command.main(["conformance", "--format", "json", "--only", "schema-refusals", "--", "x"])
+    entries = json.loads(capsys.readouterr().out)
+    assert status == 0
+    assert [e["status"] for e in entries] == ["pass", "unknown"]
+
+
+# The fault provider's late reply never races the host's exit ---------------------------------------------
+
+
+def _frame(message: dict[str, Any]) -> bytes:
+    body = json.dumps(message, separators=(",", ":")).encode("ascii")
+    return b"Content-Length: %d\r\n\r\n" % len(body) + body
+
+
+def _frames(raw: bytes) -> list[dict[str, Any]]:
+    found = []
+    while raw:
+        head, _, raw = raw.partition(b"\r\n\r\n")
+        length = int(head.split(b":")[1])
+        found.append(json.loads(raw[:length]))
+        raw = raw[length:]
+    return found
+
+
+def test_reply_after_shutdown_always_writes_its_late_reply_even_when_exit_follows_at_once(
+    tmp_path: Path,
+) -> None:
+    """Every message is written in one go, so ``exit`` is read the moment the answer to shutdown is sent."""
+    initialize = {
+        "protocolVersion": 1,
+        "host": {"name": "t", "version": "0"},
+        "capabilities": {"hooks": [], "features": []},
+        "limits": {},
+    }
+    call = {
+        "projectRoot": str(tmp_path),
+        "outDir": str(tmp_path / "out"),
+        "input": {"command": "probe", "args": ["--slow"]},
+    }
+    wire = b"".join(
+        _frame(m)
+        for m in (
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize},
+            {"jsonrpc": "2.0", "method": "initialized", "params": {}},
+            {"jsonrpc": "2.0", "id": 2, "method": "cli/run", "params": call},
+            {"jsonrpc": "2.0", "id": 3, "method": "shutdown"},
+            {"jsonrpc": "2.0", "method": "exit"},
+        )
+    )
+    for _ in range(40):
+        done = subprocess.run(
+            [sys.executable, str(RAW), "reply-after-shutdown"],
+            input=wire,
+            capture_output=True,
+            timeout=WAIT,
+            check=False,
+        )
+        replies = [(m["id"], "error" in m) for m in _frames(done.stdout) if "id" in m]
+        assert replies == [(1, False), (3, False), (2, True)]
+        assert done.returncode == 0

@@ -15,10 +15,10 @@ from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import (
     Access,
-    BenchhandToolDescriptorProvisional,
     ExecutionMode,
     StageGateClass,
     ToolAnnotations,
+    ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.envelope.builder import ResultParts, build
@@ -64,8 +64,8 @@ def arguments(marker: str, **extra: object) -> JsonObject:
     return {"kind": "synthetic/sweep", "arguments": {"marker": marker, **extra}}  # type: ignore[dict-item]
 
 
-def _descriptor(name: str, access: Access) -> BenchhandToolDescriptorProvisional:
-    return BenchhandToolDescriptorProvisional(
+def _descriptor(name: str, access: Access) -> ToolDescriptor:
+    return ToolDescriptor(
         name=name,
         title=name,
         description=f"The synthetic tool {name}.",

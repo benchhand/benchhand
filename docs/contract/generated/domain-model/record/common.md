@@ -199,7 +199,7 @@ In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `path` | `project_path` | yes | project-relative, under design/ |
+| `path` | `project_path or sealed_file_path` | yes | project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/ |
 | `sha256` | `sha256` | yes |  |
 
 ### `finding.alternatives`
@@ -419,6 +419,18 @@ In diagram 3.
 | `coverage` | `text` | yes | what the method covered, and what it did not |
 | `findings` | `semantic_ids` | no |  |
 
+### `target`
+
+In diagram 3.
+
+A feature of a part, by its semantic drawing-feature id, and optionally a region of it or the component it lies on
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `feature` | `semantic_id` | yes |  |
+| `region` | `semantic_id` | no |  |
+| `component` | `semantic_id` | no |  |
+
 ### `texts_fact` «abstract»
 
 In diagram 3.
@@ -434,18 +446,6 @@ In diagram 3.
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `status` | `discriminator` | yes |  |
-
-### `target`
-
-In diagram 3.
-
-A feature of a part, by its semantic drawing-feature id, and optionally a region of it or the component it lies on
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `feature` | `semantic_id` | yes |  |
-| `region` | `semantic_id` | no |  |
-| `component` | `semantic_id` | no |  |
 
 ### `waiver`
 

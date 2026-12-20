@@ -34,6 +34,7 @@ from benchhand_core.record.evidence.paths import project_location
 from benchhand_core.record.finding import Finding, error, info, pointer
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.limits import ENTRIES
+from benchhand_core.record.rules import run_limits
 from benchhand_core.record.store import MatrixRow, VerificationMatrix
 from benchhand_core.storage.inside import (
     FileOverCapError,
@@ -88,7 +89,8 @@ def _named(row: MatrixRow, path: str | None) -> str:
     """How a finding names a cell: its row, and its path only when that is a plain project path within the quote
     bound, so no finding echoes an absolute, home or outside path, an escape or a long text (FR-040)."""
     where = f"row {row.index} (line {row.line})"
-    plain = path is not None and len(path) <= QUOTE_MAX_CHARS and _PLAIN_PATH.fullmatch(path) is not None
+    bound = run_limits.quote_max_chars(QUOTE_MAX_CHARS)
+    plain = path is not None and len(path) <= bound and _PLAIN_PATH.fullmatch(path) is not None
     if plain and path is not None and ".." not in path.split("/"):
         return f"{where}: evidence {path}"
     return f"{where}: the evidence path"
@@ -120,13 +122,17 @@ def _placed(root: Path, cell: str) -> Path:
     return Path(os.path.normpath(written)) if written.is_relative_to(root) else written
 
 
-_FOUND_CODES = {
-    _Found.OUTSIDE: "verification.evidence_location",
-    _Found.SCRATCH: "verification.evidence_location",
-    _Found.NOT_REGULAR: "verification.evidence_not_regular",
-    _Found.MISSING: "verification.evidence_missing",
-    _Found.UNCHECKED: "verification.evidence_unreadable",
-}
+def _probed(found: _Found, row: MatrixRow, rel: str) -> Finding:
+    """The finding on a cell whose file `_probe` found to be `found`, any but a regular file."""
+    match found:
+        case _Found.OUTSIDE | _Found.SCRATCH:
+            return _finding("verification.evidence_location", row, rel, found.value)
+        case _Found.NOT_REGULAR:
+            return _finding("verification.evidence_not_regular", row, rel, found.value)
+        case _Found.MISSING:
+            return _finding("verification.evidence_missing", row, rel, found.value)
+        case _:
+            return _finding("verification.evidence_unreadable", row, rel, found.value)
 
 
 def _cell(root: Path, row: MatrixRow, cell: str, legacy_record: bool) -> Finding | None:
@@ -144,7 +150,7 @@ def _cell(root: Path, row: MatrixRow, cell: str, legacy_record: bool) -> Finding
     found = _probe(root, location.rel) if legacy_record or not legacy else _Found.MISSING
     if found is _Found.REGULAR:
         return None
-    return _finding(_FOUND_CODES[found], row, location.rel, found.value)
+    return _probed(found, row, location.rel)
 
 
 def _skipped(column: str, why: str) -> Finding:

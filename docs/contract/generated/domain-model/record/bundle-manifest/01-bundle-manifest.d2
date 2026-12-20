@@ -17,6 +17,7 @@ direction: right
     "binaries": "string[]"
     "version_manifest_sha256": "sha256 or null"
     "parts": "version_part by key"
+    "carried": "carried_bundle[]"
     "expected_when_run": "boolean"
     "check": "check_id"
   }
@@ -28,6 +29,14 @@ direction: right
     "rev": "revision"
     "outputs": "build_output_path[]"
   }
+  "record_bundle_manifest__carried_bundle": {
+    class: owned
+    label: "carried_bundle  «type»"
+    shape: sql_table
+    "kind": "BundleKind" { constraint: "req" }
+    "subject": "bundle_subject" { constraint: "req" }
+  }
 }
 
 "aggregate__record_bundle_manifest"."record_bundle_manifest"."parts" -> "aggregate__record_bundle_manifest"."record_bundle_manifest__version_part": "parts [0..*]" { class: composition }
+"aggregate__record_bundle_manifest"."record_bundle_manifest"."carried" -> "aggregate__record_bundle_manifest"."record_bundle_manifest__carried_bundle": "carried [0..*]" { class: composition }

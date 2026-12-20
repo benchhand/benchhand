@@ -22,6 +22,7 @@ from release_eval.agent_runner import AgentSetup, host_check, run_agent, run_sui
 from release_eval.agent_tasks import FIXED_REPLY, task_from_data
 from release_eval.cli import main
 from release_eval.oracles import Outcome
+from release_eval.runner import ChildLimits
 
 GATE_TASK = {
     "id": "A06",
@@ -54,19 +55,23 @@ def test_a_waiting_gate_gets_the_scripted_reply_on_resume_and_the_run_passes(tmp
     log = read_log(root / "log.jsonl")
     assert _kinds(log) == [
         "launch",
+        "relay_start",
         "call_start",
         "call",
+        "relay_end",
         "host_end",
         "gate_wait",
         "reply",
         "resume",
+        "relay_start",
         "call_start",
         "call",
+        "relay_end",
         "host_end",
         "end",
         "sentinel",
     ]
-    assert log[5] == {
+    assert log[7] == {
         "kind": "reply",
         "gate": "variant",
         "text": "Approved: go with this concept.",
@@ -113,6 +118,113 @@ def test_a_host_write_to_the_project_fails_the_run(tmp_path: Path) -> None:
     assert judgement.status is RunStatus.failed
     direct = next(result for result in judgement.checks if result.check.value == "FR-022")
     assert direct.detail == "the agent used the host's own tool Write"
+
+
+@pytest.mark.parametrize("name", [DUMMY_ANTHROPIC, "Write\nghp_secretvalue", "a b", "x" * 81])
+def test_a_host_tool_name_that_isn_t_an_identifier_or_holds_a_credential_never_reaches_the_log(
+    tmp_path: Path, name: str
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "write": "notes.txt", "tool_name": name})
+
+    judgement = run_agent(task, PROFILES["claude"], setup.scratch_root / "run", setup)
+
+    direct = next(result for result in judgement.checks if result.check.value == "FR-022")
+    assert direct.detail == "the agent used the host's own tool <invalid tool name>"
+    log_text = (setup.scratch_root / "run" / "log.jsonl").read_text(encoding="utf-8")
+    assert '"tool": "<invalid tool name>"' in log_text
+    assert name not in log_text
+
+
+def test_a_credential_shaped_mcp_tool_name_reaches_neither_the_log_nor_the_report(tmp_path: Path) -> None:
+    setup = _setup(tmp_path, {"launch": ["reject"], "resume": [], "mcp_tool": DUMMY_ANTHROPIC})
+    manifest = setup.scratch_root / "manifest.json"
+    manifest.write_text('{"round": "rc10"}\n', encoding="utf-8")
+
+    run_suite(manifest, [task_from_data({**GATE_TASK, "replies": []}, "A06")], [PROFILES["claude"]], setup, 1)
+
+    root = setup.scratch_root / "agents" / "A06" / "claude" / "run-1"
+    log = read_log(root / "log.jsonl")
+    named = [(entry["kind"], entry["tool"]) for entry in log if entry["kind"] in ("call_start", "call")]
+    assert named == [("call_start", "<unlisted tool>"), ("call", "<unlisted tool>")]
+    runs = (setup.scratch_root / "agents" / "runs.jsonl").read_text(encoding="utf-8")
+    assert json.loads(runs)["checks"]["O3"] == ["incomplete", "<unlisted tool>: no envelope"]
+    for published in (root / "log.jsonl", setup.scratch_root / "agents" / "runs.jsonl"):
+        assert DUMMY_ANTHROPIC not in published.read_text(encoding="utf-8")
+
+
+def test_a_server_traceback_after_a_host_that_didn_t_wait_for_its_relay_still_fails_o1(
+    tmp_path: Path,
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["crash_at_exit"], "resume": [], "leave_relay": True})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    kinds = _kinds(read_log(root / "log.jsonl"))
+    assert kinds.index("crash") < kinds.index("relay_end") < kinds.index("host_end")
+    o1 = next(result for result in judgement.checks if result.check.value == "O1")
+    assert (o1.outcome, o1.detail) == (Outcome.failed, "a traceback in the server's diagnostics")
+
+
+@pytest.mark.parametrize(
+    ("act", "breach"),
+    [("fill_at_exit", "scratch_total"), ("flash_fill_at_exit", "scratch_total"), ("hog_at_exit", "memory")],
+)
+def test_a_server_that_passes_a_bound_after_the_host_exited_and_then_exits_cleanly_leaves_the_run_incomplete(
+    tmp_path: Path, act: str, breach: str
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = dataclasses.replace(
+        _setup(tmp_path, {"launch": [act], "resume": [], "leave_relay": True}),
+        limits=ChildLimits(300 << 20, scratch_total_bytes=2 << 20),
+    )
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    log = read_log(root / "log.jsonl")
+    assert [entry["breach"] for entry in log if entry["kind"] == "host_end"] == [breach]
+    assert [entry["reason"] for entry in log if entry["kind"] == "end"] == ["breach"]
+    o1 = next(result for result in judgement.checks if result.check.value == "O1")
+    assert (o1.outcome, o1.detail) == (Outcome.incomplete, f"the host stopped at its {breach} bound")
+    assert judgement.status is RunStatus.incomplete
+    assert (setup.lane.stopped is not None) is (breach == "scratch_total")
+
+
+def test_an_invocation_s_cutoff_is_when_the_host_ended_so_the_relay_s_grace_never_counts_against_a_call(
+    tmp_path: Path,
+) -> None:
+    task = task_from_data({**GATE_TASK, "replies": []}, "A06")
+    setup = _setup(tmp_path, {"launch": ["linger_at_exit"], "resume": [], "leave_relay": True})
+    root = setup.scratch_root / "run"
+
+    judgement = run_agent(task, PROFILES["claude"], root, setup)
+
+    log = read_log(root / "log.jsonl")
+    kinds = _kinds(log)
+    assert kinds.index("relay_end") < kinds.index("host_end")  # the relay used the 3 s grace
+    started = next(entry["at"] for entry in log if entry["kind"] == "call_start")
+    ended = next(entry["at"] for entry in log if entry["kind"] == "host_end")
+    assert ended - started < 2.0
+    outcomes = {result.check.value: result.outcome for result in judgement.checks}
+    assert (outcomes["O1"], outcomes["O2"]) == (Outcome.passed, Outcome.passed)
+
+
+def test_the_host_check_console_shows_a_listed_tool_that_holds_a_credential_as_invalid(
+    tmp_path: Path,
+) -> None:
+    tools = ["mcp__benchhand__flow_guide", DUMMY_ANTHROPIC]
+    setup = _setup(tmp_path, {"launch": [], "resume": [], "tools": tools})
+
+    check = host_check(PROFILES["claude"], setup.scratch_root / "claude", setup)
+
+    assert check.line() == (
+        "claude: tools mcp__benchhand__flow_guide; other tools: <invalid tool name>; "
+        "benchhand only: no; resume: delivered"
+    )
+    assert DUMMY_ANTHROPIC not in check.line()
 
 
 def test_a_refused_call_that_leaves_a_file_fails_o5(tmp_path: Path) -> None:

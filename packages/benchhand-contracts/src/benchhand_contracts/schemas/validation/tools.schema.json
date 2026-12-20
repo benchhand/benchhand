@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json",
+  "title": "benchhand evidence.digest payload and spec 007's tool arguments, provisional",
+  "description": "Provisional: the payload of evidence.digest (spec 007, FR-028, FR-044; data-model.md, \"Phase 3 tool contracts\"). It holds the acceptance digest of one sealed version and the inventory of the files hashed into it. evidence_sha256 is the sha256 of {\"schema\": \"cad-acceptance-inventory/1\", \"files\": the sorted [path, sha256] pairs} as canonical JSON, as record/evidence-assessment's formed acceptance has it. A refusal carries no digest, so this payload is only ever whole. The $defs hold the arguments of the three tools, each with its descriptor",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "evidence_sha256",
+    "inventory"
+  ],
+  "properties": {
+    "evidence_sha256": {
+      "description": "The acceptance digest of the version",
+      "$ref": "../record/common.schema.json#/$defs/sha256"
+    },
+    "inventory": {
+      "description": "Each file hashed into the digest: its project-relative path to the sha256 of its bytes",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "../record/common.schema.json#/$defs/sha256"
+      }
+    }
+  },
+  "examples": [
+    {
+      "evidence_sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+      "inventory": {
+        "design/verification.csv": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      }
+    }
+  ],
+  "$defs": {
+    "RecordValidateInput": {
+      "description": "The arguments of record.validate, which takes none. Its payload is NoPayload: the findings are the envelope's",
+      "type": "object",
+      "additionalProperties": false,
+      "examples": [
+        {}
+      ]
+    },
+    "EvidenceAssessInput": {
+      "description": "The arguments of evidence.assess, whose payload is record/evidence-assessment",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "description": "The sealed version to assess. Without it, the tool resolves the latest sealed version once, before any other work",
+          "$ref": "../record/common.schema.json#/$defs/version"
+        }
+      },
+      "examples": [
+        {
+          "version": "v3"
+        },
+        {}
+      ]
+    },
+    "EvidenceDigestInput": {
+      "description": "The arguments of evidence.digest, whose payload is EvidenceDigest",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "version": {
+          "description": "The sealed version whose digest to compute. Without it, the tool resolves the latest sealed version once, before any other work",
+          "$ref": "../record/common.schema.json#/$defs/version"
+        }
+      },
+      "examples": [
+        {
+          "version": "v3"
+        },
+        {}
+      ]
+    }
+  }
+}

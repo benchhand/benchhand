@@ -35,6 +35,25 @@
           ],
           "providers": [
             {
+              "name": "cad-app-freecad",
+              "version": "1.0.0",
+              "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+              "runtime": {
+                "name": "freecad",
+                "version": "1.0.2",
+                "addons": [
+                  {
+                    "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                    "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                  },
+                  {
+                    "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                    "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                  }
+                ]
+              }
+            },
+            {
               "name": "kicad-drc",
               "version": "1.4.2",
               "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8"
@@ -85,6 +104,25 @@
             ],
             "providers": [
               {
+                "name": "cad-app-freecad",
+                "version": "1.0.0",
+                "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                "runtime": {
+                  "name": "freecad",
+                  "version": "1.0.2",
+                  "addons": [
+                    {
+                      "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                      "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                    },
+                    {
+                      "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                      "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                    }
+                  ]
+                }
+              },
+              {
                 "name": "kicad-drc",
                 "version": "1.4.2",
                 "code_sha256": "a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8"
@@ -127,6 +165,25 @@
               }
             ],
             "providers": [
+              {
+                "name": "cad-app-freecad",
+                "version": "1.0.0",
+                "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                "runtime": {
+                  "name": "freecad",
+                  "version": "1.0.2",
+                  "addons": [
+                    {
+                      "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                      "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                    },
+                    {
+                      "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                      "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                    }
+                  ]
+                }
+              },
               {
                 "name": "kicad-drc",
                 "version": "1.4.2",
@@ -171,6 +228,25 @@
               }
             ],
             "providers": [
+              {
+                "name": "cad-app-freecad",
+                "version": "1.0.0",
+                "code_sha256": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+                "runtime": {
+                  "name": "freecad",
+                  "version": "1.0.2",
+                  "addons": [
+                    {
+                      "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+                      "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+                    },
+                    {
+                      "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                      "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+                    }
+                  ]
+                }
+              },
               {
                 "name": "kicad-drc",
                 "version": "1.4.2",

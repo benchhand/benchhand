@@ -957,11 +957,15 @@
       its own stamp, not the saved one, so the stand-in''s message
       also gives the saved stamp''s sha256 over its RFC 8785 form,
       to compare with the new run''s. The part MUST set `lossy:
-      true`. The stand-in is an error when the item is an error
-      finding or a payload, and has the item''s severity otherwise.
+      true`. The stand-in is an error, except for a finding below
+      error, whose stand-in has that finding''s severity. A payload
+      item, a next action, an artifact and the stamp have no severity,
+      so their stand-ins are errors: for `/stamp` the part is lossy
+      and the user can''t see the saved provenance, so the result
+      is not a plain pass, even when the result itself is fine.
       Every part MUST either advance by at least one item or be
       the last.'
-  bound_sha256: eea05881e9cbc51d3245e484004b3a14d51b1e2c58745245dae4f56da522e72d
+  bound_sha256: 6dd798bc96e2ae9ee694362a0d1e23f2b19764fc458a768a23b132a41a1501db
 
 - id: S008-FR-050
   kind: cited

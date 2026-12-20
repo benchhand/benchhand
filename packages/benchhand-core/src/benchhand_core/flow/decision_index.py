@@ -9,17 +9,20 @@ the decision files the project holds and the decision the write brings; a decisi
 counts as its staged text. It is derived: a hand edit is overwritten by the next write, and the record never
 reads it as a decision, since only `DR-###-<slug>.md` files are decisions. The text is a function of the
 decisions alone, so the same decisions always give the same bytes. A title is plain text in its cell: the
-characters that Markdown would read as markup, a link, a character reference or strikethrough are escaped.
+characters that Markdown would read as markup, a link, a character reference or strikethrough are escaped, and
+so is each mark that GitHub-flavoured Markdown turns into a link on its own: the `:` of a `://`, the `.` of a
+leading `www.` and an `@`.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import PurePosixPath
 from typing import NamedTuple
 
-from benchhand_core.flow.files import Root, decision_files, read_confined, sha256_hex
+from benchhand_core.flow.files import Root, current_digest, decision_files, read_confined, sha256_hex
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordReadError
 from benchhand_core.record.model import Decision
@@ -34,7 +37,13 @@ _HEADER = (
     "| ID | Title | Status | Date |\n"
     "|---|---|---|---|\n"
 )
-_ESCAPED = {ord(mark): f"\\{mark}" for mark in "\\|`[]<>*_&~"}
+_ESCAPED = {ord(mark): f"\\{mark}" for mark in "\\|`[]<>*_&~@"}
+_AUTOLINK_MARK = re.compile(r"(?i)(?<=\bwww)\.|:(?=//)")
+
+
+def _plain(title: str) -> str:
+    """`title` as plain text in a table cell: no mark that Markdown reads is left unescaped."""
+    return _AUTOLINK_MARK.sub(lambda mark: "\\" + mark.group(), title.translate(_ESCAPED))
 
 
 class _Row(NamedTuple):
@@ -48,7 +57,7 @@ class _Row(NamedTuple):
     file_name: str
 
     def line(self) -> str:
-        return f"| [{self.id}]({self.file_name}) | {self.title.translate(_ESCAPED)} | {self.status} | {self.date} |\n"
+        return f"| [{self.id}]({self.file_name}) | {_plain(self.title)} | {self.status} | {self.date} |\n"
 
 
 def _row(decision: Decision) -> _Row:
@@ -76,11 +85,7 @@ class DecisionIndex:
     def changed(self, at: Root) -> list[str]:
         """The project path of each decision file that the folder at `at` holds other than as it was read:
         changed, added or removed."""
-        changed = [
-            path
-            for path, digest in self.digests.items()
-            if (None if (data := _read(at, path)) is None else sha256_hex(data)) != digest
-        ]
+        changed = [path for path, digest in self.digests.items() if _digest_now(at, path) != digest]
         changed.extend(set(self.names).symmetric_difference(_listing(at)))
         return changed
 
@@ -92,6 +97,13 @@ def _listing(at: Root) -> tuple[str, ...]:
         raise unreadable(documents.DECISIONS_DIR, failure) from None
 
 
+def _digest_now(at: Root, path: str) -> str | None:
+    try:
+        return current_digest(at, path)
+    except OSError as failure:
+        raise unreadable(path, failure) from None
+
+
 def _read(at: Root, path: str) -> bytes | None:
     try:
         return read_confined(at, path)
@@ -100,15 +112,20 @@ def _read(at: Root, path: str) -> bytes | None:
 
 
 def decision_index(
-    at: Root, written: Decision, own_paths: tuple[str, ...], staged: Mapping[str, str]
+    at: Root,
+    written: Decision | Sequence[Decision],
+    own_paths: tuple[str, ...],
+    staged: Mapping[str, str],
 ) -> DecisionIndex:
-    """The index of the decision files on disk and `written`, in number order. `own_paths` are the project paths
-    of `written`'s file and of the file it replaces; whatever is there is not read, since the transaction's own
-    check of those paths judges it. A decision file of `staged`, the texts the same write stages, is read from
-    there, and any other from disk. A decision file that doesn't read gives the record store's refusal, and so
-    does a second file with the id of another, `decision.duplicate`; the write is refused and nothing changes."""
+    """The index of the decision files on disk and `written`, one decision or several that one write brings, in
+    number order. `own_paths` are the project paths of the files of `written` and of the file one replaces;
+    whatever is there is not read, since the transaction's own check of those paths judges it. A decision file of
+    `staged`, the texts the same write stages, is read from there, and any other from disk. A decision file that
+    doesn't read gives the record store's refusal, and so does a second file with the id of another,
+    `decision.duplicate`; the write is refused and nothing changes."""
     names = _listing(at)
-    rows = {written.id: _row(written)}
+    brought = (written,) if isinstance(written, Decision) else tuple(written)
+    rows = {decision.id: _row(decision) for decision in brought}
     digests: dict[str, str | None] = {}
     for path in names:
         if path in own_paths:

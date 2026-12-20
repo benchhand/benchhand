@@ -45,17 +45,16 @@ from benchhand_contracts.models.flow.activation_schema import (
 )
 from benchhand_contracts.models.flow.flow_schema import CheckEvidence, CheckEvidenceTop
 from benchhand_contracts.models.record.bundle_manifest_schema import (
-    BenchhandSealedBundleManifestManifestJson,
     BundleKind,
+    BundleManifest,
 )
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from pydantic import ValidationError
 
-# STUB(bhn-6dy): the check ids of the prototype's checks_by_iteration list at 412b5d9. The catalogue must come
-# from the verified list the flow names, and no list or bundle ships until spec 002's B8 (bead bhn-6dy) writes
-# them. Its CEL outputs give no ids without evaluating them. Until then, a project rule list that adds a check id
-# of its own has its check_evidence entry for it refused with flow.load.check_unknown: fail-closed, and no project
-# list exists yet. The loader's tests pin this set to the list literals of the prototype fixture's outputs.
+# The check ids of the shipped checks_by_iteration list (flow/data/checks-by-iteration.celpolicy). The list's CEL
+# outputs give no ids without evaluating them, so the set is pinned here. A project rule list that adds a check id
+# of its own has its check_evidence entry for it refused with flow.load.check_unknown: fail-closed. The loader's
+# tests pin this set to the list literals of the shipped list's outputs.
 PINNED_CHECK_IDS: frozenset[str] = frozenset(
     {
         "bom.reconcile",
@@ -245,7 +244,7 @@ class SealedBundle:
         object.__setattr__(self, "rows", tuple(self.rows))
         object.__setattr__(self, "options", MappingProxyType(copy.deepcopy(dict(self.options))))
 
-    def with_manifest(self, manifest: BenchhandSealedBundleManifestManifestJson) -> SealedBundle:
+    def with_manifest(self, manifest: BundleManifest) -> SealedBundle:
         """This bundle with the run facts its validated ``manifest`` records: the version manifest it is bound to,
         the check its run ran as and whether that check was expected when it ran (``record/bundle-manifest``
         1.2.0). A fact the manifest doesn't record is None, so a bundle without a check that matches several

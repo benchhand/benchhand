@@ -129,15 +129,23 @@ def probe_environment(environ: Mapping[str, str]) -> dict[str, str]:
     return minimal
 
 
-def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[str, str]) -> ProbeResult:
-    """Run ``command`` and give its outcome. ``OSError`` from starting it propagates; the doctor service turns it
-    into the check's ``unknown`` with the errno name."""
+def run_probe(
+    command: Sequence[str],
+    limits: ProbeLimits,
+    environment: Mapping[str, str],
+    *,
+    cwd: str | None = None,
+) -> ProbeResult:
+    """Run ``command`` in ``cwd`` (this process's folder when None) and give its outcome. ``OSError`` from
+    starting it propagates; the doctor service turns it into the check's ``unknown`` with the errno name, and
+    so does any failure of the output reader."""
     process = subprocess.Popen(  # noqa: S603 - a fixed, resolved argv, never a shell.
         list(command),
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         env=dict(environment),
+        cwd=cwd,
         start_new_session=True,
         close_fds=True,
     )
@@ -145,7 +153,7 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
     deadline = time.monotonic() + limits.timeout_s
     output = _Output(max_entries=limits.max_stdout_entries)
     reader = threading.Thread(
-        target=_read_capped,
+        target=_read_guarded,
         args=(process.stdout.fileno(), process.stderr.fileno(), limits.max_output_bytes + 1, output),
         daemon=True,
     )
@@ -154,6 +162,8 @@ def run_probe(command: Sequence[str], limits: ProbeLimits, environment: Mapping[
         reader.join(limits.timeout_s)
         if reader.is_alive():
             return ProbeResult(ProbeOutcome.timeout)
+        if output.error is not None:
+            raise output.error  # a read that failed is no output: the service reports the check unknown
         if output.total > limits.max_output_bytes or output.entries_full:
             return ProbeResult(ProbeOutcome.output)
         try:
@@ -175,6 +185,16 @@ class _Output:
     max_entries: int | None = None
     entries: int = 0
     entries_full: bool = False
+    error: Exception | None = None
+    """The exception that ended the reader, which ``run_probe`` raises to its caller."""
+
+
+def _read_guarded(stdout: int, stderr: int, cap: int, into: _Output) -> None:
+    """Run the reader and keep what stops it, so a failed read is never taken for the end of the output."""
+    try:
+        _read_capped(stdout, stderr, cap, into)
+    except Exception as error:  # noqa: BLE001 - any failure of the reader, from select, read or decode.
+        into.error = error
 
 
 def _read_capped(stdout: int, stderr: int, cap: int, into: _Output) -> None:

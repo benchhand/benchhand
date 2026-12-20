@@ -9,13 +9,14 @@ from benchhand_contracts.base import ContractModel
 from ..cel import bundle_schema
 
 
-class BenchhandRulesCompileArgumentsProvisional(ContractModel):
+class RulesCompileInput(ContractModel):
     """
     Provisional: the arguments of rules.compile, which benchhand rules compile runs (spec 009, FR-043). The payload is RulesCompilePayload
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand rules compile arguments, provisional",
         populate_by_name=True,
     )
     root: Annotated[str, Field(min_length=1)]

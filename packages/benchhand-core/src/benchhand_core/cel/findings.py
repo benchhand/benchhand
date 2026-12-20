@@ -6,8 +6,8 @@
 findings follow (FR-049).
 
 A finding names identifiers and types only. It never quotes an expression's literals, an activation value or a
-path on the host: a packaged file is named by its path inside the installed distribution, such as
-``benchhand_contracts/cel/flow.gate.profile.json``. The checker's own message is never passed on. It is matched
+path on the host: a packaged file is named in ``host_path`` by its path inside the installed distribution, such
+as ``benchhand_contracts/cel/flow.gate.profile.json``, and a place in a file is its ``line`` and ``column``. The checker's own message is never passed on. It is matched
 against the patterns of ``_ENGINE_MESSAGES``, whose captured parts must each read as an identifier, an operator or
 a type, and an engine message that matches none becomes fixed text."""
 
@@ -30,9 +30,14 @@ CHECK_OUTPUT_TYPE = "cel.check.output_type"
 ACTIVATION_INVALID = "cel.activation.invalid"
 ACTIVATION_UNREPRESENTABLE = "cel.activation.unrepresentable"
 EVAL_UNKNOWN = "cel.eval.unknown"
+COMPILE_FAILED = "cel.compile.failed"
+DISPATCH_UNKNOWN = "cel.dispatch.unknown"
 PRESENCE_UNGUARDED = "cel.presence.unguarded"
 PRESENCE_HAS_ON_REQUIRED = "cel.presence.has_on_required"
 PRESENCE_DYNAMIC_RECEIVER = "cel.presence.dynamic_receiver"
+PARAMETERS_DIMENSION_MISMATCH = "cel.parameters.dimension_mismatch"
+PARAMETERS_RULE_FAILED = "cel.parameters.rule_failed"
+PARAMETERS_UNRESOLVED_READ = "cel.parameters.unresolved_read"
 
 PROFILE_DIR = "benchhand_contracts/cel"
 """The folder a finding names a packaged profile file by: its place in the installed distribution."""
@@ -45,12 +50,15 @@ def packaged_file(file: str) -> str:
     return f"{PROFILE_DIR}/{file}"
 
 
-def profile_finding(code: str, scope: str, message: str) -> Finding:
-    """A refusal of scope ``scope``'s packaged profile. ``message`` names the file."""
-    # STUB(bhn-uhkx): until common/finding lets a packaged file be named with a location, the finding leaves path
-    # out, is grouped by its scope as subject, and its message names the file.
+def profile_finding(code: str, scope: str, file: str, message: str) -> Finding:
+    """A refusal of scope ``scope``'s packaged profile file ``file``, named in ``host_path``."""
     return Finding(
-        code=code, severity=Severity.error, subject=scope, message=message, action=REINSTALL_ACTION
+        code=code,
+        severity=Severity.error,
+        host_path=packaged_file(file),
+        subject=scope,
+        message=message,
+        action=REINSTALL_ACTION,
     )
 
 
@@ -58,12 +66,6 @@ def eval_finding(code: str, scope: str, message: str) -> Finding:
     """A refusal of an evaluation's activation, or the unknown result of a failed evaluation, in scope
     ``scope``. ``message`` names variables, fields and types only, never a value (FR-049)."""
     return Finding(code=code, severity=Severity.error, subject=scope, message=message)
-
-
-def located_message(file: str, line: int, column: int, message: str) -> str:
-    """``message`` prefixed with its location in ``file``, a project or packaged path that holds the expression."""
-    # STUB(bhn-uhkx): until common/finding carries line and column beside a packaged file, the location is text.
-    return f"{file}, line {line}, column {column}: {message}"
 
 
 # --- the checker's messages ---------------------------------------------------------------------------------

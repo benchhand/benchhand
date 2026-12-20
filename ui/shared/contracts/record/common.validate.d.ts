@@ -77,4 +77,5 @@ export declare const validatewaiver: ValidateFunction;
 export declare const validateversion: ValidateFunction;
 export declare const validaterevision: ValidateFunction;
 export declare const validateproject_path: ValidateFunction;
+export declare const validatesealed_file_path: ValidateFunction;
 export declare const validategate_id: ValidateFunction;

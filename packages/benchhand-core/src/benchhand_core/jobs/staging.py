@@ -30,8 +30,12 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from benchhand_core.jobs.journal import JobJournal, JournalError, UnverifiableEntry
-from benchhand_core.jobs.recovery import OwnerState, judge_owner
+from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatus
+
+from benchhand_core.jobs.errors import LAUNCH_FAILED
+from benchhand_core.jobs.identity import Unsupported, process_runs
+from benchhand_core.jobs.journal import FINAL_STATUSES, JobJournal, JournalError, UnverifiableEntry
+from benchhand_core.jobs.recovery import OwnerState, judge_owner, of_another_host
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import BUSY, ProjectLock, StorageBusyError
 
@@ -122,6 +126,38 @@ def staging_state(
     """The state of the staging folder of `job_id`, the one the start's removal uses (FR-038). A name that isn't a
     `JobId` is `unverifiable`."""
     return judge_staging(layout, job_id, journal, in_memory).state
+
+
+def job_ended(journal: JobJournal, job_id: str) -> bool:
+    """Whether the journal shows that the job `job_id` has ended: its row has a final status its owner wrote, or its
+    owner and the supervisor it recorded are both gone. Spec 003's seal asks this of each staging folder without
+    `build.json` before it collects (spec 003 FR-022, FR-068). An `interrupted` row, which recovery writes while the
+    supervisor may still end the job's group, and a failed launch, whose stop may not have ended its work, count as
+    ended only once the supervisor they record is confirmed gone (`_supervisor_gone`). A job it can't judge counts as
+    live: no row, an unavailable journal, an unverifiable row or owner, or a gone owner that never recorded its
+    supervisor (FR-033)."""
+    try:
+        entry = journal.read(job_id)
+    except JournalError:
+        return False
+    if entry is None or isinstance(entry, UnverifiableEntry):
+        return False
+    if entry.status is JobStatus.interrupted or entry.error == LAUNCH_FAILED:
+        return _supervisor_gone(entry)
+    if entry.status in FINAL_STATUSES:
+        return True
+    return entry.process is not None and judge_owner(entry) is OwnerState.gone
+
+
+def _supervisor_gone(entry: JobJournalEntry) -> bool:
+    """Whether the supervisor `entry` records is confirmed gone: it is recorded, on this host, and no process with
+    its pid and identity runs. One that isn't recorded, of another host or can't be checked here may still run."""
+    if entry.process is None or of_another_host(entry):
+        return False
+    try:
+        return not process_runs(entry.process.pid, entry.process.identity)
+    except Unsupported:
+        return False
 
 
 def remove_stale_staging(

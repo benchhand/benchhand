@@ -8,16 +8,25 @@ bundles (spec 001, research R6)."""
 from __future__ import annotations
 
 import copy
+import functools
 import hashlib
+import os
 import re
 import shutil
+import subprocess
 from collections.abc import Mapping
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 from benchhand_contracts import schema_at
+from benchhand_core.cel.bundle import Origin, RuleListSource
+from benchhand_core.cel.host import CelHost
+from benchhand_core.cel.rule_lists import load_rule_lists
 from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
 from benchhand_core.flow.definition import RuleListKind, RulesBundle, VerifiedRuleList
+from benchhand_core.record import store
+from benchhand_core.record.formats import parse_yaml
 from cel_expr_python import cel
 from record_support import convert
 
@@ -33,6 +42,7 @@ _SLOT_MODELS = {
     ScopeSlot.edge_guard: "EdgeActivation",
     ScopeSlot.void_scope: "VoidScopeActivation",
     ScopeSlot.stage_check: "StageCheckActivation",
+    ScopeSlot.approval_scope_selector: "ReapprovalScopeActivation",
 }
 _ERROR = re.compile(r"ERROR: <input>:(\d+):(\d+): ")
 
@@ -110,6 +120,20 @@ def verified_bundles(folder: Path) -> dict[RuleListKind, VerifiedRuleList]:
     return bundles
 
 
+def shipped_rule_lists() -> dict[RuleListKind, VerifiedRuleList]:
+    """The four rule lists benchhand ships beside flow.yaml (`flow/data/`), each judged by the real CEL host against
+    its shipped bundle, as spec 002's `load_rule_lists` does."""
+    folder = Path(str(files("benchhand_core.flow") / "data"))
+    verified = {}
+    for kind in RuleListKind:
+        source = RuleListSource(Origin.benchhand, kind, f"{kind.value.replace('_', '-')}.celpolicy", folder)
+        report = load_rule_lists(CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}"}), [source])
+        assert not report.refused, report.findings
+        loaded = report.lists[0]
+        verified[kind] = VerifiedRuleList(kind, loaded.text, loaded.bundle)
+    return verified
+
+
 @pytest.fixture
 def flow_folder(tmp_path: Path) -> Path:
     """A copy of the prototype flow and its rule lists, for a test to seed."""
@@ -127,9 +151,48 @@ def hybrid_folder(tmp_path: Path) -> Path:
     return folder
 
 
+@functools.lru_cache(maxsize=4096)
+def _parsed(text: str) -> object:
+    return parse_yaml(text)
+
+
+@pytest.fixture(autouse=True)
+def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record store's YAML parse, kept per text for the process. One flow call reads the whole lamp-arm
+    record about ten times over, and the pure-Python bounded loader spent 80% of the next-action matrix (bead
+    bhn-w8ck5) parsing the same few hundred texts again. The first parse of a text is the production one, so a
+    text the bounds refuse raises each time (an exception is never cached); a hit returns a fresh copy, so no
+    caller sees another's edits. The parser's own cases sit in tests/record, outside this fixture."""
+
+    def parse(text: str, *, line_offset: int = 0) -> object:
+        if line_offset:
+            return parse_yaml(text, line_offset=line_offset)
+        return copy.deepcopy(_parsed(text))
+
+    monkeypatch.setattr(store, "parse_yaml", parse)
+
+
 @pytest.fixture
 def lamp_arm(tmp_path: Path) -> Path:
     """A project root whose design/ is the reference lamp-arm record, converted to the current record version."""
     root = tmp_path / "lamp-arm"
     convert(LAMP_ARM_HW, root)
     return root
+
+
+@pytest.fixture(scope="session")
+def celcheck(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The compile tool, built once from tools/celcheck/ into a folder of the session. A missing `go` skips locally;
+    in CI it fails, so the cases can't drop out unseen."""
+    if shutil.which("go") is None:
+        if os.environ.get("CI"):
+            pytest.fail("go not installed: the project-list cases need the compile tool, and CI installs go")
+        pytest.skip("go not installed: run `mise install` to build the compile tool")
+    out = tmp_path_factory.mktemp("celcheck") / "benchhand-celcheck"
+    subprocess.run(  # noqa: S603
+        ["go", "build", "-trimpath", "-o", str(out), "."],  # noqa: S607
+        cwd=REPOSITORY / "tools" / "celcheck",
+        env={**os.environ, "GOTOOLCHAIN": "local", "CGO_ENABLED": "0"},
+        check=True,
+    )
+    return out

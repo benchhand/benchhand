@@ -21,13 +21,14 @@ class State(Enum):
     void = "void"
 
 
-class BenchhandGateStateProvisional(ContractModel):
+class GateState(ContractModel):
     """
     Provisional: the state of one flow gate. The object is closed
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand gate state, provisional",
         populate_by_name=True,
     )
     gate: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]

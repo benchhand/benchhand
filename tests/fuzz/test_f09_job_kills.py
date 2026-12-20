@@ -411,6 +411,7 @@ def f09_run(
     )
 
 
+@pytest.mark.fuzz_generation
 @pytest.mark.parametrize("target", list(KillTarget))
 def test_f09_kill_cell(target: KillTarget, f09_run: FuzzRun, round_dir: Path) -> None:
     cell = f09_run.cell(f"F9/{CELL_KINDS[target]}")

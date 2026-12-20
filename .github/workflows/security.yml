@@ -1,27 +1,23 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
 # SPDX-FileCopyrightText: 2026 Sjors Robroek
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# Each action is pinned to a full SHA with its version as a comment,
-# which zizmor and Dependabot read; those lines exceed 80 columns.
+# Each action and the shared workflow are pinned to a full SHA with the version as a comment, which zizmor and
+# Renovate read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 name: security
-# The vulnerability audit queries osv.dev, so a new advisory can fail it without a change in this repository:
-# it runs weekly as well as on a pull request that changes a lockfile. A lockfile reaches `main` only through such a
-# pull request, so there is no push run. The secret scan is in secrets.yml.
+# The dependency audit (the shared supply-chain.yml): osv-scanner over every lockfile, plus pip-audit, govulncheck,
+# zizmor and, on a pull request, dependency-review for the ecosystems a change touches. osv.dev can report a new
+# advisory without a change in this repository, so the audit is not part of ci.yml's gate: it runs on every pull
+# request (the shared planner picks the auditors from the changed files, so no path filter), nightly with every
+# auditor, and on demand. contracts/osv-scanner.toml keeps its waivers for its directory. The secret scan is in
+# secrets.yml.
 on:
   pull_request:
-    paths:
-      - uv.lock
-      - ui/pnpm-lock.yaml
-      - contracts/pnpm-lock.yaml
-      - contracts/osv-scanner.toml
-      - mise.toml
-      - mise.lock
-      - .github/workflows/security.yml
-      - .github/actions/mise-install-locked/**
   schedule:
-    - cron: "23 4 * * 1"
+    - cron: "41 4 * * *"
   workflow_dispatch:
 
 concurrency:
@@ -32,10 +28,36 @@ permissions:
   contents: read
 
 jobs:
-  # Known vulnerabilities in uv.lock and both pnpm lockfiles (osv.dev).
+  supply-chain:
+    uses: srobroek/ci-workflows/.github/workflows/supply-chain.yml@08e1912ec9695e8fc139aa4d7b4d8cf42a7259d4 # v1.5.1
+    permissions:
+      contents: read
+    with:
+      # No workflow here uploads SARIF to code scanning, so no artifact is kept for it.
+      sarif: false
+      # Any unwaived advisory fails, as `just audit` did: osv-scanner and dependency-review count every severity,
+      # unscored included.
+      severity: low
+      # zizmor reports here but does not fail the audit: ci.yml's hooks already fail on its medium findings
+      # (`just lint-workflows`), and its low findings are style.
+      report-only: zizmor
+      # Not audited, as before the shared audit: the research spikes under research/, which ship nothing; the docs
+      # site's build tools under site/; and the provider and kernel lock projects, whose path dependencies on the
+      # workspace packages pip-audit cannot resolve. The root uv.lock covers those packages' own dependencies.
+      exclude-paths: |
+        research/*
+        site/*
+        providers/kernel/locks/*
+        providers/sheet-flatmat/*
+
+  # Stays local until the shared verdict can fail on every advisory: the shared audit's `low` floor is CVSS 0.1, so
+  # an advisory scored 0.0 passes there. `just audit` fails on any unwaived osv-scanner finding in uv.lock and both
+  # pnpm lockfiles, as before the shared audit.
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -44,11 +66,10 @@ jobs:
         with:
           just-version: 1.59.0
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+        env:
+          MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
         with:
-          version: 2026.12.2
-          install: false
+          version: 2026.12.4
+          install_args: osv-scanner
           cache: false
-      - uses: ./.github/actions/mise-install-locked
-        with:
-          tools: osv-scanner
       - run: just audit

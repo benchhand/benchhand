@@ -16,7 +16,8 @@ project lock `.benchhand/lock` (spec 003, FR-069) once and holds it until the se
    bytes and their sha256, as a `WriteSession`.
 3. **Validate.** The caller judges its step from `session.state.files`.
 4. **Allocate.** `WriteSession.commit` takes the decision id from the project's one allocator, under the lock, and
-   renders the decision.
+   renders the decision. `WriteSession.commit_ordered` does so for several decisions in their order, each with
+   the id its caller judged it under.
 5. **Re-check.** It then reads each file again, just before the transaction journals its targets; one whose
    sha256 changed, an editor's save, refuses the call with `flow.write.conflict` and nothing is written. The
    decision files the index was made from are re-checked too, and the folder's listing of them: one saved,
@@ -39,7 +40,7 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import stat
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING
@@ -53,6 +54,7 @@ from benchhand_core.flow.files import (
     FlowFileError,
     ProjectAnchor,
     Root,
+    current_digest,
     project_anchor,
     read_confined,
     root_path,
@@ -84,6 +86,7 @@ if TYPE_CHECKING:  # flow.decisions imports this module for its update operation
 _CHANGED = "this file changed after the call read it"
 _LINKED = "this decision file is a link, and an update neither renames nor replaces what a link points to"
 _INDEX_LINKED = "the decision index is a link, and a write there would reach the file it points to"
+_ID_MOVED = "the decision id the transaction allocated is not the one the effects were made for"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
 _MIGRATED_GATE_UPDATE = (
@@ -107,9 +110,10 @@ def _refused(failure: FlowFileError | RecordTooLargeError) -> tuple[Finding, ...
 class _ConflictError(Exception):
     """The re-check found `paths`, files the call read, changed since: the transaction's body stops."""
 
-    def __init__(self, paths: list[str]) -> None:
+    def __init__(self, paths: list[str], *, id_moved: bool = False) -> None:
         super().__init__("a file the flow write read changed since")
         self.paths = paths
+        self.id_moved = id_moved
 
 
 class _LinkedError(Exception):
@@ -193,7 +197,7 @@ def _settle_held(root: Path, lock: ProjectLock) -> tuple[Finding, ...]:
 
 def _hold_lock(stack: contextlib.ExitStack, at: ProjectAnchor) -> ProjectLock:
     try:
-        return stack.enter_context(record_lock(at.path, busy_code=BUSY))
+        return stack.enter_context(record_lock(at.path, code=BUSY))
     except RecordError as refusal:
         raise JournalRefusedError(refusal) from None
 
@@ -223,6 +227,14 @@ def _with_id(decision: Decision, key: str) -> Decision:
     return dataclasses.replace(decision, front=decision.front.model_copy(update={"id": key}))
 
 
+def _migrated(decisions: Sequence[Decision]) -> WriteOutcome | None:
+    """The refusal of a write that holds a design decision with a migrated_gate trace, which only record migrate
+    writes (`flow.write.migrated_gate`); None when no decision has one."""
+    if any(isinstance(d.front, DesignDecision) and d.front.migrated_gate is not None for d in decisions):
+        return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
+    return None
+
+
 class WriteSession:
     """One flow write, inside `WriteBoundary.write`, which holds the project lock: what the call read, and its one
     commit. `lock` is that held lock, which a record transaction nested in the session is passed."""
@@ -233,21 +245,53 @@ class WriteSession:
         self.lock = lock
         self._open = True
         self._index: DecisionIndex | None = None
+        self._relist: Callable[[ProjectAnchor], Iterable[str]] | None = None
 
-    def commit(self, decision: Decision, effects: Mapping[str, str]) -> WriteOutcome:
+    def commit(
+        self,
+        decision: Decision,
+        effects: Mapping[str, str],
+        *,
+        expect_id: str | None = None,
+        relist: Callable[[ProjectAnchor], Iterable[str]] | None = None,
+    ) -> WriteOutcome:
         """Write `decision`, with the next decision id, and each effect's new text, by `effects`' project path, in
         one record transaction, with the decision index regenerated in it. Each effect is a flow effect document
-        the call read. A file the call read that
+        the call read. A caller whose effects cite the decision's id passes it as `expect_id`: when the id
+        the transaction allocates is another, the commit gives `flow.write.conflict` and writes nothing. A caller
+        whose paths came from a listing passes it again as `relist`: at the re-check the listing is made once
+        more, and a path added to it or gone from it since the call read is a `flow.write.conflict` too. A file the call read that
         changed by the time the decision is rendered, or a file at the decision's new name, gives
         `flow.write.conflict`, and a design decision with a migrated_gate trace, which only
         record migrate writes, `flow.write.migrated_gate`; then nothing is written."""
         if not self._open:
             raise RuntimeError("a write session commits once, while its lock is held")
         self._open = False
+        self._relist = relist
         _check_effects(self.state, effects)
-        if isinstance(decision.front, DesignDecision) and decision.front.migrated_gate is not None:
-            return WriteOutcome(None, (error(MIGRATED_GATE, documents.DECISIONS_DIR, _MIGRATED_GATE),))
-        return self._guarded(lambda: self._write(decision, effects))
+        return _migrated((decision,)) or self._guarded(
+            lambda: self._write((decision,), effects, (expect_id,))
+        )
+
+    def commit_ordered(
+        self, decisions: Sequence[Decision], effects: Mapping[str, str], expect_ids: Sequence[str | None]
+    ) -> WriteOutcome:
+        """Write `decisions` in their order, each with the next decision id, which must be its id of
+        `expect_ids` unless that is None, and each effect's new text, in one record transaction with the decision
+        index regenerated in it: a call whose later decision was judged on the record its earlier ones leave publishes them all or none
+        (spec 001, FR-017). An id the transaction allocates that differs from the expected one gives
+        `flow.write.conflict`, anything `commit` refuses is refused the same way, a design decision with a
+        migrated_gate trace with `flow.write.migrated_gate`, and then nothing is written. The outcome's
+        `decision_id` is the last decision's id."""
+        if not self._open:
+            raise RuntimeError("a write session commits once, while its lock is held")
+        if not decisions or len(decisions) != len(expect_ids):
+            raise ValueError("an ordered commit writes at least one decision, each with its expected id")
+        self._open = False
+        _check_effects(self.state, effects)
+        return _migrated(decisions) or self._guarded(
+            lambda: self._write(tuple(decisions), effects, tuple(expect_ids))
+        )
 
     def commit_effects(self, effects: Mapping[str, str]) -> WriteOutcome:
         """Write each effect's new text, by its project path, in one record transaction and no decision: a plain
@@ -301,7 +345,11 @@ class WriteSession:
             return WriteOutcome(write())
         except _ConflictError as conflict:  # raised in the transaction's body: nothing is written
             return WriteOutcome(
-                None, tuple(error(CONFLICT, safe_path(path), _CHANGED) for path in conflict.paths)
+                None,
+                tuple(
+                    error(CONFLICT, safe_path(path), _ID_MOVED if conflict.id_moved else _CHANGED)
+                    for path in conflict.paths
+                ),
             )
         except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
@@ -319,15 +367,17 @@ class WriteSession:
         and, for the decision files, by being added or removed."""
         root = self._boundary.root
         changed = [
-            path
-            for path, digest in self.state.digests.items()
-            if _digests({path: read_confined(root, path)})[path] != digest
+            path for path, digest in self.state.digests.items() if current_digest(root, path) != digest
         ]
         if self._index is not None:
             changed.extend(self._index.changed(root))
+        if self._relist is not None and isinstance(root, ProjectAnchor):
+            changed.extend(set(self._relist(root)).symmetric_difference(self.state.files))
         return list(dict.fromkeys(changed))
 
-    def _index_text(self, decision: Decision, own_paths: tuple[str, ...], staged: Mapping[str, str]) -> str:
+    def _index_text(
+        self, decision: Decision | Sequence[Decision], own_paths: tuple[str, ...], staged: Mapping[str, str]
+    ) -> str:
         self._index = decision_index(self._boundary.root, decision, own_paths, staged)
         return self._index.text
 
@@ -390,25 +440,37 @@ class WriteSession:
             self._refuse_changed()  # last, just before the transaction takes its snapshot, as `_write` does
         return ""
 
-    def _write(self, decision: Decision, effects: Mapping[str, str]) -> str:
+    def _write(
+        self,
+        decisions: tuple[Decision, ...],
+        effects: Mapping[str, str],
+        expect_ids: tuple[str | None, ...],
+    ) -> str:
         root = self._boundary.root
         at = root.path if isinstance(root, ProjectAnchor) else root
         self._refuse_unplain_index()
         with RecordTransaction(at, lock=self.lock) as transaction:
-            key = transaction.allocate_decision_id()
-            path, text = self._boundary.writer.render(_with_id(decision, key))
-            _check_decision_path(path, key)
-            transaction.create(path, text)
+            written: list[Decision] = []
+            paths: list[str] = []
+            for decision, expect_id in zip(decisions, expect_ids, strict=True):
+                key = transaction.allocate_decision_id()
+                if expect_id is not None and key != expect_id:
+                    raise _ConflictError([documents.DECISIONS_DIR], id_moved=True)
+                path, text = self._boundary.writer.render(_with_id(decision, key))
+                _check_decision_path(path, key)
+                transaction.create(path, text)
+                written.append(_with_id(decision, key))
+                paths.append(path)
             for target, new_text in effects.items():
                 transaction.write(target, new_text)
-            transaction.write(INDEX_PATH, self._index_text(_with_id(decision, key), (path,), {}))
+            transaction.write(INDEX_PATH, self._index_text(written, tuple(paths), {}))
             self._refuse_unplain_index()
             # The re-check runs last, after the allocation and the rendering, just before the transaction's exit
             # takes its snapshot of each target's bytes into the journal: a save before this read is refused, and
             # one after it is in that snapshot. The short window between the two is an accepted gap (security
             # cut S11: order over more re-checks).
             self._refuse_changed()
-        return key
+        return written[-1].id
 
     def close(self) -> None:
         self._open = False

@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_contracts import violations
+from buf_support import needs_buf
 from contracts_gen.emit import TSP, TypeSpecError, compile_bundle
 from contracts_gen.generate import drift, generate
 from contracts_gen.normalise import LiftedTool, NormaliseError, lift_tools
@@ -136,6 +138,7 @@ def _descriptor_version() -> str:
 
 
 @needs_tsp
+@needs_buf
 def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)
@@ -216,6 +219,7 @@ def test_a_descriptor_failing_its_checks_fails_generation(contracts_dir: Path, t
 
 
 @needs_tsp
+@needs_buf
 def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
@@ -237,20 +241,20 @@ def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
 
 
 @needs_tsp
+@needs_buf
 def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
-    # The title names the model, so the committed name is gone from the models generated in the same run.
-    descriptor_tsp = contracts_dir / "tool" / "descriptor.tsp"
-    title = '@summary("benchhand tool descriptor, provisional")'
-    source = descriptor_tsp.read_text()
-    assert title in source
-    descriptor_tsp.write_text(source.replace(title, '@summary("benchhand tool descriptor")'))
+    # The root's TypeSpec name names the model, so the committed name is gone from the models generated in the
+    # same run.
+    sources = [path for path in contracts_dir.rglob("*.tsp") if "node_modules" not in path.parts]
+    for path in sources:
+        path.write_text(re.sub(r"\bToolDescriptor\b", "RenamedDescriptor", path.read_text()))
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)
     model = (tree / MODELS_OUT / "tool" / "descriptor_schema.py").read_text()
-    assert "class BenchhandToolDescriptor(" in model
-    assert "BenchhandToolDescriptorProvisional" not in model
+    assert "class RenamedDescriptor(" in model
+    assert "ToolDescriptor" not in model
     registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
     assert [entry["descriptor"]["name"] for entry in _widgets(registry)] == ["widget.get", "widget.set"]
 
@@ -268,6 +272,7 @@ DESCRIPTOR = {
     "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
 }
 PAYLOAD = {"$ref": "#/$defs/WidgetPayload"}
+RESULT = {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"required": ["verdict"]}}
 INPUT_REL = f"{TOOL_DIR}/widget.schema.json"
 
 
@@ -298,15 +303,53 @@ def test_lift_tools_takes_the_extensions_off_a_root_and_a_def() -> None:
     [
         (
             {**_input_schema(), "properties": {"part": {"type": "string", "x-tool": DESCRIPTOR}}},
-            r"widget\.schema\.json#/properties/part: x-tool and x-tool-payload belong on a model",
+            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload, x-tool-registry and x-tool-result belong on a model",
+        ),
+        (
+            {**_input_schema(), "properties": {"part": {"type": "string", "x-tool-registry": "internal"}}},
+            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload, x-tool-registry and x-tool-result belong on a model",
         ),
         ({**_input_schema(), "x-tool-payload": PAYLOAD}, "x-tool-payload without x-tool"),
+        ({**_input_schema(), "x-tool-registry": "internal"}, "x-tool-registry without x-tool"),
+        ({**_input_schema(), "x-tool-result": RESULT}, "x-tool-result without x-tool"),
+        (
+            {**_input_schema(), "properties": {"part": {"type": "string", "x-tool-result": RESULT}}},
+            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload, x-tool-registry and x-tool-result belong",
+        ),
+        (
+            {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-result": []},
+            "x-tool-result must be a schema object",
+        ),
+        (
+            {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-result": {}},
+            "x-tool-result must be a schema object",
+        ),
         ({**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": "WidgetPayload"}, "must name a model"),
+        (
+            {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": PAYLOAD, "x-tool-registry": "public"},
+            "x-tool-registry must be 'internal', not 'public'",
+        ),
     ],
 )
 def test_lift_tools_refuses_an_extension_it_cant_lift(schema: dict[str, Any], message: str) -> None:
     with pytest.raises(NormaliseError, match=message):
         lift_tools({INPUT_REL: copy.deepcopy(schema)})
+
+
+def test_lift_tools_marks_a_tool_whose_registry_is_internal_and_takes_the_key_off() -> None:
+    root = {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": PAYLOAD, "x-tool-registry": "internal"}
+    published = {INPUT_REL: root}
+    assert lift_tools(published) == [LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload", True)]
+    assert published == {INPUT_REL: _input_schema()}
+
+
+def test_lift_tools_takes_a_result_rule_off_its_tool() -> None:
+    root = {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": PAYLOAD, "x-tool-result": RESULT}
+    published = {INPUT_REL: root}
+    assert lift_tools(published) == [
+        LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload", result=RESULT)
+    ]
+    assert published == {INPUT_REL: _input_schema()}
 
 
 def _contracts(input_schema: dict[str, Any]) -> list[Contract]:
@@ -315,6 +358,40 @@ def _contracts(input_schema: dict[str, Any]) -> list[Contract]:
 
 def _write_registry(tool: LiftedTool, input_schema: dict[str, Any], out_dir: Path) -> None:
     write_tool_registry([tool], _contracts(input_schema), REPO_ROOT / MODELS_OUT, out_dir)
+
+
+def test_an_internal_tool_goes_into_the_internal_registry_only(tmp_path: Path) -> None:
+    public = LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload")
+    internal = LiftedTool(
+        INPUT_REL, "Other", {**DESCRIPTOR, "name": "widget.other"}, "#/$defs/WidgetPayload", True
+    )
+    schema = _input_schema()
+    write_tool_registry(
+        [public, internal],
+        _contracts(schema),
+        REPO_ROOT / MODELS_OUT,
+        tmp_path / "public",
+        internal_dir=tmp_path / "internal",
+    )
+    for folder, name in (("public", "widget.get"), ("internal", "widget.other")):
+        registry = json.loads((tmp_path / folder / "registry.json").read_text())
+        assert [entry["descriptor"]["name"] for entry in registry["tools"]] == [name], folder
+        assert sorted(path.name for path in (tmp_path / folder).iterdir()) == [
+            "registry.json",
+            f"{name}.input.schema.json",
+            f"{name}.output.schema.json",
+        ]
+
+
+def test_an_internal_tool_without_an_internal_folder_is_refused_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    internal = LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload", True)
+    with pytest.raises(
+        ToolRegistryError, match=r"no folder for the internal registry, which holds widget\.get"
+    ):
+        _write_registry(internal, _input_schema(), tmp_path)
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_a_descriptor_that_fails_the_descriptor_contract_fails_the_registry(tmp_path: Path) -> None:

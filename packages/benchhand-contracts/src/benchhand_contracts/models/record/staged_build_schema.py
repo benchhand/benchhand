@@ -3,19 +3,20 @@
 
 from __future__ import annotations
 
-from benchhand_contracts.base import ContractModel
-from pydantic import AwareDatetime, ConfigDict, Field, StringConstraints
-from . import bundle_manifest_schema
 from typing import Annotated
+from pydantic import AwareDatetime, ConfigDict, Field, StringConstraints
+from benchhand_contracts.base import ContractModel
+from . import bundle_manifest_schema
 
 
-class BenchhandStagedBuildManifestBuildJsonProvisional(ContractModel):
+class StagedBuildManifest(ContractModel):
     """
     Provisional: build.json, the staged build manifest of .benchhand/staging/<job-id>/ and its copy in the version that seals the build. A build writes it last, as its complete mark. The build digest identifies the build: the sha256 of this document in RFC 8785 canonical JSON. It is a different value from a version digest, the sha256 of the raw bytes of a version's manifest.json. A staged build has no version label. Staged builds are ordered by completed_at, then by job_id, and a seal takes the latest. That each binaries entry and each part's output is a key of outputs is a tool rule, not a schema rule
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand staged build manifest (build.json), provisional",
         populate_by_name=True,
     )
     job_id: Annotated[str, Field(max_length=64, pattern="^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")]
@@ -41,4 +42,8 @@ class BenchhandStagedBuildManifestBuildJsonProvisional(ContractModel):
     parts: dict[str, bundle_manifest_schema.VersionPart]
     """
     The parts the build built, by PN; empty when there are none
+    """
+    output_bytes: Annotated[int | None, Field(ge=0)] = None
+    """
+    The sum of the sizes in bytes of the outputs, as the build wrote them, so a seal can report what staging keeps without walking it; absent in a build.json that records no size, which a reader takes as not known, never as 0
     """

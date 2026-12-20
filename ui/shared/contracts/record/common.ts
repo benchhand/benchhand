@@ -372,6 +372,14 @@ export type FindingCode = string;
  * family@anchor: anchor is product, a PN with optional @occurrence, .component, /operation and #feature (with an optional :region), an IF with optional #feature, a REQ, or op:<assembly operation>
  */
 export type ObligationId = string;
+/**
+ * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+ */
+export type ProjectPath = string;
+/**
+ * A file inside a sealed bundle, relative to the project root, under .benchhand/sealed/ and with no . or .. segment (spec 003, FR-006). A sealed bundle never changes once published, so a file in it can be cited by its sha256
+ */
+export type SealedFilePath = string;
 export type Waiver = {
   [k: string]: unknown;
 };
@@ -384,10 +392,6 @@ export type Version = string;
  */
 export type Revision = string;
 /**
- * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
- */
-export type ProjectPath = string;
-/**
  * A flow gate id; flow.yaml names the gates
  */
 export type GateId = string;
@@ -395,7 +399,7 @@ export type GateId = string;
 /**
  * Record version 3 contracts. A fact is known (with sources and a basis), unknown (with a reason) or not applicable (with a reason); missing information is never a default, a zero or a pass. The record service adds the checks a schema cannot state: finite numbers, ordered intervals, unit dimensions, unit quaternions and resolved references.
  */
-export interface DefinitionsSharedByEveryBenchhandRecordDocument {
+export interface Common {
   [k: string]: unknown;
 }
 export interface Money {
@@ -501,9 +505,9 @@ export interface Obligation {
 }
 export interface FileHash {
   /**
-   * project-relative, under design/
+   * project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
    */
-  path: string;
+  path: ProjectPath | SealedFilePath;
   sha256: Sha256;
 }
 export interface Finding {

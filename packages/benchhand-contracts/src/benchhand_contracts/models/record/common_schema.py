@@ -10,7 +10,7 @@ from benchhand_contracts.base import ContractModel
 from ..common import quantity_schema
 
 
-class DefinitionsSharedByEveryBenchhandRecordDocument(RootModel[Any]):
+class Common(RootModel[Any]):
     root: Annotated[
         Any,
         Field(
@@ -35,6 +35,13 @@ class Pn(RootModel[str]):
     root: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
     """
     A part number
+    """
+
+
+class Decision(RootModel[str]):
+    root: Annotated[str, Field(pattern="^DR-[0-9]{3}$")]
+    """
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
     """
 
 
@@ -866,9 +873,12 @@ class FileHash(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    path: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
+    path: (
+        Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+    )
     """
-    project-relative, under design/
+    project-relative: a file under design/, or a file inside a sealed bundle under .benchhand/sealed/
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
 

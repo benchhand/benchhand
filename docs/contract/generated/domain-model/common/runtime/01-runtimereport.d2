@@ -1,0 +1,24 @@
+...@../../classes
+direction: right
+
+"aggregate__common_runtime__RuntimeReport": {
+  class: aggregate
+  label: "RuntimeReport"
+  "common_runtime__RuntimeAddon": {
+    class: owned
+    label: "RuntimeAddon  «type»"
+    shape: sql_table
+    "url": "https_url" { constraint: "req" }
+    "commit": "AddonCommit" { constraint: "req" }
+  }
+  "common_runtime__RuntimeReport": {
+    class: owned
+    label: "RuntimeReport  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+    "addons": "RuntimeAddon[]" { constraint: "req" }
+  }
+}
+
+"aggregate__common_runtime__RuntimeReport"."common_runtime__RuntimeReport"."addons" -> "aggregate__common_runtime__RuntimeReport"."common_runtime__RuntimeAddon": "addons [0..*]" { class: composition }

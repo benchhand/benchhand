@@ -35,7 +35,17 @@
                 "parts/LMP-0001.step"
               ]
             }
-          }
+          },
+          "carried": [
+            {
+              "kind": "analysis",
+              "subject": "assembly"
+            },
+            {
+              "kind": "checks",
+              "subject": "LMP-0001"
+            }
+          ]
         },
         {
           "files": {
@@ -94,7 +104,17 @@
                   "parts/LMP-0001.step"
                 ]
               }
-            }
+            },
+            "carried": [
+              {
+                "kind": "analysis",
+                "subject": "assembly"
+              },
+              {
+                "kind": "checks",
+                "subject": "LMP-0001"
+              }
+            ]
           }
         },
         {
@@ -121,7 +141,17 @@
                   "parts/LMP-0001.step"
                 ]
               }
-            }
+            },
+            "carried": [
+              {
+                "kind": "analysis",
+                "subject": "assembly"
+              },
+              {
+                "kind": "checks",
+                "subject": "LMP-0001"
+              }
+            ]
           }
         },
         {

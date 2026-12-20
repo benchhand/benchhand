@@ -4,14 +4,14 @@
 /**
  * Provisional: one tool call's audit entry, written when the call ends. A known tool is named by tool, with its access and stage-gate class; an unknown tool name only by unknown_tool: true, with no name and no hash. An unknown tool name's entry has status error, no access, class or arguments digest, and a provenance stamp, if any, that also has unknown_tool: true and holds no arguments digest. A dispatch refusal has no access, class or arguments digest, and a validation refusal no arguments digest. reason_code appears only on a refused entry with findings, and every such entry has one. Its producer sets it to the first of finding_codes. job_id is on a pending start's entry and on the entry that finalising the job writes. An entry holds no argument value and no free text
  */
-export type BenchhandAuditEntryProvisional = BenchhandAuditEntryProvisional1 & BenchhandAuditEntryProvisional2;
-export type BenchhandAuditEntryProvisional1 = {
+export type AuditEntry = AuditEntry1 & AuditEntry2;
+export type AuditEntry1 = {
   [k: string]: unknown;
 };
 /**
  * The call's provenance stamp; absent only when the provenance step failed
  */
-export type BenchhandProvenanceStampProvisional = {
+export type ProvenanceStamp = {
   /**
    * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
    */
@@ -45,7 +45,7 @@ export type BenchhandProvenanceStampProvisional = {
   [k: string]: unknown;
 };
 
-export interface BenchhandAuditEntryProvisional2 {
+export interface AuditEntry2 {
   /**
    * When the call ended
    */
@@ -96,7 +96,7 @@ export interface BenchhandAuditEntryProvisional2 {
    * The job of a pending start, or of the job whose result was finalised
    */
   job_id?: string;
-  provenance?: BenchhandProvenanceStampProvisional;
+  provenance?: ProvenanceStamp;
 }
 /**
  * The tool's input and payload contracts, as in the tool registry
@@ -154,6 +154,37 @@ export interface ProvenanceProvider {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   code_sha256?: string;
+  runtime?: RuntimeReport;
+}
+/**
+ * The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits
+ */
+export interface RuntimeReport {
+  /**
+   * The runtime's name, such as freecad
+   */
+  name: string;
+  /**
+   * The runtime's version, as the runtime reports it
+   */
+  version: string;
+  /**
+   * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
+   */
+  addons: RuntimeAddon[];
+}
+/**
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
+ */
+export interface RuntimeAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
 }
 /**
  * Provisional: the audit table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. Each field is a positive integer that takes its default when unset, and is also the limit registry's entry audit.<field>, which holds its ceiling. A project's benchhand.toml may lower each one

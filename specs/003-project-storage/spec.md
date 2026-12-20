@@ -366,7 +366,9 @@ seal the same label, merge them, and validate.
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
   `objects/sha256/` (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
-  `rules/` for the host's compiled project rule bundles (spec 002), `lock`, the project lock file (FR-069),
+  `rules/` for the host's compiled project rule bundles (spec 002),
+  `exports/<version>/` for the STL and 3MF output of `model.export` (spec 016, FR-065; generated output, so not
+  sealed and ignored by git), `lock`, the project lock file (FR-069),
   `jobs/` for spec 004's per-job fence files (FR-063), and the two managed files. A project of the previous
   release may still hold `flow/`. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. History: spec 001 settles it once and renames it (spec 001, FR-061). (Source: ADR-0023
   Decision 1; owner decision, 2026-11-28, the separate seal; lead decision 002-Q1; ledger 004-M5.)
@@ -813,6 +815,14 @@ seal the same label, merge them, and validate.
   History: Spec 001 owns `.benchhand/flow/` and settles any flow state of the previous release (001 FR-061).
 - **FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a
   sealed text path ignored despite the managed exceptions. (Source: PR #200; ADR-0026.)
+- **FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each
+  by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list
+  when it assembles the version, so the version digest covers it and a completed seal keeps it after its
+  intent is removed (FR-060). Verification MUST check each listed bundle where it should stand, and MUST report
+  one whose folder is gone, or is a file, as `version.file_missing` on its `manifest.json`, never as a pass. A
+  manifest without `carried`, such as a prototype manifest or one sealed before this requirement, lists none;
+  verification still verifies the check folders that stand. (Source: owner decision, 2026-12-14, bhn-grlr9;
+  `record/bundle-manifest` 2.1.0.)
 
 ### Key Entities
 

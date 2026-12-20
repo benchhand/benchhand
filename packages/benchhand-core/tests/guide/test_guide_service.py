@@ -22,12 +22,12 @@ import pytest
 import yaml
 from benchhand_contracts import Envelope, violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
-from benchhand_contracts.models.flow.gate_state_schema import BenchhandGateStateProvisional as GateState
-from benchhand_contracts.models.flow.guide_schema import BenchhandGuideRequestProvisional as GuideRequest
+from benchhand_contracts.models.flow.gate_state_schema import GateState
 from benchhand_contracts.models.flow.guide_schema import (
     GuideNoProjectPayload,
     GuidePayload,
     GuideProjectPayload,
+    GuideRequest,
 )
 from benchhand_contracts.models.jobs.job_schema import JobHandle
 from benchhand_contracts.models.record.common_schema import Stage

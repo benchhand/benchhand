@@ -14,20 +14,20 @@ from __future__ import annotations
 import copy
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any, NamedTuple
 
 import benchhand_contracts
 import pytest
+from ajv_support import ajv_calls, ajv_verdicts
 from benchhand_contracts import ContractRefusal, ProviderManifest, violations
 from benchhand_contracts.models.provider.cli_schema import (
-    BenchhandProviderCliArgumentsProvisional,
     ProviderCliAdminInput,
+    ProviderCliArguments,
     ProviderCliReadInput,
 )
 from benchhand_contracts.models.provider.protocol_schema import CliRunParams, InitializeResult
-from benchhand_contracts.models.provider.settings_schema import BenchhandProviderSettingsProvisional
+from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.middleware import Surface, ToolRegistry
 from benchhand_core.middleware.descriptors import defined_flags
 from pydantic import ValidationError
@@ -60,6 +60,22 @@ class Refused(NamedTuple):
     pointer: str  # "" is the table itself
     schema_path: str
 
+
+HOST_LIMIT_FIELDS = {
+    "initialize_timeout_s": (60, 1),
+    "shutdown_timeout_s": (5, 1),
+    "stderr_ring_bytes": (65_536, 65_536),
+    "stderr_tail_bytes": (4_096, 1),
+    "build_timeout_s": (900, 1),
+    "build_lock_wait_s": (900, 1),
+    "download_timeout_s": (600, 1),
+    "download_max_bytes": (2_147_483_648, 1),
+    "warm_pool_size": (4, 1),
+    "build_queue_keys": (16, 1),
+    "request_queue_length": (64, 1),
+}
+"""provider/settings 0.4.0's fields for spec 010's host timers and bounds (FR-004, FR-019, FR-022, FR-075): each
+one's default and minimum, from research R9."""
 
 REFUSED = {
     "timeout-key-with-a-space": Refused(
@@ -131,7 +147,13 @@ REFUSED = {
         "/long_hook_timeout_s",
         f"{SETTINGS}#/properties/long_hook_timeout_s/minimum",
     ),
-    "unknown-key": Refused({"initialize_timeout_s": 60}, "", f"{SETTINGS}#/additionalProperties"),
+    **{
+        f"{field}-below-its-minimum": Refused(
+            {field: minimum - 1}, f"/{field}", f"{SETTINGS}#/properties/{field}/minimum"
+        )
+        for field, (_, minimum) in HOST_LIMIT_FIELDS.items()
+    },
+    "unknown-key": Refused({"init_timeout_s": 60}, "", f"{SETTINGS}#/additionalProperties"),
     "select-of-a-bad-name": Refused(
         {"select": ["solver-casadi", "Solver"]},
         "/select/1",
@@ -147,9 +169,21 @@ DUPLICATE_SELECT = {"select": ["solver-casadi", "kernel-local", "solver-casadi"]
 model doesn't check, so the loader, which validates against the schema, refuses it."""
 
 
-def test_the_settings_contract_is_provisional_at_0_3_0() -> None:
+def test_the_settings_contract_is_provisional_at_0_4_0() -> None:
     published = _published()
-    assert (published["x-version"], published["x-status"]) == ("0.3.0", "provisional")
+    assert (published["x-version"], published["x-status"]) == ("0.4.0", "provisional")
+
+
+def test_each_host_limit_field_has_its_research_r9_default_and_minimum() -> None:
+    properties = _published()["properties"]
+    for field, (default, minimum) in HOST_LIMIT_FIELDS.items():
+        assert properties[field] == {
+            "type": "integer",
+            "minimum": minimum,
+            "default": default,
+            "description": properties[field]["description"],
+        }, field
+    assert violations(SETTINGS, {field: default for field, (default, _) in HOST_LIMIT_FIELDS.items()}) == []
 
 
 def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
@@ -160,14 +194,29 @@ def test_the_settings_examples_are_valid_in_the_schema_and_the_model() -> None:
     assert [type(item) for item in examples[3]["manifests"]] == [str, dict]
     assert set(examples[4]["timeouts"]) == {"solver/solve", "solver-casadi:solver/solve"}
     assert examples[5] == {"env_passthrough": ["HTTPS_PROXY", "SSH_AUTH_SOCK"]}
+    assert examples[6]["stderr_ring_bytes"] == 262_144
     for instance in examples:
         assert violations(SETTINGS, instance) == []
-        BenchhandProviderSettingsProvisional.model_validate(instance)
+        ProviderSettings.model_validate(instance)
 
 
 def test_an_empty_providers_table_takes_the_class_defaults() -> None:
-    settings = BenchhandProviderSettingsProvisional.model_validate({})
-    assert settings.model_dump(exclude_none=True) == {"hook_timeout_s": 300, "long_hook_timeout_s": 3600}
+    settings = ProviderSettings.model_validate({})
+    assert settings.model_dump(exclude_none=True) == {
+        "hook_timeout_s": 300,
+        "long_hook_timeout_s": 3600,
+        "initialize_timeout_s": 60,
+        "shutdown_timeout_s": 5,
+        "stderr_ring_bytes": 65_536,
+        "stderr_tail_bytes": 4_096,
+        "build_timeout_s": 900,
+        "build_lock_wait_s": 900,
+        "download_timeout_s": 600,
+        "download_max_bytes": 2_147_483_648,
+        "warm_pool_size": 4,
+        "build_queue_keys": 16,
+        "request_queue_length": 64,
+    }
 
 
 ACCEPTED = {
@@ -188,7 +237,7 @@ ACCEPTED = {
 @pytest.mark.parametrize("instance", ACCEPTED.values(), ids=ACCEPTED.keys())
 def test_the_settings_schema_and_model_accept(instance: dict[str, Any]) -> None:
     assert violations(SETTINGS, instance) == []
-    BenchhandProviderSettingsProvisional.model_validate(instance)
+    ProviderSettings.model_validate(instance)
 
 
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
@@ -202,7 +251,7 @@ def test_the_settings_schema_refuses(case: Refused) -> None:
 @pytest.mark.parametrize("case", REFUSED.values(), ids=REFUSED.keys())
 def test_the_settings_model_refuses(case: Refused) -> None:
     with pytest.raises(ValidationError):
-        BenchhandProviderSettingsProvisional.model_validate(case.instance)
+        ProviderSettings.model_validate(case.instance)
 
 
 def test_the_settings_schema_refuses_a_selection_that_names_a_provider_twice() -> None:
@@ -213,16 +262,12 @@ def test_the_settings_schema_refuses_a_selection_that_names_a_provider_twice() -
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_validator_agrees_with_the_schema() -> None:
     valid = [*_examples(), *ACCEPTED.values()]
     instances = [*valid, *(case.instance for case in REFUSED.values()), DUPLICATE_SELECT]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/settings.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(valid) + [False] * (len(REFUSED) + 1)
+    assert ajv_verdicts(VALIDATORS / "provider/settings.validate.js", instances) == [True] * len(valid) + [
+        False
+    ] * (len(REFUSED) + 1)
 
 
 # --- provider/protocol 1.2.0 ---------------------------------------------------------------------------------
@@ -251,14 +296,18 @@ def _cli_run_request(params: dict[str, Any]) -> dict[str, Any]:
     return {"jsonrpc": "2.0", "id": 8, "method": "cli/run", "params": params}
 
 
-def test_the_protocol_contract_is_at_1_2_0_and_protocol_version_1() -> None:
+def test_the_protocol_contract_is_at_1_5_0_and_protocol_version_1() -> None:
     published = json.loads((PACKAGE / "schemas/provider/protocol.schema.json").read_text())
-    assert (published["x-version"], published["x-protocol-version"]) == ("1.2.1", 1)
+    assert (published["x-version"], published["x-protocol-version"]) == ("1.5.0", 1)
 
 
 PROTOCOL_ACCEPTED = {
     "initialize-reply-without-code-digest": (INITIALIZE_RESULT, _initialize_result()),
     "initialize-reply-with-code-digest": (INITIALIZE_RESULT, _initialize_result(codeDigest=DIGEST)),
+    "initialize-reply-with-runtime-report": (
+        INITIALIZE_RESULT,
+        {**_initialize_result(), "runtime": {"name": "freecad", "version": "1.0.2", "addons": []}},
+    ),
     "cli-run-params-without-args": (CLI_RUN_PARAMS, _cli_run_params(command="probe", args=[])),
     "cli-run-params-with-args": (CLI_RUN_PARAMS, _cli_run_params(command="env-sync", args=["--dry-run", ""])),
 }
@@ -297,6 +346,19 @@ PROTOCOL_REFUSED = {
     ),
     "code-digest-too-short": ProtocolRefused(
         INITIALIZE_RESULT, _initialize_result(codeDigest=DIGEST[:63]), "/provider/codeDigest", SHA256_PATTERN
+    ),
+    "runtime-report-addon-commit-of-a-tag": ProtocolRefused(
+        INITIALIZE_RESULT,
+        {
+            **_initialize_result(),
+            "runtime": {
+                "name": "freecad",
+                "version": "1.0.2",
+                "addons": [{"url": "https://github.com/shaise/FreeCAD_SheetMetal", "commit": "v1.4.2"}],
+            },
+        },
+        "/runtime/addons/0/commit",
+        f"{CONTRACTS}common/runtime.schema.json#/$defs/AddonCommit/pattern",
     ),
     "cli-run-command-in-uppercase": ProtocolRefused(
         CLI_RUN_PARAMS,
@@ -368,21 +430,17 @@ def test_the_initialize_result_model_admits_a_null_code_digest() -> None:
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_protocol_validators_agree_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_protocol_validators_agree_with_the_schema() -> None:
     cases = [
         *((schema_id, instance, True) for schema_id, instance in PROTOCOL_ACCEPTED.values()),
         *((case.schema_id, case.instance, False) for case in PROTOCOL_REFUSED.values()),
         (INITIALIZE_RESULT, NULL_CODE_DIGEST, False),
     ]
-    calls = [[schema_id.rsplit("/", 1)[-1], instance] for schema_id, instance, _ in cases]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const validators = await import({json.dumps((VALIDATORS / 'provider/protocol.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(calls)}.map(([name, instance]) =>"
-        f" validators[`validate${{name}}`](instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [expected for _, _, expected in cases]
+    module = VALIDATORS / "provider/protocol.validate.js"
+    calls = [
+        (module, f"validate{schema_id.rsplit('/', 1)[-1]}", instance) for schema_id, instance, _ in cases
+    ]
+    assert ajv_calls(calls) == [expected for _, _, expected in cases]
 
 
 # --- provider/manifest 1.2.0 ---------------------------------------------------------------------------------
@@ -427,15 +485,25 @@ def _with_admin_access(access: str) -> dict[str, Any]:
     return manifest
 
 
+def test_the_freecad_lock_covers_the_providers_own_compiled_wheels_and_the_addon_archives() -> None:
+    """Spec 015, ruling D1 and FR-046: the description of the freecad branch's lock, patch 1.2.2."""
+    freecad = _manifest_schema()["properties"]["environment"]["oneOf"][1]["properties"]
+    assert freecad["lock"]["description"] == (
+        "The hashed lock of the packages FreeCAD's Python needs, the addons' and the provider's own, compiled "
+        "wheels included, for FreeCAD's bundled Python (cp311 for FreeCAD 1.1.4), and of each addon's commit "
+        "archive: a requirements file with a hash for every entry"
+    )
+
+
 def _freecad_with_files(files: list[dict[str, Any]]) -> dict[str, Any]:
     manifest = _manifest_example("cad-app-freecad")
     manifest["environment"]["files"] = files
     return manifest
 
 
-def test_the_manifest_contract_is_at_1_2_1_with_its_shapes_by_reference() -> None:
+def test_the_manifest_contract_is_at_1_2_2_with_its_shapes_by_reference() -> None:
     published = _manifest_schema()
-    assert published["x-version"] == "1.2.1"
+    assert published["x-version"] == "1.2.2"
     assert published["$defs"]["HttpsUrl"] == {"$ref": "../common/url.schema.json#/$defs/https_url"}
     uv = published["properties"]["environment"]["oneOf"][0]["properties"]
     assert uv["lock"]["$ref"] == "#/$defs/EnvironmentLock"
@@ -578,16 +646,12 @@ def test_the_manifest_schema_and_wrapper_refuse(
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_manifest_validator_agrees_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     accepted = [*_manifest_schema()["examples"], *MANIFEST_ACCEPTED.values()]
     instances = [*accepted, *(instance for instance, _, _ in MANIFEST_REFUSED.values())]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps((VALIDATORS / 'provider/manifest.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True] * len(accepted) + [False] * len(MANIFEST_REFUSED)
+    assert ajv_verdicts(VALIDATORS / "provider/manifest.validate.js", instances) == [True] * len(accepted) + [
+        False
+    ] * len(MANIFEST_REFUSED)
 
 
 def _with_cli_name(name: str) -> dict[str, Any]:
@@ -631,24 +695,18 @@ def test_a_name_with_a_final_newline_is_refused_in_the_whole_manifest_as_in_its_
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_validators_refuse_a_name_with_a_final_newline(tmp_path: Path) -> None:
+def test_the_ajv_validators_refuse_a_name_with_a_final_newline() -> None:
     calls = [
-        *(["manifest", "validate", case.manifest] for case in NAME_PARITY.values()),
-        *([case.contract, f"validate{case.definition}", case.value] for case in NAME_PARITY.values()),
+        *(
+            (VALIDATORS / "provider/manifest.validate.js", "validate", case.manifest)
+            for case in NAME_PARITY.values()
+        ),
+        *(
+            (VALIDATORS / f"provider/{case.contract}.validate.js", f"validate{case.definition}", case.value)
+            for case in NAME_PARITY.values()
+        ),
     ]
-    modules = {
-        contract: (VALIDATORS / f"provider/{contract}.validate.js").as_uri()
-        for contract in ("manifest", "protocol")
-    }
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const modules = {json.dumps(modules)};\n"
-        "for (const [contract, uri] of Object.entries(modules)) modules[contract] = await import(uri);\n"
-        f"console.log(JSON.stringify({json.dumps(calls)}.map(([contract, name, instance]) =>"
-        " modules[contract][name](instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [False] * len(calls)
+    assert ajv_calls(calls) == [False] * len(calls)
 
 
 # --- provider/cli 0.1.0 --------------------------------------------------------------------------------------
@@ -660,7 +718,7 @@ CLI_INPUTS = {
     "admin": f"{CLI}#/$defs/ProviderCliAdminInput",
 }
 CLI_MODELS = {
-    "arguments": BenchhandProviderCliArgumentsProvisional,
+    "arguments": ProviderCliArguments,
     "read": ProviderCliReadInput,
     "admin": ProviderCliAdminInput,
 }
@@ -736,7 +794,7 @@ def test_a_cli_input_without_args_runs_the_entry_with_no_words(input_: str) -> N
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
-def test_the_ajv_cli_validators_agree_with_the_schema(tmp_path: Path) -> None:
+def test_the_ajv_cli_validators_agree_with_the_schema() -> None:
     accepted = {"provider": "solver-calculix", "command": "probe"}
     refused = [
         {**accepted, "outDir": "/work/lamp/out"},
@@ -744,14 +802,9 @@ def test_the_ajv_cli_validators_agree_with_the_schema(tmp_path: Path) -> None:
         {**accepted, "provider": "Solver-calculix"},
     ]
     names = ["validate", "validateProviderCliReadInput", "validateProviderCliAdminInput"]
-    calls = [[name, instance] for name in names for instance in [accepted, *refused]]
-    runner = tmp_path / "run.mjs"
-    runner.write_text(
-        f"const cli = await import({json.dumps((VALIDATORS / 'provider/cli.validate.js').as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(calls)}.map(([name, instance]) => cli[name](instance))));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) == [True, False, False, False] * len(names)
+    module = VALIDATORS / "provider/cli.validate.js"
+    calls = [(module, name, instance) for name in names for instance in [accepted, *refused]]
+    assert ajv_calls(calls) == [True, False, False, False] * len(names)
 
 
 def test_provider_cli_is_offered_everywhere_and_cli_admin_on_the_cli_only() -> None:

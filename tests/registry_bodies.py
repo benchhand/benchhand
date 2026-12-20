@@ -11,9 +11,9 @@ tool still has to bind the rest. The names come from the registry file, not from
 from __future__ import annotations
 
 import json
-from importlib.resources import files
 
 from benchhand_core.middleware import CallState, Envelope, ToolBody
+from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 
 
 def _placeholder(call: CallState) -> Envelope:
@@ -22,5 +22,5 @@ def _placeholder(call: CallState) -> Envelope:
 
 def shipped_bodies() -> dict[str, ToolBody]:
     """A placeholder body for each tool the shipped registry.json names."""
-    registry = json.loads((files("benchhand_contracts") / "tools" / "registry.json").read_text())
+    registry = json.loads((REGISTRY_FOLDER / REGISTRY_FILE).read_text())
     return dict.fromkeys((entry["descriptor"]["name"] for entry in registry["tools"]), _placeholder)

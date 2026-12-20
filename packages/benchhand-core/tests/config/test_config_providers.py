@@ -21,8 +21,8 @@ from benchhand_contracts import UnknownSchemaError, violations
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
-    BenchhandProviderSettingsProvisional,
     PinnedManifest,
+    ProviderSettings,
 )
 from benchhand_core.config import (
     BENCHHAND_CONFIG_SCHEMA_ID,
@@ -811,9 +811,7 @@ def test_the_standalone_settings_contract_gets_no_refused_providers_key_back(
     The loader refuses it and never puts it back as a closed selection, so the closed model loads without it."""
     paths = _paths(tmp_path, user='select = ["kernel-local"]\n', project=project)
 
-    loaded = load_config(
-        paths, schema_id=PROVIDER_SETTINGS_SCHEMA_ID, model=BenchhandProviderSettingsProvisional
-    )
+    loaded = load_config(paths, schema_id=PROVIDER_SETTINGS_SCHEMA_ID, model=ProviderSettings)
 
     assert [(finding.code, finding.pointer) for finding in loaded.findings] == [
         (SETTINGS_UNKNOWN_KEY, "/providers")
@@ -837,9 +835,7 @@ def test_a_refused_select_of_the_standalone_settings_contract_selects_none(
     let the user's list show through either."""
     paths = _paths(tmp_path, user='select = ["solver-casadi", "kernel-local"]\n', project=project)
 
-    loaded = load_config(
-        paths, schema_id=PROVIDER_SETTINGS_SCHEMA_ID, model=BenchhandProviderSettingsProvisional
-    )
+    loaded = load_config(paths, schema_id=PROVIDER_SETTINGS_SCHEMA_ID, model=ProviderSettings)
 
     assert loaded.config.select == []
     assert loaded.providers.selected == frozenset()
@@ -901,7 +897,7 @@ CONTRACTS = {
     ),
     "standalone": (
         PROVIDER_SETTINGS_SCHEMA_ID,
-        BenchhandProviderSettingsProvisional,
+        ProviderSettings,
         'select = ["solver-casadi", "kernel-local"]\n',
         'select = "kernel-local"\n',
     ),
@@ -918,7 +914,7 @@ CANONICAL = [
 
 def _selected(loaded: LoadedConfig[Any]) -> list[str] | None:
     config = loaded.config
-    if isinstance(config, BenchhandProviderSettingsProvisional):
+    if isinstance(config, ProviderSettings):
         return config.select
     return _selected_in_config(loaded)
 
@@ -961,7 +957,7 @@ UNRECOGNISED = {
     ),
     "the-config-with-the-settings-model": (
         BENCHHAND_CONFIG_SCHEMA_ID + "#",
-        BenchhandProviderSettingsProvisional,
+        ProviderSettings,
     ),
     "the-settings-with-the-config-model": (PROVIDER_SETTINGS_SCHEMA_ID, BenchhandConfig),
 }

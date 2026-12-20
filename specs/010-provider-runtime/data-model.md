@@ -17,6 +17,7 @@ Source: `contracts/provider/protocol.tsp`, namespace `Provider.Protocol`. It is 
 | Change | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `InitializeResult.provider.codeDigest` | the provider's code digest, computed once per process | optional; `Sha256` | FR-029 |
+| `InitializeResult.runtime` | the provider's runtime report (`common/runtime`'s `RuntimeReport`), such as FreeCAD's version and each addon's commit, sent once per process (spec 015, FR-033; ruling D2; bead bhn-mol-psm3.12). The protocol goes to `1.4.0` | optional; the host keeps it per process and doesn't verify it | FR-029 |
 | new scalar `CliCommandName` | a `cli` entry's name, which the manifest and `cli/run` share | `^[a-z][a-z0-9-]*$`, the manifest's pattern today | FR-051, FR-052 |
 | `CliRunParams` becomes a model | `projectRoot` and `outDir` as in `HookParamsBase`, and `input` with `command` and `args` | `input.command` is a `CliCommandName`; `input.args` is a list of strings, possibly empty | FR-052 |
 
@@ -43,13 +44,14 @@ The schema can't say that two `PinnedFile` entries have different names. The man
 
 ### Provider settings
 
-Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.2.0` (`0.2.0` adds `select`). `env_passthrough` is a minor bump in the PR that builds FR-002 (#217), and `PinnedManifest` read as its path is a patch (spec 009 FR-078). It stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13); the earlier move to `1.0.0` with the host in Phase 4 is superseded by ADR-0026; see cut 13. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
+Source: `contracts/provider/settings.tsp`, namespace `Provider.Settings`, model `ProviderSettings`. It is provisional at `0.4.0` (`0.2.0` adds `select`). `env_passthrough` is a minor bump in the PR that builds FR-002 (#217), `0.4.0` adds the host timers and bounds of research R9 in one minor bump (bead bhn-mol-psm3.7), and `PinnedManifest` read as its path is a patch (spec 009 FR-078). It stays at `0.x` while benchhand is pre-release (ADR-0026, cut 13); the earlier move to `1.0.0` with the host in Phase 4 is superseded by ADR-0026; see cut 13. Spec 009 composes it into `benchhand.toml` as the `providers` table (spec 009 FR-062), as it does spec 011's `AuditSettings`.
 
 | Field | Meaning | Rule | FR |
 | --- | --- | --- | --- |
 | `manifests` | the providers a user or project adds, by manifest file | optional list; each item a non-empty path, relative to the file that holds it, or a `PinnedManifest`, which is read as its path (spec 009 FR-078) | FR-042, FR-074 |
 | `select` | the providers a file narrows to, by manifest name | optional list of unique `ProviderName`s. No key in any file means every authorized provider, and an empty list selects none. A project's value overrides the user's. It only narrows the authorized set and authorizes nothing. A refused item is dropped, and the key still counts as set (spec 009 FR-061) | FR-043, FR-074 |
 | `env_passthrough` | environment variable names the host forwards to a provider, beside the fixed default set of non-secret names and the `BENCHHAND_*` variables | optional list of unique names. Other names aren't passed and none is refused. No value is replaced or masked (ADR-0026, cut 9) | FR-002, FR-044 |
+| `hook_timeout_s`, `long_hook_timeout_s`, `initialize_timeout_s`, `shutdown_timeout_s`, `stderr_ring_bytes`, `stderr_tail_bytes`, `build_timeout_s`, `build_lock_wait_s`, `download_timeout_s`, `download_max_bytes`, `warm_pool_size`, `build_queue_keys`, `request_queue_length` | the host's timers and bounds | optional integers, each with research R9's default and a minimum of 1, or 65,536 for `stderr_ring_bytes`. Each is an entry of spec 009's limit registry, which holds its ceiling (research R9's table) | FR-004, FR-019, FR-022, FR-075 |
 | `timeouts` | deadline overrides in seconds | optional map; each key is `<method>` or `<provider>:<method>`; each value an integer of at least 1 and at most the ceiling of its class entry, `providers.hook_timeout_s` or `providers.long_hook_timeout_s`; a project's value overrides the user's within the ceiling (spec 009 FR-074). *Superseded by ADR-0026: it could once only lower a deadline.* | FR-019 |
 
 The key rule of `timeouts` is a `propertyNames` pattern, written as an `@extension` value (`contracts/main.tsp`, conventions).
@@ -108,13 +110,13 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `PendingCall` | one request in flight | `result()`, `cancel()` and a progress callback |
 | `HookOutcome` | the validated result, its coverage and its verified artifacts, or a `ProviderFailure` | never raised to the transport (FR-065) |
 | `ProviderFailure` | the diagnostic code, a message, the stderr tail (last 4 KiB), the schema path for a contract violation, and `data.fix` for `external-missing` | the calling tool turns it into a finding with a `provider.*` code (R5) |
-| `ProviderUse` | name and version from the registered manifest, code digest or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
+| `ProviderUse` | name and version from the registered manifest, code digest or none, runtime report or none, and `started` | one per provider a call used; for spec 011's provenance step and spec 008's builder (FR-066, R8) |
 | `ProviderFileRead` | a settings, manifest or lock file the host read: a project path, or a named root (`user-config`, `package`, `provider`) and a path under it, and the sha256 of the bytes discovery validated, or the lock's sha256 | the tool opens each through spec 011's step-interface opener, and the host uses that handle's bytes (FR-066); no second read compares the bytes (ADR-0026) |
 | `UnauthorizedLocation` | a manifest location that spec 009's loader did not authorize: the location as written, the file that named it, and the reason | read-only. The host reads no manifest there, and starts, builds and installs nothing for it. The inspection lists it with the fix of adding it to the user's `providers.manifests`, and `infra.provider.unauthorized` names it (FR-045, FR-074) |
 | selection | the provider names of `providers.select` that spec 009's loader hands discovery beside the locations, or no selection when no file sets the key | discovery applies it after precedence, by the registered manifest's name. An unselected provider is inert, and the inspection lists it with `provider.unselected`. A selection authorizes nothing (FR-043, FR-074; spec 009 FR-061) |
 | `ManifestIdentity` | Removed (ADR-0026) | `read_manifest_identity()` served `provider trust`, which is gone |
 | `TrustStale` | Removed (ADR-0026) | there are no pins to go stale |
-| `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the requests in flight and their ids | one provider process from `initialize` to `exit` |
+| `Connection` | the process, the negotiated version, hooks, features and limits, the code digest, the runtime report, the requests in flight and their ids | one provider process from `initialize` to `exit` |
 | `ProviderProcess` | the supervisor and its three pipes, and the stderr ring, `providers.stderr_ring_bytes` (64 KiB) | signals only its own supervisor (FR-025, R3) |
 | `Deadlines` | the timer values for one provider | from `ProviderSettings`, the manifest and protocol §8, in R6's order; the host timers are registry entries (R9) |
 | `EnvironmentKey` | the sha256 of the interpreter version, the platform tag, the resolved set with each distribution's name, version, wheel sha256 and source, and each pinned file's name and sha256 | R9; FR-030 |
@@ -122,7 +124,9 @@ These are Python types. They cross no process boundary as data, and aren't writt
 | `WarmStart` | whether a warm-up start reused one that was running | `env.warm` and `doctor --warm` read it (FR-036) |
 | `EnvironmentBuilder` | builds one key under its lock, downloads and checks the pinned files | R9, R11 |
 | `EnvironmentWarmer` | the background build of every missing key at start | R12 |
-| `FreeCADPython` | a protocol: `find() -> interpreter or reason` | the FreeCAD runtime (item 28) implements it; the stub finds nothing (R10) |
+| `FreeCADPython` | a protocol: `find() -> interpreter or reason`; the interpreter carries the selection's `status` (`supported`, `deprecated` or `unlisted`) | the FreeCAD runtime (item 28) implements it; the stub finds nothing (R10); the status is FR-077's |
+| `Connection.selection` | the `FreeCADInterpreter` a `freecad` process was started under, kept per process like `codeDigest`; `Connection.environment_kind` says whether the process is a `freecad` one | `start_provider(selection=...)` refuses a `freecad` start without one; `send_hook` downgrades every verdict of an unlisted one to UNKNOWN (FR-077) |
+| `HookOutcome.findings` | the host's own `provider.<name>` findings on a call that didn't fail, such as `provider.freecad_unlisted` | the tool reports them; they don't change the job's exit status (FR-065, FR-077) |
 | `ProviderRequestWork` | one provider request as spec 004's `JobWork` | R15 |
 
 ### The runtime (`benchhand_provider`)
@@ -185,10 +189,11 @@ A partial build left by a killed server is `missing` again on the next start (R9
 | No pinned file name repeats | the manifest check | FR-071 |
 | A `cli` entry's name appears once in its manifest | discovery | FR-053 |
 | A `cli` entry's access matches the descriptor it runs under | the mount's tool body | FR-053 |
-| An `admin` entry doesn't run on a shared or prebuilt environment | the mount's tool body | FR-039 |
+| An `admin` entry doesn't run on an environment the host builds, until bead `bhn-oc3v9` | the mount's tool body | FR-039 |
 | A manifest appears once by resolved path, a provider name appears once after precedence, and a tie inside one class refuses every tied provider | discovery | FR-043 |
 | A manifest location is authorized by the user's file and its path stays under its root at launch | discovery | FR-074 |
 | A location on spec 009's unauthorized list is never read, built or started | discovery | FR-074 |
 | A lock path is relative, resolves inside the provider's package and is a regular file, and its bytes match its sha256 | the builder | FR-076 |
 | A provider's waiting requests stay within `providers.request_queue_length`, and the pool's queue holds one entry per key, at most `providers.build_queue_keys` keys | the host | FR-075 |
 | `maxInFlight` is at most 16 | `Connection` | FR-010 |
+| A verdict (pass or fail) from a `freecad` process whose selection status isn't `supported` or `deprecated`, a missing status or selection included, is UNKNOWN with a reason, in the outcome, in its result and in a `cli/run` report's `verdict`, with the finding `provider.freecad_unlisted` | `calls.under_selection` | FR-077 |

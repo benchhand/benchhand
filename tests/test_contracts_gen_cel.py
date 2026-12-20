@@ -27,7 +27,6 @@ import copy
 import hashlib
 import json
 import math
-import os
 import re
 import shutil
 import subprocess
@@ -39,7 +38,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.finding import Finding
-from benchhand_contracts.models.cel.profile_schema import BenchhandCelEnvironmentProfileManifestProvisional
+from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
 from benchhand_contracts.validation import violations
 from benchhand_core.cel.profile import (
     DECLARATION_SUFFIX,
@@ -53,6 +52,7 @@ from benchhand_core.cel.profile import (
     profile_digest,
 )
 from benchhand_core.record.finding import Severity
+from buf_support import needs_buf
 from cel_expr_python import cel
 from contracts_gen.cel_profile import (
     ENV_SUFFIX,
@@ -1046,13 +1046,6 @@ def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
 
 # === each scope's .proto files and descriptor set (CP-3) ====================================================
 
-IN_CI = os.environ.get("CI") == "true"
-needs_buf = pytest.mark.skipif(
-    shutil.which(BUF_COMMAND) is None and not IN_CI,
-    reason=f"buf is not on PATH: run `mise install` to get buf {BUF_VERSION}, as mise.toml pins it",
-)
-"""Skip a descriptor-set test locally when buf is missing; in CI it runs, and fails without it."""
-
 _WRAPPER_TYPES = {
     ".google.protobuf.StringValue": "string",
     ".google.protobuf.Int64Value": "int",
@@ -1533,7 +1526,7 @@ def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_ha
     for scope in scopes:
         manifest = _committed_manifest(scope.name)
         assert violations(PROFILE_SCHEMA_ID, manifest) == [], scope.name
-        BenchhandCelEnvironmentProfileManifestProvisional.model_validate(manifest)
+        EnvironmentProfile.model_validate(manifest)
         descriptor_set = (REPO_ROOT / CEL_OUT / f"{scope.name}{DESCRIPTOR_SET_SUFFIX}").read_bytes()
         assert manifest["descriptor_set"] == {
             "file": f"{scope.name}{DESCRIPTOR_SET_SUFFIX}",
@@ -1795,8 +1788,8 @@ def test_declaration_of_each_shipped_scope_is_its_scope_file_entry_byte_for_byte
         assert violations(SCOPE_DECLARATION_SCHEMA_ID, json.loads(committed)) == []
 
 
-# The Flow.Activation model of each slot the shipped scope file types (spec 001, research R2). The approval-scope
-# selector waits on spec 16's node (bhn-efb0) and the design parameters on spec 005's parameters (002 B10).
+# The Flow.Activation model of each slot the shipped scope file types (spec 001, research R2; 002 FR-044 for the
+# design parameters).
 _SLOT_ACTIVATIONS = {
     "gate_requirement": "GateActivation",
     "edge_guard": "EdgeActivation",
@@ -1807,11 +1800,12 @@ _SLOT_ACTIVATIONS = {
     "dispatch": "DispatchActivation",
     "fidelity": "FidelityActivation",
     "rigor": "RigorActivation",
+    "design_parameters": "DesignParametersActivation",
 }
 
 
 def test_each_shipped_scope_reads_every_field_of_its_slots_flow_activation_model() -> None:
-    """``contracts/cel/scopes.yaml`` types each slot of ``ScopeSlot`` once, but the design parameters (FR-002).
+    """``contracts/cel/scopes.yaml`` types each slot of ``ScopeSlot`` once (FR-002, FR-044).
     Each scope's variables are the top-level fields of its slot's ``Flow.Activation`` model, in order, each pointing at that field's node of the published activation schema, and nothing is
     omitted."""
     activation_id = f"{CONTRACTS}flow/activation.schema.json"
@@ -1820,7 +1814,7 @@ def test_each_shipped_scope_reads_every_field_of_its_slots_flow_activation_model
     scope_contract = json.loads((schemas / "cel" / "scope.schema.json").read_text(encoding="utf-8"))
     declarations = _shipped_declarations()
     slots = set(scope_contract["$defs"]["ScopeSlot"]["enum"])
-    assert slots - set(_SLOT_ACTIVATIONS) == {"design_parameters"}
+    assert slots == set(_SLOT_ACTIVATIONS)
     assert sorted(declaration["slot"] for declaration in declarations) == sorted(_SLOT_ACTIVATIONS)
     for declaration in declarations:
         model = _SLOT_ACTIVATIONS[declaration["slot"]]

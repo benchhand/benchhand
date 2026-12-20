@@ -576,12 +576,12 @@
 - id: S012-FR-009
   kind: cited
   test: packages/benchhand-core/tests/flow/test_decision_request.py::test_a_default_hybrid_detail_step_is_written_through_channel_auto_with_no_human_approval
-  bound_sha256: 00e32012443d4d9289c20a29ca208107b36036e48cec45d07a32b8ab3d153dd7
+  bound_sha256: 69e2e48fc87a84731847d4092d5730f41eb155a9a3d73092b07be17194ddbb87
 
 - id: S012-FR-010
   kind: cited
   test: packages/benchhand-core/tests/flow/test_decision_request.py::test_a_user_named_void_carries_its_approval_and_cites_the_provisional_on_the_same_gate_and_version
-  bound_sha256: 313808a4b3c005d0c77214cf92ef8acc385f2f2569ea7aa4586521d6922c2f39
+  bound_sha256: 4a71fe5dae7278374cf93edd9a8bc6536883dd003972bbe92ab6340b2cf89e01
 
 - id: S012-FR-011
   kind: cited
@@ -655,8 +655,8 @@
   expected:
     requirement: 'On success the engine MUST write one provisional
       decision with `channel: auto` that cites the evidence it relied
-      on. Source: REQ-7, `docs/contract/flow.md:65`.'
-  bound_sha256: 5a375bbdc32f3b258bc746ebffb5440b768a44bccb0a7411d1afea8d1b25f5aa
+      on. Source: REQ-7, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`.'
+  bound_sha256: a385576dd6a26c1368ff1084f00c996e048d210d620f59ce0a2e9230a492b869
 
 - id: S012-FR-023
   kind: simple
@@ -683,9 +683,10 @@
       that exists in the record at the approved version; the request
       names no items, and the user approves the gate as a whole.
       When no such item exists, the approval MUST record an explicit
-      empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md:66`,
-      `:70`, owner 2026-12-03 (Q3).'
-  bound_sha256: 138fe4302cc9944617004fc5890f13f52110211ad1c2a1a1fb749ee2222a50ff
+      empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`,
+      `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`,
+      owner 2026-12-03 (Q3).'
+  bound_sha256: febd5ccee0fea926ee10d4757f143944f71d365ac86b64a2146f0252e3995f86
 
 - id: S012-FR-025
   kind: cited
@@ -711,7 +712,7 @@
 - id: S012-FR-028
   kind: cited
   test: packages/benchhand-core/tests/flow/test_basis.py::test_a_byte_restore_returns_the_interface_fingerprint_to_the_approved_one
-  bound_sha256: 59e19209f0b97896a134fa8742c90317bf350ed495c54ef5667ed877faed1d50
+  bound_sha256: 66c5344f7c30afc91c5fed4f02f0b1f20074f75c61d471e362eb14844a0cefc7
 
 - id: S012-FR-029
   kind: simple
@@ -827,13 +828,23 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: 'After a reload, the engine MUST find the migrated
-      record''s former gate approvals from the gate-key trace of
-      FR-053, from the record alone, and MUST treat each as covering
-      no items. It MUST NOT treat one as covering the whole stage.
-      Source: REQ-17, ADR-0019 amendment 2026-11-27, `docs/contract/record-migration.md:137`,
-      owner 003-Q4 (migrate deprecated), lead ruling D5.'
-  bound_sha256: 98399dd7af11ce278c5070d37b7502727668387bc7ef0b81f71a03e346bbc6c5
+    requirement: >-
+      After a reload, the engine MUST find the migrated record's former
+      gate approvals from the gate-key trace of FR-053, from the record
+      alone, and MUST treat each as covering no items. It MUST NOT treat
+      one as covering the whole stage. Source: REQ-17, ADR-0019 amendment
+      2026-11-27, `docs/contract/record-migration.md:137`, owner 003-Q4
+      (migrate deprecated), lead ruling D5. Lead ruling 2026-12-17 (bead
+      `bhn-4no4a`, spec 012 review-gate finding F2): for the stage-order
+      check of `flow.transition` only (spec 001 FR-018), a migrated gate
+      approval that the trace finds passes the gate of the edge its trace
+      names, so a migrated record past its first gate reaches its next
+      human gate card. It still covers no items, stays unconfirmed until
+      the next human gate's approval confirms it (FR-041), and a freeze
+      stays refused until then (FR-042). An approval that the trace
+      doesn't find, or a gate whose edge its trace doesn't name, still
+      refuses with `flow.stage.unapproved`.
+  bound_sha256: 98594ca84d20f8ba493017b8eedfc88f4317811d119b63895756a7a82738d6cb
 
 - id: S012-FR-040
   kind: simple
@@ -842,11 +853,11 @@
     requirement: 'The next human gate''s gate card MUST list those
       decisions, and only those, in its "migrated decisions" section.
       FR-064 governs the rest of the card. Source: REQ-17, owner
-      2026-11-28 (`docs/contract/flow.md:88`). Superseded by FR-064
+      2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`). Superseded by FR-064
       (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): "only
       those" covers the migrated decisions section, not the whole
       card.'
-  bound_sha256: 25d448fd5bca097de3cbf384bfc23f6d669f710289f3c9bc104455bdb95973c1
+  bound_sha256: 73903c04d3243ddc2988c0a2a6d22f9c5a5544925099a7d9f317aaa04f83bdc4
 
 - id: S012-FR-041
   kind: simple
@@ -865,8 +876,8 @@
     requirement: 'A freeze MUST be refused while any migrated decision
       is unconfirmed, and the refusal MUST name each one. The unconfirmed-items
       service (FR-037) MUST list them too. Source: REQ-18, owner
-      2026-11-28 (`docs/contract/flow.md:89`).'
-  bound_sha256: 71c2ac5618c5087699787cec2112806e08d8744ec6608dac1d369519e97571c4
+      2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).'
+  bound_sha256: c6305dd41fe1b7a739f8d3657cebd7f8b82b5c9fc5f1cadee8ec6c267e175c98
 
 - id: S012-FR-043
   kind: simple

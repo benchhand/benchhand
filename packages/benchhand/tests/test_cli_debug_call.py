@@ -1,0 +1,272 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``benchhand debug call`` for tools that finish in one call (spec 009, FR-046 to FR-048, research R10; bead
+bhn-li5a).
+
+Each test runs ``main()``, the production path: the edge, the chain on surface ``debug`` and what the process prints.
+Waiting for a job tool's final result is bhn-mol-rk7c.2's, so a job tool's tests are its."""
+
+from __future__ import annotations
+
+import io
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
+
+import pytest
+from benchhand.cli import main
+from benchhand.cli.edge import Edge
+from benchhand_contracts import Envelope
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
+from benchhand_core.envelope import ResultParts, build
+from benchhand_core.middleware import Chain, Surface, ToolBody
+from benchhand_core.middleware import findings as codes
+from benchhand_core.middleware.build import RunInputs
+from benchhand_core.tools import wiring
+from test_cli_exit_codes import _envelope
+
+SECRET = "hunter2-SEEDED-SECRET-9f3a"
+CHECK_TOOL = "selection.assess"
+"""A shipped read tool whose body the tests replace; it takes no arguments."""
+SURFACE_NAMES = [
+    "env.doctor",
+    "evidence.assess",
+    "evidence.digest",
+    "flow.impact",
+    "jobs.cancel",
+    "jobs.result",
+    "jobs.status",
+    "recheck.stamp",
+    "recheck.verify",
+    "record.read",
+    "record.validate",
+    "record.write_decision",
+    "result.retrieve",
+    "sdk.describe",
+    "selection.assess",
+    "version.verify",
+]
+"""The tools the ``debug`` surface offers: every registered tool except the admin ones, and except ``provider.cli``,
+which an edge with no provider host, as here outside a project, neither lists nor dispatches."""
+
+
+@pytest.fixture
+def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A working directory outside a project and a PATH with a ``uv`` of the test's own."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text('#!/bin/sh\necho "uv 0.9.7"\n', encoding="utf-8")
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    return work
+
+
+@pytest.fixture
+def surfaces(monkeypatch: pytest.MonkeyPatch) -> list[Surface]:
+    """The surface of each chain call of the test."""
+    seen: list[Surface] = []
+    original = Chain.call
+
+    def spy(self: Chain, tool_name: str, raw_arguments: bytes, context: Any) -> Envelope:
+        seen.append(context.surface)
+        return original(self, tool_name, raw_arguments, context)
+
+    monkeypatch.setattr(Chain, "call", spy)
+    return seen
+
+
+def _run(args: list[str], capsys: pytest.CaptureFixture[str]) -> tuple[int, str, str]:
+    code = 0
+    try:
+        main(args)
+    except SystemExit as leave:
+        code = leave.code if isinstance(leave.code, int) else 1
+    captured = capsys.readouterr()
+    return code, captured.out, captured.err
+
+
+def _stdin(monkeypatch: pytest.MonkeyPatch, data: bytes) -> None:
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data)))
+
+
+def _replace_body(monkeypatch: pytest.MonkeyPatch, body: Callable[[], Envelope]) -> None:
+    def factory(_inputs: RunInputs) -> ToolBody:
+        return lambda _call: body()
+
+    monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, CHECK_TOOL: factory}))
+
+
+def _codes(envelope: dict[str, Any]) -> list[str]:
+    return [finding["code"] for finding in envelope["findings"]]
+
+
+def test_a_read_tool_prints_its_envelope_on_stdout_through_the_debug_surface(
+    machine: Path, surfaces: list[Surface], capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _run(["debug", "call", "env.doctor", '{"allow_unsupported": false}', "--json"], capsys)
+    envelope = json.loads(out)
+    assert (envelope["status"], envelope["provenance"]["tool"]) == ("ok", "env.doctor")
+    # no project, so the FEA gate is skipped; the owners that aren't installed leave required checks unknown
+    assert envelope["payload"]["status"] == "unknown"
+    assert (code, envelope["verdict"]) == (1, "unknown")
+    assert err == "debug call: unknown\n"
+    assert surfaces == [Surface.debug]
+
+    # the text output shows the payload, and no argument means {}
+    code, text, _err = _run(["debug", "call", "env.doctor"], capsys)
+    assert (code, json.loads(text)["status"]) == (1, "unknown")
+
+
+def test_a_dash_reads_the_arguments_from_stdin(
+    machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _stdin(monkeypatch, b'{"allow_unsupported": false}\n')
+    code, out, _err = _run(["debug", "call", "env.doctor", "-", "--json"], capsys)
+    envelope = json.loads(out)
+    assert (code, envelope["status"], envelope["payload"]["status"]) == (1, "ok", "unknown")
+    _stdin(monkeypatch, b'{"allow_unsupported": 3}')
+    code, out, _err = _run(["debug", "call", "env.doctor", "-", "--json"], capsys)
+    assert (code, _codes(json.loads(out))) == (1, [codes.VALIDATION_ARGUMENT_INVALID])
+
+
+def test_valid_json_just_past_the_bound_on_stdin_gets_the_chains_size_finding(
+    machine: Path,
+    surfaces: list[Surface],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The command reads one byte past the bound, and that prefix is no JSON: it goes to the chain as it is, so the
+    finding is the chain's size finding, not ``cli.debug.json_invalid``."""
+    valid = json.dumps({"allow_unsupported": False, "pad": "x" * 300}).encode()
+    json.loads(valid)
+    _stdin(monkeypatch, valid)
+    args = ["debug", "call", "env.doctor", "-", "--json", "--limit", "chain.max_arguments_bytes=200"]
+    code, out, _err = _run(args, capsys)
+    envelope = json.loads(out)
+    assert (code, envelope["status"], _codes(envelope)) == (
+        1,
+        "error",
+        [codes.VALIDATION_ARGUMENTS_TOO_LARGE],
+    )
+    assert surfaces == [Surface.debug]
+
+
+def test_invalid_json_is_an_error_located_at_the_argument(
+    machine: Path, surfaces: list[Surface], capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _run(["debug", "call", "env.doctor", '{"allow_unsupported": ', "--json"], capsys)
+    envelope = json.loads(out)
+    [finding] = envelope["findings"]
+    assert (code, envelope["status"], finding["code"]) == (1, "error", "cli.debug.json_invalid")
+    assert (finding["argument"]["pointer"], finding["subject"]) == ("", "env.doctor")
+    assert finding["message"] == (
+        "the arguments are not JSON: Expecting value at line 1 column 23, so the call was not made"
+    )
+    assert err == ""
+    assert surfaces == []  # nothing was called
+
+    code, text, _err = _run(["debug", "call", "env.doctor", "nope"], capsys)
+    assert (code, text.splitlines()[0].startswith("error cli.debug.json_invalid arguments: ")) == (1, True)
+
+
+def test_valid_json_that_fails_the_schema_is_spec_011s_finding(
+    machine: Path, surfaces: list[Surface], capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _run(["debug", "call", "env.doctor", '{"allow_unsupported": "yes"}', "--json"], capsys)
+    envelope = json.loads(out)
+    [finding] = envelope["findings"]
+    assert (code, envelope["status"], finding["code"]) == (1, "error", codes.VALIDATION_ARGUMENT_INVALID)
+    assert finding["argument"]["pointer"] == "/allow_unsupported"
+    assert err == ""
+    assert surfaces == [Surface.debug]
+
+
+@pytest.mark.parametrize("name", ["no.such.tool", "env.setup", "policy.set", "config.set"])
+def test_an_unknown_or_admin_name_exits_2_with_the_names_the_surface_offers(
+    name: str, machine: Path, surfaces: list[Surface], capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out, err = _run(["debug", "call", name, "{}", "--json"], capsys)
+    assert (code, out) == (2, "")
+    lines = err.splitlines()
+    assert lines[0] == "Usage: benchhand debug call [OPTIONS] TOOL [JSON]"
+    offered = [line.strip() for line in lines[3:]]
+    assert offered == SURFACE_NAMES
+    assert surfaces == []
+
+
+def test_the_names_offered_are_the_tools_of_the_debug_surface(make_edge: Callable[..., Edge]) -> None:
+    """The list the usage error prints is the registry's own view of the surface: ``env.setup`` is a registered tool
+    that the ``cli`` surface runs and the ``debug`` surface leaves out, so it is never offered."""
+    edge = make_edge(["debug", "call"])
+    assert sorted(edge.registry.view(Surface.debug)) == SURFACE_NAMES
+    assert {"env.setup", "config.set"} <= set(edge.registry.view(Surface.cli))
+    assert not {"env.setup", "config.set"} & set(SURFACE_NAMES)
+
+
+def test_a_check_whose_obligations_pass_and_are_unknown_is_unknown_and_exits_1(
+    machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """IR-085 (FR-006): a verdict of ``unknown`` never passes."""
+    _replace_body(
+        monkeypatch,
+        lambda: build(ResultParts(status=EnvelopeStatus.ok, check=[Verdict.pass_, Verdict.unknown])),
+    )
+    code, out, err = _run(["debug", "call", CHECK_TOOL, "{}", "--json"], capsys)
+    envelope = json.loads(out)
+    assert (code, envelope["status"], envelope["verdict"]) == (1, "ok", "unknown")
+    assert err == "debug call: unknown\n"
+
+
+def test_a_passing_check_exits_0(
+    machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _replace_body(monkeypatch, lambda: build(ResultParts(status=EnvelopeStatus.ok, check=[Verdict.pass_])))
+    code, out, err = _run(["debug", "call", CHECK_TOOL, "--json"], capsys)
+    assert (code, json.loads(out)["verdict"], err) == (0, "pass", "debug call: pass\n")
+
+
+def test_a_job_tool_s_pending_envelope_is_on_stderr_with_no_final_result_yet(
+    machine: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """STUB(bhn-mol-rk7c.2): waiting for the job isn't built, so the start is never taken for the result: stdout is
+    empty and the exit code is 1."""
+    _replace_body(monkeypatch, lambda: _envelope("pending", job=True))
+    code, out, err = _run(["debug", "call", CHECK_TOOL, "{}"], capsys)
+    assert (code, out) == (1, "")
+    assert json.loads(err.splitlines()[0])["status"] == "pending"
+    assert err.splitlines()[1] == (
+        "debug call: the tool started a job, and waiting for its final result isn't built yet"
+    )
+
+
+def test_debug_arguments_secret_absent(
+    machine: Path, private_user_state: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A secret in the arguments is in no output: not on stdout, not on stderr, and not in the audit file or any
+    other file the run wrote, whether the arguments are invalid JSON, fail the schema or name an unknown field."""
+    attempts = [
+        f'{{"allow_unsupported": {SECRET}',
+        f'{{"allow_unsupported": "{SECRET}"}}',
+        f'{{"{SECRET}": "{SECRET}"}}',
+        f"{SECRET}",
+    ]
+    printed = ""
+    for text in attempts:
+        for flag in ([], ["--json"]):
+            code, out, err = _run(["debug", "call", "env.doctor", text, *flag], capsys)
+            assert code == 1
+            printed += out + err
+    assert SECRET not in printed
+    files = [path for root in (tmp_path, private_user_state) for path in root.rglob("*") if path.is_file()]
+    audit = [path for path in files if path.name.endswith(".jsonl")]
+    assert audit, "the chain wrote no audit entry, so the scan below would prove nothing"
+    assert [path for path in files if SECRET.encode() in path.read_bytes()] == []

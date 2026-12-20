@@ -60,3 +60,16 @@ def test_a_different_name_at_a_kept_location_fails(tmp_path: Path) -> None:
     new, stale = unexpected(_report(_kept(schemas)))
     assert new == [f"record/common.schema.json#{REASON_AT}: {RULE} names 'raeson', the exemption 'reason'"]
     assert stale == []
+
+
+def test_a_different_rule_at_a_kept_location_fails_with_the_same_name(tmp_path: Path) -> None:
+    """The exemption is for one rule: another rule's finding at the same pointer, holding the same name, is new,
+    and the kept finding is then not reported."""
+    schemas = _published_copy(tmp_path)
+    other = {**_error(schemas, "record/common.schema.json", REASON_AT), "id": "another_rule"}
+    kept = [error for error in _kept(schemas) if error["schemaLocation"] != other["schemaLocation"]]
+    new, stale = unexpected(_report([*kept, other]))
+    assert new == [
+        f"record/common.schema.json#{REASON_AT}: another_rule names 'reason', the exemption 'reason'"
+    ]
+    assert stale == [f"record/common.schema.json#{REASON_AT}"]

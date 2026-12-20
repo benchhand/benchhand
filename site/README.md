@@ -68,6 +68,7 @@ slopvac lints them, with the repository's `slopvac.toml`.
 | | `public/contracts/` and `reference/contracts/schemas.md` | the published schemas in `packages/benchhand-contracts/src/benchhand_contracts/schemas/` |
 | `scripts/python-api.mjs` | `src/content/docs/reference/python-api/` | griffe's dump of `benchhand_contracts`, `benchhand_provider` and `benchhand_sdk` |
 | `scripts/cli-reference.mjs` | `src/content/docs/reference/cli.md` | Typer's `utils docs` on `benchhand.cli` |
+| `scripts/codes-reference.mjs` | `src/content/docs/reference/codes.md` | the finding code registry, `benchhand_core/codes.py` |
 
 Edit the sources, not the copies. Each synced page's edit link points at its source, and a generated page has none.
 The design plan, the decision records and the architecture pages stay in the repository: a synced page that links to one links to it on GitHub.
@@ -91,6 +92,18 @@ The links validator then fails the build on any broken page link or anchor, and 
 
 `scripts/cli-reference.mjs` runs `uv run --locked typer benchhand.cli utils docs` in the workspace environment and writes the result as the CLI page.
 Change a command's help in `packages/benchhand/src/benchhand/cli/app.py`; the build needs `uv` on `PATH` and the workspace synced.
+
+## The finding codes
+
+`scripts/codes-reference.mjs` runs `uv run --locked python -m benchhand_core.codes`, which prints the registry in `packages/benchhand-core/src/benchhand_core/codes.py`, the codes the package emits that it doesn't hold, and the code positions that hold a computed value. The page lists the registry by family.
+
+**An emitted code that isn't registered fails the build**, and so does a computed code; no page is written. `benchhand_core.codes` finds a code where it is emitted, not by the shape of a string: it reads the package with `ast`, and takes the value in each code position (the `code` argument of `error`, `warning`, `info` and of any function, method or class that has a `code` parameter, a `code=` keyword, a `code =` in a class body, and a `"code"` key of a dict).
+
+- A literal there, or a module-level name that holds one, is a code. Add it to the registry with its summary.
+- An f-string, a table lookup, a call or any other computed value there is refused, with its file and line. Write the code as a literal where it is emitted.
+- A string in no code position is never read, so a tool name or a limit name needs no listing. A name in a code position is a code: register it, or rename it.
+
+The generator's own test (`scripts/codes-reference.test.mjs`) runs the script on a folder that emits an unregistered code, through `CODES_REFERENCE_SOURCE`, and writes to a temporary page through `CODES_REFERENCE_PAGE`.
 
 ## The Python API
 

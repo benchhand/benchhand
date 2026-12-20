@@ -40,7 +40,14 @@ from benchhand_core.record.errors import RecordReadError
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, FormatError, parse_yaml
 from cel_expr_python import cel
 
-from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, TypedCel, flow_source, verified_bundles
+from .conftest import (
+    PROTOTYPE_FLOW,
+    SyntaxOnlyCel,
+    TypedCel,
+    flow_source,
+    shipped_rule_lists,
+    verified_bundles,
+)
 
 SHIPPED_FLOW = files("benchhand_core.flow") / "data"
 
@@ -73,6 +80,8 @@ def _bounded(load: FlowLoad, bounds: FlowLimits = DEFAULT_LIMITS) -> FlowLoad:
         if issue.excerpt is not None:
             assert len(issue.excerpt) <= bounds.excerpt_max_chars, issue
             assert len(issue.caret) <= min(len(issue.excerpt), bounds.excerpt_max_chars) + 1, issue
+        else:
+            assert issue.caret == "", issue
     return load
 
 
@@ -102,7 +111,6 @@ def _only(load: FlowLoad, code: str) -> LoadIssue:
 
 def _located(issue: LoadIssue, file: str, pointer: str, at: tuple[int, int]) -> None:
     assert (issue.file, issue.pointer, (issue.line, issue.column)) == (file, pointer, at)
-    assert issue.caret in ("", " " * (at[1] - 1) + "^")
     finding = issue.finding()
     assert (finding.path, finding.pointer, finding.line, finding.column) == (file, pointer, *at)
 
@@ -314,8 +322,17 @@ def test_an_escaped_quoted_guard_is_located_at_its_start_without_an_excerpt(flow
     text = _seed(flow_folder, "flow.yaml", old, 'guard: "record.use_case.present == \\"x\\" &&"}')
     issue = _only(_load(flow_folder), loader.EXPRESSION)
     line, column = _where(text, '"record.use_case')
-    assert (issue.line, issue.column, issue.excerpt) == (line, column, None)
-    assert issue.caret == " " * (column - 1) + "^"
+    assert (issue.line, issue.column, issue.excerpt, issue.caret) == (line, column, None, "")
+
+
+def test_an_issue_without_an_excerpt_carries_no_caret_however_far_right_its_column(flow_folder: Path) -> None:
+    padding = "x" * 400
+    old = "guard: record.use_case.present}"
+    text = _seed(flow_folder, "flow.yaml", old, f'guard: "{padding} == \\"x\\" &&"}}')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    assert (issue.excerpt, issue.caret) == (None, "")
+    assert issue.column is not None and issue.column == _where(text, f'"{padding}')[1]
+    assert issue.finding().message == "this edge_guard expression doesn't check"
 
 
 def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder: Path) -> None:
@@ -331,8 +348,7 @@ def test_each_alias_of_a_broken_guard_is_located_where_it_is_written(flow_folder
     assert [issue.pointer for issue in load.issues] == ["/edges/0/guard", "/edges/7/guard"]
     alias = load.issues[1]
     line, column = _where(text, "*broken")
-    assert (alias.line, alias.column, alias.excerpt) == (line, column, None)
-    assert alias.caret == " " * (column - 1) + "^"
+    assert (alias.line, alias.column, alias.excerpt, alias.caret) == (line, column, None, "")
 
 
 # FR-064's disclosure cases (bead bhn-zmw6): a synthetic sensitive value sits in non-expression fields beside
@@ -778,13 +794,30 @@ def test_a_malformed_rule_list_file_name_is_refused_without_its_value(flow_folde
     assert finding.path == "flow.yaml" and "private" not in finding.message
 
 
-def test_a_flow_that_sets_the_reapproval_scope_is_refused_naming_the_approvals_spec(
-    flow_folder: Path,
-) -> None:
-    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
-    issue = _only(_load(flow_folder), loader.REAPPROVAL_SCOPE)
-    _located(issue, "flow.yaml", "/reapproval_scope", _where(text, '"true"'))
-    assert "approvals spec" in issue.message
+def test_a_flow_that_sets_the_reapproval_scope_loads_with_its_checked_program(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    cel = SyntaxOnlyCel()
+    load = _load(flow_folder, cel=cel)
+    assert load.issues == ()
+    assert load.flow is not None
+    assert (ScopeSlot.approval_scope_selector, "true") in cel.checked
+    assert load.flow.program("/reapproval_scope") is not None
+
+
+def test_a_checked_reapproval_scope_with_no_program_is_refused_at_load(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true"\n\nrules:\n')
+    load = _load(flow_folder, cel=TypedCel({"true": CelCheck((), "bool", None)}))
+    assert load.flow is None
+    issue = _only(load, loader.EXPRESSION)
+    assert issue.pointer == "/reapproval_scope"
+    assert issue.message == "the checker gave no checked program for this approval_scope_selector expression"
+
+
+def test_a_reapproval_scope_that_doesnt_check_is_refused_at_its_pointer(flow_folder: Path) -> None:
+    text = _seed(flow_folder, "flow.yaml", "\nrules:\n", '\nreapproval_scope: "true &&"\n\nrules:\n')
+    issue = _only(_load(flow_folder), loader.EXPRESSION)
+    assert issue.pointer == "/reapproval_scope"
+    assert issue.line == _where(text, '"true &&"')[0]
 
 
 def test_a_value_that_breaks_the_flow_contract_is_located_without_its_text(flow_folder: Path) -> None:
@@ -970,7 +1003,7 @@ def _alias_refused(load: FlowLoad, tail_line: int) -> None:
     issue = _only(load, limits.ALIAS_NOT_ALLOWED)
     assert (issue.file, issue.pointer, issue.excerpt) == ("flow.yaml", "", None)
     assert issue.line == tail_line and issue.column is not None
-    assert issue.caret == " " * (issue.column - 1) + "^"
+    assert issue.caret == ""
     assert SECRET not in issue.finding().message
 
 
@@ -1072,14 +1105,14 @@ def test_a_limit_is_tuned_up_to_its_ceiling(flow_folder: Path) -> None:
 
 
 def test_shipped_flow_within_bounds() -> None:
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's shipped lists, which have the same names.
     for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
         source = (SHIPPED_FLOW / name).read_bytes()
         assert file_bound(name, source) is None, name
-        load = _load_with(PROTOTYPE_FLOW, source)
+        load = _bounded(load_flow(source, cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists()))
         assert load.flow is not None, load.issues
-    for path in sorted(PROTOTYPE_FLOW.glob("*.celpolicy")):
-        assert file_bound(path.name, path.read_bytes()) is None, path.name
+    for path in sorted(SHIPPED_FLOW.iterdir(), key=lambda entry: entry.name):
+        if path.name.endswith(".celpolicy"):
+            assert file_bound(path.name, path.read_bytes()) is None, path.name
 
 
 # The hybrid profile (spec 001, FR-066 to FR-074): the loadable hybrid fixture, seeded with one refusal each.
@@ -1273,10 +1306,10 @@ def test_every_hybrid_refusal_is_reported_in_one_pass(hybrid_folder: Path) -> No
     )
 
 
-def test_the_pinned_check_ids_are_the_prototype_lists() -> None:
-    # STUB(bhn-6dy): the expected set is read from the list literals of the fixture's outputs, never retyped. A
+def test_the_pinned_check_ids_are_the_shipped_checks_by_iteration_list() -> None:
+    # The expected set is read from the list literals of the shipped list's outputs, never retyped. A
     # list literal is a "[" at the start of an output or after +, (, ? or :, not a subscript or an "in" operand.
-    source = yaml.safe_load((PROTOTYPE_FLOW / "checks-by-iteration.celpolicy").read_text(encoding="utf-8"))
+    source = yaml.safe_load((SHIPPED_FLOW / "checks-by-iteration.celpolicy").read_text(encoding="utf-8"))
     listed: set[str] = set()
     for choice in source["rule"]["match"]:
         output = choice["output"]
@@ -1419,6 +1452,7 @@ _STAGED_REQUIRES = (
     "      full:\n"
     '        - full_check.status == "pass"\n'
     "      human:\n"
+    "        - full_check.sweep.unproved_intervals.size() == 0\n"
 )
 
 
@@ -1456,6 +1490,68 @@ def test_a_commitment_gate_of_another_kind_is_refused(hybrid_folder: Path, old: 
     line, _ = _where(text, staged)
     _located(issue, "flow.yaml", f"/gates/{index}/kind", (line + 2, 11))
     assert "provisional" not in issue.message.split("than")[0]
+
+
+_LAYOUT_FREEZE_SWEEP = (
+    "        - >-\n"
+    "          full_check.sweep.unproved_intervals.size() == 0\n"
+    "          || decisions.items.exists(d, d.id in answer.cites\n"
+    "          && d.accepts_unproved_intervals && d.version == version.label)\n"
+    "  - id: parts\n"
+)
+
+
+def test_a_staged_gate_whose_human_step_reads_no_sweep_is_refused(flow_folder: Path) -> None:
+    _seed(flow_folder, "flow.yaml", _LAYOUT_FREEZE_SWEEP, "  - id: parts\n")
+
+    issue = _only(_load(flow_folder), loader.SWEEP_RULE_MISSING)
+
+    assert (issue.file, issue.pointer) == ("flow.yaml", "/gates/4/requires/human")
+    assert issue.message == (
+        "a staged gate's human step reads full_check.sweep.unproved_intervals, and this one doesn't"
+    )
+
+
+def test_a_staged_gate_on_the_design_freeze_edge_of_a_flow_without_commitments_is_refused(
+    flow_folder: Path,
+) -> None:
+    single = "  - id: design_freeze\n    stage: design_freeze\n    kind: single-human\n    requires:\n      human:\n"
+    staged = (
+        "  - id: design_freeze\n    stage: design_freeze\n    kind: provisional+full+human\n    requires:\n"
+        '      provisional:\n        - version.fast_checks.all(c, c.status == "pass")\n'
+        '      full:\n        - full_check.status == "pass"\n'
+        "      human:\n        - full_check.sweep.unproved_intervals.size() == 0\n"
+    )
+    _seed(flow_folder, "flow.yaml", single, staged)
+
+    issue = _only(_load(flow_folder), loader.FREEZE_EDGE_STAGED)
+
+    assert (issue.file, issue.pointer) == ("flow.yaml", "/edges/11/gate")
+    assert issue.message == (
+        "the design freeze edge goes through a staged gate, and only a single human gate may guard it"
+    )
+
+
+@pytest.mark.parametrize(
+    ("old", "new"),
+    [
+        (
+            "  - {from: design_freeze, to: release, gate: design_freeze}\n",
+            "  - {from: design_freeze, to: release, gate: [design_freeze]}\n",
+        ),
+        ("  - id: layout_freeze\n", "  - id: [layout_freeze]\n"),
+    ],
+    ids=["list-valued freeze gate", "list-valued staged gate id"],
+)
+def test_a_list_where_the_freeze_edge_check_reads_a_gate_id_is_the_contracts_issue(
+    flow_folder: Path, old: str, new: str
+) -> None:
+    _seed(flow_folder, "flow.yaml", old, new)
+
+    codes = _codes(_load(flow_folder))
+
+    assert loader.CONTRACT in codes
+    assert loader.FREEZE_EDGE_STAGED not in codes
 
 
 def test_an_edge_through_the_issue_gate_is_refused_in_either_direction(hybrid_folder: Path) -> None:

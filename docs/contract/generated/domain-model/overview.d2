@@ -1,6 +1,11 @@
 ...@classes
 direction: right
 
+"record/annotations": {
+  class: overview_document
+  label: "annotations"
+  link: "./record/annotations/01-annotations.svg"
+}
 "record/assembly": {
   class: overview_document
   label: "assembly"
@@ -76,6 +81,11 @@ direction: right
   label: "manufacturing-selection"
   link: "./record/manufacturing-selection/01-manufacturing-selection.svg"
 }
+"record/part-build": {
+  class: overview_document
+  label: "part-build"
+  link: "./record/part-build/01-part-build.svg"
+}
 "record/part": {
   class: overview_document
   label: "part"
@@ -90,6 +100,11 @@ direction: right
   class: overview_document
   label: "product"
   link: "./record/product/01-product.svg"
+}
+"record/read": {
+  class: overview_document
+  label: "read"
+  link: "./record/read/01-read.svg"
 }
 "record/recheck-stamp": {
   class: overview_document
@@ -131,6 +146,11 @@ direction: right
   label: "verification-row"
   link: "./record/verification-row/01-verification-row.svg"
 }
+"record/write-decision": {
+  class: overview_document
+  label: "write-decision"
+  link: "./record/write-decision/01-write-decision.svg"
+}
 "record/common": {
   class: overview_library
   label: "common"
@@ -142,16 +162,19 @@ direction: right
   link: "./record/drawing/01-part-drawing.svg"
 }
 
+"record/annotations" -> "record/assembly": "5 refs" { class: reference }
+"record/annotations" -> "record/common": "36 refs" { class: reference }
+"record/annotations" -> "record/part": "2 refs" { class: reference }
 "record/assembly" -> "record/common": "42 refs" { class: reference }
 "record/bom-row" -> "record/common": "2 refs" { class: reference }
 "record/bundle-manifest" -> "record/common": "7 refs" { class: reference }
-"record/change-impact" -> "record/common": "10 refs" { class: reference }
+"record/change-impact" -> "record/common": "13 refs" { class: reference }
 "record/change-impact" -> "record/manufacturing-evidence": "3 refs" { class: reference }
-"record/decision" -> "record/bundle-manifest": "1 ref" { class: reference }
-"record/decision" -> "record/common": "31 refs" { class: reference }
+"record/decision" -> "record/bundle-manifest": "2 refs" { class: reference }
+"record/decision" -> "record/common": "35 refs" { class: reference }
 "record/drawing" -> "record/assembly": "3 refs" { class: reference }
 "record/drawing" -> "record/common": "20 refs" { class: reference }
-"record/evidence-assessment" -> "record/bundle-manifest": "1 ref" { class: reference }
+"record/evidence-assessment" -> "record/bundle-manifest": "2 refs" { class: reference }
 "record/evidence-assessment" -> "record/common": "17 refs" { class: reference }
 "record/interfaces" -> "record/assembly": "1 ref" { class: reference }
 "record/interfaces" -> "record/common": "44 refs" { class: reference }
@@ -159,6 +182,7 @@ direction: right
 "record/label-claim" -> "record/common": "3 refs" { class: reference }
 "record/manufacturing-capabilities" -> "record/common": "56 refs" { class: reference }
 "record/manufacturing-check-result" -> "record/common": "9 refs" { class: reference }
+"record/manufacturing-evidence" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/manufacturing-evidence" -> "record/common": "34 refs" { class: reference }
 "record/manufacturing-findings" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/manufacturing-findings" -> "record/common": "11 refs" { class: reference }
@@ -167,11 +191,12 @@ direction: right
 "record/manufacturing-materials" -> "record/common": "26 refs" { class: reference }
 "record/manufacturing-selection" -> "record/common": "58 refs" { class: reference }
 "record/manufacturing-selection" -> "record/part": "2 refs" { class: reference }
-"record/part" -> "record/common": "134 refs" { class: reference }
+"record/part" -> "record/common": "154 refs" { class: reference }
 "record/part" -> "record/drawing": "2 refs" { class: reference }
+"record/part-build" -> "record/common": "4 refs" { class: reference }
 "record/policy" -> "record/common": "3 refs" { class: reference }
 "record/product" -> "record/bundle-manifest": "1 ref" { class: reference }
-"record/product" -> "record/common": "75 refs" { class: reference }
+"record/product" -> "record/common": "76 refs" { class: reference }
 "record/product" -> "record/decision": "1 ref" { class: reference }
 "record/product" -> "record/drawing": "1 ref" { class: reference }
 "record/recheck-stamp" -> "record/common": "11 refs" { class: reference }
@@ -186,3 +211,5 @@ direction: right
 "record/trial" -> "record/bundle-manifest": "1 ref" { class: reference }
 "record/trial" -> "record/common": "10 refs" { class: reference }
 "record/verification-row" -> "record/common": "2 refs" { class: reference }
+"record/write-decision" -> "record/common": "7 refs" { class: reference }
+"record/write-decision" -> "record/decision": "4 refs" { class: reference }

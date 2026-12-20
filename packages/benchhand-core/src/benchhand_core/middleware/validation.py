@@ -33,7 +33,8 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import ContractRefusal, ContractViolation, Envelope, schema_at, violations
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding, FindingArgument
+from benchhand_contracts.models.common import finding_schema
+from benchhand_contracts.models.common.finding_schema import FindingArgument
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.validation import I_JSON_RULE, SCHEMA_SUFFIX, json_pointer
 from pydantic import BaseModel, RootModel
@@ -129,11 +130,12 @@ def input_model(schema_id: str) -> type[BaseModel]:
 
 
 def _refuse_collision(schema_id: str, schema: Any) -> None:
-    """Raise ``InputModelMissing`` when two names of the schema (its root title and its ``$defs`` keys) share a
-    ``_class_key``: the generator suffixes the later class (``FooBar1``), so no name tells the root apart."""
-    names = [*schema.get("$defs", {}), *([schema["title"]] if isinstance(schema.get("title"), str) else [])]
+    """Raise ``InputModelMissing`` when two ``$defs`` keys of the schema share a ``_class_key``: the generator
+    suffixes the later class (``FooBar1``), so no name tells them apart. The root's title is prose and names no
+    class: the root's class takes its TypeSpec name, which ``contracts_gen`` refuses when a class of a
+    ``$defs`` entry would take it too."""
     seen: dict[str, str] = {}
-    for name in names:
+    for name in schema.get("$defs", {}):
         key = _class_key(name)
         if key in seen:
             raise InputModelMissing(f"{schema_id}: {seen[key]!r} and {name!r} collide as {key!r}")
@@ -513,7 +515,7 @@ class _Repair:
     """One candidate result: its fields other than ``findings``, and its findings with their owners."""
 
     fields: JsonObject
-    findings: list[BenchhandFinding]
+    findings: list[finding_schema.Finding]
     owners: list[str | None]
 
 
@@ -596,7 +598,7 @@ def _as_error(fields: JsonObject) -> JsonObject:
 
 def _repair(
     wire: JsonObject,
-    kept: Sequence[tuple[BenchhandFinding, str | None]],
+    kept: Sequence[tuple[finding_schema.Finding, str | None]],
     errors: Sequence[Finding],
     warnings: Sequence[Finding],
 ) -> _Repair:
@@ -644,7 +646,20 @@ def _rule(violation: ContractViolation, schema_id: str) -> str:
     return f"{schema_id}, {label}"
 
 
+WHERE_MAX_CHARS = 256
+"""The most characters of the place a result-invalid finding names, so that the finding has a largest size and the
+chain's reserve can hold it (research R17)."""
+RULE_MAX_CHARS = 320
+"""The most characters of the rule such a finding names."""
+_ELLIPSIS = "…"
+
+
+def _clipped(text: str, limit: int) -> str:
+    return text if len(text) <= limit else text[: limit - len(_ELLIPSIS)] + _ELLIPSIS
+
+
 def _dropped_warning(where: str, rule: str, step: str) -> Finding:
+    where, rule = _clipped(where, WHERE_MAX_CHARS), _clipped(rule, RULE_MAX_CHARS)
     message = (
         f"A finding the {step} step added breaks the output contract at {where} (rule {rule}), so it is "
         "dropped; the tool's status and payload stay."
@@ -653,6 +668,7 @@ def _dropped_warning(where: str, rule: str, step: str) -> Finding:
 
 
 def _result_invalid(where: str, rule: str, subject: str) -> Finding:
+    where, rule = _clipped(where, WHERE_MAX_CHARS), _clipped(rule, RULE_MAX_CHARS)
     message = (
         f"The tool's result breaks its output contract at {where} (rule {rule}). "
         "The tool ran; its result is an error and its payload is withheld."
@@ -660,5 +676,5 @@ def _result_invalid(where: str, rule: str, subject: str) -> Finding:
     return codes.chain_finding(codes.VALIDATION_RESULT_INVALID, Severity.error, subject, message)
 
 
-def _wire_of(finding: BenchhandFinding) -> Any:
+def _wire_of(finding: finding_schema.Finding) -> Any:
     return finding.model_dump(mode="json", by_alias=True, exclude_unset=True)

@@ -14,11 +14,16 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
+from benchhand_core.record import documents
+from benchhand_core.record.evidence.reader import read_sealed_folder
 from benchhand_core.record.finding import error
+from benchhand_core.record.impact import sides
 from benchhand_core.record.impact.sides import NoSide, Since, current_side, record_input, version_side
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publish_bundle
@@ -28,8 +33,10 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.staging import BuildWriter
 
-from ..evidence.conftest import build
+from ..evidence.conftest import build_legacy as build
 from ..evidence.conftest import snapshot as copy_snapshot
+from ..evidence.test_version_rehash import VERSION_LINKS, opened_for_the_version
+from .test_guideline_staleness import guideline, put
 from .test_sides import RING, codes, no_side, read_only, side, tree
 
 BUILD_DIGEST = "c" * 64
@@ -99,6 +106,28 @@ def test_a_version_published_only_under_the_sealed_versions_folder_is_a_side(lam
     )
 
 
+def test_a_published_version_passed_as_a_checked_folder_is_the_same_side_and_is_not_hashed_again(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """validate() hashes the frozen version once and hands the folder to each rule that reads it."""
+    publish(lamp_arm)
+    record = load_record(lamp_arm)
+    by_label = side(read_only(lambda root, current: version_side(root, current, "v1"), lamp_arm, record))
+    folder = read_sealed_folder(lamp_arm, "v1")
+    verified: list[object] = []
+    original = sides.confirm_version_folder
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        verified.append(args[1])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(sides, "confirm_version_folder", spy)
+    by_folder = side(read_only(lambda root, current: version_side(root, current, folder), lamp_arm, record))
+    assert (by_folder.since, by_folder.snapshot) == (by_label.since, by_label.snapshot)
+    assert by_folder.fingerprints() == by_label.fingerprints()
+    assert verified == []
+
+
 def test_a_staged_only_version_is_refused_with_version_unknown(lamp_arm: Path) -> None:
     stage_only(lamp_arm)
     record = load_record(lamp_arm)
@@ -146,6 +175,8 @@ def test_a_published_manifest_that_is_no_version_manifest_is_no_side_and_no_refu
 
 
 def test_a_published_version_without_its_record_snapshot_names_the_version(lamp_arm: Path) -> None:
+    """The folder is re-hashed against its manifest first, so the first listed snapshot file is named missing
+    (ADR-0026, amendment of 2026-12-16)."""
     digest = publish(lamp_arm)
     shutil.rmtree(lamp_arm / PUBLISHED / "record")
 
@@ -153,7 +184,7 @@ def test_a_published_version_without_its_record_snapshot_names_the_version(lamp_
 
     assert isinstance(found, NoSide)
     assert found.since == Since("v1", digest)
-    assert codes(found) == [("record.missing", f"{PUBLISHED}/record")]
+    assert codes(found) == [("version.file_changed", f"{PUBLISHED}/record/assembly.yaml")]
 
 
 @pytest.mark.parametrize("version", ["v2", "v1.0"])
@@ -199,3 +230,39 @@ def test_a_regular_file_where_the_prototype_version_folder_belongs_is_no_side(la
 
     assert isinstance(found, NoSide)
     assert found.findings
+
+
+def test_a_published_guideline_copy_replaced_by_a_link_to_identical_bytes_is_no_side(lamp_arm: Path) -> None:
+    """The link keeps the copy's hash, but a seal writes regular files only: the check refuses it before the loader
+    reads the copy through the verified bytes, which hold no link (ADR-0026, amendment of 2026-12-16)."""
+    put(lamp_arm / documents.GUIDELINES_DIR, "fdm-extra", guideline("fdm.extra"))
+    digest = publish(lamp_arm)
+    copy = next((lamp_arm / PUBLISHED / "record").rglob("fdm-extra.yaml"))
+    elsewhere = lamp_arm / ".benchhand/fdm-extra.yaml"
+    shutil.copyfile(copy, elsewhere)
+    copy.unlink()
+    copy.symlink_to(elsewhere)
+
+    found = version_side(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert isinstance(found, NoSide)
+    assert found.since == Since("v1", digest)
+    assert codes(found) == [("version.file_changed", copy.relative_to(lamp_arm).as_posix())]
+
+
+@pytest.mark.parametrize("link", VERSION_LINKS, ids=lambda link: link.__name__)
+def test_a_linked_published_version_folder_or_manifest_is_no_side_before_its_baseline_is_resolved(
+    lamp_arm: Path, hw_opens: list[str], link: Callable[[Path], Path]
+) -> None:
+    """The link is refused by lstat before baseline discovery opens the manifest, and the prototype's folder of the
+    label is no fallback (ADR-0026, amendment of 2026-12-16)."""
+    publish(lamp_arm)
+    rel = link(lamp_arm / PUBLISHED).relative_to(lamp_arm).as_posix()
+    record = load_record(lamp_arm)
+    hw_opens.clear()
+
+    found = version_side(lamp_arm, record, "v1", legacy_record=True)
+
+    assert isinstance(found, NoSide)
+    assert (found.since, codes(found)) == (None, [("version.file_changed", rel)])
+    assert opened_for_the_version(hw_opens) == []

@@ -26,6 +26,7 @@ from typing import Any, NamedTuple, get_args
 import yaml
 from benchhand_contracts import ContractViolation, violations
 from benchhand_contracts.models.flow import flow_schema
+from benchhand_contracts.models.flow.activation_schema import Kind
 from benchhand_contracts.models.policy.contribution_schema import PolicyGateRequirements
 from benchhand_contracts.models.record.common_schema import Stage
 from pydantic import BaseModel
@@ -76,6 +77,7 @@ from benchhand_core.flow.findings import (
     DUPLICATE_GATE,
     DUPLICATE_KEY,
     EXPRESSION,
+    FREEZE_EDGE_STAGED,
     FULL_SWEEP_REMAPPED,
     LIMIT_EXCEEDED,
     LOAD_FIDELITY_NONE,
@@ -83,9 +85,9 @@ from benchhand_core.flow.findings import (
     OPTIONAL_PHASE_STAGES,
     PHASE_MISSING_STAGE,
     PHASE_REPEATED_STAGE,
-    REAPPROVAL_SCOPE,
     RESERVED_ROOT,
     ROUTE_ACTIVITY_UNDECLARED,
+    SWEEP_RULE_MISSING,
     UNDECLARED_GATE,
     UNKNOWN_SLOT,
 )
@@ -380,16 +382,6 @@ def _edge_gates(document: _Document) -> list[LoadIssue]:
     ]
 
 
-def _reapproval_scope(document: _Document) -> list[LoadIssue]:
-    if not isinstance(document.data, dict) or "reapproval_scope" not in document.data:
-        return []
-    message = (
-        "reapproval_scope is refused until the approvals spec (the owner's item 16) delivers the scope it is "
-        "checked against (FR-004; ledger 002-M11)"
-    )
-    return [document.issue(REAPPROVAL_SCOPE, json_pointer("reapproval_scope"), message)]
-
-
 def _settled(document: _Document, at: str) -> bool:
     """Whether the value at `at` holds no ambiguous value and sits in none, so a check may read all of it."""
     return document.clear(at) and not any(pointer.startswith(at + "/") for pointer in document.ambiguous)
@@ -593,6 +585,54 @@ def _asks_user(document: _Document) -> list[LoadIssue]:
     return issues
 
 
+# The activation field a staged gate's human step must read (spec 001, FR-016).
+_SWEEP_FIELD = "full_check.sweep.unproved_intervals"
+
+
+def _sweep_rule(document: _Document) -> list[LoadIssue]:
+    """A staged gate's human step has a requirement that reads the full sweep's unproved between-sample intervals, so
+    no loadable flow approves a version whose sweep left any unproved without a decision accepting them (FR-016)."""
+    issues = []
+    for index, gate in _entries(document.data, "gates"):
+        at = json_pointer("gates", index, "requires", "human")
+        human = _field(_field(gate, "requires"), "human")
+        if (
+            gate.get("kind") != Kind.provisional_full_human.value
+            or not isinstance(human, list)
+            or not document.clear(at)
+        ):
+            continue
+        if not any(isinstance(text, str) and _SWEEP_FIELD in text for text in human):
+            message = (
+                "a staged gate's human step reads full_check.sweep.unproved_intervals, and this one doesn't"
+            )
+            issues.append(document.issue(SWEEP_RULE_MISSING, at, message))
+    return issues
+
+
+def _freeze_edge_gate(document: _Document) -> list[LoadIssue]:
+    """The design freeze edge goes through no staged gate: its freeze check reads the listing a single human gate's
+    step shows, which a staged gate's provisional step has none of (FR-061). A flow with commitments binds the
+    freeze gate's kind already (`_commitment_bindings`), so only a flow without them is checked here."""
+    if _field(document.data, "commitments") is not None:
+        return []
+    staged = {
+        gate_id
+        for _, gate in _entries(document.data, "gates")
+        if gate.get("kind") == Kind.provisional_full_human.value
+        and isinstance(gate_id := gate.get("id"), str)
+    }
+    message = "the design freeze edge goes through a staged gate, and only a single human gate may guard it"
+    return [  # a gate or an id that isn't a string is the contract's issue
+        document.issue(FREEZE_EDGE_STAGED, json_pointer("edges", index, "gate"), message)
+        for index, edge in _entries(document.data, "edges")
+        if (edge.get("from"), edge.get("to")) == (Stage.design_freeze.value, Stage.release.value)
+        and isinstance(gate := edge.get("gate"), str)
+        and gate in staged
+        and _edge_clear(document, index)
+    ]
+
+
 _NO_STAGE = "stage"
 _NO_ROLE = "role"
 
@@ -733,7 +773,7 @@ class _Expressions:
         issues: list[LoadIssue] = []
         for found in standalone_expressions(FLOW_SCHEMA, document.data):
             slot = SLOTS.get(found.pointer.split("/")[1])
-            if not document.clear(found.pointer) or slot is ScopeSlot.approval_scope_selector:
+            if not document.clear(found.pointer):
                 continue
             if slot is None:
                 message = "no slot of the flow takes an expression here"
@@ -751,6 +791,9 @@ class _Expressions:
         if not issues and result.output_type not in (None, "bool"):
             message = f"this {slot.value} expression doesn't give bool"
             issues.append(document.expression_issue(NOT_BOOLEAN, found, 0, message))
+        if not issues and result.program is None:
+            message = f"the checker gave no checked program for this {slot.value} expression"
+            issues.append(document.expression_issue(EXPRESSION, found, 0, message))
         if not issues and result.program is not None:
             self.checked.append(CheckedExpression(found.pointer, slot, result.program))
         return issues
@@ -1130,11 +1173,12 @@ def _flow_checks(document: _Document) -> Iterable[LoadIssue]:
         lambda flow: _contract_issues(flow, FLOW_SCHEMA),
         _gate_ids,
         _edge_gates,
-        _reapproval_scope,
         _phases,
         _commitment_gates,
         _commitment_bindings,
         _asks_user,
+        _sweep_rule,
+        _freeze_edge_gate,
         _finding_routes,
         _check_evidence,
         _check_ids,

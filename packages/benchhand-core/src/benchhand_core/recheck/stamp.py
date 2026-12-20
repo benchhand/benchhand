@@ -12,9 +12,12 @@ and undone while it runs changes what it stamps. It refuses a stray file, a snap
 without its staged gate decision, and an evidence packet that FR-033 forbids. Only then does it replace the stamp
 whole, while the caller holds the project lock. A refusal is one finding, and it writes nothing.
 
-The stamp's manifest, like the stray-file check and verify, covers the record folder design/ only. The sealed
-files under hw/ are pinned for the assessment and not listed: a sealed version doesn't change once built, and
-the assessment binds what it reads of one, since the packet's digest must equal the one the decision approved.
+The stamp's manifest, like the stray-file check and verify's blob comparison, covers the record folder design/
+only. The sealed files under hw/ are pinned for the assessment and not listed: the stamp's version digest,
+``manifest_sha256``, binds the version's manifest.json, which verify re-hashes from the tree it judges, and the
+assessment binds what it reads of the version, since the packet's digest must equal the one the decision approved.
+Verify re-forms that assessment from the tree it judges through ``reformed_assessment`` and compares its digest
+with the stamp's and the decision's.
 A pinned sealed file that doesn't read, or whose bytes are not those the approved assessment read, refuses the
 packet.
 
@@ -41,18 +44,18 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision, Status
 from benchhand_contracts.models.record.evidence_assessment_schema import BuildStaleness, EvidenceResult
 from benchhand_contracts.models.record.recheck_stamp_schema import (
-    BenchhandRecheckStampRecheckJsonProvisional as RecheckStamp,
+    RecheckStamp,
 )
 
 from benchhand_core.recheck.git import SNAPSHOT_UNAVAILABLE, GitRefusal, RecheckGit, TrackedFile
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordReadError
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.paths import SEALED_ROOT
+from benchhand_core.record.evidence.paths import SEALED_ROOTS
 from benchhand_core.record.evidence.reader import read_built_version_from
 from benchhand_core.record.evidence.source import FixedFiles
 from benchhand_core.record.model import Record
-from benchhand_core.record.store import load_record
+from benchhand_core.record.store import byte_limit, load_record
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside
 from benchhand_core.storage.lock import ProjectLock
@@ -68,6 +71,8 @@ __all__ = [
     "StagedDecision",
     "assessment_sha256",
     "pinned_assessment",
+    "read_pinned_blobs",
+    "reformed_assessment",
     "stamp",
 ]
 
@@ -153,15 +158,16 @@ def stamp(
     judges the record on ``today``, by default the date of the clock."""
     lock.check(root)
     git = RecheckGit(root)
-    snapshot = git.capture_staged(documents.DESIGN, sealed_folder=SEALED_ROOT)
+    snapshot = git.capture_staged(documents.DESIGN, sealed_folders=SEALED_ROOTS)
     if isinstance(snapshot, GitRefusal):
         return snapshot.finding()
     if snapshot.stray_files:
         return _stray(snapshot.stray_files)
-    blobs = _read_blobs(git, snapshot.files, snapshot.sealed_files)
+    blobs = read_pinned_blobs(git, snapshot.files, snapshot.sealed_files)
     if isinstance(blobs, Finding):
         return blobs
-    formed = _formed_packet(blobs, assessor, date.today() if today is None else today)
+    claim = _version_claim(git, snapshot.tree)
+    formed = _formed_packet(blobs, assessor, date.today() if today is None else today, claim)
     if isinstance(formed, Finding):
         return formed
     decision, assessed = formed
@@ -170,8 +176,30 @@ def stamp(
     return written
 
 
+VersionClaim = Callable[[str], Finding | None]
+"""The refusal of the staged decision's version by its root in the pinned tree, or None when it may be read."""
+
+
+def _version_claim(git: RecheckGit, tree: str | None) -> VersionClaim:
+    """The pinned tree's root probe (`RecheckGit.version_root`), as verify runs it: a symlink or a file on the
+    `.benchhand/sealed/` path of the version, `.benchhand` itself among them, refuses the stamp before the
+    assessment, which reads only the blobs listed below each root and so can't see it."""
+
+    def refusal(version: str) -> Finding | None:
+        if tree is None:
+            return None
+        claimed = git.version_root(tree, version)
+        if isinstance(claimed, GitRefusal):
+            return claimed.finding()
+        if claimed.refused is None:
+            return None
+        return _packet("version", f"the staged {version} lies through {claimed.refused}, which is no folder")
+
+    return refusal
+
+
 def _formed_packet(
-    blobs: Mapping[str, bytes], assessor: Assessor, today: date
+    blobs: Mapping[str, bytes], assessor: Assessor, today: date, claim: VersionClaim
 ) -> tuple[StagedDecision, EvidenceAssessment] | Finding:
     """The staged decision and the packet it may stamp, or the refusal of either. This is the one boundary of
     packet formation: any exception while the blobs are written to scratch, the record is loaded, the assessment
@@ -181,6 +209,9 @@ def _formed_packet(
             pinned = _pinned(Path(scratch), blobs)
             if isinstance(pinned, Finding):
                 return pinned
+            refused = None if pinned.decision.version is None else claim(pinned.decision.version)
+            if refused is not None:
+                return refused
             assessed = assessor(pinned, today)
         if not isinstance(assessed, EvidenceAssessment):
             return _packet("assessment", _UNFORMED)
@@ -236,20 +267,30 @@ def _due_refusal(assessment: EvidenceAssessment, stage: Stage) -> Finding | None
     return None
 
 
-def _read_blobs(
+def read_pinned_blobs(
     git: RecheckGit, files: tuple[TrackedFile, ...], sealed_files: tuple[TrackedFile, ...]
 ) -> dict[str, bytes] | Finding:
     """Every pinned blob by project path, or the refusal of the first that doesn't read. A sealed blob Git can't
     give refuses the packet, since the assessment can't be formed without it; a work bound keeps its finding."""
     blobs: dict[str, bytes] = {}
     for file in (*files, *sealed_files):
-        data = git.read(file)
+        data = _read_blob(git, file, record=file not in sealed_files)
         if isinstance(data, GitRefusal):
             if data.code == SNAPSHOT_UNAVAILABLE and file in sealed_files:
                 return _packet("assessment", _UNFORMED)
             return data.finding()
         blobs[file.path] = data
     return blobs
+
+
+def _read_blob(git: RecheckGit, file: TrackedFile, *, record: bool) -> bytes | GitRefusal:
+    """The bytes of ``file``'s blob. A record YAML file the loader parses, listed past the bound in force, ``record.yaml_max_bytes``
+    (``byte_limit``), is ``recheck.read_limit`` unread, as verify's read of the product record is, so it is never
+    fetched or written to scratch; the record store's own load would refuse it anyway."""
+    if not (record and documents.is_parsed_yaml(file.path)):
+        return git.read(file)
+    limit = byte_limit(file.path)
+    return git.read(file, max_bytes=limit.value, bound=limit.name)
 
 
 def _materialise(scratch: Path, blobs: Mapping[str, bytes]) -> None:
@@ -301,13 +342,45 @@ def _staged_decision(record: Record) -> StagedDecision | None:
     ]
     if not approving:
         return None
-    front = max(approving, key=lambda found: found.id)
-    if front.transition is None:  # unreachable: only decisions with a transition are selected (fail closed)
+    return _staged_of(max(approving, key=lambda found: found.id))
+
+
+def _staged_of(front: object) -> StagedDecision | None:
+    """The approved gate decision ``front`` as a stamp binds it, at the stage its transition leads to; None for
+    any other decision."""
+    if not isinstance(front, GateDecision) or front.status is not Status.approved or front.transition is None:
         return None
     manifest_sha256 = front.approval.manifest_sha256 if front.approval is not None else None
     return StagedDecision(
-        stage, front.gate, front.id, front.transition, front.version, front.evidence_sha256, manifest_sha256
+        front.transition.to,
+        front.gate,
+        front.id,
+        front.transition,
+        front.version,
+        front.evidence_sha256,
+        manifest_sha256,
     )
+
+
+def reformed_assessment(
+    blobs: Mapping[str, bytes], decision_id: str, assessor: Assessor, today: date
+) -> tuple[EvidenceAssessment, StagedDecision] | None:
+    """The assessment ``assessor`` forms on ``today`` of the pinned record in ``blobs`` for its approved gate
+    decision ``decision_id``, with that decision, as ``stamp`` forms its packet. None when it can't be formed:
+    the record doesn't load, the decision isn't there, isn't an approved gate decision or names no version, or
+    the assessor fails (fail closed)."""
+    try:
+        with tempfile.TemporaryDirectory(prefix="benchhand-recheck-") as scratch:
+            _materialise(Path(scratch), blobs)
+            record = load_record(Path(scratch))
+            found = record.decisions.get(decision_id)
+            decision = None if found is None else _staged_of(found.front)
+            if decision is None or decision.version is None:
+                return None
+            assessed = assessor(PinnedRecord(Path(scratch), record, decision, blobs), today)
+    except Exception:  # noqa: BLE001 - any failure to re-form the assessment gives none (fail closed)
+        return None
+    return (assessed, decision) if isinstance(assessed, EvidenceAssessment) else None
 
 
 def _stamp_of(

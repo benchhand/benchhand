@@ -8,8 +8,9 @@ A port of the prototype's evidence_paths.py (skills/cad-record/scripts/evidence_
 reference_commit 412b5d9) and its use in evidence.py (`_entry` 947-949, the reliant loop 794-806 and
 `acceptance_inventory` 1283-1295). Evidence in the record must be reproducible from the record: a cited file
 lies inside the project root and is tracked by git or lies in a record-managed result location (a sealed
-hw/versions/<V>/ or a version-bound bundle hw/<kind>/<V>/<S>/). Scratch (`.cad-work/`, `design/.cad/`, `hw/.cad/`), temp
-directories, the home directory and anything outside the root are refused.
+.benchhand/sealed/<kind>/<V>/..., or the prototype's hw/<kind>/<V>/... read with legacy_record). Scratch
+(`.cad-work/`, `design/.cad/`, `hw/.cad/`, and everything under `.benchhand/` but `.benchhand/sealed/`), temp
+directories, the home directory and anything outside the root are refused (FR-012).
 
 The reader judges each cited path against the filesystem and git (`PathQuery` -> `Verdict`); these rules
 only read those verdicts.
@@ -18,34 +19,37 @@ only read those verdicts.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import PurePath, PurePosixPath
-from typing import Any
+from pathlib import Path, PurePath, PurePosixPath
+from typing import Any, Literal
+
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.view import JsonMap, items, mapping
+from benchhand_core.storage.layout import ProjectLayout
 
-# STUB(bhn-9rr9): sealed bundles are read where the prototype left them, below hw/ (FR-005); the reader
-# accepts .benchhand/sealed/ once that bead lands. Authored files are below design/ (FR-001).
-SEALED_ROOT = documents.LEGACY
-
-# The staging area (FR-035): a result there is no sealed bundle, so a citation of it is scratch.
-STAGING = ".benchhand/staging"
+_LAYOUT = ProjectLayout(Path())
+# The machine zone, `.benchhand/`: only its sealed/ folder is the record (FR-012). A result in staging/, work/ or
+# logs/ is no sealed bundle, so a citation of it is scratch.
+MACHINE = _LAYOUT.machine.as_posix()
+# The sealed bundles (FR-012), and the prototype's sealed history, read where it lies below hw/ (FR-005).
+SEALED_ROOT = _LAYOUT.sealed_root.as_posix()
+LEGACY_ROOT = documents.LEGACY
+SEALED_ROOTS = (SEALED_ROOT, LEGACY_ROOT)
 SCRATCH_PREFIXES = (
     ".cad-work/",
     "design/.cad/",
     "hw/.cad/",
     ".cad/",
-    f"{STAGING}/",
+    f"{MACHINE}/",
     "/tmp/",
     "/var/folders/",
     "~/",
 )
-PROMOTE = (
-    "promote the file into the record (for example under hw/checks/<V>/<S>/evidence/) and list it in "
-    "artifacts, or cite a tracked packet"
-)
+_SCRATCH_FOLDERS = (".cad-work", "design/.cad", "hw/.cad", ".cad", MACHINE)
+PROMOTE = "cite the sealed bundle (bundle.path) or a tracked packet"
 # Entry fields that are not prose (evidence_paths.py:36-49); record v3 renamed the waiver's `expires`
 # to `valid_until`. `[]` in a pointer stands for any list index.
 _SOURCE_FIELDS = ("accessed", "artifact", "date", "decision", "kind", "sha256", "url")
@@ -87,8 +91,8 @@ DISPOSITION_STRUCTURED = frozenset(
     }
 )
 PATH_CODES = frozenset({"evidence.scratch_path", "evidence.uncited_artifact"})
-# The version-bound bundle roots below SEALED_ROOT (the prototype's layout.json bundle.* entries).
-BUNDLE_KINDS = frozenset(("checks", "drawings", "renders", "captures", "motion", "analysis"))
+# The bundle folders below a sealed root: each holds <V>/<S>/ bundles, `versions` holds <V>/.
+BUNDLE_KINDS = frozenset(kind.value for kind in BundleKind)
 _TOKEN = re.compile(r"[^\s\"'`()\[\]{}<>,;=|]+")
 _EXTENSION = re.compile(r"(?=[0-9]*[A-Za-z])[A-Za-z0-9]{1,8}$")
 _NUMBER = re.compile(r"[+\-\u2212\u00b1]?[0-9]+(?:\.[0-9]+)?$")
@@ -151,10 +155,60 @@ def project_location(root: PurePath, cited: str, full: PurePath) -> Location:
         return Location(None, OUTSIDE)
     rel = full.relative_to(root).as_posix()
     parts = PurePosixPath(rel).parts
-    scratch_roots = ((documents.DESIGN, ".cad"), (SEALED_ROOT, ".cad"), tuple(STAGING.split("/")))
-    if ".cad-work" in parts or parts[:2] in scratch_roots:
+    if ".cad-work" in parts or _scratch_root(parts):
         return Location(rel, SCRATCH)
     return Location(rel, None)
+
+
+_MACHINE_PARTS = PurePosixPath(MACHINE).parts
+_SEALED_PARTS = PurePosixPath(SEALED_ROOT).parts
+
+# What a probe finds at a path, by lstat and never followed: a folder, a file (anything else that isn't a link), a
+# link, or nothing.
+type ProbedEntry = Literal["folder", "file", "link"] | None
+type EntryProbe = Callable[[str], ProbedEntry]
+
+
+@dataclass(frozen=True)
+class ClaimedRoot:
+    """The sealed root a version is read from (`claim_version_root`), and the first component of its version path
+    that is a link or no folder, which refuses the version there; None when every component is a folder."""
+
+    root: str
+    refused: str | None = None
+
+
+def version_components(root: str, version: str) -> tuple[str, ...]:
+    """Each path from the project root down to `root`/versions/`version`: for `.benchhand/sealed`, `.benchhand`,
+    `.benchhand/sealed`, `.benchhand/sealed/versions` and `.benchhand/sealed/versions/<V>`."""
+    parts = (*PurePosixPath(root).parts, "versions", version)
+    return tuple("/".join(parts[: count + 1]) for count in range(len(parts)))
+
+
+def claim_version_root(probe: EntryProbe, version: str) -> ClaimedRoot:
+    """The sealed root built `version` is read from, the first of SEALED_ROOTS whose version path is there in any
+    form: each component is probed from the project root down (`version_components`), and the first that is a link
+    or no folder claims that root and refuses the version, never falling back to another root. A root is passed
+    over only when a component of its path is absent; with none there, the version is `.benchhand/sealed/`'s, where
+    it is not built. The reader and recheck's stamp and verify choose a root by this one rule."""
+    for root in SEALED_ROOTS:
+        for path in version_components(root, version):
+            found = probe(path)
+            if found is None:
+                break
+            if found != "folder":
+                return ClaimedRoot(root, path)
+        else:
+            return ClaimedRoot(root)
+    return ClaimedRoot(SEALED_ROOT)
+
+
+def _scratch_root(parts: tuple[str, ...]) -> bool:
+    """Whether `parts` lie in a scratch folder: `.cad/` directly below design/ or hw/, or anything below
+    `.benchhand/` but its sealed/ folder (FR-012)."""
+    if parts[:2] in ((documents.DESIGN, ".cad"), (LEGACY_ROOT, ".cad")):
+        return True
+    return parts[: len(_MACHINE_PARTS)] == _MACHINE_PARTS and parts[: len(_SEALED_PARTS)] != _SEALED_PARTS
 
 
 def verdict_of(verdicts: Verdicts, path: str, structured: bool) -> Verdict:
@@ -168,7 +222,8 @@ def is_path_like(token: str) -> bool:
     bare = token
     while bare.startswith("./"):
         bare = bare[2:]
-    if bare.startswith(SCRATCH_PREFIXES) or bare in (".cad-work", "design/.cad", "hw/.cad", ".cad", STAGING):
+    scratch_spelling = bare.startswith(SCRATCH_PREFIXES) or bare in _SCRATCH_FOLDERS
+    if scratch_spelling and not bare.startswith(f"{SEALED_ROOT}/"):  # a sealed path is path-like by extension
         return True
     if token.startswith("/"):
         return re.match(r"^/[^/]+/.+|^/[^/]+\.[A-Za-z]", token) is not None
@@ -224,6 +279,14 @@ def _structured(entry: JsonMap) -> list[tuple[str, str, bool]]:
         artifact = mapping(holder).get("artifact")
         found.append((where, f"{documents.DESIGN}/{artifact}" if isinstance(artifact, str) else None, False))
     return [(where, path, listed) for where, path, listed in found if isinstance(path, str)]
+
+
+def entry_paths(entry: JsonMap) -> tuple[list[str], list[str]]:
+    """The paths an entry's result rests on, its artifacts and bundle (manufacturing-evidence.tsp: a pass or fail
+    cites its artifacts or sealed bundle), and the files its sources cite below design/, which say where a fact or
+    its criterion comes from."""
+    found = _structured(entry)
+    return [path for _, path, listed in found if listed], [path for _, path, listed in found if not listed]
 
 
 def entry_queries(entry: JsonMap) -> set[PathQuery]:

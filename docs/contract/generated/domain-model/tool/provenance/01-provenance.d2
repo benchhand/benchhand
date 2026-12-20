@@ -39,7 +39,13 @@ direction: right
     "name": "string" { constraint: "req" }
     "version": "string" { constraint: "req" }
     "code_sha256": "Sha256"
+    "runtime": "RuntimeReport"
   }
+}
+"stub__common_runtime__RuntimeReport": {
+  class: stub
+  label: "RuntimeReport\n(common/runtime)"
+  link: "../../common/runtime/01-runtimereport.svg"
 }
 "stub__tool_registry__ContractReference": {
   class: stub
@@ -50,4 +56,5 @@ direction: right
 "aggregate__tool_provenance"."tool_provenance__ProvenanceContracts" -> "stub__tool_registry__ContractReference": "input, payload [1]" { class: association }
 "aggregate__tool_provenance"."tool_provenance"."contracts" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceContracts": "contracts [0..1]" { class: composition }
 "aggregate__tool_provenance"."tool_provenance"."inputs" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceInput": "inputs [0..*]" { class: composition }
+"aggregate__tool_provenance"."tool_provenance__ProvenanceProvider"."runtime" -> "stub__common_runtime__RuntimeReport": "runtime [0..1]" { class: association }
 "aggregate__tool_provenance"."tool_provenance"."providers" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceProvider": "providers [0..*]" { class: composition }

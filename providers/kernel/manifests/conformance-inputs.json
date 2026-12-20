@@ -1,0 +1,235 @@
+{
+  "kernel/build": {
+    "call": {
+      "stage": "parts",
+      "parts": [
+        {
+          "pn": "LMP-0003",
+          "model": "/work/lamp/design/parts/LMP-0003/model.py",
+          "kernel": "build123d",
+          "outputs": {
+            "step": "/work/lamp/out/parts/LMP-0003/part.step",
+            "glb": "/work/lamp/out/parts/LMP-0003/part.glb",
+            "record": "/work/lamp/out/parts/LMP-0003/build.json"
+          },
+          "expectedSolids": 1
+        }
+      ],
+      "workers": 1
+    },
+    "outside": {
+      "stage": "assemble",
+      "trees": [
+        {
+          "model": "LMP-0003",
+          "product": {
+            "key": "product",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          },
+          "scene": {
+            "key": "scene",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "geometry": [
+        {
+          "pn": "LMP-0003",
+          "step": {
+            "path": "/work/lamp/out/verified/LMP-0003.step",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          },
+          "glb": {
+            "path": "/work/lamp/out/verified/LMP-0003.glb",
+            "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+          },
+          "source": "built"
+        }
+      ],
+      "outputs": [
+        {
+          "model": "LMP-0003",
+          "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+          "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+          "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+          "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+        }
+      ]
+    }
+  },
+  "kernel/export": {
+    "call": {
+      "geometry": [
+        {
+          "pn": "LMP-0003",
+          "step": {
+            "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          },
+          "glb": {
+            "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+          },
+          "source": "reused"
+        }
+      ],
+      "parts": [
+        {
+          "pn": "LMP-0003",
+          "colour": "#FF8000",
+          "material": "PETG"
+        }
+      ],
+      "formats": [
+        "stl",
+        "3mf"
+      ],
+      "outputs": [
+        {
+          "pn": "LMP-0003",
+          "format": "stl",
+          "path": "/work/lamp/out/exports/LMP-0003.stl"
+        },
+        {
+          "pn": "LMP-0003",
+          "format": "3mf",
+          "path": "/work/lamp/out/exports/LMP-0003.3mf"
+        }
+      ]
+    },
+    "outside": {
+      "geometry": [
+        {
+          "pn": "LMP-0003",
+          "step": {
+            "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          },
+          "glb": {
+            "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+          },
+          "source": "reused"
+        }
+      ],
+      "parts": [
+        {
+          "pn": "LMP-0003",
+          "colour": "#FF8000",
+          "material": "PETG"
+        }
+      ],
+      "formats": [
+        "stl",
+        "3mf"
+      ],
+      "outputs": [
+        {
+          "pn": "LMP-0003",
+          "format": "stl",
+          "path": "/work/lamp/out/exports/LMP-0003.stl"
+        },
+        {
+          "pn": "LMP-0003",
+          "format": "3mf",
+          "path": "/work/lamp/out/exports/LMP-0003.3mf"
+        }
+      ]
+    }
+  },
+  "kernel/inspect": {
+    "call": {
+      "operation": "step_query",
+      "step": {
+        "path": "/work/study/bracket.step",
+        "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+      },
+      "select": {
+        "kind": "bounds"
+      }
+    },
+    "outside": {
+      "operation": "diff",
+      "budget_s": 25,
+      "pairs": [
+        {
+          "pn": "LMP-0003",
+          "a": {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+              "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+            },
+            "source": "reused"
+          },
+          "b": {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+            },
+            "source": "reused"
+          }
+        }
+      ]
+    }
+  }
+}

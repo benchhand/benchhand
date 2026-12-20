@@ -78,25 +78,26 @@ def test_a_single_value_scope_matches_only_that_nozzle(diameter: float, expected
 
 
 @pytest.mark.parametrize(
-    "bounds",
+    ("bounds", "diameter"),
     [
-        # Each would exclude a 0.4 mm nozzle if the bound were read as a number (True as 1, False as 0, inf).
-        nozzle(True, 5),  # type: ignore[arg-type]
-        nozzle(0.1, False),  # type: ignore[arg-type]
-        nozzle(False, True),  # type: ignore[arg-type]
-        nozzle(float("nan"), 0.2),
-        nozzle(0.8, float("nan")),
-        nozzle(float("inf"), 5),
-        nozzle(0.1, float("-inf")),
-        nozzle(float("-inf"), 0.2),
-        nozzle(0.8, float("inf")),
+        # Each would exclude its nozzle if the bound were read as a number (True as 1, False as 0, inf).
+        (nozzle(True, 5), 0.4),
+        (nozzle(0.1, False), 0.4),
+        # False..True would read as 0..1 mm, which holds the 0.4 mm nozzle, so this one takes a 2 mm nozzle.
+        (nozzle(False, True), 2.0),
+        (nozzle(float("nan"), 0.2), 0.4),
+        (nozzle(0.8, float("nan")), 0.4),
+        (nozzle(float("inf"), 5), 0.4),
+        (nozzle(0.1, float("-inf")), 0.4),
+        (nozzle(float("-inf"), 0.2), 0.4),
+        (nozzle(0.8, float("inf")), 0.4),
     ],
-    ids=lambda b: f"{b['lower']!r}..{b['upper']!r}",
+    ids=lambda p: f"{p['lower']!r}..{p['upper']!r}" if isinstance(p, dict) else f"{p}mm",
 )
 def test_a_boolean_or_non_finite_scope_bound_is_unknown_and_the_set_stays_applicable(
-    bounds: dict[str, object],
+    bounds: dict[str, object], diameter: float
 ) -> None:
-    assert is_applicable(bounds, 0.4)
+    assert is_applicable(bounds, diameter)
 
 
 def test_a_reversed_guideline_quantity_is_refused_with_a_fixed_text_quoting_no_bound() -> None:

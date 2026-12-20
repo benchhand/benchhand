@@ -617,8 +617,12 @@ def test_the_audit_slot_is_keyword_only_so_the_positional_slots_keep_their_order
     assert [(slot.name, slot.kw_only) for slot in dataclasses.fields(ChainSlots)] == [
         ("stage_check", False),
         ("audit", True),
+        ("arguments", True),
         ("cache", False),
         ("telemetry", False),
+        ("store", True),
+        ("result_bound", True),
+        ("providers", True),
     ]
 
 

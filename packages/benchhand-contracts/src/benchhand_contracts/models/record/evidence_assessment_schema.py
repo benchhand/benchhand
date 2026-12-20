@@ -92,9 +92,12 @@ class CriticalFinding(ContractModel):
     """
     A stable finding code, such as process.fdm.overhang
     """
-    bundle: Annotated[str, Field(pattern="^(design|hw)/[^\\\\]+$")]
+    bundle: (
+        Annotated[str, StringConstraints(pattern=r"^\.benchhand/sealed/[^\\]+$")]
+        | Annotated[str, StringConstraints(pattern=r"^(design|hw)/[^\\]+$")]
+    )
     """
-    A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+    the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
     """
     obligation: Annotated[
         str | None,
@@ -156,13 +159,14 @@ class ObligationStatus(ContractModel):
     """
 
 
-class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
+class EvidenceAssessment(ContractModel):
     """
     The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand evidence assessment of one built version",
         populate_by_name=True,
     )
     version: Annotated[str, Field(pattern="^v[1-9][0-9]*$")]
@@ -189,7 +193,7 @@ class BenchhandEvidenceAssessmentOfOneBuiltVersion(ContractModel):
     """
     per requirement, part, interface, op:<assembly operation> and product: each evidence level's worst status over its obligations, or not_required where none applies
     """
-    findings: list[finding_schema.BenchhandFinding]
+    findings: list[finding_schema.Finding]
     critical: list[CriticalFinding]
     """
     producer findings of severity critical whose outcome is fail or unknown and that no disposition settles

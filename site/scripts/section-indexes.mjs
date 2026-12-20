@@ -36,7 +36,13 @@ const AREAS = [
   { dir: "rules", title: "Rules", intro: "The arguments and result of `benchhand rules compile`, which compiles rule lists into their bundles." },
   { dir: "selection", title: "Selection", intro: "The arguments and payload of `selection.assess`, the read-only assessment of a project's manufacturing selection." },
   { dir: "recheck", title: "Recheck", intro: "The arguments and payloads of `recheck.stamp` and `recheck.verify`: the stamp that binds a gate decision to its evidence, and the verdict that checks it against the tree." },
-  { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts` and `version.seal`: a sealed version's parts, and the seal that writes it." },
+  { dir: "validation", title: "Validation", intro: "The arguments and payload of `record.validate`, `evidence.assess` and `evidence.digest`: the record's validation, a sealed version's evidence assessment and its acceptance digest." },
+  { dir: "project", title: "Project", intro: "The arguments and payloads of `project.questions`, `project.record_profile` and `project.check_profile`: the project-start questions, the recorded profile and its check." },
+  { dir: "server", title: "Server", intro: "The arguments and payloads of `project.open` and `contracts.describe`: the session's project, and a published schema or the accepted values of one of its fields." },
+  { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts`, `version.seal` and `version.verify`: a sealed version's parts, the seal that writes it, and the check that re-hashes its bundles." },
+  { dir: "kernel", title: "Kernel", intro: "The `kernel` settings table of `benchhand.toml`: the limits of the build kernel interface." },
+  { dir: "model", title: "Model", intro: "The payload of `model.diff`, the version diff result: one row per part in either version, with its shared, A-only and B-only volumes, the budget in force and whether the diff is complete." },
+  { dir: "sdk", title: "SDK", intro: "The payload of `sdk.describe`: what the build kernel's SDK offers, for an agent writing a part script." },
   { dir: "common", title: "Common", intro: "Shapes that every area uses, including the CEL expression types." },
 ];
 

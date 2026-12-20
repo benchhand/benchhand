@@ -14,16 +14,16 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 |---|---|---|---|---|---|---|---|---|
 | P0 | 2 | 1 | 1 | 0 | 0 | 0 | 2 | 0 |
 | P1 | 7 | 5 | 2 | 0 | 0 | 0 | 6 | 1 |
-| P2 | 29 | 1 | 2 | 25 | 1 | 0 | 26 | 3 |
-| P3 | 11 | 0 | 1 | 8 | 2 | 0 | 9 | 2 |
+| P2 | 30 | 1 | 3 | 25 | 1 | 0 | 27 | 3 |
+| P3 | 11 | 0 | 1 | 9 | 1 | 0 | 9 | 2 |
 | P4 | 32 | 0 | 0 | 24 | 8 | 0 | 23 | 9 |
-| P5 | 9 | 0 | 0 | 7 | 1 | 1 | 7 | 2 |
+| P5 | 10 | 0 | 0 | 7 | 2 | 1 | 7 | 3 |
 | P6 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | P7 | 2 | 0 | 0 | 2 | 0 | 0 | 2 | 0 |
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
-| **all** | **98** | 7 | 6 | 72 | 12 | 1 | 77 | 21 |
+| **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 20 planned, 13 proposed). Prototype commands: 73. Open questions: 15. Doc corrections: 2.
+MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (7 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -58,7 +58,7 @@ MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [scoped-reapproval](#scoped-reapproval) | Scoped approvals and changed-since-approval | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [result-envelope](#result-envelope) | Result envelope and next actions | mcp-surface | `containers.md:surface` | partial | baseline | `packages/benchhand-core`, `contracts` | 0 | 0 |
 | [guide-service](#guide-service) | Guidance from the server | core | `containers.md:guide` | planned | baseline | `packages/benchhand-core`, `flow` | 1 | 0 |
-| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 2 | 2 |
+| [version-snapshots](#version-snapshots) | Version snapshots, seal and verify | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 3 | 2 |
 | [state-database](#state-database) | The project state database | core | `containers.md:runStore` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [managed-ignores](#managed-ignores) | Managed .benchhand/.gitignore and .gitattributes | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
 | [object-store](#object-store) | Content-addressed object store | core | `containers.md:versions` | planned | baseline | `packages/benchhand-core` | 0 | 0 |
@@ -79,6 +79,7 @@ MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [decision-manifest-hash](#decision-manifest-hash) | The manifest hash of an approval | contracts | `containers.md:record` | planned | baseline | `contracts` | 0 | 0 |
 | [product-scene-structure](#product-scene-structure) | Product and scene exports by occurrence role | core | `containers.md:record` | proposed | deferred | `contracts`, `packages/benchhand-core` | 0 | 0 |
 | [units-model](#units-model) | Units model, quantities and dimensions | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
+| [design-parameters](#design-parameters) | Design-parameter specs | core | `containers.md:record` | partial | baseline | `packages/benchhand-contracts`, `packages/benchhand-core` | 0 | 0 |
 
 ### P3
 
@@ -93,7 +94,7 @@ MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [machine-profile](#machine-profile) | Machine capability profile | core | `containers.md:record` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
 | [interaction-chat-fallbacks](#interaction-chat-fallbacks) | Interaction layer, chat baseline | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand` | 0 | 0 |
 | [gate-packet](#gate-packet) | Gate packet | core | `containers.md:flowEngine` | planned | baseline | `packages/benchhand-core` | 1 | 0 |
-| [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
+| [bounded-results](#bounded-results) | Bounded results with a retrieve handle | mcp-surface | `containers.md:surface` | planned | deferred | `packages/benchhand`, `contracts` | 1 | 0 |
 | [docs-index](#docs-index) | benchhand's own manual over MCP | mcp-surface | `containers.md:surface` | proposed | deferred | `packages/benchhand` | 1 | 1 |
 
 ### P4
@@ -104,12 +105,12 @@ MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [provider-host](#provider-host) | Provider host | core | `containers.md:providerHost` | planned | deferred | `packages/benchhand-core` | 0 | 0 |
 | [provider-environments](#provider-environments) | Provider environments | providers | `containers.md:providerRuntime` | planned | baseline | `packages/benchhand-provider` | 0 | 0 |
 | [provider-cli](#provider-cli) | Provider-declared CLI subcommands | cli | `containers.md:cli` | planned | baseline | `packages/benchhand`, `packages/benchhand-provider` | 1 | 2 |
-| [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad` | 0 | 1 |
-| [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
-| [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 0 |
-| [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 5 | 2 |
-| [model-diff](#model-diff) | Version diff | providers | `containers.md:kernels` | planned | baseline | `providers/kernel-cadquery`, `providers/kernel-build123d` | 1 | 1 |
-| [part-sdk](#part-sdk) | Part SDK | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 0 | 0 |
+| [freecad-runtime](#freecad-runtime) | FreeCAD provider and supported versions | providers | `containers.md:freecadProvider` | planned | baseline | `packages/benchhand-core`, `providers/freecad` | 0 | 1 |
+| [model-build](#model-build) | Build a version | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 0 |
+| [model-export](#model-export) | Mesh exports | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 0 |
+| [model-inspect](#model-inspect) | Inspect geometry | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 5 | 2 |
+| [model-diff](#model-diff) | Version diff | providers | `containers.md:kernels` | planned | baseline | `providers/kernel` | 1 | 1 |
+| [part-sdk](#part-sdk) | Part SDK | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 1 | 0 |
 | [generators](#generators) | Parametric generators | providers | `containers.md:sdk` | planned | baseline | `packages/benchhand-sdk` | 0 | 0 |
 | [process-checks](#process-checks) | Process and form checks | providers | `containers.md:checks` | planned | baseline | `providers/checks-process` | 1 | 0 |
 | [check-orchestration](#check-orchestration) | Running a version's checks | core | `containers.md:evidence` | planned | baseline | `packages/benchhand-core` | 2 | 0 |
@@ -123,7 +124,7 @@ MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [documentation-set](#documentation-set) | Documentation set | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/render-chromium`, `packages/benchhand-core` | 0 | 0 |
 | [store-provider](#store-provider) | Artifact store provider | providers | `containers.md:store` | planned | baseline | `providers/store-fs` | 0 | 0 |
 | [part-source-provider](#part-source-provider) | Part sources | providers | `containers.md:providers` | planned | baseline | `contracts`, `providers/freecad` | 0 | 0 |
-| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:freecadProvider` | planned | baseline | `providers/freecad`, `providers/checks-process` | 0 | 0 |
+| [sheet-metal-unfold](#sheet-metal-unfold) | Sheet-metal unfold | providers | `containers.md:sheetProvider` | planned | baseline | `providers/sheet-flatmat`, `providers/checks-process` | 0 | 0 |
 | [standards-parts-data](#standards-parts-data) | Standards and parts data | core | `containers.md:domain` | proposed | deferred | `packages/benchhand-core` | 5 | 2 |
 | [step-import](#step-import) | Supplier STEP import | core | `containers.md:recordOps` | proposed | deferred | `packages/benchhand-core` | 1 | 0 |
 | [product-docs](#product-docs) | Product documents (Typst) | providers | `containers.md:providers` | proposed | deferred | `packages/benchhand-core`, `providers/docs-typst` | 4 | 4 |
@@ -146,6 +147,7 @@ MCP tools: 112 (48 planned, 58 proposed, 6 dropped). CLI commands: 35 (2 built, 
 | [rich-interactions](#rich-interactions) | Apps, image results and tasks | interaction | `containers.md:interaction` | planned | baseline | `packages/benchhand`, `ui/gate-card` | 0 | 0 |
 | [viewer-ocp](#viewer-ocp) | The viewer-ocp provider | providers | `containers.md:providers` | dropped | deferred | `providers/viewer-ocp` | 0 | 0 |
 | [live-project-viewer](#live-project-viewer) | Live project viewer | ui | `containers.md:ui` | proposed | deferred | `ui/viewer`, `packages/benchhand` | 2 | 0 |
+| [concept-overlay](#concept-overlay) | Concept overlay | core | `containers.md:record` | proposed | deferred | `packages/benchhand-core`, `providers/render-chromium`, `ui/viewer` | 0 | 0 |
 
 ### P6
 
@@ -219,6 +221,7 @@ flowchart LR
     decision_manifest_hash["The manifest hash of an approval<br/>P2, planned"]:::planned
     product_scene_structure["Product and scene exports by occurrence role<br/>P2, proposed"]:::proposed
     units_model["Units model, quantities and dimensions<br/>P2, partial"]:::partial
+    design_parameters["Design-parameter specs<br/>P2, partial"]:::partial
   end
   subgraph phase_P3["P3"]
     mcp_server["MCP server<br/>P3, planned"]:::planned
@@ -230,7 +233,7 @@ flowchart LR
     machine_profile["Machine capability profile<br/>P3, planned"]:::planned
     interaction_chat_fallbacks["Interaction layer, chat baseline<br/>P3, planned"]:::planned
     gate_packet["Gate packet<br/>P3, planned"]:::planned
-    bounded_results["Bounded results with a retrieve handle<br/>P3, proposed"]:::proposed
+    bounded_results["Bounded results with a retrieve handle<br/>P3, planned"]:::planned
     docs_index["benchhand's own manual over MCP<br/>P3, proposed"]:::proposed
   end
   subgraph phase_P4["P4"]
@@ -277,6 +280,7 @@ flowchart LR
     rich_interactions["Apps, image results and tasks<br/>P5, planned"]:::planned
     viewer_ocp["The viewer-ocp provider<br/>P5, dropped"]:::dropped
     live_project_viewer["Live project viewer<br/>P5, proposed"]:::proposed
+    concept_overlay["Concept overlay<br/>P5, proposed"]:::proposed
   end
   subgraph phase_P6["P6"]
     harness_install["Harness install<br/>P6, planned"]:::planned
@@ -439,7 +443,6 @@ flowchart LR
   part_source_provider -.->|proposed| standards_parts_data
   part_source_provider -.-> freecad_environment_pins
   sheet_metal_unfold -.-> freecad_runtime
-  sheet_metal_unfold -.-> freecad_environment_pins
   sheet_metal_unfold -.-> supplier_calibration
   sheet_metal_unfold -.-> process_checks
   freecad_environment_pins -.-> provider_environments
@@ -452,8 +455,8 @@ flowchart LR
   decision_manifest_hash -.-> scoped_reapproval
   hazards_risk_assessment -.->|proposed| product_docs
   hazards_risk_assessment -.->|no phase| release_packaging
-  bounded_results -.->|proposed| result_envelope
-  bounded_results -.->|proposed| job_service
+  bounded_results -.-> result_envelope
+  bounded_results -.-> job_service
   docs_index -.->|proposed| guide_service
   docs_index -.->|proposed| part_sdk
   standards_parts_data -.->|proposed| record_store
@@ -485,11 +488,16 @@ flowchart LR
   sketch_mode -.->|proposed| model_build
   sketch_mode -.->|proposed| render_output
   sketch_mode -.->|proposed| job_service
+  concept_overlay -.->|proposed| model_build
+  concept_overlay -.->|proposed| render_output
+  concept_overlay -.->|proposed| viewer
   shared_parts -.->|proposed| record_store
   shared_parts -.->|proposed| object_store
   shared_parts -.->|proposed| part_source_provider
   units_model --> contracts_pipeline
   units_model --> record_store
+  design_parameters --> units_model
+  design_parameters --> record_store
   classDef built fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b1b1b
   classDef partial fill:#f1faf3,stroke:#2e7d32,stroke-width:2px,stroke-dasharray:6 3,color:#1b1b1b
   classDef planned fill:#ffffff,stroke:#616161,stroke-width:1px,stroke-dasharray:6 4,color:#1b1b1b
@@ -511,7 +519,7 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `concept.check` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `concept.py` | `concept.py check` |
 | `concept.set_primitive` | [concept-scene](#concept-scene) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
 | `concept.snapshot` | [concept-scene](#concept-scene) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:375` | – |
-| `contracts.describe` | [mcp-server](#mcp-server) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/014-mcp-server/spec.md:311` | – |
+| `contracts.describe` | [mcp-server](#mcp-server) | read | `server/contracts-describe.schema.json` | `server/contracts-describe.schema.json#/$defs/DescribePayload` | sync | none | P3 | planned | contract: `contracts/server/contracts-describe.tsp:16` | – |
 | `docs.get` | [docs-index](#docs-index) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 6, item 5` | – |
 | `docset.build` | [product-docs](#product-docs) | write | not yet defined | not yet defined | job | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | `build_guide.py` |
 | `docset.list` | [product-docs](#product-docs) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8b-product-docs.md section 5.3` | – |
@@ -523,8 +531,8 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `drawing.merge` | [drawings](#drawings) | write | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `drawing_merge.py, under the plan's drawing.*` | `drawing_merge.py` |
 | `drawing.part` | [drawings](#drawings) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `drawing.py, under the plan's drawing.*` | `drawing.py` |
 | `env.doctor` | [env-doctor](#env-doctor) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:258` | `preflight.py` |
-| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | not yet defined | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | proposed | catalogue: `evidence.py` | `evidence.py check` |
-| `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `evidence.py` | `evidence.py digest` |
+| `evidence.assess` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceAssessInput` | `record/evidence-assessment.schema.json` | sync-or-job | none | P3 | planned | contract: `contracts/validation/tools.tsp:39` | `evidence.py check` |
+| `evidence.digest` | [evidence-assessment](#evidence-assessment) | read | `validation/tools.schema.json#/$defs/EvidenceDigestInput` | `validation/tools.schema.json` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:55` | `evidence.py digest` |
 | `fea.case_from_requirement` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync | none | P4 | planned | plan: `docs/design-plan.md:379` | – |
 | `fea.static` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `fea_static.py` | `fea_static.py` |
 | `fea.stop_reaction` | [fea-analysis](#fea-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `stop_reaction.py` | `stop_reaction.py` |
@@ -535,25 +543,25 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `flow.guide` | [guide-service](#guide-service) | read | `flow/guide.schema.json` | `flow/guide.schema.json#/$defs/GuidePayload` | sync | none | P3 | planned | contract: `contracts/flow/guide.tsp:25` | – |
 | `flow.impact` | [change-impact](#change-impact) | read | `flow/impact.schema.json` | `record/change-impact.schema.json` | sync | none | P3 | planned | contract: `contracts/flow/impact.tsp:19` | `impact.py` |
 | `flow.migrate` | [flow-engine](#flow-engine) | write | `flow/migration.schema.json` | `flow/migration.schema.json#/$defs/MigrationResult` | sync | none | P3 | planned | contract: `contracts/flow/migration.tsp:24` | – |
-| `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
-| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md:62` | – |
-| `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md:62` | – |
+| `flow.record_decision` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
+| `flow.record_provisional` | [decision-records](#decision-records) | write | not yet defined | not yet defined | sync | none | P3 | dropped | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
+| `flow.transition` | [flow-engine](#flow-engine) | write | `flow/flow.schema.json#/$defs/TransitionRequest` | not yet defined | sync | none | P3 | planned | contract: `docs/contract/flow.md#decided-2026-11-27-one-transition-tool` | – |
 | `jobs.cancel` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobCancelInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:74` | – |
 | `jobs.result` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobResultInput` | `jobs/tools.schema.json#/$defs/JobResult` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:58` | – |
 | `jobs.start` | [job-service](#job-service) | write | `jobs/tools.schema.json#/$defs/JobStartInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | job | none | P4 | planned | contract: `contracts/jobs/tools.tsp:24` | – |
 | `jobs.status` | [job-service](#job-service) | read | `jobs/tools.schema.json#/$defs/JobStatusInput` | `jobs/job.schema.json#/$defs/JobHandle` | sync | none | P3 | planned | contract: `contracts/jobs/tools.tsp:42` | – |
 | `jobs.strays` | [job-service](#job-service) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `process_lifecycle.py` | `process_lifecycle.py strays` |
 | `layout.from_concept` | [layout-skeleton](#layout-skeleton) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:380` | `concept.py handoff` |
-| `model.build` | [model-build](#model-build) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:363` | `cad_model.py run` |
+| `model.build` | [model-build](#model-build) | write | `model/build.schema.json` | `model/build.schema.json#/$defs/BuildPayload` | sync-or-job | none | P4 | planned | contract: `contracts/model/build.tsp:22` | `cad_model.py run` |
 | `model.check` | [check-orchestration](#check-orchestration) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `cad_model.py` | `cad_model.py check` |
-| `model.diff` | [model-diff](#model-diff) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 4` | `cad_model.py diff` |
+| `model.diff` | [model-diff](#model-diff) | read | `model/diff.schema.json#/$defs/DiffInput` | `model/diff.schema.json` | sync-or-job | none | P4 | planned | contract: `contracts/model/diff.tsp:16` | `cad_model.py diff` |
 | `model.edit_loop` | [edit-loop](#edit-loop) | write | not yet defined | not yet defined | job | none | P4 | proposed | design: `docs/design/edit-loop-performance.md:147` | – |
-| `model.export` | [model-export](#model-export) | write | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:364` | – |
-| `model.inspect` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 3` | – |
-| `model.interference` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
-| `model.mass_props` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
-| `model.measure` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
-| `model.section` | [model-inspect](#model-inspect) | read | not yet defined | not yet defined | sync-or-job | none | P4 | planned | plan: `docs/design-plan.md:373` | – |
+| `model.export` | [model-export](#model-export) | write | `model/export.schema.json` | `model/export.schema.json#/$defs/ExportPayload` | sync-or-job | none | P4 | planned | contract: `contracts/model/export.tsp:21` | – |
+| `model.inspect` | [model-inspect](#model-inspect) | read | `model/inspect.schema.json#/$defs/InspectInput` | `model/inspect.schema.json#/$defs/InspectPartsPayload` | sync-or-job | none | P4 | planned | contract: `contracts/model/inspect.tsp:93` | – |
+| `model.interference` | [model-inspect](#model-inspect) | read | `model/inspect.schema.json#/$defs/InterferenceInput` | `model/inspect.schema.json#/$defs/InterferencePayload` | sync-or-job | none | P4 | planned | contract: `contracts/model/inspect.tsp:76` | – |
+| `model.mass_props` | [model-inspect](#model-inspect) | read | `model/inspect.schema.json#/$defs/MassPropsInput` | `model/inspect.schema.json#/$defs/MassPropsPayload` | sync | none | P4 | planned | contract: `contracts/model/inspect.tsp:59` | – |
+| `model.measure` | [model-inspect](#model-inspect) | read | `model/inspect.schema.json#/$defs/MeasureInput` | `model/inspect.schema.json#/$defs/MeasurePayload` | sync | none | P4 | planned | contract: `contracts/model/inspect.tsp:25` | – |
+| `model.section` | [model-inspect](#model-inspect) | read | `model/inspect.schema.json#/$defs/SectionInput` | `model/inspect.schema.json#/$defs/SectionPayload` | sync-or-job | none | P4 | planned | contract: `contracts/model/inspect.tsp:42` | – |
 | `motion.access` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `access.py` | `access.py` |
 | `motion.check` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | dropped | catalogue: `motion.py` | – |
 | `motion.plan` | [motion-analysis](#motion-analysis) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `motion.py` | `motion.py plan` |
@@ -572,10 +580,10 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `preview.part` | [draft-preview](#draft-preview) | read | not yet defined | not yet defined | sync-or-job | none | P5 | planned | plan: `docs/design-plan.md:374` | – |
 | `preview.serve` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | `viewer.py serve`, `viewer.py gallery`, `serve.py` |
 | `preview.stop` | [preview-host](#preview-host) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:377` | `viewer.py stop` |
-| `project.check_profile` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py check` |
-| `project.open` | [project-session](#project-session) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:301` | – |
-| `project.questions` | [project-profile](#project-profile) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py questions` |
-| `project.record_profile` | [project-profile](#project-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `flow_profile.py` | `flow_profile.py record` |
+| `project.check_profile` | [project-profile](#project-profile) | read | `project/profile.schema.json#/$defs/ProjectCheckProfileInput` | `project/profile.schema.json#/$defs/ProfileCheck` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp:57` | `flow_profile.py check` |
+| `project.open` | [project-session](#project-session) | read | `server/project-open.schema.json` | `server/project-open.schema.json#/$defs/ProjectOpenPayload` | sync | none | P3 | planned | contract: `contracts/server/project-open.tsp:15` | – |
+| `project.questions` | [project-profile](#project-profile) | read | `project/profile.schema.json#/$defs/ProjectQuestionsInput` | `project/profile.schema.json#/$defs/ProfileQuestions` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp:25` | `flow_profile.py questions` |
+| `project.record_profile` | [project-profile](#project-profile) | write | `project/profile.schema.json` | `project/profile.schema.json#/$defs/RecordedProfile` | sync | none | P3 | planned | contract: `contracts/project/profile.tsp:41` | `flow_profile.py record` |
 | `provider.cli` | [provider-cli](#provider-cli) | read | `provider/cli.schema.json#/$defs/ProviderCliReadInput` | `provider/protocol.schema.json#/$defs/CliRunResult` | sync | none | P4 | planned | contract: `contracts/provider/cli.tsp:22` | – |
 | `recheck.diff` | [design-recheck](#design-recheck) | read | not yet defined | not yet defined | sync | none | no phase | dropped | catalogue: `stamp.py` | – |
 | `recheck.stamp` | [design-recheck](#design-recheck) | write | `recheck/stamp.schema.json` | `record/recheck-stamp.schema.json` | sync | none | P3 | planned | contract: `contracts/recheck/stamp.tsp:16` | `stamp.py` |
@@ -589,20 +597,22 @@ Every tool returns the result envelope (`envelope/envelope.schema.json`); *outpu
 | `record.cite_source` | [standards-parts-data](#standards-parts-data) | write | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `record.migrate` | [record-migrate](#record-migrate) | write | not yet defined | not yet defined | sync | none | no phase | dropped | contract: `docs/contract/record-migration.md:8` | – |
 | `record.propose_coupons` | [assembly-steps-and-coupons](#assembly-steps-and-coupons) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `plan section 12b, coupons from the requirement` | – |
-| `record.read` | [record-store](#record-store) | read | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `ADR-0018 readable content` | – |
+| `record.read` | [record-store](#record-store) | read | `record/read.schema.json` | `record/read.schema.json#/$defs/RecordReadPayload` | sync | none | P3 | planned | contract: `contracts/record/read.tsp:18` | – |
 | `record.set_machine_profile` | [machine-profile](#machine-profile) | write | not yet defined | not yet defined | sync | none | P3 | proposed | catalogue: `machine_profile.py` | `machine_profile.py write` |
 | `record.set_route` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `docs/design-plan.md:378` | – |
-| `record.validate` | [record-validate](#record-validate) | read | not yet defined | `common/finding.schema.json` | sync | none | P3 | proposed | catalogue: `validate.py` | `validate.py` |
-| `record.write_decision` | [record-ops](#record-ops) | write | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/012-decisions-approvals/spec.md:569` | – |
+| `record.validate` | [record-validate](#record-validate) | read | `validation/tools.schema.json#/$defs/RecordValidateInput` | `tool/descriptor.schema.json#/$defs/NoPayload` | sync | none | P3 | planned | contract: `contracts/validation/tools.tsp:23` | `validate.py` |
+| `record.write_decision` | [record-ops](#record-ops) | write | `record/write-decision.schema.json` | `record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload` | sync | none | P3 | planned | contract: `contracts/record/write-decision.tsp:19` | – |
 | `release.package` | [release-packaging](#release-packaging) | write | not yet defined | `record/bundle-manifest.schema.json` | sync-or-job | release | P4 | proposed | catalogue: `release.py, the plan's release tools` | `release.py` |
 | `render.compare` | [render-output](#render-output) | read | not yet defined | not yet defined | sync | none | P4 | proposed | catalogue: `compare_renders.py, under the plan's render.*` | `compare_renders.py` |
 | `render.product` | [render-output](#render-output) | write | not yet defined | not yet defined | sync-or-job | none | P4 | proposed | catalogue: `render.py, under the plan's render.*` | `render.py` |
 | `result.retrieve` | [bounded-results](#bounded-results) | read | not yet defined | not yet defined | sync | none | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:726` | – |
+| `sdk.describe` | [part-sdk](#part-sdk) | read | `sdk/describe.schema.json` | `sdk/describe.schema.json#/$defs/SdkDescription` | sync | none | P4 | planned | contract: `contracts/sdk/describe.tsp:19` | – |
 | `selection.assess` | [selection-assessment](#selection-assessment) | read | `selection/assess.schema.json` | `record/selection-assessment.schema.json` | sync | none | P3 | planned | contract: `contracts/selection/assess.tsp:16` | `selection.py` |
 | `standards.search` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `standards.show` | [standards-parts-data](#standards-parts-data) | read | not yet defined | not yet defined | sync | none | P4 | proposed | study: `lane8-agentcad.md section 6, item 7` | – |
 | `version.parts` | [version-snapshots](#version-snapshots) | read | not yet defined | not yet defined | sync | none | P3 | proposed | study: `lane8-agentcad.md section 3, CLI table` | – |
 | `version.seal` | [version-snapshots](#version-snapshots) | write | not yet defined | not yet defined | sync-or-job | seal | P3 | planned | plan: `specs/011-tool-contract-middleware/spec.md:503` | – |
+| `version.verify` | [version-snapshots](#version-snapshots) | read | `version/verify.schema.json` | `version/verify.schema.json#/$defs/VersionVerifyPayload` | sync | none | P3 | planned | contract: `contracts/version/verify.tsp:17` | – |
 | `viewer.animate` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | proposed | catalogue: `viewer.py` | `viewer.py animate` |
 | `viewer.camera` | [viewer](#viewer) | read | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | – |
 | `viewer.capture` | [viewer](#viewer) | write | not yet defined | not yet defined | sync | none | P5 | planned | plan: `docs/design-plan.md:376` | `viewer.py capture` |
@@ -623,13 +633,13 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Capability | Resources | Prompts | Apps | Baseline | Phase | Sources |
 |---|---|---|---|---|---|---|
-| [record-store](#record-store) | `record` | – | – | `record.read` (candidate) | P3 | plan: `docs/design-plan.md:574` |
+| [record-store](#record-store) | `record` | – | – | `record.read` | P3 | plan: `docs/design-plan.md:574` |
 | [gate-policy](#gate-policy) | `policy.*` | – | – | `policy.get` (candidate) | P3 | plan: `docs/design-plan.md:11` |
 | [guide-service](#guide-service) | `guide://stage/<stage>` | `/benchhand:stage` | – | `flow.guide` | P3 | plan: `docs/design-plan.md:320` |
-| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read` (candidate), `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
-| [part-sdk](#part-sdk) | `sdk://describe` | – | – | **missing:** no tool returns the SDK signatures that sdk://describe lists. | P4 | plan: `docs/design-plan.md:366` |
+| [record-ops](#record-ops) | `record`, `schemas`, `accepted values` | – | – | `record.read`, `contracts.describe` | P3 | plan: `docs/design-plan.md:574` |
+| [part-sdk](#part-sdk) | `sdk://describe` | – | – | `sdk.describe` | P4 | plan: `docs/design-plan.md:366` |
 | [viewer](#viewer) | – | – | `ui://benchhand/viewer` | `viewer.show`, `preview.serve` | P5 | plan: `docs/design-plan.md:342` |
-| [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions` (candidate), `project.record_profile` (candidate) | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
+| [rich-interactions](#rich-interactions) | – | – | `gate card`, `ui://benchhand/viewer`, `structured-question form` | `flow.gate_packet` (candidate), `flow.transition`, `viewer.show`, `project.questions`, `project.record_profile` | P5 | plan: `docs/design-plan.md:597`; plan: `docs/design-plan.md:344` |
 | [docs-index](#docs-index) | `docs://` | – | – | `docs.get` (candidate) | P3 | study: `lane8-agentcad.md section 6, item 5` |
 
 ## CLI commands
@@ -638,25 +648,25 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 
 | Command | Capability | Status | Phase | MCP equivalent | Access | Role | Source |
 |---|---|---|---|---|---|---|---|
-| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:29` |
-| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:41` |
+| `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:64` |
+| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:79` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
 | `benchhand serve` | [preview-host](#preview-host) | planned | P5 | – | read | launcher | plan: `docs/design-plan.md:247` |
 | `benchhand install` | [harness-install](#harness-install) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:248` |
 | `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:602` |
-| `benchhand doctor` | [env-doctor](#env-doctor) | planned | P3 | `env.doctor` | read | admin | plan: `docs/design-plan.md:249` |
+| `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py:29` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
 | `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:452` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |
-| `benchhand config list` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
-| `benchhand config get` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
-| `benchhand config set` | [cli-app](#cli-app) | planned | P3 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:728` |
+| `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:82` |
+| `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:93` |
+| `benchhand config set` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:105` |
 | `benchhand policy get` | [gate-policy](#gate-policy) | planned | P3 | `policy.get` | read | admin | plan: `docs/design-plan.md:250` |
 | `benchhand policy set` | [gate-policy](#gate-policy) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:250` |
 | `benchhand rules compile` | [cel-rule-pipeline](#cel-rule-pipeline) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:251` |
-| `benchhand debug call` | [mcp-server](#mcp-server) | planned | P3 | – | write | dev | plan: `docs/design-plan.md:252` |
+| `benchhand debug call` | [mcp-server](#mcp-server) | built | P3 | – | write | dev | code: `packages/benchhand/src/benchhand/cli/debug.py:56` |
 | `benchhand <provider> <cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
 | `benchhand <provider> <admin-cmd>` | [provider-cli](#provider-cli) | planned | P4 | – | admin | admin | plan: `docs/design-plan.md:254` |
 | `benchhand freecad probe` | [freecad-runtime](#freecad-runtime) | planned | P4 | – | read | provider | plan: `docs/design-plan.md:254` |
@@ -758,13 +768,12 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 
 *Missing interfaces* need a tool, a contract or a baseline before their spec is done. *Intentional replacements* are covered by a CLI command or by a component, with no MCP tool, by design. *Proposals awaiting approval* are names no source plans yet, and the tools this catalogue dropped. *Pending decisions* are tools that exist only if an open question is answered yes, so they have no contract to write yet.
 
-### Missing interfaces (117)
+### Missing interfaces (98)
 
 #### Capabilities with no MCP tool (17)
 
 - [scoped-reapproval](#scoped-reapproval) (P2, planned)
 - [annotation-set](#annotation-set) (P2, planned)
-- [part-sdk](#part-sdk) (P4, planned)
 - [generators](#generators) (P4, planned)
 - [documentation-set](#documentation-set) (P4, planned)
 - [part-source-provider](#part-source-provider) (P4, planned)
@@ -778,13 +787,14 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - [viewer-ocp](#viewer-ocp) (P5, dropped)
 - [product-scene-structure](#product-scene-structure) (P2, proposed)
 - [sketch-mode](#sketch-mode) (P4, proposed)
+- [concept-overlay](#concept-overlay) (P5, proposed)
 - [shared-parts](#shared-parts) (P4, proposed)
 
-#### MCP surfaces with a missing baseline (1)
+#### MCP surfaces with a missing baseline (0)
 
-- [part-sdk](#part-sdk): no tool returns the SDK signatures that sdk://describe lists.
+None.
 
-#### Tools with no contract (95)
+#### Tools with no contract (77)
 
 - `bom.rollup`: input
 - `checks.form`: input and output
@@ -793,7 +803,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `concept.check`: input and output
 - `concept.set_primitive`: input and output
 - `concept.snapshot`: input and output
-- `contracts.describe`: input and output
 - `docs.get`: input and output
 - `docset.build`: input and output
 - `docset.list`: input and output
@@ -805,8 +814,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `drawing.merge`: input and output
 - `drawing.part`: input and output
 - `env.doctor`: input and output
-- `evidence.assess`: input
-- `evidence.digest`: input and output
 - `fea.case_from_requirement`: input and output
 - `fea.static`: input and output
 - `fea.stop_reaction`: input and output
@@ -816,16 +823,8 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `flow.transition`: output
 - `jobs.strays`: input and output
 - `layout.from_concept`: input and output
-- `model.build`: input and output
 - `model.check`: input and output
-- `model.diff`: input and output
 - `model.edit_loop`: input and output
-- `model.export`: input and output
-- `model.inspect`: input and output
-- `model.interference`: input and output
-- `model.mass_props`: input and output
-- `model.measure`: input and output
-- `model.section`: input and output
 - `motion.access`: input and output
 - `motion.plan`: input and output
 - `motion.play`: input and output
@@ -843,10 +842,6 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `preview.part`: input and output
 - `preview.serve`: input and output
 - `preview.stop`: input and output
-- `project.check_profile`: input and output
-- `project.open`: input and output
-- `project.questions`: input and output
-- `project.record_profile`: input and output
 - `record.add_bom_row`: input and output
 - `record.add_evidence`: input and output
 - `record.add_interface`: input and output
@@ -855,11 +850,8 @@ Every command line the prototype can run at the pin, as `prototype-inventory.jso
 - `record.check_machine_profile`: input and output
 - `record.cite_source`: input and output
 - `record.propose_coupons`: input and output
-- `record.read`: input and output
 - `record.set_machine_profile`: input and output
 - `record.set_route`: input and output
-- `record.validate`: input
-- `record.write_decision`: input and output
 - `release.package`: input
 - `render.compare`: input and output
 - `render.product`: input and output
@@ -893,9 +885,9 @@ None.
 - `emit.py --sarif` ([result-envelope](#result-envelope))
 - `layout.py` ([version-snapshots](#version-snapshots))
 
-### Intentional CLI or internal replacements (43)
+### Intentional CLI or internal replacements (44)
 
-#### Capabilities with no MCP tool by design (33)
+#### Capabilities with no MCP tool by design (34)
 
 - [contracts-pipeline](#contracts-pipeline): Build-time tooling; nothing runs it through MCP.
 - [contract-validation](#contract-validation): A library that every boundary calls.
@@ -930,6 +922,7 @@ None.
 - [fact-cache](#fact-cache): Internal to the server; the check, diff, pose and render tools use it.
 - [resident-kernels](#resident-kernels): Providers are reached through the host, not through tools.
 - [units-model](#units-model): A library the record service and the validator call; it has no tool of its own.
+- [design-parameters](#design-parameters): Record data the record service reads and validates; it has no tool of its own.
 
 #### Prototype commands a CLI command replaces (3)
 
@@ -947,11 +940,10 @@ None.
 - `run_cadquery.py` ([model-build](#model-build)): The CadQuery kernel runner that cad_model.py starts; the kernel build hook replaces it.
 - `viewer.py host` ([preview-host](#preview-host)): The hidden subcommand the viewer host runs as; the preview host replaces it.
 
-### Proposals awaiting approval (89)
+### Proposals awaiting approval (80)
 
 #### Proposed capabilities (12)
 
-- [bounded-results](#bounded-results) (P3): study: `lane8-agentcad.md section 6, items 1 and 2`
 - [docs-index](#docs-index) (P3): study: `lane8-agentcad.md section 6, item 5`
 - [standards-parts-data](#standards-parts-data) (P4): study: `lane8-agentcad.md section 6, item 7`
 - [step-import](#step-import) (P4): study: `lane8-agentcad.md section 6, item 8`
@@ -962,9 +954,10 @@ None.
 - [edit-loop](#edit-loop) (P4): design: `docs/design/edit-loop-performance.md:135`
 - [product-scene-structure](#product-scene-structure) (P2): design: `docs/design/assembly-structure.md:11`
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md:288`
+- [concept-overlay](#concept-overlay) (P5): design: `docs/adr/0030-concept-overlay.md:1`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md:12`
 
-#### Proposed tools (58)
+#### Proposed tools (49)
 
 - `bom.rollup` ([bom](#bom), catalogue)
 - `checks.form` ([process-checks](#process-checks), catalogue)
@@ -980,16 +973,12 @@ None.
 - `drawing.draft` ([drawings](#drawings), catalogue): A reviewable draft, never the record.
 - `drawing.merge` ([drawings](#drawings), catalogue)
 - `drawing.part` ([drawings](#drawings), catalogue)
-- `evidence.assess` ([evidence-assessment](#evidence-assessment), catalogue)
-- `evidence.digest` ([evidence-assessment](#evidence-assessment), catalogue)
 - `fea.static` ([fea-analysis](#fea-analysis), catalogue)
 - `fea.stop_reaction` ([fea-analysis](#fea-analysis), catalogue)
 - `flow.gate_packet` ([gate-packet](#gate-packet), catalogue)
 - `jobs.strays` ([job-service](#job-service), catalogue)
 - `model.check` ([check-orchestration](#check-orchestration), catalogue)
-- `model.diff` ([model-diff](#model-diff), study)
 - `model.edit_loop` ([edit-loop](#edit-loop), design): Whether the loop is a tool of its own or a mode of model.build is the contract's choice.
-- `model.inspect` ([model-inspect](#model-inspect), study): The study extends model.measure to any STEP and adds layered validity under a time budget.
 - `motion.access` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.plan` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.play` ([motion-analysis](#motion-analysis), catalogue)
@@ -1000,15 +989,10 @@ None.
 - `parts.search` ([standards-parts-data](#standards-parts-data), study)
 - `parts.show` ([standards-parts-data](#standards-parts-data), study)
 - `policy.get` ([gate-policy](#gate-policy), catalogue)
-- `project.check_profile` ([project-profile](#project-profile), catalogue)
-- `project.questions` ([project-profile](#project-profile), catalogue)
-- `project.record_profile` ([project-profile](#project-profile), catalogue)
 - `record.check_machine_profile` ([machine-profile](#machine-profile), catalogue)
 - `record.cite_source` ([standards-parts-data](#standards-parts-data), study)
 - `record.propose_coupons` ([assembly-steps-and-coupons](#assembly-steps-and-coupons), catalogue): The plan says a tool proposes the coupons and adds them to the calibration print job, and names none.
-- `record.read` ([record-store](#record-store), catalogue): The tool behind the record resources, which Claude Desktop and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014 clarify Q5), typed record operations spec (bhn-32ac).
 - `record.set_machine_profile` ([machine-profile](#machine-profile), catalogue)
-- `record.validate` ([record-validate](#record-validate), catalogue)
 - `release.package` ([release-packaging](#release-packaging), catalogue)
 - `render.compare` ([render-output](#render-output), catalogue)
 - `render.product` ([render-output](#render-output), catalogue)
@@ -1043,9 +1027,9 @@ None.
 
 #### Dropped tools (6)
 
-- `flow.advance` ([flow-engine](#flow-engine), catalogue): The owner dropped it on 2026-11-27 for flow.transition (docs/contract/flow.md:62). The interpreter is the normal writer of flow.stage; the prototype agent wrote it by hand.
-- `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md:62).
-- `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md:62). The envelope example names flow.transition since envelope/envelope 0.4.1 (spec 012, FR-003).
+- `flow.advance` ([flow-engine](#flow-engine), catalogue): The owner dropped it on 2026-11-27 for flow.transition (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of flow.stage; the prototype agent wrote it by hand.
+- `flow.record_decision` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, which records a human-gate decision as its approval (docs/contract/flow.md#decided-2026-11-27-one-transition-tool).
+- `flow.record_provisional` ([decision-records](#decision-records), contract): The owner dropped it on 2026-11-27 for flow.transition, whose provisional step the engine records itself (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The envelope example names flow.transition since envelope/envelope 0.4.1 (spec 012, FR-003).
 - `motion.check` ([motion-analysis](#motion-analysis), catalogue): Proposed for `motion.py check`, which doesn't exist at the pin; `motion.py plan` checks coverage, and motion.plan replaces it.
 - `recheck.diff` ([design-recheck](#design-recheck), catalogue): Proposed for `stamp.py diff`, which doesn't exist at the pin; stamp.py has flag-only modes, and `--verify --committed` goes to recheck.verify.
 - `record.migrate` ([record-migrate](#record-migrate), contract): owner 2026-11-27: no migration offered at first release
@@ -1177,14 +1161,6 @@ Which phase builds the hazards and risk-assessment contract? ADR-0022 places it 
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [hazards-risk-assessment](#hazards-risk-assessment)
 
-### bounded-results
-
-The CAD-libraries study (lane 8, adoption item 1) proposes a bounded envelope with `truncated`, `estimate` and a `retrieve` handle. The envelope contract has none of them, and no tool that retrieves a saved result is named. (catalogue)
-
-- Pointers: `contracts/envelope/envelope.tsp:18`
-- Blocking: yes. Owner: project-owner. Decision needed: Whether to accept the bounded envelope with truncated, estimate and a retrieve handle.
-- Cited by: [bounded-results](#bounded-results)
-
 ### sketch-mode-checks
 
 The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the CONCEPT stage spec's clarify step. (existing)
@@ -1306,7 +1282,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:42`, `packages/benchhand/src/benchhand/flags.py:35`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:80`, `packages/benchhand/src/benchhand/flags.py:35`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 
 ### evidence-assessment
@@ -1322,7 +1298,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017, ADR-0019
 - Evidence: `packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:393`, `packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:395`
-- Note: Left out: the stage and selection gates (Phase 2), release policy, stamped packets and version acceptance (Phase 4), and producer orchestration, which goes to check-orchestration (reference-map entry skills/cad-record/scripts/evidence.py). The owner decided on 2026-11-28 that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md:74).
+- Note: Left out: the stage and selection gates (Phase 2), release policy, stamped packets and version acceptance (Phase 4), and producer orchestration, which goes to check-orchestration (reference-map entry skills/cad-record/scripts/evidence.py). The owner decided on 2026-11-28 that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
 - Prototype: `skills/cad-record/scripts/evidence.py`, `skills/cad-record/scripts/evidence_paths.py`, `skills/cad-record/scripts/check_packet.py`, `skills/cad-record/scripts/guidelines.py`, `skills/cad-record/scripts/manufacturing_intent.py`, `skills/cad-record/assets/manufacturing/`, `skills/cad-model/scripts/cadmodel/record.py`
 - Open questions: [guideline-asset](#guideline-asset)
 
@@ -1354,7 +1330,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store), [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0003, ADR-0014, ADR-0019, ADR-0020
-- Note: The owner decided on 2026-11-28 that only a tool that seals, freezes or releases is checked against flow.stage, and that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-23 and REQ-24, docs/contract/flow.md:73-74).
+- Note: The owner decided on 2026-11-28 that only a tool that seals, freezes or releases is checked against flow.stage, and that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-23 and REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
 - Source: plan: `docs/design-plan.md:552`
 - Prototype: `skills/cad-record/scripts/stages.py`, `skills/cad-flow/references/`
 
@@ -1417,7 +1393,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [flow-engine](#flow-engine), [record-store](#record-store)
 - ADRs: ADR-0003, ADR-0018, ADR-0019
-- Note: The engine supplies the citation of the interval-acceptance decision from the record, and TransitionRequest has no field for it; the owner decided this on 2026-11-27 (docs/phases/phase-0-1.md:132, docs/contract/flow.md:60).
+- Note: The engine supplies the citation of the interval-acceptance decision from the record, and TransitionRequest has no field for it; the owner decided this on 2026-11-27 (docs/phases/phase-0-1.md:132, docs/contract/flow.md#gate-decisions).
 - Source: plan: `docs/design-plan.md:562`
 - Prototype: `skills/cad-record/scripts/decision_records.py`
 
@@ -1433,7 +1409,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [decision-records](#decision-records), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0019
-- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md:133, docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md:88-89).
+- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md:133, docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
 - Source: plan: `docs/design-plan.md:563`
 
 ### result-envelope
@@ -1476,7 +1452,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P2, planned, baseline
 - Owner: `packages/benchhand-core`
 - Contracts: `record/bundle-manifest.schema.json`
-- MCP tools: `version.parts`, `version.seal`
+- MCP tools: `version.parts`, `version.seal`, `version.verify`
 - CLI: `benchhand parts list`, `benchhand parts show`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
@@ -1717,7 +1693,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### cli-app
 
-**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version` and `record migrate`; Phase 3 adds the launcher and admin subcommands.
+**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version`, `record migrate` and `config list|get|set`; Phase 3 adds the launcher and the other admin subcommands.
 
 - Layer and container: cli, `containers.md:cli`
 - Phase and status: P3, partial, baseline
@@ -1727,8 +1703,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
-- Evidence: `packages/benchhand/src/benchhand/cli/app.py:18`
-- Note: Only version and record migrate are on main; the plan's subcommands arrive in Phases 3 to 6.
+- Evidence: `packages/benchhand/src/benchhand/cli/app.py:21`
+- Note: Only version, doctor, record migrate, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
 ### project-session
@@ -1789,7 +1765,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store), [mcp-server](#mcp-server)
 - ADRs: ADR-0007, ADR-0017, ADR-0018
-- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so these tools are not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73).
+- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so these tools are not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
 - Source: plan: `docs/design-plan.md:573`
 - Open questions: [validate-surface](#validate-surface)
 
@@ -1903,8 +1879,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:freecadProvider`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/freecad`
-- Contracts: `provider/manifest.schema.json`
+- Owner: `packages/benchhand-core`, `providers/freecad`
+- Contracts: `provider/manifest.schema.json`, `env/freecad-versions.schema.json`, `env/freecad-install.schema.json`, `env/freecad-probe.schema.json`
 - MCP tools: –
 - CLI: `benchhand freecad probe`
 - Depends on: [provider-runtime](#provider-runtime)
@@ -1919,13 +1895,13 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:kernels`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/kernel-cadquery`, `providers/kernel-build123d`
+- Owner: `providers/kernel`
 - Contracts: `provider/protocol.schema.json#/$defs/KernelBuildParams`, `provider/protocol.schema.json#/$defs/KernelBuildResult`
 - MCP tools: `model.build`
 - CLI: –
 - Depends on: [provider-host](#provider-host), [provider-environments](#provider-environments), [version-snapshots](#version-snapshots), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0007, ADR-0013
-- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md:73). Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4) that model.build writes its verified outputs into spec 003's staging folder and spec 003's seal moves them, which resolves artifact-placement.
+- Note: The owner decided on 2026-11-28 that building and checking run at any stage, so model.build is not checked against flow.stage (docs/specs/flow-engine.md REQ-23, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest). Spec 016 specs it. The owner decided on 2026-12-03 (clarify Q4) that model.build writes its verified outputs into spec 003's staging folder and spec 003's seal moves them, which resolves artifact-placement.
 - Source: plan: `docs/design-plan.md:583`
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/build.py`, `skills/cad-model/scripts/cadmodel/agreement.py`, `skills/cad-model/scripts/cadmodel/stepfile.py`, `skills/cad-model/scripts/cadmodel/manufacture.py`, `skills/cad-model/scripts/run_cadquery.py`, `skills/cad-model/scripts/run_build123d.py`, `skills/cad-design/scripts/build_reference.py`
 
@@ -1935,7 +1911,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:kernels`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/kernel-cadquery`, `providers/kernel-build123d`
+- Owner: `providers/kernel`
 - Contracts: `provider/protocol.schema.json#/$defs/KernelExportParams`, `provider/protocol.schema.json#/$defs/KernelExportResult`
 - MCP tools: `model.export`
 - CLI: –
@@ -1950,7 +1926,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:kernels`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/kernel-cadquery`, `providers/kernel-build123d`
+- Owner: `providers/kernel`
 - Contracts: `provider/protocol.schema.json#/$defs/KernelInspectParams`, `provider/protocol.schema.json#/$defs/KernelInspectResult`
 - MCP tools: `model.measure`, `model.section`, `model.mass_props`, `model.interference`, `model.inspect`
 - CLI: `benchhand inspect`, `benchhand measure`
@@ -1966,7 +1942,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 - Layer and container: providers, `containers.md:kernels`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/kernel-cadquery`, `providers/kernel-build123d`
+- Owner: `providers/kernel`
 - Contracts: –
 - MCP tools: `model.diff`
 - CLI: `benchhand diff`
@@ -1985,7 +1961,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Phase and status: P4, planned, baseline
 - Owner: `packages/benchhand-sdk`
 - Contracts: –
-- MCP tools: –
+- MCP tools: `sdk.describe`
 - CLI: –
 - Depends on: –
 - ADRs: ADR-0007, ADR-0012
@@ -2142,7 +2118,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [version-snapshots](#version-snapshots), [evidence-assessment](#evidence-assessment), [existing-equipment](#existing-equipment)
 - ADRs: ADR-0017, ADR-0023
-- Note: The owner decided on 2026-11-28 that a release is checked against flow.stage and that a freeze requires evidence_sha256 (docs/specs/flow-engine.md REQ-23 and REQ-24, docs/contract/flow.md:73-74).
+- Note: The owner decided on 2026-11-28 that a release is checked against flow.stage and that a freeze requires evidence_sha256 (docs/specs/flow-engine.md REQ-23 and REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
 - Source: plan: `docs/design-plan.md:583`
 - Prototype: `skills/cad-record/scripts/release.py`
 - Open questions: [release-refusals](#release-refusals)
@@ -2389,21 +2365,22 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### sheet-metal-unfold
 
-**Sheet-metal unfold.** Unfold a sheet-metal part with the SheetMetal addon through cad-app/unfold into a flat STEP, a DXF and a bend table, with K-factors per thickness from the supplier capability profile, and compare them with the manufacturing build. A trial behind process.sheet_forming.*.
+**Sheet-metal unfold.** Unfold a sheet-metal part with flatmat, pinned exactly, through cad-app/unfold into a DXF and a bend table with the flat size and area, and a flat STEP when the request asks for one, with K-factors per thickness from the supplier capability profile, and compare them with the manufacturing build. A part flatmat refuses is a fail, and a flat it warns about isn't a pass. FreeCAD SheetMetal is the oracle for the golden fixtures. A trial behind process.sheet_forming.*.
 
-- Layer and container: providers, `containers.md:freecadProvider`
+- Layer and container: providers, `containers.md:sheetProvider`
 - Phase and status: P4, planned, baseline
-- Owner: `providers/freecad`, `providers/checks-process`
-- Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`
+- Owner: `providers/sheet-flatmat`, `providers/checks-process`
+- Contracts: `provider/protocol.schema.json#/$defs/CadAppUnfoldParams`, `provider/protocol.schema.json#/$defs/CadAppUnfoldResult`, `provider/protocol.schema.json#/$defs/CadAppUnfoldInput`, `provider/protocol.schema.json#/$defs/CadAppUnfoldOutput`
 - MCP tools: –
 - CLI: –
-- Depends on: [freecad-runtime](#freecad-runtime), [freecad-environment-pins](#freecad-environment-pins), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
+- Depends on: [freecad-runtime](#freecad-runtime), [supplier-calibration](#supplier-calibration), [process-checks](#process-checks)
 - ADRs: ADR-0006, ADR-0013
+- Note: The engine moved from the SheetMetal addon to flatmat on 2026-12-16 (CAD-libraries D-44 and D-46 as amended, bhn-9tzlm). The sheet-flatmat provider runs it, in a uv project of its own so OCP stays out of the root workspace (bhn-1uncx). The host can't start a uv provider yet, and the golden fixtures against SheetMetal and the flat STEP aren't built.
 - Source: plan: `docs/design-plan.md:665`
 
 ### freecad-environment-pins
 
-**FreeCAD addon pins and Python lock.** The provider manifest's environment.freecad gains addons: [{url, commit}] and a hashed lock of pure-Python dependencies, so addon generators and the SheetMetal unfolder (which needs networkx) run pinned.
+**FreeCAD addon pins and Python lock.** The provider manifest's environment.freecad gains addons: [{url, commit}] and a hashed lock of pure-Python dependencies, so addon generators such as Fasteners and FCGear run pinned. The SheetMetal unfolder, which needed networkx, left the production manifest on 2026-12-16 (CAD-libraries D-45 as amended).
 
 - Layer and container: contracts, `containers.md:freecadProvider`
 - Phase and status: P2, built, baseline
@@ -2512,15 +2489,15 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 **Bounded results with a retrieve handle.** Bound large results: mark them truncated with an estimate, save the full result, and return a handle to retrieve it; also idempotency keys on model.build and jobs.start so a lost response can be retried.
 
 - Layer and container: mcp-surface, `containers.md:surface`
-- Phase and status: P3, proposed, deferred
+- Phase and status: P3, planned, deferred
 - Owner: `packages/benchhand`, `contracts`
 - Contracts: `envelope/envelope.schema.json`
 - MCP tools: `result.retrieve`
 - CLI: –
 - Depends on: [result-envelope](#result-envelope), [job-service](#job-service)
 - ADRs: ADR-0018
-- Source: study: `lane8-agentcad.md section 6, items 1 and 2`
-- Open questions: [bounded-results](#bounded-results)
+- Note: Open question bounded-results resolved for this capability by spec 008 (owner clarify and 008-Q3, 2026-11-28). The envelope carries truncated with the left-out counts and the handle that result.retrieve takes. The cut applies on the MCP surface only, bound() keeps the outcome whole and shortens the findings and the payload lists their contract marks x-bounded, and the whole result stays in the session's result store.
+- Source: contract: `contracts/envelope/envelope.tsp:92`
 
 ### docs-index
 
@@ -2677,6 +2654,21 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Source: design: `docs/design/edit-loop-performance.md:288`
 - Open questions: [sketch-mode-checks](#sketch-mode-checks)
 
+### concept-overlay
+
+**Concept overlay.** Show a design alternative on a built version. Core applies named edits (move or hide an occurrence, add a primitive or a STEP solid) to the version's scene and writes a derived, stamped overlay scene that the render tool and the viewer show. It never stretches a real part, rebuilds nothing, writes no version and never counts as record geometry or evidence.
+
+- Layer and container: core, `containers.md:record`
+- Phase and status: P5, proposed, deferred
+- Owner: `packages/benchhand-core`, `providers/render-chromium`, `ui/viewer`
+- Contracts: –
+- MCP tools: –
+- CLI: –
+- Depends on: [model-build](#model-build), [render-output](#render-output), [viewer](#viewer)
+- ADRs: ADR-0030
+- Note: ADR-0030 (proposed) decides that the overlay is a scene transform in core, with render and viewer as consumers. Register entry IR-213 and RULE-47 carry the acceptance; Spec 48 owns it.
+- Source: design: `docs/adr/0030-concept-overlay.md:1`
+
 ### shared-parts
 
 **Shared parts across projects.** A library project releases parts at revisions. Another project uses one by reference and keeps a copy of the release's sealed files by digest, so it builds and releases from its own copy. A check reports an unreachable or newer source, and fails an edited copy. A fork turns a borrowed part into the project's own part and records its origin.
@@ -2706,3 +2698,19 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Evidence: `packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36`, `packages/benchhand-core/src/benchhand_core/record/units.py:35`, `packages/benchhand-core/src/benchhand_core/record/units.py:36`, `packages/benchhand-core/src/benchhand_core/record/units.py:80`, `packages/benchhand-core/src/benchhand_core/record/units.py:104`
 - Note: Finding codes. record.unit_incomparable and record.unit_overflow are in code (packages/benchhand-core/src/benchhand_core/record/units.py:35, :36; specs/005-record-model-extensions/data-model.md:64, :70). record.unit_unknown (specs/005-record-model-extensions/spec.md:623; specs/005-record-model-extensions/data-model.md:26) and record.unit_dimension_mismatch (specs/005-record-model-extensions/spec.md:621; specs/005-record-model-extensions/data-model.md:50) are planned: the validator keyword that gives them is bead bhn-gi0j, not built. The design-parameter capability of spec 005 is a separate entry. The entry is named at specs/005-record-model-extensions/plan.md:288 and its phase at plan.md:32-35.
 - Source: plan: `specs/005-record-model-extensions/plan.md:288`
+
+### design-parameters
+
+**Design-parameter specs.** A part record states the design parameters of its script: for each named parameter its description, its default, min and max as single-value quantities, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). The record holds the default (lead decision 005-Q4). On main, record/part carries the parameters map. Planned: the range, dimension and integer checks in validate() (record/rules/parameters.py) and record/parameters.py, which gives each spec in the canonical unit to spec 002's rules.
+
+- Layer and container: core, `containers.md:record`
+- Phase and status: P2, partial, baseline
+- Owner: `packages/benchhand-contracts`, `packages/benchhand-core`
+- Contracts: `record/part.schema.json`
+- MCP tools: –
+- CLI: –
+- Depends on: [units-model](#units-model), [record-store](#record-store)
+- ADRs: ADR-0017
+- Evidence: `contracts/record/part.tsp:181`, `contracts/record/part.tsp:185`
+- Note: Decision bead bhn-hdy4. Spec 002 adds the CEL rules across parameters beside the map (ledger 005-M12), spec 29 compares a script's PARAMS with the record's defaults, and spec 36 writes the parameters file (ledger 005-M13).
+- Source: plan: `specs/005-record-model-extensions/plan.md:273`

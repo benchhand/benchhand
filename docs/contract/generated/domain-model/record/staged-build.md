@@ -32,3 +32,4 @@ Types of other contracts, drawn as stubs: [`record/bundle-manifest`](bundle-mani
 | `outputs` | `sha256 by key` | yes | sha256 of each output the build wrote, by its path relative to build/ |
 | `binaries` | `build_output_path[]` | yes | The keys of outputs that are generated object-store binaries; empty when there are none |
 | `parts` | `version_part by key` | yes | The parts the build built, by PN; empty when there are none |
+| `output_bytes` | `integer` | no | The sum of the sizes in bytes of the outputs, as the build wrote them, so a seal can report what staging keeps without walking it; absent in a build.json that records no size, which a reader takes as not known, never as 0 |

@@ -28,8 +28,9 @@ from benchhand_contracts import (
     schema_at,
     violations,
 )
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding, Severity
-from benchhand_contracts.models.provider.manifest_schema import BenchhandProviderToml
+from benchhand_contracts.models.common import finding_schema
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.provider.manifest_schema import Manifest
 from pydantic import Field, field_validator
 
 PLACEHOLDER = "example-value"
@@ -247,11 +248,11 @@ def test_a_refusal_of_a_missing_field_names_it() -> None:
 def test_a_string_for_an_integer_is_refused_before_pydantic_coerces_it() -> None:
     manifest = _manifest()
     manifest["protocol"]["min"] = "1"
-    assert BenchhandProviderToml.model_validate(manifest).protocol.min == 1  # pydantic alone coerces it
+    assert Manifest.model_validate(manifest).protocol.min == 1  # pydantic alone coerces it
     with pytest.raises(ContractRefusal, match="/protocol/min: type"):
         ProviderManifest.model_validate(manifest)
     finding = FINDING | {"line": "3"}
-    assert BenchhandFinding.model_validate(finding).line == 3
+    assert finding_schema.Finding.model_validate(finding).line == 3
     with pytest.raises(ContractRefusal, match="/line: type"):
         Finding.model_validate(finding)
 
@@ -273,7 +274,7 @@ def test_a_nested_dict_keyed_by_python_names_is_refused() -> None:
         "requires_python": ">=3.12",
         "dependencies": [f"{PLACEHOLDER}==1.0"],
     }
-    BenchhandProviderToml.model_validate(manifest)  # the generated model alone accepts either name
+    Manifest.model_validate(manifest)  # the generated model alone accepts either name
     with pytest.raises(ContractRefusal, match="/environment: required requires-python") as refused:
         ProviderManifest.model_validate(manifest)
     _assert_unquoted(refused.value)

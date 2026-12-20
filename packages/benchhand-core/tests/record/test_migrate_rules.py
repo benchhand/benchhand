@@ -125,3 +125,18 @@ def test_the_gate_note_promises_a_commitment_only_for_an_accepted_approval(
     [note] = decisions.gate(GATE_FILE, text).findings
     assert note.code == "migrate.gate_decision"
     assert note.action == (decisions._ACCEPTED_GATE if promised else decisions._OTHER_GATE)
+
+
+def test_the_accepted_gate_note_names_the_briefs_exception() -> None:
+    """The hybrid migration never takes a brief's commitment from a prototype gate decision (flow/migration.py),
+    so the note can't promise one on any commitment gate: it says the brief's gate is the exception."""
+    text = (
+        "---\nstatus: accepted\ndate: 2026-11-24\ngate: {from: layout, to: parts}\n---\n\n# LAYOUT freeze\n"
+    )
+    [note] = decisions.gate(GATE_FILE, text).findings
+    assert note.action == (
+        "No change is needed. When the hybrid flow profile puts a commitment gate on this decision's edge, a "
+        "move to it takes an unconfirmed commitment from it, which the owner confirms; the brief's gate is the "
+        "exception, because no prototype decision gives a brief. On any other edge it gives none. Gates the "
+        "flow approves from now on are recorded as kind: gate."
+    )

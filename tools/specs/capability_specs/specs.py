@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +21,7 @@ INDEX_FILE = "docs/specs/README.md"
 PAGE_FILE = "docs/specs/phase-2.md"
 CATALOGUE_FILE = "docs/architecture/capabilities.yaml"
 REGISTER_FILE = "docs/migration/issue-register.yaml"
+SPECKIT_DIR = "specs"
 SPEC_SCHEMA = Path(__file__).with_name("spec.schema.json")
 INDEX_SCHEMA = Path(__file__).with_name("index.schema.json")
 PHASE = 2
@@ -147,6 +148,8 @@ class Spec:
 class Index:
     specs: list[str]
     not_yet_specced: list[str]
+    speckit: dict[str, str] = field(default_factory=dict)
+    """Each Phase 2 capability that a SpecKit spec under specs/ covers and no docs/specs spec does, with that spec."""
 
 
 @dataclass(frozen=True)
@@ -235,7 +238,7 @@ def load_index(repo_root: Path) -> Index:
     problems = _schema_problems(front, INDEX_SCHEMA, INDEX_FILE)
     if problems:
         raise SpecError(problems)
-    return Index(front["specs"], front["not_yet_specced"])
+    return Index(front["specs"], front["not_yet_specced"], front["speckit"])
 
 
 def load_spec(repo_root: Path, spec_id: str) -> Spec:

@@ -183,9 +183,10 @@ def test_an_unreadable_product_names_the_retainer_check_as_skipped(lamp_arm: Pat
     (lamp_arm / "design/product.yaml").write_text("flow: [\n", encoding="utf-8")
     findings = validate(lamp_arm)
     assert [item for item in findings if item.code.startswith(AXIAL)] == []
-    skipped = [item for item in findings if item.code == "record.check_skipped"]
+    skipped = [
+        item for item in findings if item.code == "record.check_skipped" and item.message.startswith(CHECK)
+    ]
     assert [(item.path, item.severity) for item in skipped] == [("design/product.yaml", Severity.info)]
-    assert "axial-retainer check" in skipped[0].message
 
 
 def test_an_unreadable_assembly_still_checks_retainers_and_names_the_part_check_as_skipped(

@@ -773,12 +773,12 @@
 - id: S011-FR-049
   kind: cited
   test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_a_known_tools_stamp_holds_its_name_version_contracts_and_digest
-  bound_sha256: 3b49a48f2b7eceb9cefa2fc6d5fd4029d6b30d89d03cc7ad95dc38ddac86c020
+  bound_sha256: ce78f65d52f40880a58073f04fb2a3c921e99fdb09bf440afd83903831ff19b5
 
 - id: S011-FR-050
   kind: cited
   test: packages/benchhand-core/tests/middleware/test_provenance_step.py::test_identical_calls_on_unchanged_files_give_equal_stamps
-  bound_sha256: d5b0ddf6b363389ae216ddb0350e5786f3bab3211e1bc48ae82cba8e58429ed5
+  bound_sha256: cfb352fd80a6b7b98a41eba2fbd0f285d4c41624fb80f9cb45350b99bae28cce
 
 - id: S011-FR-051
   kind: cited
@@ -862,12 +862,12 @@
 - id: S011-FR-062
   kind: cited
   test: packages/benchhand-core/tests/api/test_job_result.py::test_each_finished_job_is_finalised_once_under_the_starting_tools_descriptor_and_audited_once
-  bound_sha256: 265f557566fbe0c2152b0d6a69f4158a64b314a1f245479ce467134b00fe1c98
+  bound_sha256: 1ba214c54d01b80243afa4c79d8b6e1a8453ebaec857f4e1fce42413196179f3
 
 - id: S011-FR-063
   kind: cited
   test: packages/benchhand-core/tests/api/test_chain_guidance.py
-  bound_sha256: bd883e2f5175f70acd74848b53c2bdc9b2ac15214bd29bf31bc8cfae6c20ae5e
+  bound_sha256: cbdff23a6d6e50162f7473f9cdcb7338f0b0ae7c03f324dbf673b76fadda6564
 
 - id: S011-FR-064
   kind: cited

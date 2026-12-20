@@ -4,7 +4,7 @@
 /**
  * Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes
  */
-export type BenchhandMCPToolResultEnvelopeProvisional = BenchhandMCPToolResultEnvelopeProvisional1;
+export type Envelope = Envelope1;
 export type EnvelopeStatus = "ok" | "refused" | "pending" | "error";
 /**
  * The measured value of a finding about a measured quantity; the message still names it
@@ -117,7 +117,7 @@ export type Quantity1 = {
 /**
  * What the result was made from, as spec 011's provenance step stamps it. Absent when the provenance step failed, which gives a warning finding instead
  */
-export type BenchhandProvenanceStampProvisional = {
+export type ProvenanceStamp = {
   /**
    * A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it
    */
@@ -159,7 +159,7 @@ export type Verdict = "pass" | "fail" | "unknown" | "not_assessed";
  */
 export type RetrieveHandle = string;
 
-export interface BenchhandMCPToolResultEnvelopeProvisional1 {
+export interface Envelope1 {
   status: EnvelopeStatus;
   /**
    * A check's outcome, no stronger than its weakest assessed part in the order fail, unknown, not_assessed, pass: pass, fail, unknown when coverage is missing, or not_assessed when a part was not assessed. Never on a refused, pending or error result
@@ -183,7 +183,7 @@ export interface BenchhandMCPToolResultEnvelopeProvisional1 {
   payload?: {
     [k: string]: unknown;
   };
-  findings: BenchhandFinding[];
+  findings: Finding[];
   /**
    * What to do next, most useful first
    */
@@ -197,17 +197,17 @@ export interface BenchhandMCPToolResultEnvelopeProvisional1 {
    */
   guidance?: string;
   job?: JobHandle;
-  provenance?: BenchhandProvenanceStampProvisional;
+  provenance?: ProvenanceStamp;
   truncated?: EnvelopeTruncation;
 }
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;
@@ -299,7 +299,7 @@ export interface Artifact {
 export interface JobHandle {
   jobId: string;
   /**
-   * What the job does, named by whoever starts it, for example collision/sweep.
+   * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
    */
   kind: string;
   /**
@@ -379,7 +379,7 @@ export interface ProvenanceInput {
   /**
    * A file path relative to the project root, with / separators, no .. segment and no drive letter
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "ProjectPath".
    */
   path: string;
@@ -401,6 +401,37 @@ export interface ProvenanceProvider {
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */
   code_sha256?: string;
+  runtime?: RuntimeReport;
+}
+/**
+ * The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits
+ */
+export interface RuntimeReport {
+  /**
+   * The runtime's name, such as freecad
+   */
+  name: string;
+  /**
+   * The runtime's version, as the runtime reports it
+   */
+  version: string;
+  /**
+   * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
+   */
+  addons: RuntimeAddon[];
+}
+/**
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
+ */
+export interface RuntimeAddon {
+  /**
+   * The addon's git repository
+   */
+  url: string;
+  /**
+   * The full commit id, never a branch, a tag or an abbreviated id
+   */
+  commit: string;
 }
 /**
  * Present only on a result cut short to fit the result bound: what the part shown leaves out, and the handle of the next part (spec 008, FR-037 to FR-039)
@@ -439,4 +470,33 @@ export interface EnvelopeTruncation1 {
    * The handle that result.retrieve takes to return the next part
    */
   handle: string;
+}
+/**
+ * The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19)
+ */
+export interface EnvelopeSettings {
+  /**
+   * The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound
+   */
+  result_bound_bytes?: number;
+  /**
+   * The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048)
+   */
+  store_max_result_bytes?: number;
+  /**
+   * The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048)
+   */
+  store_max_session_bytes?: number;
+  /**
+   * The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048)
+   */
+  store_max_session_results?: number;
+  /**
+   * The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_retention_days?: number;
+  /**
+   * The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12)
+   */
+  handle_max_rows?: number;
 }

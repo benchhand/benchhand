@@ -28,7 +28,7 @@ import json
 import os
 import re
 import sys
-from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
@@ -40,7 +40,7 @@ from hypothesis.statistics import collector
 from hypothesis_jsonschema import from_schema
 from jsonschema import Draft202012Validator
 
-from release_eval.budget import CellBudget, Deadline, ExampleSource, observed_all
+from release_eval.budget import Cap, CellBudget, ExampleSource, TargetCap, observed_all
 from release_eval.crash_class import CrashClasses, Failure, rerun, traceback_frames
 from release_eval.oracles import O6_SAMPLE_EVERY, OracleId, OracleResult, Outcome
 from release_eval.runner import ChildLimits, ContainedChild, ContainedRun, Lane, Placement
@@ -104,15 +104,25 @@ class DebugWorker:
             message = None
         return WorkerReply(run, message if isinstance(message, dict) else None)
 
-    def call(self, project: Path, tool: str, arguments: str, deadline_seconds: float) -> WorkerReply:
-        """``tool`` on the JSON text ``arguments`` through the chain on surface ``debug``."""
+    def call(
+        self, project: Path, tool: str, arguments: str, deadline_seconds: float, surface: str | None = None
+    ) -> WorkerReply:
+        """``tool`` on the JSON text ``arguments`` through the chain on surface ``debug``, or on ``surface`` when
+        one is named."""
         request = {"op": "call", "project": str(project), "tool": tool, "arguments": arguments}
+        if surface is not None:
+            request["surface"] = surface
         return self.request(request, deadline_seconds)
 
     def call_envelope(
-        self, project: Path, tool: str, arguments: str, deadline_seconds: float
+        self,
+        project: Path,
+        tool: str,
+        arguments: str,
+        deadline_seconds: float,
+        surface: str | None = None,
     ) -> tuple[ContainedRun, dict[str, Any] | None]:
-        reply = self.call(project, tool, arguments, deadline_seconds)
+        reply = self.call(project, tool, arguments, deadline_seconds, surface)
         envelope = (reply.message or {}).get("envelope")
         return reply.run, envelope if isinstance(envelope, dict) else None
 
@@ -127,6 +137,39 @@ class DebugWorker:
         """Record validation's findings on ``project``, None when no reply came."""
         reply = self.request({"op": "validate", "project": str(project)}, deadline_seconds)
         return reply.run, (reply.message or {}).get("findings")
+
+    def cel_check(
+        self,
+        scope: str,
+        expression: str,
+        deadline_seconds: float,
+        activation: Mapping[str, Any] | None = None,
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """One standalone expression checked against ``scope`` (F4), and evaluated on ``activation`` when one is
+        given and the check accepts it; None when no reply came."""
+        request: dict[str, Any] = {"op": "cel_check", "scope": scope, "expression": expression}
+        if activation is not None:
+            request["activation"] = activation
+        reply = self.request(request, deadline_seconds)
+        checked = (reply.message or {}).get("cel")
+        return reply.run, checked if isinstance(checked, dict) else None
+
+    def rule_list(
+        self,
+        project: Path,
+        kind: str,
+        file: str,
+        deadline_seconds: float,
+        activations: Sequence[Mapping[str, Any]] = (),
+    ) -> tuple[ContainedRun, dict[str, Any] | None]:
+        """The project's rule list ``file`` of ``kind``, judged with its bundle and, once accepted, evaluated on
+        each of ``activations`` (F4); None when no reply came."""
+        request: dict[str, Any] = {"op": "rule_list", "project": str(project), "kind": kind, "file": file}
+        if activations:
+            request["activations"] = list(activations)
+        reply = self.request(request, deadline_seconds)
+        judged = (reply.message or {}).get("rule_list")
+        return reply.run, judged if isinstance(judged, dict) else None
 
     def offered(self, project: Path, deadline_seconds: float) -> list[str] | None:
         """The tool names the chain offers on surface ``debug``, None when no reply came."""
@@ -205,11 +248,12 @@ def first_failure(
     finding_code: str | None = None,
 ) -> Judged:
     """The example's ``Judged``: its failure is that of the first failed oracle, O1 first, with the exception type
-    and the ``benchhand*`` frames the run's stderr shows."""
+    and the ``benchhand*`` frames the run's stderr shows. A failure that stops the target, a sentinel change, goes
+    first whatever its number, so a P0 escape is never filed under another oracle that failed beside it."""
     failed = [results[oracle] for oracle in sorted(results) if results[oracle].outcome is Outcome.failed]
     if not failed:
         return Judged(results)
-    broken = failed[0]
+    broken = next((result for result in failed if result.stops_target), failed[0])
     stderr = run.stderr if run is not None else b""
     failure = Failure(
         oracle=broken.oracle.value,
@@ -225,6 +269,15 @@ def first_failure(
     return Judged(results, failure, broken.detail)
 
 
+def not_dispatched(detail: str) -> Judged:
+    """An example the harness didn't send: every oracle unobserved, so it counts nothing and a replay of it fails
+    as incomplete. Such as a probe that would resolve outside the scratch folder (FR-048), or a call with no time
+    left of its cap."""
+    return Judged(
+        {oracle: OracleResult(oracle, Outcome.incomplete, detail) for oracle in OracleId}, None, detail
+    )
+
+
 # The cell
 
 
@@ -234,6 +287,26 @@ Check = Callable[[Any, int], Judged]
 
 class CapReached(Exception):
     """Raised in the generation loop once the cell's cap has passed, which ends hypothesis's drawing."""
+
+
+class TargetStopped(CapReached):
+    """Raised once a sentinel change has stopped the target: no cell of it runs another example, and the examples
+    left stay unspent (the edge case "A fuzz input that escapes the project")."""
+
+
+@dataclass
+class Halt:
+    """The stop switch the cells of one target share: an oracle result that ``stops_target`` trips it."""
+
+    detail: str | None = None
+
+    @property
+    def tripped(self) -> bool:
+        return self.detail is not None
+
+    def trip(self, detail: str) -> None:
+        if self.detail is None:
+            self.detail = detail or "a sentinel change"
 
 
 class BudgetCounted(Exception):
@@ -260,15 +333,34 @@ class FuzzCell:
     failures: list[tuple[Failure, str]] = field(default_factory=list)
     """Each failure with its detail, in the order found."""
     generated: int = 0
-    deadline: Deadline | None = None
+    deadline: Cap | None = None
     """The cell's wall-clock cap, checked before each generated example; past it generation ends, the rest stay
     unspent, and ``finish`` keeps each failing input as found."""
+    halt: Halt | None = None
+    """The target's stop switch, shared by its cells, when an oracle result of the target can stop it."""
     skip_unobserved: bool = False
     """A generated example that leaves an applicable oracle unobserved is skipped, not counted and not incomplete,
     and generation goes on until the count reaches the budget; the cap still ends it, and what is then uncounted
     leaves the cell unspent. A failure the example showed is kept."""
 
     def run(self, value: Any, source: ExampleSource, twin: bool = False) -> Judged:
+        """Judge ``value``. A result that stops the target trips the target's ``halt`` as soon as the example is
+        judged, before the cap is looked at: a generated example's cell then ends its generation, and so does every
+        other cell's, with the rest of the budget unspent. Nothing runs once the target has stopped."""
+        if self.halt is not None and self.halt.tripped:
+            self.budget.capped = True
+            raise TargetStopped
+        return self._judge(value, source, twin)
+
+    def _stopped_by(self, judged: Judged) -> bool:
+        """Trip the target's halt when ``judged`` holds a result that stops it; whether it did."""
+        stops = next((result for result in judged.results.values() if result.stops_target), None)
+        if self.halt is None or stops is None:
+            return False
+        self.halt.trip(stops.detail or judged.detail)
+        return True
+
+    def _judge(self, value: Any, source: ExampleSource, twin: bool) -> Judged:
         """Judge ``value``. A replay or shrink step runs the O6 twin call when ``twin`` says the failure it
         reproduces had one. A generated example the cap cut short is left unspent, and generation ends."""
         if source is ExampleSource.generated:
@@ -276,24 +368,36 @@ class FuzzCell:
         else:
             index = 0 if twin else 1
         judged = self.check(value, index)
-        if source is ExampleSource.generated and self._cut_by_cap(index, judged):
-            self.budget.capped = True
-            self.sources.append(ExampleSource.skipped)
-            self._record_failure(judged, value, index)
-            raise CapReached
-        if source is ExampleSource.generated and self._skipped(index, judged):
-            self.sources.append(ExampleSource.skipped)
-            self.budget.skipped += 1
-            self.generated += 1
-            self._record_failure(judged, value, index)
+        stopped = self._stopped_by(judged)
+        if source is ExampleSource.generated:
+            self._count_generated(index, judged, value, stopped)
             return judged
         self.sources.append(source)
         self.budget.record(source, self.applicable(index), judged.results)
-        if source is ExampleSource.generated:
-            self.generated += 1
         if source is not ExampleSource.shrink:
             self._record_failure(judged, value, index)
         return judged
+
+    def _count_generated(self, index: int, judged: Judged, value: Any, stopped: bool) -> None:
+        """Record a generated example: unspent when the cap cut it short, which ends generation; skipped when the
+        cell skips unobserved examples; else counted. An example that stopped the target ends generation once it
+        is recorded, also when the cap passed during it."""
+        if self._cut_by_cap(index, judged):
+            self.budget.capped = True
+            self.sources.append(ExampleSource.skipped)
+            self._record_failure(judged, value, index)
+            raise TargetStopped if stopped else CapReached
+        self.generated += 1
+        self._record_failure(judged, value, index)
+        if self._skipped(index, judged):
+            self.sources.append(ExampleSource.skipped)
+            self.budget.skipped += 1
+        else:
+            self.sources.append(ExampleSource.generated)
+            self.budget.record(ExampleSource.generated, self.applicable(index), judged.results)
+        if stopped:
+            self.budget.capped = True
+            raise TargetStopped
 
     def _record_failure(self, judged: Judged, value: Any, index: int) -> None:
         """Keep a failure the example showed, also when the cap cut the rest of it short."""
@@ -350,7 +454,10 @@ class FuzzCell:
     def finish(self, round_dir: Path) -> list[Path]:
         """Shrink each crash class's first input and write its reproducer and finding draft under the round's
         folder. The cap is checked before each shrink probe and rerun: once it has passed, the input is kept as
-        found, with no rerun result. Gives the files written; none when the cell found no failure."""
+        found, with no rerun result. Gives the files written; none when the cell found no failure. A round folder
+        whose corpus folder overlaps the committed corpus is refused, so a wrong ``BENCHHAND_EVAL_ROUND_DIR``
+        can't write reproducers into it."""
+        refuse_committed_corpus(round_dir)
         first: dict[str, tuple[Failure, str]] = {}
         for failure, detail in self.failures:
             first.setdefault(failure.crash_class.digest, (failure, detail))
@@ -374,10 +481,39 @@ class FuzzCell:
         def reproduces(value: Any) -> bool:
             if self.deadline is not None and self.deadline.passed:
                 raise CapReached
-            found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
+            try:
+                found = self.run(value, ExampleSource.shrink, twin=failure.twin).failure
+            except (KeyError, ValueError, TypeError):
+                return False  # a simpler input the cell can't read, such as one without its ordering, is no repro
             return found is not None and found.crash_class == failure.crash_class
 
         return reproduces
+
+
+def refuse_committed_corpus(round_dir: Path, committed: Path = CORPUS) -> None:
+    """Raise ``ValueError`` when the round folder lies inside the committed corpus, or its corpus folder is, holds
+    or lies inside it."""
+    folder = round_dir.resolve()
+    written = (folder / "corpus").resolve()
+    root = committed.resolve()
+    if folder.is_relative_to(root) or written.is_relative_to(root) or root.is_relative_to(written):
+        raise ValueError(
+            f"the round folder {round_dir} would write reproducers into the committed corpus {root}; "
+            f"name a scratch folder outside tests/fuzz/corpus in {ROUND_DIR_VARIABLE}"
+        )
+
+
+def named_round_dir(environ: Mapping[str, str], committed: Path = CORPUS) -> Path | None:
+    """The round folder ``BENCHHAND_EVAL_ROUND_DIR`` names, resolved, checked against the committed corpus and
+    then made at that resolved path, so a wrong name creates nothing inside it, not even a folder a ``..`` passes
+    through; None when the variable names none."""
+    named = environ.get(ROUND_DIR_VARIABLE)
+    if not named:
+        return None
+    round_dir = Path(named).resolve()
+    refuse_committed_corpus(round_dir, committed)
+    round_dir.mkdir(parents=True, exist_ok=True)
+    return round_dir
 
 
 def write_finding_draft(round_dir: Path, reproducer: Path, cell: str, detail: str) -> Path:
@@ -426,12 +562,19 @@ def load_reproducers(root: Path, target: str) -> list[Reproducer]:
 @dataclass
 class FuzzRun:
     """One target's cells in a session, each made on first use by ``make``. ``replay`` runs before any cell
-    generates."""
+    generates. ``halt`` is the target's stop switch, which its cells share with the target's other runs of the
+    session, and ``cap`` the cap its cells' calls are bounded by, which the replay starts afresh with the target's
+    first reproducer and charges only while the target's reproducers replay."""
 
     target: str
     case_ids: frozenset[str]
     make: Callable[[str], FuzzCell]
     cells: dict[str, FuzzCell] = field(default_factory=dict)
+    halt: Halt | None = None
+    cap: TargetCap | None = None
+    stopped: list[Reproducer] = field(default_factory=list, init=False)
+    """The reproducers left unreplayed because the target had stopped."""
+    _replay_started: bool = field(default=False, init=False, repr=False)
 
     def cell(self, case_id: str) -> FuzzCell:
         if case_id not in self.case_ids:
@@ -443,33 +586,65 @@ class FuzzRun:
     def replay(self, roots: Iterable[Path]) -> list[Reproducer]:
         """Replay every reproducer of the target under each of ``roots`` in turn, the committed corpus for every
         cell before the open findings' reproducers, outside the budget. A reproducer whose case id no cell of the
-        run has raises before that root replays, so none is left unconsumed."""
+        run has raises before that root replays, so none is left unconsumed. The target's cap starts when its
+        first reproducer replays, and is charged only while this target's reproducers replay: a root with none for
+        it starts no clock, and the time between two roots isn't charged. Once the target has stopped, its
+        reproducers left are kept in ``stopped``, unreplayed, and the stop ends at the target: other targets still
+        replay."""
         replayed = []
         for root in roots:
             reproducers = load_reproducers(root, self.target)
             unmatched = sorted({item.case_id for item in reproducers} - self.case_ids)
             if unmatched:
                 raise LookupError(f"{root}: reproducers for {unmatched}, which no cell of {self.target} runs")
-            for item in reproducers:
+            if reproducers:
+                with self._charged():
+                    replayed.extend(self._replay_each(reproducers))
+        return replayed
+
+    def _charged(self) -> contextlib.AbstractContextManager[None]:
+        """Charge the target's cap for what runs inside, starting it afresh the first time."""
+        if self.cap is None:
+            return contextlib.nullcontext()
+        if not self._replay_started:
+            self.cap.restart()
+        self._replay_started = True
+        return self.cap.charging()
+
+    def _replay_each(self, reproducers: Iterable[Reproducer]) -> list[Reproducer]:
+        replayed = []
+        for item in reproducers:
+            try:
                 self.cell(item.case_id).run(item.input, ExampleSource.corpus_replay, twin=item.twin)
-                replayed.append(item)
+            except TargetStopped:
+                self.stopped.append(item)
+                continue
+            replayed.append(item)
         return replayed
 
 
 def replay_targets(runs: Iterable[FuzzRun], roots: Iterable[Path]) -> dict[str, dict[str, Any]]:
     """Replay each of ``roots`` for every target in turn, so the committed corpus replays for every cell of every
     target before the open findings' reproducers. Gives the budget line of each cell whose replay failed or left
-    an oracle unobserved."""
+    an oracle unobserved, and of each target that stopped with reproducers left unreplayed."""
     runs = list(runs)
     for root in roots:
         for run in runs:
             run.replay([root])
-    return {
+    problems = {
         case: cell.budget.report()
         for run in runs
         for case, cell in sorted(run.cells.items())
         if not cell.budget.passed
     }
+    for run in runs:
+        if run.stopped:
+            detail = run.halt.detail if run.halt is not None else None
+            problems[run.target] = {
+                "stopped": detail,
+                "unreplayed": sorted({item.case_id for item in run.stopped}),
+            }
+    return problems
 
 
 def replay_roots(environ: Mapping[str, str], corpus: Path = CORPUS) -> list[Path]:

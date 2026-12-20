@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/manufacturing-evidence.schema.json",
   "title": "benchhand evidence ledger (design/manufacturing/evidence.yaml)",
   "description": "Accepted evidence per requirement, part, component, interface or operation, one entry per evidence level: CAD-valid, geometrically manufacturable, process planned, simulation-supported and physically validated are independent facets. A pass or fail cites its artifacts or sealed bundle and the configuration, material, process and conditions it applies to; physically validated evidence also records the specimen, protocol, instrument calibration, results, date, approver and scope. Planned and unknown are never a pass, and waived stays waived",
-  "x-version": "1.0.1",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -193,7 +193,15 @@
           ],
           "properties": {
             "path": {
-              "$ref": "common.schema.json#/$defs/project_path"
+              "description": "the bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path",
+              "anyOf": [
+                {
+                  "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+                },
+                {
+                  "$ref": "common.schema.json#/$defs/project_path"
+                }
+              ]
             },
             "manifest_sha256": {
               "$ref": "common.schema.json#/$defs/sha256"

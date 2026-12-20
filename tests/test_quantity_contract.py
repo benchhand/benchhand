@@ -12,12 +12,12 @@ import json
 import posixpath
 import re
 import shutil
-import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_calls, ajv_verdicts
 from benchhand_contracts import violations
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -70,14 +70,6 @@ def test_record_common_aliases_validate_as_common_quantity(name: str, instance: 
     assert (violations(f"{RECORD_COMMON_ID}#/$defs/{name}", instance) == []) is valid
 
 
-AJV_RUNNER = """
-const [modulePath, casesJson] = process.argv.slice(1);
-const validators = await import(modulePath);
-const verdicts = JSON.parse(casesJson).map(([name, instance]) => validators["validate" + name](instance));
-console.log(JSON.stringify(verdicts));
-"""
-
-
 @pytest.mark.skipif(
     shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
     reason="needs node and `pnpm install` in ui/",
@@ -85,14 +77,55 @@ console.log(JSON.stringify(verdicts));
 def test_record_common_aliases_give_the_same_verdicts_in_ajv() -> None:
     """The generated record/common Ajv validators for the aliases agree with the Python validator."""
     module = UI_SHARED / "contracts/record/common.validate.js"
-    cases = [[name, instance] for name, instance, _ in ALIAS_CASES]
-    output = subprocess.run(
-        ["node", "--input-type=module", "-e", AJV_RUNNER, module.as_uri(), json.dumps(cases)],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout
-    assert json.loads(output) == [valid for _, _, valid in ALIAS_CASES]
+    calls = [(module, f"validate{name}", instance) for name, instance, _ in ALIAS_CASES]
+    assert ajv_calls(calls) == [valid for _, _, valid in ALIAS_CASES]
+
+
+PART_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+
+
+def _part_with_thickness(units: str) -> dict[str, Any]:
+    """A part that validated before `x-dimension` was applied: its purchased operation has a thickness of 2, in
+    `units`."""
+    source = {
+        "kind": "datasheet",
+        "reference": "Beneri DIN 471 datasheet",
+        "revision": "undated, retrieved 2026-10-27",
+        "url": "https://www.beneri.com/files/schedetecniche/7f91c971879a15a58dd911afa79f2fba.pdf",
+        "accessed": "2026-10-27",
+    }
+
+    def known(value: Any) -> dict[str, Any]:
+        return {"status": "known", "value": value, "sources": [source], "basis": "measured"}
+
+    cases = json.loads((EXAMPLES / "record/part.examples.json").read_text())["cases"]
+    part = copy.deepcopy(cases[0]["valid"][1])
+    purchase = {
+        "identity": known("M3 A2 washer"),
+        "specification": known("DIN 125"),
+        "ratings": known("none"),
+        "thickness": known({"value": 2, "units": units}),
+    }
+    part["intent"]["route"].append({"id": "buy_washer", "kind": "purchased", "purchase": purchase})
+    return part
+
+
+@pytest.mark.skipif(
+    shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
+    reason="needs node and `pnpm install` in ui/",
+)
+def test_a_thickness_in_newtons_is_one_finding_in_python_and_valid_in_ajv() -> None:
+    """FR-086, critique C1: the Python validator is the authority for `x-dimension`. The generated Ajv validator
+    registers it as an annotation, so a part whose thickness is in N, which validated before the keyword, is still
+    valid there."""
+    in_newtons, in_mm = _part_with_thickness("N"), _part_with_thickness("mm")
+    python = [
+        [(found.pointer, found.schema_path.rpartition("/")[2]) for found in violations(PART_ID, part)]
+        for part in (in_newtons, in_mm)
+    ]
+    assert python == [[("/intent/route/2/purchase/thickness", "x-dimension")], []]
+    module = UI_SHARED / "contracts/record/part.validate.js"
+    assert ajv_verdicts(module, [in_newtons, in_mm]) == [True, True]
 
 
 @pytest.mark.parametrize(
@@ -169,9 +202,10 @@ UNSWEPT = frozenset({"if", "then", "else", "not", "dependentSchemas", "examples"
 
 QUANTITY_PROPERTIES = {
     "record/common.schema.json": 5,
-    "record/part.schema.json": 10,
+    "record/part.schema.json": 14,
     "record/product.schema.json": 7,
     "record/manufacturing-capabilities.schema.json": 20,
+    "record/annotations.schema.json": 2,
     "record/assembly.schema.json": 7,
     "record/interfaces.schema.json": 10,
     "record/manufacturing-guideline.schema.json": 4,
@@ -180,7 +214,7 @@ QUANTITY_PROPERTIES = {
     "record/requirements.schema.json": 1,
     "record/selection-assessment.schema.json": 1,
 }
-"""The eleven record contracts that hold a quantity, and how many quantity properties each declares, a list of
+"""The twelve record contracts that hold a quantity, and how many quantity properties each declares, a list of
 quantities or of loads counted once, on its items."""
 
 LOAD = "record/common.schema.json#/$defs/load"
@@ -317,7 +351,7 @@ def test_x_dimension_on_every_quantity_property_of_the_ten_record_contracts() ->
 
 
 def test_x_dimension_sits_only_on_a_quantity_property() -> None:
-    """No contract declares `x-dimension` anywhere else, the eleven contracts' quantity definitions included."""
+    """No contract declares `x-dimension` anywhere else, the twelve contracts' quantity definitions included."""
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
@@ -401,6 +435,12 @@ def test_x_dimension_allows_a_quantity_that_validates_today(file: str, pointer: 
     the record service's validator (bead bhn-gi0j) won't refuse them; a length still fits."""
     assert violations(f"{RECORD_COMMON_ID}#/$defs/quantity", quantity) == []
     assert {X_UNITS["units"][quantity["units"]]["dimension"], "length"} <= _declared(file, pointer)
+
+
+def test_x_dimension_of_the_infill_percentage_is_ratio() -> None:
+    """FR-069: an FDM operation's infill percentage, and a modifier's, is a single-value quantity of dimension ratio."""
+    found = dict(_quantity_properties("record/part.schema.json"))
+    assert found["/$defs/infill/properties/percentage"] == "ratio"
 
 
 def test_x_dimension_sweep_fails_on_a_list_of_loads_without_items_x_dimension() -> None:
@@ -585,6 +625,22 @@ UNIT_SUFFIXED_FIELDS: dict[str, Any] = {
 }
 """SC-013: every unit-suffixed field of the record contracts, by location, with its validation keywords."""
 
+PART_BUILD_UNIT_SUFFIXED_FIELDS: dict[str, Any] = {
+    "part-build.schema.json#/$defs/PartBuildMetrics/properties/volume_mm3": {"type": "number", "minimum": 0},
+    "part-build.schema.json#/$defs/PartBuildMetrics/properties/bounds_mm": {
+        "type": "object",
+        "additionalProperties": False,
+        "required": ["min", "max"],
+        "properties": {
+            "min": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+            "max": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "number"}},
+        },
+    },
+}
+"""The two kernel measurements of spec 016's build record, a contract outside the ten spec 005 changes, so FR-058's
+quantity rule doesn't reach it: its data model names them `volume_mm3` and `bounds_mm`, as the kernel measures them.
+They are pinned here so the sweep still fails on any other new unit-suffixed field."""
+
 
 def _validation_keywords(node: Any) -> Any:
     """`node` without its annotations: a field's shape."""
@@ -609,8 +665,8 @@ def test_x_dimension_sweep_finds_no_new_or_changed_unit_suffixed_field() -> None
         for pointer, schema in _swept(document, "", file)
         if UNIT_SUFFIX.search(pointer.rsplit("/", 1)[1])
     }
-    assert found == UNIT_SUFFIXED_FIELDS
-    assert len({pointer.rsplit("/", 1)[1] for pointer in found}) == 34
+    assert found == UNIT_SUFFIXED_FIELDS | PART_BUILD_UNIT_SUFFIXED_FIELDS
+    assert len({pointer.rsplit("/", 1)[1] for pointer in UNIT_SUFFIXED_FIELDS}) == 34
     declared = {
         f"{file}#{pointer}" for file, schema in PUBLISHED.items() for pointer, _ in _declarations(schema, "")
     }
@@ -757,7 +813,7 @@ def test_a_pinned_unit_spelling_under_an_unrelated_object_is_flagged() -> None:
     shutil.which("node") is None or not (UI_SHARED / "node_modules/ajv").is_dir(),
     reason="needs node and `pnpm install` in ui/",
 )
-def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators(tmp_path: Path) -> None:
+def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators() -> None:
     """FR-086: the generated TypeScript validators accept `x-dimension` and don't apply it. A calibration's
     scope thickness in N, a force, is still valid to Ajv; the record service's validator owns the rule."""
     path = "record/manufacturing-capabilities.schema.json"
@@ -766,14 +822,9 @@ def test_x_dimension_is_an_annotation_to_the_generated_ajv_validators(tmp_path: 
     fixture = json.loads((EXAMPLES / "record/manufacturing-capabilities.examples.json").read_text())
     document = json.loads(json.dumps(fixture["cases"][0]["valid"][1]))
     document["profiles"][0]["calibrations"][0]["scope"]["thickness"] = {"value": 2, "units": "N"}
-    runner = tmp_path / "run.mjs"
     module = UI_SHARED / "contracts/record/manufacturing-capabilities.validate.js"
-    runner.write_text(
-        f"const {{ validate }} = await import({json.dumps(module.as_uri())});\n"
-        f"console.log(JSON.stringify(validate({json.dumps(document)})));\n"
-    )
-    output = subprocess.run(["node", str(runner)], capture_output=True, text=True, check=True).stdout
-    assert json.loads(output) is True
+    (verdict,) = ajv_verdicts(module, [document])
+    assert verdict is True
 
 
 def test_x_dimension_leaves_the_generated_typescript_types_shared() -> None:

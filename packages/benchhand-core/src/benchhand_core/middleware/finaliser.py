@@ -17,13 +17,22 @@ against the tool's output schema. The finaliser refuses these cases, each with s
 
 - a job whose tool or arguments digest differs from the start's, with ``chain.job.mismatch``;
 - a job with no output, or output that isn't a payload, with ``chain.job.output_invalid``. A payload is one JSON
-  value with an RFC 8785 form, isn't ``null``, and nests no deeper than ``MAX_OUTPUT_DEPTH``;
-- a failed or cancelled job that has output, with ``chain.job.not_succeeded``, without using the output.
+  value with an RFC 8785 form, isn't ``null``, repeats no member name in any object, and nests no deeper than
+  ``MAX_OUTPUT_DEPTH``;
+- a failed or cancelled job that has output, with ``chain.job.not_succeeded``. When the output is a *failure
+  report*, one JSON object that holds only ``findings``, a non-empty array of contract findings, and optionally
+  ``payload``, an object (``null`` is not one, and a missing ``payload`` is not ``null``), the envelope keeps
+  both, and the payload is the tool's detail (spec 016's part outcomes). The findings are in severity order, as
+  the builder sorts any envelope, with the worker's order kept within a severity. ``chain.job.not_succeeded`` is
+  an error added after the worker's own, so it follows the worker's errors and comes before its warnings and
+  infos. The chain owns ``after_cut``, so it is removed from the worker's findings. Any other output is not
+  used.
 
 Every refusal still takes the outbound and commit passes, so it is validated, stamped and audited with the job id.
 A step that fails in those passes gives the outcome of FR-061's table, as on any call, so ``finalise`` doesn't
-raise. The stamp comes from the starting call's report as frozen when its body returned. When the body hasn't
-returned yet, the result has no stamp and carries ``chain.provenance.not_stamped``."""
+raise. The stamp comes from the starting call's report as frozen when its body returned, or from the job's own
+report as the job froze it when it ended, when the body gave one. When that report isn't frozen yet, the result has
+no stamp and carries ``chain.provenance.not_stamped``."""
 
 from __future__ import annotations
 
@@ -40,7 +49,7 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from benchhand_core.middleware.step import CallFacts, CallState, Envelope, ToolReport
-from benchhand_core.record.finding import Severity
+from benchhand_core.record.finding import Finding, Severity
 
 if TYPE_CHECKING:
     from benchhand_core.jobs.finalise import FinishedJob
@@ -61,17 +70,27 @@ class ChainResultFinaliser:
     returns the first call's bytes and runs nothing. The job service drops the finaliser once it has kept the
     result, so those bytes aren't held in memory after the file is written (bhn-3rzy)."""
 
-    def __init__(self, start: CallState, finish: FinalisePass) -> None:
-        """The finaliser of the job the body of ``start`` starts, over the chain's ``finish`` pass. Raises
-        ``RuntimeError`` for a call with no descriptor or no validated arguments, whose body never runs."""
+    def __init__(self, start: CallState, finish: FinalisePass, report: ToolReport | None = None) -> None:
+        """The finaliser of the job the body of ``start`` starts, over the chain's ``finish`` pass. With
+        ``report``, the job's own report, the result is stamped from it and not from ``start``'s (as
+        ``CallState.job_finaliser`` says). Raises ``RuntimeError`` for a call with no descriptor or no validated
+        arguments, whose body never runs."""
         if start.descriptor is None or start.arguments is None:
             raise RuntimeError("only a call whose arguments passed validation can start a job")
         self._descriptor = start.descriptor.model_copy(deep=True)
         self._context = start.context
         self._arguments_sha256 = arguments_digest(start.arguments, self._descriptor.idempotency_key)
-        self._report = start.report  # the live report, which the chain freezes as the body returns
+        # the live report, which the chain freezes as the body returns, or the job's, which the job freezes as it ends
+        self._report = start.report if report is None else report
         self._finish = finish
         self._kept: dict[str, bytes] = {}
+
+    @property
+    def report(self) -> ToolReport:
+        """The live report the result is stamped from: the starting call's, or the job's own when the body gave one,
+        which holds the inputs reported before the start (``reserve_input``) and takes the inputs the job opens after
+        it (``open_reserved``)."""
+        return self._report
 
     def finalise(self, finished: FinishedJob) -> bytes:
         """The RFC 8785 bytes of the job's finalised envelope; the kept bytes on a second call for the job."""
@@ -110,7 +129,7 @@ class ChainResultFinaliser:
         return digest == self._arguments_sha256
 
     def _held_report(self) -> ToolReport:
-        """A copy of the starting call's report, marked unstampable while it isn't frozen."""
+        """A copy of the held report, marked unstampable while it isn't frozen."""
         report = copy.deepcopy(self._report)
         if not self._report.frozen:
             report.unstampable = NOT_RETURNED
@@ -123,10 +142,9 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
     if finished.output is None:
         message = f"The job {finished.job_id} ended {status} with no output."
         return _refused(codes.JOB_OUTPUT_INVALID, message)
-    if finished.status is not JobStatus.succeeded:
-        message = f"The job {finished.job_id} ended {status}, so its output is not used."
-        return _refused(codes.JOB_NOT_SUCCEEDED, message)
     payload = _payload_of(finished.output)
+    if finished.status is not JobStatus.succeeded:
+        return _failed(finished, payload)
     if not isinstance(payload, _NotPayload):
         try:
             return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
@@ -134,6 +152,53 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
             pass  # a ContractRefusal: the output isn't a payload the envelope can hold
     message = f"The job {finished.job_id} wrote output that isn't one JSON value the tool's result can hold."
     return _refused(codes.JOB_OUTPUT_INVALID, message)
+
+
+def _failed(finished: FinishedJob, output: JsonValue | _NotPayload) -> Envelope:
+    """The ``error`` envelope of a failed or cancelled job with output. A failure report keeps the job's findings
+    and payload, with ``chain.job.not_succeeded`` added after them for the builder to sort by severity; any other
+    output isn't used."""
+    report = None if isinstance(output, _NotPayload) else _failure_report(output)
+    status = finished.status.value
+    if report is None:
+        message = f"The job {finished.job_id} ended {status}, so its output is not used."
+        return _refused(codes.JOB_NOT_SUCCEEDED, message)
+    reported, detail = report
+    message = (
+        f"The job {finished.job_id} ended {status}; the findings and detail before this one are its own."
+    )
+    last = codes.chain_finding(codes.JOB_NOT_SUCCEEDED, Severity.error, codes.JOB_SUBJECT, message)
+    try:
+        return build(ResultParts(status=EnvelopeStatus.error, findings=[*reported, last], payload=detail))
+    except ValueError:
+        pass  # a ContractRefusal: the report doesn't fit the envelope
+    message = f"The job {finished.job_id} ended {status}, so its output is not used."
+    return _refused(codes.JOB_NOT_SUCCEEDED, message)
+
+
+def _failure_report(output: JsonValue) -> tuple[list[Finding], JsonValue] | None:
+    """The findings and the payload (None when the report has none) of a failure report, or None when ``output``
+    isn't one."""
+    if not isinstance(output, dict) or not output.keys() <= {"findings", "payload"}:
+        return None
+    listed = output.get("findings")
+    detail = output.get("payload")
+    if not isinstance(listed, list) or not listed:
+        return None
+    # ``null`` is not an object, and is not a missing payload either
+    if "payload" in output and not isinstance(detail, dict):
+        return None
+    try:
+        return [_reported(item) for item in listed], detail
+    except ValueError:  # a ContractRefusal: an item isn't a contract finding
+        return None
+
+
+def _reported(item: JsonValue) -> Finding:
+    """The contract finding a worker reported, without ``after_cut``, which only the chain sets."""
+    if isinstance(item, dict):
+        item = {name: value for name, value in item.items() if name != "after_cut"}
+    return Finding.model_validate(item)
 
 
 class _NotPayload:
@@ -144,13 +209,21 @@ class _NotPayload:
 def _payload_of(output: bytes) -> JsonValue | _NotPayload:
     """The JSON value of ``output``. Every tool's payload is an object, so ``null`` is not one."""
     try:
-        value = json.loads(output)
+        value = json.loads(output, object_pairs_hook=_unique_members)
         if value is None or not _within_depth(value):
             return _NotPayload()
         canonical_json(value)  # refuses NaN, an infinity, an integer past 2^53 and a lone surrogate
     except (ValueError, RecursionError):
         return _NotPayload()
     return value
+
+
+def _unique_members(pairs: list[tuple[str, JsonValue]]) -> dict[str, JsonValue]:
+    """An object of ``pairs``, refusing a repeated member name, which a plain decode would collapse."""
+    members = dict(pairs)
+    if len(members) != len(pairs):
+        raise ValueError("an object repeats a member name")
+    return members
 
 
 def _within_depth(value: JsonValue) -> bool:

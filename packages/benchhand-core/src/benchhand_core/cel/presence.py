@@ -89,8 +89,9 @@ class UnreadableExpression(ValueError):
 
 
 @cache
-def _checked_expr_class() -> Any:
-    """The ``CheckedExpr`` message class, from ``cel-expr.binpb`` in the installed ``benchhand-contracts``."""
+def expr_class(name: str) -> Any:
+    """The message class `name` of the vendored CEL protos, such as ``cel.expr.CheckedExpr``, from ``cel-expr.binpb``
+    in the installed ``benchhand-contracts``."""
     try:
         data = files("benchhand_contracts").joinpath(*_EXPR_DESCRIPTOR).read_bytes()
         pool = descriptor_pool.DescriptorPool()
@@ -101,9 +102,14 @@ def _checked_expr_class() -> Any:
             pool.AddSerializedFile(_RUNTIME_FILES[dependency].serialized_pb)
         for proto in files_of_set:
             pool.AddSerializedFile(proto.SerializeToString())
-        return message_factory.GetMessageClass(pool.FindMessageTypeByName(_CHECKED_EXPR_NAME))
+        return message_factory.GetMessageClass(pool.FindMessageTypeByName(name))
     except (OSError, DecodeError, KeyError, TypeError, ValueError):
         raise UnreadableExpression from None
+
+
+def _checked_expr_class() -> Any:
+    """The ``CheckedExpr`` message class."""
+    return expr_class(_CHECKED_EXPR_NAME)
 
 
 @dataclass(frozen=True)
@@ -244,9 +250,9 @@ def _children(expr: Expr, guarded: _Guards) -> list[tuple[Expr, _Guards]]:
     return [(part, guarded) for part in parts]
 
 
-def _refusal_code(expr: Expr, guarded: _Guards, checked: _Checked) -> str | None:
-    """The code that refuses ``expr``, or None: a select on a receiver that is neither a message nor a map, a
-    select of an optional field no guard decides, or a ``has()`` of a required scalar."""
+def _refusal(expr: Expr, guarded: _Guards, checked: _Checked) -> Refusal | None:
+    """The refusal of ``expr``, or None: a select on a receiver that is neither a message nor a map, a select of
+    an optional field no guard decides, or a ``has()`` of a required scalar."""
     if _kind(expr) != "select_expr":
         return None
     select = expr.select_expr
@@ -254,13 +260,14 @@ def _refusal_code(expr: Expr, guarded: _Guards, checked: _Checked) -> str | None
     receiver_kind = None if receiver is None else receiver.WhichOneof("type_kind")
     if receiver_kind == "map_type":
         return None
+    at = _start(expr, checked)
     if receiver is None or receiver_kind != "message_type":
-        return PRESENCE_DYNAMIC_RECEIVER
+        return Refusal(at, PRESENCE_DYNAMIC_RECEIVER)
     kind = _field_kind(checked.pool, receiver.message_type, select.field)
     if select.test_only:
-        return PRESENCE_HAS_ON_REQUIRED if kind is FieldKind.required_scalar else None
+        return Refusal(at, PRESENCE_HAS_ON_REQUIRED) if kind is FieldKind.required_scalar else None
     if kind is FieldKind.optional and _select_path(expr) not in guarded:
-        return PRESENCE_UNGUARDED
+        return Refusal(at, PRESENCE_UNGUARDED)
     return None
 
 
@@ -268,9 +275,9 @@ def _walk(root: Expr, checked: _Checked) -> None:
     pending: list[tuple[Expr, _Guards]] = [(root, frozenset())]
     while pending:
         expr, guarded = pending.pop()
-        code = _refusal_code(expr, guarded, checked)
-        if code is not None:
-            checked.refused.append(Refusal(_start(expr, checked), code))
+        refusal = _refusal(expr, guarded, checked)
+        if refusal is not None:
+            checked.refused.append(refusal)
         pending.extend(_children(expr, guarded))
 
 
@@ -288,6 +295,15 @@ def _checked(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Expr
         raise UnreadableExpression from None
     positions = dict(decoded.source_info.positions)
     return decoded.expr, _Checked(dict(decoded.type_map), positions, pool, [])
+
+
+def checked_tree(payload: bytes) -> Expr:
+    """The root ``cel.expr.Expr`` of ``payload``, the serialized ``google.protobuf.Any`` of a ``cel.expr.CheckedExpr``,
+    for a lint over its tree. Raises ``UnreadableExpression`` when the bytes don't decode."""
+    try:
+        return _checked_expr_class().FromString(any_pb2.Any.FromString(payload).value).expr
+    except DecodeError:
+        raise UnreadableExpression from None
 
 
 def presence_refusals(payload: bytes, pool: descriptor_pool.DescriptorPool) -> tuple[Refusal, ...]:

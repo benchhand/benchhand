@@ -1,0 +1,679 @@
+PN: GHA-0005
+rev: X1
+title: Hinge hanger, upper coupling
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target:
+make_buy: make
+decisions:
+- DR-001
+- DR-059
+- DR-004
+- DR-005
+- DR-006
+- DR-007
+- DR-026
+- DR-042
+- DR-046
+- DR-044
+intent:
+  functions:
+  - function: rotating
+    description: Swings on the shoulder screw, through the pressed-in bronze bush GHA-0118, so the coupling hangs plumb
+    requirements:
+    - REQ-009
+  - function: structural
+    description: Holds the upper magnets bonded in slip pockets (DR-026); every print has four pockets; the kit bonds two pairs in the outer pockets, and the user may bond two more pairs in the inner pockets for a stronger release (DR-059)
+    requirements:
+    - REQ-007
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-005
+    - REQ-007
+    - REQ-009
+    loads:
+    - harness_weight
+    - harness_snag_pull
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+  - id: coupling_face
+    feature: coupling_face
+    role: seat
+    interfaces: [IF-006, IF-010]
+    requirements: [REQ-007]
+    criteria:
+    - id: coupling_face_flatness
+      property: flatness
+      operator: '<='
+      value: 0.04
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-006 tape shim GHA-0011 (5 strips of 80 um tesa 50600, 0.40 mm) and the REQ-007 release class
+        reason: >-
+          The release force of a class follows the magnet gap, which the shim sets at 0.40 mm in steps of one 80 um strip.
+          The two coupling faces together may open the gap by at most one strip (0.08 mm, 20 % of the 0.40 mm gap), so a
+          face error never exceeds the step the shim is tuned in; split equally between the hanger face and the tab face,
+          0.04 mm each. No supplier or calibration value is used.
+        date: '2026-11-25'
+      conditions: over the shim contact (the hanger plate footprint) as printed and ironed, before the magnets are bonded
+    finish: top surface as printed, ironed in the slicer
+    inspection: coupling_face_flatness_check
+    dimension_state: as_manufactured
+  - id: magnet_pocket
+    feature: magnet_pocket
+    role: bore
+    interfaces: [IF-010]
+    requirements: [REQ-007]
+    criteria:
+    - id: magnet_pocket_diameter
+      property: diameter
+      operator: between
+      value: [10.1, 11.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: >-
+          clearance seat for the epoxy bond, not an ISO fit: the user's FDM band of about +/-0.5 mm (decision 2026-11-25) about
+          the 10.60 mm modelled pocket; disc magnet GHA-0102 10.0 +/-0.1 mm (assumed, unsourced); Bison Kombi Metaal 2K, art.
+          6305951, TDS 2026-07-10 (https://www.bison.net/getmedia/2e2aca17-8bf8-454c-ac1e-fc2c80287511/Print%20PDF.pdf); wall
+          guideline fdm.nozzle.d0_4@1 (1.2 mm)
+        reason: >-
+          Lower limit: the largest assumed magnet (10.10 mm) still enters a 10.10 mm pocket, line to line, when the print is
+          0.5 mm undersize. Upper limit: a 9.90 mm magnet centred in an 11.10 mm pocket leaves a 0.60 mm radial bond gap when the
+          print is 0.5 mm oversize, inside the 1 mm layer thickness the TDS quotes for its consumption figure ("1 ml = ca. 10 cm2
+          bij een laagdikte van 1 mm"; gap filling "zeer goed"). The TDS states no maximum bond line, so the 1 mm is cited as the
+          thickness it quotes, not as a rated gap. 10.60 mm is the largest nominal that keeps the 1.2 mm guideline wall from the
+          unchanged pocket centres to the plate ends. The magnet tolerance is not in the record.
+        date: '2026-11-25'
+      conditions: each pocket, as printed, measured over its full 5.2 mm depth above the standoffs
+    - id: magnet_bond_gap
+      property: radial_gap
+      operator: between
+      value: [0.0, 0.6]
+      units: mm
+      state: assembled
+      source:
+        kind: calculation
+        reference: pocket 10.10 to 11.10 mm (magnet_pocket_diameter) over the disc magnet 10.0 +/-0.1 mm (assumed, unsourced); Bison Kombi Metaal 2K TDS 
+          2026-07-10, 1 mm layer quoted for consumption
+        reason: >-
+          (10.10 - 10.10) / 2 = 0 mm at the tight corner, (11.10 - 9.90) / 2 = 0.60 mm at the loose corner, with the magnet on the
+          pocket axis. A magnet pushed against the wall leaves up to 1.20 mm on the far side, beyond the 1 mm TDS layer; no printed
+          centring feature can narrow that under the +/-0.5 mm band, so the bond coupon covers that state.
+        date: '2026-11-25'
+      conditions: magnet centred on the pocket axis during the cure; the pull-out coupon of DR-026 is printed at the upper pocket limit with the magnet against 
+        the wall
+    inspection: magnet_pocket_check
+    dimension_state: as_manufactured
+  - id: magnet_seat
+    feature: magnet_standoff
+    role: seat
+    interfaces: [IF-006, IF-010]
+    requirements: [REQ-007]
+    criteria:
+    - id: magnet_seat_depth
+      property: seat_depth
+      operator: '>='
+      value: 5.0
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-010 disc magnet 10 x 5 mm (GHA-0102), bonded flush with the coupling face
+        reason: >-
+          The magnet face sits flush with the coupling face only when the standoff tops lie at least one magnet height
+          below it; a shallower seat leaves the magnet proud and opens the coupling gap of IF-006. The magnet height
+          tolerance is not measured (IF-010), so the bound is the 5 mm nominal height.
+        date: '2026-11-25'
+      conditions: depth of the standoff tops below the coupling face, against the measured height of the magnets to be bonded
+    inspection: magnet_seat_depth_check
+    dimension_state: as_manufactured
+  - id: bush_ribs
+    feature: crush_rib_tip
+    role: seat
+    interfaces: [IF-027]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: bush_rib_tip_check
+    criteria:
+    - id: rib_tip_circle
+      property: diameter
+      operator: between
+      value: [7.023, 8.023]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0005 crush-rib bush seat (DR-042 rule, IF-027, IF-028); bush OD 8 s6 (8.023 to 8.032) is ASSUMED, no supplier data (GHA-0118)
+        reason: 'Rib-tip circle 7.523 = the least assumed bush OD 8.023 less 0.5, with the +/-0.5 mm on the diameter the user states the print holds (DR-042). At
+          8.023 the least bush meets the tips line to line (0.000 interference); at 7.023 the largest bush (8.032) crushes them 1.009 mm on the diameter (0.504 a
+          side), 68 % of the 0.739 mm rib height. The user''s aim of 0.5 to 0.8 mm at the -0.5 print cannot hold together with 0 at the +0.5 print: the print band
+          alone spans 1.0 mm.'
+        date: '2026-11-27'
+  - id: bush_seat
+    feature: bush_seat
+    role: seat
+    interfaces: [IF-027]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: bush_seat_check
+    criteria:
+    - id: relief_clear
+      property: diameter
+      operator: between
+      value: [8.5, 9.5]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0005 crush-rib bush seat (DR-042 rule, IF-027, IF-028)
+        reason: Relief bore 9.0 between the ribs with the +/-0.5 mm print band; at 8.5 it still clears the largest assumed bush (8.032) by 0.23 mm a side, so 
+          the crushed rib material has room and the bush bears on the rib tips only; at 9.5 the wall behind it is 1.20 mm (boss radius 6.2 less 0.25) at the 
+          worst print, the fdm.nozzle.d0_4 minimum.
+        date: '2026-11-27'
+  - id: bush_stop
+    feature: bush_seat
+    role: seat
+    interfaces: [IF-027]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: bush_stop_check
+    criteria:
+    - id: stop_depth
+      property: seat_depth
+      operator: between
+      value: [8.0, 8.9]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0005 bush seat, bush 8.0 long (GHA-0118), boss face 4.80 mm from the tongue mid-plane
+        reason: Depth of the stop face below the +x boss face, 8.40 modelled, drawing -0.4/+0.5; at 8.0 the 8.0 mm bush still seats, flush with the 
+          +x boss face, at 8.9 it ends 0.9 mm inside it (fork lug inner faces at x = 4.9).
+        date: '2026-11-29'
+  - id: stop_bore
+    feature: stop_bore
+    role: bore
+    interfaces: [IF-027]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: stop_bore_check
+    criteria:
+    - id: stop_hole_diameter
+      property: diameter
+      operator: between
+      value: [5.5, 6.5]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0005 stop hole 6.0 +/-0.5 mm (print band) behind the bush; ISO 7379 d1 5 f9 shoulder 4.960 to 4.990 (GHA-0103)
+        reason: At 5.5 the hole still clears the largest shoulder (4.990) by 0.255 mm a side, so the pin never touches the tongue; at 6.5 the stop face still 
+          bears 0.77 mm radially under the 8.0 bush end (OD radius 4.016 less 3.25) at the worst print.
+        date: '2026-11-27'
+  - id: tongue_side_px
+    feature: tongue_side_px
+    role: other
+    interfaces: [IF-015]
+    requirements: [REQ-009]
+    criteria:
+    - id: tongue_width_px
+      property: tongue_width
+      operator: between
+      value: [8.81, 8.90]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: tongue width 8.9 h11 (cad-fits fits.py, ISO 286-1:2010) between the thrust bosses in the 9.8 H11 ring fork of IF-015/IF-016
+        reason: >-
+          The tongue sides no longer run on the lugs: the thrust bosses do. The tongue width and the two boss heights make the
+          across-boss width that sets the axial play in the 9.800 to 9.890 mm fork; at the 8.900 mm upper limit with both bosses
+          at their 0.38 mm upper limit the across-boss width is 9.660 mm, so the play in the fork is at least 0.14 mm
+        date: '2026-11-29'
+      conditions: across tongue_side_px and tongue_side_mx, between the bosses and the plate back
+    - id: body_clearance_px
+      property: side_clearance
+      operator: '>='
+      value: 0.35
+      units: mm
+      state: assembled
+      source:
+        kind: calculation
+        reference: IF-015/IF-016 tongue body clearance of at least 0.35 mm from each lug with a boss on its lug, carried by the stack case; the IF-015/IF-016 
+          pair minimum (0.03 mm, margin 0.01 mm) binds the boss running faces
+        reason: >-
+          With the tongue pushed against the plus-x lug, boss_face_px bears on the lug and the tongue side stands off it by the
+          boss height, at least 0.35 mm (the IF-015/IF-016 body clearance the stack case carries); the far side keeps the boss
+          height plus the axial play
+        date: '2026-11-25'
+      conditions: tongue_side_px to the facing fork lug side (GHA-0002 or GHA-0022 fork_side_plus) with boss_face_px on that lug, over the hinge range -20 to 
+        +90 deg (DR-044)
+    inspection: tongue_width_check
+    dimension_state: as_manufactured
+  - id: tongue_side_mx
+    feature: tongue_side_mx
+    role: other
+    interfaces: [IF-015]
+    requirements: [REQ-009]
+    criteria:
+    - id: tongue_width_mx
+      property: tongue_width
+      operator: between
+      value: [8.81, 8.90]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: tongue width 8.9 h11 (cad-fits fits.py, ISO 286-1:2010) between the thrust bosses in the 9.8 H11 ring fork of IF-015/IF-016
+        reason: the same width as tongue_side_px, measured across both sides
+        date: '2026-11-29'
+      conditions: across tongue_side_px and tongue_side_mx, between the bosses and the plate back
+    - id: body_clearance_mx
+      property: side_clearance
+      operator: '>='
+      value: 0.35
+      units: mm
+      state: assembled
+      source:
+        kind: calculation
+        reference: IF-015/IF-016 tongue body clearance of at least 0.35 mm from each lug with a boss on its lug, carried by the stack case; the IF-015/IF-016 
+          pair minimum (0.03 mm, margin 0.01 mm) binds the boss running faces
+        reason: the mirror of body_clearance_px, with boss_face_mx on the minus-x lug
+        date: '2026-11-25'
+      conditions: tongue_side_mx to the facing fork lug side (GHA-0002 or GHA-0022 fork_side_minus) with boss_face_mx on that lug, over the hinge range -20 to 
+        +90 deg (DR-044)
+    inspection: tongue_width_check
+    dimension_state: as_manufactured
+  - id: boss_face_px
+    feature: boss_face_px
+    role: running
+    interfaces: [IF-015]
+    requirements: [REQ-009]
+    criteria:
+    - id: boss_flatness_px
+      property: flatness
+      operator: '<='
+      value: 0.03
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: the 0.35 to 0.38 mm boss height band of this part (boss_height_px)
+        reason: >-
+          The boss face is the thrust face that runs on the fork lug. Its height band is 0.03 mm wide (0.35 mm for the IF-015/IF-016
+          body clearance the stack case carries, 0.38 mm for positive axial play at the 8.9 h11 / 9.8 H11 limits), so its form error
+          may not exceed that band: no high spot may close the play and no low spot may let the tongue body reach the lug
+        date: '2026-11-29'
+      conditions: over the boss face annulus outside the bore and its relief, as printed, before assembly
+    - id: boss_height_px
+      property: boss_height
+      operator: between
+      value: [0.35, 0.38]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-015/IF-016 tongue body clearance of at least 0.35 mm (stack case); tongue 8.9 h11 (8.810 to 8.900) and fork gap 9.8 H11 (9.800 to 9.890), 
+          limits from cad-fits fits.py (ISO 286-1:2010)
+        reason: >-
+          With the boss face on the lug the tongue body stands off it by the boss height, so the height is at least 0.35 mm.
+          The tongue width and both boss heights must stay below the 9.800 mm fork minimum: 8.900 + 2 x 0.38 = 9.660 mm leaves at
+          least 0.14 mm axial play; at the modelled 0.35 mm height the play is 0.20 to 0.38 mm over the h11/H11 limits
+        date: '2026-11-29'
+      conditions: from tongue_side_px to boss_face_px, normal to the tongue side
+    - id: boss_width
+      property: boss_width
+      operator: between
+      value: [9.51, 9.66]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: tongue width 8.810 to 8.900 plus two boss heights of 0.35 to 0.38 mm, against the 9.800 to 9.890 mm fork gap
+        reason: >-
+          The across-boss width governs the axial play: 9.800 - 9.660 = 0.14 mm at the tightest limits and 9.890 - 9.510 = 0.38 mm
+          at the loosest, so the hanger never binds between the lugs
+        date: '2026-11-29'
+      conditions: across boss_face_px and boss_face_mx, centred on the hinge bore
+    finish: as printed, free of seam blobs and strings; put the slicer seam on the tongue faces, never on a boss face
+    inspection: boss_height_check
+    dimension_state: as_manufactured
+  - id: boss_face_mx
+    feature: boss_face_mx
+    role: running
+    interfaces: [IF-015]
+    requirements: [REQ-009]
+    criteria:
+    - id: boss_flatness_mx
+      property: flatness
+      operator: '<='
+      value: 0.03
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: the 0.35 to 0.38 mm boss height band of this part (boss_height_mx)
+        reason: the mirror of boss_flatness_px
+        date: '2026-11-25'
+      conditions: over the boss face annulus outside the bore and its relief, as printed, before assembly
+    - id: boss_height_mx
+      property: boss_height
+      operator: between
+      value: [0.35, 0.38]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-015/IF-016 tongue body clearance of at least 0.35 mm (stack case); tongue 8.9 h11 and fork gap 9.8 H11 (cad-fits fits.py, ISO 286-1:2010)
+        reason: the mirror of boss_height_px
+        date: '2026-11-29'
+      conditions: from tongue_side_mx to boss_face_mx, normal to the tongue side
+    finish: as printed, free of seam blobs and strings; put the slicer seam on the tongue faces, never on a boss face
+    inspection: boss_height_check
+    dimension_state: as_manufactured
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      decision: DR-037
+      rotation:
+        axis: [0, 1, 0]
+        angle_deg: 180
+      note: >-
+        Proposed at L2 by the designer for approval at the PARTS gate. Flipped: tongue tip on the bed, coupling face and both
+        magnet pockets facing up. The pockets print as vertical holes with clean walls and floors (no support inside a press
+        fit), and the coupling face is the top surface; iron it in the slicer so the tape shim sees a flat, smooth face whatever
+        the bed texture. The bush seat (L3 rework 2026-11-27) is horizontal: its floor, with the crush ribs, is the bottom of the hole as printed,
+        and its unloaded side (toward the plate) carries a truncated 45 deg relief, as does the stop hole behind the bush. The three ribs sit within 30 deg of
+        the floor (a rib further round would overhang more than 45 deg in this pose and no support reaches inside the seat); the roof sector is relief and
+        the hanging load presses the bush onto the floor ribs. Brim on the tongue tip. The thrust bosses (L3 rework) stand on
+        the tongue sides, which are vertical in this pose, so the boss height is an XY size of the print and the boss faces print as
+        vertical walls. Each boss outline carries a 45 deg relief toward the tongue tip (the bed side) and the tip chamfer runs on
+        over its rim, so no boss surface faces the bed at more than 45 deg and the bosses need no support.
+    supports:
+      strategy: reachable_noncritical
+      contact_regions:
+      - feature: plate_back
+      - feature: back_chamfer
+      material: ASA, the part material; supports start on the bed; the supports under the 45 deg back chamfers (back_chamfer) may also start on the tongue ledge
+        (tongue_ledge), a general-tolerance face, whose scars are scraped flat like the plate back
+      removal:
+        tools: [flush cutters, deburring blade]
+        access: the plate back faces the bed 9.7 mm above it and is open on all four sides around the tongue
+        path: break the supports off from the plate edges toward the tongue, then scrape the plate back
+      affected_surfaces:
+      - feature: plate_back
+      - feature: back_chamfer
+      finish: scrape the support scars on the plate back and its 45 deg back chamfers flat, no deeper than the scars; they carry no interface, but over the -20 
+        to +90 deg hinge range of DR-044 the ring lug ends clear the plate back by only 1.0 mm at 0 and +90 deg and their chamfer corners by about 0.76 mm near 
+        -20 deg (compaction study exact limits), so no scar may stay proud
+      start_regions:
+      - feature: tongue_ledge
+    post_processing:
+    - remove the plate-back supports and scrape the scars
+    - check that the magnet pockets and the coupling face are free of strings before bonding the magnets
+    - check that both thrust boss faces are free of seam blobs, strings and brim remains; never sand a boss face below its 0.35 mm height
+    - clear strings from the bush seat and the stop hole with a pin, then go/no-go the rib-tip circle before pressing the bush; never trim, sand or ream the 
+      crush ribs
+    inspection:
+    - id: coupling_face_flatness_check
+      feature: coupling_face
+      requirement: REQ-007
+      method: steel straightedge laid across the coupling face lengthwise, crosswise and on both diagonals; the 0.04 mm feeler leaf must not pass under it 
+        anywhere on the shim contact; as printed, before the magnets are bonded
+      instrument: steel straightedge and feeler gauge set
+      state: as_manufactured
+    - id: magnet_pocket_check
+      feature: magnet_pocket
+      requirement: REQ-007
+      method: 'clearance seat, not an ISO fit: gauge pins in each pocket down to the standoffs, the 10.10 mm pin enters (go), the 11.10 mm pin does not (no-go); then
+        measure each magnet to be bonded with the micrometer and dry-fit it: it drops onto the standoffs without force. A magnet above 10.10 mm or below 9.90 mm is
+        outside the assumed tolerance: recompute the gap before bonding'
+      instrument: gauge pins 10.10 and 11.10 mm, outside micrometer 0 to 25 mm
+      state: as_manufactured
+    - id: magnet_seat_depth_check
+      feature: magnet_standoff
+      requirement: REQ-007
+      method: depth from the coupling face to the standoff tops in each pocket, compared with the measured height of the magnets to be bonded; the seat must not
+        be shallower than the magnet
+      instrument: caliper depth rod or depth micrometer
+      state: as_manufactured
+    - id: bush_rib_tip_check
+      feature: crush_rib_tip
+      requirement: REQ-009
+      method: 'Before s-bush-press / m-bush-press, at room temperature: go/no-go of the rib-tip circle. The GO plug (7.02 mm) enters from the +x boss face past the
+        three rib lead-ins to the stop face without force (it rests on the three rib tips, the roof side is relief); the NO-GO plug (8.02 mm) stops on the rib lead-ins.
+        The three ribs have no opposite partner, so no diameter is read across them. A rib-tip circle above the criterion leaves the bush loose at its least size;
+        one below it overloads the ribs and the bush. Never trim, sand or ream the ribs.'
+      instrument: GO plug 7.02 mm and NO-GO plug 8.02 mm (turned or ground pins on a handle)
+      state: as_manufactured
+      criterion:
+        id: bush_rib_tip_gauge
+        property: diameter
+        operator: between
+        value: [7.023, 8.023]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: calculation
+          reference: GHA-0005 crush-rib bush seat (DR-042 rule, IF-027, IF-028)
+          reason: Rib-tip circle 7.523 with the +/-0.5 mm print band the user states (DR-042); the band of the bush_ribs critical surface
+    - id: bush_seat_check
+      feature: bush_seat
+      requirement: REQ-009
+      method: 'Before pressing, measure the relief bore between two ribs near the +x boss face in two clockings 90 deg apart; the largest bush (8.032 mm, assumed)
+        then passes it freely by hand and stops on the rib lead-ins'
+      instrument: inside calipers or bore gauge, outside micrometer on a spare bush
+      state: as_manufactured
+    - id: bush_stop_check
+      feature: bush_seat
+      requirement: REQ-009
+      method: 'Depth from the +x boss face to the stop face with a depth rod, 8.0 to 8.9 mm; after pressing, no light shows between the bush end and the stop face
+        (0.05 mm feeler does not enter) and the bush ends stand inside both tongue sides'
+      instrument: caliper depth rod, 0.05 mm feeler gauge
+      state: as_manufactured
+    - id: stop_bore_check
+      feature: stop_bore
+      requirement: REQ-009
+      method: 'Gauge pins through the stop hole from the -x boss face: the 5.50 mm pin enters (go), the 6.50 mm pin does not (no-go); the GHA-0103 shoulder then passes
+        through the hole and the pressed bush by hand'
+      instrument: gauge pins 5.50 and 6.50 mm, the GHA-0103 shoulder
+      state: as_manufactured
+    - id: tongue_width_check
+      feature: tongue_side_px
+      requirement: REQ-009
+      method: outside micrometer across the tongue sides (tongue_side_px to tongue_side_mx) in the strip between the thrust bosses and the plate back, 8.81 to 
+        8.90 mm
+      instrument: outside micrometer 0 to 25 mm
+      state: as_manufactured
+    - id: boss_height_check
+      feature: boss_face_px
+      requirement: REQ-009
+      method: 'hanger held on an angle plate over a surface plate with one tongue side up and level; dial test indicator zeroed on the tongue side beside the boss,
+        then read on the boss face at four points around the bore: each boss 0.35 to 0.38 mm proud; turn the hanger over and repeat on the other side'
+      instrument: dial test indicator 0.01 mm on a height stand, surface plate and angle plate
+      state: as_manufactured
+    - id: boss_flatness_check
+      feature: boss_face_px
+      requirement: REQ-009
+      method: 'same set-up as boss_height_check: sweep the indicator over the whole boss face annulus (at least eight points round the bore); the total reading on
+        each boss face at most 0.03 mm, and no seam blob, string or brim remains on either face'
+      instrument: dial test indicator 0.01 mm on a height stand, surface plate and angle plate
+      state: as_manufactured
+    - id: boss_width_check
+      feature: boss_face_px
+      requirement: REQ-009
+      method: outside micrometer across the two boss faces (boss_face_px to boss_face_mx), anvils centred on the bore, 9.51 to 9.66 mm; with the tongue width 
+        this confirms the axial play in the fork stays positive
+      instrument: outside micrometer 0 to 25 mm
+      state: as_manufactured
+    - id: plate_back_check
+      feature: plate_back
+      requirement: REQ-009
+      method: 'after the supports are off and the scars scraped: a straightedge across the plate back either side of the tongue shows no scar or blob standing proud
+        by more than 0.2 mm (the ring lug ends clear the plate back by 1.0 mm at 0 and +90 deg and their chamfer corners by about 0.76 mm near -20 deg); then, with
+        the hanger on the ring, swing it by hand from -20 to +90 deg: it swings free and never touches the lugs, the screw head or the washer'
+      instrument: steel straightedge and feeler gauge set
+      state: as_manufactured
+model_frame: part_local
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: coupling_face, role: plane}
+    B: {feature: bush_seat, role: axis}
+  coordinate_frame:
+    origin: {at: bush_seat}
+    z: {normal_to: A, toward: tongue_tip}
+    x: {parallel_to: B, toward: plate_end_px}
+  views:
+  - {id: bottom, kind: orthographic, normal_to: coupling_face}
+  - {id: front, kind: orthographic, normal_to: plate_side_my}
+  - {id: side, kind: orthographic, normal_to: plate_end_px}
+  - {id: section_a, kind: section, through: magnet_pocket, normal_axis: y}
+  features:
+    coupling_face: {size: general}
+    plate_back: {size: general}
+    back_chamfer: {size: general}
+    plate_end_px: {size: general}
+    plate_end_mx: {size: general}
+    plate_side_py: {size: general}
+    plate_side_my: {size: general}
+    magnet_pocket: {size: general, presentation: section}
+    magnet_standoff: {size: general, presentation: section}
+    standoff_side: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    tongue_side_px: {size: general}
+    tongue_side_mx: {size: general}
+    boss_face_px: {size: general}
+    boss_face_mx: {size: general}
+    boss_od: {size: general}
+    boss_relief: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    tongue_face_py: {size: general}
+    tongue_face_my: {size: general}
+    tongue_round: {size: general}
+    tongue_tip: {size: general}
+    tip_chamfer: {size: general, presentation: general_note}
+    bush_seat: {size: general}
+    crush_rib_tip: {size: general}
+    crush_rib_flank: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    crush_rib_foot: {size: general}
+    crush_rib_lead_in: {size: general}
+    stop_bore: {size: general}
+    bore_relief: {profile: controlled_model, profile_tolerance_mm: 0.4}
+    relief_roof: {size: general}
+    stop_relief_roof: {size: general}
+    tongue_ledge: {size: general}
+  dimensions:
+  - id: plate_thickness
+    operation: thickness
+    features: [coupling_face, plate_back]
+  - id: seat_depth
+    operation: plane_separation
+    features: [coupling_face, magnet_standoff]
+    tolerance:
+      deviation_mm: [0.0, 0.1]
+    presentation: section
+  - id: pocket_depth
+    operation: depth
+    features: [magnet_pocket]
+    tolerance:
+      deviation_mm: [0.0, 0.1]
+    presentation: section
+  - id: pocket_diameter
+    operation: diameter
+    features: [magnet_pocket]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+    presentation: section
+  - id: floor_web
+    operation: thickness
+    features: [plate_back, magnet_pocket]
+    presentation: section
+  - id: tongue_width
+    operation: width
+    features: [tongue_side_mx, tongue_side_px]
+    tolerance:
+      deviation_mm: [-0.09, 0.0]
+  - id: tongue_thickness
+    operation: width
+    features: [tongue_face_my, tongue_face_py]
+  - id: boss_height_px
+    operation: plane_separation
+    features: [tongue_side_px, boss_face_px]
+    tolerance:
+      deviation_mm: [0.0, 0.03]
+  - id: boss_height_mx
+    operation: plane_separation
+    features: [tongue_side_mx, boss_face_mx]
+    tolerance:
+      deviation_mm: [0.0, 0.03]
+  - id: boss_width
+    operation: length
+    features: [boss_od]
+    tolerance:
+      deviation_mm: [-0.09, 0.06]
+  - id: rib_tip_radius
+    operation: radius
+    features: [crush_rib_tip]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: seat_relief_diameter
+    operation: diameter
+    features: [bush_seat]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: stop_hole_diameter
+    operation: diameter
+    features: [stop_bore]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: ledge_thickness
+    operation: thickness
+    features: [boss_face_mx, bush_seat]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: stop_depth
+    operation: depth
+    features: [bush_seat]
+    presentation: section
+    tolerance:
+      deviation_mm: [-0.4, 0.5]
+  geometric_tolerances:
+  - id: coupling_flatness
+    characteristic: flatness
+    features: [coupling_face]
+    zone_mm: 0.04
+  - id: boss_flatness
+    characteristic: flatness
+    features: [boss_face_px, boss_face_mx]
+    zone_mm: 0.03
+  edges:
+    external: [-0.3, 0.1]
+    internal: [0.0, 0.3]
+  surface_texture: {open: 'no basis for a value yet; the as-printed texture of the owner''s H2D with the chosen ASA is not measured, and the coupling face is ironed
+      in the slicer'}
+  notes:
+  - {kind: finish, text: 'As printed. Iron the coupling face in the slicer. Remove the plate-back supports and scrape the plate back and its back chamfers flat. Before
+      bonding the magnets, clear strings from the magnet pockets and the coupling face. Place the slicer seam on the tongue faces, never on a thrust boss face; the
+      two boss faces are running faces on the ring fork lugs and stay free of seam blobs, strings and brim remains.'}
+  - {kind: process, text: 'FDM on the owner''s Bambu Lab H2D (capability bambu_h2d_owner), print pose per the approved route orientation (DR-037) with the tongue
+      tip on the bed and the coupling face up, brim on the tongue tip, supports from the bed under the plate back only.'}
+  - {kind: material, text: 'ASA, generic unfilled (material profile asa_generic_fdm); the filament brand and grade are not selected (Q-018).'}
+  - {kind: inspection, text: 'All dimensions apply as printed. The magnet pockets are clearance seats for the epoxy bond with their own limits, not ISO fits. The
+      bush seat has no ISO class either: the rib-tip circle, the relief bore, the stop hole and the stop depth carry the +/-0.5 mm print band (DR-042), the bush limits
+      being assumptions (GHA-0118). The pocket limits, the seat depth and the coupling face flatness are desired limits; the printer has no calibration yet, so the
+      first-article inspections of the route decide acceptance.'}
+  - {kind: general, text: 'One print serves classes S and M (occurrences hanger-s and hanger-m). The bond-line standoff sides, the bush seat and stop hole relief
+      flanks, the crush-rib flanks and the thrust boss relief flanks are defined by the model within their profile tolerance. The bronze bush GHA-0118 is pressed
+      into the seat from the +x boss face until it stands on the stop face (IF-027, IF-028); never ream the seat or the ribs.'}

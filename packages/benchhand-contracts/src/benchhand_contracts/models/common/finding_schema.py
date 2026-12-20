@@ -35,13 +35,14 @@ class FindingArgument(ContractModel):
     """
 
 
-class BenchhandFinding(ContractModel):
+class Finding(ContractModel):
     """
     One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand finding",
         populate_by_name=True,
     )
     code: Annotated[str, Field(pattern="^[a-z][a-z0-9]*(\\.[a-z0-9_]+)+$")]

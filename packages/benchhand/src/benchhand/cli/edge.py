@@ -22,6 +22,8 @@ from __future__ import annotations
 import errno
 import json
 import os
+import re
+import shutil
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -30,14 +32,17 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
+import benchhand_core
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
-from benchhand_contracts.models.tool.registry_schema import BenchhandToolRegistryProvisional
+from benchhand_contracts.models.server.project_open_schema import BindingSource
+from benchhand_contracts.models.tool import registry_schema
+from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
+    CLI_DISPLAY,
     REGISTRY,
-    SETTINGS_LIMIT_NOT_APPLIED,
     ResolvedLimits,
     limit_refusals,
     resolve_limits,
@@ -53,20 +58,29 @@ from benchhand_core.middleware import (
     CallContext,
     CallState,
     Chain,
+    ChainSlots,
     Envelope,
     InputModelMissing,
+    JobServicePort,
     NamedRoot,
+    NoJobService,
+    OneShotSession,
+    ProjectBinding,
+    ProjectSession,
     RegistryRefused,
     Surface,
     ToolRegistry,
     build_chain,
 )
+from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
+from benchhand_core.providers import InputRoots, ProviderHost, discovery
+from benchhand_core.providers.environments.builder import EnvironmentBuilder
+from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
-import benchhand
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -84,16 +98,21 @@ PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
-CONFIG_REPORTERS = frozenset({"doctor"})
-"""The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076). Every
-other command is refused when a file that exists gave no layer (``require_readable_settings``), sets a limit to a
-value that can't be applied (``require_known_limits``) or has a limit in force at a value other than its default
-(``require_default_limits``, ``STUB(bhn-ut5o)``), and prints any other finding on stderr and goes on. Each check
-tells a reporter by ``reports_config``, the one rule."""
-LIMITLESS_COMMANDS = frozenset({"version"})
-"""The commands that read no limit, so a limit's value in force never reaches them: ``require_default_limits`` lets
-them run with a limit raised. The invalid-value gate (``require_known_limits``) still refuses them (``STUB(bhn-ut5o)``:
-every command not listed here reads every limit until its consumers read their resolved value)."""
+CONFIG_REPORTERS = frozenset({("doctor",)})
+"""The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
+its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
+exists gave no layer (``require_readable_settings``) or sets a limit to a value that can't be applied
+(``require_known_limits``), and prints any other finding on stderr and goes on. Each check tells a reporter by
+``reports_config``, the one rule. Each name is a core command's (``cli.app.CORE_COMMANDS``), which no provider is
+mounted under, so the path names the core command whenever the parser resolves it."""
+LIMIT_OPTION = "--limit"
+LIMIT_USAGE = "--limit takes NAME=VALUE, a limit's name and a whole number, given once per limit"
+"""Fixed text of the usage error of a malformed ``--limit`` (FR-064, FR-073); it never quotes the value given."""
+_LIMIT_VALUE = re.compile(r"([+-]?)([0-9]+)")
+_LIMIT_DIGITS = 18
+_LIMIT_BEYOND = 10**_LIMIT_DIGITS
+"""A whole number of more digits than this (zeros before the first other digit not counted) is read as ±this bound, far
+past every limit's ceiling, so it is out of range with no unbounded integer conversion (FR-073)."""
 
 ProjectOption = Annotated[
     Path | None,
@@ -105,6 +124,27 @@ ProjectOption = Annotated[
 ]
 """The ``--project DIR`` option of a command that works on a project. ``main()`` reads the same option before
 the command runs; the command passes its value to ``Edge.require_project``."""
+LimitOption = Annotated[
+    list[str] | None,
+    typer.Option(
+        LIMIT_OPTION,
+        metavar="NAME=VALUE",
+        help="Set a limit for this run only, such as chain.max_arguments_bytes=4096; give it once per limit.",
+    ),
+]
+"""The ``--limit NAME=VALUE`` option every command takes, more than once (spec 009, FR-072). ``main()`` reads it
+before the command runs, so the command itself ignores the value: it is in force through ``Edge.limits``."""
+JSON_OPTION = "--json"
+JsonOption = Annotated[
+    bool,
+    typer.Option(
+        JSON_OPTION, help="Print the result as one JSON envelope on stdout, and nothing else there."
+    ),
+]
+"""The ``--json`` option of a command that prints an envelope (spec 009, FR-007, FR-008). ``main()`` reads the
+parsed value of the command that runs before it builds the edge, as an edge failure before dispatch prints an
+envelope only for a command that has this option and was given it (FR-064); the command passes its value to
+``print_envelope``. A word spelled ``--json`` that is an option's value or an argument after ``--`` is not it."""
 
 
 class EdgeFailed(Exception):
@@ -113,6 +153,11 @@ class EdgeFailed(Exception):
     def __init__(self, findings: Sequence[Finding], message: str) -> None:
         self.findings = [finding.model_copy(deep=True) for finding in findings]
         super().__init__(message)
+
+
+class UsageFailed(EdgeFailed):
+    """The command line is wrong, such as a malformed ``--limit``: a usage error by FR-064, whose stdout is empty
+    in both modes, unlike another edge failure, which prints an envelope with ``--json``."""
 
 
 @dataclass(frozen=True)
@@ -124,23 +169,39 @@ class Host:
     """The platform's user configuration directory for benchhand, the folder of the ``user-config`` root."""
     home: Path | None
     package_dir: Path
-    """The installed ``benchhand`` package, the folder of the ``package`` root."""
+    """The installed ``benchhand_core`` package, the folder of the ``package`` root: its guides and the manifests and
+    locks of the built-in providers, which are its package data (spec 010, FR-042)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
-    """The process environment, read only for ``BENCHHAND_STATE_DIR``, once, when the edge is built."""
+    """The process environment, read for ``BENCHHAND_STATE_DIR`` and ``BENCHHAND_CACHE_DIR``, once, when the edge is
+    built."""
+    provider_dir: Path | None = None
+    """The site-packages folder an installed provider's manifest must lie under, the folder of the ``provider`` root
+    (spec 011, FR-065), or None: then no installed provider is read."""
+    uv: str | None = None
+    """The ``uv`` program the environment builder runs, found once as an absolute path, or None: then no ``uv``
+    provider is started."""
+
+    def resolved_home(self) -> Path | None:
+        """The home folder with links resolved, as the loader labels a path under it and the text output shows it
+        as ``~`` (FR-065), or None when the host has none."""
+        return None if self.home is None else _resolved(self.home)
 
     @classmethod
     def current(cls) -> Host:
-        """This process's host: the working directory, the platform's folders, the shipped flags file and the
-        process environment."""
+        """This process's host: the working directory, the platform's folders, the shipped flags file, the process
+        environment, the server environment's site-packages, where discovery looks for an installed provider's
+        manifest (its first, the pure-Python one), and the ``uv`` on ``PATH``, made absolute."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
             home=Path.home(),
-            package_dir=Path(benchhand.__file__).parent,
+            package_dir=Path(benchhand_core.__file__).parent,
             flag_provider=file_provider,
             environ=os.environ,
+            provider_dir=discovery.provider_roots()[0],
+            uv=_absolute(shutil.which("uv", path=os.environ.get("PATH"))),
         )
 
 
@@ -148,12 +209,31 @@ class Host:
 class EdgeInputs:
     """What a body factory may bind into a tool body: the decisions and the configuration of this run, never
     the host. The configuration files are each file the loader read, user file first, with the digest of the
-    bytes it parsed, including a file it couldn't use (critique C7)."""
+    bytes it parsed, including a file it couldn't use (critique C7). ``yaml_max_bytes`` is the value of
+    ``record.yaml_max_bytes`` the run resolved, which the wiring puts in force around each built body.
+
+    ``session`` is the run's one-shot session, bound at start to the project the run resolved, or never, and
+    ``bind`` changes nothing after start (spec 014, FR-019). ``jobs`` is the job port of a run with no job thread,
+    which refuses every operation (``STUB(bhn-3ca0.1)``: the job thread port lands with the job bodies)."""
 
     flags: FlagDecisions
     config_files: tuple[ConfigRead, ...]
     project_root: Path | None
+    yaml_max_bytes: int | None
+    limits: ResolvedLimits
+    """Each registered limit's value in force, ``--limit`` values included (``config.list`` and ``config.get``)."""
+    home: Path | None
+    """The home folder the user's file is shown below as ``~`` (FR-065)."""
+    config_findings: tuple[Finding, ...]
+    """Each finding the loader made about a configuration file, which ``doctor`` reports as its ``config`` check."""
+    environ: Mapping[str, str]
+    """The process environment the host gave, which ``doctor`` looks programs up in."""
     _config: BenchhandConfig
+    session: ProjectSession
+    jobs: JobServicePort = field(default_factory=NoJobService)
+    providers: ProviderHost | None = None
+    """The run's provider host, whose inspection the CLI mounts the providers' subcommands from and whose lease
+    each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -192,7 +272,8 @@ class Edge:
     loaded: LoadedConfig[BenchhandConfig]
     limits: ResolvedLimits
     """Each registered limit's value in force from the user's and the project's file, and a finding for each value
-    refused (FR-072, FR-073). No ``--limit`` layer yet (bhn-ut5o)."""
+    refused (FR-072, FR-073), over the user's file, the project's file and the run's ``--limit`` values. The chain
+    reads its own bounds from it (``_slots``); a command that reads another limit reads it here, never its default."""
     project_given: Path | None
     """The ``--project`` value of the command line, or None."""
     project_root: Path | None
@@ -200,39 +281,50 @@ class Edge:
     user_config_root: Path
     package_root: Path
     provider_root: Path | None
+    home: Path | None
+    """The host's home folder, resolved, which every human-readable output shows as ``~`` (FR-065), or None."""
     state_dir: Path | None
     """The user state directory from ``BENCHHAND_STATE_DIR``, or None for the platform's user state folder (spec
     011, FR-045)."""
     registry: ToolRegistry
     chain: Chain
     benchhand_version: str
+    providers: ProviderHost | None = None
+    """The run's provider host, or None outside a project. ``main()`` closes it when the command is done."""
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
 
-    def context(self) -> CallContext:
-        """The context of one call from this run, with its own call id."""
+    def context(self, surface: Surface = Surface.cli) -> CallContext:
+        """The context of one call from this run, with its own call id, on ``surface``: ``cli`` for a command, and
+        ``debug`` for ``debug call``, which calls as an MCP client does."""
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
             call_id=uuid.uuid4().hex,
             benchhand_version=self.benchhand_version,
-            surface=Surface.cli,
+            surface=surface,
             user_config_root=self.user_config_root,
             package_root=self.package_root,
             provider_root=self.provider_root,
             state_dir=self.state_dir,
         )
 
-    def call(self, tool_name: str, raw_arguments: bytes) -> Envelope:
-        """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain (spec 011, FR-022)."""
-        return self.chain.call(tool_name, raw_arguments, self.context())
+    def call(self, tool_name: str, raw_arguments: bytes, *, surface: Surface = Surface.cli) -> Envelope:
+        """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain on ``surface`` (spec 011,
+        FR-022)."""
+        return self.chain.call(tool_name, raw_arguments, self.context(surface))
+
+    def check_project_given(self, given: Path | None) -> None:
+        """A usage error when ``given`` isn't the ``--project`` value ``main()`` read, so a command never runs on a
+        project the edge didn't resolve."""
+        if given != self.project_given:
+            raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
 
     def require_project(self, given: Path | None) -> Path:
         """The project root for a command that works on a project, whose ``--project`` value is ``given``. Outside
         a project, print the refusal with its fix and exit 1 (FR-011). A value that isn't the one ``main()`` read
         is a usage error, so a command never runs on a project the edge didn't resolve."""
-        if given != self.project_given:
-            raise typer.BadParameter(f"{PROJECT_OPTION}: give it once, as {PROJECT_OPTION} DIR")
+        self.check_project_given(given)
         if self.project_root is None:
             where = "the folder given" if given is not None else "the working directory"
             typer.echo(
@@ -249,9 +341,17 @@ class Invocation:
 
     project: Path | None
     """The ``--project`` value of the command that runs, or None."""
+    limits: tuple[str, ...]
+    """Each ``--limit`` value of the command line, as given."""
     help: bool
     """Whether a command's ``--help`` was given, or a group that shows its help when given nothing was given
     nothing: no command runs, so the edge isn't built."""
+    json: bool = False
+    """Whether the command that runs has the ``--json`` option and was given it, as the parser read it."""
+    command: tuple[str, ...] = ()
+    """The path of the command that runs, as the parser resolved it, the root's name left out, such as
+    ``("config", "get")``: empty when the parser refused the command line or resolved no command, such as for a
+    word that names none."""
 
 
 def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
@@ -262,11 +362,28 @@ def read_invocation(app: typer.Typer, argv: Sequence[str]) -> Invocation:
     try:
         parsed = _parse(typer.main.get_command(app), list(argv))
     except typer.TyperException:
-        return Invocation(project=None, help=False)
+        return Invocation(project=None, limits=(), help=False)
     project = _project_of(ctx for ctx, _ in reversed(parsed))
     last, words = parsed[-1]
     asks_help = any(_help_given(ctx) for ctx, _ in parsed) or (last.command.no_args_is_help and not words)
-    return Invocation(project=project, help=asks_help)
+    return Invocation(
+        project=project,
+        limits=_limits_of(ctx for ctx, _ in parsed),
+        help=asks_help,
+        json=_json_of(ctx for ctx, _ in reversed(parsed)),
+        command=tuple(ctx.info_name or "" for ctx, _ in parsed[1:]),
+    )
+
+
+def _json_of(contexts: Iterable[Context]) -> bool:
+    """Whether the first of ``contexts`` whose command has the ``--json`` option was given it. The parser decides,
+    so a word spelled ``--json`` that is another option's value or follows ``--`` is not the option, and a
+    command with no such option never asks for JSON."""
+    for ctx in contexts:
+        option = next((param for param in ctx.command.params if JSON_OPTION in param.opts), None)
+        if option is not None and option.name is not None:
+            return bool(ctx.params.get(option.name))
+    return False
 
 
 def _project_of(contexts: Iterable[Context]) -> Path | None:
@@ -277,6 +394,43 @@ def _project_of(contexts: Iterable[Context]) -> Path | None:
             value = ctx.params.get(option.name)
             return None if value is None else Path(value)
     return None
+
+
+def _limits_of(contexts: Iterable[Context]) -> tuple[str, ...]:
+    """Each ``--limit`` value that the parser read for ``contexts``, in the order given."""
+    found: list[str] = []
+    for ctx in contexts:
+        option = next((param for param in ctx.command.params if LIMIT_OPTION in param.opts), None)
+        if option is not None and option.name is not None:
+            found.extend(ctx.params.get(option.name) or ())
+    return tuple(found)
+
+
+def _limit_number(sign: str, digits: str) -> int:
+    """The whole number of `sign` and `digits`, without converting a digit string past the bound."""
+    stripped = digits.lstrip("0") or "0"
+    magnitude = _LIMIT_BEYOND if len(stripped) > _LIMIT_DIGITS else int(stripped)
+    return -magnitude if sign == "-" else magnitude
+
+
+def parse_limit_number(text: str) -> int | None:
+    """The whole number ``text`` writes, or None when it isn't one: an optional sign and digits, as ``--limit``
+    takes it. A number of more than ``_LIMIT_DIGITS`` digits is read as the bound, so it is out of every range."""
+    match = _LIMIT_VALUE.fullmatch(text)
+    return None if match is None else _limit_number(match.group(1), match.group(2))
+
+
+def parse_limit_options(given: Sequence[str]) -> dict[str, int]:
+    """The ``--limit NAME=VALUE`` values of ``given`` by name. Raises ``UsageFailed``, a usage error by FR-064, for a
+    value with no name or no whole number, and for a name given twice. The text never quotes a value."""
+    limits: dict[str, int] = {}
+    for item in given:
+        name, _, number = item.partition("=")
+        parsed = parse_limit_number(number)
+        if not name or parsed is None or name in limits:
+            raise UsageFailed([], LIMIT_USAGE)
+        limits[name] = parsed
+    return limits
 
 
 def _parse(command: Command, args: list[str]) -> list[tuple[Context, list[str]]]:
@@ -311,8 +465,9 @@ def resolve_project(given: Path | None, cwd: Path) -> Path | None:
         return None
 
 
-def build_edge(given: Path | None, host: Host) -> Edge:
-    """Build the run's edge from the command line's ``--project`` value ``given`` and ``host``: decide every
+def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | None = None) -> Edge:
+    """Build the run's edge from the command line's ``--project`` value ``given``, its ``--limit`` values
+    ``cli_limits`` by name and ``host``: decide every
     flag once, resolve the project, load the configuration and have the chain package bind the tool bodies and
     build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when
     ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
@@ -324,17 +479,32 @@ def build_edge(given: Path | None, host: Host) -> Edge:
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,
         project_file=None if project is None else project / CONFIG_FILE,
-        home=None if host.home is None else _resolved(host.home),
+        home=host.resolved_home(),
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
-    limits = resolve_limits(loaded.layers)
+    limits = resolve_limits(loaded.layers, cli_limits)
+    package_root = _resolved(host.package_dir)
+    roots = InputRoots(
+        project=project,
+        user_config=user_config_root,
+        package=package_root,
+        provider=None if host.provider_dir is None else _resolved(host.provider_dir),
+    )
+    providers = _provider_host(loaded, roots, host, limits)
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
         project_root=project,
+        yaml_max_bytes=limits.values["record.yaml_max_bytes"].value,
+        limits=limits,
+        home=paths.home,
+        config_findings=tuple(loaded.findings),
+        environ=host.environ,
         _config=loaded.config,
+        session=_one_shot_session(project, given),
+        providers=providers,
     )
-    registry, chain = _chain(inputs, host.registry_folder)
+    registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
         flags=decisions,
         loaded=loaded,
@@ -342,14 +512,72 @@ def build_edge(given: Path | None, host: Host) -> Edge:
         project_given=given,
         project_root=project,
         user_config_root=user_config_root,
-        package_root=_resolved(host.package_dir),
-        # STUB(bhn-cy83.1): no spec names the installed-provider root folder yet, so the provider root holds none.
-        provider_root=None,
+        package_root=package_root,
+        provider_root=roots.provider,
+        home=host.resolved_home(),
         state_dir=state_dir,
         registry=registry,
         chain=chain,
         benchhand_version=version(APP_NAME),
+        providers=providers,
     )
+
+
+def _provider_host(
+    loaded: LoadedConfig[BenchhandConfig], roots: InputRoots, host: Host, limits: ResolvedLimits
+) -> ProviderHost | None:
+    """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
+    roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
+    with none mounts no provider subcommand. Discovery reads an installed provider's manifest only under the
+    ``provider`` root, the folder the opener holds it to, and none when the run has no such root. The host's
+    environment builder (``_builder``) builds a ``uv`` provider's environment. Discovery runs when the host is first
+    asked, and starts nothing (FR-074)."""
+    if roots.project is None:
+        return None
+    installed = [] if roots.provider is None else [roots.provider]
+    return ProviderHost(
+        loaded,
+        project_root=roots.project,
+        roots=installed,
+        builder=_builder(host, limits),
+        input_roots=roots,
+    )
+
+
+def _builder(host: Host, limits: ResolvedLimits) -> EnvironmentBuilder | None:
+    """The environment builder of the run's provider host: the host's ``uv``, the user cache folder of
+    ``BENCHHAND_CACHE_DIR`` or the platform's with its links resolved, which the tool body checks before any build,
+    and the limits the run resolved. None when the host has no ``uv``, or when ``BENCHHAND_CACHE_DIR`` can't name the
+    cache: no ``uv`` provider is started then, and the tool body refuses the call with the cache's own finding first
+    (spec 010, FR-030, FR-075; A-3)."""
+    if host.uv is None:
+        return None
+    try:
+        cache = _resolved(cache_root(host.environ))
+    except CacheDirRefused:
+        return None
+
+    def value(name: str) -> int:
+        return limits.values[name].value
+
+    return EnvironmentBuilder(
+        host.uv,
+        cache,
+        build_timeout_s=value("providers.build_timeout_s"),
+        lock_wait_s=value("providers.build_lock_wait_s"),
+        download_timeout_s=value("providers.download_timeout_s"),
+        download_max_bytes=value("providers.download_max_bytes"),
+        tail_bytes=value("providers.stderr_tail_bytes"),
+    )
+
+
+def _one_shot_session(project: Path | None, given: Path | None) -> OneShotSession:
+    """The run's session: bound at start to ``project``, by the ``--project`` option when ``given`` names it and
+    else by the working directory, or never bound outside a project (spec 014, FR-019)."""
+    if project is None:
+        return OneShotSession(None)
+    source = BindingSource.option if given is not None else BindingSource.working_directory
+    return OneShotSession(ProjectBinding(project, source.value))
 
 
 def _state_dir(environ: Mapping[str, str]) -> Path | None:
@@ -360,7 +588,27 @@ def _state_dir(environ: Mapping[str, str]) -> Path | None:
         raise EdgeFailed([refused.finding], "the user state directory is refused") from None
 
 
-def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain]:
+def _slots(limits: ResolvedLimits, providers: ProviderHost | None = None) -> ChainSlots:
+    """The chain's limits in force: the bounds on a call's arguments, the audit's retention and rotation, and the
+    bound on a result the MCP surface sends (spec 008 FR-037), and the provider host the provenance step asks for
+    the providers a call used (spec 010, FR-066)."""
+
+    def value(name: str) -> int:
+        return limits.values[name].value
+
+    return ChainSlots(
+        arguments=ArgumentBounds(
+            max_bytes=value("chain.max_arguments_bytes"), max_depth=value("chain.max_arguments_depth")
+        ),
+        audit=AuditSettings(
+            retention_days=value("audit.retention_days"), rotate_bytes=value("audit.rotate_bytes")
+        ),
+        result_bound=value("envelope.result_bound_bytes"),
+        providers=providers,
+    )
+
+
+def _chain(inputs: EdgeInputs, folder: Traversable, slots: ChainSlots) -> tuple[ToolRegistry, Chain]:
     """The registry and chain ``build_chain`` builds over ``inputs``, each failure mapped to ``EdgeFailed``."""
     try:
         _require_object_schemas(folder)
@@ -369,6 +617,7 @@ def _chain(inputs: EdgeInputs, folder: Traversable) -> tuple[ToolRegistry, Chain
             defined_flags={flag.key for flag in FLAGS},
             enabled_flags=inputs.flags.enabled,
             folder=folder,
+            slots=slots,
         )
     except RegistryRefused as refused:
         raise EdgeFailed(refused.findings, "the tool registry refused to load") from None
@@ -391,11 +640,17 @@ def _errno_name(error: OSError) -> str:
 def _require_object_schemas(folder: Traversable) -> None:
     """Raise ``ValueError`` when a bundled schema the registry in ``folder`` names isn't a JSON object, before
     the registry reads a field of it."""
-    registry = BenchhandToolRegistryProvisional.model_validate_json((folder / REGISTRY_FILE).read_bytes())
+    registry = registry_schema.ToolRegistry.model_validate_json((folder / REGISTRY_FILE).read_bytes())
     for entry in registry.tools:
         for name in (entry.input_schema, entry.output_schema):
             if not isinstance(json.loads((folder / name).read_bytes()), dict):
                 raise ValueError("a bundled schema is not a JSON object")
+
+
+def _absolute(program: str | None) -> str | None:
+    """``program``, as ``shutil.which`` found it, made absolute against the working directory of the lookup, so a
+    ``PATH`` entry that is relative still names it when a build runs it in another folder; None stays None."""
+    return None if program is None else os.path.abspath(program)
 
 
 def _resolved(folder: Path) -> Path:
@@ -403,24 +658,21 @@ def _resolved(folder: Path) -> Path:
     return Path(os.path.realpath(folder))
 
 
-def command_word(argv: Sequence[str]) -> str | None:
-    """The first word of ``argv`` that isn't an option: the command."""
-    return next((word for word in argv if not word.startswith("-")), None)
+def reports_config(command: Sequence[str]) -> bool:
+    """Whether ``command``, the path of the command that runs as the parser resolved it (``Invocation.command``), is
+    a config reporter (``CONFIG_REPORTERS``), which reports each configuration finding and each limit's value in
+    force itself and goes on, so no settings check of the edge refuses it. It is never told by a word of the command
+    line: a word that names no command resolves to no path, and gets no exemption."""
+    return tuple(command) in CONFIG_REPORTERS
 
 
-def reports_config(argv: Sequence[str]) -> bool:
-    """Whether the command of ``argv`` is a config reporter (``CONFIG_REPORTERS``), which reports each configuration
-    finding and each limit's value in force itself and goes on, so no settings check of the edge refuses it."""
-    return command_word(argv) in CONFIG_REPORTERS
-
-
-def print_config_findings(edge: Edge, argv: Sequence[str]) -> None:
+def print_config_findings(edge: Edge, command: Sequence[str]) -> None:
     """Print each configuration finding on stderr, unless the command reports it itself (FR-063), then each limit
     finding of the registry; the command goes on with the value in force. A limit value the loader or
     the registry refused never gets here: ``require_known_limits`` refuses the command first (FR-073). The line
     is fixed text with the finding's code and which file it is in: never a host path, a value or an error string
     from the system (FR-065)."""
-    if reports_config(argv):
+    if reports_config(command):
         return
     _print_load_findings(edge.loaded.findings)
     _print_limit_findings(edge.limits.findings)
@@ -469,24 +721,22 @@ def _whose(finding: Finding) -> str:
     return "project's" if finding.path is not None else "user's"
 
 
-LIMIT_NOT_APPLIED_MESSAGE = "a limit is set to a value benchhand can't apply yet"
-"""Fixed text of the refusal of a run whose limits aren't all at their defaults."""
-
 UNREADABLE_SETTINGS_MESSAGE = (
     "a benchhand.toml that exists can't be read, parsed or checked, so the settings in it can't be known"
 )
 """Fixed text of the refusal of a run whose user or project file exists and gave the loader no layer."""
 
 
-def require_readable_settings(edge: Edge, argv: Sequence[str]) -> None:
+def require_readable_settings(edge: Edge, command: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` with the loader's own finding when the user's or the project's ``benchhand.toml`` exists
     and gave no layer (``LoadedConfig.unusable``): it can't be read (``settings.unreadable``), it is a link out of
     its folder, which the loader refuses before it reads (``settings.outside_roots``), it isn't UTF-8 text or valid
     TOML (``settings.parse_error``), or it can't be checked as a whole (``settings.invalid_value``). Each leaves
     every setting the file may set unknown, a limit the user lowered there included, so only a missing file gives
     the defaults (spec 009, FR-061, FR-063, FR-065; PR #184 review r5, P1, lead ruling 2026-12-05). The finding names the file alone, never its
-    text. The config reporter, ``doctor``, is exempt: it reports each finding itself."""
-    if reports_config(argv):
+    text. The config reporter, ``doctor``, is exempt when it is the ``command`` that runs (``reports_config``): it
+    reports each finding itself."""
+    if reports_config(command):
         return
     unusable = edge.loaded.unusable
     if unusable:
@@ -499,49 +749,31 @@ LIMIT_SETTINGS_MESSAGE = (
 """Fixed text of the refusal of a run whose settings set a limit it reads to a value that can't be applied."""
 
 
-def require_known_limits(edge: Edge, argv: Sequence[str]) -> None:
+def require_known_limits(edge: Edge, command: Sequence[str]) -> None:
     """Raise ``EdgeFailed`` when the user's or the project's file sets a registered limit to a value that can't be
     applied, by the one rule every reader of a limit refuses by (``config.limit_refusals``; spec 009, FR-073, owner
     ruling REFUSE of 2026-12-05): a value of the wrong type, one the contract check pruned, or one
-    out of its range. Today every command reads every limit, through ``require_default_limits``, so any such value
-    refuses it, journal bounds included; when ``config get`` / ``config set`` land (bhn-4fhw), they pass only the
-    limits they read to ``limit_refusals`` (FR-075). The findings are the loader's or the resolver's own,
+    out of its range. Every command reads every limit today, so any such value refuses it, journal bounds included,
+    and so do ``config get`` and ``config set`` (they could pass only the limits they read to
+    ``limit_refusals``, FR-075). The findings are the loader's or the resolver's own,
     each naming the file and the key and never the value, so no run takes the layer below for a limit a file set.
-    The config reporter, ``doctor``, is exempt: it reports each finding itself and goes on. A file that exists and
-    gave the loader no layer is refused earlier, by ``require_readable_settings``."""
-    if reports_config(argv):
+    The config reporter, ``doctor``, is exempt when it is the ``command`` that runs (``reports_config``): it reports
+    each finding itself and goes on. A file that exists and gave the loader no layer is refused earlier, by
+    ``require_readable_settings``."""
+    if reports_config(command):
         return
     refusals = limit_refusals(edge.loaded.layers, edge.limits, edge.limits.values)
     if refusals:
         raise EdgeFailed(refusals, LIMIT_SETTINGS_MESSAGE)
 
 
-def require_default_limits(edge: Edge, argv: Sequence[str]) -> None:
-    """Raise ``EdgeFailed`` when a limit's value in force isn't its entry's default, with one
-    ``settings.limit_not_applied`` finding per such limit, naming only the limit. The config reporter, ``doctor``,
-    is exempt, by the same rule as every other settings check (``reports_config``): it shows each limit's value in
-    force and each layer's finding and goes on (spec 009, FR-073, FR-076; PR #210 review r1, P1). A command in
-    ``LIMITLESS_COMMANDS``, such as ``version``, reads no limit and is exempt too."""
-    # STUB(bhn-ut5o): each consumer reads its entry's default, not its resolved value, so a run that sets a limit
-    # is refused rather than run with a value it would silently ignore. This check goes when the consumers read it.
-    # The reporter runs no consumer today. Doctor's probes use the fixed bounds of benchhand_core.env.limits.
-    if reports_config(argv) or command_word(argv) in LIMITLESS_COMMANDS:
-        return
-    defaults = {entry.name: entry.default for entry in REGISTRY.entries()}
-    changed = sorted(name for name, value in edge.limits.values.items() if value.value != defaults[name])
-    if changed:
-        raise EdgeFailed([_not_applied(name) for name in changed], LIMIT_NOT_APPLIED_MESSAGE)
-
-
-def _not_applied(name: str) -> Finding:
-    return Finding.model_validate(
-        {
-            "code": SETTINGS_LIMIT_NOT_APPLIED,
-            "severity": "error",
-            "subject": CONFIG_FILE,
-            "message": f"the limit {name} can't be changed from its default yet",
-        }
-    )
+def require_valid_cli_limits(edge: Edge) -> None:
+    """Raise ``UsageFailed``, a usage error by FR-064, with the resolver's own finding for each ``--limit`` that
+    names no limit (``settings.limit_unknown``) or is out of its range (``settings.limit_out_of_range``). It holds
+    for every command, ``doctor`` included, and runs before any call. The finding never quotes the value."""
+    refused = [finding for finding in edge.limits.findings if finding.subject == CLI_DISPLAY]
+    if refused:
+        raise UsageFailed(refused, f"{LIMIT_OPTION} can't be used")
 
 
 def _print_with_fix(finding: Finding) -> None:

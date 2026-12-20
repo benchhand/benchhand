@@ -33,6 +33,7 @@ from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
     check_contained,
+    contained_name,
     open_contained,
 )
 from benchhand_core.middleware.descriptors import ToolDescriptor
@@ -41,6 +42,7 @@ from benchhand_core.record.finding import Finding
 if TYPE_CHECKING:
     from collections.abc import Buffer, Callable
 
+    from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
 
 JsonObject = dict[str, Any]
@@ -113,6 +115,24 @@ class CallFacts:
 
 
 @dataclass(frozen=True)
+class ReplyBound:
+    """What the chain tells a body of the reply it sends, so that a body that sizes its own result, such as
+    ``result.retrieve``, sizes it as the chain's cut measures it (spec 008 FR-037, FR-048; spec 011 FR-063)."""
+
+    store: ResultStore | None
+    """The store the chain's cut saves each whole result in (``ChainSlots.store``); None is the process's store."""
+    budget: int
+    """The bytes the cut leaves a stamped reply whole in: the run's result bound less the chain's reserve."""
+    stamp_bytes: Callable[[], int] = field(default=lambda: 0, repr=False)
+    """The bytes the provenance step adds to the body's envelope as it stamps it, measured when asked, so the stamp
+    holds what the body has read by then."""
+
+    def room(self) -> int:
+        """The bytes the body's own envelope may take, so that, once stamped, the cut leaves it whole."""
+        return self.budget - self.stamp_bytes()
+
+
+@dataclass(frozen=True)
 class RefusedArgument:
     """One violation of a refused validation: its finding code and the JSON Pointer of the argument, never a
     value (FR-024)."""
@@ -132,6 +152,15 @@ class ReportedInput:
     sha256: str
 
 
+class InputNotReserved(Exception):
+    """A job opened an input its starting call didn't report before the start (``ToolReport.open_reserved``). The
+    message quotes no path; ``path`` is the contained relative path the job asked for."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__("the job opened an input its starting call didn't report")
+        self.path = path
+
+
 class InputHandle(BufferedIOBase):
     """The read-only handle ``open_input`` returns. It hashes each byte as the body reads it, so the digest is of
     the bytes the body consumed: a partial read digests only what was read, and an edit in place between two
@@ -142,6 +171,12 @@ class InputHandle(BufferedIOBase):
         super().__init__()
         self._inner = inner
         self._hash = hashlib.sha256()
+        self._ended = False
+
+    @property
+    def read_to_end(self) -> bool:
+        """Whether a read has reached the end of the file, so the digest is of the whole file and not of a part."""
+        return self._ended
 
     def hexdigest(self) -> str:
         """The sha256 of the bytes read so far."""
@@ -151,19 +186,31 @@ class InputHandle(BufferedIOBase):
         return True
 
     def read(self, size: int | None = -1, /) -> bytes:
-        return self._seen(self._inner.read(size))
+        data = self._seen(self._inner.read(size))
+        self._ended = self._ended or size is None or size < 0 or len(data) < size
+        return data
 
     def read1(self, size: int = -1, /) -> bytes:
-        return self._seen(self._inner.read1(size))
+        data = self._seen(self._inner.read1(size))
+        self._ended = self._ended or (not data and size != 0)
+        return data
 
     def readinto(self, buffer: Buffer, /) -> int:
-        return self._seen_into(buffer, self._inner.readinto(buffer))
+        count = self._seen_into(buffer, self._inner.readinto(buffer))
+        self._ended = self._ended or count < memoryview(buffer).nbytes
+        return count
 
     def readinto1(self, buffer: Buffer, /) -> int:
-        return self._seen_into(buffer, self._inner.readinto1(buffer))
+        count = self._seen_into(buffer, self._inner.readinto1(buffer))
+        self._ended = self._ended or (count == 0 and memoryview(buffer).nbytes > 0)
+        return count
 
     def readline(self, size: int | None = -1, /) -> bytes:
-        return self._seen(self._inner.readline(-1 if size is None else size))
+        data = self._seen(self._inner.readline(-1 if size is None else size))
+        self._ended = (
+            self._ended or not data.endswith(b"\n") and (size is None or size < 0 or len(data) < size)
+        )
+        return data
 
     def close(self) -> None:
         try:
@@ -213,6 +260,13 @@ class ToolReport:
     """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
     A job's finaliser stamps only a frozen report (FR-062)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
+    _reserved: set[tuple[NamedRoot | None, str]] = field(default_factory=set, repr=False)
+
+    @property
+    def reserved(self) -> frozenset[tuple[NamedRoot | None, str]]:
+        """The root (None for the project) and the contained relative path of each input a job was reported to
+        open after the body returned (``reserve_input``)."""
+        return frozenset(self._reserved)
 
     @property
     def inputs(self) -> list[ReportedInput]:
@@ -226,14 +280,42 @@ class ToolReport:
         (FR-066)."""
         self.providers.append(str(name))
 
-    def open_input(self, path: str | PathLike[str]) -> InputHandle:
+    def open_input(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
         closes. The digest is of the bytes the body reads through that handle; the path is never opened again.
-        A refused input is kept in ``refusals`` and raises ``InputOutsideRoots``."""
-        contained = self._open_contained(path)
+        With ``within``, the path this opens must also resolve inside that folder, taken as already resolved and
+        never resolved again. A refused input is kept in
+        ``refusals`` and raises ``InputOutsideRoots``."""
+        contained = self._open_contained(path, within)
         handle = InputHandle(contained.handle)
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
+
+    def reserve_input(self, path: str | PathLike[str]) -> None:
+        """Report the path of an input a job will open after this body returns, as the chain stamps only inputs
+        reported before the start (spec 011, FR-062). Nothing is opened or read, and the stamp names no input for
+        it: only a file the job opens through ``open_reserved`` is stamped, with the digest of the bytes it reads.
+        The file need not exist. A path that lies outside every root is refused as ``open_input`` refuses it."""
+        self._reserved.add(self._named(path))
+
+    def open_reserved(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
+        """``open_input`` for an input that ``reserve_input`` reported, which is the only kind a job may open. Any
+        other path raises ``InputNotReserved`` before it is opened."""
+        named = self._named(path)
+        if named not in self._reserved:
+            raise InputNotReserved(named[1])
+        return self.open_input(path, within=within)
+
+    def _named(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str]:
+        try:
+            found = contained_name(path, self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding.model_copy(deep=True))
+            raise
+        if found is None:
+            self._open_contained(path)  # records and raises the refusal of a path outside every root
+            raise RuntimeError("a path outside every root was opened")  # pragma: no cover
+        return found
 
     def read_input_matching(self, path: str | PathLike[str], expected_sha256: str) -> bytes:
         """Open a reported input as ``open_input`` does, read all of it, and return its bytes, registering the
@@ -253,9 +335,9 @@ class ToolReport:
         self._opened.append(ReportedInput(root=contained.root, path=contained.path, sha256=digest))
         return data
 
-    def _open_contained(self, path: str | PathLike[str]) -> ContainedFile:
+    def _open_contained(self, path: str | PathLike[str], within: Path | None = None) -> ContainedFile:
         try:
-            return open_contained(path, self.context)
+            return open_contained(path, self.context, within)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise
@@ -303,7 +385,18 @@ class ToolReport:
         )
         copied.frozen = self.frozen
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
+        copied._reserved = set(self._reserved)
         return copied
+
+
+def stampable(root: NamedRoot | None, path: str) -> bool:
+    """Whether a provenance stamp can name the input at the contained relative path ``path`` under ``root`` (None for
+    the project): whether its input entry meets the contract. A project path with a backslash, which POSIX allows in a
+    name, is one it can't, so a tool that credits such a file would give a stamp that leaves it out."""
+    wire: JsonObject = {"path": path, "sha256": "0" * 64}
+    if root is not None:
+        wire["root"] = root.value
+    return not violations(INPUT_DEF, wire)
 
 
 def _given_digest(data: bytes | None, sha256: str | None) -> str:
@@ -358,16 +451,23 @@ class CallState:
     findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
     keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
-    make_job_finaliser: Callable[[CallState], ResultFinaliser] | None = field(default=None, repr=False)
+    make_job_finaliser: Callable[[CallState, ToolReport | None], ResultFinaliser] | None = field(
+        default=None, repr=False
+    )
     """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
+    reply: ReplyBound | None = field(default=None, repr=False)
+    """The store and the size of the reply the chain sends, which the chain sets; None outside a chain."""
 
-    def job_finaliser(self) -> ResultFinaliser:
+    def job_finaliser(self, report: ToolReport | None = None) -> ResultFinaliser:
         """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It
         holds this call's context, descriptor, arguments digest and report, and runs the chain's outbound steps and
-        commit on the job's result once the job ends (FR-062). Raises ``RuntimeError`` outside a chain's body."""
+        commit on the job's result once the job ends (FR-062). With `report`, the job's own report, the finaliser
+        stamps the result from it and not from this call's: the job fills it, and freezes it when it ends, so the
+        chain's freeze of this call's report as the body returns can't fix a digest the job is still reading.
+        Raises ``RuntimeError`` outside a chain's body."""
         if self.make_job_finaliser is None:
             raise RuntimeError("only a call inside a chain can start a job")
-        return self.make_job_finaliser(self)
+        return self.make_job_finaliser(self, report)
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The

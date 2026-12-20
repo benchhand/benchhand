@@ -14,7 +14,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import pytest
-from benchhand_contracts.models.common.finding_schema import BenchhandFinding
+from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.middleware import (
     CallState,
@@ -233,7 +233,7 @@ class EditsInPlaceThenRaises:
         raise RuntimeError("fails after editing in place")
 
 
-def without_chain_warnings(result: Envelope) -> list[BenchhandFinding]:
+def without_chain_warnings(result: Envelope) -> list[finding_schema.Finding]:
     return [f for f in result.findings if not f.code.startswith("chain.")]
 
 

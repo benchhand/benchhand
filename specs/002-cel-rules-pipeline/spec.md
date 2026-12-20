@@ -133,8 +133,9 @@ stale-bundle step to fail.
    because the result type isn't the kind's `string`.
 3. **Given** a list in which only some choices have an `explanation`, or one whose explanation isn't a
    `string`, **When** it is compiled, **Then** compilation fails.
-4. **Given** a compiled list, **When** its source or the profile digest changes, **Then** its bundle's identity
-   changes.
+4. **Given** a compiled list, **When** any byte of its source changes, **Then** its old bundle is stale through
+   `source_sha256` (FR-024). **When** the profile digest changes, **Then** the old bundle is stale through
+   `profile_sha256`, separately (FR-024).
 
 ---
 
@@ -703,8 +704,10 @@ A source given as a quoted section name alone, such as "Structural scopes", is t
   and on its output type, for every standalone expression that benchhand ships.
 - **SC-007**: Editing any shipped rule list without recompiling fails CI.
 - **SC-008**: The CEL specification run shows no change against the committed baseline on either engine.
-- **SC-009**: A maintainer can act on each refusal from its message alone: it names the file, the location
-  where one applies, and the command to run.
+- **SC-009**: A maintainer can act on each refusal from its fields and its message: the file is in `path` or
+  `host_path` and the location in `line` and `column`, where one applies, the message names the cause and not the
+  place, and `action` names the command to run. A standalone expression has no file, so its message states the
+  position and its finding has no path, line or column.
 - **SC-010**: A project list with no bundle, and one with each other judgement of FR-045's table (a malformed
   bundle, a bundle bound to another list, each stale reason and a payload that differs from its digest), loads after
   one compile by the host with no command run by hand. Every such compile appears in the load's report. A project

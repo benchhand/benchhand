@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from benchhand_contracts.models.flow.gate_state_schema import BenchhandGateStateProvisional as GateState
+from benchhand_contracts.models.flow.gate_state_schema import GateState
 from pydantic import ValidationError
 
 GATE_STATE_ID = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"

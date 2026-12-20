@@ -4,7 +4,7 @@
 /**
  * One part's record, design/parts/<PN>/part.yaml: identity and revision, material, process and finish, whether it is made or bought, its drawing, how it is manufactured, and its design intent.
  */
-export type BenchhandPartRecordDesignPartsPNPartYaml = BenchhandPartRecordDesignPartsPNPartYaml1;
+export type Part = Part1;
 export type View = {
   id: string;
   kind: "orthographic" | "auxiliary" | "section" | "detail";
@@ -327,6 +327,59 @@ export type Criterion = {
   note?: string;
 };
 /**
+ * One route operation, in route order: the previous operation is its predecessor unless depends_on names the true dependencies. A made operation names its capability profile or why it is unknown; a purchase names its identity or designation, specification and ratings
+ */
+export type Operation = {
+  id: string;
+  /**
+   * The technology of one route operation. manufacturing_intent.KNOWN_ROUTE_KINDS lists the kinds with a check contract; any other kind parses and reports its coverage as unknown, never a default handler
+   */
+  kind: string;
+  title?: string;
+  capability?: string | FactUnknown;
+  provider?: "local" | "outsourced";
+  supplier?: string;
+  components?: SemanticIds1;
+  depends_on?: SemanticIds1;
+  /**
+   * stock, or the output_state of an earlier operation
+   */
+  input_state?: string;
+  /**
+   * installed, part.yaml manufacture.state, or an intermediate state
+   */
+  output_state?: string;
+  material_state_in?: string;
+  material_state_out?: string;
+  /**
+   * @minItems 1
+   */
+  targets?: [Target, ...Target[]];
+  setup?: Setup;
+  orientation?: Orientation | (FactUnknown | FactNotApplicable);
+  supports?: Supports | (FactUnknown | FactNotApplicable);
+  /**
+   * @minItems 1
+   */
+  allowances?: [Allowance, ...Allowance[]];
+  post_processing?: Texts;
+  /**
+   * @minItems 1
+   */
+  inspection?: [Inspection, ...Inspection[]];
+  requirements?: RequirementIds;
+  /**
+   * @minItems 1
+   */
+  criteria?: [Criterion, ...Criterion[]];
+  /**
+   * @minItems 1
+   */
+  evidence?: [string, ...string[]];
+  purchase?: Purchase;
+  print_settings?: PrintSettings;
+};
+/**
  * @minItems 1
  */
 export type SemanticIds1 = [string, ...string[]];
@@ -360,6 +413,12 @@ export type Supports = {
   allowance?: Quantity;
   finish?: string;
   inspection?: SemanticIds1;
+  /**
+   * The appearance trade-offs: each accepts supports on one contact region of a cosmetic surface, one entry per region (FR-075). The record service refuses two entries with one surface and one region, which the schema can't
+   *
+   * @minItems 1
+   */
+  tradeoffs?: [SupportTradeoff, ...SupportTradeoff[]];
 };
 /**
  * Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity
@@ -467,6 +526,101 @@ export type Designation =
       material?: string;
       finish?: string;
     };
+export type InfillPattern = "gyroid" | "cubic" | "grid" | "honeycomb" | "lines" | "triangles" | "concentric";
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity1 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * the wall (perimeter) count
+ */
+export type WallCount = number;
+/**
+ * a solid layer count
+ */
+export type LayerCount = number;
+/**
+ * Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070)
+ */
+export type PrintRationale = PrintRationale1 & {
+  requirements?: RequirementIds;
+  loads?: SemanticIds2;
+  text: string;
+};
+export type PrintRationale1 = {
+  [k: string]: unknown;
+};
+/**
+ * product.yaml use_case.loads ids
+ *
+ * @minItems 1
+ */
+export type SemanticIds2 = [string, ...string[]];
+/**
+ * A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)
+ */
+export type PrintModifier = PrintModifier1 & {
+  id: string;
+  target: Target;
+  reason: string;
+  infill?: Infill;
+  walls?: WallCount;
+  top_layers?: LayerCount;
+  bottom_layers?: LayerCount;
+};
+export type PrintModifier1 = {
+  [k: string]: unknown;
+};
 /**
  * A known fact whose value is a range with lower and upper, and whose basis is measured, standard, user_declared or assumed
  */
@@ -609,8 +763,174 @@ export type Source1 = {
    */
   locator?: string;
 };
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity2 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity3 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * A value or a closed interval (lower <= upper) in one unit
+ */
+export type Quantity4 = {
+  value?: number;
+  lower?: number;
+  upper?: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  units:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+} & {
+  [k: string]: unknown;
+};
+/**
+ * editable: the user may change the parameter; derived: the part's script computes it
+ */
+export type ParameterRole = "editable" | "derived";
 
-export interface BenchhandPartRecordDesignPartsPNPartYaml1 {
+export interface Part1 {
   /**
    * A part number
    */
@@ -712,6 +1032,18 @@ export interface BenchhandPartRecordDesignPartsPNPartYaml1 {
   existing?: Existing;
   purchased_class?: PurchasedClass;
   bought_geometry?: BoughtGeometry;
+  /**
+   * The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id
+   */
+  parameters?: {
+    [k: string]: ParameterSpec;
+  };
+  /**
+   * The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id
+   */
+  parameter_rules?: {
+    [k: string]: ParameterRule;
+  };
 }
 export interface Procurement {
   mode: "catalog" | "made_to_drawing";
@@ -1106,11 +1438,17 @@ export interface Target {
   region?: string;
   component?: string;
 }
+/**
+ * A surface of the part that matters to its function or, as role cosmetic, to how it looks in use. A cosmetic surface states whether the user marked it or a tool derived it (spec 005, FR-074)
+ */
 export interface CriticalSurface {
   id: string;
   feature: string;
   region?: string;
   component?: string;
+  /**
+   * cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075)
+   */
   role:
     | "datum"
     | "bore"
@@ -1124,7 +1462,12 @@ export interface CriticalSurface {
     | "fastener"
     | "locating"
     | "optical"
+    | "cosmetic"
     | "other";
+  /**
+   * who marked a cosmetic surface: the user, or a tool that derived it
+   */
+  marked_by?: "user" | "derived";
   /**
    * @minItems 1
    */
@@ -1143,58 +1486,6 @@ export interface CriticalSurface {
    * Which state a dimension or criterion applies to
    */
   dimension_state: "as_manufactured" | "after_finish" | "assembled";
-}
-/**
- * One route operation, in route order: the previous operation is its predecessor unless depends_on names the true dependencies. A made operation names its capability profile or why it is unknown; a purchase names its identity or designation, specification and ratings
- */
-export interface Operation {
-  id: string;
-  /**
-   * The technology of one route operation. manufacturing_intent.KNOWN_ROUTE_KINDS lists the kinds with a check contract; any other kind parses and reports its coverage as unknown, never a default handler
-   */
-  kind: string;
-  title?: string;
-  capability?: string | FactUnknown;
-  provider?: "local" | "outsourced";
-  supplier?: string;
-  components?: SemanticIds1;
-  depends_on?: SemanticIds1;
-  /**
-   * stock, or the output_state of an earlier operation
-   */
-  input_state?: string;
-  /**
-   * installed, part.yaml manufacture.state, or an intermediate state
-   */
-  output_state?: string;
-  material_state_in?: string;
-  material_state_out?: string;
-  /**
-   * @minItems 1
-   */
-  targets?: [Target, ...Target[]];
-  setup?: Setup;
-  orientation?: Orientation | (FactUnknown | FactNotApplicable);
-  supports?: Supports | (FactUnknown | FactNotApplicable);
-  /**
-   * @minItems 1
-   */
-  allowances?: [Allowance, ...Allowance[]];
-  post_processing?: Texts;
-  /**
-   * @minItems 1
-   */
-  inspection?: [Inspection, ...Inspection[]];
-  requirements?: RequirementIds;
-  /**
-   * @minItems 1
-   */
-  criteria?: [Criterion, ...Criterion[]];
-  /**
-   * @minItems 1
-   */
-  evidence?: [string, ...string[]];
-  purchase?: Purchase;
 }
 /**
  * Stock, datums, workholding and access of one operation. Nothing here is guessed from a bounding box
@@ -1368,6 +1659,29 @@ export interface Orientation {
   selection?: string;
   note?: string;
 }
+/**
+ * Why an approved pose keeps supports on one contact region of a cosmetic surface (FR-075)
+ */
+export interface SupportTradeoff {
+  /**
+   * the critical_surfaces id of the cosmetic surface
+   */
+  surface: string;
+  region: Target1;
+  reason: string;
+  /**
+   * A decision record id; design/decisions/DR-###-<slug>.md holds it
+   */
+  decision?: string;
+}
+/**
+ * A feature of a part, by its semantic drawing-feature id, and optionally a region of it or the component it lies on
+ */
+export interface Target1 {
+  feature: string;
+  region?: string;
+  component?: string;
+}
 export interface Allowance {
   feature: string;
   region?: string;
@@ -1403,6 +1717,46 @@ export interface Inspection {
   evidence?: [string, ...string[]];
 }
 /**
+ * an FDM operation's print settings; any other kind, a purchase among them, carries none (spec 005, FR-069)
+ */
+export interface PrintSettings {
+  infill: Infill;
+  walls: WallCount;
+  top_layers: LayerCount;
+  bottom_layers: LayerCount;
+  ironing?: Ironing;
+  /**
+   * recommended: the settings the tools recommend; override: the user's own, with the reason
+   */
+  basis: "recommended" | "override";
+  rationale: PrintRationale;
+  /**
+   * why the user overrode the recommendation
+   */
+  reason?: string;
+  /**
+   * @minItems 1
+   */
+  modifiers?: [PrintModifier, ...PrintModifier[]];
+}
+/**
+ * The infill: its pattern and how full it is. A new pattern is a minor bump
+ */
+export interface Infill {
+  pattern: InfillPattern;
+  percentage: Quantity1;
+}
+/**
+ * Ironing: whether it is on and, when it is, the faces it smooths (FR-072)
+ */
+export interface Ironing {
+  enabled: boolean;
+  /**
+   * @minItems 1
+   */
+  targets?: [Target, ...Target[]];
+}
+/**
  * Pre-existing equipment (make_buy existing only): where its interface dimensions come from
  */
 export interface Existing {
@@ -1416,8 +1770,61 @@ export interface BoughtGeometry {
   step?: BoughtStep;
 }
 /**
+ * One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+ */
+export interface ParameterSpec {
+  /**
+   * what the parameter sets
+   */
+  description: string;
+  default: Quantity2;
+  min: Quantity3;
+  max: Quantity4;
+  /**
+   * whether the value must be whole in its stated unit
+   */
+  integer?: boolean;
+  role: ParameterRole;
+}
+/**
+ * One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049)
+ */
+export interface ParameterRule {
+  /**
+   * a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards
+   */
+  condition: string;
+  /**
+   * what a false condition reports
+   */
+  message: string;
+}
+/**
  * Pre-existing equipment (make_buy existing): where its interface dimensions come from. dimensions is a known range (lower and upper, never a single value) that is measured, from a standard, declared by the user, or assumed under a named assumption
  */
 export interface Existing1 {
   dimensions: QuantityFact;
+}
+/**
+ * An FDM operation's print settings: infill, walls, top and bottom layers and ironing, whether they are the recommendation or the user's override, the requirements or loads they serve, and the modifier regions that override them (spec 005, FR-069 to FR-072). Each modifier id is unique in its list; the record service refuses a repeated id, which the schema can't. The settings are never written into a 3MF (FR-076)
+ */
+export interface PrintSettings1 {
+  infill: Infill;
+  walls: WallCount;
+  top_layers: LayerCount;
+  bottom_layers: LayerCount;
+  ironing?: Ironing;
+  /**
+   * recommended: the settings the tools recommend; override: the user's own, with the reason
+   */
+  basis: "recommended" | "override";
+  rationale: PrintRationale;
+  /**
+   * why the user overrode the recommendation
+   */
+  reason?: string;
+  /**
+   * @minItems 1
+   */
+  modifiers?: [PrintModifier, ...PrintModifier[]];
 }

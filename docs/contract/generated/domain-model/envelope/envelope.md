@@ -6,7 +6,7 @@ Provisional: the result of every benchhand MCP tool call, carried as structuredC
 
 ## Diagrams
 
-5 types in 1 diagrams.
+6 types in 2 diagrams.
 
 ### 1. `envelope`
 
@@ -25,11 +25,19 @@ Relationships in diagram 1:
 | EnvelopeTruncation | composition via `left_out` | EnvelopeLeftOut | 1 |
 | envelope | composition via `truncated` | EnvelopeTruncation | 0..1 |
 
+### 2. `EnvelopeSettings`
+
+![Diagram 2 of envelope/envelope, EnvelopeSettings: the table below lists its relationships](envelope/02-envelopesettings.svg)
+
+Diagram 2 has no relationships.
+
 Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.md), [`jobs/job`](../jobs/job.md), [`provider/protocol`](../provider/protocol.md), [`tool/provenance`](../tool/provenance.md).
 
 ## Types
 
 ### `envelope`
+
+In diagram 1.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -49,6 +57,8 @@ Types of other contracts, drawn as stubs: [`common/finding`](../common/finding.m
 
 ### `EnvelopeNextAction`
 
+In diagram 1.
+
 A tool call the agent can make next. arguments holds the arguments the server already knows; the agent supplies the rest. needs_user is true when the call must wait for the user, such as recording a human-gate decision
 
 | Field | Type | Required | Description |
@@ -60,6 +70,8 @@ A tool call the agent can make next. arguments holds the arguments the server al
 
 ### `EnvelopeTruncation`
 
+In diagram 1.
+
 What a cut result leaves out, and the handle of its next part
 
 | Field | Type | Required | Description |
@@ -68,6 +80,8 @@ What a cut result leaves out, and the handle of its next part
 | `handle` | `RetrieveHandle` | yes | The handle that result.retrieve takes to return the next part |
 
 ### `EnvelopeLeftOut`
+
+In diagram 1.
 
 An estimate of what the part shown leaves out
 
@@ -78,6 +92,8 @@ An estimate of what the part shown leaves out
 
 ### `EnvelopeLeftOutFindings`
 
+In diagram 1.
+
 How many findings of each severity the part shown leaves out
 
 | Field | Type | Required | Description |
@@ -85,6 +101,21 @@ How many findings of each severity the part shown leaves out
 | `error` | `integer` | yes |  |
 | `warning` | `integer` | yes |  |
 | `info` | `integer` | yes |  |
+
+### `EnvelopeSettings`
+
+In diagram 2.
+
+The envelope table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling (16 times the default); each layer overrides the ones below it within that range (ADR-0024, ADR-0026; spec 008, FR-048 and research R19)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `result_bound_bytes` | `integer` | no | The bound on a result on the MCP surface, in bytes of compact JSON. A result over the budget that spec 011's chain passes, which is this bound less the chain's reserve, is cut short (spec 008, FR-037; research R9). The minimum keeps spec 011's fallback and its reserve inside the bound |
+| `store_max_result_bytes` | `integer` | no | The most bytes of one saved result. A result over it isn't saved, and its handle is refused with envelope.handle_not_saved (spec 008, FR-048) |
+| `store_max_session_bytes` | `integer` | no | The most bytes one session's saved results and markers hold. A save past it drops the oldest results first (spec 008, FR-048) |
+| `store_max_session_results` | `integer` | no | The most results and markers one session holds. A save past it drops the oldest first (spec 008, FR-048) |
+| `handle_retention_days` | `integer` | no | The days a result_handles row is kept. A row older than this is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12) |
+| `handle_max_rows` | `integer` | no | The newest result_handles rows kept. A row past them is removed at each write, and a lookup treats it as no row (spec 008, FR-040; research R12) |
 
 ## Enums
 

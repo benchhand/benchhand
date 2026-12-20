@@ -45,11 +45,6 @@ SETTINGS_LIMIT_OUT_OF_RANGE = "settings.limit_out_of_range"
 it (``limit_refusals``); the layer below gives only the value a reporter shows."""
 SETTINGS_LIMIT_UNKNOWN = "settings.limit_unknown"
 """A ``--limit`` naming no entry."""
-# STUB(bhn-ut5o): each consumer still reads its entry's default, so the CLI edge refuses a command whose value in
-# force for a limit isn't its default, with this code, until each one reads its resolved value.
-SETTINGS_LIMIT_NOT_APPLIED = "settings.limit_not_applied"
-"""A limit whose value in force isn't its default, which benchhand can't apply yet. Its message names the limit,
-never a value or a path."""
 
 CLI_DISPLAY = "--limit"
 """How a finding names the command line as a source."""
@@ -126,6 +121,10 @@ class LimitEntry:
 
     def allows(self, value: int) -> bool:
         return self.minimum <= value <= self.ceiling
+
+    def range_text(self) -> str:
+        """The refusal of a value out of range, which names the limit and its range and never the value."""
+        return f"{self.name} is out of range: it must be {self.minimum} to {self.ceiling} {self.unit}"
 
 
 @dataclass(frozen=True)
@@ -285,8 +284,7 @@ class _Walk:
         )
 
     def _range(self) -> str:
-        entry = self.entry
-        return f"{entry.name} is out of range: it must be {entry.minimum} to {entry.ceiling} {entry.unit}"
+        return self.entry.range_text()
 
 
 def _unknown(name: str) -> Finding:

@@ -45,6 +45,8 @@ from release_eval.runner import ContainedRun
 
 AFTER_RETURN = "timer after return"
 """Where the worker reports a random save that its timer landed after the call returned (``debug_worker.py``)."""
+BEFORE_CALL = "timer before call"
+"""Where the worker reports a random save that its timer landed before the call started (``debug_worker.py``)."""
 JOIN_MARGIN_SECONDS = 5.0
 """How long past its call's bound a two-session example waits for a session's thread: the runner has already
 ended a call that overran, so a thread that is still there after this is a hung session."""
@@ -55,6 +57,7 @@ SAVED_LINE = "# saved by the editor during the release eval (F8)\n"
 class Ordering(StrEnum):
     before = "before"
     during = "during"
+    recheck = "recheck"
     after = "after"
     random = "random"
 
@@ -115,11 +118,11 @@ def edit_result(
         return OracleResult(
             OracleId.O4, Outcome.incomplete, "the editor's save or the call's end wasn't observed"
         )
-    if landed["at"] == AFTER_RETURN:
+    if landed["at"] in (AFTER_RETURN, BEFORE_CALL):
         return OracleResult(
             OracleId.O4,
             Outcome.incomplete,
-            "the editor's save landed after the call returned: nothing interleaved",
+            f"the editor's save landed outside the call ({landed['at']}): nothing interleaved",
         )
     conflict = any(code in conflict_codes for code in _codes(envelope))
     problem = save_problem(save, final, conflict)
@@ -158,16 +161,25 @@ def call_window(
 ) -> float:
     """The seconds the shortest of ``WINDOW_CALLS`` calls of ``seed``'s tool takes on the seed; the first is
     usually the slowest, as it loads the tool. Each runs on a fresh copy, with a save after it, which changes nothing
-    of the call."""
+    of the call. A call is timed by the ``call_seconds`` its reply reports, the worker's own time for it: the round
+    trip also holds the harness's sampling of the reply (``SAMPLE_SECONDS``), which can be several times the call.
+    A caller whose reply reports none is timed by its round trip."""
     durations = []
     for _ in range(WINDOW_CALLS):
         save = fresh_save(copies, seed.save_path)
         request = {"path": save.path, "text": save.saved.decode(), "ordering": "after", "delay": 0.0}
         started = time.monotonic()
-        caller.call_saving(copies.work, seed.tool, json.dumps(seed.arguments), request, deadline_seconds)
-        durations.append(time.monotonic() - started)
+        reply = caller.call_saving(
+            copies.work, seed.tool, json.dumps(seed.arguments), request, deadline_seconds
+        )
+        durations.append(_call_seconds(reply, time.monotonic() - started))
     copies.reset()
     return min(durations)
+
+
+def _call_seconds(reply: WorkerReply, round_trip: float) -> float:
+    reported = (reply.message or {}).get("call_seconds")
+    return reported if isinstance(reported, float) else round_trip
 
 
 def read_final(copies: ProjectCopies, save: EditorSave) -> bytes | None:

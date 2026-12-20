@@ -44,7 +44,7 @@ Expected:
 
 ```sh
 uv run pytest packages/benchhand-provider/tests
-uv run benchhand-provider conformance -- python packages/benchhand-provider/examples/echo/provider.py
+just provider-conformance
 ```
 
 Expected:

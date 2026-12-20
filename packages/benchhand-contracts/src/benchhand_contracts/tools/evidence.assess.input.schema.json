@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/evidence.assess.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of evidence.assess, whose payload is record/evidence-assessment",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "version": {
+      "description": "The sealed version to assess. Without it, the tool resolves the latest sealed version once, before any other work",
+      "$ref": "#/$defs/record.common.version"
+    }
+  },
+  "examples": [
+    {
+      "version": "v3"
+    },
+    {}
+  ],
+  "$defs": {
+    "record.common.version": {
+      "description": "A built version label",
+      "type": "string",
+      "pattern": "^v[1-9][0-9]*$"
+    }
+  }
+}

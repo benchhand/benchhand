@@ -4,7 +4,7 @@
 /**
  * Provisional: what the caller of `benchhand <provider> <cmd>` gives, which both input models spread (lead decision 010-Q1). The host chooses the cli/run request's projectRoot and outDir, so the object is closed and names no path
  */
-export interface BenchhandProviderCLIArgumentsProvisional {
+export interface ProviderCliArguments {
   /**
    * The provider whose `cli` entry runs
    */

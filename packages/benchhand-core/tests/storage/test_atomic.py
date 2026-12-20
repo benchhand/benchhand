@@ -187,3 +187,155 @@ def test_make_dirs_accepts_a_folder_another_process_made_first(
     atomic.make_dirs(made)
 
     assert made.is_dir()
+
+
+def test_a_before_replace_hook_that_raises_publishes_nothing_and_removes_the_temporary_file(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"old\n")
+
+    def refuse() -> None:
+        raise RuntimeError("refused")
+
+    with pytest.raises(RuntimeError, match="refused"):
+        atomic.write_atomic(target, b"new\n", before_replace=refuse)
+    assert target.read_bytes() == b"old\n"
+    assert [entry.name for entry in tmp_path.iterdir()] == ["target.txt"]
+
+
+def test_the_before_replace_hook_runs_after_the_temporary_file_is_synced_and_before_the_rename(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"old\n")
+    seen: list[bytes] = []
+
+    def hook() -> None:
+        (temporary,) = [entry for entry in tmp_path.iterdir() if entry.name.endswith(".tmp")]
+        seen.extend([temporary.read_bytes(), target.read_bytes()])
+
+    atomic.write_atomic(target, b"new\n", before_replace=hook)
+    assert seen == [b"new\n", b"old\n"]
+    assert target.read_bytes() == b"new\n"
+
+
+def test_a_failed_folder_sync_after_the_rename_raises_the_published_sync_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"old\n")
+
+    def failing(folder: Path) -> None:
+        raise OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(atomic, "sync_folder", failing)
+    with pytest.raises(atomic.PublishedSyncError) as caught:
+        atomic.write_atomic(target, b"new\n")
+    assert isinstance(caught.value, OSError)
+    assert caught.value.errno == errno.EIO
+    assert target.read_bytes() == b"new\n"
+
+
+def test_create_synced_files_writes_each_file_and_raises_the_first_failure(tmp_path: Path) -> None:
+    """bhn-ze7o9: the assembly writes and syncs its files several at once; a file that can't be made still fails
+    it, and no file after it is started."""
+    present = [tmp_path / f"f{index}" for index in range(20)]
+    atomic.create_synced_files((path, path.name.encode()) for path in present)
+    assert [path.read_bytes() for path in present] == [path.name.encode() for path in present]
+
+    later = [tmp_path / f"later{index}" for index in range(20)]
+    with pytest.raises(FileExistsError):
+        atomic.create_synced_files((path, b"x") for path in [present[0], *later])
+    assert sum(path.exists() for path in later) < len(later)
+
+
+_FAKE_FULLFSYNC = 51  # F_FULLFSYNC's value on macOS; set on any platform so the macOS path runs
+
+
+@pytest.mark.parametrize("code", [errno.EIO, errno.ENOSPC])
+def test_a_full_sync_that_fails_raises_instead_of_falling_back_to_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """A real F_FULLFSYNC failure is the sync's failure: plain fsync doesn't flush a macOS drive's cache, so
+    falling back to it would report bytes durable that may not be."""
+    fsyncs: list[int] = []
+    monkeypatch.setattr(atomic.fcntl, "F_FULLFSYNC", _FAKE_FULLFSYNC, raising=False)
+
+    def fcntl(fd: int, command: int, *args: object) -> int:
+        assert command == _FAKE_FULLFSYNC
+        raise OSError(code, os.strerror(code))
+
+    monkeypatch.setattr(atomic.fcntl, "fcntl", fcntl)
+    monkeypatch.setattr(atomic.os, "fsync", fsyncs.append)
+    with pytest.raises(OSError) as raised:
+        atomic.create_synced_files([(tmp_path / "a.bin", b"a")])
+    assert raised.value.errno == code
+    assert fsyncs == []
+
+
+def test_a_file_system_without_full_sync_falls_back_to_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fsyncs: list[int] = []
+    monkeypatch.setattr(atomic.fcntl, "F_FULLFSYNC", _FAKE_FULLFSYNC, raising=False)
+
+    def fcntl(fd: int, command: int, *args: object) -> int:
+        raise OSError(errno.ENOTSUP, os.strerror(errno.ENOTSUP))
+
+    monkeypatch.setattr(atomic.fcntl, "fcntl", fcntl)
+    monkeypatch.setattr(atomic.os, "fsync", fsyncs.append)
+    atomic.create_synced_files([(tmp_path / "a.bin", b"a")])
+    assert len(fsyncs) == 1
+    assert (tmp_path / "a.bin").read_bytes() == b"a"
+
+
+def _tracked_closes(monkeypatch: pytest.MonkeyPatch, root: Path, fail_at: int) -> list[int]:
+    """Track each close of a descriptor opened under `root`, and fail the `fail_at`-th of them after closing it."""
+    real_open, real_close = os.open, os.close
+    ours: set[int] = set()
+    closed: list[int] = []
+
+    def opener(path: object, *args: object, **kwargs: object) -> int:
+        fd = real_open(path, *args, **kwargs)  # type: ignore[arg-type]
+        if Path(str(path)).is_relative_to(root):
+            ours.add(fd)
+        return fd
+
+    def close(fd: int) -> None:
+        real_close(fd)
+        if fd in ours:
+            ours.discard(fd)
+            closed.append(fd)
+            if len(closed) == fail_at:
+                raise OSError(errno.EBADF, "close failed")
+
+    monkeypatch.setattr(atomic.os, "open", opener)
+    monkeypatch.setattr(atomic.os, "close", close)
+    return closed
+
+
+def test_a_close_error_closes_every_other_descriptor_and_keeps_the_first_sync_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_sync = atomic._sync
+
+    def sync(fd: int) -> None:  # the second file's sync fails; the syncs run at once, so it is picked by name
+        real_sync(fd)
+        if os.fstat(fd).st_ino == (tmp_path / "1.bin").stat().st_ino:
+            raise OSError(errno.EIO, "sync failed")
+
+    closed = _tracked_closes(monkeypatch, tmp_path, fail_at=1)
+    monkeypatch.setattr(atomic, "_sync", sync)
+    with pytest.raises(OSError) as raised:
+        atomic.create_synced_files([(tmp_path / f"{n}.bin", b"x") for n in range(3)])
+    assert raised.value.errno == errno.EIO
+    assert len(closed) == 3
+
+
+def test_a_close_error_alone_is_raised(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    closed = _tracked_closes(monkeypatch, tmp_path, fail_at=2)
+    with pytest.raises(OSError) as raised:
+        atomic.create_synced_files([(tmp_path / f"{n}.bin", b"x") for n in range(3)])
+    assert raised.value.errno == errno.EBADF
+    assert len(closed) == 3

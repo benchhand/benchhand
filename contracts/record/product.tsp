@@ -13,7 +13,7 @@ namespace Records.Product;
 /** The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults. */
 @summary("benchhand product record (design/product.yaml)")
 @id("https://benchhand.github.io/benchhand/contracts/record/product.schema.json")
-@extension("x-version", "1.3.0")
+@extension("x-version", "1.4.0")
 model Product {
   record_version: Common.record_version;
 
@@ -46,7 +46,7 @@ model Product {
     documentation?: string;
   };
 
-  /** Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) */
+  /** Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026) */
   identity?: {
     /** The product's title */
     title?: Common.line;
@@ -59,6 +59,9 @@ model Product {
 
     /** Who grants the license terms */
     licensor?: Common.line;
+
+    /** The organisation that legally owns the product, the legal owner of an ISO 7200 title block. The owner sets it for each project; it may differ from the maker and the licensor */
+    legal_owner?: Common.line;
   };
 
   @extension("dependentRequired", #{ change: #["frozen"] })
@@ -147,7 +150,7 @@ model Product {
     /** Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked. Superseded by sealed_binaries, spec 003's storage choice: recording no longer writes it, and the field stays only so a record that holds it still validates (spec 005, FR-087) */
     results_in_git?: boolean;
 
-    sealed_binaries?: ProductSealedBinaries;
+    sealed_binaries?: ProductSealedBinaries = ProductSealedBinaries.ignored;
 
     /** The git branch that versions are sealed on, written by the storage setup; a seal elsewhere, on a detached HEAD, or in git with no recorded branch is refused. The pattern follows `git check-ref-format --branch`: slash-separated parts, none empty or starting with a dot; no space, control character, `..`, `@{`, backslash or any of `~^:?*[`; no part ending in `.lock`; not starting with `-`, not ending with a dot and not exactly `HEAD`. The generated models need a pattern without look-ahead, so it branches on the first character that differs from `lock` or `HEAD`. A separate `not` refuses any control character, because Python's `re.search` lets `$` match before a final newline */
     @pattern("^(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@H-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|H(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@E]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|E(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@A]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|A(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@D]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|D(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@-]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)(?:(?:\\.lock)*\\.(?:(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@l]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|l(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@o]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|o(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@c]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|c(?:(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@k]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+)|k(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))?)?)?)|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))|/(?:(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])(?:[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@]|@+[^\\u0000-\\u0020\\u007f~^:?*\\[\\\\/.@{])*@*|@+))+)$")
@@ -319,12 +322,7 @@ enum ProductProductProfileMotion {
 model fdm_profile {
   orientation: ProductFdmProfileOrientation = ProductFdmProfileOrientation.user;
   supports: ProductFdmProfileSupports = ProductFdmProfileSupports.allowed;
-
-  @oneOf
-  overhang_deg:
-    | @minValueExclusive(0) @maxValueExclusive(90) scalar extends float64
-    | ProductFdmProfileOverhangDeg1 = ProductFdmProfileOverhangDeg1.calibrated;
-
+  overhang_deg: ProductFdmProfileOverhangDeg = ProductFdmProfileOverhangDeg1.calibrated;
   bridge_mm: product_limit = ProductProductLimit1.calibrated;
   min_wall_mm: product_limit = ProductProductLimit1.calibrated;
   min_feature_mm: product_limit = ProductProductLimit1.calibrated;
@@ -355,6 +353,19 @@ enum ProductFdmProfileSupports {
   free,
   off,
 }
+
+// The overhang answer, named so project/profile's answer can take it (spec 005, FR-077); written in place.
+@extension("x-inline", true)
+@oneOf
+union ProductFdmProfileOverhangDeg {
+  ProductFdmProfileOverhangDeg0,
+  ProductFdmProfileOverhangDeg1,
+}
+
+@extension("x-inline", true)
+@minValueExclusive(0)
+@maxValueExclusive(90)
+scalar ProductFdmProfileOverhangDeg0 extends float64;
 
 @extension("x-inline", true)
 enum ProductFdmProfileOverhangDeg1 {
@@ -857,6 +868,7 @@ const exampleProduct = #{
       maker: "Example Workshop",
       contact: "workshop@example.invalid",
       licensor: "Example Workshop",
+      legal_owner: "Example Workshop B.V.",
     },
     units: "mm",
     regime: ProductRegime.iso,

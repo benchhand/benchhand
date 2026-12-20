@@ -3,7 +3,7 @@
   "$id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
   "title": "benchhand evidence assessment of one built version",
   "description": "The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived",
-  "x-version": "1.2.0",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -283,7 +283,15 @@
           "$ref": "common.schema.json#/$defs/finding_code"
         },
         "bundle": {
-          "$ref": "common.schema.json#/$defs/project_path"
+          "description": "the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path",
+          "anyOf": [
+            {
+              "$ref": "bundle-manifest.schema.json#/$defs/sealed_bundle_path"
+            },
+            {
+              "$ref": "common.schema.json#/$defs/project_path"
+            }
+          ]
         },
         "obligation": {
           "$ref": "common.schema.json#/$defs/obligation_id"

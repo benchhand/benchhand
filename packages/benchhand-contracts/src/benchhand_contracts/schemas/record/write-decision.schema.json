@@ -1,0 +1,222 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json",
+  "title": "benchhand record.write_decision arguments, provisional",
+  "description": "Provisional: the arguments of record.write_decision (spec 012, FR-005, FR-013 and FR-050). Without decision_id the call writes a new design decision, which needs a title and a status of proposed, accepted or rejected, takes today's date and the next number, and takes no slug or superseded_by. With decision_id it updates that decision, and needs at least one of title, status, superseded_by, slug and body. A new slug is the file name's, lowercase words joined by -; a title without a slug takes the slug of the new title. The status superseded needs superseded_by, and any other status drops it. With confirm, the call writes a new decision whose status is accepted, and takes no decision_id, slug or superseded_by. The payload is RecordWriteDecisionPayload",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "decision_id": {
+      "description": "The decision to update. Absent writes a new one",
+      "$ref": "common.schema.json#/$defs/decision"
+    },
+    "title": {
+      "$ref": "decision.schema.json#/$defs/title"
+    },
+    "status": {
+      "$ref": "#/$defs/DesignDecisionStatus"
+    },
+    "superseded_by": {
+      "description": "The decisions that replace this one, which status superseded needs",
+      "$ref": "decision.schema.json#/$defs/decisions"
+    },
+    "slug": {
+      "description": "The file name's slug, lowercase letters and digits joined by -",
+      "type": "string",
+      "maxLength": 100,
+      "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$"
+    },
+    "body": {
+      "description": "The decision's Markdown body, which replaces the one it has",
+      "type": "string"
+    },
+    "confirm": {
+      "description": "Confirms a selection candidate with this new decision",
+      "$ref": "#/$defs/SelectionConfirmation"
+    }
+  },
+  "if": {
+    "required": [
+      "decision_id"
+    ]
+  },
+  "then": {
+    "anyOf": [
+      {
+        "required": [
+          "title"
+        ]
+      },
+      {
+        "required": [
+          "status"
+        ]
+      },
+      {
+        "required": [
+          "superseded_by"
+        ]
+      },
+      {
+        "required": [
+          "slug"
+        ]
+      },
+      {
+        "required": [
+          "body"
+        ]
+      }
+    ],
+    "not": {
+      "required": [
+        "confirm"
+      ]
+    }
+  },
+  "else": {
+    "required": [
+      "title",
+      "status"
+    ],
+    "properties": {
+      "status": {
+        "enum": [
+          "proposed",
+          "accepted",
+          "rejected"
+        ]
+      }
+    },
+    "not": {
+      "anyOf": [
+        {
+          "required": [
+            "slug"
+          ]
+        },
+        {
+          "required": [
+            "superseded_by"
+          ]
+        }
+      ]
+    },
+    "if": {
+      "required": [
+        "confirm"
+      ]
+    },
+    "then": {
+      "properties": {
+        "status": {
+          "const": "accepted"
+        }
+      }
+    }
+  },
+  "examples": [
+    {
+      "title": "Use press-fit pivot pins",
+      "status": "accepted"
+    },
+    {
+      "decision_id": "DR-003",
+      "title": "Press-fit pivot pins, with a shoulder"
+    },
+    {
+      "decision_id": "DR-002",
+      "status": "superseded",
+      "superseded_by": [
+        "DR-004"
+      ]
+    }
+  ],
+  "$defs": {
+    "SelectionConfirmation": {
+      "description": "The selection a new decision confirms (spec 013, FR-049): the digest of the selection.assess report the user reviewed, the part and the candidate chosen under it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "report_sha256",
+        "part",
+        "candidate"
+      ],
+      "properties": {
+        "report_sha256": {
+          "description": "The report_sha256 of the reviewed selection.assess report",
+          "$ref": "common.schema.json#/$defs/sha256"
+        },
+        "part": {
+          "$ref": "common.schema.json#/$defs/pn"
+        },
+        "candidate": {
+          "$ref": "common.schema.json#/$defs/semantic_id"
+        }
+      }
+    },
+    "DesignDecisionStatus": {
+      "enum": [
+        "proposed",
+        "accepted",
+        "rejected",
+        "superseded"
+      ]
+    },
+    "RecordWriteDecisionPayload": {
+      "description": "The decision as read back from disk after the write (spec 012, FR-012). rewritten lists the other project files whose links to the old file name changed, sorted",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decision",
+        "path",
+        "title",
+        "status",
+        "created",
+        "rewritten"
+      ],
+      "properties": {
+        "decision": {
+          "$ref": "common.schema.json#/$defs/decision"
+        },
+        "path": {
+          "description": "The decision file's project path, after any rename",
+          "$ref": "common.schema.json#/$defs/project_path"
+        },
+        "title": {
+          "$ref": "decision.schema.json#/$defs/title"
+        },
+        "status": {
+          "$ref": "#/$defs/DesignDecisionStatus"
+        },
+        "superseded_by": {
+          "$ref": "decision.schema.json#/$defs/decisions"
+        },
+        "created": {
+          "description": "True for a new decision, false for an update",
+          "type": "boolean"
+        },
+        "rewritten": {
+          "type": "array",
+          "items": {
+            "$ref": "common.schema.json#/$defs/project_path"
+          }
+        }
+      },
+      "examples": [
+        {
+          "decision": "DR-003",
+          "path": "design/decisions/DR-003-press-fit-pivot-pins-with-a-shoulder.md",
+          "title": "Press-fit pivot pins, with a shoulder",
+          "status": "accepted",
+          "created": false,
+          "rewritten": [
+            "design/decisions/index.md"
+          ]
+        }
+      ]
+    }
+  }
+}

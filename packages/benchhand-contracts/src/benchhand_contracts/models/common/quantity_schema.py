@@ -9,7 +9,7 @@ from enum import Enum
 from benchhand_contracts.base import ContractModel
 
 
-class BenchhandQuantityAndUnitTable(RootModel[Any]):
+class QuantityTable(RootModel[Any]):
     root: Annotated[
         Any, Field(examples=[{"value": 3, "units": "mm"}], title="benchhand quantity and unit table")
     ]

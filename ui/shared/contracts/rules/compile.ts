@@ -4,7 +4,7 @@
 /**
  * Provisional: the arguments of rules.compile, which benchhand rules compile runs (spec 009, FR-043). The payload is RulesCompilePayload
  */
-export interface BenchhandRulesCompileArgumentsProvisional {
+export interface RulesCompileInput {
   /**
    * The directory that holds the rule lists: a policy provider's package, benchhand's own flow/, or a project's design/rules/
    */

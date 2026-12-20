@@ -123,6 +123,9 @@ LOCATIONS = {
     "design/.cad scratch": ("design/.cad/builds.json", SCRATCH),
     "dotdot into scratch": ("design/../.cad-work/layout/regional_v1.py", SCRATCH),
     ".cad-work scratch": (".cad-work/layout/regional_v1.py", SCRATCH),
+    "staged result": (".benchhand/staging/job-1/results/checks/LMP-0001/report.json", SCRATCH),
+    "work scratch": (".benchhand/work/notes.txt", SCRATCH),
+    "logs scratch": (".benchhand/logs/run.log", SCRATCH),
 }
 
 
@@ -131,7 +134,13 @@ def test_each_location_outside_the_record_gives_one_location_finding_before_exis
     root: Path, cell: str, problem: str
 ) -> None:
     # the in-project files exist, so only location refuses them
-    for scratch in ("design/.cad/builds.json", ".cad-work/layout/regional_v1.py"):
+    for scratch in (
+        "design/.cad/builds.json",
+        ".cad-work/layout/regional_v1.py",
+        ".benchhand/staging/job-1/results/checks/LMP-0001/report.json",
+        ".benchhand/work/notes.txt",
+        ".benchhand/logs/run.log",
+    ):
         (root / scratch).parent.mkdir(parents=True, exist_ok=True)
         (root / scratch).write_text("scratch\n", encoding="utf-8")
     (root.parent / "outside").mkdir()
@@ -297,7 +306,13 @@ def test_an_absolute_path_outside_the_project_is_outside_even_beside_it_or_under
     ]
 
 
-TABLE = [*(cell for cell, _ in LOCATIONS.values()), SWEEP, "design/checks/absent.json", "design/checks"]
+TABLE = [
+    *(cell for cell, _ in LOCATIONS.values()),
+    ".benchhand/sealed/checks/v1/cad/result.json",
+    SWEEP,
+    "design/checks/absent.json",
+    "design/checks",
+]
 
 
 @pytest.mark.parametrize("cell", TABLE)
@@ -313,6 +328,15 @@ def test_validate_and_the_path_judge_give_each_path_the_same_location_verdict(ro
         assert [finding.message.endswith(verdict.problem) for finding in located] == [True]
     else:
         assert (verdict.problem, located) == (None, [])
+
+
+def test_a_file_of_a_sealed_bundle_is_a_current_file(root: Path) -> None:
+    """FR-012: a file below .benchhand/sealed/ is the record, so the evidence cell names a current file."""
+    sealed = root / ".benchhand/sealed/checks/v1/cad/result.json"
+    sealed.parent.mkdir(parents=True)
+    sealed.write_text("{}\n", encoding="utf-8")
+    set_cells(root, {0: ("pass", ".benchhand/sealed/checks/v1/cad/result.json")})
+    assert shown(evidence_findings(root)) == []
 
 
 # --- links and files that are not regular (FR-039) --------------------------------------------------------

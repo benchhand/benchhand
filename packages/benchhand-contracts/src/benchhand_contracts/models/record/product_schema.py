@@ -38,7 +38,7 @@ class License(ContractModel):
 
 class Identity(ContractModel):
     """
-    Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
+    Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
     """
 
     model_config = ConfigDict(
@@ -80,6 +80,15 @@ class Identity(ContractModel):
     ] = None
     """
     Who grants the license terms
+    """
+    legal_owner: Annotated[
+        str | None,
+        Field(
+            pattern="^[^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*[^\\t \\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029\\u00a0\\u1680\\u2000-\\u200a\\u202f\\u205f\\u3000\\ufeff][^\\n\\v\\f\\r\\u001c-\\u001e\\u0085\\u2028\\u2029]*$"
+        ),
+    ] = None
+    """
+    The organisation that legally owns the product, the legal owner of an ISO 7200 title block. The owner sets it for each project; it may differ from the maker and the licensor
     """
 
 
@@ -184,7 +193,7 @@ class Storage(ContractModel):
     """
     Whether generated results (STEP, GLB, renders, check bundles) are tracked in git; absent means the user has not been asked. Superseded by sealed_binaries, spec 003's storage choice: recording no longer writes it, and the field stays only so a record that holds it still validates (spec 005, FR-087)
     """
-    sealed_binaries: SealedBinaries | None = None
+    sealed_binaries: SealedBinaries = SealedBinaries.ignored
     """
     Where the sealed generated binaries are kept; absent means ignored. ignored leaves them out of git, so a clone expects them absent; lfs tracks them in git LFS; git tracks them in plain git. The sealed text and each version's record snapshot are tracked whatever the choice
     """
@@ -560,6 +569,15 @@ class EvidencePolicy(ContractModel):
     """
 
 
+class OverhangDeg2(RootModel[float]):
+    root: Annotated[float, Field(gt=0.0, lt=90.0)]
+
+
+class OverhangDeg3(StrEnum):
+    calibrated = "calibrated"
+    off = "off"
+
+
 class Processes(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -864,13 +882,14 @@ class Flow(ContractModel):
     release_purpose: ReleasePurpose | None = None
 
 
-class BenchhandProductRecordDesignProductYaml(ContractModel):
+class Product(ContractModel):
     """
     The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand product record (design/product.yaml)",
         populate_by_name=True,
     )
     record_version: Literal[3]
@@ -892,7 +911,7 @@ class BenchhandProductRecordDesignProductYaml(ContractModel):
     """
     identity: Identity | None = None
     """
-    Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
+    Who makes the product and how to reach them, each field one line of text (Common.line). Separate from id, the record's name, and from license, the terms: licensor is who grants those terms, and legal_owner is who owns the product. An absent field, or an absent identity, means unknown; a reader never writes a placeholder (spec 005, FR-023 to FR-026)
     """
     flow: Flow
     build_volume: BuildVolume | None = None

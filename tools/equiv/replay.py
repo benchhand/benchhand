@@ -50,7 +50,6 @@ def _use_registry(registry: Registry) -> None:
     """Make ``validation`` validate against ``registry`` instead of the packaged schemas."""
     validation._registry = cache(lambda: registry)  # noqa: SLF001 - the replay swaps the loaded contracts
     validation._validator.cache_clear()  # noqa: SLF001
-    validation._schema_locations.cache_clear()  # noqa: SLF001
 
 
 def judge(schema_id: str, instance: Any) -> Verdict:

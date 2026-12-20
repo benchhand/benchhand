@@ -330,7 +330,7 @@ equal, and run the migrate reference test.
   request was `{to?, version?, decision?, approval?}`.
   The removal is breaking, so the breaking-change check reports it and `docs/contract/versioning.md` announces it
   under the pre-release rule, at the next minor of the provisional `0.x`.
-  Source: REQ-20, owner 2026-11-27 (`docs/contract/flow.md:62`), ADR-0017, lead ruling D2 2026-12-03.
+  Source: REQ-20, owner 2026-11-27 (`docs/contract/flow.md#decided-2026-11-27-one-transition-tool`), ADR-0017, lead ruling D2 2026-12-03.
 - **FR-002**: The request's approval MUST accept only channel `chat` or `app`. It MUST refuse channel `form` and
   channel `auto`, and a `by` or `quote` that is empty or only `White_Space`. Only the engine records `auto` (FR-009,
   FR-022). The record contract still accepts `form` for existing records. Source: REQ-2, ADR-0018.
@@ -375,11 +375,11 @@ equal, and run the migrate reference test.
   `channel: auto` and no approval, and that a commitment step without an approval is refused. A test MUST show that
   a project policy setting the `detail` step to `ask` refuses a request without an approval. A human gate
   without an approval MUST be refused, and the refusal MUST name the missing approval in `next_actions`. Source:
-  REQ-2, REQ-3, `docs/contract/flow.md:66`, spec 001 FR-011, FR-032 and FR-074, review rounds 2 and 3.
+  REQ-2, REQ-3, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, spec 001 FR-011, FR-032 and FR-074, review rounds 2 and 3.
 - **FR-010**: A `void` the user names MUST carry an approval and MUST cite the provisional decision it withdraws, which
   the engine finds by gate and version. The written `void` decision MUST keep that approval (FR-047). A `void` with no
   such provisional MUST be refused. The engine's own VOIDs, after a failing full check or a MAJOR light-review
-  finding, carry no approval. Source: REQ-2, REQ-3, `docs/contract/flow.md:56`, `:67`, owner 2026-12-03 (Q2).
+  finding, carry no approval. Source: REQ-2, REQ-3, `docs/contract/flow.md#gate-decisions`, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, owner 2026-12-03 (Q2).
 - **FR-011**: When a gate decision needs the citation of the decision that accepts unproved between-sample
   intervals, the engine MUST supply the accepting decision on the same version from the record, and MUST NOT cite
   one on an earlier version. Source: REQ-4, `docs/phases/phase-0-1.md:132`.
@@ -431,7 +431,7 @@ equal, and run the migrate reference test.
   fingerprints matching. The refusal MUST name the check to run in `next_actions`. FR-070 defines the set of checks,
   its empty case and a missing result. Source: REQ-7, `docs/design-plan.md:621`, RULE-05.
 - **FR-022**: On success the engine MUST write one provisional decision with `channel: auto` that cites the evidence
-  it relied on. Source: REQ-7, `docs/contract/flow.md:65`.
+  it relied on. Source: REQ-7, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`.
 - **FR-023**: The step MUST be idempotent per gate and version: a repeat writes nothing and returns the existing
   decision while FR-070 still allows it. Source: REQ-7.
   Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-004): a repeat returns the existing decision only under
@@ -444,7 +444,7 @@ equal, and run the migrate reference test.
   item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and
   `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the
   approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1,
-  `docs/contract/flow.md:66`, `:70`, owner 2026-12-03 (Q3).
+  `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3).
 - **FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in
   `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is
   `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no
@@ -463,7 +463,7 @@ equal, and run the migrate reference test.
   `removed` when the item is no longer in the record (FR-056). A restored fingerprint returns an approval item to
   `approved`; that holds for approval scopes only, and spec 001's commitments keep their own sticky invalidation
   (FR-055). The fingerprint recorded at approval is the one in the item's baseline (FR-066), and an item that can't
-  be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md:82`, review round 1.
+  be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md#approval-scope`, review round 1.
   Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): `approved` while the fingerprint
   matches holds only when the selector adds nothing; an item the selector picks is `changed_since_approval`. History:
   the state followed the item's own fingerprint alone.
@@ -519,8 +519,14 @@ equal, and run the migrate reference test.
   trace of FR-053, from the record alone, and MUST treat each as covering no items.
   It MUST NOT treat one as covering the whole stage. Source: REQ-17, ADR-0019 amendment 2026-11-27,
   `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated), lead ruling D5.
+  Lead ruling 2026-12-17 (bead `bhn-4no4a`, spec 012 review-gate finding F2): for the stage-order check of
+  `flow.transition` only (spec 001 FR-018), a migrated gate approval that the trace finds passes the gate of the edge
+  its trace names, so a migrated record past its first gate reaches its next human gate card. It still covers no
+  items, stays unconfirmed until the next human gate's approval confirms it (FR-041), and a freeze stays refused
+  until then (FR-042). An approval that the trace doesn't find, or a gate whose edge its trace doesn't name, still
+  refuses with `flow.stage.unapproved`.
 - **FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its "migrated decisions"
-  section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md:88`).
+  section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).
   Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): "only those" covers the migrated
   decisions section, not the whole card. History: "The next human gate's gate card MUST list those decisions, and
   only those."
@@ -529,7 +535,7 @@ equal, and run the migrate reference test.
   owner 2026-12-03 (Q1).
 - **FR-042**: A freeze MUST be refused while any migrated decision is unconfirmed, and the refusal MUST name each one.
   The unconfirmed-items service (FR-037) MUST list them too. Source: REQ-18, owner 2026-11-28
-  (`docs/contract/flow.md:89`).
+  (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).
 
 **Surfaces and boundaries**
 

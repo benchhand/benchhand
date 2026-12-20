@@ -45,7 +45,8 @@ from benchhand_core.record.model import Record
 from benchhand_core.record.selection.digest import input_digest
 from benchhand_core.record.store import load_record
 
-from ..evidence.conftest import build, seal
+from ..evidence.conftest import build_legacy as build
+from ..evidence.conftest import seal
 
 RING = (
     "LMP-0011"  # the DIN 471 ring, part_local, placed three times as @ring-base, @ring-elbow and @ring-head
@@ -279,6 +280,8 @@ def test_a_wrong_container_shape_is_a_named_inventory_problem(
 def test_a_snapshot_document_that_does_not_read_is_named(lamp_arm: Path) -> None:
     build(lamp_arm)
     (lamp_arm / SNAPSHOT / "requirements.yaml").unlink()
+    # sealed without it, so the seal re-hash passes and the read names it
+    seal(lamp_arm / SEALED, version="v1")
     found = no_side(sealed_v1(lamp_arm, load_record(lamp_arm)))
     assert not found.refused
     assert codes(found) == [("record.missing", f"{SNAPSHOT}/requirements.yaml")]
@@ -287,6 +290,8 @@ def test_a_snapshot_document_that_does_not_read_is_named(lamp_arm: Path) -> None
 def test_a_version_with_no_record_snapshot_is_named(lamp_arm: Path) -> None:
     build(lamp_arm)
     shutil.rmtree(lamp_arm / SNAPSHOT)
+    # sealed without it, so the seal re-hash passes and the read names it
+    seal(lamp_arm / SEALED, version="v1")
     found = no_side(sealed_v1(lamp_arm, load_record(lamp_arm)))
     assert not found.refused
     assert codes(found) == [("record.missing", SNAPSHOT)]
@@ -304,6 +309,7 @@ def test_a_manifest_that_does_not_read_is_named(lamp_arm: Path) -> None:
     "rel", [f"parts/{RING}/part.yaml", "manufacturing/selection.yaml"], ids=["a part", "the selection"]
 )
 def test_a_snapshot_input_its_manifest_lists_that_is_missing_is_named(lamp_arm: Path, rel: str) -> None:
+    """The seal re-hash names it before the snapshot is read (ADR-0026, amendment of 2026-12-16)."""
     build(lamp_arm)
     assert (
         f"record/{rel}"
@@ -312,7 +318,7 @@ def test_a_snapshot_input_its_manifest_lists_that_is_missing_is_named(lamp_arm: 
     (lamp_arm / SNAPSHOT / rel).unlink()
     found = no_side(sealed_v1(lamp_arm, load_record(lamp_arm)))
     assert not found.refused
-    assert codes(found) == [("record.missing", f"{SNAPSHOT}/{rel}")]
+    assert codes(found) == [("version.file_changed", f"{SNAPSHOT}/{rel}")]
 
 
 def test_a_selection_its_manifest_does_not_list_stays_absent(lamp_arm: Path) -> None:

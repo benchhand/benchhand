@@ -18,14 +18,15 @@ captures one snapshot, and then reads its files:
   the call is refused.
 
 The record files are the files tracked under the record folder in that tree. A staged capture may also list the
-files tracked under a sealed folder, in the same listing, so its files count towards the same bounds. A file is
+files tracked under the sealed folders, in the same listing, so its files count towards the same bounds. A file is
 read as a blob by its object id, so a later ``git add`` or a branch switch never changes it, and the working tree
 is never read. The blob id is the one Git reports, in the repository's own hash algorithm (FR-079).
 
 Bounds (``recheck.limits``) hold before any read: the listing and the stray-file scan end their Git child at
 entry ``RECHECK_MAX_MANIFEST_ENTRIES + 1``, and by an output cap of bytes, the listed sizes are checked against
 ``RECHECK_MAX_FILE_BYTES`` and ``RECHECK_MAX_READ_BYTES``, and a blob is read with its output capped at its
-listed size. A blob of size 0 is empty with no Git call, once Git is known to be there and the deadline hasn't
+listed size, or refused unread when it is past its caller's own bound, as a product record past
+``record.yaml_max_bytes`` is. A blob of size 0 is empty with no Git call, once Git is known to be there and the deadline hasn't
 passed. Past a bound or the deadline the probe runner ends the
 Git child and the call gives ``recheck.read_limit``.
 
@@ -55,6 +56,7 @@ from benchhand_core.env.probe import (
     run_probe,
 )
 from benchhand_core.recheck import limits
+from benchhand_core.record.evidence.paths import ClaimedRoot, ProbedEntry, claim_version_root
 
 __all__ = [
     "GIT_UNAVAILABLE",
@@ -81,6 +83,8 @@ _COMMIT_BYTES = 1024 * 1024
 """The most of a commit's raw text that is read. ``cat-file commit`` writes the message too, so the cap holds a
 long squash message; only the header, up to the first blank line, is parsed. A larger commit is refused."""
 _OBJECT_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+_TREE_MODE = "040000"
+_LINK_MODE = "120000"
 _NO_REF = 1
 """``git rev-parse --verify -q`` ends with 1, and no output, for a name that isn't there."""
 
@@ -108,11 +112,13 @@ class _Refused(Exception):
 
 @dataclass(frozen=True)
 class TrackedFile:
-    """A record file of a snapshot: its path below the project folder, the Git blob id and the listed size."""
+    """A record file of a snapshot: its path below the project folder, the Git blob id, the listed size and the
+    tree entry's mode (``100644`` for a regular file, ``120000`` for a symlink)."""
 
     path: str
     blob: str
     size: int
+    mode: str = ""
 
 
 @dataclass(frozen=True)
@@ -122,7 +128,7 @@ class Snapshot:
     none. ``tree`` is the index tree (staged) or HEAD's tree (committed); it is None in committed mode on an
     unborn HEAD, where the caller refuses with ``recheck.no_target``. ``stray_files`` are the untracked,
     unignored files under the record folder, and only staged mode lists them. ``sealed_files`` are the files
-    tracked under the sealed folder a staged capture was also asked to pin, listed with the record files, so the
+    tracked under the sealed folders a staged capture was also asked to pin, listed with the record files, so the
     work bounds hold over both."""
 
     commit: str | None
@@ -146,10 +152,10 @@ class RecheckGit:
         self._deadline = time.monotonic() + limits.RECHECK_DEADLINE_S
 
     def capture_staged(
-        self, record_folder: str, *, sealed_folder: str | None = None
+        self, record_folder: str, *, sealed_folders: tuple[str, ...] = ()
     ) -> Snapshot | GitRefusal:
         """Pin HEAD and the index tree, and list the record files and the stray files of ``record_folder``, a
-        path below the project folder. With ``sealed_folder``, the files tracked under it are listed in the same
+        path below the project folder. With ``sealed_folders``, the files tracked under them are listed in the same
         listing, under the same bounds, and its stray files are not looked for."""
         try:
             head = self._head()
@@ -160,10 +166,7 @@ class RecheckGit:
                         SNAPSHOT_MOVED, "HEAD moved while the index was captured, so nothing was read."
                     )
                 )
-            folders = (record_folder,) if sealed_folder is None else (record_folder, sealed_folder)
-            listed = self._tracked_files(tree, *folders)
-            files = tuple(file for file in listed if _below(file.path, record_folder))
-            sealed = tuple(file for file in listed if not _below(file.path, record_folder))
+            files, sealed = self._partitioned(tree, record_folder, (record_folder, *sealed_folders))
             return Snapshot(head, head, tree, files, self._stray_files(record_folder), sealed)
         except _Refused as refused:
             return refused.refusal
@@ -181,10 +184,34 @@ class RecheckGit:
         except _Refused as refused:
             return refused.refusal
 
-    def read(self, file: TrackedFile) -> bytes | GitRefusal:
-        """The bytes of ``file``'s blob. Its output is capped at the listed size; a blob of size 0 is empty with
-        no Git call, but still needs Git to be there and the deadline to hold."""
+    def pinned_files(
+        self, tree: str, record_folder: str, sealed_folders: tuple[str, ...]
+    ) -> tuple[tuple[TrackedFile, ...], tuple[TrackedFile, ...]] | GitRefusal:
+        """The files tracked under ``record_folder`` and under ``sealed_folders`` in the pinned ``tree``, listed in
+        one listing under the same bounds, as a staged capture with sealed folders lists them. Verify lists the
+        sealed files this way only once it re-forms an assessment."""
         try:
+            return self._partitioned(tree, record_folder, (record_folder, *sealed_folders))
+        except _Refused as refused:
+            return refused.refusal
+
+    def _partitioned(
+        self, tree: str, record_folder: str, folders: tuple[str, ...]
+    ) -> tuple[tuple[TrackedFile, ...], tuple[TrackedFile, ...]]:
+        """One listing of ``folders`` in ``tree``, split into the files below ``record_folder`` and the rest."""
+        listed = self._tracked_files(tree, *folders)
+        files = tuple(file for file in listed if _below(file.path, record_folder))
+        return files, tuple(file for file in listed if not _below(file.path, record_folder))
+
+    def read(
+        self, file: TrackedFile, *, max_bytes: int | None = None, bound: str = "RECHECK_MAX_FILE_BYTES"
+    ) -> bytes | GitRefusal:
+        """The bytes of ``file``'s blob. Its output is capped at the listed size; a blob of size 0 is empty with
+        no Git call, but still needs Git to be there and the deadline to hold. With the caller's ``max_bytes``, a
+        blob listed past it is ``recheck.read_limit`` naming ``bound``, and Git doesn't read it."""
+        try:
+            if max_bytes is not None and file.size > max_bytes:
+                raise _read_limit(bound)
             self._time_left()
             if file.size == 0:
                 return b""
@@ -196,13 +223,41 @@ class RecheckGit:
         return result.output
 
     def file_at(self, commit: str, path: str) -> TrackedFile | None | GitRefusal:
-        """The blob of the file ``path`` in ``commit``'s tree, which is read with ``read``; None when that tree has
-        no such file. Verify reads the baseline commit's product record this way."""
+        """The blob of the file ``path`` in ``commit``'s tree, or in the tree ``commit`` names, which is read with
+        ``read``; None when that tree has no such file. Verify reads the baseline commit's product record, and the
+        judged tree's sealed version manifest, this way."""
         try:
             files = self._tracked_files(commit, path)
         except _Refused as refused:
             return refused.refusal
         return next((file for file in files if file.path == path), None)
+
+    def version_root(self, tree: str, version: str) -> ClaimedRoot | GitRefusal:
+        """The sealed root `tree` holds built `version` under, chosen by the reader's rule (`claim_version_root`),
+        each component probed by its entry mode, never followed: a symlink or a file on the `.benchhand/sealed/`
+        path claims that root and refuses the version, so neither stamp nor verify falls back to hw/."""
+        try:
+            return claim_version_root(lambda path: self._probed(tree, path), version)
+        except _Refused as refused:
+            return refused.refusal
+
+    def _probed(self, tree: str, path: str) -> ProbedEntry:
+        mode = self._entry_mode(tree, path)
+        if mode is None:
+            return None
+        return "folder" if mode == _TREE_MODE else "link" if mode == _LINK_MODE else "file"
+
+    def _entry_mode(self, tree: str, path: str) -> str | None:
+        """The mode of the entry `path` itself in `tree`, not listed below (``040000`` for a folder, ``120000``
+        for a symlink), or None when `tree` has no such entry."""
+        result = self._run(["ls-tree", "-z", tree, "--", path], _MAX_ENTRY_BYTES, "")
+        if result.returncode != 0:
+            raise _unresolved()
+        for entry in self._entries(result):
+            fields, _, listed = entry.partition(b"\t")
+            if listed.decode("utf-8", "surrogateescape") == path:
+                return fields.split()[0].decode("ascii")
+        return None
 
     def _head(self) -> str | None:
         """HEAD as one commit id, None on an unborn branch. A ref that exists and doesn't resolve to a commit,
@@ -332,6 +387,7 @@ def _read_limit(bound: str) -> _Refused:
 
 
 def _below(path: str, folder: str) -> bool:
+    folder = folder.rstrip("/")
     return path == folder or path.startswith(f"{folder}/")
 
 
@@ -342,10 +398,12 @@ def _is_blob(entry: bytes) -> bool:
 def _tracked_file(entry: bytes) -> TrackedFile:
     """A ``git ls-tree -r -l -z`` entry: ``<mode> blob <id> <size>`` and a tab before the path."""
     fields, _, path = entry.partition(b"\t")
-    _, _, blob, size = fields.split()
+    mode, _, blob, size = fields.split()
     if not size.isdigit():  # a blob a partial clone doesn't have is listed with size "-" or "BAD"
         raise _unresolved()
-    return TrackedFile(path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size))
+    return TrackedFile(
+        path.decode("utf-8", "surrogateescape"), blob.decode("ascii"), int(size), mode.decode("ascii")
+    )
 
 
 def _check_sizes(files: tuple[TrackedFile, ...]) -> None:

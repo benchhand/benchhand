@@ -24,9 +24,9 @@ from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.finding import pointer as json_pointer
 
-Flow = flow_schema.BenchhandFlowDefinitionFlowYamlProvisional
-RulesBundle = bundle_schema.BenchhandCelRulesBundleProvisional
-PolicyContribution = contribution_schema.BenchhandPolicyProviderContributionProvisional
+Flow = flow_schema.Flow
+RulesBundle = bundle_schema.RulesBundle
+PolicyContribution = contribution_schema.PolicyContribution
 
 __all__ = [
     "CheckedExpression",

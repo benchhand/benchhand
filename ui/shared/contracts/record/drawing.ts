@@ -138,7 +138,7 @@ export type Fit = {
 /**
  * A library of definitions, with no document of its own: the drawing intent that the product, part and interface records state, such as sheets, views, tolerances and tolerance policies, dimension requests, fits and threads.
  */
-export interface DrawingIntentDefinitionsSharedByTheProductPartAndInterfaceRecords {
+export interface Drawing {
   [k: string]: unknown;
 }
 export interface Sheet {

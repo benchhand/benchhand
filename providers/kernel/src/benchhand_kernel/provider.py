@@ -1,0 +1,184 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The kernel providers' hooks on benchhand-provider (spec 016, FR-004 to FR-007).
+
+One module serves both providers. Which one a process is comes from its environment: exactly one kernel
+distribution, ``cadquery`` or ``build123d``, is installed beside this package, and the provider is named after it,
+``kernel-cadquery`` or ``kernel-build123d``. Its version is read from the installed distribution's metadata, so
+nothing imports a kernel to name it. An environment with neither kernel, or with both, starts no provider.
+
+Each hook reads its ``input`` as a receiver reads it (unknown properties dropped, protocol section 9) against its
+contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``, and refuses one that breaks it with
+``invalid-params``. A valid request this provider doesn't serve answers coverage ``unknown`` with a reason that names
+the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
+the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` stage of
+``kernel/build`` (``benchhand_kernel.build``) and the operations of ``kernel/inspect`` but ``diff``
+(``benchhand_kernel.inspection``) are served so far; each later K4, K5 and K7 task serves its own. The kernel
+and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
+provider reports none.
+"""
+
+from __future__ import annotations
+
+import importlib.metadata
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from benchhand_contracts import kernel_tree_bounds
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
+from benchhand_contracts.models.provider.protocol_schema import (
+    KernelBuildInput,
+    KernelBuildPartsInput,
+    KernelExportInput,
+    KernelIdentity,
+    KernelInspectInput,
+    KernelName,
+    Status,
+)
+from benchhand_provider import (
+    Context,
+    Coverage,
+    HookParamsBase,
+    HookResultBase,
+    Needs,
+    ProtocolError,
+    Provider,
+    ProviderOptions,
+    contract,
+)
+
+from . import __version__
+from .build import serve_parts
+from .inspection import OPERATIONS, serve_inspect
+
+KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
+"""Each kernel and the distribution whose installed metadata names it and its version."""
+
+
+class KernelMissing(RuntimeError):
+    """The environment holds no kernel distribution, or both, so no provider can say which kernel it runs."""
+
+
+def installed_kernel() -> KernelIdentity:
+    """The one kernel installed in this environment, with its distribution's version. Raises
+    :class:`KernelMissing` when neither or both are installed."""
+    found: list[KernelIdentity] = []
+    for name, distribution in KERNELS.items():
+        try:
+            found.append(KernelIdentity(name=name, version=importlib.metadata.version(distribution)))
+        except importlib.metadata.PackageNotFoundError:
+            continue
+    if len(found) != 1:
+        held = ", ".join(kernel.name.value for kernel in found) or "neither"
+        raise KernelMissing(
+            f"a kernel provider's environment holds exactly one of cadquery and build123d, this one holds {held}"
+        )
+    return found[0]
+
+
+def provider_name(kernel: KernelIdentity) -> str:
+    return f"kernel-{kernel.name.value}"
+
+
+@dataclass(frozen=True)
+class _Hook:
+    """A hook's input contract and what a request names as the work it asks for."""
+
+    method: str
+    definition: str
+    model: Any
+    asked: Callable[[Any], str]
+
+
+def _build_asked(value: KernelBuildInput) -> str:
+    return f"the {value.root.stage} stage of kernel/build"
+
+
+def _export_asked(_value: KernelExportInput) -> str:
+    return "kernel/export"
+
+
+def _inspect_asked(value: KernelInspectInput) -> str:
+    return f"the {value.root.operation} operation of kernel/inspect"
+
+
+HOOKS = (
+    _Hook("kernel/build", "KernelBuildInput", KernelBuildInput, _build_asked),
+    _Hook("kernel/export", "KernelExportInput", KernelExportInput, _export_asked),
+    _Hook("kernel/inspect", "KernelInspectInput", KernelInspectInput, _inspect_asked),
+)
+
+
+def _tree_bounds_refusal(hook: _Hook, raw: Any) -> ProtocolError | None:
+    """The refusal of a ``kernel/build`` ``assemble`` request that holds a tree past the protocol's depth or node
+    bound, or None. Only that stage's trees are looked at, each of its two roots, and the tree's shape is the
+    schema's to judge. Another hook's input defines no ``stage`` or ``trees``, so its receiver drops both unread."""
+    assembles = hook.method == "kernel/build" and isinstance(raw, dict) and raw.get("stage") == "assemble"
+    trees = raw.get("trees") if assembles else None
+    for number, tree in enumerate(trees if isinstance(trees, list) else []):
+        for side in ("product", "scene"):
+            reason = kernel_tree_bounds(tree.get(side)) if isinstance(tree, dict) else None
+            if reason is not None:
+                return ProtocolError(
+                    "invalid-params",
+                    f"the input breaks ExportTreeNode at /trees/{number}/{side}: {reason}",
+                    detail={
+                        "pointer": f"/input/trees/{number}/{side}",
+                        "schemaPath": "#/$defs/ExportTreeNode",
+                    },
+                )
+    return None
+
+
+def checked_input(hook: _Hook, params: HookParamsBase) -> Any:
+    """The request's ``input`` as the hook's generated model, read as a receiver reads it. Refused with
+    ``invalid-params`` when it breaks the contract, with the violation's schema path in ``data.detail``. A
+    ``kernel/build`` ``assemble`` tree past either bound is refused first, before the schema reads it (protocol,
+    ``ExportTreeNode``)."""
+    if (refusal := _tree_bounds_refusal(hook, params.input)) is not None:
+        raise refusal
+    received, found = contract.receive(hook.definition, params.input)
+    if found:
+        first = found[0]
+        raise ProtocolError(
+            "invalid-params",
+            f"the input breaks {hook.definition} at {first.pointer or '/'}: {first.message}",
+            detail={"pointer": f"/input{first.pointer}", "schemaPath": first.schema_path},
+        )
+    return hook.model.model_validate(received)
+
+
+def unserved(kernel: KernelIdentity, asked: str) -> HookResultBase:
+    """The result of a valid request this provider doesn't serve: coverage unknown, never a pass (FR-004)."""
+    reason = f"{provider_name(kernel)} ({kernel.name.value} {kernel.version}) doesn't serve {asked} yet"
+    return HookResultBase(coverage=Coverage(status=Status.unknown, reason=reason), artifacts=[])
+
+
+def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, Context], HookResultBase]:
+    def handle(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        value = checked_input(hook, params)
+        if isinstance(getattr(value, "root", None), KernelBuildPartsInput):
+            return serve_parts(value.root, params, ctx, kernel)
+        if type(getattr(value, "root", None)) in OPERATIONS:
+            return serve_inspect(value.root, params, ctx, kernel)
+        return unserved(kernel, hook.asked(value))
+
+    return handle
+
+
+def make_provider(kernel: KernelIdentity) -> Provider:
+    """The provider for ``kernel``, with ``kernel/build``, ``kernel/export`` and ``kernel/inspect`` registered, in
+    the order the manifests list them."""
+    provider = Provider(
+        provider_name(kernel),
+        __version__,
+        ProviderOptions(needs=Needs(freecad=False, chromium=False, network=False), max_in_flight=1),
+        runtime=RuntimeReport(name=kernel.name.value, version=kernel.version, addons=[]),
+    )
+    for hook in HOOKS:
+        kind, _, hook_id = hook.method.partition("/")
+        provider.hook(kind, hook_id)(_handler(kernel, hook))
+    return provider

@@ -4,7 +4,7 @@
 /**
  * Provisional: the recheck stamp, .benchhand/recheck.json, tool state outside the record (spec 013, FR-032, FR-045, FR-048, FR-079). It binds the evidence of the staged record to the gate decision that approved its stage, never to a date. Its manifest maps each tracked record file of the stamped snapshot to its Git blob id and the SHA-256 of its bytes; verify compares the blob ids only. The stamp writer bounds the manifest's entry count, and the schema doesn't
  */
-export interface BenchhandRecheckStampRecheckJsonProvisional {
+export interface RecheckStamp {
   /**
    * The stage the stamp was made at
    */

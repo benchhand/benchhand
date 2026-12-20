@@ -18,7 +18,7 @@ inputs:
     default: "false"
   mise-tools:
     description: >-
-      Space-separated tool names from mise.toml, as mise-install-locked takes
+      Space-separated tool names from mise.toml, as `mise install` takes
       them; empty installs none.
     required: false
     default: ""
@@ -35,6 +35,9 @@ runs:
       uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
       with:
         package_json_file: ui/package.json
+        # On the self-hosted pool the action installs a standalone pnpm binary, so it doesn't depend on the image's
+        # corepack or npm prefix.
+        standalone: ${{ runner.environment == 'self-hosted' }}
     - if: inputs.node == 'true'
       uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
       with:
@@ -46,11 +49,9 @@ runs:
           contracts/pnpm-lock.yaml
     - if: inputs.mise-tools != ''
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      env:
+        MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
       with:
-        version: 2026.12.2
-        install: false
+        version: 2026.12.4
+        install_args: ${{ inputs.mise-tools }}
         cache: false
-    - if: inputs.mise-tools != ''
-      uses: ./.github/actions/mise-install-locked
-      with:
-        tools: ${{ inputs.mise-tools }}

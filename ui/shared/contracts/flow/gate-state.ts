@@ -4,7 +4,7 @@
 /**
  * Provisional: the state of one flow gate. The object is closed
  */
-export interface BenchhandGateStateProvisional {
+export interface GateState {
   /**
    * The gate id
    */

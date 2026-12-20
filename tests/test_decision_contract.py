@@ -10,16 +10,16 @@ from __future__ import annotations
 
 import json
 import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
-from benchhand_contracts.models.record.decision_schema import (
-    BenchhandDecisionRecordFrontMatterDesignDecisionsDrSlugMd as DecisionFront,
-)
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, DesignDecision, GateDecision
+from benchhand_contracts.models.record.decision_schema import (
+    DecisionFrontMatter as DecisionFront,
+)
 
 DECISION_ID = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
 DECISION_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/decision.validate.js"
@@ -147,6 +147,22 @@ def test_the_engine_s_provisional_layout_freeze_with_channel_auto_is_valid() -> 
     assert violations(DECISION_ID, _provisional()) == []
 
 
+def test_a_provisional_decision_cites_the_result_files_of_checks_a_seal_carried() -> None:
+    """The provisional step cites each fast check it passed on, which a seal carried under .benchhand/sealed/: the
+    only checks a gate credits (audit G2, bhn-nshgn)."""
+    evidence = [".benchhand/sealed/checks/v3/assembly/result.json"]
+    front = DecisionFront.model_validate(_provisional(approval={"channel": "auto"}, evidence=evidence)).root
+    assert isinstance(front, GateDecision) and front.evidence == evidence
+
+
+@pytest.mark.parametrize(
+    "path",
+    [".benchhand/staging/job-1/results/checks/assembly/result.json", ".benchhand/sealed/../hw/x", "x.json"],
+)
+def test_a_decision_citing_evidence_outside_the_record_and_the_sealed_store_is_refused(path: str) -> None:
+    assert {"/evidence/0"} <= _pointers(_provisional(approval={"channel": "auto"}, evidence=[path]))
+
+
 @pytest.mark.parametrize("channel", ["chat", "app", "form"])
 def test_a_provisional_decision_approved_by_a_person_is_refused(channel: str) -> None:
     approval = {"channel": channel, "by": "A. Owner", "quote": "Yes."}
@@ -242,15 +258,8 @@ def test_the_ajv_validator_refuses_a_commitment_outside_chat_or_with_a_blank_quo
         _gate(scope={"items": []}),
         _gate(scope={"items": [{"kind": "drawing", "id": "D-1", "fingerprint": BASIS}]}),
     ]
-    script = (
-        f"const {{ validate }} = await import({json.dumps(DECISION_VALIDATOR.as_uri())});\n"
-        f"console.log(JSON.stringify({json.dumps(instances)}.map((instance) => validate(instance))));\n"
-    )
-    run = subprocess.run(
-        ["node", "--input-type=module", "-e", script], capture_output=True, text=True, check=True
-    )
     expected = [True, False, False, True, True, True, False, False, False, False, True, True, True, False]
-    assert json.loads(run.stdout) == expected
+    assert ajv_verdicts(DECISION_VALIDATOR, instances) == expected
 
 
 # The fields record/decision 2.1.0 adds (spec 012, bead bhn-3go9c), each with one valid and one invalid value.
@@ -280,6 +289,9 @@ DESIGN_FIELDS = [
     ),
     ("carry_forward", {"version": "v4", "evidence": ["EV-002"]}, {"version": "v4", "evidence": []}),
     ("policy", {"before": BASIS, "after": BASIS[::-1]}, {"before": BASIS}),
+    # record/decision 2.3.0 (spec 012, FR-011; bead bhn-px53.2)
+    ("accepts_unproved_intervals", {"version": "v4"}, {"version": "4"}),
+    ("accepts_unproved_intervals", {"version": "v4"}, {"version": "v4", "intervals": []}),
 ]
 
 
@@ -302,6 +314,7 @@ def test_the_gate_decision_fields_stay_off_a_design_decision_and_the_design_fiel
 ):
     assert violations(DECISION_ID, _design(scope={"items": []})) != []
     assert violations(DECISION_ID, _gate(chosen_options=["Screw clamp"])) != []
+    assert violations(DECISION_ID, _gate(accepts_unproved_intervals={"version": "v1"})) != []
 
 
 def test_a_gate_decision_in_the_2_0_0_shape_still_validates() -> None:
@@ -332,3 +345,70 @@ def test_the_generated_models_read_the_new_fields() -> None:
     ).root
     assert isinstance(design, DesignDecision) and design.carry_forward is not None
     assert design.carry_forward.evidence == ["EV-002"]
+
+
+# The 2.2.0 recheck scope of a design decision: a lowered flow.recheck_from (spec 013, FR-043; lead ruling 12-18).
+RECHECK = {"from": "layout", "to": "specify", "impact": BASIS}
+
+
+def _recheck(**fields: Any) -> dict[str, Any]:
+    return (
+        _design(
+            title="Recheck from specify (was layout)",
+            decision_makers=["benchhand flow engine"],
+            recheck=RECHECK,
+        )
+        | fields
+    )
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"from": "layout", "to": "specify"},
+        {"from": "layout", "to": "specify", "impact": "not a digest"},
+        {"from": "layout", "to": "nowhere", "impact": BASIS},
+        {**RECHECK, "reason": "extra"},
+    ],
+    ids=["no-impact", "impact-not-sha256", "to-not-a-stage", "unknown-field"],
+)
+def test_a_design_decision_records_a_lowered_recheck_from_as_from_to_and_the_impact_digest(
+    invalid: dict[str, Any],
+) -> None:
+    assert violations(DECISION_ID, _recheck()) == []
+    assert violations(DECISION_ID, _recheck(recheck=invalid)) != []
+
+
+def test_the_recheck_scope_stays_off_a_gate_decision() -> None:
+    assert violations(DECISION_ID, _gate(recheck=RECHECK)) != []
+
+
+def test_the_schema_leaves_the_lowering_of_a_recheck_scope_to_the_writer() -> None:
+    # `to` earlier than `from` is the engine writer's check, not the schema's (lead ruling 12-18).
+    assert violations(DECISION_ID, _recheck(recheck={**RECHECK, "to": "parts"})) == []
+
+
+def test_the_generated_model_reads_the_recheck_scope() -> None:
+    design = DecisionFront.model_validate(_recheck()).root
+    assert isinstance(design, DesignDecision) and design.recheck is not None
+    assert (design.recheck.from_.value, design.recheck.to.value, design.recheck.impact) == (
+        "layout",
+        "specify",
+        BASIS,
+    )
+
+
+# A recheck decision is audit only, and exclusive: it carries none of accepts, confirms or migrated_gate. That is the
+# record's rule, decision.recheck_exclusive, which the store's writes and record validation apply
+# (packages/benchhand-core/tests/record/test_recheck_exclusive.py). The schema adds no constraint for it, so
+# record/decision stays an additive 2.2.0 (bead bhn-mol-g7o.18, fix r2).
+AUDIT_ONLY_PAIRINGS = {
+    "accepts": _accepts(),
+    "confirms": ["DR-002"],
+    "migrated_gate": {"from": "concept", "to": "layout"},
+}
+
+
+@pytest.mark.parametrize("field", sorted(AUDIT_ONLY_PAIRINGS))
+def test_the_schema_leaves_a_recheck_decisions_exclusivity_to_the_record_rules(field: str) -> None:
+    assert violations(DECISION_ID, _recheck(**{field: AUDIT_ONLY_PAIRINGS[field]})) == []

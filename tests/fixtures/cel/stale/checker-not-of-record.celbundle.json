@@ -1,5 +1,5 @@
 {
-  "profile_sha256": "4f2621b2e48b4b7df259f78d3c143135e458d5e982a9c68525179ccc5b14b932",
+  "profile_sha256": "0562dd1e02fc3334bea0b7115c32616a7fd7949fe7b323b23c872bccecf1c9e4",
   "checker": {
     "engine": "benchhand-celcheck",
     "version": "0.0.9",

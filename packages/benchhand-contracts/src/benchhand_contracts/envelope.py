@@ -6,7 +6,7 @@
 own rules when it is built.
 
 datamodel-code-generator drops the schema's ``allOf`` of ``if``/``then`` rules, so the generated
-``BenchhandMcpToolResultEnvelopeProvisional`` accepts a cold result with no ``warm_reason``, a refusal with
+``envelope_schema.Envelope`` accepts a cold result with no ``warm_reason``, a refusal with
 no reason, a job handle on a result that isn't pending, or a verdict on one that isn't ok. This subclass runs
 the published schema on every envelope it builds, so no envelope that breaks the contract leaves the process
 (ADR-0017: every boundary validates at runtime)."""
@@ -16,12 +16,12 @@ from __future__ import annotations
 from typing import ClassVar
 
 from .checked import SchemaCheckedModel
-from .models.envelope.envelope_schema import BenchhandMcpToolResultEnvelopeProvisional
+from .models.envelope import envelope_schema
 
 ENVELOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
 
 
-class Envelope(SchemaCheckedModel, BenchhandMcpToolResultEnvelopeProvisional):
+class Envelope(SchemaCheckedModel, envelope_schema.Envelope):
     """A tool result envelope, refused with a ``ContractRefusal`` unless it matches the published
     schema."""
 

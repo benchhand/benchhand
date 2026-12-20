@@ -25,7 +25,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry, JobStatus
 from pydantic import JsonValue
 
-from benchhand_core.jobs.errors import JobError
+from benchhand_core.jobs.errors import JOURNAL_UNAVAILABLE, JobError
 from benchhand_core.jobs.journal import JournalOffReason, same_request
 
 IDEMPOTENCY_KEY_FIELD = "idempotency_key"  # the jobs.start descriptor's key field (contracts/jobs/tools.tsp)
@@ -96,7 +96,7 @@ class JournalUnavailableRefusal(JobError):
     `held_job_id`, a running job of this session started with the key, when there is one; and, as a separate
     choice, the start without the key, which can run the work twice."""
 
-    code = "jobs.journal_unavailable"
+    code = JOURNAL_UNAVAILABLE
 
     def __init__(
         self,

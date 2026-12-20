@@ -4,8 +4,7 @@
 /**
  * Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records
  */
-export type BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml =
-  BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml1;
+export type ManufacturingSelection = ManufacturingSelection1;
 /**
  * One part of a candidate: a declared part (design/parts/<PN>/part.yaml) or, with `proposed`, a part the candidate introduces that the record does not hold yet
  */
@@ -357,7 +356,7 @@ export type Texts1 = [string, ...string[]];
  */
 export type Texts2 = [string, ...string[]];
 
-export interface BenchhandMaterialProcessAndArchitectureSelectionDesignManufacturingSelectionYaml1 {
+export interface ManufacturingSelection1 {
   status: "not_assessed" | "assessed" | "confirmed";
   assessment?: {
     /**

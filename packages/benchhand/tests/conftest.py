@@ -11,11 +11,12 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 
+import benchhand_core
 import pytest
 import typer
 from benchhand.cli import edge as edge_module
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import Edge, Host, build_edge, read_invocation
+from benchhand.cli.edge import Edge, Host, build_edge, parse_limit_options, read_invocation
 from benchhand.flags import file_provider
 from benchhand_core.middleware import BodyFactory
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
@@ -81,13 +82,14 @@ def make_edge(
             cwd=Path.cwd(),
             user_config_dir=user_config_dir,
             home=tmp_path,
-            package_dir=Path(edge_module.__file__).parent.parent,
+            package_dir=Path(benchhand_core.__file__).parent,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))
-        return build_edge(read_invocation(app, argv).project, host)
+        invocation = read_invocation(app, argv)
+        return build_edge(invocation.project, host, parse_limit_options(invocation.limits))
 
     return make

@@ -63,6 +63,7 @@ SOURCE = Path(benchhand_core.__file__).parent
 PACKAGES = SOURCE.parents[2]
 CATALOGUE = SOURCE / "flow" / "findings.py"
 CATALOGUE_MODULE = "benchhand_core.flow.findings"
+REGISTRY = "benchhand-core/src/benchhand_core/codes.py"
 FLOW_MODULES = "benchhand_core.flow"
 FINDING_SCHEMA = Path(benchhand_contracts.__file__).parent / "schemas" / "common" / "finding.schema.json"
 
@@ -121,6 +122,10 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "start": "the `from` Stage member of the decision's transition",
         "end": "the `to` Stage member of the decision's transition",
     },
+    "flow/decision_writer.py:_check_recheck": {
+        "scope.from_.value": "a Stage member, the recheck decision's recorded threshold",
+        "scope.to.value": "a Stage member, the recheck decision's lowered threshold",
+    },
     "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
@@ -165,7 +170,8 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
     "flow/merge.py:_list_name": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_wrong_type": {"_list_name(kind, origin)": _LIST},
     "flow/obligations.py:_out_of_scope": {
-        "known": "a service class of the record's table or `unknown`, a closed set"
+        "obligation.family": "the check family of an obligation, a dotted rule name of the contract's grammar",
+        "known": "a service class of the record's table or `unknown`, a closed set",
     },
     "flow/policy.py:_read_refusal": {
         "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
@@ -203,6 +209,9 @@ SITE_CODES: dict[str, dict[str, str]] = {
     },
     "flow/decision_writer.py:_check_gate_fields": {
         "'decision.transition_undeclared'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_writer.py:_check_recheck": {
+        "'decision.recheck_not_lower'": "a `decision.*` code of the lead ruling 12-18 (spec 013 FR-043), outside the flow catalogue"
     },
     "flow/decision_request.py:_approval_missing": {
         "'decision.approval_missing'": "a `decision.*` code of spec 012 FR-072, outside the flow catalogue"
@@ -243,14 +252,35 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_voided": {
         "'approval.provisional_voided'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
-    "flow/decision_request.py:_scope": {
+    "flow/decision_request.py:_stale": {
+        "'approval.view_stale'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/freeze_check.py:_finding": {
+        "'approval.unconfirmed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_complete": {
         "'approval.scope_incomplete'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
-    "flow/decision_request.py:_unreadable": {
+    "flow/decision_request.py:_unsealed_item": {
+        "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/decision_request.py:_sealed_agrees": {
+        "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/approval_scope.py:unreadable_finding": {
         "'approval.item_unreadable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/item_states.py:_selector_finding": {
+        "'approval.selector_failed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/transition.py:_unavailable": {
         "'approval.evidence_unavailable'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
+    },
+    "flow/transition.py:_sweep_unproved": {
+        "'approval.unproved_intervals'": "an `approval.*` code of spec 001 FR-016, outside the flow catalogue"
+    },
+    "flow/evidence_binding.py:_changed": {
+        "'approval.evidence_changed'": "an `approval.*` code of spec 012 FR-072, outside the flow catalogue"
     },
     "flow/decisions.py:_fixed_findings": {
         "found.code": "a record-layer code (`record.*`, `decision.*`) the record store gave its refusal; no flow code"
@@ -261,20 +291,14 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/files.py:FlowFileError.finding": {
         "self.code": "the code its constructor was given, OUTSIDE_ROOT or NOT_REGULAR, the keys of `_MESSAGES`"
     },
-    "flow/invariant.py:_check_refusals": {
-        "code": "the first item of each pair of `faults`, each a catalogue constant"
-    },
     "flow/loader.py:_unreadable": {
         "error.code": "`record.unreadable`, spec 008's read-error code (FR-042); no flow code"
     },
     "flow/records.py:error_findings": {
         "record_error.code": "a record-layer code (`record.*`) that the record store gives its error; no flow code"
     },
-    "record/rules/evidence_cells.py:_cell": {
-        "_FOUND_CODES[found]": "a lookup in a module table whose values are `verification.*` code literals"
-    },
-    "record/rules/trials.py:_unknown": {
-        "f'trial.{side}_unknown'": "a `trial.*` code; `side` is the fixed word `revision` or `specimen`, and no flow code"
+    "record/rules/assembly_steps.py:validator_findings": {
+        "item['code']": "the `assembly.*` code of a producer finding, set where an order rule builds its Problem; no flow code"
     },
 }
 
@@ -485,10 +509,12 @@ CITATION_CODES = {
 
 
 def _literal_sites(code: str) -> set[str]:
-    """The source files that hold `code` as a whole string literal."""
+    """The source files that hold `code` as a whole string literal, except the code registry (`codes.py`), which
+    lists every code by name and emits none."""
     return {
         name
         for name, tree in _trees().items()
+        if name != REGISTRY
         for node in ast.walk(tree)
         if isinstance(node, ast.Constant) and node.value == code
     }

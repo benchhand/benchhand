@@ -25,6 +25,7 @@ from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Finding, error, pointer
 from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.model import Assembly, Part, as_json
+from benchhand_core.record.rules import run_limits
 from benchhand_core.record.rules.pose import net_pose
 
 ASSEMBLY = documents.ASSEMBLY.path
@@ -219,7 +220,7 @@ def too_large(assembly: Mapping[str, Any], limits: SizeLimits | None = None) -> 
     """The one `assembly.too_large` of a parsed assembly.yaml past FR-055's budget, naming the first bound it
     passes and the count, else None. The nesting depth is walked only once the subassembly count is within its
     bound. The finding holds counts and limits, never record values."""
-    limits = limits or SizeLimits()
+    limits = limits or SizeLimits(run_limits.max_depth(SizeLimits.max_depth))
     for what, count, bound in _counts(assembly):
         if count > bound:
             message = f"{ASSEMBLY} has {count:,} {what}, past the fixed bound of {bound:,}"

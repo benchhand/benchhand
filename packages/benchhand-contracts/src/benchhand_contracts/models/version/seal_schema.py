@@ -10,13 +10,14 @@ from typing import Annotated
 from ..record import bundle_manifest_schema
 
 
-class VersionSealArgumentsProvisional(ContractModel):
+class VersionSealInput(ContractModel):
     """
     Provisional: the arguments of version.seal, which seals the latest completed staged build and the authored record as the next version (spec 003, FR-050 and FR-054). The root carries the VersionSealTool descriptor, whose idempotency key field is idempotency_key, and the payload is VersionSealPayload. A refusal is the envelope's refused or error, never a payload
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="version.seal arguments, provisional",
         populate_by_name=True,
     )
     idempotency_key: Annotated[
@@ -178,9 +179,9 @@ class VersionSealPayload(ContractModel):
     """
     The job ids of the staged builds the cleanup removed
     """
-    staging_retained_bytes: Annotated[int, Field(ge=0)]
+    staging_retained_bytes: Annotated[int | None, Field(ge=0)] = None
     """
-    The bytes that staging still holds after the cleanup
+    The bytes of the build outputs that staging still holds after the cleanup, the sum of the output_bytes that each staged build left there records in its build.json; absent when a folder left in staging records no size or the cleanup stopped, since the seal never walks staging to count them (spec 003, FR-064). A reader takes an absent value as not known, never as 0
     """
     recovered: RecoveredSeal | None = None
     """

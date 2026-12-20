@@ -169,7 +169,7 @@ export type Quantity1 = {
 /**
  * The evidence of one built record version: the status of every obligation the record implies, each from three sources only (the record itself, the sealed required-check packets of the version and the accepted ledger design/manufacturing/evidence.yaml), the result of each evidence level per requirement, part, interface, assembly operation and the product as independent facets, the findings about the evidence, the unresolved critical producer findings and the acceptance digest a freeze records and a release checks. Unknown, planned and untested never become pass; stale evidence counts as nothing; a waived obligation stays waived
  */
-export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
+export interface EvidenceAssessment {
   /**
    * A built version label
    */
@@ -196,7 +196,7 @@ export interface BenchhandEvidenceAssessmentOfOneBuiltVersion {
   facets: {
     [k: string]: Facets;
   };
-  findings: BenchhandFinding[];
+  findings: Finding[];
   /**
    * producer findings of severity critical whose outcome is fail or unknown and that no disposition settles
    */
@@ -287,11 +287,11 @@ export interface Facets {
 /**
  * One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject
  */
-export interface BenchhandFinding {
+export interface Finding {
   /**
    * A finding's stable code, which names its rule: lowercase words joined by dots, such as record.version_unsupported
    *
-   * This interface was referenced by `BenchhandFinding`'s JSON-Schema
+   * This interface was referenced by `Finding`'s JSON-Schema
    * via the `definition` "FindingCode".
    */
   code: string;
@@ -357,7 +357,7 @@ export interface CriticalFinding {
    */
   code?: string;
   /**
-   * A file path relative to the project root, with no . or .. segment. benchhand writes paths under design/ only; a path under hw/ is accepted only for a legacy read of a prototype record, with the record-migration flag on (spec 003, FR-002, FR-005)
+   * the producer bundle directory, project-relative: a sealed bundle under .benchhand/sealed/, or a legacy hw/ path
    */
   bundle: string;
   /**

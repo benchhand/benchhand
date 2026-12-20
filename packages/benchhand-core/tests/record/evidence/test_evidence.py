@@ -27,18 +27,30 @@ from benchhand_core.record.errors import RecordSchemaError
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.built import DigestRefusal, NotComputed
+from benchhand_core.record.evidence.digest import acceptance_inventory
 from benchhand_core.record.evidence.guidelines import with_guideline_digests
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.paths import SEALED_ROOT
 from benchhand_core.record.evidence.reader import read_built_version, version_digest
+from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.evidence.view import view
-from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import as_json
 from benchhand_core.record.rules.assembly import inventory
 from benchhand_core.record.store import load_record
-from benchhand_core.storage.legacy import LegacyPathRefusedError, LegacyTree
+from benchhand_core.storage.inside import PathOutsideRootError
 
-from .conftest import WritePacket, build, seal, sha256, write_yaml
+from .conftest import (
+    WritePacket,
+    build,
+    build_legacy,
+    host_seal,
+    seal,
+    seal_check,
+    sealed_root_of,
+    sha256,
+    stage_results,
+    write_yaml,
+)
 
 TODAY = date(2026, 6, 1)
 READBACK = "cad.readback@LMP-0001"
@@ -53,6 +65,27 @@ def run(root: Path, today: date = TODAY, shipped: Path | None = None) -> dict[st
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     return assess(record, built, today).model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def inventory_of(root: Path) -> dict[str, str] | None:
+    """The acceptance inventory of v1 as `assess` would form it, refused packets or not: what the digest covers."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
+    found, _ = acceptance_inventory(
+        record_view, built.bound_bundles, built.files, label=built.label, from_legacy=built.from_legacy
+    )
+    return found
+
+
+def refused_for(result: dict[str, Any], path: str) -> bool:
+    """Whether the acceptance is refused, with no digest or inventory, for a finding on `path`."""
+    acceptance = result["acceptance"]
+    return (
+        acceptance["status"] == "refused"
+        and set(acceptance) == {"status", "reason"}
+        and path in acceptance["reason"]
+    )
 
 
 def statuses(result: dict[str, Any]) -> dict[str, dict[str, Any]]:
@@ -97,12 +130,19 @@ def packet(
     return {**data, **fields}
 
 
-def current_fingerprints(root: Path, subject: dict[str, Any], shipped: Path | None = None) -> dict[str, str]:
+def current_fingerprints(
+    root: Path, subject: dict[str, Any], shipped: Path | None = None, family: str | None = None
+) -> dict[str, str]:
+    """The fingerprints of `subject` now; with `family`, those a producer of that family records."""
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=shipped, legacy_record=True)
     placed, _ = inventory(record.assembly, record.parts)
     return fp.fingerprints(
-        with_guideline_digests(view(record), built.guidelines), placed, subject, built.current_geometry
+        with_guideline_digests(view(record), built.guidelines),
+        placed,
+        subject,
+        built.current_geometry,
+        family,
     )
 
 
@@ -242,57 +282,57 @@ def test_nothing_shown_is_unknown(built: tuple[Path, str]) -> None:
 # Producer packets
 
 
-def test_a_sealed_packet_pass_counts(built: tuple[Path, str], write_packet: WritePacket) -> None:
+def test_a_sealed_packet_pass_counts(lamp_arm: Path, write_packet: WritePacket) -> None:
     """evidence.py:752-790: a sealed packet bound to the build shows its outcome."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
     found = statuses(run(root))
     assert found[READBACK]["result"] == "pass"
-    assert found[READBACK]["sources"] == ["hw/checks/v1/cad"]
+    assert found[READBACK]["sources"] == [".benchhand/sealed/checks/v1/cad"]
 
 
-def test_a_producer_cannot_physically_validate(built: tuple[Path, str], write_packet: WritePacket) -> None:
+def test_a_producer_cannot_physically_validate(lamp_arm: Path, write_packet: WritePacket) -> None:
     """test_evidence.py:238: software evidence never shows physical validation (evidence.py:775)."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("process",))
     write_packet(root, "process", packet(root, {TRIAL: "pass"}), version_sha)
     result = run(root)
     assert statuses(result)[TRIAL]["result"] == "unknown"
     assert "evidence.physical_claim" in codes(result)
 
 
-def test_an_outcome_at_another_level_does_not_count(
-    built: tuple[Path, str], write_packet: WritePacket
-) -> None:
+def test_an_outcome_at_another_level_does_not_count(lamp_arm: Path, write_packet: WritePacket) -> None:
     """test_evidence.py:255 (evidence.py:770)."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass"}, level="process_planned"), version_sha)
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "packet.unexpected" in codes(result)
 
 
-def test_a_packet_contradicting_itself_is_refused(built: tuple[Path, str], write_packet: WritePacket) -> None:
+def test_a_packet_contradicting_itself_is_refused(lamp_arm: Path, write_packet: WritePacket) -> None:
     """test_evidence.py:554 (evidence.py:876): a result its outcomes do not show voids the packet."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "fail"}, result="pass"), version_sha)
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "packet.invalid" in codes(result)
     assert result["complete"] is False
+    # a carried packet the assessment refuses refuses the acceptance: no digest stands over it (bhn-f9nh r1, P1)
+    assert refused_for(result, f"{SEALED_ROOT}/checks/v1/cad/result.json")
 
 
 @pytest.mark.parametrize(
     "measured",
-    [{"PN": "LMP-0002"}, {"PN": "LMP-0001", "feature": "bore", "region": "seal"}],
+    [{"PN": "LMP-0002"}, {"PN": "LMP-0001", "feature": "bore", "region": "gasket"}],
     ids=["another part", "a region it does not name"],
 )
 def test_a_packet_for_another_subject_is_not_credited(
-    built: tuple[Path, str], write_packet: WritePacket, measured: dict[str, str]
+    lamp_arm: Path, write_packet: WritePacket, measured: dict[str, str]
 ) -> None:
     """bhn-e0q (prototype bead benchhand-x6ql, lead ruling): evidence binds to the subject it measured. A
     packet whose expected check names another subject than the record's obligation of that id is refused
     whole, as a level, stage or family mismatch is (evidence.py:876)."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     data = packet(root, {READBACK: "pass"})
     data["expected"] = [{**data["expected"][0], "subject": measured}]
     write_packet(root, "cad", data, version_sha)
@@ -300,16 +340,17 @@ def test_a_packet_for_another_subject_is_not_credited(
     assert statuses(result)[READBACK]["result"] == "unknown"
     [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
     assert f"it expects {READBACK} for another subject than the record" in finding["message"]
-    assert "LMP-0002" not in finding["message"] and "seal" not in finding["message"]  # FR-040
+    assert "LMP-0002" not in finding["message"] and "gasket" not in finding["message"]  # FR-040
     assert result["complete"] is False
+    assert refused_for(result, finding["path"])
 
 
 @pytest.mark.parametrize("subject", [None, {}, "LMP-0001"], ids=["missing", "empty", "not a subject"])
 def test_a_packet_whose_subject_cannot_be_judged_is_not_credited(
-    built: tuple[Path, str], write_packet: WritePacket, subject: object
+    lamp_arm: Path, write_packet: WritePacket, subject: object
 ) -> None:
     """bhn-e0q fails closed: an expected check without a usable subject measured nothing the record can judge."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     data = packet(root, {READBACK: "pass"})
     item = {k: v for k, v in data["expected"][0].items() if k != "subject"}
     data["expected"] = [item if subject is None else {**item, "subject": subject}]
@@ -320,11 +361,11 @@ def test_a_packet_whose_subject_cannot_be_judged_is_not_credited(
 
 
 def test_a_packet_subject_differing_only_in_requirements_counts(
-    built: tuple[Path, str], write_packet: WritePacket
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """bhn-e0q: requirements do not move a subject (ledger.credit's location rule), so the packet still
     measured the obligation's own subject."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     data = packet(root, {READBACK: "pass"})
     first = data["expected"][0]
     data["expected"] = [{**first, "subject": {**first["subject"], "requirements": ["REQ-001"]}}]
@@ -334,12 +375,12 @@ def test_a_packet_subject_differing_only_in_requirements_counts(
 
 @pytest.mark.parametrize("matching_last", [True, False], ids=["matching last", "matching first"])
 def test_a_packet_repeating_an_expected_id_is_not_credited(
-    built: tuple[Path, str], write_packet: WritePacket, matching_last: bool
+    lamp_arm: Path, write_packet: WritePacket, matching_last: bool
 ) -> None:
     """bhn-e0q review round 1: two expected checks with one id, one about the obligation's subject and one
     about another part, must not let the matching one hide the other, in either order. The packet is refused
     whole."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     data = packet(root, {READBACK: "pass"})
     first = data["expected"][0]
     pair = [{**first, "subject": {"PN": "LMP-0002"}}, first]
@@ -354,24 +395,148 @@ def test_a_packet_repeating_an_expected_id_is_not_credited(
     assert result["complete"] is False
 
 
-def test_a_packet_bound_to_another_build_counts_as_nothing(
-    built: tuple[Path, str], write_packet: WritePacket
-) -> None:
+def test_a_packet_bound_to_another_build_counts_as_nothing(lamp_arm: Path, write_packet: WritePacket) -> None:
     """test_evidence.py:547 (evidence.py:1200): the version_manifest_sha256 binding."""
-    root, _ = built
+    root, _ = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), "f" * 64)
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert any("bound to another build" in f["message"] for f in result["findings"])
 
 
+@pytest.mark.parametrize(
+    ("change", "reason"),
+    [
+        ("changed", "stale: note.txt changed after it was sealed"),
+        ("missing", "stale: note.txt is listed but missing"),
+    ],
+)
+def test_a_sealed_packet_with_a_changed_or_missing_member_is_stale_and_never_collected(
+    lamp_arm: Path, write_packet: WritePacket, change: str, reason: str
+) -> None:
+    """test_evidence.py:603 (evidence.py:1185-1204), audit bhn-wg954 G1: each file the bundle manifest lists is
+    re-hashed when the packet is read."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "note.txt").write_text("sealed\n", encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=version_sha)
+    if change == "changed":
+        (bundle / "note.txt").write_text("edited\n", encoding="utf-8")
+    else:
+        (bundle / "note.txt").unlink()
+    built_version = read_built_version(
+        root, load_record(root), "v1", shipped_guidelines=None, legacy_record=True
+    )
+    assert built_version.packets == ()
+    assert [(f.code, f.path, f.message) for f in built_version.packet_findings] == [
+        (
+            "packet.invalid",
+            f"{SEALED_ROOT}/checks/v1/cad/result.json",
+            f"{SEALED_ROOT}/checks/v1/cad: {reason}",
+        )
+    ]
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is DigestRefusal.UNSEALED
+
+
+def test_a_sealed_packet_whose_manifest_does_not_list_its_result_is_never_collected(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """Audit bhn-wg954 G1: a result.json its manifest doesn't list is not sealed, so it counts for nothing."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    manifest = bundle / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["files"] = {}
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert [(f["code"], f["message"]) for f in result["findings"] if f["code"] == "packet.invalid"] == [
+        ("packet.invalid", f"{SEALED_ROOT}/checks/v1/cad: stale: result.json is not listed in manifest.json")
+    ]
+
+
+def test_a_sealed_packet_whose_listed_binary_this_clone_lacks_still_counts(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """A key of the manifest's `binaries` is bytes a clone may lack, which no gate reads: its absence leaves the
+    packet counted, as `version.verify` reports it not assessed rather than changed."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "shot.png").write_bytes(b"\x89PNG")
+    seal_check(bundle, version_manifest_sha256=version_sha, binaries=["shot.png"])
+    (bundle / "shot.png").unlink()
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "packet.invalid" not in codes(result)
+
+
+def test_a_listed_binary_that_is_a_dangling_link_is_no_absent_binary_and_makes_its_packet_stale(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """Review delta3 of #562, P1: only a binary that is not there is skipped. One replaced by a link to a missing
+    file is a link, which sealing never writes: the packet is stale, and a row citing the bundle credits nothing."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "shot.png").write_bytes(b"\x89PNG")
+    manifest_sha256 = seal_check(bundle, version_manifest_sha256=version_sha, binaries=["shot.png"])
+    (bundle / "shot.png").unlink()
+    (bundle / "shot.png").symlink_to("missing.png")
+    citation = {"path": f"{SEALED_ROOT}/checks/v1/cad", "manifest_sha256": manifest_sha256}
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [invalid] = [f["message"] for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert (
+        invalid
+        == f"{SEALED_ROOT}/checks/v1/cad: stale: {SEALED_ROOT}/checks/v1/cad/shot.png goes through a link"
+    )
+    [refused] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert refused == f"EV-001 cites {SEALED_ROOT}/checks/v1/cad, whose sealed content can't be confirmed"
+
+
+def test_a_sealed_packet_whose_present_binary_was_edited_is_stale_and_never_collected(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """ADR-0026 (amendment of 2026-12-16), FR-039: only a listed binary the clone lacks is skipped; one that is
+    there is hashed like any other listed file."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "shot.png").write_bytes(b"\x89PNG")
+    seal_check(bundle, version_manifest_sha256=version_sha, binaries=["shot.png"])
+    (bundle / "shot.png").write_bytes(b"\x89PNG edited")
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert [(f["code"], f["message"]) for f in result["findings"] if f["code"] == "packet.invalid"] == [
+        ("packet.invalid", f"{SEALED_ROOT}/checks/v1/cad: stale: shot.png changed after it was sealed")
+    ]
+
+
+def test_a_sealed_packet_with_a_sidecar_past_the_text_cap_still_counts(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """FR-039: only the manifest and the packet collection parses take the text cap; a listed sidecar, even one
+    named result.json, is streamed into its hash whatever its size."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "evidence").mkdir()
+    (bundle / "evidence/result.json").write_bytes(b"x" * (5 * 1024 * 1024))
+    seal_check(bundle, version_manifest_sha256=version_sha)
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "packet.invalid" not in codes(result)
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is None
+
+
 def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_nothing(
-    built: tuple[Path, str], write_packet: WritePacket
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """bhn-ypzt: the prototype's publisher writes version_manifest_sha256 null for a bundle bound to no version.
     The manifest reads under record/bundle-manifest 2.0.0; the bundle is bound to no build, so it counts for none."""
-    root, _ = built
-    write_packet(root, "cad", packet(root, {READBACK: "pass"}), None)
+    root, _ = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), None)
+    seal(
+        bundle, version_manifest_sha256=None
+    )  # as the prototype's publisher wrote it: no kind, path or version
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     messages = [f["message"] for f in result["findings"]]
@@ -380,10 +545,10 @@ def test_a_packet_whose_manifest_has_a_null_version_binding_reads_and_counts_as_
 
 
 def test_a_packet_whose_manifest_names_its_kind_and_has_a_null_version_binding_breaks_its_contract(
-    built: tuple[Path, str], write_packet: WritePacket
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """bhn-ypzt: record/bundle-manifest 2.0.0 accepts a null version binding only on a manifest without kind."""
-    root, _ = built
+    root, _ = lamp_arm, build(lamp_arm, carried=("cad",))
     bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), None)
     seal(bundle, kind="checks", path=".benchhand/sealed/checks/v1/cad", version_manifest_sha256=None)
     result = run(root)
@@ -392,10 +557,10 @@ def test_a_packet_whose_manifest_names_its_kind_and_has_a_null_version_binding_b
 
 
 def test_an_outcome_whose_inputs_changed_since_the_build_is_stale(
-    built: tuple[Path, str], write_packet: WritePacket
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """test_evidence.py:430 (evidence.py:782, impact.py:535): a changed model source makes cad.* stale."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
     model = root / "design/parts/LMP-0001/model.py"
     model.write_text(model.read_text() + "\n# changed\n", encoding="utf-8")
@@ -405,12 +570,10 @@ def test_an_outcome_whose_inputs_changed_since_the_build_is_stale(
     assert "geometry" in statuses(result)[READBACK]["reasons"][0]
 
 
-def test_uncomputed_build_staleness_never_counts_as_pass(
-    built: tuple[Path, str], write_packet: WritePacket
-) -> None:
+def test_uncomputed_build_staleness_never_counts_as_pass(lamp_arm: Path, write_packet: WritePacket) -> None:
     """Supervisor condition 2: without build staleness a producer outcome counts as not_computed, never pass,
     and the result says staleness was not computed."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
     record = load_record(root)
     built_version = replace(
@@ -427,8 +590,10 @@ def test_uncomputed_build_staleness_never_counts_as_pass(
 def test_a_snapshot_that_does_not_read_leaves_staleness_not_computed(built: tuple[Path, str]) -> None:
     """evidence.py:1695: staleness compares the built snapshot; one that does not read is not computed."""
     root, _ = built
-    (root / "hw/versions/v1/record/product.yaml").write_text("record_version: 2\n", encoding="utf-8")
-    seal(root / "hw/versions/v1", version="v1")
+    (root / ".benchhand/sealed/versions/v1/record/product.yaml").write_text(
+        "record_version: 2\n", encoding="utf-8"
+    )
+    seal(root / ".benchhand/sealed/versions/v1", version="v1")
     built_version = read_built_version(
         root, load_record(root), "v1", shipped_guidelines=None, legacy_record=True
     )
@@ -438,12 +603,10 @@ def test_a_snapshot_that_does_not_read_leaves_staleness_not_computed(built: tupl
 # Seals
 
 
-def test_a_bundle_without_its_result_is_packet_invalid(
-    built: tuple[Path, str], write_packet: WritePacket
-) -> None:
+def test_a_bundle_without_its_result_is_packet_invalid(lamp_arm: Path, write_packet: WritePacket) -> None:
     """A damaged packet cannot disappear: a check bundle without result.json is packet.invalid and the
     assessment is incomplete (the prototype skips it, evidence.py:1219)."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
     (bundle / "result.json").unlink()
     result = run(root)
@@ -471,7 +634,7 @@ def test_a_changed_guideline_set_makes_the_evidence_stale(
     """impact.py:343-351: the `source` fingerprint holds every guideline set a part's capability profile
     resolves through. With the build otherwise unchanged, a changed set makes the route outcome stale."""
     shipped = shipped_copy(tmp_path)
-    version_sha = build(lamp_arm, shipped=shipped)
+    version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     assert statuses(run(lamp_arm, shipped=shipped))[ROUTE]["result"] == "pass"
     generic = shipped / "fdm.generic.yaml"
@@ -486,7 +649,7 @@ def test_a_build_whose_shipped_sets_are_not_read_now_is_stale(
 ) -> None:
     """A build that copied shipped sets, read without a shipped catalog, is stale with
     guideline.catalog_missing, never unchanged."""
-    version_sha = build(lamp_arm, shipped=shipped_copy(tmp_path))
+    version_sha = build(lamp_arm, shipped=shipped_copy(tmp_path), carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     found = statuses(run(lamp_arm, shipped=None))[ROUTE]
     assert found["result"] == "stale"
@@ -500,7 +663,7 @@ def test_a_missing_shipped_catalog_is_stale_even_when_project_copies_match(
     without the shipped catalog the build's sets cannot be shown: packet and ledger evidence of the part are
     stale with guideline.catalog_missing."""
     shipped = shipped_copy(tmp_path)
-    version_sha = build(lamp_arm, shipped=shipped)
+    version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     entry = ledger_entry(lamp_arm, version_sha, id="EV-002", obligation=ROUTE, level="process_planned")
     entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"], shipped=shipped)
@@ -519,7 +682,7 @@ def test_a_shipped_catalog_shadowed_by_project_copies_keeps_the_evidence_current
     """The shipped catalog is read even when byte-identical project copies win every id: the digests match,
     so packet and ledger evidence of the part stay current, with no guideline.catalog_missing."""
     shipped = shipped_copy(tmp_path)
-    version_sha = build(lamp_arm, shipped=shipped)
+    version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     entry = ledger_entry(lamp_arm, version_sha, id="EV-002", obligation=ROUTE, level="process_planned")
     entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"], shipped=shipped)
@@ -536,7 +699,7 @@ def test_a_guideline_with_an_unreadable_quantity_is_refused(
     """guidelines.py:186-200, 242-246: a set whose nozzle interval is reversed passes the schema but is
     refused at discovery. It never enters resolution, so it stales nothing, and it gets a finding."""
     shipped = shipped_copy(tmp_path)
-    version_sha = build(lamp_arm, shipped=shipped)
+    version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     bad = yaml.safe_load((shipped / "fdm.nozzle.d0_4.yaml").read_text(encoding="utf-8"))
     bad["id"] = "fdm.nozzle.reversed"
@@ -560,7 +723,7 @@ def test_a_guideline_with_a_factor_too_large_for_a_float_is_refused(
     """A 401-digit relative factor passes the schema, but no float holds it: the set is refused at discovery
     with the not-finite finding, and assessment goes on."""
     shipped = shipped_copy(tmp_path)
-    version_sha = build(lamp_arm, shipped=shipped)
+    version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     bad = yaml.safe_load((shipped / "fdm.nozzle.d0_6.yaml").read_text(encoding="utf-8"))
     bad["id"] = "fdm.nozzle.huge"
@@ -604,11 +767,11 @@ def test_a_guideline_refused_by_its_contract_names_no_key_of_the_file(
 
 
 def test_a_changed_model_frame_of_a_bought_part_makes_the_evidence_stale(
-    built: tuple[Path, str], write_packet: WritePacket
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """impact.py:240-267, 357-369: a bought part's `occurrences` domain holds its model_frame, which
     purchase.* reads. With the build otherwise unchanged, a changed frame makes the outcome stale."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("purchase",))
     write_packet(root, "purchase", packet(root, {MOUNTING: "pass"}), version_sha)
     assert statuses(run(root))[MOUNTING]["result"] == "pass"
     part = root / "design/parts/LMP-0011/part.yaml"
@@ -658,7 +821,7 @@ def test_a_cited_file_of_a_designed_part_edited_alone_makes_its_outcome_stale(
     part's capability profile cites, removed or changed with no record edit, makes its sealed route pass
     stale; a removed one also refuses the acceptance inventory, as before."""
     cited = cite_in_the_print_profile(lamp_arm)
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
     assert statuses(run(lamp_arm))[ROUTE]["result"] == "pass"
     edit_with_no_record_edit(cited, edit)
@@ -688,11 +851,11 @@ def test_a_cited_file_edited_alone_makes_the_ledger_row_relying_on_it_stale(
 
 @pytest.mark.parametrize("edit", ["removed", "changed"])
 def test_a_bought_part_s_cited_specification_edited_alone_makes_its_rows_stale(
-    built: tuple[Path, str], write_packet: WritePacket, edit: str
+    lamp_arm: Path, write_packet: WritePacket, edit: str
 ) -> None:
     """Every source domain takes the file state: the bought insert's own purchase row and the row of the
     assembly step that names it, whose `source` is its members' (impact.py:427)."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("purchase",))
     outcomes = {IDENTITY: "pass", SOCKET_ORDER: "pass"}
     write_packet(root, "purchase", packet(root, outcomes, scope=[{"PN": "LMP-0010"}]), version_sha)
     assert {statuses(run(root))[i]["result"] for i in outcomes} == {"pass"}
@@ -743,7 +906,7 @@ def test_a_file_an_interface_criterion_cites_edited_alone_makes_its_acceptance_r
     """#338 r1 P0: an interface's own acceptance criterion takes its cited file as read, not the sha256 the
     record names; the file removed or changed with no record edit makes the sealed acceptance pass stale."""
     cited = cite_in_an_interface_criterion(lamp_arm)
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("interface",))
     scope = [{"interface": "IF-004"}]
     write_packet(lamp_arm, "interface", packet(lamp_arm, {CLEARANCE: "pass"}, scope=scope), version_sha)
     assert statuses(run(lamp_arm))[CLEARANCE]["result"] == "pass"
@@ -763,7 +926,7 @@ def test_a_citation_updated_before_its_file_keeps_the_acceptance_row_stale(
     """#338 r2 P0: the record's citation moves to a new sha256 while the file still reads as the sealed one.
     The declared and the read sha256 both stay in the fingerprint when they differ, so the old pass is stale."""
     cited = cite_in_an_interface_criterion(lamp_arm)
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("interface",))
     scope = [{"interface": "IF-004"}]
     write_packet(lamp_arm, "interface", packet(lamp_arm, {CLEARANCE: "pass"}, scope=scope), version_sha)
     assert statuses(run(lamp_arm))[CLEARANCE]["result"] == "pass"
@@ -779,30 +942,35 @@ def test_a_citation_updated_before_its_file_keeps_the_acceptance_row_stale(
 # The ledger
 
 
-def test_a_bound_packet_refused_for_its_contract_stays_in_the_inventory(
-    built: tuple[Path, str], write_packet: WritePacket
+def test_a_bound_packet_refused_for_its_contract_refuses_the_acceptance_though_the_inventory_holds_it(
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """evidence.py:1207, 1302-1303: the inventory holds every sealed packet bound to the build, also one the
     assessment refuses; here its result.json is at record_version 4, which neither the reader nor migrate
-    reads."""
-    root, version_sha = built
+    reads. Unlike the prototype, whose digest stands over it, the refused packet refuses the acceptance (bhn-f9nh
+    r1, P1)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass"}, record_version=4), version_sha)
     result = run(root)
     assert "packet.invalid" in codes(result)
-    assert "hw/checks/v1/cad/manifest.json" in result["acceptance"]["inventory"]
+    assert refused_for(result, f"{SEALED_ROOT}/checks/v1/cad/result.json")
+    found = inventory_of(root)
+    assert found is not None and ".benchhand/sealed/checks/v1/cad/manifest.json" in found
 
 
 def test_a_sealed_bundle_that_is_no_packet_stays_out_of_the_inventory(
-    built: tuple[Path, str], write_packet: WritePacket
+    lamp_arm: Path, write_packet: WritePacket
 ) -> None:
     """evidence.py:1185-1228: a sealed, bound result.json without expected and outcomes is never collected,
     so it is packet.invalid and the inventory does not hold it."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", {}, version_sha)
     result = run(root)
     [finding] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
     assert "no expected and outcomes" in finding["message"]
-    assert "hw/checks/v1/cad/manifest.json" not in result["acceptance"]["inventory"]
+    assert refused_for(result, finding["path"])
+    found = inventory_of(root)
+    assert found is not None and ".benchhand/sealed/checks/v1/cad/manifest.json" not in found
 
 
 def test_an_artifact_a_project_guideline_cites_is_in_the_inventory(built: tuple[Path, str]) -> None:
@@ -953,15 +1121,24 @@ def test_physical_evidence_covers_its_own_subject_only(built: tuple[Path, str]) 
 # Carried check results (spec 007 FR-034 to FR-036)
 
 
-def carried_check(root: Path, version_sha: str) -> dict[str, str]:
-    """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path
-    below SEALED_ROOT (hw/ until bhn-9rr9 moves it to .benchhand/sealed/). Returns the ledger's citation of it:
-    the sealed path and the sha256 of the bundle's manifest (FR-034)."""
-    path = f"{SEALED_ROOT}/checks/v1/route"
+def carried_check(
+    root: Path,
+    version_sha: str,
+    outcomes: dict[str, str] | None = None,
+    level: str | None = None,
+    producer: str = "TST producer 1.0",
+) -> dict[str, str]:
+    """A route check result a seal carried into v1: a packet bound to the build, sealed at its sealed path below
+    the root v1 was built under (`sealed_root_of`: `.benchhand/sealed/`, or hw/ for `build_legacy`), with
+    `outcomes` (a route pass when None), each shown at `level` when one is given, produced by `producer`.
+    Returns the ledger's citation of it: the sealed path and the sha256 of the bundle's manifest (FR-034)."""
+    path = f"{sealed_root_of(root)}/checks/v1/route"
     bundle = root / path
     bundle.mkdir(parents=True)
-    (bundle / "result.json").write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
-    return {"path": path, "manifest_sha256": seal(bundle, version_manifest_sha256=version_sha)}
+    shown = {ROUTE: "pass"} if outcomes is None else outcomes
+    data = packet(root, shown, level=level, producer=producer)
+    (bundle / "result.json").write_text(json.dumps(data, indent=1), encoding="utf-8")
+    return {"path": path, "manifest_sha256": seal_check(bundle, version_manifest_sha256=version_sha)}
 
 
 def carried_entry(root: Path, version_sha: str, citation: dict[str, str]) -> dict[str, Any]:
@@ -971,24 +1148,26 @@ def carried_entry(root: Path, version_sha: str, citation: dict[str, str]) -> dic
     return entry
 
 
-def test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited(built: tuple[Path, str]) -> None:
+def test_a_carried_check_cited_by_its_sealed_path_and_manifest_is_credited(lamp_arm: Path) -> None:
     """FR-034: the ledger cites a carried check as any sealed bundle, and the reader credits it through the
-    manifest bytes it read."""
-    root, version_sha = built
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
+    manifest bytes it read. The row's pass is the one the packet shows (audit bhn-wg954 G6)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha, {READBACK: "pass"})))
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "pass"
-    assert statuses(result)[READBACK]["sources"] == ["EV-001"]
+    assert statuses(result)[READBACK]["sources"] == [f"{SEALED_ROOT}/checks/v1/route", "EV-001"]
+    assert "EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]
+    assert "evidence.result_mismatch" not in codes(result)
     assert "evidence.hash_mismatch" not in codes(result)
     assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
 
 
 def test_a_carried_check_cited_with_another_manifest_sha256_is_a_hash_mismatch(
-    built: tuple[Path, str],
+    lamp_arm: Path,
 ) -> None:
     """FR-034, FR-039: a citation whose manifest sha256 is not the manifest read names another bundle; the
     entry credits nothing and no acceptance digest forms. The bundle's own packet still counts."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = {**carried_check(root, version_sha), "manifest_sha256": "0" * 64}
     write_ledger(root, carried_entry(root, version_sha, citation))
     result = run(root)
@@ -998,6 +1177,496 @@ def test_a_carried_check_cited_with_another_manifest_sha256_is_a_hash_mismatch(
     assert f"{SEALED_ROOT}/checks/v1/route/manifest.json" in finding["message"]
     assert result["acceptance"]["status"] == "refused"
     assert statuses(result)[ROUTE]["result"] == "pass"
+
+
+def test_a_carried_check_whose_result_was_edited_under_its_manifest_credits_nothing(
+    lamp_arm: Path,
+) -> None:
+    """A citation that still matches the manifest of a bundle the reader refused as stale credits nothing: the
+    ledger refuses it before crediting the row (review delta1 of bhn-8zr4a, P1)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    before = statuses(run(root))[READBACK]
+    assert (before["result"], "EV-001 cad_valid pass" in before["reasons"]) == ("pass", True)
+    result_json = root / citation["path"] / "result.json"
+    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "packet.invalid" in codes(result)
+    assert "evidence.result_mismatch" not in codes(result)
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert (finding["pointer"], citation["path"] in finding["message"]) == ("/entries/0", True)
+    assert result["acceptance"]["status"] == "refused"
+
+
+def foreign_check(root: Path, version_sha: str) -> dict[str, str]:
+    """A route check sealed under v2, the version after the built v1, whose result.json was edited to pass
+    after it was sealed, and the ledger's citation of it."""
+    path = f"{sealed_root_of(root)}/checks/v2/route"
+    bundle = root / path
+    bundle.mkdir(parents=True)
+    result_json = bundle / "result.json"
+    result_json.write_text(json.dumps(packet(root, {ROUTE: "fail"}), indent=1), encoding="utf-8")
+    citation = {"path": path, "manifest_sha256": seal_check(bundle, version_manifest_sha256=version_sha)}
+    result_json.write_text(json.dumps(packet(root, {ROUTE: "pass"}), indent=1), encoding="utf-8")
+    return citation
+
+
+@pytest.mark.parametrize("cited", ["bundle", "result.json"])
+def test_a_citation_of_another_versions_stale_check_bundle_credits_nothing(
+    built: tuple[Path, str], cited: str
+) -> None:
+    """The reader re-hashes only the built version's check bundles, so another version's check bundle, cited by
+    its bundle or a file below it, can't be confirmed against its seal: the entry credits nothing, even with an
+    approving impact decision (ADR-0026, amendment of 2026-12-16; audit bhn-wg954 G1). A file of a bundle is cited
+    in `artifacts`, which names a file inside a sealed bundle (record/common 2.0.0)."""
+    root, version_sha = built
+    citation = foreign_check(root, version_sha)
+    entry = {**carried_entry(root, version_sha, citation), "decisions": [APPROVED]}
+    shown = citation["path"]
+    if cited == "result.json":
+        del entry["bundle"]
+        shown = f"{citation['path']}/result.json"
+        entry["artifacts"] = [{"path": shown, "sha256": sha256(root / shown)}]
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["pointer"] == "/entries/0"
+    assert finding["message"] == (
+        f"EV-001 cites {shown}, a check bundle of v2: only the built v1's check bundles are re-hashed against "
+        "their seal"
+    )
+    assert result["acceptance"] == {
+        "status": "refused",
+        "reason": f"EV-001 cites {shown}, a check of v2, not the built v1",
+    }
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is DigestRefusal.UNFORMED
+
+
+# A ledger pass citing a check is held to the check's packet (audit bhn-wg954 G6)
+
+
+def test_a_ledger_pass_citing_a_check_whose_packet_failed_is_refused_as_a_result_mismatch(
+    lamp_arm: Path,
+) -> None:
+    """A row claiming pass for a check whose packet failed it credits nothing and is refused with
+    evidence.result_mismatch; the obligation shows the packet's fail."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "fail"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (finding["pointer"], finding["subject"], finding["severity"]) == ("/entries/0", READBACK, "error")
+    assert (
+        finding["message"]
+        == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows fail"
+    )
+    assert statuses(result)[READBACK]["result"] == "fail"
+    assert "EV-001 claims a pass its check does not show" in statuses(result)[READBACK]["reasons"]
+
+
+def test_a_ledger_pass_citing_a_check_that_left_the_obligation_unknown_credits_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The packet shows unknown for the obligation, so the row's pass is not credited and the obligation stays
+    unknown."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "unknown"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (
+        finding["message"]
+        == f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows unknown"
+    )
+
+
+def test_a_ledger_pass_citing_a_check_with_no_outcome_for_its_obligation_credits_nothing(
+    lamp_arm: Path,
+) -> None:
+    """A check whose packet gives the row's obligation no outcome shows no pass for it: the row credits nothing,
+    and the packet's own outcomes still count."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {ROUTE: "pass"})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert statuses(result)[ROUTE]["result"] == "pass"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == (
+        f"EV-001 claims pass for {READBACK}, but {SEALED_ROOT}/checks/v1/route shows no outcome"
+    )
+
+
+def test_a_ledger_pass_citing_a_check_result_as_an_artifact_is_held_to_its_packet(lamp_arm: Path) -> None:
+    """A row citing a file of a check bundle under .benchhand/sealed/ as an artifact cites that check too: a failed
+    packet refuses its pass the same way."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "fail"})
+    result_json = f"{citation['path']}/result.json"
+    artifact = {"path": result_json, "sha256": sha256(root / result_json)}
+    write_ledger(root, ledger_entry(root, version_sha, artifacts=[artifact]))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (finding["pointer"], finding["subject"]) == ("/entries/0", READBACK)
+    assert statuses(result)[READBACK]["result"] == "fail"
+
+
+def test_a_ledger_pass_citing_a_legacy_check_result_as_an_artifact_credits_nothing(lamp_arm: Path) -> None:
+    """A row citing a file of a check bundle as an artifact cites that check too. Built at the prototype's hw/, the
+    check is one no seal carried: its packet is never read and no sealed manifest holds the file, so the row's pass
+    shows nowhere and credits nothing (audit G2, bhn-nshgn).
+
+    A deliberate diagnostic change (review of #622): the row reports `evidence.unsealed_check_file`, the citation
+    rule that runs before any credit (ledger.py `_citation`), and no longer `evidence.result_mismatch` with "no packet
+    of ... was read". A file no seal holds is the earlier and truer reason, and the row credits nothing either way."""
+    root, version_sha = lamp_arm, build_legacy(lamp_arm)
+    citation = carried_check(root, version_sha, {READBACK: "fail"})
+    result_json = f"{citation['path']}/result.json"
+    artifact = {"path": result_json, "sha256": sha256(root / result_json)}
+    write_ledger(root, ledger_entry(root, version_sha, artifacts=[artifact]))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "evidence.result_mismatch" not in codes(result)
+    [unsealed] = [f for f in result["findings"] if f["code"] == "evidence.unsealed_check_file"]
+    assert (unsealed["severity"], unsealed["pointer"]) == ("error", "/entries/0")
+    assert result_json in unsealed["message"]
+    [invalid] = [f for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert invalid["message"] == (
+        "hw/checks/v1/route: the version's manifest doesn't list it as carried, so no seal carried it"
+    )
+
+
+@pytest.mark.parametrize("packet_shows", ["pass", "fail"])
+def test_a_file_copied_into_a_check_bundle_after_sealing_earns_no_credit_and_no_digest(
+    lamp_arm: Path, packet_shows: str
+) -> None:
+    """Review r1 of #608, P1: notes.txt copied into the sealed route bundle after sealing, and cited with its correct
+    hash as the only artifact of a row. The bundle's manifest doesn't list it, so no seal holds it: the row credits
+    nothing, even when the route packet passes the row's obligation, and no acceptance digest forms beside it (a
+    bundle is judged by its manifest.json). The version carried the route check, so its packet is read, and its own
+    outcome still counts (review of #622, P2)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: packet_shows})
+    copied = f"{citation['path']}/notes.txt"
+    (root / copied).write_text("readback passed\n", encoding="utf-8")
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": copied, "sha256": sha256(root / copied)}])
+    )
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.unsealed_check_file"]
+    assert (finding["severity"], finding["pointer"]) == ("error", "/entries/0")
+    assert copied in finding["message"]
+    assert "EV-001 cites a check file no seal holds" in statuses(result)[READBACK]["reasons"]
+    assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
+    assert "packet.invalid" not in codes(result)
+    assert statuses(result)[READBACK]["result"] == packet_shows
+    assert statuses(result)[READBACK]["sources"] == [f"{SEALED_ROOT}/checks/v1/route", "EV-001"]
+    assert result["acceptance"]["status"] == "refused"
+    assert copied not in result["acceptance"].get("inventory", {})
+    digest = version_digest(root, load_record(root), "v1", legacy_record=True)
+    assert (digest.digest, digest.refusal) == (None, DigestRefusal.UNSEALED)
+
+
+def test_a_file_its_check_manifest_lists_still_earns_credit_and_a_digest(lamp_arm: Path) -> None:
+    """The same row resting on the route bundle's result.json, a member its manifest lists with matching bytes, is
+    credited, and the digest forms with it."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    member = f"{citation['path']}/result.json"
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": member, "sha256": sha256(root / member)}])
+    )
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert "evidence.unsealed_check_file" not in codes(result)
+    assert member in result["acceptance"]["inventory"]
+    assert version_digest(root, load_record(root), "v1", legacy_record=True).refusal is None
+
+
+def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_credits_nothing(
+    built: tuple[Path, str],
+) -> None:
+    """A file below .benchhand/sealed/checks/ that no check bundle holds shows no outcome the row can be held to, so
+    its pass credits nothing. (Another version's check bundle is refused before, by `_foreign_check`.)"""
+    root, version_sha = built
+    path = f"{SEALED_ROOT}/checks/notes.txt"
+    (root / path).parent.mkdir(parents=True)
+    (root / path).write_text("readback passed\n", encoding="utf-8")
+    write_ledger(
+        root, ledger_entry(root, version_sha, artifacts=[{"path": path, "sha256": sha256(root / path)}])
+    )
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but no packet of {path} was read"
+
+
+def route_result(root: Path) -> str:
+    """The route check's result.json, below the root v1 was built under (`sealed_root_of`)."""
+    return f"{sealed_root_of(root)}/checks/v1/route/result.json"
+
+
+def cite_check_result(root: Path, entry: dict[str, Any], spelling: str, holder: str = "artifacts") -> None:
+    """Make `entry` cite the route check other than by its own sealed files, in its `holder` (artifacts, source or
+    criterion): by a link below design/ to the check's result.json (`link`); through a link below design/ to the
+    version's checks folder (`folder`); by that path in another case (`case`, skipped on a case-sensitive
+    filesystem, where it names no file); or as a folder below design/ whose manifest.json links to the check's,
+    cited as the entry's bundle (`manifest`)."""
+    result_json = route_result(root)
+    digest = sha256(root / result_json)
+    if spelling == "manifest":
+        folder = root / "design/docs/route-bundle"
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").symlink_to(
+            f"../../../{sealed_root_of(root)}/checks/v1/route/manifest.json"
+        )
+        del entry["artifacts"]
+        entry["bundle"] = {
+            "path": "design/docs/route-bundle",
+            "manifest_sha256": sha256(folder / "manifest.json"),
+        }
+        return
+    if spelling == "folder":
+        (root / "design/docs/checks").symlink_to(
+            f"../../{sealed_root_of(root)}/checks/v1", target_is_directory=True
+        )
+        entry["artifacts"] = [{"path": "design/docs/checks/route/result.json", "sha256": digest}]
+        return
+    if spelling == "link":
+        rel = "manufacturing/sources/route-result.json"
+        (root / "design" / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / "design" / rel).symlink_to(f"../../../{result_json}")
+    else:
+        rel = result_json.replace("/checks/", "/Checks/")
+        if not (root / rel).exists():
+            pytest.skip("the filesystem is case-sensitive")
+    if holder == "artifacts":
+        entry["artifacts"] = [{"path": rel if spelling != "link" else f"design/{rel}", "sha256": digest}]
+        return
+    source = {"kind": "test", "reference": "TST", "artifact": rel, "sha256": digest}
+    (entry["criterion"] if holder == "criterion" else entry)["source"] = source
+
+
+# what a row citing the route check by `cite_check_result` is refused for, after "EV-001 cites "
+REFUSED_SPELLING = {
+    "link": "design/manufacturing/sources/route-result.json, which goes through a link",
+    "folder": "design/docs/checks/route/result.json, which goes through a link",
+    "case": f"{SEALED_ROOT}/Checks/v1/route/result.json, which is named by another spelling than its own",
+    "manifest": "design/docs/route-bundle/manifest.json, which goes through a link",
+}
+
+
+@pytest.mark.parametrize("stale", [False, True])
+@pytest.mark.parametrize(
+    ("spelling", "holder"),
+    [
+        ("link", "artifacts"),
+        ("link", "source"),
+        ("link", "criterion"),
+        ("folder", "artifacts"),
+        ("case", "artifacts"),
+        ("manifest", "bundle"),
+    ],
+)
+def test_a_ledger_pass_citing_a_check_by_a_link_or_another_spelling_credits_nothing(
+    built: tuple[Path, str], spelling: str, holder: str, stale: bool
+) -> None:
+    """A citation is matched to a check by its own spelling, so one through a link to a file or folder, in another
+    case or of a linked manifest is refused with evidence.hash_mismatch, a source's included, whether the check
+    passed or went stale (#553; reviews r1, delta1 and delta2 of #562). The check is sealed under
+    .benchhand/sealed/."""
+    root, version_sha = built
+    carried_check(root, version_sha, {READBACK: "pass"})
+    if stale:
+        result_json = root / route_result(root)
+        result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    entry = ledger_entry(root, version_sha)
+    cite_check_result(root, entry, spelling, holder)
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
+    [finding] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding == f"EV-001 cites {REFUSED_SPELLING[spelling]}, so what it names can't be confirmed"
+
+
+@pytest.mark.parametrize("linked", ["bundle", "manifest", "member"])
+def test_a_check_bundle_holding_a_link_is_stale_and_credits_no_row_citing_it(
+    lamp_arm: Path, linked: str
+) -> None:
+    """Sealing writes only regular files and folders, so a check bundle whose folder, manifest.json or a member it
+    lists is a link is stale, though every hash matches: neither its packet nor a row citing it credits a pass."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    bundle = root / citation["path"]
+    (bundle / "report.csv").write_text("readback,pass\n", encoding="utf-8")
+    citation["manifest_sha256"] = seal_check(bundle, version_manifest_sha256=version_sha)
+    link = {"bundle": bundle, "manifest": bundle / "manifest.json", "member": bundle / "report.csv"}[linked]
+    target = root / SEALED_ROOT / f"linked-{link.name}"
+    shutil.move(link, target)
+    link.symlink_to(os.path.relpath(target, link.parent), target_is_directory=linked == "bundle")
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [invalid] = [f["message"] for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert invalid == f"{citation['path']}: stale: {link.relative_to(root).as_posix()} goes through a link"
+    [refused] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert refused == f"EV-001 cites {citation['path']}, whose sealed content can't be confirmed"
+
+
+@pytest.mark.parametrize("linked", ["symbolic", "hard"])
+def test_a_ledger_pass_citing_a_linked_file_of_a_stale_check_credits_nothing(
+    built: tuple[Path, str], write_packet: WritePacket, linked: str
+) -> None:
+    """Review delta2 of #562, P1: route's report.csv is a link to a file of another bundle kind (`symbolic`), or
+    hard-linked from the passing check `readback` (`hard`), and route's result.json changes, so collection stops
+    before it hashes the report. A row citing route's report is held to route, which its path names, and refused."""
+    # A hard link is an accepted P3 gap (ADR-0026): it reads as a file of its own, so a citation of a file hard-linked
+    # out of a check, below design/ say, isn't tied to that check. A citation inside a check is tied by its path.
+    root, version_sha = built
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    route = root / citation["path"]
+    shared = root / SEALED_ROOT / "analysis/v1/shared/report.csv"
+    shared.parent.mkdir(parents=True)
+    shared.write_text("readback,pass\n", encoding="utf-8")
+    if linked == "symbolic":
+        (route / "report.csv").symlink_to(os.path.relpath(shared, route))
+    else:
+        shared.rename(route / "report.csv")
+    seal_check(route, version_manifest_sha256=version_sha)
+    result_json = route / "result.json"
+    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    if linked == "hard":
+        (root / SEALED_ROOT / "checks/v1/readback").mkdir()
+        os.link(route / "report.csv", root / SEALED_ROOT / "checks/v1/readback/report.csv")
+        write_packet(root, "readback", packet(root, {READBACK: "pass"}), version_sha)
+    report = f"{citation['path']}/report.csv"
+    artifact = {"path": report, "sha256": sha256(root / report)}
+    write_ledger(root, ledger_entry(root, version_sha, artifacts=[artifact]))
+
+    result = run(root)
+
+    assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
+    [finding] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding == f"EV-001 cites {citation['path']}, whose sealed content can't be confirmed"
+
+
+def case_sensitive(folder: Path) -> bool:
+    probe = folder / "case-probe"
+    probe.write_text("", encoding="utf-8")
+    try:
+        return not (folder / "CASE-PROBE").exists()
+    finally:
+        probe.unlink()
+
+
+@pytest.mark.parametrize(("upper", "lower"), [("pass", "unknown"), ("unknown", "pass")])
+def test_a_ledger_pass_is_held_to_the_check_it_cites_not_one_named_in_another_case(
+    lamp_arm: Path, write_packet: WritePacket, upper: str, lower: str
+) -> None:
+    """On a case-sensitive volume, hw/checks/v1/Route and hw/checks/v1/route are two checks. A row citing `route`
+    is held to route's packet alone: neither borrowed from Route's pass nor refused by Route's unknown (review
+    delta1 of #562, P1)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("Route", "route"))
+    if not case_sensitive(root):
+        pytest.skip("the filesystem is case-insensitive")
+    write_packet(root, "Route", packet(root, {READBACK: upper}), version_sha)
+    citation = carried_check(root, version_sha, {READBACK: lower})
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    found = [f["message"] for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    shown = (
+        [f"EV-001 claims pass for {READBACK}, but {citation['path']} shows unknown"]
+        if lower != "pass"
+        else []
+    )
+    assert found == shown
+    assert ("EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]) == (lower == "pass")
+
+
+def test_a_ledger_pass_citing_a_check_whose_outcome_went_stale_credits_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The row is held to what the assessment credits the check, not its raw outcome: a packet pass that is stale
+    since the build credits no current row's pass, so the obligation stays stale (review r1 of #562, P1)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    model = root / "design/parts/LMP-0001/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "stale"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {citation['path']} shows stale"
+
+
+def test_a_ledger_pass_citing_a_check_outcome_at_another_level_credits_nothing(
+    lamp_arm: Path,
+) -> None:
+    """A packet outcome the packet rules drop, here one shown at another level than its obligation's, credits the
+    row's pass nothing (review r1 of #562, P1)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"}, level="process_planned")
+    write_ledger(root, carried_entry(root, version_sha, citation))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert "packet.unexpected" in codes(result)
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert finding["message"] == f"EV-001 claims pass for {READBACK}, but {citation['path']} shows no outcome"
+
+
+def test_a_ledger_pass_citing_a_check_that_targets_no_obligation_adds_no_requirement_pass(
+    lamp_arm: Path,
+) -> None:
+    """A requirement-only row that matches no obligation is refused before it stands in its requirement's facet:
+    no obligation ties its pass to an outcome of the check it cites (review r1 of #562, P1)."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"})
+    entry = {**carried_entry(root, version_sha, citation), "requirement": "REQ-001"}
+    del entry["obligation"]
+    write_ledger(root, entry)
+
+    result = run(root)
+
+    assert result["facets"]["REQ-001"]["cad_valid"] == "unknown"
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.result_mismatch"]
+    assert (finding["pointer"], "subject" in finding) == ("/entries/0", False)
+    assert finding["message"] == (
+        f"EV-001 claims pass citing {citation['path']}, but targets no obligation its packet could show"
+    )
 
 
 def captured_bundle(root: Path) -> dict[str, str]:
@@ -1030,10 +1699,10 @@ def test_a_bundle_citation_is_checked_whatever_the_entry_result(built: tuple[Pat
         assert "waiver" not in statuses(found)[ROUTE]
 
 
-def test_a_repeated_id_keeps_each_row_its_own_judgement(built: tuple[Path, str]) -> None:
+def test_a_repeated_id_keeps_each_row_its_own_judgement(lamp_arm: Path) -> None:
     """FR-039: the contract allows a repeated id. A mismatched EV-001 followed by a correctly cited EV-001
     leaves the first row refused: the second row's pass doesn't stand for it."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha)
     mismatched = carried_entry(root, version_sha, {**citation, "manifest_sha256": "0" * 64})
     write_ledger(root, mismatched, carried_entry(root, version_sha, citation))
@@ -1044,29 +1713,26 @@ def test_a_repeated_id_keeps_each_row_its_own_judgement(built: tuple[Path, str])
 
 
 def test_a_manifest_read_collection_refused_is_never_read_again_for_credit(
-    built: tuple[Path, str], monkeypatch: pytest.MonkeyPatch
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FR-039: when packet collection's read of a check manifest is refused, the inventory and the ledger take
     that refusal and never read the manifest again. A second read that would match the citation credits
     nothing. The refusal is forced once here; on disk it needs the path to change between the probe and the
     read."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha)
     manifest = f"{citation['path']}/manifest.json"
     write_ledger(root, carried_entry(root, version_sha, citation))
-    real_read = LegacyTree.read
+    real_read = WorkingTree.read
     refused: list[str] = []
 
-    def read(self: LegacyTree, rel: str, cap: int) -> bytes:
-        if rel.endswith(manifest.removeprefix(f"{SEALED_ROOT}/")) and not refused:
+    def read(self: WorkingTree, rel: str, cap: int) -> bytes:
+        if rel == manifest and not refused:
             refused.append(rel)
-            finding = Finding.model_validate(
-                {"code": "storage.path_refused", "severity": "error", "path": manifest, "message": "refused"}
-            )
-            raise LegacyPathRefusedError(finding)
+            raise PathOutsideRootError(rel)
         return real_read(self, rel, cap)
 
-    monkeypatch.setattr(LegacyTree, "read", read)
+    monkeypatch.setattr(WorkingTree, "read", read)
     result = run(root)
     assert refused
     assert statuses(result)[READBACK]["result"] == "unknown"
@@ -1074,11 +1740,11 @@ def test_a_manifest_read_collection_refused_is_never_read_again_for_credit(
 
 
 def test_a_check_manifest_that_does_not_parse_credits_nothing_though_its_bytes_match(
-    built: tuple[Path, str],
+    lamp_arm: Path,
 ) -> None:
     """FR-039: the citation is judged against packet collection's one read of the manifest. A check manifest
     that is no JSON is refused there, so a citation of its raw bytes' sha256 credits nothing."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha)
     manifest = root / citation["path"] / "manifest.json"
     manifest.write_text("{not json", encoding="utf-8")
@@ -1090,9 +1756,9 @@ def test_a_check_manifest_that_does_not_parse_credits_nothing_though_its_bytes_m
     assert result["acceptance"]["status"] == "refused"
 
 
-def test_a_carried_check_whose_input_fingerprint_changed_is_stale(built: tuple[Path, str]) -> None:
+def test_a_carried_check_whose_input_fingerprint_changed_is_stale(lamp_arm: Path) -> None:
     """FR-036: a changed model source changes the geometry fingerprint the carried citation recorded."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
     model = root / "design/parts/LMP-0001/model.py"
     model.write_text(model.read_text() + "\n# changed\n", encoding="utf-8")
@@ -1118,19 +1784,135 @@ def test_a_staged_check_result_cited_in_prose_earns_no_credit(built: tuple[Path,
     assert result["acceptance"]["status"] == "refused"
 
 
-def test_a_carried_check_whose_checker_code_changed_but_inputs_did_not_is_not_stale(
-    built: tuple[Path, str],
+@pytest.mark.parametrize("producer", ["TST producer 1.0", "TST producer 2.0"])
+def test_a_carried_check_is_current_whichever_checker_version_produced_it(
+    lamp_arm: Path, producer: str
 ) -> None:
-    """FR-036: staleness comes from the input fingerprints alone. The checker's code is no input, so the same
-    citation reads current after the module that ran the check changes."""
-    root, version_sha = built
-    write_ledger(root, carried_entry(root, version_sha, carried_check(root, version_sha)))
-    before = statuses(run(root))[READBACK]
-    checker = root / "design/parts/LMP-0001/checker.py"
-    checker.write_text("# the checker that ran the route check, edited\n", encoding="utf-8")
+    """FR-036: staleness comes from the input fingerprints alone. A packet names its checker only by the
+    `producer` label, so a checker that changed version is a carried packet with another label over the same
+    inputs: it reads current, with the same reason, under either label."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
+    citation = carried_check(root, version_sha, {READBACK: "pass"}, producer=producer)
+    write_ledger(root, carried_entry(root, version_sha, citation))
     after = statuses(run(root))[READBACK]
-    assert (before["result"], after["result"]) == ("pass", "pass")
-    assert after["reasons"] == ["EV-001 cad_valid pass"]
+    assert after["result"] == "pass"
+    assert after["reasons"] == ["TST", "EV-001 cad_valid pass"]
+
+
+def sealed_route(root: Path, shows: dict[str, str]) -> tuple[str, str, str]:
+    """The route check showing `shows`, staged beside a build and carried into v1 by the host's seal: the sealed path
+    the seal answered (spec 003, FR-057), the sha256 of the sealed bundle's manifest, and the sha256 of the staged
+    manifest the seal names it by (`staged_manifest_sha256`, its staged identity)."""
+    sealed = host_seal(root, {"route": json.dumps(packet(root, shows), indent=1).encode()})
+    [carried] = sealed.carried
+    assert (carried.subject, carried.sealed_path) == ("route", f"{SEALED_ROOT}/checks/v1/route")
+    manifest = sha256(root / carried.sealed_path / "manifest.json")
+    return carried.sealed_path, manifest, carried.staged_manifest_sha256
+
+
+def test_a_carried_check_cited_by_the_sealed_path_the_seal_gave_is_credited(lamp_arm: Path) -> None:
+    """FR-034: the host's seal carries the staged route check into v1 and answers its sealed path. The ledger cites
+    that path and its sealed manifest's sha256, and the reader credits the row through the bundle it verified."""
+    root = lamp_arm
+    path, manifest, _ = sealed_route(root, {READBACK: "pass"})
+    version_sha = sha256(root / SEALED_ROOT / "versions/v1/manifest.json")
+    write_ledger(root, carried_entry(root, version_sha, {"path": path, "manifest_sha256": manifest}))
+
+    result = run(root)
+
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert statuses(result)[READBACK]["sources"] == [".benchhand/sealed/checks/v1/route", "EV-001"]
+    assert "EV-001 cad_valid pass" in statuses(result)[READBACK]["reasons"]
+    assert result["acceptance"]["status"] == "formed"
+    assert ".benchhand/sealed/checks/v1/route/manifest.json" in result["acceptance"]["inventory"]
+
+
+def test_a_carried_check_cited_by_its_staged_manifest_sha256_is_a_hash_mismatch(lamp_arm: Path) -> None:
+    """FR-034: the ledger never cites a carried check's staged identity. The staged manifest's sha256, which the seal
+    names the check by, is not the sealed manifest's, so the row credits nothing and no acceptance digest forms.
+    The sealed packet's own outcome still counts."""
+    root = lamp_arm
+    path, manifest, staged = sealed_route(root, {READBACK: "pass"})
+    assert staged != manifest
+    version_sha = sha256(root / SEALED_ROOT / "versions/v1/manifest.json")
+    write_ledger(root, carried_entry(root, version_sha, {"path": path, "manifest_sha256": staged}))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert finding["message"] == (
+        f"EV-001 cites .benchhand/sealed/checks/v1/route/manifest.json with sha256 {staged}, but it reads as "
+        f"{manifest}"
+    )
+    assert statuses(result)[READBACK]["reasons"] == ["TST", "EV-001 cites a bundle manifest does not match"]
+    assert statuses(result)[READBACK]["result"] == "pass"
+    assert result["acceptance"]["status"] == "refused"
+
+
+def test_a_staged_check_result_is_no_packet_before_a_seal_carries_it(lamp_arm: Path) -> None:
+    """FR-035: a route result the staged-result writer wrote beside a build that no seal took is never read as a
+    packet of the built v1, so the obligations it passes stay unknown."""
+    root = lamp_arm
+    build(root)
+    stage_results(
+        root, {"route": json.dumps(packet(root, {ROUTE: "pass", READBACK: "pass"}), indent=1).encode()}
+    )
+    assert (root / ".benchhand/staging/job-1/results/checks/route/result.json").is_file()
+
+    result = run(root)
+
+    assert (statuses(result)[ROUTE]["result"], statuses(result)[READBACK]["result"]) == ("unknown", "unknown")
+    assert statuses(result)[ROUTE]["sources"] == []
+
+
+def test_a_staged_check_result_the_writer_wrote_cited_in_prose_is_scratch(lamp_arm: Path) -> None:
+    """FR-035: a ledger entry citing the result.json of a staged check, where the staged-result writer put it, is
+    `evidence.scratch_path`: it earns nothing and no acceptance digest forms."""
+    root = lamp_arm
+    version_sha = build(root)
+    stage_results(root, {"route": json.dumps(packet(root, {READBACK: "pass"}), indent=1).encode()})
+    note = "readback passed per .benchhand/staging/job-1/results/checks/route/result.json"
+    write_ledger(root, ledger_entry(root, version_sha, note=note))
+
+    result = run(root)
+
+    [finding] = [f for f in result["findings"] if f["code"] == "evidence.scratch_path"]
+    assert finding["message"] == (
+        "EV-001: note cites .benchhand/staging/job-1/results/checks/route/result.json, which is scratch space, not "
+        "the record: cite the sealed bundle (bundle.path) or a tracked packet"
+    )
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    assert result["acceptance"]["status"] == "refused"
+
+
+@pytest.mark.parametrize(
+    ("field", "rule"),
+    [
+        ("bundle", "/entries/0/bundle/path"),
+        ("artifacts", "/entries/0/artifacts/0/path"),
+    ],
+)
+def test_a_staged_check_cited_in_a_path_field_refuses_the_ledger(
+    lamp_arm: Path, field: str, rule: str
+) -> None:
+    """FR-035: the ledger's path fields take a sealed path under .benchhand/sealed/ or a design/ path, never a staged
+    one (manufacturing-evidence.tsp, common.tsp `file_hash`). A bundle or artifact citing the staging area is
+    refused when the record loads, before any assessment could credit it."""
+    root = lamp_arm
+    version_sha = build(root)
+    [folder] = stage_results(
+        root, {"route": json.dumps(packet(root, {READBACK: "pass"}), indent=1).encode()}
+    ).values()
+    staged = {
+        "bundle": {"bundle": {"path": folder, "manifest_sha256": sha256(root / folder / "manifest.json")}},
+        "artifacts": {
+            "artifacts": [{"path": f"{folder}/result.json", "sha256": sha256(root / folder / "result.json")}]
+        },
+    }[field]
+    write_ledger(root, ledger_entry(root, version_sha, **staged))
+
+    with pytest.raises(RecordSchemaError, match=f"{rule}: the value doesn't match the field's rule"):
+        run(root)
 
 
 # Path rules
@@ -1158,10 +1940,12 @@ def test_a_scratch_artifact_earns_no_credit_and_refuses_the_digest(built: tuple[
 def test_a_managed_artifact_named_only_in_prose_earns_no_credit(built: tuple[Path, str]) -> None:
     """evidence_paths.py:202: prose citing a record result the entry's artifacts do not list."""
     root, version_sha = built
-    photo = root / "hw/captures/v1/bench/photo.png"
+    photo = root / ".benchhand/sealed/captures/v1/bench/photo.png"
     photo.parent.mkdir(parents=True)
     photo.write_bytes(b"png")
-    write_ledger(root, ledger_entry(root, version_sha, note="see hw/captures/v1/bench/photo.png"))
+    write_ledger(
+        root, ledger_entry(root, version_sha, note="see .benchhand/sealed/captures/v1/bench/photo.png")
+    )
     result = run(root)
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "evidence.uncited_artifact" in codes(result)
@@ -1270,7 +2054,7 @@ def test_git_that_cannot_be_read_refuses_unmanaged_citations(
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", ".benchhand"], check=True)
     if failure == "unreadable index":
         (root / ".git/index").write_bytes(b"not an index")
     else:
@@ -1291,7 +2075,7 @@ def test_a_git_that_times_out_is_unavailable_and_refuses_unmanaged_citations(
     root, version_sha = built
     write_ledger(root, ledger_entry(root, version_sha))
     subprocess.run(["git", "init", "-q", str(root)], check=True)
-    subprocess.run(["git", "-C", str(root), "add", "design", "hw"], check=True)
+    subprocess.run(["git", "-C", str(root), "add", "design", ".benchhand"], check=True)
     seen: list[float | None] = []
 
     def hang(argv: list[str], **kwargs: Any) -> Any:
@@ -1419,14 +2203,14 @@ def test_evidence_of_another_occurrence_or_region_credits_nothing(
     assert "evidence.subject" in codes(found)
 
 
-def write_policy(root: Path, *subjects: dict[str, Any]) -> str:
-    """An approved evidence policy asking cad_valid evidence of each subject; returns the rebuilt v1's
-    manifest sha256."""
+def write_policy(root: Path, *subjects: dict[str, Any], carried: tuple[str, ...] = ()) -> str:
+    """An approved evidence policy asking cad_valid evidence of each subject; returns the manifest sha256 of v1,
+    rebuilt listing the checks `carried` as carried."""
     product = yaml.safe_load((root / "design/product.yaml").read_text(encoding="utf-8"))
     rows = [{"subject": subject, "level": "cad_valid"} for subject in subjects]
     product["use_case"]["evidence_policy"] = {"obligations": rows, "decision": APPROVED}
     write_yaml(root / "design/product.yaml", product)
-    return build(root)
+    return build(root, carried=carried)
 
 
 @pytest.mark.parametrize(
@@ -1581,6 +2365,7 @@ def test_physical_evidence_without_its_test_credits_nothing(built: tuple[Path, s
         expected_by_id,
         read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True),
         TODAY,
+        {},
     )
     entry = {"id": "EV-001", "obligation": TRIAL, "subject": {"PN": "LMP-0001", "operation": "print"}}
     entry |= {"level": "physically_validated", "result": "pass", "physical": {"specimen": "coupon 1"}}
@@ -1598,7 +2383,7 @@ def test_an_unrecognised_route_kind_stays_unknown(lamp_arm: Path, write_packet: 
     part = lamp_arm / "design/parts/LMP-0001/part.yaml"
     text = part.read_text(encoding="utf-8")
     part.write_text(text.replace("kind: drilling", "kind: boring"), encoding="utf-8")
-    version_sha = build(lamp_arm)
+    version_sha = build(lamp_arm, carried=("process",))
     coverage = "process.boring.coverage@LMP-0001/finish_holes"
     write_packet(lamp_arm, "process", packet(lamp_arm, {coverage: "pass"}), version_sha)
     entry = ledger_entry(lamp_arm, version_sha, obligation=coverage, level="process_planned")
@@ -1696,6 +2481,8 @@ def test_a_joint_temperature_needs_a_valid_temperature(
 # Product exports (spec 006 FR-049)
 
 PRODUCT_EXPORTS = "cad.product_exports@product"
+# The family a producer of the product-exports verdict records fingerprints for: its export projection.
+EXPORT_FAMILY = "cad.product_exports"
 MOVED = ("translation_mm: [0, 0, 21.495]", "translation_mm: [5, 0, 21.495]")
 
 
@@ -1734,7 +2521,7 @@ def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Pat
     stale in its `occurrences` domain, though no part's model or interface changed (geometry stays)."""
     root, version_sha = built
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     entry = ledger_entry(
         root,
         version_sha,
@@ -1743,7 +2530,7 @@ def test_moving_a_product_occurrence_stales_the_product_exports(built: tuple[Pat
         fingerprints=before,
     )
     move_ring_base(root)
-    after = current_fingerprints(root, subject)
+    after = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     changed = {d for d in before if before[d] != after[d]}
     assert "occurrences" in changed
     assert "geometry" not in changed
@@ -1766,13 +2553,13 @@ def test_an_instructions_edit_leaves_the_product_exports_fresh(built: tuple[Path
     stale; no check's fingerprint domain changes, so a recorded cad.product_exports verdict stays fresh."""
     root, version_sha = built
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     write_ledger(
         root,
         ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
     )
     edit_assembly(root, lambda data: data["operations"][0].update(instructions=["Seat the bushing flush."]))
-    assert current_fingerprints(root, subject) == before
+    assert current_fingerprints(root, subject, family=EXPORT_FAMILY) == before
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] != "stale"
 
 
@@ -1789,13 +2576,13 @@ def test_editing_a_profile_named_instructions_stales_the_product_exports(built: 
     }
     edit_assembly(root, lambda data: data.update(profiles={"instructions": profile}))
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     write_ledger(
         root,
         ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
     )
     edit_assembly(root, lambda data: data["profiles"]["instructions"]["samples"].__setitem__(1, [180, 2]))
-    assert current_fingerprints(root, subject) != before
+    assert current_fingerprints(root, subject, family=EXPORT_FAMILY) != before
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
 
 
@@ -1806,7 +2593,7 @@ def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built
     root, version_sha = built
     edit_assembly(root, lambda data: data["occurrences"][2].update(role="tooling"))
     subject = {"product": True}
-    before = current_fingerprints(root, subject)
+    before = current_fingerprints(root, subject, family=EXPORT_FAMILY)
     write_ledger(
         root,
         ledger_entry(root, version_sha, obligation=PRODUCT_EXPORTS, subject=subject, fingerprints=before),
@@ -1814,7 +2601,7 @@ def test_moving_a_context_or_tooling_occurrence_stales_the_product_exports(built
     edit_assembly(
         root, lambda data: data["occurrences"][2]["placement"].update(translation_mm=[361, -8.505, 40])
     )
-    assert current_fingerprints(root, subject)["occurrences"] != before["occurrences"]
+    assert current_fingerprints(root, subject, family=EXPORT_FAMILY)["occurrences"] != before["occurrences"]
     assert statuses(run(root))[PRODUCT_EXPORTS]["result"] == "stale"
 
 
@@ -1859,9 +2646,9 @@ def test_a_waiver_is_judged_against_the_injected_today(built: tuple[Path, str]) 
     assert statuses(run(root, today=date(2026, 6, 2)))[ROUTE]["result"] == "unknown"
 
 
-def test_geometry_integrity_cannot_be_waived(built: tuple[Path, str], write_packet: WritePacket) -> None:
+def test_geometry_integrity_cannot_be_waived(lamp_arm: Path, write_packet: WritePacket) -> None:
     """test_evidence.py:470 (evidence.py:362): a cad.* failure stands under any waiver."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "fail"}), version_sha)
     write_ledger(root, waived_entry(root, version_sha, READBACK))
     result = run(root)
@@ -1941,9 +2728,9 @@ def test_a_waiver_checks_the_requirements_of_its_target(built: tuple[Path, str])
 # Facets and the acceptance digest
 
 
-def test_levels_are_independent_facets(built: tuple[Path, str], write_packet: WritePacket) -> None:
+def test_levels_are_independent_facets(lamp_arm: Path, write_packet: WritePacket) -> None:
     """evidence.py:1047: each level is its own facet; a cad_valid pass shows nothing at another level."""
-    root, version_sha = built
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
     write_packet(root, "cad", packet(root, {READBACK: "pass", ROUTE: "fail"}), version_sha)
     facet = run(root)["facets"]["LMP-0001"]
     assert facet["process_planned"] == "fail"

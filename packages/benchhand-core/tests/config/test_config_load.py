@@ -25,10 +25,11 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import (
-    BenchhandProviderSettingsProvisional,
     PinnedManifest,
+    ProviderSettings,
 )
 from benchhand_core.config import (
+    REGISTRY,
     SETTINGS_INVALID_VALUE,
     SETTINGS_OUTSIDE_ROOTS,
     SETTINGS_PARSE_ERROR,
@@ -36,8 +37,11 @@ from benchhand_core.config import (
     SETTINGS_UNREADABLE,
     ConfigPaths,
     ConfigRead,
+    LimitSource,
+    LimitValue,
     LoadedConfig,
     load_config,
+    resolve_limits,
 )
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
@@ -56,8 +60,8 @@ def _paths(tmp_path: Path, user: str | None = None, project: str | None = None) 
     return ConfigPaths(user_file=user_file, project_file=project_file, home=home)
 
 
-def _load(paths: ConfigPaths) -> LoadedConfig[BenchhandProviderSettingsProvisional]:
-    return load_config(paths, schema_id=SETTINGS_ID, model=BenchhandProviderSettingsProvisional)
+def _load(paths: ConfigPaths) -> LoadedConfig[ProviderSettings]:
+    return load_config(paths, schema_id=SETTINGS_ID, model=ProviderSettings)
 
 
 def _only(findings: tuple[Finding, ...]) -> Finding:
@@ -73,6 +77,26 @@ def test_no_files_gives_every_default(tmp_path: Path) -> None:
     assert loaded.findings == ()
     assert (loaded.config.hook_timeout_s, loaded.config.long_hook_timeout_s) == (300, 3600)
     assert loaded.config.timeouts is None
+
+
+def test_the_audit_retention_is_30_days_with_no_audit_table(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path))
+
+    assert loaded.config.audit is None
+    assert resolve_limits(loaded.layers).values["audit.retention_days"] == LimitValue(
+        "audit.retention_days", 30, LimitSource.default
+    )
+
+
+def test_the_audit_retention_comes_from_the_audit_table_when_the_file_has_one(tmp_path: Path) -> None:
+    loaded = load_config(_paths(tmp_path, project="[audit]\nretention_days = 7\n"))
+
+    assert loaded.findings == ()
+    assert loaded.config.audit is not None
+    assert loaded.config.audit.retention_days == 7
+    assert resolve_limits(loaded.layers).values["audit.retention_days"] == LimitValue(
+        "audit.retention_days", 7, LimitSource.project, "benchhand.toml"
+    )
 
 
 def test_outside_a_project_only_the_user_file_counts(tmp_path: Path) -> None:
@@ -646,3 +670,24 @@ def test_a_file_whose_folders_are_missing_is_a_missing_file_with_no_finding(tmp_
 
     assert loaded.findings == () and loaded.reads == ()
     assert loaded.config.hook_timeout_s == 300
+
+
+def test_no_jobs_table_gives_spec_004s_default_retention(tmp_path: Path) -> None:
+    loaded = load_config(
+        _paths(tmp_path, project="[assembly]\nmax_depth = 8\n"), limit_paths=REGISTRY.key_paths()
+    )
+
+    assert loaded.findings == ()
+    assert loaded.config.jobs is None
+    assert resolve_limits(loaded.layers).values["jobs.journal_retention_days"].value == 30
+
+
+def test_a_jobs_table_sets_the_retention_and_leaves_spec_004s_other_defaults(tmp_path: Path) -> None:
+    loaded = load_config(
+        _paths(tmp_path, project="[jobs]\njournal_retention_days = 14\n"), limit_paths=REGISTRY.key_paths()
+    )
+
+    assert loaded.findings == ()
+    assert loaded.config.jobs is not None
+    assert (loaded.config.jobs.journal_retention_days, loaded.config.jobs.max_running_jobs) == (14, 8)
+    assert resolve_limits(loaded.layers).values["jobs.journal_retention_days"].value == 14

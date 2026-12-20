@@ -117,13 +117,14 @@ class ScopeDeclaration(ContractModel):
     """
 
 
-class BenchhandCelRuleScopeFileProvisional(ContractModel):
+class RuleScopeFile(ContractModel):
     """
     Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It declares every rule scope: the variables a CEL expression of the scope sees, each typed by one node of a published schema, and the fields the scope leaves out. The generator validates the file against this contract before it reads any scope, and writes each scope's descriptor set and environment profile manifest from it. profile holds the settings every scope shares. Each scope name appears once
     """
 
     model_config = ConfigDict(
         extra="forbid",
+        title="benchhand CEL rule-scope file, provisional",
         populate_by_name=True,
     )
     profile: ProfileSettings

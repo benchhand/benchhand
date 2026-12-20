@@ -1,0 +1,486 @@
+PN: GHA-0002
+rev: X1
+title: Rotating ring with hinge fork, class S
+material: ASA (generic, unfilled)
+process: fdm
+finish: as printed
+mass_target: null
+make_buy: make
+decisions:
+- DR-001
+- DR-004
+- DR-005
+- DR-006
+- DR-007
+- DR-042
+- DR-047
+intent:
+  functions:
+  - function: rotating
+    description: Turns about the shaft on the 6808 bearing so the tie tab hangs plumb
+    requirements:
+    - REQ-009
+  - function: structural
+    description: Carries the hinge fork lugs and the shoulder screw, and the internal thread of the retaining ring GHA-0114
+    requirements:
+    - REQ-002
+    - REQ-007
+    - REQ-009
+  material_profile: asa_generic_fdm
+  color: '#2F6FB0'
+  service:
+    requirements:
+    - REQ-005
+    - REQ-007
+    - REQ-009
+    loads:
+    - harness_weight
+    - harness_snag_pull
+    environment: -10 to 40 deg C, dew and frost at night
+  critical_surfaces:
+  - id: seat_ribs
+    feature: crush_rib_tip
+    role: seat
+    interfaces: [IF-011]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: rib_tip_check
+    criteria:
+    - id: rib_tip_circle
+      property: diameter
+      operator: between
+      value: [50.987, 51.987]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0002 r6 crush-rib seat (DR-042, IF-011)
+        reason: 'Rib-tip circle 51.487 = the least 6808DD OD 51.987 (52 0/-0.013, GHA-0101) less 0.5, with the +/-0.5 mm on the diameter
+          the user states the print holds (DR-042). At 51.987 the least race meets the tips line to line (0.000 interference); at 50.987
+          the largest race (52.000) crushes them 1.013 mm on the diameter (0.507 a side), about 59 % of the 0.857 mm rib height.'
+  - id: seat_bore
+    feature: bearing_seat
+    role: seat
+    interfaces: [IF-011]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: seat_bore_check
+    criteria:
+    - id: relief_clear
+      property: diameter
+      operator: between
+      value: [52.7, 53.7]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0002 r6 crush-rib seat (DR-042, IF-011)
+        reason: Relief bore 53.2 between the ribs with the +/-0.5 mm print band (DR-042); at 52.7 it still clears the largest race (52.000)
+          by 0.35 mm a side, so the crushed rib material has room and the race bears on the rib tips only; at 53.7 the wall behind it is
+          2.65 mm.
+  - id: thread_crest
+    feature: thread_minor
+    role: fastener
+    interfaces: [IF-011, IF-030]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: thread_check
+    criteria:
+    - id: thread_minor_diameter
+      property: diameter
+      operator: between
+      value: [52.1, 53.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0002 r8 internal thread (detail-ring-thread, IF-030)
+        reason: 'Thread crest 52.6 (the former land bore D + 0.6) with the +/-0.5 mm print band (DR-042): at 52.1 the largest 6808DD race
+          (52.000) still passes it to the rib lead-ins (s-bearing), at 53.1 the GHA-0114 root (51.6 at nominal, 51.1 at its -0.5 print)
+          leaves 0.2 mm of radial engagement at the loose corner.'
+  - id: thread_root
+    feature: thread_major
+    role: fastener
+    interfaces: [IF-030]
+    requirements: [REQ-002, REQ-009]
+    dimension_state: as_manufactured
+    inspection: thread_check
+    criteria:
+    - id: thread_major_diameter
+      property: diameter
+      operator: between
+      value: [54.5, 55.5]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0002 r8 internal thread (detail-ring-thread, IF-030)
+        reason: Thread root 55.0 = crest + 2 x 1.2 (P3, 94 deg, 0.21 flats) with the +/-0.5 mm print band (DR-042); at 55.5 with the ring
+          OD at 58.5 the wall behind the thread is 1.5 mm (1.2 mm minimum), at 54.5 the GHA-0114 crest (54.0 +0.5) still assembles
+          line to line on the flanks.
+  - id: lock_slots
+    feature: lock_slot_wall_ccw
+    role: locating
+    interfaces: [IF-030]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: lock_slot_check
+    criteria:
+    - id: lock_slot_width
+      property: plane_separation
+      operator: between
+      value: [2.1, 3.1]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0114 pawl tooth in the GHA-0002 lock slots (detail-ring-thread, IF-030)
+        reason: Slot 2.6 with the +/-0.5 mm print band (DR-042); the GHA-0114 tooth (1.32 at its deepest engagement, +0.5 at its widest
+          print) still drops into the narrowest 2.1 slot with 0.28 mm to spare; at 3.1 the angular backlash of the lock is 4 deg (0.03
+          mm of axial travel).
+  - id: race_stop
+    feature: lip_face
+    role: datum
+    interfaces: [IF-011]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: race_stop_flatness
+    criteria:
+    - id: race_stop_flatness
+      property: flatness
+      operator: '<='
+      value: 0.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0002 r8 and GHA-0114 flange gap (stack case if-011-race-axial, IF-011)
+        reason: The outer race seats on the lip (IF-011) and GHA-0114 clamps it there; a lip high spot shifts the race and the retaining
+          ring toward the ring end and uses the 0.4 mm flange gap, so the lip is held to a quarter of that gap.
+  - id: lug_ribs
+    feature: lug_rib_tip
+    role: bore
+    interfaces: [IF-022]
+    requirements: [REQ-007, REQ-009]
+    dimension_state: as_manufactured
+    inspection: lug_rib_check
+    criteria:
+    - id: lug_rib_tip_circle
+      property: diameter
+      operator: between
+      value: [3.95, 4.95]
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: GHA-0002 r8 lug crush-rib bore (detail-ring-thread, IF-022)
+        reason: 'Rib-tip circle 4.45 = the least ISO 7379 5 f9 shoulder (4.960, GHA-0103) less 0.51, with the +/-0.5 mm print band
+          (DR-042): at 4.95 the least shoulder meets the tips 0.01 mm tight, at 3.95 the largest shoulder (4.990) crushes them 1.04 mm on
+          the diameter, 67 % of the 0.775 mm rib height, in a 6.0 relief bore that still clears it at its -0.5 print.'
+  - id: fork_side_plus
+    feature: fork_side_plus
+    role: running
+    interfaces: [IF-015]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: fork_slot_check
+    criteria:
+    - id: fork_side_plus_flatness
+      property: flatness
+      operator: '<='
+      value: 0.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-015 (min clearance 0.3 mm, about 0.4 mm side clearance by design)
+        reason: The 9 h11 hanger tongue (GHA-0005) swings in the 9.8 H11 fork gap with about 0.4 mm a side; the flatness of each lug face
+          may use at most the 0.1 mm between that design side clearance and the 0.3 mm IF-015 minimum.
+  - id: fork_side_minus
+    feature: fork_side_minus
+    role: running
+    interfaces: [IF-015]
+    requirements: [REQ-009]
+    dimension_state: as_manufactured
+    inspection: fork_slot_check
+    criteria:
+    - id: fork_side_minus_flatness
+      property: flatness
+      operator: '<='
+      value: 0.1
+      units: mm
+      state: as_manufactured
+      source:
+        kind: calculation
+        reference: IF-015 (min clearance 0.3 mm, about 0.4 mm side clearance by design)
+        reason: The 9 h11 hanger tongue (GHA-0005) swings in the 9.8 H11 fork gap with about 0.4 mm a side; the flatness of each lug face
+          may use at most the 0.1 mm between that design side clearance and the 0.3 mm IF-015 minimum.
+  route:
+  - id: print
+    kind: fdm
+    title: FDM print
+    capability: bambu_h2d_owner
+    provider: local
+    orientation:
+      status: approved
+      decision: DR-037
+      rotation:
+        axis: [1, 0, 0]
+        angle_deg: 90
+      note: >-
+        Approved at the PARTS gate (DR-037) and unchanged by r8. Lip face (y 32.5) on the bed and the ring axis along the build
+        direction: the bearing seat prints as a vertical bore, the lip is the first layers (no lip overhang) and the bearing stop face is
+        a flat upward face. The fork lugs stand on the bed beside the lip. The crush-rib lug bores are horizontal; their print top (+Y)
+        carries a truncated 45 deg relief and their ribs stand outside it. r8 replaces the four bridged plate windows by the internal
+        thread, whose flanks stand 43 deg from the build axis and print without support, and by 36 lock slots open at the top, so no bridge
+        remains.
+    supports:
+      strategy: none
+    post_processing:
+    - trim any elephant-foot lip at the bed face, clear strings from the thread groove and the lock slots; never trim, sand or ream the
+      crush ribs of the seat or of the lug bores
+    inspection:
+    - id: rib_tip_check
+      feature: crush_rib_tip
+      method: 'Before s-bearing, at room temperature: go/no-go of the rib-tip circle. The GO plug enters from the thread end past every
+        rib lead-in to the lip without force; the NO-GO plug stops on the rib lead-ins. Then measure across the five pairs of opposite
+        rib tips (10 ribs, 36 deg apart) at mid-height of the ribs; every reading lies inside the criterion. A rib-tip circle above it
+        leaves the race loose at its least size; one below it overloads the ribs and the thin 6808 outer race.'
+      instrument: GO plug 50.99 mm and NO-GO plug 51.99 mm (turned or ground discs about 3 mm thick, stepped on a handle), inside
+        calipers or an inside micrometer
+      state: as_manufactured
+      criterion:
+        id: rib_tip_gauge
+        property: diameter
+        operator: between
+        value: [50.987, 51.987]
+        units: mm
+        state: as_manufactured
+        source:
+          kind: calculation
+          reference: GHA-0002 r6 crush-rib seat (DR-042, IF-011)
+          reason: Rib-tip circle 51.487 with the +/-0.5 mm print band the user states (DR-042); the band of the seat_ribs critical surface
+    - id: seat_bore_check
+      feature: bearing_seat
+      method: At room temperature, measure the relief bore between two ribs at the lip end in two clockings 90 deg apart; the largest
+        6808DD outer race (52.000) then passes the thread crests freely by hand and stops on the rib lead-ins
+      instrument: inside calipers or bore gauge
+      state: as_manufactured
+    - id: thread_check
+      feature: thread_minor
+      method: Measure the thread crest (minor) diameter at two clockings 90 deg apart and the OD over the thread; then screw the
+        GHA-0114 print in by hand without the bearing, down to its seat and out again, without binding
+      instrument: inside calipers, calipers
+      state: as_manufactured
+    - id: lock_slot_check
+      feature: lock_slot_wall_ccw
+      method: Measure three lock slots across their width at the ring end; with GHA-0114 screwed in, its pawl drops into a slot and
+        clicks over the next ones when turned on
+      instrument: calipers or a 2.1 mm feeler stack
+      state: as_manufactured
+    - id: race_stop_flatness
+      feature: lip_face
+      method: After s-bearing (pressed in square on the outer race only, to the lip), feel for a gap under the outer race around the
+        whole circumference; then turn the inner race by hand. It turns freely, without the notchy or tight spots of an outer race
+        squeezed out of round by the ribs, and the ring does not rock on the race
+      instrument: 0.1 mm feeler gauge
+      state: as_manufactured
+    - id: lug_rib_check
+      feature: lug_rib_tip
+      method: 'Before s-hanger: a 4.0 mm pin gauge passes through both lug bores between the ribs with light contact; at s-bolt the GHA-0103 shoulder
+        is pressed through both lugs in the bench vise and then does not turn under its own weight'
+      instrument: 4.0 mm pin gauge
+      state: as_manufactured
+    - id: fork_slot_check
+      feature: fork_side_plus
+      method: Measure the fork slot between the inner lug faces at the bore and at the lug ends; check both faces for a gap against a
+        straightedge
+      instrument: calipers, straightedge and 0.1 mm feeler gauge
+      state: as_manufactured
+drawing:
+  type: detail
+  tolerance_policy: general_m
+  datum_features:
+    A: {feature: lip_face, role: plane}
+    B: {feature: bearing_seat, role: axis}
+    C: {feature: fork_side_minus, role: plane}
+  coordinate_frame:
+    origin:
+      intersection: [A, B]
+    y: {normal_to: A}
+    x: {normal_to: C}
+  views:
+  - {id: principal, kind: orthographic, normal_to: ring_end}
+  - {id: side, kind: orthographic, normal_to: lug_outer_plus}
+  - {id: section_a, kind: section, through: B, normal_axis: x}
+  features:
+    bearing_seat: {size: general}
+    crush_rib_tip: {size: general}
+    crush_rib_flank: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    crush_rib_foot: {size: general}
+    crush_rib_lead_in: {size: general}
+    thread_minor: {size: general}
+    thread_major: {size: general}
+    thread_flank: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    thread_floor: {size: general}
+    land_chamfer: {size: general}
+    lip_face: {size: general}
+    lip_bore: {size: general}
+    lip_chamfer: {size: general}
+    bed_face: {size: general}
+    bed_chamfer: {size: general, presentation: general_note}
+    ring_od: {size: general}
+    top_round: {size: general, presentation: general_note}
+    ring_end: {size: general}
+    lock_slot_floor: {size: general}
+    lock_slot_wall_ccw: {profile: controlled_model, profile_tolerance_mm: 0.5}
+    lock_slot_wall_cw: {profile: controlled_model, profile_tolerance_mm: 0.5}
+    fork_side_minus: {size: general}
+    fork_side_plus: {size: general}
+    lug_outer_minus: {size: general}
+    lug_outer_plus: {size: general}
+    lug_top: {size: general}
+    lug_bottom: {size: general}
+    lug_end: {size: general}
+    lug_chamfer: {size: general}
+    hinge_bore: {size: general}
+    lug_rib_tip: {size: general}
+    lug_rib_flank: {profile: controlled_model, profile_tolerance_mm: 0.2}
+    lug_rib_lead_in: {size: general}
+    hinge_relief_flat: {size: general}
+    hinge_relief: {profile: controlled_model, profile_tolerance_mm: 0.4}
+  dimensions:
+  - id: rib_tip_radius
+    operation: radius
+    features: [crush_rib_tip]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: seat_relief_diameter
+    operation: diameter
+    features: [bearing_seat]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: thread_minor_radius
+    operation: radius
+    features: [thread_minor]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: thread_major_radius
+    operation: radius
+    features: [thread_major]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: land_chamfer_size
+    operation: chamfer
+    features: [land_chamfer]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  - id: thread_floor_size
+    operation: chamfer
+    features: [thread_floor]
+    tolerance:
+      deviation_mm: [-0.05, 0.1]
+  - id: thread_floor_break
+    operation: chamfer
+    features: [thread_floor]
+    tolerance:
+      deviation_mm: [-0.05, 0.1]
+  - id: seat_depth
+    operation: length
+    features: [bearing_seat]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  - id: thread_length
+    operation: length
+    features: [thread_major]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  - id: lock_slot_depth
+    operation: plane_separation
+    features: [lock_slot_floor, ring_end]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  - id: lock_slot_width
+    operation: width
+    features: [lock_slot_wall_ccw, lock_slot_wall_cw]
+    tolerance:
+      deviation_mm: [-0.5, 0.5]
+  - id: fork_slot
+    operation: plane_separation
+    features: [fork_side_minus, fork_side_plus]
+    tolerance:
+      deviation_mm: [0.0, 0.09]
+  - id: lug_plus_thickness
+    operation: thickness
+    features: [fork_side_plus, lug_outer_plus]
+    tolerance:
+      deviation_mm: [-0.1, 0.0]
+  - id: lug_minus_thickness
+    operation: thickness
+    features: [fork_side_minus, lug_outer_minus]
+    tolerance:
+      deviation_mm: [-0.1, 0.0]
+  - id: lug_rib_tip_radius
+    operation: radius
+    features: [lug_rib_tip]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: hinge_bore_radius
+    operation: radius
+    features: [hinge_bore]
+    tolerance:
+      deviation_mm: [-0.25, 0.25]
+  - id: lug_end_radius
+    operation: radius
+    features: [lug_end]
+    tolerance:
+      deviation_mm: [-0.2, 0.2]
+  - id: lip_chamfer_size
+    operation: chamfer
+    features: [lip_chamfer]
+    tolerance:
+      deviation_mm: [-0.1, 0.1]
+  geometric_tolerances:
+  - id: race_stop_flatness
+    characteristic: flatness
+    features: [lip_face]
+    zone_mm: 0.1
+  - id: fork_plus_flatness
+    characteristic: flatness
+    features: [fork_side_plus]
+    zone_mm: 0.1
+  - id: fork_minus_flatness
+    characteristic: flatness
+    features: [fork_side_minus]
+    zone_mm: 0.1
+  edges:
+    external: [-0.2, 0.1]
+    internal: [-0.1, 0.2]
+  surface_texture: {open: No surface texture requirement is stated (product use_case accuracy.surface_finish is not applicable)
+      and no as-printed roughness of ASA on the owner's H2D is measured; set it from a print trial.}
+  notes:
+  - {kind: finish, text: 'As printed, no coating and no reaming (DR-042). Trim any elephant-foot lip at the bed face and clear strings
+      from the thread groove and the lock slots.'}
+  - {kind: process, text: 'FDM on the owner''s Bambu Lab H2D (capability bambu_h2d_owner) in the approved pose of DR-037, lip face on
+      the bed with the ring axis along the build direction, no supports; layer height per ASM-006, every ledge on the layer grid.'}
+  - {kind: material, text: 'ASA, generic unfilled (material profile asa_generic_fdm); brand and grade not selected (Q-018).'}
+  - {kind: inspection, text: 'After printing and before assembly, go/no-go the rib-tip circle (rib_tip_check), then inspect the
+      relief bore, the thread, the lock slots, the lug bores and the fork slot (seat_bore_check, thread_check, lock_slot_check,
+      lug_rib_check, fork_slot_check); after pressing the bearing in, check the race stop and that the bearing turns freely
+      (race_stop_flatness). The part.yaml critical-surface criteria govern. Every size applies as printed.'}
+  - {kind: general, text: 'Internal thread, non-standard, given as a profile (no designation): single start, right hand, pitch 3, 94
+      deg included angle (47 deg flanks to the radial plane), crest (minor) diameter 52.6 +/-0.5, root (major) diameter 55.0 +/-0.5,
+      crest and root flats 0.21, from the conical groove floor 0.4 above the race face to the ring end; 3.15 mm engaged with GHA-0114
+      at the pitch line below the 36 lock slots (IF-030). The crush-rib bearing seat (DR-042) and the lip serve IF-011, the fork lugs
+      IF-015 with the hinge hanger, and the crush-rib lug bores the GHA-0103 shoulder screw (IF-022). Press the bearing in square from
+      the thread end on its outer race only; never trim, sand or ream the ribs.'}
+  manufacturing:
+    build_direction: {normal_to: A}
+    interface_condition: as_printed
+    post_processing: [trim any elephant-foot lip at the bed face and clear strings from the thread groove and the lock slots]
+    inspection_stage: after printing, before assembly
+  sheet:
+    sizes: [A3, A2]
+    orientation: landscape
+    scale: '2:1'
+    multi_sheet: true
