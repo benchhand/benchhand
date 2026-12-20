@@ -67,7 +67,9 @@ def test_no_code_position_of_the_package_holds_a_computed_value() -> None:
 
 
 @pytest.mark.parametrize("code", ["storage.path_refused", "trial.revision_unknown", "trial.specimen_unknown"])
-def test_the_codes_the_review_named_are_registered_and_emitted(code: str, package_codes: frozenset[str]) -> None:
+def test_the_codes_the_review_named_are_registered_and_emitted(
+    code: str, package_codes: frozenset[str]
+) -> None:
     assert code in codes.CODES
     assert code in package_codes
 
