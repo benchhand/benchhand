@@ -13,12 +13,14 @@ given no lines.
 - **The argument slice.** For each ``tools/call`` the reader keeps the ``arguments`` member's bytes as sent, found
   by a structural scan of the line that tracks string, escape and nesting state. Nothing is re-serialised. When the
   line repeats ``params`` or ``arguments``, the slice is the last occurrence, the one a last-wins parse dispatches.
-- **The envelope.** Before anything else, the line is checked as JSON, last-wins, with every ``arguments`` value
-  of every ``params`` object, the shadowed ones included, swapped for ``{}``: everything outside those values must
-  be JSON, or the line gets ``-32700``, whatever a later duplicate holds. Only the argument values aren't judged
-  here: their bytes go to the chain, which judges them (FR-057).
-- **The placeholder.** For every ``tools/call`` whose ``params.name`` is a string, the SDK gets that envelope, so
-  ``params.arguments`` is ``{}``, whatever was sent, and its params check always passes and the chain judges the
+- **The envelope.** Before anything else, the line is checked as strict JSON, last-wins, with every ``arguments``
+  value of every ``params`` object, the shadowed ones included, swapped for ``{}``: everything outside those values
+  must be JSON, ``NaN`` and the infinities refused and no number converted, or the line gets ``-32700``, whatever a
+  later duplicate holds. Only the argument values aren't judged here: their bytes go to the chain, which judges
+  them (FR-057). A line whose nested scan doesn't end where the top-level scan does is refused, never rewritten.
+- **The placeholder.** For every ``tools/call`` whose ``params.name`` is a string, the SDK gets that envelope with
+  each shadowed ``params`` value also set to ``{}``, so ``params.arguments`` is ``{}``, whatever was sent, and its
+  params check always passes and the chain judges the
   slice (011 FR-036). No argument value is parsed here. A missing member keeps FR-015's empty object as its slice.
 - **Ownership.** The slice travels with its request as the SDK's ``request_context``, a ``KeptRequest``, and is
   freed when the request ends: answered (the response passes the write side), unanswered (the SDK's
@@ -286,12 +288,14 @@ def _readable_id(data: bytes, member: _Member | None) -> RequestId | None:
 @dataclass(frozen=True)
 class _Frame:
     """What the scan found in one line: its top-level members, the members of the last ``params`` when that is an
-    object, and the ``arguments`` members of every ``params`` object, shadowed or not."""
+    object, the ``arguments`` members of every ``params`` object, shadowed or not, and the shadowed ``params``
+    members."""
 
     line: bytes
     top: list[_Member]
     params: list[_Member]
     every_arguments: list[_Member]
+    shadowed_params: list[_Member]
 
     @property
     def has_id(self) -> bool:
@@ -315,24 +319,36 @@ class _Frame:
         return PLACEHOLDER if member is None else self.line[member.start : member.end]
 
     def envelope(self) -> bytes:
-        """The line with every ``arguments`` value of every ``params`` object set to ``{}``: the last-wins parse of
-        it judges everything but the argument values, and never reads one."""
-        pieces: list[bytes] = []
-        at = 0
-        for member in self.every_arguments:
-            pieces += (self.line[at : member.start], PLACEHOLDER)
-            at = member.end
-        pieces.append(self.line[at:])
-        return b"".join(pieces)
+        """The line with every ``arguments`` value of every ``params`` object set to ``{}``: the strict parse of it
+        judges everything but the argument values, and never reads one."""
+        return _placed(self.line, self.every_arguments)
+
+    def dispatched(self) -> bytes:
+        """The line the SDK parses for a ``tools/call``: the envelope with each shadowed ``params`` value, already
+        judged, set to ``{}`` too, so a value the strict parse kept unconverted never reaches the SDK's parser."""
+        last = [member for member in self.params if member.key == "arguments"]
+        return _placed(self.line, sorted(self.shadowed_params + last, key=lambda member: member.start))
+
+
+def _placed(line: bytes, members: list[_Member]) -> bytes:
+    """``line`` with the value of each of ``members``, in order and disjoint, set to ``{}``."""
+    pieces: list[bytes] = []
+    at = 0
+    for member in members:
+        pieces += (line[at : member.start], PLACEHOLDER)
+        at = member.end
+    pieces.append(line[at:])
+    return b"".join(pieces)
 
 
 def _object_members(line: bytes, member: _Member) -> list[_Member] | None:
     """The members of ``member``'s value when it is an object, none when it isn't one, or None when it is an object
-    that doesn't close."""
+    that doesn't close exactly where the outer scan ended the member: the two scans disagree, so the line is
+    refused unscanned, never rewritten."""
     if line[member.start : member.start + 1] != b"{":
         return []
     inner, closed = _members(line, member.start)
-    return None if closed is None else inner
+    return inner if closed == member.end else None
 
 
 def _scan(line: bytes) -> _Frame | None:
@@ -343,21 +359,27 @@ def _scan(line: bytes) -> _Frame | None:
     top, end = _members(line, start)
     if end is None or _skip(line, end) != len(line):
         return None
+    params = [member for member in top if member.key == "params"]
     inner: list[_Member] = []
     every_arguments: list[_Member] = []
-    for member in (member for member in top if member.key == "params"):
+    for member in params:
         found = _object_members(line, member)
         if found is None:
             return None
         inner = found
         every_arguments += [member for member in inner if member.key == "arguments"]
-    return _Frame(line, top, inner, every_arguments)
+    return _Frame(line, top, inner, every_arguments, params[:-1])
+
+
+def _no_constant(constant: str) -> object:
+    raise ValueError(f"{constant} isn't JSON")
 
 
 def _is_json(data: bytes) -> bool:
-    """Whether ``data`` parses as JSON, duplicate keys last-wins, as the SDK's parser takes them."""
+    """Whether ``data`` is strict JSON, duplicate keys last-wins: ``NaN`` and the infinities are refused, and no
+    number is converted, so no digit limit applies."""
     try:
-        json.loads(data)
+        json.loads(data, parse_constant=_no_constant, parse_int=str, parse_float=str, object_pairs_hook=dict)
     except (ValueError, RecursionError):
         return False
     return True
@@ -492,7 +514,7 @@ class _Reader:
             if not isinstance(frame.name, str):
                 refusal = _error(frame.request_id, INVALID_PARAMS, "Invalid params: name must be a string")
                 return refusal if frame.has_id else None
-            line, arguments = envelope, frame.arguments()
+            line, arguments = frame.dispatched(), frame.arguments()
         try:
             message = jsonrpc_message_adapter.validate_json(line, by_name=False)
         except ValidationError as error:

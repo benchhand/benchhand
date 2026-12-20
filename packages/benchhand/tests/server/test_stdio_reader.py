@@ -451,6 +451,48 @@ def test_a_shadowed_params_object_with_malformed_arguments_still_dispatches_the_
     assert wire.calls == [Call("second", {}, b'{"b" : True}')]
 
 
+def test_a_shadowed_params_object_with_an_integer_past_the_digit_limit_still_dispatches_the_last_ones_slice(
+    wire: Wire,
+) -> None:
+    """FR-057: the envelope check converts no number, and a shadowed ``params`` value never reaches the SDK's
+    parser, so a 4,301-digit integer there is valid JSON that a later ``params`` shadows."""
+    wire.send(
+        b'{"jsonrpc":"2.0","id":9,"method":"tools/call",'
+        b'"params":{"name":"first","big":' + b"9" * 4301 + b',"arguments":{"n":1}},'
+        b'"params":{"name":"a","arguments":{"n" : 2}}}'
+    )
+
+    assert wire.reply() == answered(9)
+    assert wire.calls == [Call("a", {}, b'{"n" : 2}')]
+
+
+def test_nan_inside_an_arguments_value_is_left_to_the_chain(wire: Wire) -> None:
+    """FR-057: the envelope check refuses ``NaN`` only outside the argument values, a shadowed one's included."""
+    wire.send(
+        b'{"jsonrpc":"2.0","id":10,"method":"tools/call",'
+        b'"params":{"name":"first","arguments":{"v":-Infinity}},'
+        b'"params":{"name":"a","arguments":{"v":[NaN, Infinity]}}}'
+    )
+
+    assert wire.reply() == answered(10)
+    assert wire.calls == [Call("a", {}, b'{"v":[NaN, Infinity]}')]
+
+
+def test_a_member_whose_nested_scan_ends_short_of_the_top_level_one_is_refused_unrewritten(wire: Wire) -> None:
+    """The top-level scan reads one ``params`` here and its nested scan closes it early: the scans disagree, so the
+    line is refused unscanned (it isn't JSON, so ``-32700``) and never rewritten to expose the second object."""
+    wire.send(
+        b'{"jsonrpc":"2.0","id":11,"method":"tools/call",'
+        b'"params":{"name":"first","arguments":x"},'
+        b'"params":{"name":"s\\"t","name":"second","arguments":{"n":2}}}'
+    )
+    wire.send(call(12, "after", b"{}"))
+
+    assert wire.reply() == refused(None, -32700, "Parse error")
+    assert wire.reply() == answered(12)
+    assert wire.calls == [Call("after", {}, b"{}")]
+
+
 # -- protocol errors ----------------------------------------------------------------------------------------------
 
 
@@ -469,8 +511,13 @@ def test_a_line_that_isnt_json_gets_parse_error(wire: Wire, line: bytes) -> None
 
 @pytest.mark.parametrize(
     "params",
-    [b'True,"params":{"name":"a","arguments":{}}', b'{"name":True,"arguments":{}}'],
-    ids=["repaired-by-a-later-params", "name-not-json"],
+    [
+        b'True,"params":{"name":"a","arguments":{}}',
+        b'{"name":True,"arguments":{}}',
+        b'{"name":NaN,"arguments":{}}',
+        b'{"name":"a","x":-Infinity,"arguments":{}},"params":{"name":"a","arguments":{}}',
+    ],
+    ids=["repaired-by-a-later-params", "name-not-json", "name-nan", "shadowed-infinity"],
 )
 def test_an_envelope_that_isnt_json_gets_parse_error_before_any_other_check(
     wire: Wire, params: bytes
