@@ -10,7 +10,8 @@ A key is the ``fingerprints.digest`` of every input the build or the assembly re
 - **The part key** covers the request a part is built from, with its ``model.py`` path and its output paths left
   out (the part number, the product name, the model frame, the kernel, the manufacturing state and tolerance, the
   expected solid count, and any field the request gains later), the sha256 of each file of the part's folder but
-  ``part.yaml`` and metadata, the pinned font's sha256 when the part has text, and the runtime.
+  ``part.yaml`` and metadata, as the plan's snapshot hashed it (``part_files``), the pinned font's sha256 when the
+  part has text, and the runtime.
 - **The assembly key** covers the tree message, the STEP and GLB sha256 of every leaf's geometry, and the runtime
   of the provider that assembles.
 
@@ -36,7 +37,7 @@ import hashlib
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 from benchhand_contracts import Finding
@@ -145,23 +146,27 @@ def reuse_unkeyed(runtime: Runtime) -> Finding | None:
     )
 
 
-def _is_metadata(relative: Path) -> bool:
+def _is_metadata(relative: PurePosixPath) -> bool:
     parts = relative.parts
     return relative.as_posix() == PART_RECORD or any(
         part.startswith(".") or part == "__pycache__" for part in parts
     )
 
 
-def part_files(folder: Path) -> dict[str, str]:
-    """The sha256 of each file of a part's folder, by its path relative to it, but ``part.yaml`` and metadata: a
-    file or folder whose name starts with ``.``, and ``__pycache__``."""
+def part_files(inputs: Mapping[str, str], pn: str) -> dict[str, str]:
+    """The sha256 of each file of the part ``pn``'s folder, by its path relative to it, but ``part.yaml`` and
+    metadata (a file or folder whose name starts with ``.``, and ``__pycache__``), taken from ``inputs``, the plan's
+    digests of its snapshot (``build.Plan.inputs``). It reads no file: the key is of the bytes the plan hashed and
+    the build runs from, never of the live tree read again (FR-020)."""
+    folder = PurePosixPath("parts", pn)
     found: dict[str, str] = {}
-    for path in sorted(folder.rglob("*")):
-        relative = path.relative_to(folder)
-        if _is_metadata(relative) or not path.is_file():
+    for path, sha256 in sorted(inputs.items()):
+        given = PurePosixPath(path)
+        if not given.is_relative_to(folder):
             continue
-        with path.open("rb") as file:
-            found[relative.as_posix()] = hashlib.file_digest(file, "sha256").hexdigest()
+        relative = given.relative_to(folder)
+        if not _is_metadata(relative):
+            found[relative.as_posix()] = sha256
     return found
 
 
@@ -172,7 +177,7 @@ def part_key(
     *,
     font_sha256: str | None = None,
 ) -> str | None:
-    """The part's key, or None when its provider's runtime isn't eligible. ``files`` is ``part_files`` of its folder,
+    """The part's key, or None when its provider's runtime isn't eligible. ``files`` is ``part_files`` of the plan,
     and ``font_sha256`` the pinned font's sha256, given only when the part has text."""
     if not eligible(runtime):
         return None

@@ -1419,6 +1419,27 @@ def test_a_helper_edited_and_restored_while_its_part_builds_is_built_and_credite
     assert not plan.snapshot.root.exists()
 
 
+def test_a_cached_row_of_another_model_than_the_plans_is_refused_at_admission(benches: Any) -> None:
+    """Review P1, FR-020: plan A holds ``LMP-0001``'s ``model.py`` as the bench record has it. The order reuses a
+    genuine stored build whose part key matches the current one, but which was built from model B, a temporary
+    edit. Admission refuses it before anything is staged or reported reused: no child starts, the part is
+    ``not_run`` and no build.json is written."""
+    bench = benches()
+    of_b = replace(stored_part("LMP-0001"), source_sha256=sha(b"model LMP-0001, a temporary edit"))
+    reusing = BuildOrder(requested=("LMP-0001",), reused=(of_b,), inputs=INPUTS)
+
+    answer = bench.start(reusing, {**BENCH_CALL, "parts": ["LMP-0001"]})
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert "model source" in output["findings"][0]["message"]
+    assert output["payload"]["parts"] == [{"pn": "LMP-0001", "state": "not_run"}]
+    assert bench.children() == []
+    control = BuildOrder(requested=("LMP-0001",), reused=(stored_part("LMP-0001"),), inputs=INPUTS)
+    reused = bench.start(control, {**BENCH_CALL, "parts": ["LMP-0001"], "idempotency_key": "build:control"})
+    assert reused.handle.status is JobStatus.succeeded
+    assert bench.output(reused.handle.job_id)["parts"] == [{"pn": "LMP-0001", "state": "reused"}]
+
+
 def test_a_preflight_with_no_snapshot_or_one_another_build_runs_from_builds_nothing(benches: Any) -> None:
     """Review P0, FR-020: a build reads nothing of the live tree, so a preflight that holds no private snapshot of
     the record starts no child; nor does a second build handed the snapshot a first build already claimed."""

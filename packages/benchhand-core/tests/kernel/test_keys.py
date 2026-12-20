@@ -47,6 +47,7 @@ from benchhand_core.providers.environments.key import (
     ResolvedDistribution,
     environment_key,
 )
+from benchhand_core.storage.hashing import snapshot
 
 PROVIDER = "kernel-build123d"
 CODE = "benchhand-kernel"
@@ -468,7 +469,9 @@ def test_a_finish_only_edit_leaves_the_key_unchanged(tmp_path: Path) -> None:
     ):
         (folder / relative).parent.mkdir(parents=True, exist_ok=True)
         (folder / relative).write_bytes(data)
-    files = part_files(folder)
+    (tmp_path / "design" / "parts" / "LMP-0030").mkdir()
+    (tmp_path / "design" / "parts" / "LMP-0030" / "model.py").write_bytes(b"another part's\n")
+    files = part_files(snapshot(tmp_path), "LMP-0003")
     assert files == {
         "model.py": hashlib.sha256(b"PARAMS = {}\n").hexdigest(),
         "sources/vendor.step": hashlib.sha256(b"ISO-10303-21;\n").hexdigest(),
@@ -476,9 +479,23 @@ def test_a_finish_only_edit_leaves_the_key_unchanged(tmp_path: Path) -> None:
     base = part_key(_request(), files, _covered())
 
     (folder / "part.yaml").write_bytes(b"PN: LMP-0003\nfinish: anodised black\n")
-    assert part_key(_request(), part_files(folder), _covered()) == base
+    assert part_key(_request(), part_files(snapshot(tmp_path), "LMP-0003"), _covered()) == base
     (folder / "model.py").write_bytes(b"PARAMS = {'length_mm': 120}\n")
-    assert part_key(_request(), part_files(folder), _covered()) != base
+    assert part_key(_request(), part_files(snapshot(tmp_path), "LMP-0003"), _covered()) != base
+
+
+def test_the_part_files_are_the_plans_and_no_later_read_of_the_live_folder(tmp_path: Path) -> None:
+    """Review P1, FR-020: the key's files are taken from the plan's digests of its snapshot. A helper saved with
+    other bytes after the plan leaves them as the plan hashed them, so the key is of the bytes the build runs
+    from."""
+    helper = tmp_path / "design" / "parts" / "LMP-0003" / "helper.py"
+    helper.parent.mkdir(parents=True)
+    helper.write_bytes(b"WIDTH = 20\n")
+    planned = snapshot(tmp_path)
+
+    helper.write_bytes(b"WIDTH = 99\n")
+
+    assert part_files(planned, "LMP-0003") == {"helper.py": hashlib.sha256(b"WIDTH = 20\n").hexdigest()}
 
 
 def test_a_key_hit_still_runs_the_preflight_checks(tmp_path: Path) -> None:
