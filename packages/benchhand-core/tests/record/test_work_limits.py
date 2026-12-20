@@ -145,7 +145,10 @@ def printing(tmp_path: Path, migrated_trees: dict[str, Path]) -> Path:
 def test_the_shipped_work_bounds_are_the_specified_values() -> None:
     """The patched tests below prove the bound logic at a small value; this pins the values spec 005 FR-083
     names, and that each rule reads the shipped object rather than a value of its own."""
-    assert (store.PROFILE_PART_FILES.name, store.PROFILE_PART_FILES.value) == ("record.max_profile_part_files", 2_000)
+    assert (store.PROFILE_PART_FILES.name, store.PROFILE_PART_FILES.value) == (
+        "record.max_profile_part_files",
+        2_000,
+    )
     assert (store.ANNOTATION_REFERENCES.name, store.ANNOTATION_REFERENCES.value) == (
         "record.max_annotation_references",
         10_000,
