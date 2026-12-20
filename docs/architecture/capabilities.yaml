@@ -3131,6 +3131,7 @@ capabilities:
       - provider-host
     adrs:
       - 13
+      - 28
     no_tool_reason: Providers are reached through the host, not through
       tools.
   - id: edit-loop
@@ -3528,43 +3529,43 @@ tools:
   - name: project.questions
     capability: project-profile
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: project/profile.schema.json#/$defs/ProjectQuestionsInput
+    output: project/profile.schema.json#/$defs/ProfileQuestions
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: flow_profile.py
+      kind: contract
+      ref: contracts/project/profile.tsp:25
     replaces:
       - flow_profile.py questions
   - name: project.record_profile
     capability: project-profile
     access: write
-    input: not yet defined
-    output: not yet defined
+    input: project/profile.schema.json
+    output: project/profile.schema.json#/$defs/RecordedProfile
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: flow_profile.py
+      kind: contract
+      ref: contracts/project/profile.tsp:41
     replaces:
       - flow_profile.py record
   - name: project.check_profile
     capability: project-profile
     access: read
-    input: not yet defined
-    output: not yet defined
+    input: project/profile.schema.json#/$defs/ProjectCheckProfileInput
+    output: project/profile.schema.json#/$defs/ProfileCheck
     envelope: sync
     gate: none
     phase: 3
-    status: proposed
+    status: planned
     source:
-      kind: catalogue
-      ref: flow_profile.py
+      kind: contract
+      ref: contracts/project/profile.tsp:57
     replaces:
       - flow_profile.py check
   - name: record.read

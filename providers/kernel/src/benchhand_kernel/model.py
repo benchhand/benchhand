@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Loading a part's ``model.py`` and calling its build function (spec 016, FR-008; research R1).
+
+A model is a Python file with a ``PARAMS`` dict of defaults and ``build(params)``, which returns the part. This
+module imports no kernel: the adapter of each kernel (``benchhand_kernel.adapters``) passes in what ``build`` is
+allowed to return and turns it into the kernel's shape. A model that breaks that contract is a ``ModelError`` that
+names the file. An exception the model itself raises is left to propagate, so its traceback keeps the file and
+line (FR-003)."""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+from collections.abc import Callable, Mapping
+from pathlib import Path
+from types import ModuleType
+from typing import Any
+
+
+class ModelError(Exception):
+    """A ``model.py`` that doesn't meet the model contract."""
+
+
+def load_model(path: Path) -> ModuleType:
+    """The module of the model file at ``path``, executed in a fresh namespace named after the path, so two models
+    never share one. Its ``__spec__``, ``__loader__`` and ``__file__`` name the resolved absolute path. The file's
+    bytes are read now and compiled, never taken from a bytecode cache, and no bytecode is written: an edit that
+    keeps the file's size and modification time still changes what is built (FR-020)."""
+    absolute = path.resolve()
+    try:
+        source = absolute.read_bytes()
+    except OSError as error:
+        raise ModelError(f"{path}: it can't be read: {error.strerror or error}") from None
+    name = "benchhand_model_" + hashlib.sha256(str(absolute).encode()).hexdigest()[:16]
+    spec = importlib.util.spec_from_file_location(name, absolute)
+    if spec is None or spec.loader is None:
+        raise ModelError(f"{path}: it can't be loaded as a Python module")
+    module = importlib.util.module_from_spec(spec)
+    exec(compile(source, str(absolute), "exec", dont_inherit=True), module.__dict__)
+    return module
+
+
+def _params(
+    module: ModuleType, overrides: Mapping[str, Any] | None, runner: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """The ``PARAMS`` of ``module`` with ``overrides`` applied, and then what the runner passes, such as the
+    pinned font's ``font_path`` (``benchhand_kernel.fonts``). Only a declared parameter can be overridden."""
+    declared = getattr(module, "PARAMS", {})
+    if not isinstance(declared, dict):
+        raise ModelError(f"{module.__file__}: PARAMS isn't a dict")
+    unknown = sorted(set(overrides or {}) - set(declared))
+    if unknown:
+        raise ModelError(f"{module.__file__}: PARAMS has no {', '.join(unknown)}")
+    return {**declared, **(overrides or {}), **(runner or {})}
+
+
+def call(
+    module: ModuleType,
+    hook: str = "build",
+    overrides: Mapping[str, Any] | None = None,
+    runner: Mapping[str, Any] | None = None,
+) -> Any:
+    """What the function ``hook`` of ``module`` returns for its ``PARAMS`` with ``overrides`` applied and the
+    ``runner``'s values added. ``ModelError`` when the module has no callable of that name. Every hook of a model,
+    ``build`` and a manufacturing state's ``build_manufacture`` alike, takes the same parameters, the pinned font
+    among them.
+
+    A kernel worker builds one part after another in one process, so every thread a model's ``build`` starts must
+    finish before ``build`` returns: a helper that outlives its part can print into the next part's log, or add an
+    OCCT message to the next part's warnings."""
+    function: Callable[[dict[str, Any]], Any] | None = getattr(module, hook, None)
+    if not callable(function):
+        raise ModelError(f"{module.__file__}: it has no {hook}(params) function")
+    return function(_params(module, overrides, runner))
+
+
+def build_result(path: Path, overrides: Mapping[str, Any] | None = None) -> Any:
+    """What the model's ``build`` returns for its ``PARAMS`` with ``overrides`` applied. ``overrides`` may only name
+    a declared parameter."""
+    return call(load_model(path), "build", overrides)

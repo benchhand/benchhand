@@ -4,7 +4,7 @@
   "title": "benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
   "description": "Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, \"Structural scopes\"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs",
   "x-status": "provisional",
-  "x-version": "0.8.0",
+  "x-version": "0.9.0",
   "examples": [
     {
       "obligation": {
@@ -52,6 +52,44 @@
           "reconcile": 10,
           "design_freeze": 11,
           "release": 12
+        }
+      }
+    },
+    {
+      "part": {
+        "parameters": {
+          "grip_diameter": {
+            "description": "Outside diameter of the knob's grip",
+            "default": {
+              "value": 32,
+              "units": "mm"
+            },
+            "min": {
+              "value": 24,
+              "units": "mm"
+            },
+            "max": {
+              "value": 45,
+              "units": "mm"
+            },
+            "role": "editable"
+          },
+          "rib_pitch_angle": {
+            "description": "Angle between two neighbouring ribs",
+            "default": {
+              "value": 30,
+              "units": "deg"
+            },
+            "min": {
+              "value": 15,
+              "units": "deg"
+            },
+            "max": {
+              "value": 60,
+              "units": "deg"
+            },
+            "role": "derived"
+          }
         }
       }
     }
@@ -1624,6 +1662,75 @@
         "rigor": {
           "description": "The effective rigor: standard when the policy sets none",
           "$ref": "../record/policy.schema.json#/$defs/rigor"
+        }
+      }
+    },
+    "DesignParametersActivation": {
+      "description": "What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "part"
+      ],
+      "properties": {
+        "part": {
+          "$ref": "#/$defs/DesignParameterFacts"
+        }
+      },
+      "examples": [
+        {
+          "part": {
+            "parameters": {
+              "grip_diameter": {
+                "description": "Outside diameter of the knob's grip",
+                "default": {
+                  "value": 32,
+                  "units": "mm"
+                },
+                "min": {
+                  "value": 24,
+                  "units": "mm"
+                },
+                "max": {
+                  "value": 45,
+                  "units": "mm"
+                },
+                "role": "editable"
+              },
+              "rib_pitch_angle": {
+                "description": "Angle between two neighbouring ribs",
+                "default": {
+                  "value": 30,
+                  "units": "deg"
+                },
+                "min": {
+                  "value": 15,
+                  "units": "deg"
+                },
+                "max": {
+                  "value": 60,
+                  "units": "deg"
+                },
+                "role": "derived"
+              }
+            }
+          }
+        }
+      ]
+    },
+    "DesignParameterFacts": {
+      "description": "One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "parameters"
+      ],
+      "properties": {
+        "parameters": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "../record/part.schema.json#/$defs/parameter_spec"
+          }
         }
       }
     }

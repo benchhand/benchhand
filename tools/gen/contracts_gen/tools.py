@@ -15,7 +15,10 @@ paths of the tool's bundled input and output schemas, which are written beside t
 A bundled schema is one self-contained document for a host: every ``$ref`` of the published contracts of the same
 run is inlined into its local ``$defs``. The input schema is the input contract; the output schema is the result
 envelope with ``payload`` narrowed to the payload contract and still optional, since a refused or failed result
-carries none. ``x-contract`` (and ``x-payload`` on the output schema) name the published contracts a bundle was
+carries none. A tool whose input model carries ``x-tool-result`` adds that schema to the output schema's
+``allOf``, so its whole result must match it too, and its ``examples``, examples of the tool's result, become the
+output schema's own; each must validate against the output schema. No other tool's output schema changes. ``x-contract`` (and
+``x-payload`` on the output schema) name the published contracts a bundle was
 built from, and ``x-version`` is the version of the input or payload contract, as in the tool's registry entry.
 """
 
@@ -238,13 +241,39 @@ def _bundles(tool: LiftedTool, entry: dict[str, Any], by_path: dict[str, Contrac
         raise ToolRegistryError(f"{ENVELOPE_CONTRACT}: the envelope has no payload property to narrow")
     # Only the property's schema changes: payload stays out of required, so a refused or failed result is valid.
     envelope["properties"]["payload"] = {**payload, "$ref": outputs.ref(tool.rel_path, tool.payload_ref)}
+    examples = _add_result_rule(envelope, tool, outputs)
     output_header = {
         "x-version": entry["payload"]["version"],
         "x-contract": _reference(ENVELOPE_CONTRACT, "#", by_path),
         "x-payload": entry["payload"],
     }
     output_bundle = _finish(entry["output_schema"], output_header, envelope, outputs)
+    _check_examples(entry["output_schema"], output_bundle, examples)
     return [(entry["input_schema"], input_bundle), (entry["output_schema"], output_bundle)]
+
+
+def _add_result_rule(envelope: dict[str, Any], tool: LiftedTool, outputs: _Bundler) -> list[Any]:
+    """Add the tool's ``x-tool-result`` to ``envelope``: its rule over the whole result as one more ``allOf``
+    branch, beside the envelope's own rules, and its ``examples`` as the envelope's. The examples it added."""
+    if tool.result is None:
+        return []
+    rule = outputs.inline(tool.rel_path, tool.result)
+    examples = rule.pop("examples", [])
+    if not isinstance(examples, list):
+        raise ToolRegistryError(f"{tool.rel_path}: a tool's x-tool-result examples must be a list")
+    if rule:
+        envelope["allOf"] = [*envelope.get("allOf", []), rule]
+    if examples:
+        envelope["examples"] = examples
+    return examples
+
+
+def _check_examples(file: str, bundle: dict[str, Any], examples: list[Any]) -> None:
+    """Refuse an example of a tool's result that its bundled output schema refuses."""
+    validator = ContractValidator(bundle, registry=Registry())
+    for index, example in enumerate(examples):
+        if not validator.is_valid(example):
+            raise ToolRegistryError(f"{file}: example {index} of the tool's result fails the output schema")
 
 
 def _finish(file: str, header: dict[str, Any], body: dict[str, Any], bundler: _Bundler) -> dict[str, Any]:
@@ -292,6 +321,19 @@ class _Bundler:
 
     def root_body(self) -> dict[str, Any]:
         return self._body(self._root)
+
+    def inline(self, rel_path: str, node: dict[str, Any]) -> dict[str, Any]:
+        """``node``, a schema written in the contract ``rel_path`` but not part of it, with each ``$ref`` it
+        reaches inlined. It must stay inside the subset ``_unsupported`` allows."""
+        unsupported = _unsupported(node, "")
+        if unsupported:
+            raise ToolRegistryError(
+                "the bundler can't inline this:\n"
+                + "\n".join(
+                    f"  {rel_path}, a tool's result rule, at {where}: {why}" for where, why in unsupported
+                )
+            )
+        return self._inline(rel_path, node)
 
     def ref(self, rel_path: str, ref: str) -> str:
         """The local ``$ref`` for ``ref``, relative to ``rel_path``, inlining its target on first use."""

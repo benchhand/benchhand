@@ -11,6 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 
+import benchhand_core
 import pytest
 import typer
 from benchhand.cli import edge as edge_module
@@ -82,11 +83,11 @@ def make_edge(
             cwd=Path.cwd(),
             user_config_dir=user_config_dir,
             home=tmp_path,
-            package_dir=Path(edge_module.__file__).parent.parent,
+            package_dir=Path(benchhand_core.__file__).parent,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
-            provider_dir=provider_dir,
+            provider_dirs=() if provider_dir is None else (provider_dir,),
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))

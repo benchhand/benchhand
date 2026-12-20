@@ -87,16 +87,14 @@ class BuiltVersion:
     """A built version and what was read about it. `current_geometry` maps each PN to the sha256 of its
     current design/parts/<PN>/model.py; `files` maps a project path to its state, for every file the acceptance
     inventory and the ledger entries cite; `path_verdicts` judges every path the ledgers
-    cite against the project's filesystem and git; `packet_findings` are the bundles the reader refused."""
+    cite against the project's filesystem and git; `packet_findings` are the bundles the reader refused: no
+    acceptance digest is formed beside any of them, as validate's anchor forms none."""
 
     label: str
     manifest_sha256: str
     staleness: ChangedSinceBuild | NotComputed
     packets: tuple[Packet, ...] = ()
     packet_findings: tuple[Finding, ...] = ()
-    # the paths of the packet_findings for the checks folder or a bundle that collection did not bind or whose
-    # result.json does not read: no acceptance digest is formed beside them, as validate's anchor forms none
-    unread_packets: tuple[str, ...] = ()
     # every check bundle sealed and bound to this build whose result.json is a required-check packet (it has
     # expected and outcomes), valid or not: the inventory holds them all (evidence.py:1207 collects them
     # before packet_problems refuses any)

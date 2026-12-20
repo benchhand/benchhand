@@ -272,6 +272,7 @@ DESCRIPTOR = {
     "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
 }
 PAYLOAD = {"$ref": "#/$defs/WidgetPayload"}
+RESULT = {"if": {"properties": {"status": {"const": "ok"}}}, "then": {"required": ["verdict"]}}
 INPUT_REL = f"{TOOL_DIR}/widget.schema.json"
 
 
@@ -302,14 +303,27 @@ def test_lift_tools_takes_the_extensions_off_a_root_and_a_def() -> None:
     [
         (
             {**_input_schema(), "properties": {"part": {"type": "string", "x-tool": DESCRIPTOR}}},
-            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload and x-tool-registry belong on a model",
+            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload, x-tool-registry and x-tool-result belong on a model",
         ),
         (
             {**_input_schema(), "properties": {"part": {"type": "string", "x-tool-registry": "internal"}}},
-            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload and x-tool-registry belong on a model",
+            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload, x-tool-registry and x-tool-result belong on a model",
         ),
         ({**_input_schema(), "x-tool-payload": PAYLOAD}, "x-tool-payload without x-tool"),
         ({**_input_schema(), "x-tool-registry": "internal"}, "x-tool-registry without x-tool"),
+        ({**_input_schema(), "x-tool-result": RESULT}, "x-tool-result without x-tool"),
+        (
+            {**_input_schema(), "properties": {"part": {"type": "string", "x-tool-result": RESULT}}},
+            r"widget\.schema\.json#/properties/part: x-tool, x-tool-payload, x-tool-registry and x-tool-result belong",
+        ),
+        (
+            {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-result": []},
+            "x-tool-result must be a schema object",
+        ),
+        (
+            {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-result": {}},
+            "x-tool-result must be a schema object",
+        ),
         ({**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": "WidgetPayload"}, "must name a model"),
         (
             {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": PAYLOAD, "x-tool-registry": "public"},
@@ -326,6 +340,15 @@ def test_lift_tools_marks_a_tool_whose_registry_is_internal_and_takes_the_key_of
     root = {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": PAYLOAD, "x-tool-registry": "internal"}
     published = {INPUT_REL: root}
     assert lift_tools(published) == [LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload", True)]
+    assert published == {INPUT_REL: _input_schema()}
+
+
+def test_lift_tools_takes_a_result_rule_off_its_tool() -> None:
+    root = {**_input_schema(), "x-tool": DESCRIPTOR, "x-tool-payload": PAYLOAD, "x-tool-result": RESULT}
+    published = {INPUT_REL: root}
+    assert lift_tools(published) == [
+        LiftedTool(INPUT_REL, None, DESCRIPTOR, "#/$defs/WidgetPayload", result=RESULT)
+    ]
     assert published == {INPUT_REL: _input_schema()}
 
 

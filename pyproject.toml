@@ -9,7 +9,8 @@ requires-python = ">=3.12"
 package = false
 
 [tool.uv.workspace]
-members = ["packages/*", "providers/kernel"]
+# providers/freecad by name, not providers/*: providers/sheet-flatmat is its own uv project (spec 015, FR-060).
+members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
 dev = [
@@ -37,7 +38,7 @@ line-length = 110
 target-version = "py312"
 # benchhand-contracts and benchhand-provider install under a provider's own Python, such as FreeCAD 1.1.4's 3.11, so
 # ruff reports any newer syntax in them (packages/benchhand-contracts/tests/test_python311.py).
-per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311", "packages/benchhand-sdk/**" = "py311" }
+per-file-target-version = { "packages/benchhand-contracts/**" = "py311", "packages/benchhand-provider/**" = "py311", "packages/benchhand-sdk/**" = "py311", "providers/freecad/**" = "py311" }
 extend-exclude = [
   "reference",
   # Spec Kit v1.4.5, written by `specify init`; refreshed by `specify`, not edited here.
@@ -59,7 +60,13 @@ ignore = ["E501"]
 max-complexity = 10
 
 [tool.pytest.ini_options]
-testpaths = ["packages", "providers/kernel/tests/unit", "tests", "tools/eval/tests"]
+testpaths = [
+  "packages",
+  "providers/freecad/tests",
+  "providers/kernel/tests/unit",
+  "tests",
+  "tools/eval/tests",
+]
 pythonpath = [
   "tools/gen",
   "tools/equiv",
@@ -73,6 +80,7 @@ pythonpath = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/cel_smoke",
   "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
@@ -105,10 +113,13 @@ exclude = [
   "**/.venv",
   # A PEP 723 script with its own pinned dependencies (mcp), run by hand; the workspace environment lacks them.
   "tools/probe",
+  # benchhand-sdk's hatch build hook runs in the wheel's isolated build environment, which has hatchling; the
+  # workspace environment doesn't.
+  "packages/benchhand-sdk/hatch_build.py",
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -122,6 +133,7 @@ extraPaths = [
   "tools/release",
   "tools/chain_run",
   "tools/jobs_smoke",
+  "tools/cel_smoke",
   "tools/provider_conformance",
   "tools/limit_measure",
   "tools/cel_crosscheck",
@@ -142,6 +154,8 @@ exclude = [
   "*/benchhand_contracts/models/*",
   # A PEP 723 script: its tools are registered by decorator and it is run by hand.
   "*/tools/probe/*",
+  # benchhand-sdk's hatch build hook: hatchling finds its class and calls its methods.
+  "*/benchhand-sdk/hatch_build.py",
 ]
 ignore_decorators = [
   "@pytest.fixture",  # called by pytest
@@ -234,6 +248,12 @@ omit = [
   "tools/probe/*",
   "tools/equiv/*",
 ]
+
+# The CI shards run on hosted and on self-hosted runners, whose checkouts sit at different absolute paths; `coverage
+# combine` maps both onto this checkout, so `check` reports the shards together.
+[tool.coverage.paths]
+packages = ["packages/", "*/benchhand-next/benchhand-next/packages/"]
+tools = ["tools/", "*/benchhand-next/benchhand-next/tools/"]
 
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]

@@ -19,29 +19,50 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
+import sysconfig
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
 import benchhand
 import benchhand.cli.edge as edge_module
+import benchhand_core
 import benchhand_core.providers.process as process_module
 import pytest
 import typer
 from benchhand.cli import _mounted, main
 from benchhand.cli.app import CORE_COMMANDS
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import Host, build_edge
+from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.cli.readonly import READ_ONLY_COMMANDS
 from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
-from benchhand_core.middleware import CallContext, Chain, ChainSlots, PlaceholderBody, Surface, ToolRegistry
+from benchhand_core.cel import rules_compile
+from benchhand_core.cel.rules_compile import run_rules_compile
+from benchhand_core.middleware import (
+    CallContext,
+    Chain,
+    ChainSlots,
+    PlaceholderBody,
+    Surface,
+    ToolRegistry,
+    ToolReport,
+    containment,
+)
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.middleware.containment import (
+    InputOutsideRoots,
+    NamedRoot,
+    check_contained,
+    open_contained,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import ProviderHost
+from benchhand_core.providers import builtin as builtin_package
 from benchhand_core.providers import discovery as discovery_module
 from benchhand_core.providers.environments.builder import (
     BuildRequest,
@@ -51,6 +72,7 @@ from benchhand_core.providers.environments.builder import (
 )
 from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.findings import STDERR_LABEL
+from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.tools.provider_cli import provider_cli_body
 from provider_world import CLI_RUN, SYNTHETIC, World, manifest_text, world
 from typer.testing import CliRunner
@@ -760,11 +782,13 @@ SEEDED = "SEEDED-SECRET-MARKER-7f3a"
 
 @pytest.fixture
 def at(monkeypatch: pytest.MonkeyPatch) -> Any:
-    """Make ``where`` the run's host: its project the working directory, its user folder the user configuration."""
+    """Make ``where`` the run's host: its project the working directory, its user folder the user configuration,
+    and its ``builtin`` folder where the built-in providers' module lies, which ``Host.current`` reads."""
 
     def place(where: World) -> None:
         (where.project / "design").mkdir(exist_ok=True)
         monkeypatch.chdir(where.project)
+        monkeypatch.setattr(builtin_package, "__file__", str(where.root / "builtin" / "__init__.py"))
         real = Host.current
         monkeypatch.setattr(Host, "current", lambda: dataclasses.replace(real(), user_config_dir=where.user))
 
@@ -1090,6 +1114,116 @@ def test_mount_a_listed_provider_runs_beside_an_installed_one_whose_manifest_is_
         assert ("user-config", "probe-prov/benchhand-provider.toml") in inputs
 
 
+def test_mount_an_installed_provider_under_a_distinct_platlib_is_mounted_and_its_manifest_is_stamped(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # bead bhn-92fxb: a server environment whose platlib differs from its purelib has providers in both. The edge
+    # gives the host and the call's context each folder as a provider root, and no folder above them.
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    purelib, platlib = tmp_path / "lib" / "purelib", tmp_path / "lib" / "platlib"
+    info = platlib / "plat_dist-1.0.dist-info"
+    info.mkdir(parents=True)
+    purelib.mkdir(parents=True)
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: plat-dist\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[benchhand.providers]\nplat-prov = plat_pkg:main\n")
+    (platlib / "plat_pkg").mkdir()
+    (platlib / "plat_pkg" / "benchhand-provider.toml").write_text(manifest_text("plat-prov"))
+    monkeypatch.syspath_prepend(str(platlib))
+    real = sysconfig.get_paths
+    monkeypatch.setattr(
+        sysconfig,
+        "get_paths",
+        lambda *a, **k: {**real(*a, **k), "purelib": str(purelib), "platlib": str(platlib)},
+    )
+    at(where)
+    assert Host.current().provider_dirs == (purelib.resolve(), platlib.resolve())
+    code, out, _ = cli(["plat-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert envelope["verdict"] == "pass"
+    inputs = {(each.get("root"), each["path"]) for each in envelope["provenance"]["inputs"]}
+    assert ("provider", "plat_pkg/benchhand-provider.toml") in inputs
+
+
+def installed(site: Path, dist: str, package: str, manifest: str, *, record: bool = True) -> Path:
+    """A distribution ``dist`` installed under ``site`` that registers its provider ``package:main``, with the
+    manifest ``manifest`` in the package folder and, with ``record``, a ``RECORD`` that lists it. Gives the folder."""
+    info = site / f"{dist.replace('-', '_')}-1.0.dist-info"
+    info.mkdir(parents=True)
+    (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {dist}\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text(f"[benchhand.providers]\n{dist} = {package}:main\n")
+    folder = site / package
+    folder.mkdir()
+    (folder / "benchhand-provider.toml").write_text(manifest)
+    if record:
+        (info / "RECORD").write_text(f"{package}/__init__.py,,\n{package}/benchhand-provider.toml,,\n")
+    return folder
+
+
+def split_sites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """A server environment whose ``purelib`` and ``platlib`` differ: both on ``sys.path`` and named so by
+    ``sysconfig``, as ``Host.current`` reads them."""
+    purelib, platlib = tmp_path / "lib" / "purelib", tmp_path / "lib" / "platlib"
+    for site in (purelib, platlib):
+        site.mkdir(parents=True)
+        monkeypatch.syspath_prepend(str(site))
+    real = sysconfig.get_paths
+    monkeypatch.setattr(
+        sysconfig,
+        "get_paths",
+        lambda *a, **k: {**real(*a, **k), "purelib": str(purelib), "platlib": str(platlib)},
+    )
+    return purelib, platlib
+
+
+def test_edge_authorizes_io_only_in_the_verified_provider_packages_never_their_site_packages_or_a_sibling(
+    tmp_path: Path, at: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # bead bhn-92fxb (spec 002, FR-046): purelib and platlib are where discovery searches; a call reads, names and
+    # compiles only inside the provider package folders discovery verified below them
+    where = world(tmp_path, {})
+    purelib, platlib = split_sites(tmp_path, monkeypatch)
+    pure = installed(purelib, "pure-dist", "pure_pkg", manifest_text("pure-prov"))
+    plat = installed(platlib, "plat-dist", "plat_pkg", manifest_text("plat-prov"), record=False)
+    for site in (purelib, platlib):
+        (site / "top.toml").write_text("site")
+        (site / "sibling").mkdir()
+        (site / "sibling" / "data.toml").write_text("sibling")
+        (site / "sibling" / "dispatch.celpolicy").write_text("# a sibling's list\n")
+    at(where)
+    edge = build_edge(None, Host.current())
+    assert edge.providers is not None
+    try:
+        context = edge.context()
+        assert [each.name for each in edge.providers.inspect().providers] == ["plat-prov", "pure-prov"]
+        assert context.provider_roots == (plat.resolve(), pure.resolve())  # in the order of the entry points
+        for folder in (pure, plat):
+            accepted = open_contained(folder / "benchhand-provider.toml", context)
+            accepted.handle.close()
+            assert (accepted.root, accepted.path) == (
+                NamedRoot.provider,
+                f"{folder.name}/benchhand-provider.toml",
+            )
+            check_contained(NamedRoot.provider, f"{folder.name}/benchhand-provider.toml", context)
+        opens: list[Path] = []
+        walks: list[str] = []
+        monkeypatch.setattr(containment, "_open_for_read", lambda path: opens.append(path) or -1)
+        monkeypatch.setattr(rules_compile.os, "walk", lambda top, **_: walks.append(str(top)) or iter(()))
+        for site in (purelib, platlib):
+            for refused in (site / "top.toml", site / "sibling" / "data.toml"):
+                with pytest.raises(InputOutsideRoots):
+                    open_contained(refused, context)
+            for name in ("top.toml", "sibling/data.toml", f"{site.name}/top.toml"):
+                with pytest.raises(InputOutsideRoots):
+                    check_contained(NamedRoot.provider, name, context)
+            for root in (site, site / "sibling"):
+                envelope = run_rules_compile(str(root), context, ToolReport(context))
+                assert [each.code for each in envelope.findings] == ["rules.compile.root_invalid"]
+        assert (opens, walks) == ([], [])
+    finally:
+        edge.providers.close()
+
+
 BUILT_PROVIDER = SYNTHETIC.parent / "built_provider.py"
 """A provider that runs under a built environment's Python on the standard library alone."""
 NO_DEPENDENCIES = 'kind = "uv"\nrequires-python = ">=3.12"\ndependencies = []'
@@ -1234,3 +1368,195 @@ def test_edge_a_uv_found_through_a_relative_path_entry_is_made_absolute(
     assert found is not None
     assert Path(found).is_absolute()
     assert Path(found) == program
+
+
+# ------------------------------------------------------------------------------ acceptance (bead bhn-gxh5)
+
+ECHO_DIR = Path(__file__).resolve().parents[2].parent / "benchhand-provider" / "examples" / "echo"
+"""The reference provider: the only built-in provider until the Phase 4 providers exist."""
+BUILTIN_CLI = [("freecad", "probe", "read")]
+"""Every ``cli`` entry of every built-in provider, as ``(provider, command, access)``. An entry a manifest declares
+that isn't here fails ``test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider``."""
+STAND_IN_CLI = [("echo", "probe", "read")]
+"""The ``cli`` entries of the reference provider, which the acceptance tests install as the built-in provider so
+that a built-in command runs without a FreeCAD (``as_builtin``)."""
+
+
+def builtin_manifests() -> list[Path]:
+    """The manifest of each built-in provider: those packaged under ``benchhand_core.providers.builtin``, or the
+    reference provider's while that folder is empty."""
+    packaged = sorted(Path(builtin_package.__file__).parent.glob(f"*/{MANIFEST_FILE}"))
+    return packaged or [ECHO_DIR / MANIFEST_FILE]
+
+
+def as_builtin(builtin: Path) -> Path:
+    """The reference provider's real manifest as the built-in folder ``builtin`` holds it, in ``echo/``, its command
+    and its environment the only change: the system's Python runs the real ``provider.py``, so nothing is built."""
+    text = (ECHO_DIR / MANIFEST_FILE).read_text()
+    text = re.sub(
+        r"(?m)^command = .*$",
+        f"command = {json.dumps([sys.executable, str(ECHO_DIR / 'provider.py')])}",
+        text,
+    )
+    text = re.sub(r"(?s)\[environment\].*?(?=\[needs\])", '[environment]\nkind = "system"\n\n', text)
+    manifest = builtin / "echo" / MANIFEST_FILE
+    manifest.parent.mkdir(parents=True, exist_ok=True)
+    manifest.write_text(text)
+    return manifest
+
+
+def installed_benchhand(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Install benchhand as a wheel installs it, into a site-packages folder that is the server environment's
+    ``purelib`` and ``platlib``: the ``benchhand`` package beside ``benchhand_core``, the ``package`` root's first
+    folder, whose ``providers/builtin/`` discovery reads the built-in providers from. The modules' own ``__file__``
+    places them, so ``Host.current`` gives the production roots. Gives the built-in folder, which holds no provider
+    yet."""
+    site = tmp_path / "site-packages"
+    builtin = site / "benchhand_core" / "providers" / "builtin"
+    builtin.mkdir(parents=True)
+    (site / "benchhand").mkdir()
+    monkeypatch.setattr(benchhand_core, "__file__", str(site / "benchhand_core" / "__init__.py"))
+    monkeypatch.setattr(builtin_package, "__file__", str(builtin / "__init__.py"))
+    real_paths = sysconfig.get_paths
+    monkeypatch.setattr(
+        sysconfig,
+        "get_paths",
+        lambda *a, **k: {**real_paths(*a, **k), "purelib": str(site), "platlib": str(site)},
+    )
+    current = Host.current()
+    assert (current.package_dir, current.builtin_dir, current.provider_dirs) == (
+        site / "benchhand_core",
+        builtin,
+        (site.resolve(),),
+    )
+    return builtin
+
+
+def mount_inputs(envelope: dict[str, Any]) -> dict[tuple[str | None, str], str]:
+    """The files a printed envelope's stamp lists, by ``(root, path)``, with their sha256."""
+    return {(each.get("root"), each["path"]): each["sha256"] for each in envelope["provenance"]["inputs"]}
+
+
+def test_acceptance_a_mount_calls_stamp_lists_the_provider_with_its_code_digest_and_every_file_read_with_its_root(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    reply = {**CLI_RUN, "provider": {"name": "reply-name", "version": "9.9.9", "codeDigest": DIGEST}}
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov", config={"reply": reply})})
+    (where.project / "benchhand.toml").write_text("[providers]\ninitialize_timeout_s = 30\n")
+    at(where)
+    code, out, err = cli(["probe-prov", "probe", "--json"], capsys)
+    assert out, err
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert envelope["provenance"]["providers"] == [
+        {"name": "probe-prov", "version": "1.2.3", "code_sha256": DIGEST}
+    ]
+    assert mount_inputs(envelope) == {
+        (None, "benchhand.toml"): sha256_of(where.project / "benchhand.toml"),
+        ("user-config", "benchhand.toml"): sha256_of(where.user / "benchhand.toml"),
+        ("user-config", "probe-prov/benchhand-provider.toml"): sha256_of(where.providers["probe-prov"]),
+    }
+
+
+def test_acceptance_a_mount_call_of_a_built_in_provider_stamps_its_manifest_under_the_package_root(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {})
+    at(where)
+    manifest = as_builtin(installed_benchhand(tmp_path, monkeypatch))
+    code, out, _ = cli(["echo", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 0, envelope["findings"]
+    assert [(each["name"], each["version"]) for each in envelope["provenance"]["providers"]] == [
+        ("echo", "1.0.0")
+    ]
+    inputs = mount_inputs(envelope)
+    assert inputs[("package", "providers/builtin/echo/benchhand-provider.toml")] == sha256_of(manifest)
+    assert [
+        path for root, path in inputs if root == "provider"
+    ] == []  # its site-packages is no provider's package
+
+
+def test_acceptance_a_refused_mount_call_stamps_the_files_read_before_the_refusal(
+    tmp_path: Path, at: Any, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    where = world(tmp_path, {"probe-prov": manifest_text("probe-prov")})
+    at(where)
+    manifest = where.providers["probe-prov"]
+    real = Edge.call
+
+    def after_discovery(self: Edge, tool: str, raw: bytes) -> Any:
+        """The mount has discovered the provider by now; change its manifest before the call runs."""
+        manifest.write_text(manifest.read_text().replace('version = "1.2.3"', 'version = "1.2.4"'))
+        return real(self, tool, raw)
+
+    monkeypatch.setattr(Edge, "call", after_discovery)
+    attempts = spawns(monkeypatch)
+    code, out, _ = cli(["probe-prov", "probe", "--json"], capsys)
+    envelope = json.loads(out)
+    assert code == 2
+    assert envelope["findings"][0]["code"] == "infra.provider.manifest_changed"
+    assert attempts == []
+    assert sorted(mount_inputs(envelope)) == [
+        ("user-config", "benchhand.toml"),
+        ("user-config", "probe-prov/benchhand-provider.toml"),
+    ]
+    assert envelope["provenance"]["providers"] == []
+
+
+def test_acceptance_the_inventory_names_every_cli_entry_of_every_built_in_provider() -> None:
+    found = [
+        (manifest.name, entry.name, entry.access.value)
+        for manifest in map(load_manifest, builtin_manifests())
+        for entry in (manifest.cli or [])
+    ]
+    assert sorted(found) == sorted(BUILTIN_CLI)
+
+
+def record_files(project: Path) -> dict[str, str]:
+    """The sha256 of each file of the design record, the sealed output, the releases and the flow state."""
+    zones = ("design", ".benchhand/sealed", "releases", ".benchhand/flow")
+    return {
+        path.relative_to(project).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for zone in zones
+        for path in sorted((project / zone).rglob("*"))
+        if path.is_file()
+    }
+
+
+def fixture_record(project: Path) -> None:
+    """A record with something in each zone: a design document, a sealed version, a release and the flow state."""
+    files = {
+        "design/requirements.md": "# Requirements\n\n- R1: the bracket holds 20 kg.\n",
+        ".benchhand/sealed/versions/v1/manifest.json": '{"label": "v1", "files": []}\n',
+        "releases/A/bracket.step": "ISO-10303-21;\nEND-ISO-10303-21;\n",
+        ".benchhand/flow/state.json": '{"stage": "design"}\n',
+    }
+    for relative, text in files.items():
+        (project / relative).parent.mkdir(parents=True, exist_ok=True)
+        (project / relative).write_text(text)
+
+
+@pytest.mark.parametrize("entry", STAND_IN_CLI, ids=lambda entry: " ".join(entry[:2]))
+def test_acceptance_a_built_in_providers_subcommand_leaves_the_record_sealed_output_releases_and_flow_unchanged(
+    tmp_path: Path,
+    at: Any,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+    entry: tuple[str, str, str],
+) -> None:
+    provider, command, access = entry
+    where = world(tmp_path, {})
+    at(where)
+    as_builtin(installed_benchhand(tmp_path, monkeypatch))
+    fixture_record(where.project)
+    before = record_files(where.project)
+    assert len(before) == 4
+    code, out, _ = cli([provider, command, "--json"], capsys)
+    envelope = json.loads(out)
+    assert envelope["provenance"]["tool"] == TOOLS_BY_ACCESS[access]
+    assert code == 0, envelope["findings"]
+    assert record_files(where.project) == before
+
+
+TOOLS_BY_ACCESS = {"read": "provider.cli", "admin": "provider.cli_admin"}

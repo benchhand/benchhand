@@ -59,6 +59,13 @@ class VersionList:
             return None
         return next((entry for entry in self.versions.versions if entry.version == version), None)
 
+    def supported(self) -> list[str]:
+        """The versions marked ``supported``, newest first: the list the doctor and the refusals name."""
+        if self.versions is None:
+            return []
+        found = [e.version for e in self.versions.versions if e.status is FreecadVersionStatus.supported]
+        return sorted(found, key=version_key, reverse=True)
+
     def offered(self, platform: FreecadPlatformName) -> list[tuple[FreecadVersion, FreecadPlatform]]:
         """Each ``supported`` version with a download for ``platform``, and that download, newest first. A
         ``candidate``, ``deprecated`` or ``removed`` entry is never among them (FR-003, FR-014, FR-054)."""

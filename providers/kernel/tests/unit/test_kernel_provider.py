@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_provider import HookParamsBase, ProtocolError
 from benchhand_provider.conformance import load_inputs, load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
@@ -89,10 +90,7 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
 
 
 UNSERVED = [
-    ("kernel/build", "call", "the parts stage of kernel/build"),
-    ("kernel/build", "outside", "the assemble stage of kernel/build"),
     ("kernel/export", "call", "kernel/export"),
-    ("kernel/inspect", "call", "the step_query operation of kernel/inspect"),
     ("kernel/inspect", "outside", "the diff operation of kernel/inspect"),
 ]
 
@@ -115,6 +113,45 @@ def test_an_unserved_provider_operation_answers_unknown_with_a_reason_naming_the
 
 
 @pytest.mark.usefixtures("cadquery")
+def test_an_assemble_request_whose_geometry_file_is_missing_answers_unknown_with_its_finding(
+    tmp_path: Path,
+) -> None:
+    kit = _kit(tmp_path, "kernel-cadquery")
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/build", kit.hook_params(session, "kernel/build", "outside"))
+    assert reply.message["result"] == {
+        "coverage": {"status": "unknown", "reason": "kernel.input_missing: the STEP of LMP-0003 is missing"},
+        "artifacts": [],
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_a_served_inspect_operation_names_a_missing_input_file_without_a_kernel(tmp_path: Path) -> None:
+    """The conformance input's STEP file doesn't exist: the provider answers with the one finding and the kernel it
+    would have used, and never reads OCCT to say so."""
+    kit = _kit(tmp_path, "kernel-cadquery")
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(
+            session, "kernel/inspect", kit.hook_params(session, "kernel/inspect", "call")
+        )
+    assert reply.message["result"] == {
+        "coverage": {
+            "status": "fail",
+            "reason": "kernel.input_missing: the STEP file (bracket.step) doesn't exist",
+        },
+        "artifacts": [],
+        "output": {
+            "operation": "step_query",
+            "kernel": {"name": "cadquery", "version": "2.8.0"},
+            "invalid": {
+                "code": "kernel.input_missing",
+                "message": "the STEP file (bracket.step) doesn't exist",
+            },
+        },
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
 @pytest.mark.parametrize(
     ("method", "bad", "pointer"),
     [
@@ -132,6 +169,97 @@ def test_a_provider_input_that_breaks_its_contract_is_refused_with_invalid_param
     error = reply.message["error"]
     assert error["data"]["code"] == "invalid-params"
     assert error["data"]["detail"]["pointer"] == pointer
+
+
+def _group(key: str, *children: dict[str, Any]) -> dict[str, Any]:
+    return {"key": key, "label": key, "hidden": False, "children": list(children)}
+
+
+def _nested(depth: int) -> dict[str, Any]:
+    """A chain of ``depth`` nodes below its root, so the deepest sits at ``depth``."""
+    node = _group("n")
+    for _ in range(depth):
+        node = _group("n", node)
+    return node
+
+
+def _assemble_with(side: str, tree: dict[str, Any]) -> dict[str, Any]:
+    call = load_inputs(INPUTS)["kernel/build"]["outside"]
+    call["trees"][0][side] = tree
+    return call
+
+
+def _wide(groups: int, leaves: int) -> dict[str, Any]:
+    return _group(
+        "scene", *[_group(f"g{n}", *[_group(f"h{m}") for m in range(leaves)]) for n in range(groups)]
+    )
+
+
+def _read(call: dict[str, Any]) -> Any:
+    """The provider's own reading of an assemble request's ``input``, with no process in between."""
+    from benchhand_kernel.provider import HOOKS, checked_input
+
+    return checked_input(HOOKS[0], HookParamsBase.model_construct(input=call))
+
+
+@pytest.mark.parametrize(
+    ("side", "tree", "reason"),
+    [
+        ("product", _nested(289), "the tree nests deeper than 288 levels"),
+        ("scene", _nested(300), "the tree nests deeper than 288 levels"),
+        ("scene", _wide(150, 150), "the tree holds more than 20,000 nodes and leaves"),
+    ],
+    ids=["product_depth", "scene_depth", "scene_nodes"],
+)
+def test_an_assemble_tree_past_the_protocols_bounds_is_refused_with_invalid_params(
+    side: str, tree: dict[str, Any], reason: str
+) -> None:
+    with pytest.raises(ProtocolError) as refused:
+        _read(_assemble_with(side, tree))
+    assert refused.value.code == "invalid-params"
+    assert refused.value.detail["pointer"] == f"/input/trees/0/{side}"
+    assert reason in refused.value.message
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_an_assemble_tree_past_the_node_bound_is_refused_over_the_protocol(tmp_path: Path) -> None:
+    kit = _kit(
+        tmp_path, "kernel-cadquery", {"kernel/build": {"outside": _assemble_with("scene", _wide(150, 150))}}
+    )
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/build", kit.hook_params(session, "kernel/build", "outside"))
+    error = reply.message["error"]
+    assert error["data"]["code"] == "invalid-params"
+    assert error["data"]["detail"] == {
+        "pointer": "/input/trees/0/scene",
+        "schemaPath": "#/$defs/ExportTreeNode",
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_an_export_call_with_an_assemble_stage_and_trees_past_the_node_bound_drops_both_and_answers_unknown(
+    tmp_path: Path,
+) -> None:
+    call = load_inputs(INPUTS)["kernel/export"]["call"]
+    call["stage"] = "assemble"
+    call["trees"] = [{"product": _wide(150, 150), "scene": _wide(150, 150)}]
+    kit = _kit(tmp_path, "kernel-cadquery", {"kernel/export": {"call": call}})
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/export", kit.hook_params(session, "kernel/export", "call"))
+    assert reply.message["result"] == {
+        "coverage": {
+            "status": "unknown",
+            "reason": "kernel-cadquery (cadquery 2.8.0) doesn't serve kernel/export yet",
+        },
+        "artifacts": [],
+    }
+
+
+def test_an_assemble_tree_at_the_node_bound_passes_the_preflight() -> None:
+    read = _read(
+        _assemble_with("scene", _wide(1, 19_998))
+    )  # the root, one group and 19,998 below it: 20,000 nodes
+    assert read.root.stage == "assemble"
 
 
 @pytest.mark.parametrize(

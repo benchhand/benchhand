@@ -252,26 +252,27 @@ def test_a_retired_key_outside_its_table_is_an_unknown_key(tmp_path: Path) -> No
 @pytest.mark.parametrize("parts", sorted(RETIRED_KEYS))
 def test_each_retired_key_is_out_of_the_contract(parts: tuple[str, str]) -> None:
     """A retired key is taken out of the contract in the change that retires it, so no layer can set it. A table
-    that lost its last key (`evidence`, `storage`, `cel`, `doctor`, `setup`, `rules`) is out of the contract too, so the
-    refusal is at the document."""
+    that lost its last key (`storage`, `cel`, `doctor`, `setup`, `rules`) is out of the contract too, so the refusal is
+    at the document. The `evidence` table lost its last key and came back with others (config/benchhand 0.21.0), so
+    its retired key is refused at the table."""
     table, key = parts
-    refused_at = "" if table in {"evidence", "storage", "cel", "doctor", "setup", "rules"} else f"/{table}"
+    refused_at = "" if table in {"storage", "cel", "doctor", "setup", "rules"} else f"/{table}"
     found = violations(BENCHHAND_CONFIG_SCHEMA_ID, {table: {key: 1}})
     assert [violation.pointer for violation in found] == [refused_at]
 
 
 def test_a_retired_key_of_a_removed_table_warns_and_leaves_the_file_loading(tmp_path: Path) -> None:
-    """``evidence.yaml_aliases`` was the one key of its table, which the contract no longer has: the empty table
+    """``storage.max_path_bytes`` was the last key of its table, which the contract no longer has: the empty table
     goes with it, so it is no unknown table."""
     loaded = load_config(
-        _paths(tmp_path, project="[evidence]\nyaml_aliases = 5\n[record]\nquote_max_chars = 60\n")
+        _paths(tmp_path, project="[storage]\nmax_path_bytes = 5\n[record]\nquote_max_chars = 60\n")
     )
 
     finding = _only(loaded.findings)
     assert (finding.code, finding.severity, finding.pointer) == (
         SETTINGS_RETIRED_KEY,
         Severity.warning,
-        "/evidence/yaml_aliases",
+        "/storage/max_path_bytes",
     )
     assert loaded.unusable == ()
     assert loaded.config.record is not None
@@ -279,8 +280,8 @@ def test_a_retired_key_of_a_removed_table_warns_and_leaves_the_file_loading(tmp_
 
 
 def test_an_empty_table_of_a_removed_table_loads_without_a_finding(tmp_path: Path) -> None:
-    """A file written when ``[evidence]`` still existed may hold it empty: it says what a missing table does."""
-    loaded = load_config(_paths(tmp_path, project="[evidence]\n[record]\nquote_max_chars = 60\n"))
+    """A file written when ``[storage]`` still existed may hold it empty: it says what a missing table does."""
+    loaded = load_config(_paths(tmp_path, project="[storage]\n[record]\nquote_max_chars = 60\n"))
 
     assert loaded.findings == ()
     assert loaded.unusable == ()
@@ -289,7 +290,20 @@ def test_an_empty_table_of_a_removed_table_loads_without_a_finding(tmp_path: Pat
 
 
 def test_a_table_of_a_removed_table_with_an_unknown_key_is_still_refused(tmp_path: Path) -> None:
-    loaded = load_config(_paths(tmp_path, project="[evidence]\nsomething_else = 1\n"))
+    loaded = load_config(_paths(tmp_path, project="[storage]\nsomething_else = 1\n"))
 
     finding = _only(loaded.findings)
     assert finding.code == SETTINGS_UNKNOWN_KEY
+
+
+def test_the_retired_key_of_the_evidence_table_warns_beside_its_job_thresholds(tmp_path: Path) -> None:
+    """``evidence.yaml_aliases`` was retired with its table, which came back holding the job thresholds of
+    ``evidence.assess``: the retired key still warns and is ignored, and the table's own keys load."""
+    project = "[evidence]\nyaml_aliases = 5\njob_threshold_packets = 10\n"
+    loaded = load_config(_paths(tmp_path, project=project))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.pointer) == (SETTINGS_RETIRED_KEY, "/evidence/yaml_aliases")
+    assert loaded.unusable == ()
+    assert loaded.config.evidence is not None
+    assert loaded.config.evidence.job_threshold_packets == 10

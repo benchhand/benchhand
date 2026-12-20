@@ -127,10 +127,9 @@ def test_renovate_json_at_the_root_covers_uv_pnpm_gomod_and_github_actions() -> 
     config = renovate()
 
     assert (
-        "config:recommended" in config["extends"]
-    )  # turns on pep621 (uv.lock), npm (pnpm), gomod, github-actions
-    assert "gomod" in config["packageRules"][0]["matchManagers"]
-    assert "github-actions" in config["packageRules"][0]["matchManagers"]
+        "github>sjors-agentic/ci-workflows//renovate/default" in config["extends"]
+    )  # extends config:recommended, which turns on pep621 (uv.lock), npm (pnpm), gomod, github-actions
+    assert "github>sjors-agentic/harness-kit" not in config["extends"]
     # The files those managers read exist, and none is in ignorePaths.
     for managed in [
         "uv.lock",
@@ -143,9 +142,12 @@ def test_renovate_json_at_the_root_covers_uv_pnpm_gomod_and_github_actions() -> 
     assert (ROOT / ".github" / "workflows" / "ci.yml").is_file()
     assert config["ignorePaths"] == [
         "**/node_modules/**",
+        "**/vendor/**",
+        "**/.venv/**",
+        "**/third_party/**",
+        ".specify/**",
         "reference/**",
         "research/**",
-        ".specify/**",
         "tests/fixtures/**",
     ]
     assert not (ROOT / ".github" / "renovate.json5").exists()  # one config, or Renovate reads only the first
@@ -337,7 +339,7 @@ def test_ci_runs_pins_check_and_the_gate_needs_it() -> None:
     steps = " ".join(step.get("run", "") for step in workflow["jobs"]["lint"]["steps"])
     assert "just pins-check FETCH_HEAD" in steps
     assert "just pins-check\n" in steps
-    assert "lint" in workflow["jobs"]["check"]["needs"]
+    assert "lint" in workflow["jobs"]["ci-gate"]["needs"]
     recipes = (ROOT / "justfile").read_text(encoding="utf-8")
     assert "python -m pins check" in recipes
     assert "python -m pins refresh" in recipes

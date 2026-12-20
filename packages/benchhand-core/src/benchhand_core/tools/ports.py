@@ -68,12 +68,18 @@ class JobServiceUnavailable(RuntimeError):
     """The run has no job service: no job thread runs, so no job operation can be answered."""
 
 
+class JobServiceShuttingDown(JobServiceUnavailable):
+    """The ``shutting-down`` outcome (research R11): the job thread's queue closed at the first end signal before
+    the operation started, so it never ran. The job body answers ``refused`` with its audit entry."""
+
+
 class JobServicePort(Protocol):
     """The process's job service, reached only through the thread that owns it (research R4)."""
 
     def run[T](self, operation: Callable[[JobService], T], /) -> T:
         """Run ``operation`` on the job service on the job thread, wait for it and return its answer, or raise what
-        it raised. Raises ``JobServiceUnavailable`` when the run has no job service."""
+        it raised. Raises ``JobServiceUnavailable`` when the run has no job service, and its subclass
+        ``JobServiceShuttingDown`` when shutdown closed the queue before the operation started."""
         ...
 
 

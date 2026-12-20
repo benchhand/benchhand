@@ -126,15 +126,16 @@ def build(
     return seal(root / folder, version=version, parts=parts, **fields)
 
 
-def host_seal(root: Path, results: dict[str, bytes], job_id: str = "job-1") -> SealOutcome:
-    """Seal the project at `root` as the host does: a staged build of design/ with each part's model source, each of
-    `results` (check subject -> result.json bytes) staged beside it by benchhand's staged-result writer, and the seal
-    that carries them into the next version (spec 003, FR-057, FR-060). Returns what the seal answered."""
+def stage_results(root: Path, results: dict[str, bytes], job_id: str = "job-1") -> dict[str, str]:
+    """Stage a build of the project at `root` as the host does, a staged build of design/ with each part's model
+    source, and each of `results` (check subject -> result.json bytes) beside it through benchhand's staged-result
+    writer, with no seal (spec 003, FR-060). Returns each staged bundle folder, project-relative, by subject."""
     layout = ProjectLayout(root)
     models = sorted((root / "design" / "parts").glob("*/model.py"))
     parts = {path.parent.name: VersionPart(source_sha256=sha256(path), outputs=[]) for path in models}
     writer = BuildWriter.start(layout, job_id)
     digest = writer.complete(hashing.snapshot(root), parts, completed_at=datetime(2026, 12, 1, 9, tzinfo=UTC))
+    folders = {}
     for subject, result in results.items():
         staged = write_staged_result(
             layout,
@@ -147,7 +148,15 @@ def host_seal(root: Path, results: dict[str, bytes], job_id: str = "job-1") -> S
             inputs={},
         )
         assert staged.carried
-    outcome = storage_seal.seal(layout)
+        folders[subject] = staged.folder.relative_to(root).as_posix()
+    return folders
+
+
+def host_seal(root: Path, results: dict[str, bytes], job_id: str = "job-1") -> SealOutcome:
+    """Seal the project at `root` as the host does: `stage_results`, and the seal that carries them into the next
+    version (spec 003, FR-057, FR-060). Returns what the seal answered."""
+    stage_results(root, results, job_id)
+    outcome = storage_seal.seal(ProjectLayout(root))
     assert isinstance(outcome, SealOutcome), outcome
     return outcome
 

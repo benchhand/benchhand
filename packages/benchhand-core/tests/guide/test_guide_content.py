@@ -24,7 +24,7 @@ from benchhand_contracts import UnknownSchemaError, schema_at, violations
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.record.formats import FormatError, parse_yaml
-from flow.conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+from flow.conftest import SyntaxOnlyCel, shipped_rule_lists
 
 REPOSITORY = Path(__file__).resolve().parents[4]
 SHIPPED = Path(flow_package.__file__).resolve().parent / "data"
@@ -231,8 +231,7 @@ def numbered(text: str) -> list[tuple[int, str]]:
 
 def stage_guides(flow_yaml: Path) -> dict[str, dict[str, str]]:
     """Each stage's guide references by role, from the flow spec 001's loader gives for `flow_yaml`."""
-    # STUB(bhn-6dy): the prototype's rule lists stand in for spec 002's, as in tests/flow/test_shipped_flow.py.
-    load = load_flow(flow_yaml.read_bytes(), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(flow_yaml.read_bytes(), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     stages = load.flow.flow.stages
     return {
@@ -692,16 +691,15 @@ def test_every_role_the_flow_names_has_a_fragment(
 OPEN_PROJECT = SHIPPED / "guides" / "open-project.md"
 CATALOGUE = REPOSITORY / "docs" / "architecture" / "capabilities.yaml"
 TOOL_NOTES = SHIPPED / "guides" / "tools.md"
-CHECKS_BY_ITERATION = PROTOTYPE_FLOW / "checks-by-iteration.celpolicy"
+CHECKS_BY_ITERATION = SHIPPED / "checks-by-iteration.celpolicy"
 # What a rule's output holds besides check ids: a stage or a role compared with a literal, and a stage list.
 NOT_CHECK_IDS = (
     re.compile(r'\.entries\["[^"]*"\]'),
     re.compile(r'==\s*"[^"]*"'),
     re.compile(r"\bin \[[^\]]*\]"),
 )
-# The prototype's check ids the stub rule list selects, by the catalogue tool that replaces each (capabilities.yaml,
+# The check ids the shipped checks-by-iteration list selects, by the catalogue tool that replaces each (capabilities.yaml,
 # `replaces`). An id that is no key is its own catalogue name, as fits.stackup and recheck.stamp are.
-# STUB(bhn-6dy): spec 002's rule list names catalogue tools itself.
 CATALOGUE_NAME_OF_CHECK = {
     "validate": "record.validate",
     "validate.result": "record.validate",
@@ -742,7 +740,6 @@ def catalogue_tools() -> set[str]:
 def selectable_checks() -> set[str]:
     """The catalogue name of every check the checks-by-iteration rule list can select, read from the rule list's
     outputs."""
-    # STUB(bhn-6dy): the prototype's rule list stands in for spec 002's, as in stage_guides.
     rule_list = parse_yaml(CHECKS_BY_ITERATION.read_text(encoding="utf-8"))
     ids: set[str] = set()
     for rule in rule_list["rule"]["match"]:

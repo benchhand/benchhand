@@ -268,7 +268,7 @@ runs before the producer lands.
 | **B3. Product identity** | 2 | nothing | none |
 | **B4. Bought-part geometry and the fidelity basis** | 2 | nothing. Spec 006's `record/part` change comes first only for version order. Whichever lands first adds spec 003's bounded regular-file read helper (FR-063, `bhn-kumu`; ADR-0026 supersedes the no-follow walk of its earlier design) | none. The F3 rule list (spec 001) and the Phase 4 detail gate call `fidelity.check` when they land. |
 | **B5. Supplier calibration** | 2 | B2 | none. The Phase 4 process checks call `calibration.select`. |
-| **B6. Approval manifest hash** | 2 | B3's `record/common` bump only for version order; spec 003's version-snapshot reader | `SealedManifests` returns "absent", so every hash is `decision.manifest_unverified`. **Swap**: spec 003's seal and verification (`bhn-4wby`, `bhn-iiwk`; spec 003, FR-015) once spec 003 defines the manifest's byte hash (M4); the match, mismatch, absent and failed-verification tests then run on a sealed fixture. |
+| **B6. Approval manifest hash** (FR-079 and SC-006 deferred, `bhn-sqtk`, `bhn-xwfx`) | 2 | B3's `record/common` bump only for version order; spec 003's version-snapshot reader | `SealedManifests` returns "absent", so every hash is `decision.manifest_unverified`. **Swap**: spec 003's seal and verification (`bhn-4wby`, `bhn-iiwk`; spec 003, FR-015) once spec 003 defines the manifest's byte hash (M4); the match, mismatch, absent and failed-verification tests then run on a sealed fixture. |
 | **B7. FreeCAD environment pins** | 2 | nothing; spec 010's FR-071 change only for version order | none. The environment builder (spec 010, item 28) consumes it in Phase 4. |
 | **B8. Design-parameter specs** (`bhn-hdy4`) | 2 | B1, B2 | none. Spec 29 compares the record's defaults with `PARAMS`, and spec 36 writes the parameters file. |
 | **B9. Project profile** | 2 | spec 003's storage choice (`bhn-1lo4`) for the storage question | The decision is written with `store.save_decision`. **Swap**: the approvals spec's decision writer (AP-1, bead `bhn-pu2`), when it lands, used inside the record transaction. Stage placement of the check's findings is spec 001's (M10), with no stub: the check returns findings. |
@@ -308,8 +308,10 @@ What each block holds:
   userinfo refusal in the new URL fields (FR-082). There is no credential warning (ADR-0026).
 - **B6**:
   - `approval.manifest_sha256`;
-  - the comparison in `record/rules/decisions.py`, and the approval evidence state (FR-079);
-  - the `SealedManifests` protocol, with its three states, and its stub.
+  - the comparison in `record/rules/decisions.py`, and the approval evidence state (FR-079, deferred);
+  - the `SealedManifests` protocol, with its three states, and its stub (deferred).
+  - FR-079 and SC-006 are deferred: the security cut of 2026-12-06 closed `bhn-sqtk` and `bhn-xwfx` as will not do,
+    so no code builds the sealed-manifest states, the comparison or the evidence state.
 - **B7**: the manifest change, and its examples and contract tests (SC-007).
 - **B8**:
   - `part.parameters`;
@@ -344,7 +346,7 @@ What each block holds:
 **Later phases, done by other specs over this one**:
 
 - **Phase 3**: spec 24 registers B11's tools. Spec 008 adds structured measured and limit values to the shared
-  finding. The gate packet of spec 16 reads FR-079's approval evidence.
+  finding. The gate packet of spec 16 reads FR-079's approval evidence (FR-079 is deferred; `bhn-sqtk`, `bhn-xwfx`).
 - **Phase 4**:
   - the detail gate's F3 reading and the BOM and release listing of envelope-only parts (IR-031);
   - the supplier STEP import (RULE-41, with bead `bhn-1fn`);
@@ -422,7 +424,7 @@ The current text of each spec was read on 2026-11-28 from its branch tip:
 | M15 | 008 | Spec 008's task `bhn-0jw2` refers to `Common.Quantity.Quantity`. This plan names the moved model `Common.Quantity.quantity`, the `$defs` name that `record/common` already publishes. | Two spellings of one name. | This spec keeps `quantity`, so the alias in `record/common` is a bare `$ref` to an entry of the same name. Spec 008 refers to `Common.Quantity.quantity`. |
 | M16 | 002 | Lead decision 002-Q2 puts rules across a part's design parameters in the part record as condition-and-message pairs. No spec names the field. | The pairs have no contract home. | Spec 002 adds the field to `record/part`, beside `parameters`. The second change to land takes the next minor (R17). FR-068 gives each value in its canonical unit, as 002-Q2 needs. |
 | M17 | 003 | FR-081's journal lives under `.benchhand/`, which spec 003 lays out and partly treats as scratch (`bhn-9rr9`). | A cleanup could delete recovery state. | Spec 003's layout lists `.benchhand/record-txn/` as recovery state that no cleanup removes (`bhn-exmc`). |
-| M18 | 16 and 36, not written | FR-079 gives each approval an evidence state. A freeze, release or gate packet that counted an unverified hash as verified would defeat it. | An approval could pass on a hash nobody verified. | **Requirement on spec 16**: the gate packet and the freeze read the evidence state, and only `verified` counts. **On spec 36**: release does the same. Each holds four acceptance cases, against the stub reader of `bhn-sqtk` or the real one. A `verified` hash counts. An `absent` state doesn't count. A `failed` state doesn't count, and `decision.manifest_integrity` blocks. A legacy decision with no hash stays valid, has no manifest evidence, and doesn't count as verified. |
+| M18 (deferred with FR-079, the security cut of 2026-12-06; `bhn-sqtk`, `bhn-xwfx` closed as will not do) | 16 and 36, not written | FR-079 gives each approval an evidence state. A freeze, release or gate packet that counted an unverified hash as verified would defeat it. | An approval could pass on a hash nobody verified. | **Requirement on spec 16**: the gate packet and the freeze read the evidence state, and only `verified` counts. **On spec 36**: release does the same. Each holds four acceptance cases, against the stub reader of `bhn-sqtk` or the real one. A `verified` hash counts. An `absent` state doesn't count. A `failed` state doesn't count, and `decision.manifest_integrity` blocks. A legacy decision with no hash stays valid, has no manifest evidence, and doesn't count as verified. |
 | M19 | 28 and 010 | Security review S4 lists the install-time checks of B7's pins. B7 is contract only. | Nothing checks a pin before it runs. | **Requirement on spec 010** (its environment builder, `bhn-5by1`), with one named negative test per check. A `lock.path` lies outside the provider root or goes through a link. A lock is not a regular file. Lock bytes differ from `lock.sha256`. A package lacks a hash pin, or an external include pulls it in. An install step runs through a shell. **On spec 28** (the FreeCAD runtime): an addon checked out at a commit other than `addons[].commit` is refused. Each check has that one owner. |
 
 Spec 006's existing-part dimension range has its own basis vocabulary (`measured`, `standard`, `user-declared`,
@@ -438,7 +440,7 @@ a mismatch.
 | II | Pass | Two new contracts and twelve changed ones, all in TypeSpec. The unit table is `x-units` in the contract, the aliases are bare `$ref`s, and the question defaults are read from the schema. Nothing is hand-written. |
 | III | Pass | The core reads no part script. The manifest pins are shape only, and the provider host checks the lock in Phase 4. |
 | IV | Pass | `fidelity.check` and `check_profile` stay out of `validate()` and hold no stage. The manifest hash goes in the decision record. |
-| V | Pass | `units.compare` gives UNKNOWN across dimensions. The parameter range check gives UNKNOWN on a dimension mismatch. `SealedManifests` defaults to "absent", never to "matching", and only a verified match counts as approval evidence (FR-079). |
+| V | Pass (the FR-079 clause is deferred, `bhn-sqtk`) | `units.compare` gives UNKNOWN across dimensions. The parameter range check gives UNKNOWN on a dimension mismatch. `SealedManifests` defaults to "absent", never to "matching", and only a verified match counts as approval evidence (FR-079). |
 | VI | Pass | `AnnotationEdits` is authored and `AnnotationSet` is derived and never stored there. `RecordTransaction` restores every earlier byte on failure. |
 | VII | Not applicable | |
 | VIII | Pass | Oracle cases are ported by file (research R6, R12), and each case that doesn't apply has its reason. |

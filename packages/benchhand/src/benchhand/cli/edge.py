@@ -32,12 +32,14 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
+import benchhand_core
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.server.project_open_schema import BindingSource
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
+from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
@@ -73,14 +75,13 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.providers import InputRoots, ProviderHost, discovery
+from benchhand_core.providers import InputRoots, ProviderHost, builtin, discovery
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
-import benchhand
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -169,15 +170,23 @@ class Host:
     """The platform's user configuration directory for benchhand, the folder of the ``user-config`` root."""
     home: Path | None
     package_dir: Path
-    """The installed ``benchhand`` package, the folder of the ``package`` root."""
+    """The installed ``benchhand_core`` package, the first folder of the ``package`` root: its guides and the manifests
+    and locks of the built-in providers, which are its package data (spec 010, FR-042)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
     """The process environment, read for ``BENCHHAND_STATE_DIR`` and ``BENCHHAND_CACHE_DIR``, once, when the edge is
     built."""
-    provider_dir: Path | None = None
-    """The site-packages folder an installed provider's manifest must lie under, the folder of the ``provider`` root
-    (spec 011, FR-065), or None: then no installed provider is read."""
+    provider_dirs: tuple[Path, ...] = ()
+    """The site-packages folders discovery searches for an installed provider's package: ``purelib`` and, when it
+    differs, ``platlib``. Empty: no installed provider is read. They are never a root of a call's I/O: the
+    ``provider`` root is the package folders discovery verified below them (spec 002, FR-046)."""
+    builtin_dir: Path = field(default_factory=lambda: Path(builtin.__file__).parent)
+    """The built-in providers' folder, ``benchhand_core.providers.builtin``: discovery's built-in folder, and a folder
+    of the ``package`` root, so a built-in manifest is named under ``package`` (spec 010, FR-066)."""
+    profiles_dir: Path = field(default_factory=lambda: Path(str(PACKAGED_PROFILES)))
+    """The packaged CEL profiles, ``benchhand_contracts/cel``, which ``rules.compile`` reports: a folder of the
+    ``package`` root (spec 002, FR-046)."""
     uv: str | None = None
     """The ``uv`` program the environment builder runs, found once as an absolute path, or None: then no ``uv``
     provider is started."""
@@ -191,15 +200,18 @@ class Host:
     def current(cls) -> Host:
         """This process's host: the working directory, the platform's folders, the shipped flags file, the process
         environment, the server environment's site-packages, where discovery looks for an installed provider's
-        manifest (its first, the pure-Python one), and the ``uv`` on ``PATH``, made absolute."""
+        package (``purelib`` and, when it differs, ``platlib``), the built-in providers' and the CEL profiles'
+        folders, and the ``uv`` on ``PATH``, made absolute."""
         return cls(
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
             home=Path.home(),
-            package_dir=Path(benchhand.__file__).parent,
+            package_dir=Path(benchhand_core.__file__).parent,
             flag_provider=file_provider,
             environ=os.environ,
-            provider_dir=discovery.provider_roots()[0],
+            provider_dirs=discovery.provider_roots(),
+            builtin_dir=Path(builtin.__file__).parent,
+            profiles_dir=Path(str(PACKAGED_PROFILES)),
             uv=_absolute(shutil.which("uv", path=os.environ.get("PATH"))),
         )
 
@@ -281,8 +293,9 @@ class Edge:
     project_root: Path | None
     """The resolved project folder, or None outside a project."""
     user_config_root: Path
-    package_root: Path
-    provider_root: Path | None
+    package_roots: tuple[Path, ...]
+    """The folders of the ``package`` root, resolved: the ``benchhand`` package, the built-in providers and the CEL
+    profiles."""
     home: Path | None
     """The host's home folder, resolved, which every human-readable output shows as ``~`` (FR-065), or None."""
     state_dir: Path | None
@@ -296,6 +309,13 @@ class Edge:
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
 
+    @property
+    def provider_roots(self) -> tuple[Path, ...]:
+        """The folders of the ``provider`` root: the provider package folders the run's host discovered and verified
+        (``ProviderHost.input_roots``), the folders its files are placed under; none outside a project, which has no
+        host. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
+        return () if self.providers is None else self.providers.input_roots.provider
+
     def context(self, surface: Surface = Surface.cli) -> CallContext:
         """The context of one call from this run, with its own call id, on ``surface``: ``cli`` for a command, and
         ``debug`` for ``debug call``, which calls as an MCP client does."""
@@ -306,8 +326,8 @@ class Edge:
             benchhand_version=self.benchhand_version,
             surface=surface,
             user_config_root=self.user_config_root,
-            package_root=self.package_root,
-            provider_root=self.provider_root,
+            package_roots=self.package_roots,
+            provider_roots=self.provider_roots,
             state_dir=self.state_dir,
         )
 
@@ -485,13 +505,10 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
     )
     loaded = load_config(paths, limit_paths=REGISTRY.key_paths())
     limits = resolve_limits(loaded.layers, cli_limits)
-    package_root = _resolved(host.package_dir)
-    roots = InputRoots(
-        project=project,
-        user_config=user_config_root,
-        package=package_root,
-        provider=None if host.provider_dir is None else _resolved(host.provider_dir),
+    package_roots = tuple(
+        dict.fromkeys(_resolved(each) for each in (host.package_dir, host.builtin_dir, host.profiles_dir))
     )
+    roots = InputRoots(project=project, user_config=user_config_root, package=package_roots)
     providers = _provider_host(loaded, roots, host, limits)
     inputs = EdgeInputs(
         flags=decisions,
@@ -515,8 +532,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         project_given=given,
         project_root=project,
         user_config_root=user_config_root,
-        package_root=package_root,
-        provider_root=roots.provider,
+        package_roots=package_roots,
         home=host.resolved_home(),
         state_dir=state_dir,
         registry=registry,
@@ -538,17 +554,18 @@ def _provider_host(
 ) -> ProviderHost | None:
     """The run's provider host over the loaded settings, whose files the chain's opener places under ``roots``, the
     roots of the call's context, or None outside a project: a provider runs in the project folder (FR-052), so a run
-    with none mounts no provider subcommand. Discovery reads an installed provider's manifest only under the
-    ``provider`` root, the folder the opener holds it to, and none when the run has no such root. The host's
+    with none mounts no provider subcommand. Discovery searches the host's site-packages folders for an installed
+    provider's package, and the host gives the package folders it verified as the ``provider`` root; it reads the
+    built-in providers from the host's built-in folder, a folder of the ``package`` root. The host's
     environment builder (``_builder``) builds a ``uv`` provider's environment. Discovery runs when the host is first
     asked, and starts nothing (FR-074)."""
     if roots.project is None:
         return None
-    installed = [] if roots.provider is None else [roots.provider]
     return ProviderHost(
         loaded,
         project_root=roots.project,
-        roots=installed,
+        builtin_root=_resolved(host.builtin_dir),
+        roots=[_resolved(each) for each in host.provider_dirs],
         builder=_builder(host, limits),
         input_roots=roots,
     )

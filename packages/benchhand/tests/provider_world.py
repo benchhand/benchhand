@@ -89,8 +89,8 @@ class World:
         return InputRoots(
             project=self.project,
             user_config=self.user,
-            package=self.root / "builtin",
-            provider=self.root / "site",
+            package=(self.root / "builtin",),
+            provider=(self.root / "site",),
         )
 
     def host(self, extra: str = "", **options: Any) -> ProviderHost:
@@ -119,15 +119,15 @@ class World:
             benchhand_version="0.0.0",
             surface=surface,
             user_config_root=roots.user_config,
-            package_root=roots.package,
-            provider_root=roots.provider,
+            package_roots=roots.package,
+            provider_roots=roots.provider,
         )
 
 
 def world(root: Path, manifests: dict[str, str], settings: str = "") -> World:
     """The providers ``manifests`` (by name) listed by the user's ``benchhand.toml``, whose ``[providers]`` table
     also holds the lines of ``settings``."""
-    for folder in ("project", "builtin", "site"):
+    for folder in ("project", "builtin", "site", "user"):
         (root / folder).mkdir(exist_ok=True)
     paths: dict[str, Path] = {}
     for name, text in manifests.items():

@@ -72,7 +72,7 @@ from benchhand_core.storage import lock as lock_module
 from process_support import expect_line
 from record_support import convert
 
-from .conftest import LAMP_ARM_HW, PROTOTYPE_FLOW, SyntaxOnlyCel, verified_bundles
+from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, shipped_rule_lists
 from .test_flow_write import crash
 
 PRODUCT = documents.PRODUCT.path
@@ -85,7 +85,7 @@ OWNER = Approval(channel=Channel.chat, by="A. Owner", quote="Yes, go on.")
 def hybrid() -> Flow:
     """The shipped hybrid profile, the migration's target."""
     source = (files("benchhand_core.flow") / "data" / "hybrid.yaml").read_bytes()
-    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(source, cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     return load.flow.flow
 

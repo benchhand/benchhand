@@ -1,0 +1,12 @@
+{
+  "name": "part.design_parameters",
+  "slot": "design_parameters",
+  "variables": [
+    {
+      "name": "part",
+      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "pointer": "/$defs/DesignParametersActivation/properties/part"
+    }
+  ],
+  "omit": []
+}

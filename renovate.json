@@ -1,24 +1,23 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Renovate keeps every pin current: Python (pyproject.toml and uv.lock), the pnpm workspaces, the CEL compiler's Go module (tools/celcheck), mise tools, GitHub Actions SHAs, and the pins in provider manifests and freecad-versions.toml. Renovate can't recompute a pinned download's sha256 (renovatebot/renovate discussions 22183 and 26022), so `just pins-refresh` does, and `just pins-check` fails CI on a stale hash. Dependabot security alerts stay on; Dependabot version updates are not used, so there is no .github/dependabot.yml. docs/tooling.md, 'Dependency updates', explains the rules.",
+  "description": "Renovate keeps every pin current: Python (pyproject.toml and uv.lock), the pnpm workspaces, the CEL compiler's Go module (tools/celcheck), mise tools, GitHub Actions SHAs, and the pins in provider manifests and freecad-versions.toml. Renovate can't recompute a pinned download's sha256 (renovatebot/renovate discussions 22183 and 26022), so `just pins-refresh` does, and `just pins-check` fails CI on a stale hash. Dependabot security alerts stay on; Dependabot version updates are not used, so there is no .github/dependabot.yml. docs/tooling.md, 'Dependency updates', explains the rules. Schedule, limits, labels, grouping, automerge and the major and 0.x rules come from the shared ci-workflows preset; this file keeps only what is specific to this repository.",
   "extends": [
-    "config:recommended",
+    "github>sjors-agentic/ci-workflows//renovate/default",
     "helpers:pinGitHubActionDigestsToSemver",
-    ":semanticCommits",
-    ":maintainLockFilesWeekly",
-    "github>srobroek/harness-kit"
+    ":semanticCommits"
   ],
-  "timezone": "Asia/Dubai",
-  "schedule": ["before 6am on monday"],
   "prConcurrentLimit": 6,
   "minimumReleaseAge": "7 days",
   "semanticCommitType": "chore",
   "semanticCommitScope": "deps",
   "ignorePaths": [
     "**/node_modules/**",
+    "**/vendor/**",
+    "**/.venv/**",
+    "**/third_party/**",
+    ".specify/**",
     "reference/**",
     "research/**",
-    ".specify/**",
     "tests/fixtures/**"
   ],
   "postUpdateOptions": ["gomodTidy"],
@@ -29,11 +28,6 @@
       "newLogLevel": "info"
     }
   ],
-  "vulnerabilityAlerts": {
-    "minimumReleaseAge": null,
-    "schedule": ["at any time"],
-    "labels": ["security"]
-  },
   "customManagers": [
     {
       "customType": "regex",
@@ -88,17 +82,10 @@
   ],
   "packageRules": [
     {
-      "description": "Group minor and patch updates per ecosystem to keep the PR count down.",
-      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
-      "groupName": "{{manager}} non-major",
-      "matchManagers": ["pep621", "npm", "gomod", "github-actions", "mise"]
-    },
-    {
       "description": "One PR per FreeCAD addon: each needs its geometry comparison test (design D-8).",
       "matchDatasources": ["git-refs"],
       "matchPackageNames": ["https://github.com/**"],
       "groupName": null,
-      "labels": ["freecad-addon"],
       "commitMessageTopic": "FreeCAD addon {{depName}}"
     },
     {
@@ -106,24 +93,33 @@
       "matchDatasources": ["github-releases"],
       "matchFileNames": ["**/benchhand-provider.toml", "**/freecad-versions.toml"],
       "groupName": null,
-      "labels": ["pinned-download"],
       "commitMessageTopic": "pinned download {{depName}}"
     },
     {
-      "description": "D2 and buf change committed generated output, so they go together and wait for approval on the dashboard.",
-      "matchPackageNames": ["terrastruct/d2", "d2", "bufbuild/buf", "buf"],
-      "groupName": "contract generator tools",
-      "dependencyDashboardApproval": true
-    },
-    {
-      "description": "Major updates wait for approval on the dashboard.",
-      "matchUpdateTypes": ["major"],
-      "dependencyDashboardApproval": true
-    },
-    {
-      "description": "A 0.x minor is a break (semver 4), so it is treated like a major.",
-      "matchCurrentVersion": "/^0\\./",
+      "description": "D2 changes committed generated output, so every update waits for approval on the dashboard. The mise pin and the generator constant of one version move in one PR. D2 minors and patches get separate groups, and so do D2 and buf: a D2 0.x minor carries the major label and must not share a branch with a D2 0.x patch or a stable buf minor labelled deps:routine.",
+      "matchPackageNames": ["terrastruct/d2", "d2"],
       "matchUpdateTypes": ["minor"],
+      "groupName": "contract generator d2 minor",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "D2 patches: see the D2 minor rule above.",
+      "matchPackageNames": ["terrastruct/d2", "d2"],
+      "matchUpdateTypes": ["patch"],
+      "groupName": "contract generator d2 patch",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "D2 majors wait for approval on the dashboard, like every D2 update.",
+      "matchPackageNames": ["terrastruct/d2", "d2"],
+      "matchUpdateTypes": ["major"],
+      "groupName": "contract generator d2 major",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "buf changes committed generated output, so every update waits for approval on the dashboard. The mise pin and the generator constant of one version move in one PR.",
+      "matchPackageNames": ["bufbuild/buf", "buf"],
+      "groupName": "contract generator buf",
       "dependencyDashboardApproval": true
     },
     {

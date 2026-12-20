@@ -152,6 +152,24 @@ def test_allow_unsupported_is_the_tools_argument(
     assert [json.loads(raw) for raw in given] == [{"allow_unsupported": False}, {"allow_unsupported": True}]
 
 
+def test_doctor_reports_spec28_freecad_check(
+    machine: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-028, FR-035: ``benchhand doctor`` runs spec 28's FreeCAD lookup, not the owner placeholder. With no FreeCAD
+    on the test's PATH or under its home, the optional check warns with the setup fix, and the report's status stays
+    that of the required checks."""
+    for name in ("FREECADCMD", "BENCHHAND_FREECAD_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    _install_uv(machine)
+    code, out, _err = _run(["doctor", "--json"], capsys)
+    report = json.loads(out)["payload"]
+    freecad = _checks(report)["freecad"]
+    assert (freecad["status"], freecad["required"], freecad["owner"]) == ("warn", False, "freecad-runtime")
+    assert freecad["fix"] == "Run benchhand setup to download a supported FreeCAD."
+    assert "No supported FreeCAD was found" in freecad["reason"]
+    assert (code, report["status"], report["results_unknown"]) == (1, "unknown", False)
+
+
 def test_a_limit_the_files_set_out_of_range_is_a_failed_config_check_not_a_refusal(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -225,8 +243,9 @@ FEA_OFF_PROFILE = {
 
 
 def _manifests(tmp_path: Path, user_config_dir: Path, version: str = "1.2.3") -> tuple[Path, Path]:
-    """Two provider manifests the user's ``benchhand.toml`` lists: ``installed`` under the ``provider`` root, the
-    edge's site folder, by a legacy pinned absolute path, and ``listed`` beside the user's file by a relative one."""
+    """Two provider manifests: ``installed`` in the edge's site folder, a package a test registers as a distribution
+    to put it under the ``provider`` root, and ``listed`` beside the user's file, which its ``benchhand.toml`` lists
+    by a relative path."""
     installed = tmp_path / "site" / "installed" / "benchhand-provider.toml"
     listed = user_config_dir / "listed" / "benchhand-provider.toml"
     for file in (installed, listed):
@@ -247,14 +266,22 @@ def test_doctor_stamp_inputs(
     manifest the provider checks read under the root the host places it in (an installed one under ``provider``),
     each with the digest of the bytes read. The FEA check read the same product: its profile turns FEA off."""
     installed, listed = _manifests(tmp_path, user_config_dir)
-    pin = json.dumps(str(installed))
+    # only a provider package that a distribution of the site registers is under the ``provider`` root (FR-046): a
+    # manifest merely pinned by an absolute path in the site folder lies under no root
+    info = tmp_path / "site" / "installed_dist-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: installed-dist\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[benchhand.providers]\ninstalled-dist = installed:main\n")
+    (info / "RECORD").write_text("installed/__init__.py,,\ninstalled/benchhand-provider.toml,,\n")
+    monkeypatch.syspath_prepend(str(tmp_path / "site"))
     user = (
-        "[chain]\nmax_arguments_depth = 10\n\n[providers]\n"
-        f'manifests = [{{ path = {pin}, sha256 = "{"0" * 64}" }}, "listed/benchhand-provider.toml"]\n'
-    ).encode()
+        b'[chain]\nmax_arguments_depth = 10\n\n[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
     (user_config_dir / CONFIG_FILE).write_bytes(user)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     product = (project / "design" / "product.yaml").read_bytes()
+    # the built-in freecad provider ships with the package, so its manifest is a provider check's input as well
+    shipped = (Path(builtin_providers.__file__).parent / "freecad" / "benchhand-provider.toml").read_bytes()
     monkeypatch.chdir(project)
 
     edge = make_edge(["doctor"], provider_dir=tmp_path / "site")
@@ -265,6 +292,11 @@ def test_doctor_stamp_inputs(
     assert stamped is not None
     assert [item.model_dump(mode="json", exclude_none=True) for item in stamped.inputs] == [
         {"path": "design/product.yaml", "sha256": _sha(product)},
+        {
+            "root": "package",
+            "path": "providers/builtin/freecad/benchhand-provider.toml",
+            "sha256": _sha(shipped),
+        },
         {
             "root": "provider",
             "path": "installed/benchhand-provider.toml",

@@ -57,6 +57,7 @@ from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from job_support import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale"
@@ -746,6 +747,7 @@ MANIFEST = (
     REPO_ROOT / "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.dispatch.profile.json"
 )
 VARIABLE = celcompile.ENVIRONMENT_VARIABLE
+WAIT_SECONDS = 15.0
 
 
 @pytest.fixture(scope="session")
@@ -868,6 +870,22 @@ def refused_load(host: CelHost, project: Project, compiler: CountingCompiler | N
     return raised.value
 
 
+def bound_the_compile_after(monkeypatch: pytest.MonkeyPatch, started: Path) -> None:
+    """Bound the compile run to a short time that begins once the tool has made ``started``, not when the tool is
+    spawned. The ``version`` run keeps its bound of ``COMPILE_TIMEOUT_SECONDS``, and a slow start of the stand-in
+    interpreter, which a fixed short bound from the spawn would count, can't end either run early. The wait, the
+    kill and the refusal are the production ones."""
+    real_wait = celcompile._wait  # noqa: SLF001
+
+    def wait(process: subprocess.Popen[bytes], deadline: float) -> Any:
+        if cast("list[str]", process.args)[1] == "compile":
+            assert wait_until(started.exists, WAIT_SECONDS), "the tool never reached its stall"
+            deadline = time.monotonic() + 0.2
+        return real_wait(process, deadline)
+
+    monkeypatch.setattr(celcompile, "_wait", wait)
+
+
 class TestCompile:
     @pytest.mark.parametrize("name", [*RESULTS, "missing"])
     def test_project_compile_reasons(
@@ -949,11 +967,12 @@ class TestCompile:
         partial = project.bundle.with_name(".dispatch.celbundle.json.partial.tmp")
         stall = f"os.makedirs({str(partial.parent)!r}, exist_ok=True)\nopen({str(partial)!r}, 'w').write('{{\"profile')\ntime.sleep(60)"
         select(monkeypatch, fake_tool(tmp_path / "tool", stall))
-        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 0.5)
+        bound_the_compile_after(monkeypatch, partial)
 
         found = only(refused_load(host, project))
 
         assert found.code == "cel.compile.timeout"
+        assert partial.exists()  # the tool was killed with its half-written file in place
         assert (project.bundle.read_bytes() if project.bundle.exists() else None) == before
 
     def test_compile_destination_outside_root(
@@ -1828,8 +1847,8 @@ def call_report(root: Path, *, provider: Path | None = None, package: bool = Tru
         call_id="c",
         benchhand_version="0",
         surface=Surface.cli,
-        package_root=packages,
-        provider_root=provider,
+        package_roots=() if packages is None else (packages,),
+        provider_roots=() if provider is None else (provider,),
     )
     return ToolReport(context)
 
@@ -2004,12 +2023,17 @@ class TestReport:
         assert len(opener.opened) == len(report.read) == 5
         assert set(Counter(opener.opened).values()) == {1}
         stamped = {(item.root, item.path): item.sha256 for item in tool.inputs}
+        # the stamp names a provider's file from its package folder's name on, the load from the folder in
+        package = f"{setup.root.name}/"
         assert set(stamped) == {
-            (None if root is None else NamedRoot(root), path) for root, path in named(report)
+            (None, path)
+            if root is None
+            else (NamedRoot(root), package + path if root == "provider" else path)
+            for root, path in named(report)
         }
         # the list changed on disk after its read, and the stamp is the digest of the bytes evaluated
         assert list_file.read_bytes() != original
-        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, LIST)
+        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, package + LIST)
         assert stamped[list_key] == hashlib.sha256(original).hexdigest()
         result = evaluate_rule_list(host, report.lists[0], dispatch_activation("process"))
         assert result.value == "process-check"  # the declaration too came through the opener, at the load
