@@ -41,7 +41,7 @@ A variant is kept only if the schema rejects it, so every `invalid` entry is kno
 
 ## Drift check
 
-`just contracts-check` runs these checks. CI runs it as a step of the `check` job, with full history so that the release tags are there.
+`just contracts-check` runs these checks. CI runs it as a step of the `lint` job, with full history so that the release tags are there.
 
 1. **Format.** `tsp format --check` on every `.tsp` file.
 2. **Schemas.** The Sourcemeta `jsonschema metaschema` on the bundle and the published schemas, and `jsonschema lint` on the published schemas. The `contracts-lint` recipe in the `justfile` lists each rule it leaves out, and why. The `required_properties_in_properties` findings that stay are listed by location in `tools/gen/contracts_gen/lint.py`, and any other finding fails.
@@ -55,7 +55,7 @@ A variant is kept only if the schema rejects it, so every `invalid` entry is kno
    - A contract on the base is gone, and a release tag contains its version. A rename counts as a removal plus an addition, so it fails the same way. Removing a contract whose version no tag holds passes.
    - A bumped contract, or a new one, has no history sentence: no paragraph of this file names the contract, with or without `.schema.json`, and its new version.
 
-CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file, then runs the version-bump gate. The `check` job runs the gate through `just contracts-check`.
+CI also runs `just contracts-drift`: it regenerates in place and fails if `git status --porcelain` lists a generated file, then runs the version-bump gate. The `lint` job runs the gate through `just contracts-check`.
 
 The tools are pinned: TypeSpec (`@typespec/compiler` and `@typespec/json-schema` 1.18.0) and the Sourcemeta JSON Schema CLI (`@sourcemeta/jsonschema` 17.3.3) in `contracts/package.json`, and the Python and UI generators as listed above.
 

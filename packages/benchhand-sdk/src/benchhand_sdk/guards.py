@@ -25,6 +25,7 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
+from numbers import Real
 
 from ._occ import volume_slack
 
@@ -41,6 +42,12 @@ def mm3(volume: float) -> str:
     return f"{cleaned.quantize(step, rounding=ROUND_HALF_UP).normalize():f}"
 
 
+def _number(name: str, value: object) -> None:
+    """Refuse a ``value`` that is no number (a bool is none), naming the argument."""
+    if isinstance(value, bool) or not isinstance(value, Real):
+        raise ValueError(f"{name} must be a number of mm^3, got {value!r}")
+
+
 @dataclass(frozen=True)
 class Guard:
     """What the caller expects of one edit. Every field off or ``None`` is no guard at all."""
@@ -51,10 +58,16 @@ class Guard:
     tolerance_mm3: float | None = None
 
     def __post_init__(self) -> None:
+        for name in ("single_solid", "require_change"):
+            value = getattr(self, name)
+            if not isinstance(value, bool):
+                raise ValueError(f"{name} must be True or False, got {value!r}")
         expected, tolerance = self.expected_net_mm3, self.tolerance_mm3
         if (expected is None) != (tolerance is None):
             raise ValueError("expected_net_mm3 and tolerance_mm3 go together: pass both or neither")
         if expected is not None and tolerance is not None:
+            _number("expected_net_mm3", expected)
+            _number("tolerance_mm3", tolerance)
             if not math.isfinite(expected):
                 raise ValueError(f"expected_net_mm3 must be a finite number of mm^3, got {expected!r}")
             if not (math.isfinite(tolerance) and tolerance > 0):

@@ -178,7 +178,12 @@ Source: `contracts/record/decision.tsp`, model `approval`, new optional property
 | a gate decision whose approval carries `manifest_sha256` has `version` | `record.schema` | FR-028 |
 | the hash differs from the sealed manifest of that version | `decision.manifest_mismatch`, error, both hashes | FR-029 |
 | no sealed manifest of that version exists | `decision.manifest_unverified`, warning | FR-030 |
-| the sealed manifest's verification failed | `decision.manifest_integrity`, error, naming the version | FR-030, FR-079 |
+| the sealed manifest's verification failed (deferred, FR-079) | `decision.manifest_integrity`, error, naming the version | FR-030, FR-079 |
+
+**Deferred (the security cut of 2026-12-06).** FR-079 and SC-006 are not built: `bhn-sqtk` (the `SealedManifests`
+protocol, its stub and the comparison) and `bhn-xwfx` (the real reader) are closed as will not do. The
+`decision.manifest_integrity` finding, `SealedManifests` and `approval_evidence` below describe the deferred design,
+and no code provides them.
 
 `SealedManifests.read(version)` returns one of `verified(sha256)`, `absent` or `verification_failed`. The stub
 returns `absent`. `approval_evidence(decision)` returns `verified` only when the hash equals a `verified` sha256,

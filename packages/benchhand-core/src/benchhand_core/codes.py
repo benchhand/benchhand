@@ -421,6 +421,8 @@ _OWN: Mapping[str, str] = {
     "chain.validation.failed": "the validation step failed",
     "chain.validation.result_invalid": "a tool's result breaks its output contract and can't be repaired",
     # doctor: the checks of benchhand doctor
+    "doctor.freecad.probe_output": "the FreeCAD version probe wrote more than its output cap, so FreeCAD's state is unknown",
+    "doctor.freecad.probe_timeout": "the FreeCAD version probe didn't end within its time limit, so FreeCAD's state is unknown",
     "doctor.uv.probe_output": "the uv probe wrote more than its output cap, so uv's state is unknown",
     "doctor.uv.probe_timeout": "the uv probe didn't end within its time limit, so uv's state is unknown",
     # envelope: the result envelope
@@ -515,6 +517,7 @@ _OWN: Mapping[str, str] = {
     # kernel: the kernel tools and their reuse keys (spec 016)
     "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     # recheck: the recheck of a record against its stamp

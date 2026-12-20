@@ -32,6 +32,7 @@ from importlib.resources.abc import Traversable
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated
 
+import benchhand_core
 import typer
 from benchhand_contracts import Finding
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -80,7 +81,6 @@ from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
 
-import benchhand
 from benchhand.flags import FLAGS, FlagDecisions, decide, file_provider
 from benchhand.state_dir import StateDirRefused, resolve_state_dir
 
@@ -169,7 +169,8 @@ class Host:
     """The platform's user configuration directory for benchhand, the folder of the ``user-config`` root."""
     home: Path | None
     package_dir: Path
-    """The installed ``benchhand`` package, the folder of the ``package`` root."""
+    """The installed ``benchhand_core`` package, the folder of the ``package`` root: its guides and the manifests and
+    locks of the built-in providers, which are its package data (spec 010, FR-042)."""
     flag_provider: Callable[[], FeatureProvider]
     registry_folder: Traversable = REGISTRY_FOLDER
     environ: Mapping[str, str] = field(default_factory=dict)
@@ -196,7 +197,7 @@ class Host:
             cwd=Path.cwd(),
             user_config_dir=user_config_path(APP_NAME),
             home=Path.home(),
-            package_dir=Path(benchhand.__file__).parent,
+            package_dir=Path(benchhand_core.__file__).parent,
             flag_provider=file_provider,
             environ=os.environ,
             provider_dir=discovery.provider_roots()[0],
