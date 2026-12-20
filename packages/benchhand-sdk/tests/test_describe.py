@@ -41,6 +41,9 @@ def test_the_committed_listing_lists_the_safe_edits_and_no_class() -> None:
     listed = json.loads(describe.LISTING.read_bytes())["functions"]
     assert [(entry["module"], entry["name"]) for entry in listed] == [
         ("benchhand_sdk.guards", "mm3"),
+        ("benchhand_sdk.report", "collected"),
+        ("benchhand_sdk.report", "report"),
+        ("benchhand_sdk.report", "reset"),
         ("benchhand_sdk.safe", "safe_cut"),
         ("benchhand_sdk.safe", "safe_fuse"),
         ("benchhand_sdk.safe", "safe_intersect"),
@@ -81,7 +84,7 @@ def test_a_public_function_added_without_regenerating_fails_the_drift_check(extr
         "signature": "(diameter_mm: float, pitch_mm: float, *, profile: str) -> object",
         "summary": "A printed thread.",
     }
-    assert len(describe.listing()["functions"]) == 9
+    assert len(describe.listing()["functions"]) == 12
 
 
 def test_a_public_module_without_all_stops_the_listing(extra_module: Path) -> None:

@@ -15,6 +15,36 @@
         "cadquery",
         "build123d"
       ],
+      "module": "benchhand_sdk.report",
+      "name": "collected",
+      "signature": "() -> dict[str, Any]",
+      "summary": "The values reported since the last :func:`reset`, as a new dict whose lists are new lists too."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.report",
+      "name": "report",
+      "signature": "(**values: Any) -> None",
+      "summary": "Keep ``values`` for the part being built. ``ValueError`` for a name or value the record can't hold, or when"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.report",
+      "name": "reset",
+      "signature": "() -> None",
+      "summary": "Forget every reported value. The kernel provider's worker calls it between parts."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
       "module": "benchhand_sdk.safe",
       "name": "safe_cut",
       "signature": "(source: Any, *tools: Any, require_change: bool = False, expected_net_mm3: float | None = None, tolerance_mm3: float | None = None) -> Any",
