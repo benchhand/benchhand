@@ -68,7 +68,8 @@ def test_a_model_given_a_relative_path_keeps_its_module_metadata_absolute(
 
 def test_the_loaded_digest_is_of_the_bytes_compiled_not_of_the_file_saved_after(tmp_path: Path) -> None:
     """Review P1, FR-020: ``loaded_sha256`` names the source the model was compiled from. A save after the load
-    doesn't change it, and ``forget_loaded`` clears it before the next part."""
+    doesn't change it, a second load of other bytes leaves no one source to name, and ``forget_loaded`` clears it
+    before the next part."""
     path = tmp_path / "model.py"
     compiled = b"PARAMS = {}\n\n\ndef build(params):\n    return 1\n"
     path.write_bytes(compiled)
@@ -78,5 +79,7 @@ def test_the_loaded_digest_is_of_the_bytes_compiled_not_of_the_file_saved_after(
     path.write_bytes(compiled.replace(b"return 1", b"return 2"))
 
     assert loaded_sha256(path) == hashlib.sha256(compiled).hexdigest()
+    load_model(path)
+    assert loaded_sha256(path) is None  # two loads of different bytes name no one source
     forget_loaded()
     assert loaded_sha256(path) is None

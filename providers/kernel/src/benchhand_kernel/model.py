@@ -28,14 +28,15 @@ class ModelError(Exception):
     """A ``model.py`` that doesn't meet the model contract."""
 
 
-_loaded: dict[Path, str] = {}
-"""The sha256 of the source ``load_model`` compiled, by the resolved path, since ``forget_loaded``."""
+_loaded: dict[Path, set[str]] = {}
+"""The sha256 of each source ``load_model`` compiled, by the resolved path, since ``forget_loaded``."""
 
 
 def loaded_sha256(path: Path) -> str | None:
-    """The sha256 of the bytes ``load_model`` last compiled for ``path``, None when it loaded none since
-    ``forget_loaded``."""
-    return _loaded.get(path.resolve())
+    """The sha256 of the bytes ``load_model`` compiled for ``path`` since ``forget_loaded``. None when it loaded
+    none, or when two loads compiled different bytes, so no one source names what was executed."""
+    digests = _loaded.get(path.resolve(), set())
+    return next(iter(digests)) if len(digests) == 1 else None
 
 
 def forget_loaded() -> None:
@@ -54,7 +55,7 @@ def load_model(path: Path) -> ModuleType:
         source = absolute.read_bytes()
     except OSError as error:
         raise ModelError(f"{path}: it can't be read: {error.strerror or error}") from None
-    _loaded[absolute] = hashlib.sha256(source).hexdigest()
+    _loaded.setdefault(absolute, set()).add(hashlib.sha256(source).hexdigest())
     name = "benchhand_model_" + hashlib.sha256(str(absolute).encode()).hexdigest()[:16]
     spec = importlib.util.spec_from_file_location(name, absolute)
     if spec is None or spec.loader is None:
