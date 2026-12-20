@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -70,6 +70,9 @@ class ReadBack:
     faces: int
     volume_mm3: float
     bounds_mm: tuple[tuple[float, float, float], tuple[float, float, float]]
+    shape: Any = field(default=None, compare=False, repr=False)
+    """The shape the file reads back as, an OCCT ``TopoDS_Shape``: what the part's GLB is made from and checked
+    against."""
 
 
 def _shape_map() -> Any:
@@ -216,4 +219,4 @@ def read_step(path: Path) -> ReadBack:
     ``StepError`` when the file doesn't read, or holds other than one top-level shape."""
     shape, name = read_shape(path)
     valid, solids, faces, volume, bounds = _measure(shape)
-    return ReadBack(name, valid, solids, faces, volume, bounds)
+    return ReadBack(name, valid, solids, faces, volume, bounds, shape)

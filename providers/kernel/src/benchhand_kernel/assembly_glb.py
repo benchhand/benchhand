@@ -14,7 +14,7 @@ under a hidden node, as the STEP file marks it. Nothing of a part is taken but i
 buffer views: a material or a texture is left out.
 
 glTF is in metres with Y up, and the tree in millimetres with Z up. The part's own vertices are already in glTF
-space (``benchhand_kernel.partglb``), so a placement moves into it as ``C M C^-1``, where ``C`` turns (x, y, z)
+space (``benchhand_kernel.glb``), so a placement moves into it as ``C M C^-1``, where ``C`` turns (x, y, z)
 millimetres into (x, z, -y) / 1000 metres: the rotation becomes ``P R P^T`` and the translation ``P t / 1000``."""
 
 from __future__ import annotations

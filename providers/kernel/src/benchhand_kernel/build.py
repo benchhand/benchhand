@@ -7,8 +7,8 @@
 ``serve_parts`` builds each requested part in the worker pool (``benchhand_kernel.pool``), each worker running
 ``benchhand_kernel.part:build_part``, and answers with one part result per requested part, in request order:
 
-- a pass has its ``PartBuildRecord``'s path, relative to ``outDir``, and lists the part's STEP file and its record as
-  artifacts under the roles ``step`` and ``part-build``, which are the roles the host matches (``kernel.staging``);
+- a pass has its ``PartBuildRecord``'s path, relative to ``outDir``, and lists the part's STEP file, GLB and record as
+  artifacts under the roles ``step``, ``glb`` and ``part-build``, which are the roles the host matches (``kernel.staging``);
 - a failure has an error and no artifact, and its error names the model file and the line, so the envelope's first
   finding can name the part number, file and line (FR-003). A part whose kernel isn't this provider's fails alone with
   ``kernel.kernel_mismatch`` and runs nothing (FR-008); a worker that dies fails the part it was running with
@@ -19,7 +19,7 @@ Each part's printed output and OCCT messages go to the job log under its part nu
 folders and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
 
 The coverage is ``pass`` when every part passed and ``fail`` when one did not; the parts' own results carry the
-reasons. Not here: the GLB and the manufacturing state (spec 016 tasks T014 and T015)."""
+reasons. Not here: the manufacturing state (spec 016 task T015)."""
 
 from __future__ import annotations
 
@@ -45,6 +45,7 @@ from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled
 
 WORK = "benchhand_kernel.part:build_part"
 STEP_MEDIA_TYPE = "model/step"
+GLB_MEDIA_TYPE = "model/gltf-binary"
 RECORD_MEDIA_TYPE = "application/json"
 POLL_S = 0.1
 
@@ -58,6 +59,7 @@ def _request(part: KernelPartRequest, params: HookParamsBase, kernel: KernelIden
         "kernel": kernel.name.value,
         "kernel_version": kernel.version,
         "step": part.outputs.step,
+        "glb": part.outputs.glb,
         "record": part.outputs.record,
         "expected_solids": part.expected_solids,
         "project_root": params.project_root,
@@ -125,6 +127,7 @@ def _artifacts(ctx: Context, parts: Sequence[tuple[KernelPartRequest, KernelPart
     for part, result in parts:
         if result.status.value == "pass":
             found.append(ctx.artifact(part.outputs.step, STEP_MEDIA_TYPE, "step"))
+            found.append(ctx.artifact(part.outputs.glb, GLB_MEDIA_TYPE, "glb"))
             found.append(ctx.artifact(part.outputs.record, RECORD_MEDIA_TYPE, "part-build"))
     return found
 

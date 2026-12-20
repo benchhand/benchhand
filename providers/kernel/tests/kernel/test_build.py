@@ -28,7 +28,7 @@ from typing import Any
 
 import pytest
 from _builds import part
-from benchhand_kernel import adapters, step
+from benchhand_kernel import adapters, glb, step
 from benchhand_kernel.model import ModelError
 from provider_driver import Result, provider
 
@@ -259,9 +259,12 @@ def test_the_hashed_manifest_holds_no_volatile_field(tmp_path: Path) -> None:
     second, _ = _build(tmp_path, {"TST-0001": _box()}, label="second")
 
     record = _record(first, "TST-0001")
-    assert sorted(record) == ["kernel", "metrics", "outputs", "pn", "readback", "warnings"]
+    assert sorted(record) == ["glb", "kernel", "metrics", "outputs", "pn", "readback", "warnings"]
     assert (first / "parts/TST-0001/build.json").read_bytes() == (
         second / "parts/TST-0001/build.json"
+    ).read_bytes()
+    assert (first / "parts/TST-0001/part.glb").read_bytes() == (
+        second / "parts/TST-0001/part.glb"
     ).read_bytes()
     assert (first / "parts/TST-0001/part.step").read_bytes() == (
         second / "parts/TST-0001/part.step"
@@ -282,6 +285,7 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
 
     record = _record(out, "TST-0001")
     step_bytes = (out / "parts/TST-0001/part.step").read_bytes()
+    glb_bytes = (out / "parts/TST-0001/part.glb").read_bytes()
     kernel = record.pop("kernel")
     assert kernel["name"] == SUITE
     assert record == {
@@ -291,7 +295,8 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
                 "path": "parts/TST-0001.step",
                 "sha256": hashlib.sha256(step_bytes).hexdigest(),
                 "step_data_sha256": step.data_section_sha256(step_bytes),
-            }
+            },
+            {"path": "parts/TST-0001.glb", "sha256": hashlib.sha256(glb_bytes).hexdigest()},
         ],
         "metrics": {
             "volume_mm3": pytest.approx(6000.0, rel=1e-9),
@@ -302,7 +307,8 @@ def test_kernels_produce_identical_json(tmp_path: Path) -> None:
                 "max": pytest.approx([5.0, 10.0, 15.0], abs=1e-6),
             },
         },
-        "readback": {"valid": True, "solids_match": True, "agreement": "unknown"},
+        "readback": {"valid": True, "solids_match": True, "agreement": "agree"},
+        "glb": {"faces": 6, "edges_node": 1},
         "warnings": [],
     }
     assert built.parts[0]["record"] == "parts/TST-0001/build.json"
@@ -318,7 +324,7 @@ def test_the_data_section_hash_in_the_record_hashes_the_lines_between_data_and_e
     assert _record(out, "TST-0001")["outputs"][0]["step_data_sha256"] == expected
 
 
-def test_a_cold_build_with_one_worker_and_one_with_four_give_byte_identical_step_files_and_records(
+def test_a_cold_build_with_one_worker_and_one_with_four_give_byte_identical_step_glb_files_and_records(
     tmp_path: Path,
 ) -> None:
     sources = {f"TST-000{index}": _box(10 + index, 20, 30) for index in range(1, 6)}
@@ -327,11 +333,50 @@ def test_a_cold_build_with_one_worker_and_one_with_four_give_byte_identical_step
 
     assert [each["pn"] for each in built.parts] == list(sources)
     for pn in sources:
-        for name in ("part.step", "build.json"):
+        for name in ("part.step", "part.glb", "build.json"):
             assert (one / "parts" / pn / name).read_bytes() == (four / "parts" / pn / name).read_bytes(), (
                 pn,
                 name,
             )
+
+
+def test_the_glb_holds_one_primitive_per_face_and_an_edge_layer_and_no_node_without_a_mesh(
+    tmp_path: Path,
+) -> None:
+    """FR-023, IR-158: the face mesh has one primitive per B-rep face, in the order of the STEP read-back's faces,
+    the edge layer has one LINES primitive per B-rep edge, and every node names a mesh that exists."""
+    out, built = _build(tmp_path, {"TST-0001": _box()})
+
+    document, binary = glb.unpack((out / "parts/TST-0001/part.glb").read_bytes())
+
+    glb.check_nodes(document, len(binary))
+    assert [(node["name"], "mesh" in node) for node in document["nodes"]] == [
+        ("faces", True),
+        ("edges", True),
+    ]
+    faces, edges = (document["meshes"][node["mesh"]] for node in document["nodes"])
+    assert len(faces["primitives"]) == 6
+    assert {primitive["mode"] for primitive in faces["primitives"]} == {4}
+    assert len(edges["primitives"]) == 12
+    assert {primitive["mode"] for primitive in edges["primitives"]} == {1}
+    record = _record(out, "TST-0001")
+    assert record["glb"] == {"faces": 6, "edges_node": 1}
+    assert record["metrics"]["faces"] == len(faces["primitives"])
+    assert built.parts[0]["status"] == "pass"
+
+
+def test_a_curved_part_has_one_primitive_per_face_too(tmp_path: Path) -> None:
+    cylinder = {
+        "cadquery": "import cadquery as cq\n\nPARAMS = {}\n\n\ndef build(params):\n    return cq.Workplane('XY').cylinder(20, 8)\n",
+        "build123d": "from build123d import Cylinder\n\nPARAMS = {}\n\n\ndef build(params):\n    return Cylinder(8, 20)\n",
+    }[SUITE]
+
+    out, _ = _build(tmp_path, {"TST-0001": cylinder})
+
+    document, binary = glb.unpack((out / "parts/TST-0001/part.glb").read_bytes())
+    glb.check_nodes(document, len(binary))
+    assert [len(mesh["primitives"]) for mesh in document["meshes"]] == [3, 3]
+    assert _record(out, "TST-0001")["glb"] == {"faces": 3, "edges_node": 1}
 
 
 def test_a_deliberate_fillet_failure_fails_that_part_alone_and_names_the_part_file_and_line(
@@ -402,7 +447,7 @@ def _assert_step_invalid(out: Path, built: Result, message: str) -> None:
     assert sorted(path.name for path in (out / "parts" / "TST-0001").iterdir()) == []
 
 
-def test_a_part_whose_step_reads_back_invalid_fails_with_kernel_step_invalid_and_leaves_no_output(
+def test_an_invalid_made_part_blocks_the_version(
     tmp_path: Path,
 ) -> None:
     source = _box().replace("    return", INVALID_READBACK + "    return")
@@ -439,10 +484,15 @@ def test_no_file_appears_outside_out_dir_and_no_scratch_is_left(tmp_path: Path) 
 
     assert built.parts[0]["status"] == "pass"
     created = sorted(path.relative_to(base).as_posix() for path in after - before)
-    assert created == ["out/parts/TST-0001/build.json", "out/parts/TST-0001/part.step"]
-    assert [each["role"] for each in built.result["artifacts"]] == ["step", "part-build"]
+    assert created == [
+        "out/parts/TST-0001/build.json",
+        "out/parts/TST-0001/part.glb",
+        "out/parts/TST-0001/part.step",
+    ]
+    assert [each["role"] for each in built.result["artifacts"]] == ["step", "glb", "part-build"]
     assert [Path(each["path"]).relative_to(out).as_posix() for each in built.result["artifacts"]] == [
         "parts/TST-0001/part.step",
+        "parts/TST-0001/part.glb",
         "parts/TST-0001/build.json",
     ]
 
