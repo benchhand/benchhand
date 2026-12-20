@@ -12,8 +12,6 @@ light critique, or that record with its profile recorded by `record_profile`."""
 
 from __future__ import annotations
 
-import hashlib
-import json
 from pathlib import Path
 from typing import Any
 
@@ -41,6 +39,14 @@ from .test_transition import shipped_flow as shipped_flow  # noqa: F401 - the fi
 PRODUCT = "design/product.yaml"
 POLICY = "design/policy.yaml"
 NO_OPEN_FINDINGS = "record.profile.findings.size() == 0"
+# Fixed `subject_digest` vectors (record/decision 2.4.0): the sha256 of the canonical JSON (sorted keys, no
+# whitespace, UTF-8) of each profile without its decision field, worked out once outside the code under test
+# (`jq -S -c` piped to `sha256sum`), so a change of the recipe or of a recorded value fails here.
+LAMP_ARM_DIGEST = "5334f39faa345059aa15c8900d3a90c410d8006d492dff13acea39e2d86c5f8e"  # the reference profile
+ALL_ON_DIGEST = "99284ba90fdc842a020e9a521fd4c3a92133c3ef63a57d8f4e76f7f51809ffd0"  # FEA on, a full critique
+STACK_UP_OFF_DIGEST = (
+    "94adab3a0156dfae80675269d7755cf09e3e7a725b86dac10442c80488525ce1"  # recorded, stack_up off
+)
 
 
 def _settings(root: Path) -> list[Any]:
@@ -68,22 +74,18 @@ def _cite(root: Path, decision: str) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
-def _digest(root: Path) -> str:
-    """The sha256 of the canonical JSON of `root`'s flow.profile without its decision field: what a profile
-    decision's `subject_digest` holds (record/decision 2.4.0)."""
-    profile = dict(as_json(_record(root).product)["flow"]["profile"])
-    profile.pop("decision", None)
-    text = json.dumps(profile, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
-
-def _bind(root: Path, decision: str) -> None:
-    """Give the decision of `root`'s record the subject the profile recording sets, and the digest of the profile's
-    answers as they stand, as its front matter writes them."""
+def _decision_file(root: Path, decision: str) -> Path:
     (path,) = (root / "design" / "decisions").glob(f"{decision}-*.md")
+    return path
+
+
+def _bind(root: Path, decision: str, digest: str = LAMP_ARM_DIGEST) -> None:
+    """Give the decision of `root`'s record the subject the profile recording sets, and `digest`, the digest of the
+    profile's answers as they stand, as its front matter writes them."""
+    path = _decision_file(root, decision)
     text = path.read_text(encoding="utf-8")
     assert text.startswith("---\n")
-    bound = f'subject: product.flow.profile\nsubject_digest: "{_digest(root)}"\n'
+    bound = f'subject: product.flow.profile\nsubject_digest: "{digest}"\n'
     path.write_text(f"---\n{bound}{text[4:]}", encoding="utf-8")
 
 
@@ -152,7 +154,7 @@ def test_a_profile_that_leaves_every_check_on_has_no_setting_that_turns_one_off(
     lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
 ) -> None:
     _profile(lamp_arm, fea={"enabled": True, "mode": "accurate"}, critique="full")
-    _bind(lamp_arm, "DR-010")
+    _bind(lamp_arm, "DR-010", ALL_ON_DIGEST)
 
     assert _settings(lamp_arm) == []
     assert _rigor(host, lists, lamp_arm, "regulated") == ()
@@ -166,10 +168,60 @@ def test_a_recorded_profile_lists_its_off_answer_under_the_decision_that_approve
     front = _record(lamp_arm).decisions[decision].front
     assert (getattr(front, "subject", None), getattr(front, "subject_digest", None)) == (
         "product.flow.profile",
-        _digest(lamp_arm),
+        STACK_UP_OFF_DIGEST,
     )
     assert _settings(lamp_arm) == [{"turns_check_off": True}]
     assert "profile.decision_stale" not in _open_codes(lamp_arm)
+
+
+def _reordered(value: Any) -> Any:
+    """`value` with the keys of every mapping in reverse order."""
+    if isinstance(value, dict):
+        return {key: _reordered(value[key]) for key in reversed(value)}
+    return value
+
+
+def test_a_recorded_profile_reordered_and_reformatted_keeps_its_approval(lamp_arm: Path) -> None:
+    """The user rewrites product.yaml by hand after recording: the profile's keys in another order, in flow style,
+    at another indentation, and records nothing again. The decision is not restamped, and its digest covers the
+    answers as they parse, not their text, so the off answer is still a setting and the decision is still current."""
+    decision = _recorded(lamp_arm, stack_up="off")
+    stamped = _decision_file(lamp_arm, decision).read_bytes()
+    path = lamp_arm / PRODUCT
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["flow"]["profile"] = _reordered(data["flow"]["profile"])
+    rewritten = yaml.safe_dump(data, sort_keys=False, default_flow_style=True, indent=4, width=60)
+    assert rewritten != path.read_text(encoding="utf-8")
+    assert list(data["flow"]["profile"])[0] != "decision"
+    path.write_text(rewritten, encoding="utf-8")
+
+    assert _decision_file(lamp_arm, decision).read_bytes() == stamped
+    front = _record(lamp_arm).decisions[decision].front
+    assert getattr(front, "subject_digest", None) == STACK_UP_OFF_DIGEST
+    assert _settings(lamp_arm) == [{"turns_check_off": True}]
+    assert "profile.decision_stale" not in _open_codes(lamp_arm)
+
+
+def test_a_decision_that_names_the_profile_but_no_digest_approves_no_answers(lamp_arm: Path) -> None:
+    """A recorded decision whose `subject_digest` alone is removed still binds the profile (`subject`) and is still
+    accepted, but it names no answers it approved: the off answer is no setting, and the profile check finds the
+    decision stale, so the user records again."""
+    decision = _recorded(lamp_arm, stack_up="off")
+    path = _decision_file(lamp_arm, decision)
+    text = path.read_text(encoding="utf-8")
+    line = f"subject_digest: {STACK_UP_OFF_DIGEST}\n"
+    assert text.count(line) == 1
+    path.write_text(text.replace(line, ""), encoding="utf-8")
+
+    front = _record(lamp_arm).decisions[decision].front
+    assert (getattr(front, "subject", None), getattr(front, "subject_digest", None)) == (
+        "product.flow.profile",
+        None,
+    )
+    assert cites_approval(decision, _record(lamp_arm).decisions)
+    assert _settings(lamp_arm) == []
+    stale = [found for found in profile_findings(lamp_arm) if found.code == "profile.decision_stale"]
+    assert [(found.path, found.pointer) for found in stale] == [(PRODUCT, "/flow/profile/decision")]
 
 
 def test_an_answer_changed_after_its_decision_gets_no_credit_and_is_a_stale_decision(lamp_arm: Path) -> None:

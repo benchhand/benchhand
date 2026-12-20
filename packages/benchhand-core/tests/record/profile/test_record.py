@@ -632,6 +632,64 @@ def test_a_recording_reports_the_decision_of_the_profile_it_replaced(template: P
     ]
 
 
+def _decision_file(root: Path, decision: str) -> Path:
+    (path,) = (root / documents.DECISIONS_DIR).glob(f"{decision}-*.md")
+    return path
+
+
+def test_a_recording_that_supersedes_a_decision_changes_only_its_status_and_keeps_its_comments(
+    template: Path,
+) -> None:
+    """A user notes beside the first decision's status that it was approved for the prototype only, and adds a
+    comment above its title. The second recording supersedes that decision: its status and the added
+    `superseded_by` are the only bytes that change, both comments and the body stay as written."""
+    record(template, accept=COMMON)
+    path = _decision_file(template, "DR-001")
+    text = path.read_text(encoding="utf-8")
+    assert text.count("status: accepted\n") == 1 and text.count("title: ") == 1
+    noted = text.replace("status: accepted\n", "status: accepted  # approved for prototype only\n").replace(
+        "title: ", "# the first answers, asked at kickoff\ntitle: ", 1
+    )
+    path.write_text(noted, encoding="utf-8")
+
+    result = record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+
+    assert (result.decision, result.findings) == ("DR-002", [])
+    assert path.read_text(encoding="utf-8") == noted.replace(
+        "status: accepted  # approved for prototype only\n",
+        'status: superseded  # approved for prototype only\nsuperseded_by: ["DR-002"]\n',
+    )
+    retired = store.read_record(template).decisions["DR-001"].front
+    assert (retired.status.value, [str(ref) for ref in getattr(retired, "superseded_by", None) or []]) == (
+        "superseded",
+        ["DR-002"],
+    )
+
+
+def test_a_decision_whose_front_matter_the_editor_cannot_supersede_refuses_the_recording_unchanged(
+    template: Path,
+) -> None:
+    """The first decision's status is written with a YAML tag, which the text editor refuses to splice. The second
+    recording is refused at that decision, telling the user to edit it by hand, and nothing changes: the decision is
+    never rewritten without its comment."""
+    record(template, accept=COMMON)
+    path = _decision_file(template, "DR-001")
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("status: accepted\n", "status: !!str accepted  # approved for prototype only\n"),
+        encoding="utf-8",
+    )
+    before = tree(template)
+
+    result = record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+
+    assert (result.refused, codes(result)) == (True, [("profile.supersede_unsupported", "/status")])
+    (found,) = result.findings
+    assert found.path == documents.decision_path(path.name)
+    assert found.action is not None and "DR-001 by hand" in found.action
+    assert tree(template) == before
+
+
 def test_of_two_overlapping_recordings_the_later_reports_that_it_replaced_the_earlier(
     template: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

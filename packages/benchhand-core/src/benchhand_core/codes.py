@@ -139,6 +139,9 @@ _OWN: Mapping[str, str] = {
     "profile.not_asked": "a project-start question that applies to the product has no asked entry",
     "profile.option_skipped": "an answer is given for a question that doesn't apply to the product",
     "profile.storage_superseded": "the product holds a legacy storage yes or no and no storage.sealed_binaries",
+    "profile.supersede_unsupported": (
+        "the decision a profile recording replaces has front matter it can't mark superseded as text"
+    ),
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
     "record.changed_on_disk": "a record file changed on disk after an update read it, so nothing was written",
