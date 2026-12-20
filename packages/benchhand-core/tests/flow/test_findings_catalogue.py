@@ -264,7 +264,7 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/decision_request.py:_mismatched_path": {
         "'approval.scope_version_mismatch'": "an `approval.*` code of spec 012 FR-024, outside the flow catalogue"
     },
-    "flow/decision_request.py:_sealed_agrees": {
+    "flow/decision_request.py:_mismatch_findings": {
         "'approval.scope_version_mismatch'": "an `approval.*` code of spec 012 FR-024, outside the flow catalogue"
     },
     "flow/approval_scope.py:unreadable_finding": {

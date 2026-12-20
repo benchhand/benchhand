@@ -18,6 +18,7 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind, VersionPart
+from benchhand_core.record.evidence.fingerprints import artifacts_named
 from benchhand_core.record.evidence.paths import LEGACY_ROOT, SEALED_ROOT
 from benchhand_core.storage import hashing
 from benchhand_core.storage import seal as storage_seal
@@ -67,11 +68,30 @@ def seal_check(bundle: Path, **fields: Any) -> str:
     return seal(bundle, **{"path": path, "kind": "checks", "version": path.split("/")[3], **fields})
 
 
-def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = None) -> Path:
+def _copy_cited(source: Path, record: Path) -> None:
+    """Copy to `record` each file of `source` that a document copied there cites as an artifact, as spec 003's seal
+    holds every file of design/. An approval relies on a cited file only as far as the snapshot holds it (spec 012,
+    FR-024)."""
+    cited = artifacts_named(
+        [yaml.safe_load(path.read_text(encoding="utf-8")) for path in sorted(record.rglob("*.yaml"))]
+    )
+    for rel in sorted(cited):
+        parts = Path(rel).parts
+        if Path(rel).is_absolute() or ".." in parts or not (source / rel).is_file():
+            continue
+        (record / rel).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(source / rel, record / rel)
+
+
+def snapshot(
+    source: Path, sealed: Path, version: str, shipped: Path | None = None, *, cited: bool = True
+) -> Path:
     """Copy the record documents of the authored folder `source` to `sealed`/versions/<V>/record/, as a build
-    does: the project's guideline sets as they are, and each shipped set in `shipped` the project does not
-    override as shipped--<file name> (guidelines.py:343 snapshot_files). `sealed` is `.benchhand/sealed/`, or the
-    prototype's hw/ for a legacy fixture (FR-005, FR-012)."""
+    does: the project's guideline sets as they are, each shipped set in `shipped` the project does not
+    override as shipped--<file name> (guidelines.py:343 snapshot_files), and each file a copied document cites
+    (`_copy_cited`) unless `cited` is False, as the golden digest case seals it. `sealed` is `.benchhand/sealed/`, or the prototype's hw/ for a legacy fixture (FR-005,
+    FR-012); a legacy one holds the cited files too, though no prototype snapshot did, so an approval on it reaches
+    the behaviour its case tests (a prototype snapshot without them: `test_scope_version`)."""
     record = sealed / "versions" / version / "record"
     for rel in SNAPSHOT_DOCUMENTS:
         if (source / rel).is_file():
@@ -91,6 +111,8 @@ def snapshot(source: Path, sealed: Path, version: str, shipped: Path | None = No
     for path, name in copies:
         guidelines.mkdir(parents=True, exist_ok=True)
         shutil.copy2(path, guidelines / name)
+    if cited:
+        _copy_cited(source, record)
     return record
 
 

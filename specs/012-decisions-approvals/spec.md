@@ -445,13 +445,17 @@ equal, and run the migrate reference test.
   `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the
   approval MUST record an explicit empty scope (FR-057). An approval whose record differs from the named version's
   sealed snapshot in a file its scope relies on MUST be refused with `approval.scope_version_mismatch`, naming each
-  differing path and writing nothing. Those files are requirements.yaml, interfaces.yaml, assembly.yaml, each
-  part.yaml and the capabilities, materials and selection documents, compared by value; each part's model source;
-  each project guideline file; and each file a record document cites that the snapshot holds. The decisions, the
-  ledgers and product.yaml's own values are not among them, so an approval's own decision and stage move never
-  refuse a second approval on the same version. Source: REQ-8, ADR-0019 §1,
+  differing path and writing nothing. Those files are product.yaml's use case without its status and decision (the
+  values the fingerprints read), requirements.yaml, interfaces.yaml, assembly.yaml, each part.yaml and the
+  capabilities, materials and selection documents, compared by value; each part's model source; each project
+  guideline file (a `*.yaml` file guideline discovery reads); and each file a record document cites. A cited file
+  the snapshot doesn't hold differs while it exists now. A version the prototype sealed under hw/ holds no cited
+  file, so each one it doesn't hold differs, and its finding says the record needs a new version. The decisions, the
+  ledgers and the rest of product.yaml are not among them, so an approval's own decision and stage move never
+  refuse a second approval on the same version. An approval whose scope is also incomplete is refused with
+  `approval.scope_incomplete` first (FR-069), and these findings follow its own. Source: REQ-8, ADR-0019 §1,
   `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3),
-  review r1 of PR #442 (bead `bhn-3jiwa`).
+  review r1 of PR #442 and review r1 of PR #783 (bead `bhn-3jiwa`), owner 2026-12-16 (legacy hw/ is not migrated).
 - **FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in
   `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is
   `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no

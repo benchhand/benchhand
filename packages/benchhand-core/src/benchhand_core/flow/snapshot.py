@@ -23,22 +23,25 @@ view uses a snapshot's values for an item only where the snapshot fingerprints i
 (`gate_view`). The files an approval's scope relies on are the ones its items and spec 007's fingerprints of them
 read (`scope_documents`, `mismatched_paths`):
 
-- requirements.yaml, interfaces.yaml, assembly.yaml, each part's part.yaml and the capabilities, materials and
-  selection documents, compared by value, each of the same JSON type (`false` is not `0`), as the snapshot reads
-  them, so a snapshot sealed at an earlier record version and upgraded in memory compares as its upgrade reads;
+- product.yaml's use case, without its status and decision, as the fingerprints read it, and requirements.yaml,
+  interfaces.yaml, assembly.yaml, each part's part.yaml and the capabilities, materials and selection documents,
+  compared by value, each of the same JSON type (`false` is not `0`), as the snapshot reads them, so a snapshot
+  sealed at an earlier record version and upgraded in memory compares as its upgrade reads;
 - each part's model source, by its sha256 as the approval scope read it against the `source_sha256` the version's
   manifest records, whether or not any evidence cites it;
-- each project guideline file, and each file a record document cites as an artifact (product.yaml and the
-  guideline files among them, the ledgers not) that the snapshot holds, by its sha256 as it reads now against the
-  sha256 the version's manifest lists for its copy in the snapshot. A guideline file only one side holds differs,
-  and so does a file that exists and doesn't read now (fail closed). A cited file the snapshot doesn't hold, as no
-  prototype snapshot holds one, is judged by the document that cites it, with the sha256 it names; a shipped set's
+- each project guideline file (a *.yaml name guideline discovery reads, `is_guideline_name`), and each file a
+  record document of either side cites as an artifact (product.yaml and the guideline files among them, the ledgers
+  not), by its sha256 as the approval scope read it, or as it reads now for a file the scope didn't read, against
+  the sha256 the version's manifest lists for its copy in the snapshot. A file only one side holds differs, a cited
+  file the seal didn't hold that exists now among them, and so does a file that exists and doesn't read now (fail
+  closed). A version the prototype sealed under hw/ holds no copy of a cited file, so it proves none: each one it
+  doesn't hold differs, and its finding says the record needs a new version (`Mismatch.reseal`). A shipped set's
   copy (`shipped--<name>`) is the shipped set's, not the record's.
 
-The decisions, the evidence and findings ledgers, product.yaml's own values and every other file are not compared:
-each approval writes a decision and moves the stage in product.yaml, evidence recorded after a build is on that
-build, and a version side reads the current ledgers and decisions, so none of them is part of what the version
-holds for an approval. A file the ledgers alone cite is the evidence digest's (FR-068).
+The decisions, the evidence and findings ledgers, the rest of product.yaml and every other file are not compared:
+each approval writes a decision and moves the stage in product.yaml, which no fingerprint reads, evidence recorded
+after a build is on that build, and a version side reads the current ledgers and decisions, so none of them is part
+of what the version holds for an approval. A file the ledgers alone cite is the evidence digest's (FR-068).
 
 `sealed_record` gives the same snapshot as the record it holds, from which item attribution reads the parts and
 concept variants a version contains (`items.Membership`; spec 008, FR-016).
@@ -60,7 +63,10 @@ from benchhand_core.flow.approval_scope import ItemScope, side_scope
 from benchhand_core.flow.basis import scope_values
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence.built import FileState
+from benchhand_core.record.evidence.guideline_files import is_guideline_name
 from benchhand_core.record.evidence.guidelines import SHIPPED_COPY
+from benchhand_core.record.evidence.paths import LEGACY_ROOT
 from benchhand_core.record.evidence.reader import (
     MISSING,
     SNAPSHOT_MANUFACTURING,
@@ -77,6 +83,7 @@ from benchhand_core.storage.verify import FILE_CHANGED
 __all__ = [
     "ABSENT",
     "Key",
+    "Mismatch",
     "Sealed",
     "Unread",
     "mismatched_paths",
@@ -92,6 +99,9 @@ Key = tuple[ApprovedItemKind, str]
 
 ABSENT: Any = object()
 """The value of an item a record doesn't hold, apart from an item whose value is JSON null."""
+
+# The use-case fields no fingerprint reads (`fingerprints._without(self.use_case, "status", "decision")`).
+_UNFINGERPRINTED_USE_CASE = frozenset({"status", "decision"})
 
 
 @dataclass(frozen=True)
@@ -110,6 +120,18 @@ class Sealed:
     files: Mapping[str, str] = field(default_factory=dict)
     # The path of each file the snapshot's record documents cite as an artifact (`_cited`).
     cited: frozenset[str] = frozenset()
+    # Whether the prototype sealed the version under hw/: its snapshot holds no copy of a cited file.
+    legacy: bool = False
+
+
+@dataclass(frozen=True)
+class Mismatch:
+    """One file an approval's scope relies on that the sealed snapshot of its version holds otherwise, or not at
+    all (`path`). `reseal` marks a cited file of a version the prototype sealed under hw/, whose snapshot holds no
+    copy of it: nothing proves the version held the bytes the scope relies on, so the record needs a new version."""
+
+    path: str
+    reseal: bool = False
 
 
 @dataclass(frozen=True)
@@ -143,11 +165,22 @@ def record_values(record: Record) -> dict[Key, Any]:
     return found
 
 
+def _scope_product(record: Record) -> Any:
+    """What the approval scope's fingerprints read of product.yaml: its use case, without its `status` and
+    `decision` (`fingerprints` `_use_values`, `concept_values`). The rest of the file, its flow bookkeeping among it,
+    which an approval's stage move writes, no fingerprint reads."""
+    use_case = as_json(record.product).get("use_case")
+    if not isinstance(use_case, dict):
+        return use_case
+    return {key: value for key, value in use_case.items() if key not in _UNFINGERPRINTED_USE_CASE}
+
+
 def scope_documents(record: Record) -> dict[str, Any]:
-    """The value of each record document an approval's scope reads by value, by its path: requirements.yaml,
-    interfaces.yaml, assembly.yaml, each part's part.yaml and each of the capabilities, materials and selection
-    documents the record holds (FR-024)."""
+    """The value of each record document an approval's scope reads by value, by its path: product.yaml's use case
+    as the fingerprints read it (`_scope_product`), requirements.yaml, interfaces.yaml, assembly.yaml, each part's
+    part.yaml and each of the capabilities, materials and selection documents the record holds (FR-024)."""
     found: dict[str, Any] = {
+        documents.PRODUCT.path: _scope_product(record),
         documents.REQUIREMENTS.path: as_json(record.requirements),
         documents.INTERFACES.path: as_json(record.interfaces),
         documents.ASSEMBLY.path: as_json(record.assembly),
@@ -196,6 +229,7 @@ def read_sealed(
         documents=scope_documents(side.record),
         files=dict(side.sealed_files or {}),
         cited=_cited(side.record),
+        legacy=side.snapshot is not None and side.snapshot.startswith(f"{LEGACY_ROOT}/"),
     )
 
 
@@ -235,55 +269,63 @@ def model_source_moved(pn: str, live: Mapping[str, str | None], built: Mapping[s
 
 
 def _project_guidelines(paths: Iterable[str]) -> set[str]:
-    """Each of `paths` that is a project guideline file: a file directly in design/manufacturing/guidelines/ that
-    is no copy of a shipped set (`shipped--<name>`), which a prototype build wrote beside them."""
+    """Each of `paths` that is a project guideline file: a file directly in design/manufacturing/guidelines/ whose
+    name guideline discovery reads (`is_guideline_name`, a *.yaml name) and that is no copy of a shipped set
+    (`shipped--<name>`), which a prototype build wrote beside them."""
     folder = f"{documents.GUIDELINES_DIR}/"
     return {
         path
         for path in paths
         if path.startswith(folder)
         and "/" not in (name := path.removeprefix(folder))
+        and is_guideline_name(name)
         and not name.startswith(SHIPPED_COPY)
     }
 
 
 def _relied_files(sealed: Sealed, record: Record) -> list[str]:
     """The path of each file an approval's scope of `record` relies on by its bytes, in path order: each project
-    guideline file of either side, and each file either side's record documents cite that the snapshot holds. A
-    cited file the snapshot doesn't hold is judged through the document that cites it, by value: a prototype
-    snapshot holds no cited file."""
+    guideline file of either side, and each file either side's record documents cite, whether or not the snapshot
+    holds it."""
     guidelines = {documents.guideline(stem).path for stem in record.guidelines}
-    cited = (_cited(record) | sealed.cited) & sealed.files.keys()
-    return sorted(guidelines | _project_guidelines(sealed.files) | cited)
+    return sorted(guidelines | _project_guidelines(sealed.files) | _cited(record) | sealed.cited)
 
 
-def _file_moved(root: Path, path: str, sealed: Sealed) -> bool:
-    """Whether the file `path` of the project at `root` isn't the one `sealed`'s manifest lists for its copy: its
-    sha256 differs, it is missing while the snapshot holds it or the other way round, or it exists and doesn't read
-    now (fail closed). A file missing now that the snapshot doesn't hold either doesn't differ."""
-    now = file_state(root, path)
+def _file_moved(now: FileState, path: str, sealed: Sealed) -> Mismatch | None:
+    """How the file `path`, whose state is `now`, isn't the one `sealed`'s manifest lists for its copy: its sha256
+    differs, it is missing while the snapshot holds it or the other way round, or it exists and doesn't read now
+    (fail closed). A cited file of a version the prototype sealed, whose snapshot holds no copy of it, is never
+    proved (`Mismatch.reseal`). A file missing now that the snapshot doesn't hold either doesn't differ."""
     held = sealed.files.get(path)
+    if held is None and sealed.legacy and path in sealed.cited:
+        return Mismatch(path, reseal=True)
     if now.problem == MISSING:
-        return held is not None
-    return now.sha256 is None or now.sha256 != held
+        return Mismatch(path) if held is not None else None
+    return Mismatch(path) if now.sha256 is None or now.sha256 != held else None
 
 
-def mismatched_paths(root: Path, sealed: Sealed, record: Record, scope: ItemScope) -> tuple[str, ...]:
-    """The path of each file the approval `scope` of `record`, the current record of the project at `root`, relies
-    on that `sealed` holds otherwise, or not at all, in path order: a document whose value differs, the model source
-    of a part of `scope` that `sealed` didn't build, and a guideline or cited file whose sha256 differs (FR-024)."""
+def mismatched_paths(root: Path, sealed: Sealed, record: Record, scope: ItemScope) -> tuple[Mismatch, ...]:
+    """Each file the approval `scope` of `record`, the current record of the project at `root`, relies on that
+    `sealed` holds otherwise, or not at all, in path order: a document whose value differs, the model source of a
+    part of `scope` that `sealed` didn't build, and a guideline or cited file whose sha256 differs, a cited file the
+    snapshot doesn't hold that exists now among them (FR-024). A cited file is judged by the state the scope's
+    fingerprints read (`ItemScope.files`), any other one as it reads now."""
     now = scope_documents(record)
     held = sealed.documents
-    paths = {
-        path
+    found = {
+        path: Mismatch(path)
         for path in now.keys() | held.keys()
         if not _same_value(now.get(path, ABSENT), held.get(path, ABSENT))
     }
     parts = (item.id for item in scope.items if item.kind is ApprovedItemKind.part)
-    paths.update(
+    model = (
         f"{documents.PARTS_DIR}/{pn}/model.py"
         for pn in parts
         if model_source_moved(pn, scope.models, sealed.geometry)
     )
-    paths.update(path for path in _relied_files(sealed, record) if _file_moved(root, path, sealed))
-    return tuple(sorted(paths))
+    found.update({path: Mismatch(path) for path in model})
+    for path in _relied_files(sealed, record):
+        moved = _file_moved(scope.files.get(path) or file_state(root, path), path, sealed)
+        if moved is not None:
+            found[path] = moved
+    return tuple(found[path] for path in sorted(found))

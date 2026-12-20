@@ -6,23 +6,30 @@
 
 Each case seals v1 as the host does (`host_seal`: spec 003's seal, whose record snapshot holds every file of
 design/, decisions and product.yaml among them), then runs `transition` on the lamp-arm record. An approval whose
-record, in a file its scope relies on, reads otherwise than v1's snapshot holds it is refused with
-`approval.scope_version_mismatch`, naming each such path and writing nothing. The approval's own decision and stage
-move are not among those files, so a second approval on the same version passes.
+record, in a file its scope relies on, reads otherwise than v1's snapshot holds it, or not at all, is refused with
+`approval.scope_version_mismatch`, naming each such path and writing nothing: a cited file the seal didn't hold
+that exists now among them, and product.yaml's use case. The approval's own decision and stage move are not among
+those files, so a second approval on the same version passes. A version the prototype sealed under hw/ holds no
+cited file, so it proves none, and the refusal says a new version is needed.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 from dataclasses import replace
 from pathlib import Path
 
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.definition import LoadedFlow
-from benchhand_core.flow.transition import transition
-from record.evidence.conftest import host_seal
+from benchhand_core.flow.snapshot import Sealed, mismatched_paths, read_sealed
+from benchhand_core.flow.transition import FlowResult, transition
+from benchhand_core.record.evidence.built import FileState
+from benchhand_core.record.store import load_record
+from record.evidence.conftest import build_legacy, host_seal, seal
 from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # noqa: F401 - the fixture
 
@@ -48,6 +55,10 @@ INTERFACES = "design/interfaces.yaml"
 INSERT = "design/parts/LMP-0010/sources/lampholder-insert-requirement.md"
 MODEL = "design/parts/LMP-0010/model.py"
 MANIFEST = ".benchhand/sealed/versions/v1/manifest.json"
+DECISIONS = "design/decisions"
+PRODUCT_YAML = "design/product.yaml"
+README = "design/manufacturing/guidelines/README.md"
+LEGACY_V1 = "hw/versions/v1"
 
 
 def _edit_description(root: Path) -> None:
@@ -146,3 +157,139 @@ def test_a_second_approval_on_the_same_version_is_not_refused_for_the_first_ones
         ("variant", "v1"),
     ]
     assert yaml.safe_load((ready / PRODUCT).read_text(encoding="utf-8"))["flow"]["stage"] == "layout"
+
+
+def _refusal(result: FlowResult) -> list[tuple[str, str | None]]:
+    return [(f.code, f.path) for f in result.findings]
+
+
+def test_a_cited_file_missing_when_the_version_was_sealed_is_refused_once_it_exists_again(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """The insert source part LMP-0010 cites is absent through the build and the seal, so v1's snapshot doesn't hold
+    it; restored before the approval, the scope fingerprints bytes v1 never held, and the approval is refused."""
+    _at(lamp_arm, "intent")
+    kept = lamp_arm.parent / "kept.md"
+    shutil.move(lamp_arm / INSERT, kept)
+    host_seal(lamp_arm, {})
+    assert f"record/{INSERT.removeprefix('design/')}" not in _sealed_files(lamp_arm)
+    shutil.move(kept, lamp_arm / INSERT)
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert _refusal(result) == [
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", INSERT),
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_an_edit_of_the_use_case_after_the_seal_is_refused_naming_product_yaml(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """A use-case fact the part and concept fingerprints read, edited in product.yaml after v1 was sealed."""
+    _at(lamp_arm, "intent")
+    host_seal(lamp_arm, {})
+    path = lamp_arm / PRODUCT
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["use_case"]["environment"]["temperature"]["reason"] = "Asked again after v1 was sealed."
+    path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert _refusal(result) == [
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", PRODUCT_YAML),
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_cited_file_deleted_after_the_seal_gives_the_incomplete_scope_and_then_the_mismatch(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """v1's snapshot holds the insert source, deleted since: its items can't be fingerprinted (FR-069) and the record
+    differs from v1 there (FR-024). The refusal leads with the incomplete scope, and keeps the mismatch after it."""
+    _at(lamp_arm, "intent")
+    host_seal(lamp_arm, {})
+    (lamp_arm / INSERT).unlink()
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert [(f.code, f.path, f.subject) for f in result.findings] == [
+        ("approval.scope_incomplete", DECISIONS, None),
+        ("approval.item_unreadable", INSERT, "joint:J-009"),
+        ("approval.item_unreadable", INSERT, "part:LMP-0010"),
+        ("approval.scope_version_mismatch", DECISIONS, None),
+        ("approval.scope_version_mismatch", INSERT, None),
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_an_edit_of_a_file_in_the_guideline_folder_that_is_no_guideline_is_not_refused(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """A README beside the guideline sets, sealed with v1 and edited since: guideline discovery reads only *.yaml
+    files and no record document cites it, so the approval passes."""
+    _at(lamp_arm, "intent")
+    (lamp_arm / README).parent.mkdir(parents=True, exist_ok=True)
+    (lamp_arm / README).write_text("Our guideline sets.\n", encoding="utf-8")
+    host_seal(lamp_arm, {})
+    assert f"record/{README.removeprefix('design/')}" in _sealed_files(lamp_arm)
+    (lamp_arm / README).write_text("Our guideline sets, described after the seal.\n", encoding="utf-8")
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id, result.findings) == (EnvelopeStatus.ok, "DR-011", ())
+    assert _decision(lamp_arm, "DR-011").version == "v1"
+
+
+def test_a_prototype_version_that_holds_no_copy_of_a_cited_file_is_refused_until_a_new_version_is_sealed(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """v1 sealed under hw/ as the prototype sealed it, whose snapshot holds no cited file: nothing proves the insert
+    source the scope relies on, though it reads as it did, so the approval is refused and says why."""
+    _at(lamp_arm, "intent")
+    build_legacy(lamp_arm)
+    folder = lamp_arm / LEGACY_V1
+    (folder / "record" / INSERT.removeprefix("design/")).unlink(missing_ok=True)
+    fields = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+    del fields["files"]
+    seal(folder, **fields)
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert _refusal(result) == [
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", INSERT),
+    ]
+    assert result.findings[1].message == (
+        "the approval's version was sealed by the prototype under hw/, whose record snapshot holds no copy of this "
+        "file a record document cites, so it can't prove the file the approval's scope relies on: the record needs "
+        "a new version, sealed with the file"
+    )
+    assert _project(lamp_arm) == before
+
+
+def test_a_cited_file_is_judged_by_the_bytes_the_scope_fingerprinted(lamp_arm: Path) -> None:
+    """The scope read the insert source with other bytes than the ones on disk now, which v1 holds, as an editor
+    that saved and then restored the file between the two reads leaves it: the comparison takes the scope's."""
+    _at(lamp_arm, "intent")
+    host_seal(lamp_arm, {})
+    record = load_record(lamp_arm)
+    sealed = read_sealed(lamp_arm, record, "v1")
+    assert isinstance(sealed, Sealed)
+    scope = item_scope(lamp_arm, record)
+    assert mismatched_paths(lamp_arm, sealed, record, scope) == ()
+    read = replace(scope, files={**scope.files, INSERT: FileState(sha256="0" * 64)})
+
+    assert [(found.path, found.reseal) for found in mismatched_paths(lamp_arm, sealed, record, read)] == [
+        (INSERT, False)
+    ]
