@@ -1152,7 +1152,9 @@ def _approval_snapshot(call: TransitionState, edge: FlowEdge) -> tuple[FlowResul
         f"{refused[0].code}: spec 003's sealed-version reader refuses {version}, so gate {edge.gate} takes no "
         "approval on it and the stage stays"
     )
-    action = _step_call(call, edge, "Resolve the version's seal, or name a sealed version, then repeat the step")
+    action = _step_call(
+        call, edge, "Resolve the version's seal, or name a sealed version, then repeat the step"
+    )
     return _refused(call, reason, [action], refused), None
 
 
