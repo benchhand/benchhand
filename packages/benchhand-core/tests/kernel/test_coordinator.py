@@ -692,7 +692,9 @@ def test_a_build_holds_the_parent_and_one_slot_per_kernel_at_once(
     benches: Any, case: str, slots: int
 ) -> None:
     """T040: the slots of ``docs/contract/kernel.md``, as the least ``jobs.max_running_jobs`` that builds."""
-    fits, short = benches(max_running_jobs=slots), benches(max_running_jobs=slots - 1) if slots > 1 else None
+    # the short bench holds each request, so a child never ends and frees its slot before the next one starts
+    fits = benches(max_running_jobs=slots)
+    short = benches(max_running_jobs=slots - 1, cadquery=HOLD, build123d=HOLD) if slots > 1 else None
     built = {
         "every part reused": BuildOrder(
             requested=("LMP-0001",), reused=(stored_part("LMP-0001"),), inputs=INPUTS
