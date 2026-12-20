@@ -211,10 +211,9 @@ the `env.warm` descriptor. `WarmReport` holds `environments`, one entry per prov
 
 | Field | Meaning | Rule |
 | --- | --- | --- |
-| `environment` | the environment's name | non-empty |
-| `state` | `missing`, `running`, `stopped` or `finished` | spec 010's state model (plan M6) |
-| `progress` | the builds done and the total | optional |
-| `reused` | the call found the warm-up already running | boolean; FR-024 |
+| `environment` | the provider whose environment this is | `Provider.Manifest.ProviderName` |
+| `warm` | the environment's warm-up state and progress | spec 010's `Provider.Warm.WarmState` (plan M6): `state` is `missing`, `running`, `stopped` or `finished`; `progress` is optional, one line, and only for a running warm-up |
+| `reused` | the call found the warm-up already running and started no second one | boolean, a separate flag beside `warm`; FR-024. A reused entry's `warm.state` is never `missing` |
 
 ### Rules compile
 
