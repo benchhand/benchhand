@@ -5,25 +5,34 @@
 """The job path of ``evidence.assess`` (spec 007, FR-028, FR-044, FR-045; spec 011, FR-023, FR-051, FR-062; spec 004,
 FR-054, FR-056).
 
-The body resolves the version once and then chooses a path. ``estimate`` reads the version manifest alone: the number
-of packets it lists as carried and the declared bytes of the files it lists (their sizes on disk, never their
-content). Over ``JOB_THRESHOLD_PACKETS`` or ``JOB_THRESHOLD_BYTES`` the assessment runs as a job and the call answers
-``pending``. Before the job starts, the body:
+The body resolves the version once and then chooses a path. ``estimate`` reads the version manifest alone, with the
+sizes of files, never their content: the number of packets it lists as carried, and the bytes of the files it lists
+and of the files below each carried check bundle. Over ``JOB_THRESHOLD_PACKETS`` or ``JOB_THRESHOLD_BYTES`` the
+assessment runs as a job and the call answers ``pending``; a surface with no job service refuses it with
+``evidence.job_unavailable`` rather than assess it in the call. Before the job starts, the body:
 
-- reads the record and each cited packet's ``manifest.json`` and credits nothing, and refuses the call with
-  ``evidence.inputs_unresolved``, naming each citation, when a cited packet doesn't resolve: no job starts;
-- reports to the call's ``ToolReport`` the path of every file the job may open (``reserve_input``): each file below
-  ``design/``, the version's folder and its checks folder, each file a cited packet's manifest lists and each
-  other file the ledger cites. Only paths are reported, so the starting call's stamp holds no input, and the
-  finished job's stamp holds exactly the files the job opened.
+- reads the record and the manifest of each packet the version carries or the ledger cites, once, and credits
+  nothing. A manifest that doesn't read or breaks the bundle manifest contract refuses the call with
+  ``evidence.inputs_unresolved``, naming each citation, and a manifest whose sha256 isn't the one the ledger cites
+  refuses it with ``evidence.hash_mismatch``: no job starts;
+- builds the job's own ``ToolReport``. It reports there the path of every file the job may open
+  (``reserve_input``): each file below ``design/``, the version's folder and its checks folder, the record's
+  transaction generation, each file a cited packet's manifest lists and each other file the ledger cites. It
+  reports there, with their digests, the manifests it read, whose bytes the job is handed, and the shipped
+  service-class table. A path a stamp can't name (``stampable``: a project path with a backslash, which a link can
+  resolve to) refuses the call with ``evidence.input_unstampable``, so a stamp never leaves out a credited file;
+- reports what it read to the call's own report, as the sync path does.
 
-The job runs in this process on a thread of its own. It reads every project file through the report's opener
-(``open_reserved``, served to the bounded readers of ``storage.inside`` by ``serving``), so each stamped digest is of
-the bytes the assessment credited, and a file changed after the start is stamped and assessed as the job read it. A
-file outside the reported set is ``InputNotReserved`` to the opener, which ends the job with ``evidence.input_unreported``,
-no credit and no digest. An input not read to its end leaves the stamp out (``chain.provenance.not_stamped``), as a
-digest of a part of a file would name bytes the assessment didn't judge. The shipped service-class table is a packaged
-file and is reported under the ``package`` root as its loader tells it.
+The job runs in this process on a thread of its own, and the chain's finaliser stamps its result from the job's
+report, which the job freezes as it ends, so the chain's freeze of the starting call's report can't fix a digest the
+job is still reading. It reads every project file through the report's opener (``open_reserved``, served to the
+bounded readers of ``storage.inside`` by ``serving``), so each stamped digest is of the bytes the assessment credited,
+and a file changed after the start is stamped and assessed as the job read it. A manifest the start read is served
+from the bytes the start read and never opened again. The generation is read afresh each time, so the record reader
+still sees a write that lands during the job. A file outside the reported set, or a packaged file the start didn't
+report, is ``InputNotReserved``, which ends the job with ``evidence.input_unreported``, no credit and no digest. An
+input not read to its end, on any end of the job, leaves the stamp out (``chain.provenance.not_stamped``), as a digest
+of a part of a file would name bytes the assessment didn't judge.
 
 The job's output is the assessment as the sync path's payload; a job whose acceptance can't form ends ``failed`` with
 a failure report of the same findings. The body passes the chain's per-start finaliser in spec 004's ``JobStart``, so
@@ -37,11 +46,13 @@ bhn-ektj moves them."""
 from __future__ import annotations
 
 import contextvars
+import hashlib
 import json
 import logging
 import os
 import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from io import BufferedIOBase, BytesIO
@@ -54,7 +65,7 @@ from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.models.validation.tools_schema import EvidenceAssessInput
 
 from benchhand_core.envelope.builder import ResultParts, build
-from benchhand_core.jobs import JobKind, JobKinds, JobStart, Refused, Started, WorkLaunch, WorkSpec, start_job
+from benchhand_core.jobs import JobKind, JobKinds, JobStart, Refused, WorkLaunch, WorkSpec, start_job
 from benchhand_core.jobs.errors import KindRequiresOwnTool
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.work import WaitTimedOut
@@ -64,9 +75,13 @@ from benchhand_core.middleware import (
     InputHandle,
     InputNotReserved,
     JobServiceUnavailable,
+    NamedRoot,
+    stampable,
 )
 from benchhand_core.middleware.step import ToolReport
+from benchhand_core.record import contracts
 from benchhand_core.record.errors import RecordError
+from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.assess import assess
 from benchhand_core.record.evidence.digest import LEDGER_FILES, MANIFEST, SOURCES_DIR, cited_paths
 from benchhand_core.record.evidence.paths import SEALED_ROOT
@@ -74,25 +89,29 @@ from benchhand_core.record.evidence.reader import carried_checks, read_built_ver
 from benchhand_core.record.evidence.view import mapping, view
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from benchhand_core.record.store import read_record
+from benchhand_core.record.store import TXN_GENERATION, read_record
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside, read_regular
+from benchhand_core.storage.observed import observing_packaged
 from benchhand_core.storage.served import serving
 from benchhand_core.tools.ports import JobServicePort
 from benchhand_core.tools.reads import reporting_packaged
 
 __all__ = [
-    "INPUT_UNREPORTED",
     "INPUTS_UNRESOLVED",
+    "INPUT_UNREPORTED",
+    "INPUT_UNSTAMPABLE",
     "JOB_KIND",
     "JOB_THRESHOLD_BYTES",
     "JOB_THRESHOLD_PACKETS",
+    "JOB_UNAVAILABLE",
     "JobPath",
     "assess_version",
     "choose_path",
     "estimate",
     "job_kind",
     "register_job_kind",
+    "unstampable",
 ]
 
 log = logging.getLogger("benchhand.evidence")
@@ -100,13 +119,20 @@ log = logging.getLogger("benchhand.evidence")
 JOB_KIND = "evidence/assess"
 INPUTS_UNRESOLVED = "evidence.inputs_unresolved"
 INPUT_UNREPORTED = "evidence.input_unreported"
+INPUT_UNSTAMPABLE = "evidence.input_unstampable"
+JOB_UNAVAILABLE = "evidence.job_unavailable"
+HASH_MISMATCH = "evidence.hash_mismatch"
 JOB_THRESHOLD_PACKETS = 200  # STUB(bhn-5gsb)
 JOB_THRESHOLD_BYTES = 256 * 1024 * 1024  # STUB(bhn-5gsb)
 
 _TOOL = "evidence.assess"
 _FIX_CITATIONS = "fix the named citations"
+_RENAME = "rename the named file, or the file a link leads to, so its path holds no backslash"
+_JOBS = "call evidence.assess on a surface that runs jobs, such as the MCP server"
 _NOT_ENDED = "an input of the job was not read to its end"
 _WORKER_FAILED = 1
+_REGULAR = 0o100000
+_FILE_TYPE = 0o170000
 
 
 def assess_version(root: Path, label: str, today: date) -> EvidenceAssessment:
@@ -118,13 +144,38 @@ def assess_version(root: Path, label: str, today: date) -> EvidenceAssessment:
     return assess(record, built, today)
 
 
-# --- the preflight --------------------------------------------------------------------------------------------
+# --- the manifests and the estimate --------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Manifest:
+    """A manifest.json read once before the start: its project path, its bytes and what they parse as."""
+
+    path: str
+    raw: bytes
+    data: dict[str, Any]
+
+
+def _read_manifest(root: Path, path: str) -> _Manifest | str:
+    """The manifest.json at the project path `path`, read once through the text cap, or why it doesn't read as a JSON
+    object."""
+    try:
+        raw = read_regular(inside(root, path), MAX_TEXT_BYTES)
+    except (FileNotFoundError, NotADirectoryError):
+        return f"it has no {MANIFEST}"
+    except (OSError, ValueError):  # a path outside the project is a ValueError
+        return f"its {MANIFEST} does not read"
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return f"its {MANIFEST} is not JSON"
+    return _Manifest(path, raw, data) if isinstance(data, dict) else f"its {MANIFEST} is not a JSON object"
 
 
 @dataclass(frozen=True)
 class Estimate:
     """What a version manifest says the assessment will do: the packets it lists as carried, and the bytes of the
-    files it lists."""
+    files it lists and of the carried check bundles."""
 
     packets: int
     declared_bytes: int
@@ -134,42 +185,59 @@ class Estimate:
         return self.packets > JOB_THRESHOLD_PACKETS or self.declared_bytes > JOB_THRESHOLD_BYTES
 
 
-def _manifest_of(root: Path, folder: str) -> dict[str, Any] | None:
-    """The manifest.json of the project folder `folder` as a JSON object, or None when it doesn't read as one."""
+def _size(path: Path) -> int:
+    """The size on disk of the regular file `path`, looked up and never opened, links not followed; 0 for anything
+    else."""
     try:
-        data = json.loads(read_regular(inside(root, f"{folder}/{MANIFEST}"), MAX_TEXT_BYTES))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
+        info = path.lstat()
+    except OSError:
+        return 0
+    return info.st_size if (info.st_mode & _FILE_TYPE) == _REGULAR else 0
+
+
+def _one_name(name: object) -> bool:
+    return isinstance(name, str) and name not in ("", ".", "..") and "/" not in name
 
 
 def _declared_size(folder: Path, name: object) -> int:
-    """The size on disk of the file `name` below `folder`, looked up and never opened; 0 for one that is absent, not
-    a file or named by a path that leaves the folder."""
+    """The size of the file `name` below `folder`; 0 for a name that leaves the folder."""
     if not isinstance(name, str) or name.startswith("/") or ".." in name.split("/"):
         return 0
-    try:
-        info = (folder / name).lstat()
-    except OSError:
-        return 0
-    return info.st_size if (info.st_mode & 0o170000) == 0o100000 else 0
+    return _size(folder / name)
 
 
-def estimate(root: Path, label: str) -> Estimate | None:
-    """The estimate of the version `label`, from its manifest alone and the sizes of the files it lists, or None
-    when the manifest doesn't read, which leaves the call to the path that reports why."""
-    folder = f"{SEALED_ROOT}/versions/{label}"
-    manifest = _manifest_of(root, folder)
-    if manifest is None:
-        return None
+def _bundle_bytes(folder: Path) -> int:
+    """The bytes of the files below the check bundle `folder`, by their sizes on disk: no file is opened, and no link
+    is followed."""
+    total = 0
+    for directory, _folders, names in os.walk(folder, followlinks=False):
+        total += sum(_size(Path(directory) / name) for name in names)
+    return total
+
+
+def _estimate_of(root: Path, label: str, manifest: dict[str, Any]) -> Estimate | None:
     try:
-        packets = len(carried_checks(SEALED_ROOT, manifest))
+        carried = carried_checks(SEALED_ROOT, manifest)
     except (KeyError, TypeError):
         return None
     listed = manifest.get("files")
     names = listed if isinstance(listed, dict) else {}
-    declared = sum(_declared_size(root / folder, name) for name in names)
-    return Estimate(packets, declared)
+    declared = sum(_declared_size(root / SEALED_ROOT / "versions" / label, name) for name in names)
+    checks = root / SEALED_ROOT / "checks" / label
+    declared += sum(_bundle_bytes(checks / subject) for subject in carried if _one_name(subject))
+    return Estimate(len(carried), declared)
+
+
+def _version_manifest(root: Path, label: str) -> _Manifest | str:
+    return _read_manifest(root, f"{SEALED_ROOT}/versions/{label}/{MANIFEST}")
+
+
+def estimate(root: Path, label: str) -> Estimate | None:
+    """The estimate of the version `label`, from its manifest alone and the sizes of the files it lists and of the
+    files of its carried check bundles, or None when the manifest doesn't read, which leaves the call to the path
+    that reports why."""
+    manifest = _version_manifest(root, label)
+    return None if isinstance(manifest, str) else _estimate_of(root, label, manifest.data)
 
 
 # --- resolving the inputs ---------------------------------------------------------------------------------------
@@ -194,27 +262,62 @@ def _cited_bundles(label: str, manifest: dict[str, Any], record: Any) -> list[st
     return sorted(found)
 
 
-def _resolve_bundle(root: Path, bundle: str) -> tuple[list[str], str | None]:
-    """The project paths of the files the manifest of `bundle` lists, and why the packet doesn't resolve, if it
-    doesn't: a manifest that is absent or isn't a bundle manifest."""
-    manifest = _manifest_of(root, bundle)
-    if manifest is None:
-        return [], f"{bundle} has no manifest.json that reads"
-    listed = manifest.get("files")
-    if not isinstance(listed, dict):
-        return [], f"the manifest.json of {bundle} lists no files"
-    return [f"{bundle}/{name}" for name in sorted(listed) if isinstance(name, str)], None
+def _resolve_bundle(root: Path, bundle: str) -> _Manifest | str:
+    """The manifest of `bundle`, read once and checked against the bundle manifest contract, or why the packet
+    doesn't resolve."""
+    manifest = _read_manifest(root, f"{bundle}/{MANIFEST}")
+    if isinstance(manifest, str):
+        return manifest
+    found = contracts.violations("bundle-manifest", manifest.data)
+    if found:
+        return f"its {MANIFEST} breaks the bundle manifest contract at {found[0].pointer or '/'}"
+    return manifest
 
 
-def _unresolved(citation: str, reason: str) -> Finding:
-    fields = {
-        "code": INPUTS_UNRESOLVED,
-        "severity": Severity.error,
-        "path": f"{citation}/{MANIFEST}",
-        "message": f"The cited packet {citation} doesn't resolve before the start: {reason}.",
-        "action": _FIX_CITATIONS,
-    }
+def _finding(code: str, path: str, message: str, action: str) -> Finding:
+    """An error about the project file `path`, named by its path when a finding can hold it."""
+    where = {"path": path} if stampable(None, path) else {"subject": "evidence"}
+    fields = {"code": code, "severity": Severity.error, "message": message, "action": action, **where}
     return Finding.model_validate(fields)
+
+
+def _resolved(root: Path, bundles: list[str]) -> tuple[dict[str, _Manifest], list[Finding]]:
+    """The manifest of each of `bundles` that resolves, by bundle, and the finding of each that doesn't."""
+    read: dict[str, _Manifest] = {}
+    unresolved: list[Finding] = []
+    for bundle in bundles:
+        found = _resolve_bundle(root, bundle)
+        if isinstance(found, str):
+            message = f"The cited packet {bundle} doesn't resolve before the start: {found}."
+            unresolved.append(_finding(INPUTS_UNRESOLVED, f"{bundle}/{MANIFEST}", message, _FIX_CITATIONS))
+        else:
+            read[bundle] = found
+    return read, unresolved
+
+
+def _citations(record: Any) -> set[tuple[str, str]]:
+    """Each (bundle, manifest sha256) the ledger cites: its entries' bundles and its dispositions' producers."""
+    evidence = view(record)
+    bundles = [mapping(entry.get("bundle")) for entry in evidence.evidence]
+    producers = [mapping(disposition.get("producer")) for disposition in evidence.dispositions]
+    pairs = {(item.get("path"), item.get("manifest_sha256")) for item in bundles}
+    pairs |= {(item.get("bundle"), item.get("manifest_sha256")) for item in producers}
+    return {(path, sha) for path, sha in pairs if isinstance(path, str) and isinstance(sha, str)}
+
+
+def _mismatches(record: Any, read: dict[str, _Manifest]) -> list[Finding]:
+    """The ``evidence.hash_mismatch`` of each manifest the ledger cites with a sha256 its bytes don't have."""
+    found: list[Finding] = []
+    for bundle, cited in sorted(_citations(record)):
+        manifest = read.get(bundle)
+        actual = None if manifest is None else hashlib.sha256(manifest.raw).hexdigest()
+        if actual is not None and actual != cited:
+            path = f"{bundle}/{MANIFEST}"
+            message = (
+                f"The ledger cites {path} with sha256 {cited}, but it reads as {actual} before the start."
+            )
+            found.append(_finding(HASH_MISMATCH, path, message, _FIX_CITATIONS))
+    return found
 
 
 def _files_below(root: Path, folder: str) -> Iterator[str]:
@@ -225,10 +328,10 @@ def _files_below(root: Path, folder: str) -> Iterator[str]:
 
 
 def _reported_paths(root: Path, label: str, record: Any, listed: list[str], bundles: list[str]) -> list[str]:
-    """The path of every file the job may open: the record below design/, the version's folder and its checks
-    folder, the files the cited packets' manifests list, the ledger files, the files the ledger cites and the
-    sources folder."""
-    found: set[str] = set(listed)
+    """The path of every file the job may open: the record below design/ and its transaction generation, the
+    version's folder and its checks folder, the files the cited packets' manifests list, the ledger files, the files
+    the ledger cites and the sources folder."""
+    found: set[str] = {*listed, TXN_GENERATION}
     for folder in ("design", f"{SEALED_ROOT}/versions/{label}", f"{SEALED_ROOT}/checks/{label}"):
         found.update(_files_below(root, folder))
     found.update(_files_below(root, SOURCES_DIR))
@@ -237,26 +340,90 @@ def _reported_paths(root: Path, label: str, record: Any, listed: list[str], bund
     return sorted(found)
 
 
+@dataclass(frozen=True)
+class _Job:
+    """What the start hands the job: its own report, which holds the reported paths and the inputs the start read
+    for it, and the bytes of each manifest the start read, by resolved path."""
+
+    report: ToolReport
+    manifests: dict[Path, bytes]
+    fresh: frozenset[Path]
+
+
+def _handed(root: Path, job: ToolReport, manifests: list[_Manifest]) -> dict[Path, bytes]:
+    """Report each of `manifests` to `job` with the digest of its bytes, and give them by resolved path."""
+    top = root.resolve()
+    handed: dict[Path, bytes] = {}
+    for manifest in manifests:
+        where = inside(root, manifest.path)
+        job.pre_read_input(None, where.relative_to(top).as_posix(), data=manifest.raw)
+        handed[where] = manifest.raw
+    return handed
+
+
+def _other_manifests(root: Path, paths: list[str], read: set[str]) -> list[_Manifest]:
+    """Each sealed manifest among `paths` that isn't in `read` and reads, as a bundle no citation names holds one."""
+    sealed = (path for path in paths if path.startswith(f"{SEALED_ROOT}/") and path.endswith(f"/{MANIFEST}"))
+    found = (_read_manifest(root, path) for path in sealed)
+    return [manifest for manifest in found if isinstance(manifest, _Manifest) and manifest.path not in read]
+
+
+def _job_of(root: Path, call: CallState, paths: list[str], manifests: list[_Manifest]) -> _Job | Envelope:
+    """The job's report with every path of `paths` reported, `manifests` and the shipped table read into it; or the
+    refusal of a path a stamp can't name."""
+    job = ToolReport(call.context)
+    for path in paths:
+        job.reserve_input(path)
+    names = sorted(name for named, name in job.reserved if not stampable(named, name))
+    if names:
+        return unstampable(names)
+    others = _other_manifests(root, paths, {manifest.path for manifest in manifests})
+    handed = _handed(root, job, [*manifests, *others])
+    with reporting_packaged(job):
+        scope.shipped()  # the table the job reads, reported to its report before the start
+    return _Job(job, handed, frozenset({inside(root, TXN_GENERATION)}))
+
+
+def _prepared(call: CallState, root: Path, label: str, version: _Manifest) -> _Job | Envelope:
+    """The job of the version `label`, whose manifest the start read as `version`, or the call's refusal."""
+    try:
+        record = read_record(root).record()
+    except RecordError as failure:
+        return _failed(failure.findings())
+    bundles = _cited_bundles(label, version.data, record)
+    read, unresolved = _resolved(root, bundles)
+    if unresolved:
+        return _refused(unresolved, "a cited packet doesn't resolve, so no job started")
+    mismatched = _mismatches(record, read)
+    if mismatched:
+        return _refused(
+            mismatched, "a cited packet manifest isn't the one the ledger cites, so no job started"
+        )
+    listed = [f"{bundle}/{name}" for bundle, found in read.items() for name in sorted(found.data["files"])]
+    paths = _reported_paths(root, label, record, listed, bundles)
+    return _job_of(root, call, paths, [version, *read.values()])
+
+
 # --- the body's choice ------------------------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class JobPath:
     """The body's choice of path. `envelope` is the call's answer when the job path ends it (`pending`, or a refusal
-    before any start), and None when the assessment runs in the call. `started` is whether a job runs: the body then
-    reports none of the reads that resolved it."""
+    before any start), and None when the assessment runs in the call."""
 
     envelope: Envelope | None = None
-    started: bool = False
 
 
 SYNC = JobPath()
 
 
-def _refused(findings: list[Finding], reason: str) -> Envelope:
-    action = EnvelopeNextAction(tool=_TOOL, arguments={}, reason=_FIX_CITATIONS, needs_user=False)
+def _refused(
+    findings: list[Finding], reason: str, action: str = _FIX_CITATIONS, *, user: bool = False
+) -> Envelope:
+    step = EnvelopeNextAction(tool=_TOOL, arguments={}, reason=action, needs_user=user)
     return build(
-        ResultParts(status=EnvelopeStatus.refused, findings=findings, reason=reason, next_actions=[action])
+        ResultParts(status=EnvelopeStatus.refused, findings=findings, reason=reason, next_actions=[step])
     )
 
 
@@ -265,6 +432,39 @@ def _failed(findings: list[Finding]) -> Envelope:
         tool="record.validate", arguments={}, reason="fix the named findings", needs_user=False
     )
     return build(ResultParts(status=EnvelopeStatus.error, findings=findings, next_actions=[action]))
+
+
+def unstampable(names: list[str]) -> Envelope:
+    """The refusal of an assessment that read, or would read, the files `names` (contained project paths), whose
+    names a provenance stamp can't hold: nothing is credited, so no stamp leaves out a credited file."""
+    findings = [
+        Finding.model_validate(
+            {
+                "code": INPUT_UNSTAMPABLE,
+                "severity": Severity.error,
+                "subject": "evidence",
+                "message": f"The assessment reads the file {ascii(name)}, whose name a provenance stamp can't hold, "
+                "so nothing is credited.",
+                "action": _RENAME,
+            }
+        )
+        for name in names
+    ]
+    return _refused(findings, "an input's name can't be stamped, so nothing is credited", _RENAME, user=True)
+
+
+def _job_unavailable() -> Envelope:
+    message = "The version is over the job threshold, so it is assessed only as a job, and this surface runs no jobs."
+    finding = Finding.model_validate(
+        {
+            "code": JOB_UNAVAILABLE,
+            "severity": Severity.error,
+            "subject": "evidence",
+            "message": message,
+            "action": _JOBS,
+        }
+    )
+    return _refused([finding], "the assessment needs a job, and no job service runs", _JOBS, user=True)
 
 
 def choose_path(  # noqa: PLR0913 - the call, the version, the thresholds' port and the two ways to finish
@@ -276,61 +476,49 @@ def choose_path(  # noqa: PLR0913 - the call, the version, the thresholds' port 
     make: Callable[[EvidenceAssessment], Envelope],
 ) -> JobPath:
     """The path of the call for the resolved version `label`: the assessment in the call (``SYNC``) when the manifest
-    is under both thresholds or no job service runs, else the job path as the module describes."""
+    is under both thresholds, else the job path as the module describes."""
     root = call.context.project_root
     assert root is not None  # the caller checked
-    expected = estimate(root, label)
+    version = _version_manifest(root, label)
+    if isinstance(version, str):
+        return SYNC
+    expected = _estimate_of(root, label, version.data)
     if expected is None or not expected.over_threshold:
         return SYNC
-    try:
-        record = read_record(root).record()
-    except RecordError as failure:
-        return JobPath(_failed(failure.findings()))
-    manifest = _manifest_of(root, f"{SEALED_ROOT}/versions/{label}") or {}
-    bundles = _cited_bundles(label, manifest, record)
-    listed: list[str] = []
-    unresolved: list[Finding] = []
-    for bundle in bundles:
-        files, reason = _resolve_bundle(root, bundle)
-        listed += files
-        if reason is not None:
-            unresolved.append(_unresolved(bundle, reason))
-    if unresolved:
-        return JobPath(_refused(unresolved, "a cited packet doesn't resolve, so no job started"))
-    for path in _reported_paths(root, label, record, listed, bundles):
-        call.report.reserve_input(path)
-    return _started(call, label, jobs, today, make)
+    job = _prepared(call, root, label, version)
+    if isinstance(job, Envelope):
+        return JobPath(job)
+    return _started(call, label, job, jobs, (today, make))
 
 
 def _started(
     call: CallState,
     label: str,
+    job: _Job,
     jobs: JobServicePort,
-    today: Callable[[], date],
-    make: Callable[[EvidenceAssessment], Envelope],
+    finish: tuple[Callable[[], date], Callable[[EvidenceAssessment], Envelope]],
 ) -> JobPath:
     assert call.arguments is not None  # the body runs only on validated arguments
     root = call.context.project_root
     assert root is not None
-    work = _Assessing(root, label, call.report, today, make, contextvars.copy_context())
+    work = _Assessing(root, label, job, *finish, contextvars.copy_context())
     start = JobStart(
         tool=_TOOL,
         arguments=call.arguments,
         spec=WorkSpec(kind=JOB_KIND, launcher=work.launch),
-        finaliser=call.job_finaliser(),
+        finaliser=call.job_finaliser(job.report),
     )
     try:
         outcome = jobs.run(lambda service: start_job(service, start))
     except JobServiceUnavailable:
-        return SYNC  # no job thread runs in this process: the assessment runs in the call
+        return JobPath(_job_unavailable())  # FR-044: over the threshold the assessment never runs in the call
     if isinstance(outcome, Refused):
         findings = [outcome.finding]
         refusal = build(
             ResultParts(status=outcome.status, findings=findings, next_actions=list(outcome.next_actions))
         )
         return JobPath(refusal)
-    pending = build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
-    return JobPath(pending, started=isinstance(outcome, Started))
+    return JobPath(build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle)))
 
 
 # --- the job ----------------------------------------------------------------------------------------------------
@@ -350,26 +538,45 @@ def _unreported(error: InputNotReserved) -> bytes:
         "severity": Severity.error,
         "message": "The job opened a file its starting call didn't report before the start, so nothing is credited.",
         "action": "run evidence.assess again",
-        "path": error.path,
+        **({"path": error.path} if stampable(None, error.path) else {"subject": "evidence"}),
     }
     return _report([Finding.model_validate(fields).model_dump(mode="json", exclude_none=True)])
 
 
+@contextmanager
+def _declared_packaged(report: ToolReport) -> Iterator[None]:
+    """Refuse, as ``InputNotReserved`` once the block ends, each packaged file the block loads that `report` doesn't
+    hold with the digest it was loaded at: the start reports each one the job reads."""
+    seen: set[tuple[Path, str]] = set()
+    with observing_packaged(lambda path, sha256: seen.add((path, sha256))):
+        yield
+    package = report.context.package_root
+    if package is None:
+        return  # nothing is stamped under the package root, and the start's report holds the refusal
+    top = package.resolve()
+    held = {(item.path, item.sha256) for item in report.inputs if item.root is NamedRoot.package}
+    for path, sha256 in sorted(seen):
+        real = path.resolve()
+        name = real.relative_to(top).as_posix() if real.is_relative_to(top) else real.name
+        if (name, sha256) not in held:
+            raise InputNotReserved(name)
+
+
 class _Assessing:
-    """The work of one job: the assessment of `label`, read through the report's opener."""
+    """The work of one job: the assessment of `label`, read through the opener of the job's own report."""
 
     def __init__(  # noqa: PLR0913 - what the job needs of the call, each its own argument
         self,
         root: Path,
         label: str,
-        report: ToolReport,
+        job: _Job,
         today: Callable[[], date],
         make: Callable[[EvidenceAssessment], Envelope],
         context: contextvars.Context,
     ) -> None:
         self._root = root
         self._label = label
-        self._report = report
+        self._job = job
         self._today = today
         self._make = make
         self._context = context
@@ -385,16 +592,19 @@ class _Assessing:
         return work
 
     def run(self) -> tuple[bytes | None, int]:
-        """The job's output and exit status. The shipped table's read is reported, the project's by the opener."""
-        once = _ReadOnce(self._report)
+        """The job's output and exit status. However it ends, an input not read to its end leaves the stamp out, and
+        the job's report is frozen, which lets the finaliser stamp from it."""
+        report = self._job.report
+        once = _ReadOnce(report, self._job)
         try:
-            with reporting_packaged(self._report), serving(once.open):
-                output = self._output()
+            with _declared_packaged(report), serving(once.open):
+                return self._output()
         except InputNotReserved as error:
             return _unreported(error), _WORKER_FAILED
-        if not once.all_read_to_the_end():
-            self._report.unstampable = _NOT_ENDED
-        return output
+        finally:
+            if not once.all_read_to_the_end():
+                report.unstampable = _NOT_ENDED
+            report.freeze()
 
     def _output(self) -> tuple[bytes | None, int]:
         try:
@@ -440,13 +650,16 @@ class _Keeping(BufferedIOBase):
 
 
 class _ReadOnce:
-    """The opener of a job: each file is read through the step interface once. A file of up to the text cap that was
-    read to its end is served again from the bytes first read, so the record, the inventory and the stamp all name the
-    one reading even when the file changes during the job; a larger file is opened again."""
+    """The opener of a job: each file is read through the step interface once. A manifest the start read is served
+    from the bytes the start read and handed over, and never opened. A file of up to the text cap that was read to its
+    end is served again from the bytes first read, so the record, the inventory and the stamp all name the one
+    reading even when the file changes during the job; a larger file is opened again. A `fresh` file, the record's
+    transaction generation, is opened each time, so a write during the job still shows to the record reader."""
 
-    def __init__(self, report: ToolReport) -> None:
+    def __init__(self, report: ToolReport, job: _Job) -> None:
         self._report = report
-        self._kept: dict[Path, bytes] = {}
+        self._kept: dict[Path, bytes] = dict(job.manifests)
+        self._fresh = job.fresh
         self._opened: list[InputHandle] = []
 
     def open(self, path: Path) -> BufferedIOBase:
@@ -455,6 +668,8 @@ class _ReadOnce:
             return BytesIO(kept)
         handle = self._report.open_reserved(path)
         self._opened.append(handle)
+        if path in self._fresh:
+            return handle
         return _Keeping(handle, lambda data: self._kept.update({path: data}), MAX_TEXT_BYTES)
 
     def all_read_to_the_end(self) -> bool:

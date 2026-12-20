@@ -41,7 +41,9 @@ from benchhand_core.jobs.work import BoundedLog
 from benchhand_core.middleware import CallContext, Envelope, InputHandle, Surface, ToolReport, build_chain
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.record import documents
 from benchhand_core.record.evidence import scope
+from benchhand_core.record.store import TXN_GENERATION, save_document_text
 from benchhand_core.tools import evidence_job
 from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
 from job_support import wait_until
@@ -217,9 +219,21 @@ def sha(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+SHIPPED_PACKETS = evidence_job.JOB_THRESHOLD_PACKETS
+SHIPPED_BYTES = evidence_job.JOB_THRESHOLD_BYTES
+
+
+def sync_call(root: Path, tool: str = ASSESS, arguments: Any = JOB_ARGUMENTS) -> Envelope:
+    """The call that runs in the call: the shipped thresholds, which the version is under, and no job service."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(evidence_job, "JOB_THRESHOLD_PACKETS", SHIPPED_PACKETS)
+        patch.setattr(evidence_job, "JOB_THRESHOLD_BYTES", SHIPPED_BYTES)
+        return call(root, tool, arguments)
+
+
 def assessed_sync(root: Path, arguments: Any = JOB_ARGUMENTS) -> dict[str, Any]:
-    """The payload of the call that runs in the call: no job service, so the assessment is never started as a job."""
-    result = call(root, ASSESS, arguments)
+    """The payload of the call that runs in the call: under the shipped thresholds, so no job is started."""
+    result = sync_call(root, ASSESS, arguments)
     assert result.status is EnvelopeStatus.ok, [found.message for found in result.findings]
     return wire(result)["payload"]
 
@@ -351,11 +365,23 @@ def test_a_version_under_both_thresholds_runs_in_the_call(
     assert recording.starts == []
 
 
-@pytest.mark.usefixtures("job_threshold")
-def test_with_no_job_service_a_large_version_is_assessed_in_the_call(lamp_arm: Path) -> None:
+@pytest.mark.parametrize("threshold", ["JOB_THRESHOLD_PACKETS", "JOB_THRESHOLD_BYTES"])
+def test_with_no_job_service_a_version_over_either_threshold_is_refused_not_assessed_in_the_call(
+    lamp_arm: Path, opened: list[Path], monkeypatch: pytest.MonkeyPatch, threshold: str
+) -> None:
     sealed(lamp_arm)
     packet_with_a_ledger_entry(lamp_arm)
-    assert assessed_sync(lamp_arm)["version"] == "v1"
+    monkeypatch.setattr(evidence_job, threshold, 0)
+    before = len(opened)
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS)
+
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result) == ["evidence.job_unavailable"]
+    assert result.payload is None
+    assert result.next_actions and result.next_actions[0].needs_user
+    read = opened_names(opened[before:], lamp_arm)
+    assert not {name for name in read if name.endswith("/result.json")}, "a payload was read in the call"
 
 
 @pytest.mark.usefixtures("job_threshold")
@@ -383,9 +409,11 @@ def test_the_stamp_lists_exactly_the_files_the_job_opens_each_reported_before_th
     pending = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
     start = started(recording)
     reserved = start.finaliser.report.reserved  # type: ignore[attr-defined]
-    assert pending.provenance is not None
-    assert reported(pending) == {}, (
-        "the starting call stamps no input: the job's stamp holds what the job read"
+    version_manifest = ".benchhand/sealed/versions/v1/manifest.json"
+    cad_manifest = f"{CAD_BUNDLE}/manifest.json"
+    table = ("package", "benchhand_core/record/evidence/data/service-scope.yaml")
+    assert {(None, LEDGER), (None, version_manifest), (None, cad_manifest)} <= reported(pending).keys(), (
+        "the starting call stamps what it read to resolve the job's inputs"
     )
     before = len(opened)
 
@@ -393,7 +421,11 @@ def test_the_stamp_lists_exactly_the_files_the_job_opens_each_reported_before_th
 
     top = lamp_arm.resolve()
     opens = observed(opened[before:], lamp_arm)
-    assert ended.stamped.keys() == opens
+    handed = {(None, version_manifest), (None, cad_manifest), table}
+    assert not handed & opens, "the job opens no manifest the start read, nor the table it reported"
+    assert ended.stamped.keys() == opens | handed
+    for _root, path in handed - {table}:
+        assert ended.stamped[(None, path)] == sha((lamp_arm / path).read_bytes())
     assert {
         (None, "design/manufacturing/evidence.yaml"),
         (None, ".benchhand/sealed/checks/v1/cad/result.json"),
@@ -553,7 +585,7 @@ def test_a_digest_that_cannot_form_gives_the_same_findings_on_both_paths(
     lamp_arm: Path, recording: RecordingService, tmp_path: Path, refusal: str
 ) -> None:
     carried_refused_packet(lamp_arm, refusal)
-    sync = call(lamp_arm, ASSESS, JOB_ARGUMENTS)
+    sync = sync_call(lamp_arm)
     call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
 
     ended = run_job(started(recording), tmp_path)
@@ -662,3 +694,178 @@ def test_an_input_the_job_read_only_in_part_leaves_the_result_unstamped_rather_t
 
     assert "provenance" not in ended.result
     assert "chain.provenance.not_stamped" in [found["code"] for found in ended.result["findings"]]
+
+
+@pytest.mark.usefixtures("job_threshold")
+def test_an_input_read_in_part_before_an_unreported_file_leaves_the_failed_result_unstamped(
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    bundle = lamp_arm / CAD_BUNDLE
+    result = bundle / "result.json"
+    result.write_text(result.read_text(encoding="utf-8") + " " * (4 * 1024 * 1024 + 1), encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=sha(manifest_of(lamp_arm).read_bytes()))
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    extra = lamp_arm / ".benchhand/sealed/checks/v1/extra"  # listed after cad, so read after its partial read
+    extra.mkdir(parents=True)
+    (extra / "result.json").write_text("{}", encoding="utf-8")
+    seal_check(extra, version_manifest_sha256=sha(manifest_of(lamp_arm).read_bytes()))
+
+    ended = run_job(started(recording), tmp_path)
+
+    found = [found["code"] for found in ended.result["findings"]]
+    assert "evidence.input_unreported" in found
+    assert "provenance" not in ended.result, (
+        "a partial digest is never stamped, on this end of the job either"
+    )
+    assert "chain.provenance.not_stamped" in found
+
+
+# --- what the start checks (FR-044) ---------------------------------------------------------------------------
+
+
+def sources_link_to_a_backslash_name(root: Path) -> str:
+    """A file with a backslash in its name, inside the project, and a normal-named link to it in the sources folder,
+    whose bytes the inventory hashes under the link's name. The name of the file the link leads to."""
+    target = root / "design/docs/odd\\name.txt"
+    target.write_text("a datasheet kept under an odd name\n", encoding="utf-8")
+    link = root / "design/manufacturing/sources/linked.txt"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(target)
+    return target.relative_to(root).as_posix()
+
+
+def test_a_source_linked_to_a_backslash_name_gets_no_digest_on_the_sync_path(lamp_arm: Path) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    name = sources_link_to_a_backslash_name(lamp_arm)
+
+    result = sync_call(lamp_arm)
+
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result)[0] == "evidence.input_unstampable"
+    assert ascii(name) in result.findings[0].message
+    assert result.payload is None
+    assert "evidence_sha256" not in json.dumps(wire(result)), "no digest"
+
+
+@pytest.mark.usefixtures("job_threshold")
+def test_a_source_linked_to_a_backslash_name_gets_no_digest_on_the_job_path_and_no_job_starts(
+    lamp_arm: Path, recording: RecordingService
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    sources_link_to_a_backslash_name(lamp_arm)
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result) == ["evidence.input_unstampable"]
+    assert "evidence_sha256" not in json.dumps(wire(result))
+    assert recording.starts == []
+
+
+@pytest.mark.usefixtures("job_threshold")
+def test_a_cited_manifest_that_breaks_its_contract_refuses_the_call_before_any_job_starts(
+    lamp_arm: Path, recording: RecordingService
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    manifest = lamp_arm / CAD_BUNDLE / "manifest.json"
+    data = json.loads(manifest.read_text(encoding="utf-8"))
+    data["files"]["result.json"] = "not a sha256"  # still an object of files, so only the contract refuses it
+    manifest.write_text(json.dumps(data), encoding="utf-8")
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result) == ["evidence.inputs_unresolved"]
+    assert result.findings[0].path == f"{CAD_BUNDLE}/manifest.json"
+    assert "contract" in result.findings[0].message
+    assert recording.starts == []
+
+
+@pytest.mark.usefixtures("job_threshold")
+def test_a_ledger_citing_a_manifest_by_another_sha256_refuses_the_call_before_any_job_starts(
+    lamp_arm: Path, recording: RecordingService
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    cite_bundle_in_ledger(lamp_arm, CAD_BUNDLE)  # cited with the sha256 e...e
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result) == ["evidence.hash_mismatch"]
+    assert result.findings[0].path == f"{CAD_BUNDLE}/manifest.json"
+    assert "e" * 64 in result.findings[0].message
+    assert [action.reason for action in result.next_actions] == ["fix the named citations"]
+    assert recording.starts == []
+
+
+def test_a_carried_check_member_over_256_mib_routes_to_the_job_unread(
+    lamp_arm: Path, recording: RecordingService, opened: list[Path]
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    big = lamp_arm / CAD_BUNDLE / "scan.bin"
+    with big.open("wb") as handle:
+        handle.truncate(256 * 1024 * 1024 + 1)  # sparse: no byte of it is written
+    before = len(opened)
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.pending
+    assert len(recording.starts) == 1
+    read = opened_names(opened[before:], lamp_arm)
+    assert f"{CAD_BUNDLE}/scan.bin" not in read
+    assert f"{CAD_BUNDLE}/result.json" not in read
+
+
+# --- the job's reads ----------------------------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("job_threshold")
+def test_after_a_completed_record_write_the_same_record_gives_the_same_payload_on_both_paths(
+    lamp_arm: Path, recording: RecordingService, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    product = (lamp_arm / documents.PRODUCT.path).read_text(encoding="utf-8")
+    save_document_text(lamp_arm, documents.PRODUCT, product + "# noted after the seal\n")
+    assert (lamp_arm / TXN_GENERATION).is_file(), "the write left its generation"
+    sync = assessed_sync(lamp_arm)
+
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    ended = run_job(started(recording), tmp_path)
+
+    assert ended.status is JobStatus.succeeded, ended.result.get("findings")
+    assert ended.payload == sync
+    assert (None, TXN_GENERATION) in ended.stamped
+
+
+@pytest.mark.usefixtures("job_threshold")
+def test_a_carried_manifest_replaced_after_the_start_does_not_change_the_jobs_digest(
+    lamp_arm: Path, recording: RecordingService, opened: list[Path], tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    manifest = lamp_arm / CAD_BUNDLE / "manifest.json"
+    first = manifest.read_bytes()
+    before = assessed_sync(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+    # another valid manifest, bound to the same version and listing the same files, that no citation names
+    seal_check(
+        lamp_arm / CAD_BUNDLE, version_manifest_sha256=sha(manifest_of(lamp_arm).read_bytes()), note="x"
+    )
+    assert manifest.read_bytes() != first
+    assert assessed_sync(lamp_arm) != before, "the replacement changes the digest of a fresh assessment"
+    opens = len(opened)
+
+    ended = run_job(start, tmp_path)
+
+    assert ended.payload == before, "the job assesses the manifest the start read"
+    assert ended.stamped[(None, f"{CAD_BUNDLE}/manifest.json")] == sha(first)
+    assert manifest.resolve() not in opened[opens:], "the job never opens a manifest the start read"

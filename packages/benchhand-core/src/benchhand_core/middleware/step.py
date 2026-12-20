@@ -389,6 +389,16 @@ class ToolReport:
         return copied
 
 
+def stampable(root: NamedRoot | None, path: str) -> bool:
+    """Whether a provenance stamp can name the input at the contained relative path ``path`` under ``root`` (None for
+    the project): whether its input entry meets the contract. A project path with a backslash, which POSIX allows in a
+    name, is one it can't, so a tool that credits such a file would give a stamp that leaves it out."""
+    wire: JsonObject = {"path": path, "sha256": "0" * 64}
+    if root is not None:
+        wire["root"] = root.value
+    return not violations(INPUT_DEF, wire)
+
+
 def _given_digest(data: bytes | None, sha256: str | None) -> str:
     """The digest of an input read before the call: of ``data``, or ``sha256`` once it meets the contract."""
     if (data is None) == (sha256 is None):
@@ -441,18 +451,23 @@ class CallState:
     findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
     keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
-    make_job_finaliser: Callable[[CallState], ResultFinaliser] | None = field(default=None, repr=False)
+    make_job_finaliser: Callable[[CallState, ToolReport | None], ResultFinaliser] | None = field(
+        default=None, repr=False
+    )
     """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
     reply: ReplyBound | None = field(default=None, repr=False)
     """The store and the size of the reply the chain sends, which the chain sets; None outside a chain."""
 
-    def job_finaliser(self) -> ResultFinaliser:
+    def job_finaliser(self, report: ToolReport | None = None) -> ResultFinaliser:
         """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It
         holds this call's context, descriptor, arguments digest and report, and runs the chain's outbound steps and
-        commit on the job's result once the job ends (FR-062). Raises ``RuntimeError`` outside a chain's body."""
+        commit on the job's result once the job ends (FR-062). With `report`, the job's own report, the finaliser
+        stamps the result from it and not from this call's: the job fills it, and freezes it when it ends, so the
+        chain's freeze of this call's report as the body returns can't fix a digest the job is still reading.
+        Raises ``RuntimeError`` outside a chain's body."""
         if self.make_job_finaliser is None:
             raise RuntimeError("only a call inside a chain can start a job")
-        return self.make_job_finaliser(self)
+        return self.make_job_finaliser(self, report)
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The

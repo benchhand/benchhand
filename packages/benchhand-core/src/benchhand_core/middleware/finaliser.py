@@ -30,8 +30,9 @@ against the tool's output schema. The finaliser refuses these cases, each with s
 
 Every refusal still takes the outbound and commit passes, so it is validated, stamped and audited with the job id.
 A step that fails in those passes gives the outcome of FR-061's table, as on any call, so ``finalise`` doesn't
-raise. The stamp comes from the starting call's report as frozen when its body returned. When the body hasn't
-returned yet, the result has no stamp and carries ``chain.provenance.not_stamped``."""
+raise. The stamp comes from the starting call's report as frozen when its body returned, or from the job's own
+report as the job froze it when it ended, when the body gave one. When that report isn't frozen yet, the result has
+no stamp and carries ``chain.provenance.not_stamped``."""
 
 from __future__ import annotations
 
@@ -69,22 +70,26 @@ class ChainResultFinaliser:
     returns the first call's bytes and runs nothing. The job service drops the finaliser once it has kept the
     result, so those bytes aren't held in memory after the file is written (bhn-3rzy)."""
 
-    def __init__(self, start: CallState, finish: FinalisePass) -> None:
-        """The finaliser of the job the body of ``start`` starts, over the chain's ``finish`` pass. Raises
-        ``RuntimeError`` for a call with no descriptor or no validated arguments, whose body never runs."""
+    def __init__(self, start: CallState, finish: FinalisePass, report: ToolReport | None = None) -> None:
+        """The finaliser of the job the body of ``start`` starts, over the chain's ``finish`` pass. With
+        ``report``, the job's own report, the result is stamped from it and not from ``start``'s (as
+        ``CallState.job_finaliser`` says). Raises ``RuntimeError`` for a call with no descriptor or no validated
+        arguments, whose body never runs."""
         if start.descriptor is None or start.arguments is None:
             raise RuntimeError("only a call whose arguments passed validation can start a job")
         self._descriptor = start.descriptor.model_copy(deep=True)
         self._context = start.context
         self._arguments_sha256 = arguments_digest(start.arguments, self._descriptor.idempotency_key)
-        self._report = start.report  # the live report, which the chain freezes as the body returns
+        # the live report, which the chain freezes as the body returns, or the job's, which the job freezes as it ends
+        self._report = start.report if report is None else report
         self._finish = finish
         self._kept: dict[str, bytes] = {}
 
     @property
     def report(self) -> ToolReport:
-        """The starting call's live report, which holds the inputs reported before the start (``reserve_input``) and
-        takes the inputs the job opens after it (``open_reserved``)."""
+        """The live report the result is stamped from: the starting call's, or the job's own when the body gave one,
+        which holds the inputs reported before the start (``reserve_input``) and takes the inputs the job opens after
+        it (``open_reserved``)."""
         return self._report
 
     def finalise(self, finished: FinishedJob) -> bytes:
@@ -124,7 +129,7 @@ class ChainResultFinaliser:
         return digest == self._arguments_sha256
 
     def _held_report(self) -> ToolReport:
-        """A copy of the starting call's report, marked unstampable while it isn't frozen."""
+        """A copy of the held report, marked unstampable while it isn't frozen."""
         report = copy.deepcopy(self._report)
         if not self._report.frozen:
             report.unstampable = NOT_RETURNED

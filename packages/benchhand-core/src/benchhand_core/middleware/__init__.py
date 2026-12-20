@@ -36,6 +36,7 @@ from benchhand_core.middleware.step import (
     Surface,
     ToolReport,
     ValidationStep,
+    stampable,
 )
 from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, TelemetryRecord
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
@@ -104,4 +105,5 @@ __all__ = [
     "ValidationStep",
     "build_chain",
     "parse_arguments",
+    "stampable",
 ]

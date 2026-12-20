@@ -25,19 +25,22 @@ guideline sets not read, as the recheck stamp does, and the sealed history under
 record-migration flag doesn't reach a tool body yet). It changes nothing.
 
 ``evidence.assess`` runs in the call, or, for a version whose manifest lists over 200 packets or 256 MiB of declared
-bytes, as a job that the call answers ``pending`` (``evidence_job``). The version is resolved once, before the path is
+and carried bytes, as a job that the call answers ``pending`` (``evidence_job``). The version is resolved once, before the path is
 chosen, and both paths assess it.
 
 Every file the call read is reported to the chain (FR-045): the record's, the packet manifests and payloads and the
 ledger, which the readers open through ``storage.inside``, and the shipped service-class table, under the ``package``
-root, by the digest of the bytes its cached load parsed. A call that starts a job reports the paths the job may open
-and none of what it read to resolve them: the job's stamp holds what the job read."""
+root, by the digest of the bytes its cached load parsed. A call that starts a job reports what it read to resolve the
+job's inputs; the job's own stamp holds what the job read. An assessment in the call that read a file whose name a
+stamp can't hold (a project path with a backslash, which a link can lead to) is refused with
+``evidence.input_unstampable`` and credits nothing, as the job path refuses such a file before the start."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
+from pathlib import Path
 
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.common.finding_schema import FindingArgument
@@ -59,7 +62,7 @@ from benchhand_core.record.finding import Severity, argument
 from benchhand_core.record.store import read_record
 from benchhand_core.storage.labels import check_label_collisions, published_labels
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.tools.evidence_job import SYNC, JobPath, choose_path
+from benchhand_core.tools.evidence_job import SYNC, JobPath, choose_path, unstampable
 from benchhand_core.tools.ports import JobServicePort, NoJobService
 from benchhand_core.tools.reads import Reads
 
@@ -183,6 +186,30 @@ def _path(
     return choose_path(call, label, jobs=jobs, today=today, make=tool.make)
 
 
+@dataclass(frozen=True)
+class _Run:
+    """What a call's answer is worked out from beside the call: the tool, its clock and job port, and its reads."""
+
+    tool: _Tool
+    today: Callable[[], date]
+    jobs: JobServicePort
+    reads: Reads
+
+
+def _answer(run: _Run, call: CallState, root: Path, named: str | None) -> Envelope:
+    """The call's answer: a refusal, the start of a job, or the assessment in the call. An assessment in the call that
+    read a file a stamp can't name is refused, and credits nothing."""
+    label = _version(run.tool, ProjectLayout(root), named)
+    if isinstance(label, Envelope):
+        return label
+    chosen = _path(run.tool, call, label, run.today, run.jobs)
+    if chosen.envelope is not None:
+        return chosen.envelope
+    assessed = _assessed(run.tool, call, label, run.today())
+    names = run.reads.unstampable()
+    return unstampable(names) if names else assessed
+
+
 def _body(tool: _Tool, today: Callable[[], date], jobs: JobServicePort) -> ToolBody:
     def body(call: CallState) -> Envelope:
         arguments = call.input
@@ -193,20 +220,12 @@ def _body(tool: _Tool, today: Callable[[], date], jobs: JobServicePort) -> ToolB
             return _failed(
                 [_subject_finding(NO_PROJECT, "project", _NO_PROJECT, _OPEN)], _action("project.open", _OPEN)
             )
-        reads, started = Reads(call.report), False
+        run = _Run(tool, today, jobs, Reads(call.report))
         try:
-            with reads.watching():
-                label = _version(tool, ProjectLayout(root), arguments.version)
-                if isinstance(label, Envelope):
-                    return label
-                chosen = _path(tool, call, label, today, jobs)
-                started = chosen.started
-                if chosen.envelope is not None:
-                    return chosen.envelope
-                return _assessed(tool, call, label, today())
+            with run.reads.watching():
+                return _answer(run, call, root, arguments.version)
         finally:
-            if not started:  # a job's stamp holds what the job read, not what resolved its inputs
-                reads.report()
+            run.reads.report()  # a call that starts a job reports what it read; the job's own stamp, what the job did
 
     return body
 
@@ -265,7 +284,7 @@ def evidence_assess_body(
     today: Callable[[], date] = date.today, jobs: JobServicePort | None = None
 ) -> ToolBody:
     """The body of ``evidence.assess``; `today` judges the ledger's ``valid_until``. A version over the job threshold
-    runs as a job of `jobs`; with no job service the assessment runs in the call."""
+    runs as a job of `jobs`; with no job service it is refused with ``evidence.job_unavailable``."""
     tool = _Tool(ASSESS_TOOL, "EvidenceAssessInput", _assess_envelope, job=True)
     return _body(tool, today, jobs or NoJobService())
 

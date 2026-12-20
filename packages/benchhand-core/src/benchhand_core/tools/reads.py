@@ -19,7 +19,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from benchhand_core.middleware import CallState, InputOutsideRoots, NamedRoot, ToolReport
+from benchhand_core.middleware import CallState, InputOutsideRoots, NamedRoot, ToolReport, stampable
 from benchhand_core.storage.observed import Observer, observing, observing_packaged
 
 __all__ = ["Reads", "reporting", "reporting_packaged"]
@@ -51,6 +51,16 @@ class Reads:
         """Keep each file the calls inside the block read."""
         with observing(_collector(self._project)), observing_packaged(_collector(self._packaged)):
             yield
+
+    def unstampable(self) -> list[str]:
+        """The contained name of each project file kept that a provenance stamp can't name (``stampable``), sorted:
+        a body that credits what it read refuses such a read rather than give a stamp that leaves it out."""
+        root = self._report.context.project_root
+        if root is None:
+            return []
+        top = root.resolve()
+        names = {path.relative_to(top).as_posix() for path in self._project if path.is_relative_to(top)}
+        return sorted(name for name in names if not stampable(None, name))
 
     def report(self) -> None:
         """Report each file kept, a path with each distinct sha256 read, in path order, the project's files first.
