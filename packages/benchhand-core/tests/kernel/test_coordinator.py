@@ -2,37 +2,45 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A build's job kinds (spec 016, FR-060, FR-061; research R16, R18), against spec 004's real job service and
-spec 011's real chain.
+"""A build's job kinds and its coordinator (spec 016, FR-016, FR-057, FR-058, FR-060 to FR-062, FR-064, FR-067,
+FR-071; research R16, R18), against spec 004's real job service, spec 011's real chain and spec 010's real host.
 
 ``model/build``, ``kernel/build_parts`` and ``kernel/build_assemble`` are own-tool kinds, so ``jobs.start`` refuses
 each and journals nothing. ``kernel.jobs.child_start`` checks a child's stage, parent and provider before anything
 is journaled, and the journal holds each start's arguments as its caller gave them. A child's recovery action is its
 parent's ``model.build`` call, read from the parent's row, and after a restart each interrupted job of a build
 offers that call. The two private descriptors
-are in the internal registry, which no surface's view or dispatch reaches. The parent's work here is an in-process
-stand-in that runs until the test ends it: the build coordinator that is the real work is spec 016's next task."""
+are in the internal registry, which no surface's view or dispatch reaches. The first tests run the parent's work as
+an in-process stand-in that runs until the test ends it; the rest run the build coordinator against two fake
+kernel providers (``build_bench``)."""
 
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import os
 import signal
 import subprocess
 import sys
 import textwrap
+import threading
+import time
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import ExitStack
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.kernel.coordinator as coordinator_module
+import benchhand_core.providers.deadlines as deadlines_module
 import pytest
 from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobStatus, ProcessIdentity
 from benchhand_contracts.models.jobs.tools_schema import JobStartInput
+from benchhand_contracts.models.kernel.build_jobs_schema import BuildJobResult
 from benchhand_core.jobs import (
     JobKinds,
     JobService,
@@ -43,6 +51,7 @@ from benchhand_core.jobs import (
     WorkSpec,
     start_kind_job,
 )
+from benchhand_core.kernel.coordinator import BuildOrder, Pending, Waited, estimate_seconds
 from benchhand_core.kernel.jobs import (
     ASSEMBLE_KIND,
     PARENT_KIND,
@@ -53,8 +62,13 @@ from benchhand_core.kernel.jobs import (
 )
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.middleware import findings as codes
+from benchhand_core.storage.staging import BuildWriter
 from job_support import EMPTY_RESULT, rows, wait_until
+from jsonschema import Draft202012Validator
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
+
+from kernel.build_bench import BUILD_CALL as BENCH_CALL
+from kernel.build_bench import INPUTS, Bench, order, stored_part
 
 BUILD_JOBS = "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json"
 BUILD_CALL: dict[str, Any] = {
@@ -407,3 +421,623 @@ def test_the_internal_descriptors_are_listed_and_dispatched_on_no_surface(
         assert result.status is EnvelopeStatus.error
         assert result.payload is None
         assert [finding.code for finding in result.findings] == [codes.DISPATCH_UNKNOWN_TOOL]
+
+
+# ---- the build coordinator (FR-016, FR-057, FR-058, FR-062, FR-064, FR-067, FR-071; research R16) --------------
+
+HOLD = {"hold": "go"}
+"""A fake provider's config that holds each request until ``Bench.release``."""
+MODEL_ERROR = {
+    "code": "kernel.model_failed",
+    "message": "ValueError: fillet radius 4.0 is larger than the edge allows",
+    "file": "design/parts/LMP-0001/model.py",
+    "line": 42,
+}
+TESTS = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture
+def benches(project: Path, tmp_path: Path) -> Iterator[Any]:
+    """Makes a ``Bench`` over a job service of its own, released and closed at the end."""
+    made: list[Bench] = []
+    with ExitStack() as stack:
+
+        def make(*, max_running_jobs: int = 8, bound: int = 16, **configs: dict[str, Any]) -> Bench:
+            service = stack.enter_context(
+                JobService(project, grace_seconds=0.5, max_running_jobs=max_running_jobs)
+            )
+            bench = Bench(project, tmp_path / f"bench-{len(made)}", service=service, bound=bound, **configs)
+            made.append(bench)
+            return bench
+
+        yield make
+        for bench in made:
+            bench.release()
+        for bench in made:
+            bench.close()
+
+
+def staged_files(bench: Bench, job_id: str) -> list[str]:
+    folder = bench.staging(job_id)
+    return sorted(str(path.relative_to(folder)) for path in folder.rglob("*") if path.is_file())
+
+
+def by_provider(bench: Bench) -> dict[str, list[tuple[str, list[str]]]]:
+    return {name: [(e["stage"], e["names"]) for e in fake.requests()] for name, fake in bench.fakes.items()}
+
+
+def status_of(bench: Bench, job_id: str) -> JobStatus:
+    return bench.service.status(job_id).status
+
+
+def child_of(bench: Bench, provider: str) -> str:
+    """The id of the parts child the build started for ``provider``."""
+    assert wait_until(
+        lambda: any(
+            rows(bench.project)[c.job_id]["arguments"]["provider"] == provider for c in bench.children()
+        ),
+        60.0,
+    )
+    return next(
+        c.job_id
+        for c in bench.children()
+        if rows(bench.project)[c.job_id]["arguments"]["provider"] == provider
+    )
+
+
+def test_a_two_kernel_build_returns_one_handle_and_runs_one_request_per_provider_connection(
+    benches: Any,
+) -> None:
+    bench = benches()
+
+    answer = bench.start()
+
+    assert isinstance(answer, Waited)
+    job_id = answer.handle.job_id
+    assert answer.handle.status is JobStatus.succeeded
+    assert json.loads(answer.result) == {
+        "job_id": job_id,
+        "parts": [{"pn": "LMP-0001", "state": "built"}, {"pn": "LMP-0002", "state": "built"}],
+        "assembly": "built",
+    }
+    assert [handle.job_id for handle in bench.service.list_jobs() if handle.kind == "model/build"] == [job_id]
+    assert by_provider(bench) == {
+        "kernel-cadquery": [("parts", ["LMP-0001"])],
+        "kernel-build123d": [("parts", ["LMP-0002"]), ("assemble", ["lamp"])],
+    }
+    assert sorted(Counter(entry["pid"] for entry in bench.requests()).values()) == [1, 1, 1]
+    assert staged_files(bench, job_id) == [
+        "build.json",
+        "build/models/lamp/product.glb",
+        "build/models/lamp/product.step",
+        "build/models/lamp/scene.glb",
+        "build/models/lamp/scene.step",
+        "build/parts/LMP-0001.build.json",
+        "build/parts/LMP-0001.glb",
+        "build/parts/LMP-0001.step",
+        "build/parts/LMP-0002.build.json",
+        "build/parts/LMP-0002.glb",
+        "build/parts/LMP-0002.step",
+    ]
+
+
+def test_the_parent_progress_sums_the_parts_of_every_child_and_never_decreases(benches: Any) -> None:
+    bench = benches(cadquery={**HOLD, "progress": [0.5]}, build123d=HOLD)
+    built = order(
+        bench.project,
+        ("LMP-0001", "kernel-cadquery"),
+        ("LMP-0003", "kernel-cadquery"),
+        ("LMP-0002", "kernel-build123d"),
+    )
+    answers = bench.start_in_thread(built, {**BENCH_CALL, "parts": ["LMP-0001", "LMP-0003", "LMP-0002"]})
+    parent = bench.parent()
+    seen: list[float] = []
+
+    def fraction() -> float | None:
+        value = bench.service.status(parent).progress.fraction
+        if value is not None and (not seen or seen[-1] != value):
+            seen.append(value)
+        return value
+
+    # two cadquery parts half done and one build123d part not begun, of three parts and the assembly
+    assert wait_until(lambda: fraction() == 0.25, 60.0)
+    bench.release()
+    assert wait_until(lambda: answers, 60.0)
+    fraction()
+
+    assert answers[0].handle.status is JobStatus.succeeded
+    assert seen == sorted(seen)
+    assert (seen[0], seen[-1]) == (0.25, 1.0)
+
+
+def test_cancelling_the_parent_cancels_every_active_child_and_stages_nothing(benches: Any) -> None:
+    bench = benches(cadquery=HOLD, build123d=HOLD)
+    answers = bench.start_in_thread()
+    assert bench.held(2)
+    parent = bench.parent()
+    assert {status_of(bench, child.job_id) for child in bench.children()} == {JobStatus.running}
+
+    bench.service.cancel(parent)
+
+    assert status_of(bench, parent) is JobStatus.cancelled
+    assert [status_of(bench, child.job_id) for child in bench.children()] == [JobStatus.cancelled] * 2
+    assert not bench.staging(parent).exists()
+    assert wait_until(lambda: answers, 60.0)
+    output = bench.output(parent)
+    assert [finding["code"] for finding in output["findings"]] == ["kernel.build_cancelled"]
+    assert output["payload"]["parts"] == [
+        {"pn": "LMP-0001", "state": "cancelled"},
+        {"pn": "LMP-0002", "state": "cancelled"},
+    ]
+
+
+def failing_build(benches: Any) -> tuple[Bench, str]:
+    """A build whose cadquery part fails while the build123d child is still held: the parent's id."""
+    bench = benches(cadquery={"fail": {"LMP-0001": MODEL_ERROR}}, build123d=HOLD)
+    answers = bench.start_in_thread()
+    assert wait_until(lambda: answers, 60.0), "the failed build never ended"
+    return bench, answers[0].handle.job_id
+
+
+def test_a_failing_child_cancels_the_other_and_stages_nothing(benches: Any) -> None:
+    bench, parent = failing_build(benches)
+
+    assert status_of(bench, parent) is JobStatus.failed
+    assert status_of(bench, child_of(bench, "kernel-build123d")) is JobStatus.cancelled
+    assert not bench.staging(parent).exists()
+    assert bench.output(parent)["payload"] == {
+        "job_id": parent,
+        "parts": [
+            {"pn": "LMP-0001", "state": "failed", "error": MODEL_ERROR},
+            {"pn": "LMP-0002", "state": "cancelled"},
+        ],
+        "assembly": "not_run",
+    }
+
+
+def test_a_model_failure_ends_the_parent_failed_with_the_part_file_and_line_first(benches: Any) -> None:
+    bench, parent = failing_build(benches)
+
+    first = bench.output(parent)["findings"][0]
+
+    assert first == {
+        "code": "kernel.model_failed",
+        "severity": "error",
+        "path": "design/parts/LMP-0001/model.py",
+        "line": 42,
+        "subject": "LMP-0001",
+        "message": "LMP-0001: ValueError: fillet radius 4.0 is larger than the edge allows",
+    }
+
+
+def test_a_failed_child_after_a_sibling_completed_keeps_the_siblings_rows_and_stages_nothing(
+    benches: Any,
+) -> None:
+    bench = benches(cadquery={**HOLD, "fail": {"LMP-0001": MODEL_ERROR}})
+    answers = bench.start_in_thread()
+    assert wait_until(
+        lambda: status_of(bench, child_of(bench, "kernel-build123d")) is JobStatus.succeeded, 60.0
+    )
+
+    bench.release("kernel-cadquery")
+
+    assert wait_until(lambda: answers, 60.0)
+    parent = answers[0].handle.job_id
+    assert status_of(bench, parent) is JobStatus.failed
+    assert bench.output(parent)["payload"]["parts"] == [
+        {"pn": "LMP-0001", "state": "failed", "error": MODEL_ERROR},
+        {"pn": "LMP-0002", "state": "built"},
+    ]
+    assert not bench.staging(parent).exists()
+
+
+def test_staging_is_written_only_after_the_last_child_finishes(benches: Any) -> None:
+    bench = benches(build123d=HOLD)
+    answers = bench.start_in_thread()
+    assert wait_until(
+        lambda: status_of(bench, child_of(bench, "kernel-cadquery")) is JobStatus.succeeded, 60.0
+    )
+    parent = bench.parent()
+
+    assert staged_files(bench, parent) == []
+    bench.release()
+
+    assert wait_until(lambda: answers, 60.0)
+    assert answers[0].handle.status is JobStatus.succeeded
+    assert "build/parts/LMP-0001.step" in staged_files(bench, parent)
+
+
+def refused_build(benches: Any) -> tuple[Bench, Any, float]:
+    bench = benches(max_running_jobs=2, cadquery=HOLD, build123d=HOLD)
+    began = time.monotonic()
+    answer = bench.start()
+    return bench, answer, time.monotonic() - began
+
+
+def test_a_child_refused_for_the_job_limit_fails_the_parent_at_once(
+    benches: Any, project: Path, tmp_path: Path
+) -> None:
+    bench, answer, seconds = refused_build(benches)
+
+    parent = answer.handle.job_id
+    assert answer.handle.status is JobStatus.failed
+    assert (
+        seconds < deadlines_module.CANCEL_GRACE_SECONDS + 5.0
+    )  # the cancel of the started child, no slot wait
+    assert [child.status for child in bench.children()] == [JobStatus.cancelled]
+    assert not bench.staging(parent).exists()
+
+    roomy = benches(max_running_jobs=3)
+    assert (
+        roomy.start(call={**BENCH_CALL, "idempotency_key": "build:roomy"}).handle.status
+        is JobStatus.succeeded
+    )
+
+
+def test_a_refused_slot_is_the_parents_first_finding(benches: Any) -> None:
+    bench, answer, _ = refused_build(benches)
+
+    output = bench.output(answer.handle.job_id)
+
+    assert output["findings"][0]["code"] == "jobs.too_many_running"
+    # build123d's child starts first, in provider order, and cadquery's is refused
+    assert output["payload"]["parts"] == [
+        {"pn": "LMP-0001", "state": "not_run"},
+        {"pn": "LMP-0002", "state": "cancelled"},
+    ]
+
+
+@pytest.mark.parametrize(("case", "slots"), [("every part reused", 1), ("one kernel", 2), ("two kernels", 3)])
+def test_a_build_holds_the_parent_and_one_slot_per_kernel_at_once(
+    benches: Any, case: str, slots: int
+) -> None:
+    """T040: the slots of ``docs/contract/kernel.md``, as the least ``jobs.max_running_jobs`` that builds."""
+    fits, short = benches(max_running_jobs=slots), benches(max_running_jobs=slots - 1) if slots > 1 else None
+    built = {
+        "every part reused": BuildOrder(
+            requested=("LMP-0001",), reused=(stored_part("LMP-0001"),), inputs=INPUTS
+        ),
+        "one kernel": order(fits.project, ("LMP-0001", "kernel-cadquery")),
+        "two kernels": order(fits.project),
+    }[case]
+
+    assert fits.start(built, {"idempotency_key": "build:fits"}).handle.status is JobStatus.succeeded
+    if short is not None:
+        assert short.start(built, {"idempotency_key": "build:short"}).handle.status is JobStatus.failed
+
+
+def test_a_build_that_ends_inside_the_sync_window_returns_the_parent_jobs_finalised_result(
+    benches: Any,
+) -> None:
+    bench = benches()
+
+    answer = bench.start()
+
+    job_id = answer.handle.job_id
+    assert isinstance(answer, Waited)
+    assert (
+        answer.result
+        == (bench.project / ".benchhand" / "logs" / "jobs" / f"{job_id}.result.json").read_bytes()
+    )
+    assert json.loads(answer.result) == bench.service.kept_result(job_id).result
+    assert json.loads(answer.result)["job_id"] == job_id
+    assert (bench.staging(job_id) / "build.json").is_file()
+
+
+def test_a_child_result_that_fails_its_contract_fails_the_parent(benches: Any) -> None:
+    bench = benches(cadquery={"bad_output": True}, build123d=HOLD)
+
+    answer = bench.start()
+
+    parent = answer.handle.job_id
+    child = child_of(bench, "kernel-cadquery")
+    assert answer.handle.status is JobStatus.failed
+    assert [f["code"] for f in bench.service.kept_result(child).result["findings"]] == [
+        "chain.job.output_invalid"
+    ]
+    assert bench.output(parent)["findings"][0]["code"] == "chain.job.output_invalid"
+    assert not bench.staging(parent).exists()
+
+
+def test_jobs_result_on_a_child_id_returns_a_chain_finalised_envelope(benches: Any) -> None:
+    bench = benches()
+    bench.start()
+    child = child_of(bench, "kernel-cadquery")
+    schema = json.loads(
+        (
+            files("benchhand_contracts") / "internal_tools" / "kernel.build_parts.output.schema.json"
+        ).read_bytes()
+    )
+
+    envelope = bench.service.kept_result(child).result
+
+    assert isinstance(envelope, dict)
+    assert list(Draft202012Validator(schema).iter_errors(envelope)) == []
+    assert envelope["status"] == "ok"
+    assert envelope["provenance"]["tool"] == "kernel.build_parts"
+    payload = BuildJobResult.model_validate(envelope["payload"]).model_dump(mode="json", exclude_none=True)
+    assert payload == envelope["payload"]
+    assert [(a["pn"], a["role"]) for a in payload["artifacts"]] == [
+        ("LMP-0001", "step"),
+        ("LMP-0001", "glb"),
+        ("LMP-0001", "part-build"),
+    ]
+
+
+def test_a_child_payload_names_artifacts_by_role_and_digest_not_by_path(benches: Any) -> None:
+    bench = benches(build123d={"record_elsewhere": True})
+    parent = bench.start().handle.job_id
+    child = child_of(bench, "kernel-build123d")
+
+    payload = bench.service.kept_result(child).result["payload"]
+
+    assert "/" not in json.dumps(payload)
+    record = next(a for a in payload["artifacts"] if a["role"] == "part-build")
+    staged = (bench.staging(parent) / "build" / "parts" / "LMP-0002.build.json").read_bytes()
+    assert json.loads(staged)["pn"] == "LMP-0002"
+    assert sorted(payload["output"]["parts"][0]) == ["pn", "seconds", "status", "warnings"]
+    assert record["bytes"] > 0
+
+
+def test_the_wait_or_pending_choice_is_made_before_the_parent_starts(benches: Any) -> None:
+    bench = benches(cadquery=HOLD)
+    long = order(bench.project, *((f"LMP-{n:04d}", "kernel-cadquery") for n in range(1, 8)), workers=1)
+    short = order(bench.project)
+    assert (estimate_seconds(long), estimate_seconds(short)) == (40.0, 10.0)
+
+    pending = bench.start(long, {"idempotency_key": "build:long"})
+
+    assert isinstance(pending, Pending)
+    assert pending.handle.status in (JobStatus.queued, JobStatus.running)
+    assert status_of(bench, pending.handle.job_id) is JobStatus.running
+    bench.release()
+    waited = bench.start(short, {"idempotency_key": "build:short"})
+    assert isinstance(waited, Waited)
+    kept = bench.project / ".benchhand" / "logs" / "jobs" / f"{waited.handle.job_id}.result.json"
+    assert waited.result == kept.read_bytes()
+
+
+class Gate:
+    """Holds the build's thread at one point of its staging until ``open``, and says when it got there."""
+
+    def __init__(self) -> None:
+        self.reached = threading.Event()
+        self.opened = threading.Event()
+
+    def hold(self) -> None:
+        self.reached.set()
+        assert self.opened.wait(60.0), "the test never opened the gate"
+
+
+def test_cancel_before_publication_leaves_no_build_json_and_after_it_the_build_stands(
+    benches: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench = benches()
+    before, after, asked = Gate(), Gate(), threading.Event()
+    write_output, complete, settled = (
+        BuildWriter.write_output,
+        BuildWriter.complete,
+        coordinator_module._Build.settled,
+    )
+
+    def writing(writer: BuildWriter, *args: Any, **kwargs: Any) -> Any:
+        if writer.job_id == ids.get("before"):
+            before.hold()
+        return write_output(writer, *args, **kwargs)
+
+    def completing(writer: BuildWriter, *args: Any, **kwargs: Any) -> Any:
+        digest = complete(writer, *args, **kwargs)
+        if writer.job_id == ids.get("after"):
+            after.hold()
+        return digest
+
+    def asking(work: Any) -> bool:
+        answer = settled(work)
+        asked.set()
+        return answer
+
+    ids: dict[str, str] = {}
+    monkeypatch.setattr(BuildWriter, "write_output", writing)
+    monkeypatch.setattr(BuildWriter, "complete", completing)
+    monkeypatch.setattr(coordinator_module._Build, "settled", asking)
+
+    for name, gate in (("before", before), ("after", after)):
+        asked.clear()
+        known = set(bench._parents())
+        answers = bench.start_in_thread(call={**BENCH_CALL, "idempotency_key": f"build:{name}"})
+        assert wait_until(lambda known=known: set(bench._parents()) - known, 60.0)
+        (ids[name],) = set(bench._parents()) - known
+        assert gate.reached.wait(60.0), f"the build never reached its gate {name}"
+        cancel = threading.Thread(target=bench.service.cancel, args=(ids[name],), daemon=True)
+        cancel.start()
+        if name == "before":
+            assert asked.wait(60.0)
+        gate.opened.set()
+        cancel.join(60.0)
+        assert wait_until(lambda answers=answers: answers, 60.0)
+
+    assert status_of(bench, ids["before"]) is JobStatus.cancelled
+    assert not bench.staging(ids["before"]).exists()
+    assert status_of(bench, ids["after"]) is JobStatus.succeeded
+    assert (bench.staging(ids["after"]) / "build.json").is_file()
+    assert bench.service.cancel(ids["after"]).status is JobStatus.succeeded
+
+
+def test_a_disk_error_in_the_staging_write_fails_the_parent_and_leaves_no_build_json(
+    benches: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bench = benches()
+
+    def full(writer: BuildWriter, *args: Any, **kwargs: Any) -> None:
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(BuildWriter, "write_output", full)
+
+    answer = bench.start()
+
+    assert answer.handle.status is JobStatus.failed
+    assert bench.output(answer.handle.job_id)["findings"][0]["code"] == "kernel.staging_failed"
+    assert not bench.staging(answer.handle.job_id).exists()
+
+
+# A server in a child process that runs one build on the bench: argv is the project, the bench's folder and the mode.
+# `held`: both parts requests are held, and the script prints the parent's id and the two children's once they run.
+# `before` and `after`: the build is held just before or just after spec 003 writes build.json, and the script
+# prints the parent's id there. Then it sleeps until it is killed.
+SERVER_CHILD = textwrap.dedent("""
+    import json, sys, threading, time
+    from pathlib import Path
+    from benchhand_core.jobs import JobService
+    from benchhand_core.storage.staging import BuildWriter
+    from kernel.build_bench import Bench
+    project, folder, mode = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    service = JobService(project, grace_seconds=0.5)
+    hold = {"hold": "go"} if mode == "held" else {}
+    bench = Bench(project, folder, service=service, cadquery=hold, build123d=hold)
+    complete = BuildWriter.complete
+    def stopped(writer, *args, **kwargs):
+        if mode == "before":
+            print(writer.job_id, flush=True)
+            time.sleep(600)
+        digest = complete(writer, *args, **kwargs)
+        print(writer.job_id, flush=True)
+        time.sleep(600)
+    BuildWriter.complete = stopped
+    threading.Thread(target=bench.start, daemon=True).start()
+    if mode == "held":
+        parent = bench.parent()
+        while len([c for c in bench.children() if c.status.value == "running"]) < 2:
+            time.sleep(0.05)
+        print(parent, *(c.job_id for c in bench.children()), flush=True)
+    time.sleep(600)
+""")
+
+
+def killed_server(project: Path, folder: Path, mode: str) -> list[str]:
+    """The job ids the server printed, once it was killed with SIGKILL."""
+    environment = {
+        **os.environ,
+        "PYTHONPATH": os.pathsep.join([str(TESTS), os.environ.get("PYTHONPATH", "")]),
+    }
+    process = subprocess.Popen(
+        [sys.executable, "-c", SERVER_CHILD, str(project), str(folder), mode],
+        stdout=subprocess.PIPE,
+        text=True,
+        env=environment,
+    )
+    assert process.stdout is not None
+    try:
+        ids = process.stdout.readline().split()
+    finally:
+        process.send_signal(signal.SIGKILL)
+        process.wait(timeout=60)
+        process.stdout.close()
+    assert ids, "the server never reported its build"
+    return ids
+
+
+def test_a_restart_mid_build_answers_interrupted_removes_staging_and_names_the_model_build_rerun(
+    project: Path, tmp_path: Path
+) -> None:
+    parent, *children = killed_server(project, tmp_path / "bench", "held")
+    staged = project / ".benchhand" / "staging" / parent
+    assert staged.is_dir()
+
+    with JobService(project, grace_seconds=0.5) as service:
+        answers = {job_id: service.status_answer(job_id) for job_id in (parent, *children)}
+
+    assert len(children) == 2
+    assert {job_id: handle.status for job_id, (handle, _) in answers.items()} == dict.fromkeys(
+        (parent, *children), JobStatus.interrupted
+    )
+    assert {
+        job_id: (rerun.tool, rerun.arguments) for job_id, (_, rerun) in answers.items() if rerun
+    } == dict.fromkeys((parent, *children), ("model.build", BENCH_CALL))
+    assert not staged.exists()
+
+
+@pytest.mark.parametrize("mode", ["before", "after"])
+def test_death_just_before_and_just_after_publication(project: Path, tmp_path: Path, mode: str) -> None:
+    """FR-071: a server that dies before build.json leaves a folder the next start removes; one that dies after it
+    leaves a complete staged build, which stays. Either way the build answers interrupted with the model.build
+    re-run."""
+    (parent,) = killed_server(project, tmp_path / "bench", mode)
+    staged = project / ".benchhand" / "staging" / parent
+
+    with JobService(project, grace_seconds=0.5) as service:
+        handle, rerun = service.status_answer(parent)
+
+    assert handle.status is JobStatus.interrupted
+    assert rerun is not None and (rerun.tool, rerun.arguments) == ("model.build", BENCH_CALL)
+    if mode == "before":
+        assert not staged.exists()
+    else:
+        assert (staged / "build.json").is_file()
+        assert (staged / "build" / "parts" / "LMP-0001.step").is_file()
+
+
+def test_a_second_server_leaves_a_running_build_and_its_folder_alone(benches: Any, project: Path) -> None:
+    bench = benches(cadquery=HOLD, build123d=HOLD)
+    answers = bench.start_in_thread()
+    assert bench.held(2)
+    parent = bench.parent()
+    jobs = [parent, *(child.job_id for child in bench.children())]
+
+    with JobService(project, grace_seconds=0.5) as second:
+        assert [second.status(job_id).status for job_id in jobs] == [JobStatus.running] * 3
+        assert second.start_report.interrupted == ()
+
+    assert bench.staging(parent).is_dir()
+    bench.release()
+    assert wait_until(lambda: answers, 60.0)
+    assert answers[0].handle.status is JobStatus.succeeded
+    assert (bench.staging(parent) / "build.json").is_file()
+
+
+def test_two_overlapping_mixed_kernel_builds_never_exceed_the_server_worker_bound(benches: Any) -> None:
+    bench = benches(bound=3, cadquery=HOLD, build123d=HOLD)
+    first = order(
+        bench.project,
+        ("LMP-0001", "kernel-cadquery"),
+        ("LMP-0003", "kernel-cadquery"),
+        ("LMP-0002", "kernel-build123d"),
+        ("LMP-0004", "kernel-build123d"),
+    )
+    second = order(
+        bench.project,
+        ("LMP-0005", "kernel-cadquery"),
+        ("LMP-0007", "kernel-cadquery"),
+        ("LMP-0006", "kernel-build123d"),
+        ("LMP-0008", "kernel-build123d"),
+    )
+    firsts = bench.start_in_thread(first, {"idempotency_key": "build:first"})
+    seconds = bench.start_in_thread(second, {"idempotency_key": "build:second"})
+    assert bench.held(2)
+    time.sleep(1.0)  # a request the bound let through would arrive by now
+
+    held = bench.requests()
+    assert sum(entry["workers"] for entry in held) <= 3
+    assert len(held) < 4  # at least one parts request waits for a worker
+    bench.release()
+    assert wait_until(lambda: firsts and seconds, 60.0)
+    answers = firsts + seconds
+
+    assert [answer.handle.status for answer in answers] == [JobStatus.succeeded] * 2
+    assert all((entry["workers"] or 1) >= 1 for entry in bench.requests())
+    assert most_workers_at_once(bench) <= 3
+
+
+def most_workers_at_once(bench: Bench) -> int:
+    """The most workers the providers' requests held at one time, an assembly request holding one."""
+    events: list[tuple[float, int]] = []
+    for fake in bench.fakes.values():
+        log = fake.log()
+        ends = {(entry["pid"], entry["answered"]): entry["at"] for entry in log if "answered" in entry}
+        for entry in (each for each in log if "request" in each):
+            workers = entry["workers"] or 1
+            events += [(entry["at"], workers), (ends[(entry["pid"], entry["request"])], -workers)]
+    held = most = 0
+    for _, change in sorted(events, key=lambda event: (event[0], event[1])):
+        held += change
+        most = max(most, held)
+    return most

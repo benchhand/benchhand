@@ -30,6 +30,7 @@ from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob
 from benchhand_core.kernel.coordinator import BuildCoordinator, BuildOrder, ChildChain, PartOrder, WorkerBound
 from benchhand_core.kernel.staging import BuiltPart
 from benchhand_core.middleware import CallContext, Surface
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.providers import Connection, ManagedProvider, ProviderFailure
 from benchhand_core.providers.artifacts import VerifiedArtifact
 from benchhand_core.providers.deadlines import Deadlines
@@ -50,7 +51,7 @@ class RawOutput:
     """The parent's finaliser in these tests: its kept result is the build's output as the build wrote it."""
 
     def finalise(self, finished: FinishedJob) -> bytes:
-        return finished.output or b"{}"
+        return canonical_json(json.loads(finished.output or b"{}"))
 
 
 RAW_OUTPUT = RawOutput()
@@ -214,9 +215,10 @@ class Bench:
         threading.Thread(target=lambda: answers.append(self.start(built, call)), daemon=True).start()
         return answers
 
-    def release(self) -> None:
-        for fake in self.fakes.values():
-            (fake.folder / "go").touch()
+    def release(self, *providers: str) -> None:
+        """End the requests the providers hold, of every provider or of ``providers``."""
+        for name in providers or tuple(self.fakes):
+            (self.fakes[name].folder / "go").touch()
 
     def requests(self) -> list[dict[str, Any]]:
         return [entry for fake in self.fakes.values() for entry in fake.requests()]

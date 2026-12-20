@@ -302,6 +302,22 @@ class WorkerBound:
             self._changed.notify_all()
 
 
+class _Grant:
+    """Workers one request holds, given back once: when its request ends, or when its build does."""
+
+    def __init__(self, bound: WorkerBound, count: int) -> None:
+        self.count = count
+        self._bound = bound
+        self._lock = threading.Lock()
+        self._held = True
+
+    def release(self) -> None:
+        with self._lock:
+            held, self._held = self._held, False
+        if held:
+            self._bound.release(self.count)
+
+
 # --- a child's work ----------------------------------------------------------------------------------------------
 
 
@@ -336,6 +352,14 @@ def _without_paths(output: Any) -> Any:
     return projected
 
 
+def _failed_parts(output: Any) -> set[str]:
+    """The part numbers a ``parts`` output says failed: a failed part writes no file, so none is expected of it."""
+    parts = output.get("parts") if isinstance(output, dict) else None
+    if not isinstance(parts, list):
+        return set()
+    return {str(part.get("pn")) for part in parts if isinstance(part, dict) and part.get("status") == "fail"}
+
+
 @dataclass
 class _Prepared:
     """A child the build prepared and its chain body starts: its stage, provider, request root, expected outputs,
@@ -347,7 +371,7 @@ class _Prepared:
     out_dir: str
     expected: tuple[ExpectedOutput, ...]
     params: dict[str, Any]
-    granted: int
+    grant: _Grant
     units: int
     names: tuple[str, ...]
     work: _ChildWork | None = None
@@ -363,8 +387,11 @@ class _Prepared:
         if outcome.failure is not None:
             found = (failure_finding(outcome.failure, self.provider, "kernel", "build"),)
             return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(findings=found)
+        output = (outcome.result or {}).get("output")
+        failed = _failed_parts(output)
+        expected = [each for each in self.expected if each.owner not in failed]
         try:
-            matched = staging.match_outputs(self.out_dir, self.expected, outcome.artifacts)
+            matched = staging.match_outputs(self.out_dir, expected, outcome.artifacts)
         except KernelStagingError as refusal:
             found = (error(refusal.code, self.build.path, refusal.message, subject=self.provider),)
             return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(findings=found)
@@ -374,7 +401,6 @@ class _Prepared:
             for owner, roles in matched.items()
             for role, artifact in roles.items()
         ]
-        output = (outcome.result or {}).get("output")
         document = {"provider": self.provider, "output": _without_paths(output), "artifacts": artifacts}
         try:
             BuildJobResult.model_validate(document)
@@ -394,6 +420,14 @@ class _ChildWork:
         self._lock = threading.Lock()
         self._failed = False
         self.outcome: ChildOutcome | None = None
+        threading.Thread(target=self._give_back, name="build-child-grant", daemon=True).start()
+
+    def _give_back(self) -> None:
+        """Give the request's workers back once it is over, whether or not anything reaps the job yet: a build
+        that waits for a grant doesn't poll its children."""
+        while not self._inner.exited():
+            time.sleep(POLL_SECONDS)
+        self._prepared.grant.release()
 
     @property
     def identity(self) -> ProcessIdentity:
@@ -470,7 +504,7 @@ class _Build:
         self._written = False
         self._status = 1
         self._progress = -1.0
-        self._held = 0  # workers granted and not yet released
+        self._grants: list[_Grant] = []
         self.job_id = ""
         self.path = ""
         pid = os.getpid()
@@ -543,7 +577,8 @@ class _Build:
 
     def _run(self) -> None:
         try:
-            if self._parts() and self._assemble():
+            if self._running() and self._parts() and self._assemble():
+                self._report_progress()  # before publication: a cancel then holds the service's lock
                 self._stage()
         except _Stopped:
             pass
@@ -551,39 +586,47 @@ class _Build:
             log.exception("the build %s failed", self.job_id)
             self._fail([error(BUILD_FAILED, self.path, f"the build {self.job_id} failed in the host")])
         finally:
-            self._release(self._held)
+            for grant in self._grants:
+                grant.release()
             shutil.rmtree(self._scratch, ignore_errors=True)
             self._done.set()
+
+    def _running(self) -> bool:
+        """Wait until the service has written the parent ``running``, which a child's start checks (FR-061)."""
+        while True:
+            self._check_stop()
+            status = self._service.status(self.job_id).status
+            if status is JobStatus.running:
+                return True
+            if status is not JobStatus.queued:
+                return False
+            time.sleep(POLL_SECONDS / 5)
 
     def _check_stop(self) -> None:
         with self._state:
             if self._stopping:
                 raise _Stopped
 
-    def _release(self, count: int) -> None:
-        if count:
-            self._held -= count
-            self._coordinator.workers.release(count)
-
-    def _grant(self, wanted: int) -> int | None:
+    def _grant(self, wanted: int) -> _Grant | None:
         granted = self._coordinator.workers.grant(wanted, lambda: self._stopping, WORKER_WAIT_SECONDS)
         if granted is None:
             self._check_stop()
             message = f"no kernel worker was free within {WORKER_WAIT_SECONDS:.0f} s"
             self._fail([error(WORKERS_UNAVAILABLE, self.path, message)])
             return None
-        self._held += granted
-        return granted
+        grant = _Grant(self._coordinator.workers, granted)
+        self._grants.append(grant)
+        return grant
 
     def _parts(self) -> bool:
         for provider, parts in self._order.by_provider().items():
             self._check_stop()
-            granted = self._grant(wanted_workers(self._order.workers, len(parts)))
-            if granted is None or not self._start(self._parts_request(provider, parts, granted)):
+            grant = self._grant(wanted_workers(self._order.workers, len(parts)))
+            if grant is None or not self._start(self._parts_request(provider, parts, grant)):
                 return False
         return self._await()
 
-    def _parts_request(self, provider: str, parts: tuple[PartOrder, ...], granted: int) -> _Prepared:
+    def _parts_request(self, provider: str, parts: tuple[PartOrder, ...], grant: _Grant) -> _Prepared:
         out_dir = staging.new_request_root(self._scratch)
         expected: list[ExpectedOutput] = []
         requests = []
@@ -594,23 +637,23 @@ class _Build:
                 {**part.request, "outputs": {_PART_FIELDS[each.role]: each.path for each in outputs}}
             )
         staging.prepare_destinations(out_dir, expected)
-        params = {"stage": "parts", "parts": requests, "workers": granted}
+        params = {"stage": "parts", "parts": requests, "workers": grant.count}
         names = tuple(part.pn for part in parts)
         return _Prepared(
-            self, PARTS_KIND, provider, out_dir, tuple(expected), params, granted, len(parts), names
+            self, PARTS_KIND, provider, out_dir, tuple(expected), params, grant, len(parts), names
         )
 
     def _assemble(self) -> bool:
         if not self._order.trees:
             return True
         self._check_stop()
-        granted = self._grant(1)
-        if granted is None:
+        grant = self._grant(1)
+        if grant is None:
             return False
         try:
-            prepared = self._assembly_request(granted)
+            prepared = self._assembly_request(grant)
         except KernelStagingError as refusal:
-            self._release(granted)
+            grant.release()
             self._fail([error(refusal.code, self.path, refusal.message)])
             return False
         return self._start(prepared) and self._await()
@@ -633,7 +676,7 @@ class _Build:
             entry[role] = {"path": str(path), "sha256": artifact.sha256}
         return entry
 
-    def _assembly_request(self, granted: int) -> _Prepared:
+    def _assembly_request(self, grant: _Grant) -> _Prepared:
         out_dir = staging.new_request_root(self._scratch)
         trees = [tree.model_dump(mode="json", by_alias=True, exclude_none=True) for tree in self._order.trees]
         reused = {part.pn for part in self._order.reused}
@@ -650,7 +693,7 @@ class _Build:
         params = {"stage": "assemble", "trees": trees, "geometry": geometry, "outputs": outputs}
         names = tuple(tree["model"] for tree in trees)
         return _Prepared(
-            self, ASSEMBLE_KIND, self._order.assembler, out_dir, tuple(expected), params, granted, 1, names
+            self, ASSEMBLE_KIND, self._order.assembler, out_dir, tuple(expected), params, grant, 1, names
         )
 
     def _start(self, prepared: _Prepared) -> bool:
@@ -658,7 +701,7 @@ class _Build:
         with the refusal first (FR-062)."""
         envelope = self._coordinator.call_child(prepared, self._context)
         if envelope.status is not EnvelopeStatus.pending or envelope.job is None:
-            self._release(prepared.granted)
+            prepared.grant.release()
             listed = [
                 Finding.model_validate(each.model_dump(mode="json", exclude_none=True))
                 for each in envelope.findings
@@ -694,7 +737,7 @@ class _Build:
         if handle.status not in FINISHED_STATUSES and handle.status is not JobStatus.interrupted:
             return True
         child.ended = True
-        self._release(child.prepared.granted)
+        child.prepared.grant.release()
         return self._ended(child, handle.status)
 
     def _envelope_findings(self, child: _Child) -> tuple[bool, list[Finding]]:
@@ -850,7 +893,6 @@ class _Build:
             message = f"the staged build couldn't be written: {failure.strerror or type(failure).__name__}"
             self._fail([error(STAGING_FAILED, self.path, message)])
         else:
-            self._report_progress()
             self._write(json.dumps(self._payload()).encode(), 0)
 
 
@@ -872,9 +914,14 @@ def _leaf_parts(trees: list[dict[str, Any]]) -> set[str]:
 
 def _start_envelope(outcome: StartOutcome) -> Envelope:
     if isinstance(outcome, Refused):
-        return build(
-            ResultParts(status=outcome.status, findings=[outcome.finding], next_actions=outcome.next_actions)
+        reason = outcome.finding.message if outcome.status is EnvelopeStatus.refused else None
+        parts = ResultParts(
+            status=outcome.status,
+            findings=[outcome.finding],
+            next_actions=outcome.next_actions,
+            reason=reason,
         )
+        return build(parts)
     return build(ResultParts(status=EnvelopeStatus.pending, job=outcome.handle))
 
 

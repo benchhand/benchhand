@@ -16,7 +16,8 @@ with `answered` and the time. The config's keys:
   in the folder, and a `$/cancelRequest` answers it `request-cancelled` at once;
 - `progress`: fractions sent as `$/progress` for each request as soon as it arrives;
 - `fail`: part numbers whose build fails, each with the `error` its result carries;
-- `bad_output`: the result's `output` has no `stage`, which no build output lacks.
+- `bad_output`: the result's `output` has no `stage`, which no build output lacks;
+- `record_elsewhere`: each part's result names a record path other than the one it wrote and lists.
 """
 
 from __future__ import annotations
@@ -102,6 +103,8 @@ def built_part(part: dict[str, Any], out_dir: str) -> tuple[dict[str, Any], list
         write(outputs["record"], record(pn, step, glb), "part-build"),
     ]
     relative = outputs["record"].removeprefix(out_dir.rstrip("/") + "/")
+    if CONFIG.get("record_elsewhere"):
+        relative = f"parts/{pn}/elsewhere.json"
     return {"pn": pn, "status": "pass", "seconds": 0.1, "warnings": [], "record": relative}, artifacts
 
 
