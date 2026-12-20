@@ -20,10 +20,14 @@ the same way for each:
 - ``SIGTERM`` (or ``SIGINT`` or ``SIGHUP``) to the watchdog: the provider asks it to stop;
 - ``program`` exits.
 
-Ending the group is ``SIGTERM`` to the group, ``GRACE_SECONDS`` for ``program`` to exit (it is reaped when it does),
-and then ``SIGKILL`` to the group. The watchdog is a member of its own group, and a process can't leave the group it
-leads, so that last signal ends the watchdog too: it dies of ``SIGKILL`` and the provider reaps it. A stop is
-therefore never a quiet exit; only an exit before ``program`` runs has a status of its own.
+Ending the group is ``SIGTERM`` to the group, then up to ``GRACE_SECONDS`` for every other process in it to end:
+``program``, which is reaped when it does, and any helper it started, which may still be running its own ``SIGTERM``
+handler after ``program`` has gone, or after ``program`` exited on its own. Only then, or once the group holds no
+other process, comes ``SIGKILL`` to the group. Whether another process is left is read from ``/proc`` on Linux and
+from ``ps`` elsewhere; when neither can be read, the watchdog waits out the whole grace. The watchdog is a member of
+its own group, and a process can't leave the group it leads, so that last signal ends the watchdog too: it dies of
+``SIGKILL`` and the provider reaps it. A stop is therefore never a quiet exit; only an exit before ``program`` runs
+has a status of its own.
 
 Exit status: ``EXIT_START_FAILED`` with the reason on standard error when ``program`` can't be started;
 ``EXIT_USAGE`` for wrong arguments; ``0`` when the pipe was already at end-of-file before ``program`` started, so
@@ -37,10 +41,11 @@ import select
 import signal
 import subprocess
 import sys
+import time
 from collections.abc import Sequence
 
 GRACE_SECONDS = 2.0
-"""How long ``program`` has to exit after ``SIGTERM`` before the group gets ``SIGKILL``."""
+"""How long the group's processes have to end after ``SIGTERM`` before the group gets ``SIGKILL``."""
 EXIT_USAGE = 2
 EXIT_START_FAILED = 127
 EXIT_NOT_KILLED = 1
@@ -49,6 +54,10 @@ EXIT_NOT_KILLED = 1
 _STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
 _WAKE_SIGNALS = (*_STOP_SIGNALS, signal.SIGCHLD)
 _SELECT_TIMEOUT = 1.0
+_GROUP_POLL_SECONDS = 0.02
+_PS_SECONDS = 1.0
+_UNREAPED = frozenset("ZX")
+"""The states of a process that has ended but isn't reaped yet: a zombie, or one being torn down."""
 
 
 def main(argv: Sequence[str]) -> int:
@@ -138,15 +147,70 @@ def _wait(pipe_fd: int, wake: _WakeUp, child: subprocess.Popen[bytes]) -> None:
 
 
 def _end_group(child: subprocess.Popen[bytes]) -> int:
-    """``SIGTERM`` to the group, the grace for ``child``, then ``SIGKILL`` to the group, this process included."""
+    """``SIGTERM`` to the group, the grace for every other process in it, then ``SIGKILL`` to the group, this
+    process included."""
     group = os.getpgrp()
     os.killpg(group, signal.SIGTERM)  # this process handles it (it does nothing)
+    deadline = time.monotonic() + GRACE_SECONDS
     try:
         child.wait(timeout=GRACE_SECONDS)
     except subprocess.TimeoutExpired:
         pass
+    while time.monotonic() < deadline and _others_in_group(group):
+        time.sleep(_GROUP_POLL_SECONDS)
     os.killpg(group, signal.SIGKILL)
     return EXIT_NOT_KILLED
+
+
+def _others_in_group(group: int) -> bool:
+    """Whether a process of ``group`` other than this one is still running; True when that can't be read."""
+    found = _members_from_proc(group)
+    if found is None:
+        found = _members_from_ps(group)
+    return True if found is None else bool(found - {os.getpid()})
+
+
+def _members_from_proc(group: int) -> set[int] | None:
+    """The running processes of ``group``, from Linux's ``/proc``; None where there is no ``/proc``."""
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return None
+    found: set[int] = set()
+    for name in names:
+        if name.isdigit() and _proc_in_group(name, group):
+            found.add(int(name))
+    return found if "self" in names else None
+
+
+def _proc_in_group(pid: str, group: int) -> bool:
+    """Whether ``/proc/<pid>/stat`` names a running process of ``group``. Its name, in parentheses, may hold spaces
+    and parentheses, so the fields are read after the last ``)``: the state, the parent and the group."""
+    try:
+        with open(f"/proc/{pid}/stat", "rb") as handle:
+            fields = handle.read().rsplit(b")", 1)[-1].split()
+    except OSError:
+        return False  # it ended meanwhile
+    return len(fields) > 2 and fields[2] == str(group).encode() and fields[0].decode() not in _UNREAPED
+
+
+def _members_from_ps(group: int) -> set[int] | None:
+    """The running processes of ``group``, from ``ps``, which is itself left out; None when ``ps`` can't tell."""
+    try:
+        ps = subprocess.Popen(
+            ["ps", "-A", "-o", "pid=,pgid=,stat="], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
+        )
+        out, _ = ps.communicate(timeout=_PS_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if ps.returncode != 0:
+        return None
+    found: set[int] = set()
+    for line in out.decode(errors="replace").splitlines():
+        fields = line.split()
+        if len(fields) >= 3 and fields[1] == str(group) and fields[2][0] not in _UNREAPED:
+            found.add(int(fields[0]))
+    return found - {ps.pid}
 
 
 if __name__ == "__main__":

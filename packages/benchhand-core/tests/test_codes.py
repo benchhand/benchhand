@@ -17,6 +17,7 @@ from pathlib import Path
 import benchhand_core
 import pytest
 from benchhand_contracts.models.common.finding_schema import Finding
+from benchhand_contracts.models.provider.protocol_schema import KernelRefusalCode
 from benchhand_core import codes
 from benchhand_core.providers.diagnostics import HOST_DIAGNOSTICS, finding_code
 from benchhand_provider import contract
@@ -95,9 +96,10 @@ KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" /
         "kernel.model_failed",
         "kernel.step_invalid",
         "kernel.worker_died",
+        *(each.value for each in KernelRefusalCode),
     ],
 )
-def test_the_part_error_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
+def test_the_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
     assert code in codes.CODES
     assert code in codes.UNEMITTED
 

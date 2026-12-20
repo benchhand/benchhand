@@ -534,12 +534,13 @@ _OWN: Mapping[str, str] = {
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
     "kernel.input_missing": "an input file of a kernel request is missing, so nothing that needs it could be judged",
     "kernel.input_too_large": "an input file of a kernel request is over the 1 GiB bound, so it isn't read",
-    "kernel.input_unreadable": "an input file of a kernel request isn't a regular file or can't be read",
+    "kernel.input_unreadable": "an input file of a kernel request isn't a regular file, can't be read or doesn't read as the shape it should be",
     "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.manufacture_failed": "a part's manufacturing state is invalid, holds no solid or other solids than the installed state, or its volume is out of tolerance",
     "kernel.manufacture_refused": "a part's model and its record disagree on a different manufacturing state, so no hook runs",
     "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
+    "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
@@ -661,6 +662,7 @@ _OWN: Mapping[str, str] = {
     "tool.write_read_only": "a write tool is read-only",
     "chain.audit.failed": "the audit step failed",
     "chain.provenance.failed": "the provenance step failed",
+    "chain.result.already_cut": "a tool body returned a result that already carries the cut's marks, so the result is withheld",
     "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
     "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
     "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
@@ -672,8 +674,8 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
 # no site names it. A code the kernel provider sets (`providers/kernel`, outside this package's scan), which reaches
-# the host in a part's result, a warning or a coverage reason; `test_codes.py` scans the provider for them. When
-# one gets a site, take it out of this list.
+# the host in a part's result, an inspection's output, a warning or a coverage reason; `test_codes.py` scans the
+# provider for them. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
@@ -692,6 +694,7 @@ UNEMITTED: frozenset[str] = frozenset(
         "kernel.manufacture_failed",
         "kernel.manufacture_refused",
         "kernel.model_failed",
+        "kernel.query_invalid",
         "kernel.step_invalid",
         "kernel.worker_died",
         "provider.input_unsupported",

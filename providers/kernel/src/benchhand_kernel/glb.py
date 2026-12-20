@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from benchhand_kernel import step
+from benchhand_kernel import measure
 
 MAGIC = 0x46546C67
 VERSION = 2
@@ -233,7 +233,7 @@ def sub_shapes(shape: Any, kind: str) -> list[Any]:
     from OCP.TopExp import TopExp  # noqa: PLC0415
     from OCP.TopoDS import TopoDS  # noqa: PLC0415
 
-    found = step._shape_map()  # noqa: SLF001
+    found = measure.shape_map()
     TopExp.MapShapes_s(shape, TopAbs_FACE if kind == "Face" else TopAbs_EDGE, found)
     cast = getattr(TopoDS, f"{kind}_s", None) or getattr(TopoDS, kind)
     return [cast(found.FindKey(index)) for index in range(1, found.Extent() + 1)]

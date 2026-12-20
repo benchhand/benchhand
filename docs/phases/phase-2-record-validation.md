@@ -117,3 +117,115 @@ The spec's limit stubs (`bhn-5gsb`, `bhn-ektj`) have no `STUB` marker in `packag
 - [x] The record and evidence tests pass (exit 0).
 - [x] The original test project is byte-identical to before the run (command 13).
 - [x] This page holds no record content.
+
+# Phase 3: the tools through the chain on record copies
+
+Status: run for the owner's review gate (bead `bhn-924f`, spec 007 task review T2; the integration of B1 to B12 and both swaps). Written 2026-12-20 against `main` at `1bff46cdc`. The run called `record.validate`, `evidence.assess` and `evidence.digest` through spec 011's chain from the installed packages (`uv run benchhand debug call TOOL '{}' --json`, run in the project folder), on a copy of the public lamp-arm fixture and a copy of the test project's record. It holds no record content (constitution X): no part number, requirement text, path, decision id or identifier of the real record appears here. Only the public lamp-arm fixture's tool names and the finding codes are named.
+
+`just check` is reported in the pull request, not here. The phase stops here for the owner's approval.
+
+## Verdict
+
+- **The smoke command runs, and every envelope validates.** All 12 envelopes (6 from the shipped path, 6 from the labelled stand-in run) validate against the envelope contract and against the payload contract the envelope names.
+- **On both copies, with no sealed version, both evidence tools return `refused` with `evidence.no_version`** and the next action `version.seal`. `record.validate` runs: `ok` with verdict `pass` on lamp-arm, `ok` with verdict `fail` (5 errors) on the test project, the same 5 as Phase 2.
+- **No shipped path can seal a version (G1).** `version.seal` is a placeholder body (`tools/wiring.py:191`, `STUB(bhn-mol-9jv.4)`), so `debug call` doesn't offer it (exit 2). `model.build` and `jobs.start` are `_not_built` too. The "sealed copy" result below therefore comes from a stand-in seal that is not a shipped path, and is marked that way.
+- **With the stand-in seal, lamp-arm returns payloads** (`ok`, exit 0), and the test project returns `error` with the same 4 `evidence.hash_mismatch` findings as Phase 2 F2.
+- **The record copies are byte-identical after the run, except `.benchhand/logs/audit/`.** The chain appends one audit line per call there (spec 011). No file of the copy changed.
+
+## What the run used
+
+- **The copies.** The lamp-arm copy is `cp -R reference/examples/lamp-arm` into a `mktemp -d` folder: 51 files. The test-project copy is a second copy of the brief's copy of `hw/` (1,298 files, 1.1 GB, no `versions/`, `checks/`, `releases/` or `.cad/`). Nothing was committed from either.
+- **The migration, as in Phase 2.** `migrate()`'s write is refused (`migrate.deprecated`), so each project is the dry run's validation copy: `service._plan`, then `inventory.copy_for_validation` with each change's `after` text, which writes the files under `design/`. lamp-arm: `ready`, 10 changed files, 0 findings, 40 files under `design/`. Test project: `refused` (the dry run, 68 changed files, 20 findings: 2 errors and 18 `migrate.gate_decision` notes, as in Phase 2), 1,292 files under `design/`. The calls ran in these migrated copies.
+- **The envelope check.** `benchhand_contracts.validation.validate` with the bundled `schemas/envelope/envelope.schema.json` for each envelope, and for each payload the schema named in the envelope's own `provenance.contracts.payload.id`: `schemas/tool/descriptor.schema.json#/$defs/NoPayload` for `record.validate`, `schemas/record/evidence-assessment.schema.json` for `evidence.assess`, and `schemas/validation/tools.schema.json` (the digest output) for `evidence.digest`. An envelope with no payload has no payload to check.
+- **The byte check.** `find . -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum`, over each copy before and after the run, with the envelopes written to a folder outside the copies. Digests before and after: lamp-arm source `aeb7ea38ab43…`, test-project source `5d10fc08749d…`, lamp-arm migrated `f688b9f87f42…`, test-project migrated `a322fd498233…`. All four are unchanged once `.benchhand/logs/audit/` is left out. With it in, the two migrated copies differ (G3).
+- **The scripts.** The driver scripts were scratch and aren't committed. The calls are in the tables below so the run can be repeated.
+
+## Commands and exit codes
+
+`debug call` exits by the envelope's status (spec 009 FR-048, spec 011 FR-006): 0 for `ok` with a `pass` or no verdict, 1 for a `refused` or `error` envelope or for `ok` with a `fail` verdict.
+
+| # | Command (run in the project folder) | Exit | Envelope |
+|---|---|---|---|
+| 1 | `benchhand debug call record.validate '{}' --json` on lamp-arm | 0 | `ok`, verdict `pass` |
+| 2 | `benchhand debug call evidence.assess '{}' --json` on lamp-arm | 1 | `refused` |
+| 3 | `benchhand debug call evidence.digest '{}' --json` on lamp-arm | 1 | `refused` |
+| 4 | `benchhand debug call record.validate '{}' --json` on the test project | 1 | `ok`, verdict `fail` |
+| 5 | `benchhand debug call evidence.assess '{}' --json` on the test project | 1 | `refused` |
+| 6 | `benchhand debug call evidence.digest '{}' --json` on the test project | 1 | `refused` |
+| 7 | `benchhand debug call version.seal '{}'` | 2 | none: the debug surface doesn't offer it (usage error, the offered names on stderr) |
+| 8 | the stand-in run: the same three calls on the sealed lamp-arm copy | 0, 0, 0 | see the stand-in table |
+| 9 | the stand-in run: the same three calls on the sealed test-project copy | 1, 1, 1 | see the stand-in table |
+
+Each call took 1.0 to 1.7 s of wall time, `uv run` start-up included.
+
+## Each tool's reported inputs and envelope outcome, with no sealed version
+
+`Inputs` is the number of files in the envelope's `provenance.inputs`, which the envelope reports as read.
+
+| Tool | Copy | Status, verdict | Findings | Next action | Inputs | Payload |
+|---|---|---|---|---|---|---|
+| `record.validate` | lamp-arm | `ok`, `pass` | none | none | 27 | `{}`, valid against `NoPayload` |
+| `record.validate` | test project | `ok`, `fail` | `assembly.place_unretained` 3, `assembly.place_interface_end` 1, `assembly.sub_build_joint_end` 1 (5 errors) | none | 95 | `{}`, valid against `NoPayload` |
+| `evidence.assess` | lamp-arm | `refused` | `evidence.no_version` 1 (error), subject `version`, action "seal a version" | `version.seal` | 0 | none |
+| `evidence.digest` | lamp-arm | `refused` | `evidence.no_version` 1 | `version.seal` | 0 | none |
+| `evidence.assess` | test project | `refused` | `evidence.no_version` 1 | `version.seal` | 0 | none |
+| `evidence.digest` | test project | `refused` | `evidence.no_version` 1 | `version.seal` | 0 | none |
+
+The refusal envelopes are warm with `warm_reason` "no provider ran" and carry the guidance line that names the blocking finding. The five `record.validate` findings of the test project are the same five as Phase 2 command 7 (F1).
+
+## The labelled stand-in: a sealed copy without a shipped seal path
+
+The stand-in is **not** a shipped seal path. Each migrated copy was copied again, and `v1` was sealed under `.benchhand/sealed/versions/v1/` with the `build` helper of `packages/benchhand-core/tests/record/evidence/conftest.py`, the one Phase 2 used. It snapshots `design/` and writes a `manifest.json` that lists each file and its hash, with no staged build behind it. It stands in for a seal that spec 003's `version.seal` and a staged build would write, and gives no evidence that those work. The same three calls then ran through the chain.
+
+| Tool | Copy | Status | Findings | Inputs | Payload |
+|---|---|---|---|---|---|
+| `record.validate` | lamp-arm | `ok`, `pass` | none | 28 | `{}`, valid |
+| `evidence.assess` | lamp-arm | `ok` | none | 58 | valid against the evidence-assessment schema: version `v1`, `build_staleness` `computed`, 167 statuses (all `unknown`), 33 facets, 0 findings, `complete` true, acceptance `formed` |
+| `evidence.digest` | lamp-arm | `ok` | none | 58 | valid against the digest output: an `evidence_sha256` and an inventory of 2 entries |
+| `record.validate` | test project | `ok`, `fail` | the same 5 as above | 96 | `{}`, valid |
+| `evidence.assess` | test project | `error` | `evidence.hash_mismatch` 4, `evidence.digest_unavailable` 1 (errors) | 187 | valid against the evidence-assessment schema: `build_staleness` `computed`, 439 statuses (346 `unknown`, 65 `waived`, 17 `pass`, 11 `not_applicable`), 91 facets, 11 findings (the 4 mismatches and 7 `evidence.unexpected_obligation`), acceptance `refused` |
+| `evidence.digest` | test project | `error` | the same 5 | 187 | none |
+
+The test project's results are Phase 2 F2 again: four ledger entries cite built-version files under `hw/versions/`, which the copy doesn't hold, so the acceptance digest is refused. The status counts differ by three from Phase 2 (346 against 343 `unknown`, 11 against 14 `not_applicable`). This run didn't find the cause; the test project or the evidence code may have changed since 2026-12-19 (assumption, untested).
+
+## Findings
+
+| # | Severity | Where | Finding |
+|---|---|---|---|
+| G1 | P2 | `tools/wiring.py:191`, `STUB(bhn-mol-9jv.4)`; `model.build` `STUB(bhn-ktmb)`; `jobs.start` `STUB(bhn-3ca0.1)` | No shipped path can seal a version, so the brief's "on a sealed copy they return a payload" can't be shown through shipped code. The stand-in above shows what the evidence tools return on a sealed copy, and shows nothing about sealing. Not P0 or P1: no honest input is lost or credited falsely. |
+| G2 | P3 | `cli/debug.py:23`, `STUB(bhn-mol-rk7c.2)` | `debug call` can't wait for a job's final result, so a job tool such as the seal job would print `pending` on stderr and exit 1 even once `version.seal` ships. `evidence.assess` ran as a sync call on both copies and never answered `pending`. |
+| G3 | P3 | spec 011 audit (`.benchhand/logs/audit/<date>.jsonl`) | A call in a project folder writes one audit line (time, call id, tool, arguments digest, status, finding codes, duration, provenance) under `.benchhand/logs/audit/`, so "byte-identical" holds for the record and not for the folder as a whole. 3 lines per copy, no record content. Spec 011 FR-045 requires this write. |
+| G4 | P3 | `record.validate` on the migrated test project | The envelope is `ok` with verdict `fail` and exit 1, which is the mapping. A reader of the status alone sees `ok`, so read the verdict as well. The 5 errors are Phase 2 F1's documented hand edits. |
+| G5 | P3 | `evidence.assess` and `evidence.digest`, `error` envelopes | The one next action is the same tool, with the reason "fix the named findings". The findings name no edit the user can make, because the mismatches come from the copy having no sealed history. This is the copy, not the tool. |
+
+None of G1 to G5 is P0 or P1, and no code was changed.
+
+## Open stub beads
+
+`git grep -n 'STUB(bhn-' -- packages tools tests` gives 137 lines across 56 beads, most of them other specs'. The `bd` tool wasn't available to this run, so no bead's status was read: each is listed because its marker is still in the code on `main`. These are the ones that spec 007, or the run above, reaches.
+
+| Bead | Where | What the code says |
+|---|---|---|
+| `bhn-mol-9jv.4` | `tools/wiring.py:191` | `version.seal` is a placeholder body. G1. |
+| `bhn-90es` | `tools/wiring.py:69`, `:190` | `version.parts` and the marker for an unbuilt tool. |
+| `bhn-mol-rk7c.2` | `cli/debug.py:23`; `packages/benchhand/tests/test_cli_debug_call.py:240` | `debug call` doesn't wait for a job. G2. |
+| `bhn-ktmb` | `tools/wiring.py` (10 lines) | `model.build` and the other `model.*` tools and `sdk.describe`: no staged build, so nothing to seal. |
+| `bhn-3ca0.1` | `tools/wiring.py` (5 lines) | `jobs.start`, `status`, `result` and `cancel` are `_not_built`. |
+| `bhn-i1k9` | `record/rules/criteria_drift.py:56` | The `verification.criteria_drift` message doesn't yet quote both criteria texts through the FR-040 safe-text helper. |
+| `bhn-sqtk` | `record/rules/trials.py:86` | `validate` passes `UNSERVED_SEALS`, which reads every seal as absent, so every trial is refused as `trial.identity_unverified`. Neither copy holds a trial, so it didn't show. |
+| `bhn-vcmi` | `record/rules/stage_documents.py:121` | The packaged flow is read directly; it moves to `load_flow` once `bhn-fl87` and `bhn-6dy` land. |
+| `bhn-9fbb` | `flow/transition.py:91`, `:987`; `flow/next_actions.py:67` | The release step doesn't yet check that a trial due before issue names the exact revision (FR-073). |
+| `bhn-cv54` | `record/evidence/assess.py:14` | Stated limit: the assessment still forms a digest after a `packet.invalid` finding, and its reader skips a sources folder that does not read (FR-039). |
+| `bhn-dwdc` | `record/evidence/scope.py:24` | Stated limit: the shipped service-scope table is trusted as part of the installed package, with no release-digest check. |
+| `bhn-5gsb`, `bhn-ektj` | `tests/test_limit_stubs.py:41`, `:42` | The spec's limit stubs. Only the test names them. |
+
+`bhn-f9nh`, the bead of the three tool bodies, no longer has a marker in `tools/wiring.py`: `record.validate`, `evidence.assess` and `evidence.digest` are built bodies.
+
+## Checklist
+
+- [x] The smoke command ran on a lamp-arm copy and a test-project copy, each migrated as in the Phase 2 gate.
+- [x] Each envelope validates against the envelope contract and its payload contract.
+- [x] With no sealed version, both evidence tools return `refused` with `evidence.no_version` and the next action `version.seal`.
+- [ ] On a sealed copy the evidence tools return a payload: shown only with a stand-in seal, because no shipped path seals (G1).
+- [x] Each copy is byte-identical after the run, `.benchhand/logs/audit/` aside (G3).
+- [x] This page holds no record content.

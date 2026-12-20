@@ -13,8 +13,10 @@ Each hook reads its ``input`` as a receiver reads it (unknown properties dropped
 contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``, and refuses one that breaks it with
 ``invalid-params``. A valid request this provider doesn't serve answers coverage ``unknown`` with a reason that names
 the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
-the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` and ``assemble`` stages of
-``kernel/build`` are served so far (``benchhand_kernel.build``, ``benchhand_kernel.assemble``); each later K5 to K7 task serves its own. The kernel
+the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` and
+``assemble`` stages of ``kernel/build`` (``benchhand_kernel.build``, ``benchhand_kernel.assemble``) and the operations
+of ``kernel/inspect`` but ``diff`` (``benchhand_kernel.inspection``) are served so far; each later K4 to K7 task serves
+its own. The kernel
 and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
 provider reports none.
 """
@@ -53,6 +55,7 @@ from benchhand_provider import (
 from . import __version__
 from .assemble import serve_assemble
 from .build import serve_parts
+from .inspection import OPERATIONS, serve_inspect
 
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
 """Each kernel and the distribution whose installed metadata names it and its version."""
@@ -164,6 +167,8 @@ def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, C
             return serve_parts(value.root, params, ctx, kernel)
         if isinstance(getattr(value, "root", None), KernelBuildAssembleInput):
             return serve_assemble(value.root, params, ctx, kernel)
+        if type(getattr(value, "root", None)) in OPERATIONS:
+            return serve_inspect(value.root, params, ctx, kernel)
         return unserved(kernel, hook.asked(value))
 
     return handle

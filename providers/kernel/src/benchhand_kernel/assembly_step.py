@@ -87,11 +87,11 @@ class _Builder:
         self.document, self.tool = step._document()  # noqa: SLF001 - the writer's own document
         self.colors = XCAFDoc_DocumentTool.ColorTool_s(self.document.Main())
         self.parts = parts
-        self.shapes: dict[str, tuple[Any, str]] = {}
+        self.shapes: dict[str, tuple[str, Any]] = {}
         self.definitions: dict[tuple[str, bool, int], Any] = {}
         self.placed: set[tuple[Any, tuple[float, ...]]] = set()
 
-    def _shape(self, pn: str) -> tuple[Any, str]:
+    def _shape(self, pn: str) -> tuple[str, Any]:
         if pn not in self.shapes:
             self.shapes[pn] = step.read_shape(self.parts[pn])
         return self.shapes[pn]
@@ -101,7 +101,7 @@ class _Builder:
         if key not in self.definitions:
             from OCP.BRepBuilderAPI import BRepBuilderAPI_Copy  # noqa: PLC0415
 
-            shape, name = self._shape(pn)
+            name, shape = self._shape(pn)
             label = self.tool.AddShape(
                 BRepBuilderAPI_Copy(shape).Shape() if (hidden or copy) else shape, False
             )

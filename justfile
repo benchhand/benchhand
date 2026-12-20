@@ -359,9 +359,12 @@ test-wheel:
 # The conformance kit's provider half against every built-in provider (each manifest under
 # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
 # (spec 010 FR-060, SC-001). Prints every case of each provider. Exit 0 when each case passes or doesn't apply, 1
-# when one fails, 2 when one is incomplete or a provider can't be run.
-provider-conformance:
-    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance
+# when one fails, 2 when one is incomplete or a provider can't be run. With `--manifest <path>` it runs the kit against
+# that one manifest instead, such as the FreeCAD runner's test manifest (spec 015):
+# `just provider-conformance --manifest providers/freecad/tests/cad_app/freecad-test.toml`.
+[positional-arguments]
+provider-conformance *args:
+    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "$@"
 
 # The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
 # workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.

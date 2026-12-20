@@ -51,7 +51,7 @@ def _shape(tmp_path: Path, kind: str, *size: float, name: str = "shape") -> Any:
     shape = shape.val() if SUITE == "cadquery" else shape
     path = tmp_path / f"{name}.step"
     step.write_step(shape, "PART", path)
-    return step.read_shape(path)[0]
+    return step.read_shape(path)[1]
 
 
 def _moved(shape: Any, dx: float) -> Any:

@@ -6,11 +6,13 @@
 environment, speaks the protocol to it on pipes and keeps everything the provider sends, so a test sees the reply,
 each ``$/log`` line and what the provider wrote to standard error.
 
-It is not the conformance kit (that checks the protocol and keeps none of the logs). It offers the ``artifacts``,
-``progress`` and ``cancel`` features and a project root, and sends the hook requests it is given."""
+It is not the conformance kit (that checks the protocol and keeps none of the logs). By default it offers the
+``artifacts``, ``progress`` and ``cancel`` features and a project root, and sends the hook requests it is given.
+``HOST_FEATURES`` are the features the real host offers, read from its source, for a case that needs its handshake."""
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import subprocess
 import sys
@@ -25,6 +27,22 @@ from benchhand_provider.conformance import messages
 
 REPLY_TIMEOUT_S = 300
 FEATURES = ("progress", "artifacts", "project-root", "cancel")
+NEGOTIATION = (
+    Path(__file__).resolve().parents[4]
+    / "packages/benchhand-core/src/benchhand_core/providers/negotiation.py"
+)
+
+
+def _host_features() -> tuple[str, ...]:
+    """The ``HOST_FEATURES`` the real host's negotiation offers, read from its source without importing it."""
+    for node in ast.parse(NEGOTIATION.read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "HOST_FEATURES":
+            assert node.value is not None
+            return tuple(ast.literal_eval(node.value))
+    raise AssertionError(f"{NEGOTIATION} sets no HOST_FEATURES")
+
+
+HOST_FEATURES = _host_features()
 
 
 @dataclass
@@ -48,7 +66,7 @@ class Result:
 class Host:
     """One provider process. ``stderr`` is everything it wrote to standard error."""
 
-    def __init__(self, project_root: Path, tmp: Path) -> None:
+    def __init__(self, project_root: Path, tmp: Path, features: tuple[str, ...] = FEATURES) -> None:
         self.project_root = project_root
         self._next = 1
         self._stderr = bytearray()
@@ -64,7 +82,7 @@ class Host:
         threading.Thread(target=self._drain, args=(self.process.stderr,), daemon=True).start()
         self._limit = framing.DEFAULT_MAX_MESSAGE_BYTES
         params = messages.initialize_params(
-            features=FEATURES,
+            features=features,
             versions=(1, contract.protocol_version()),
             limit=self._limit,
             project_root=str(project_root),
@@ -128,6 +146,12 @@ class Host:
         params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
         return self._call("kernel/build", params)
 
+    def inspect(self, out_dir: Path, input_value: dict[str, Any]) -> Result:
+        """A ``kernel/inspect`` request of the operation ``input_value`` holds."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        params = messages.hook_params("kernel/inspect", str(self.project_root), str(out_dir), input_value)
+        return self._call("kernel/inspect", params)
+
     def close(self) -> None:
         with contextlib.suppress(OSError):
             assert self.process.stdin is not None
@@ -143,8 +167,8 @@ class Host:
 
 
 @contextlib.contextmanager
-def provider(project_root: Path, tmp: Path) -> Iterator[Host]:
-    host = Host(project_root, tmp)
+def provider(project_root: Path, tmp: Path, features: tuple[str, ...] = FEATURES) -> Iterator[Host]:
+    host = Host(project_root, tmp, features)
     try:
         yield host
     finally:
