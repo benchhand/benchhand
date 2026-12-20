@@ -367,18 +367,10 @@ def test_spec_014_s_two_tools_are_hidden_placeholders_until_their_bodies_land(
 
 
 @pytest.mark.parametrize("tool", ["project.questions", "project.record_profile", "project.check_profile"])
-def test_spec_005_s_profile_tools_are_hidden_placeholders_until_bhn_6bia_binds_them(
-    tool: str, tmp_path: Path
-) -> None:
-    """Spec 005, B11 (FR-077; task review T3): each descriptor ships bound to the hidden placeholder, marked with
-    bhn-6bia, the bead that binds the bodies, so the registry loads and no surface lists or runs the tool."""
+def test_spec_005_s_profile_tools_are_bound_to_their_bodies(tool: str) -> None:
+    """Spec 005, B11 (FR-077; bead bhn-6bia): each profile tool is bound to its body, so the registry lists it on each
+    surface. ``tests/api/test_profile_tools.py`` runs each through the chain."""
     assert tool in SHIPPED_TOOLS
-    assert f'"{tool}": _placeholder("{tool}"),  # STUB(bhn-6bia)' in WIRING_SOURCE
-    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
-    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert registry.schemas(tool).input.version == "0.1.0"
-    assert [surface for surface in Surface if tool in registry.view(surface)] == []
-    result = chain.call(tool, b"{}", _context(tmp_path, Surface.mcp))
-    assert result.status == EnvelopeStatus.error
-    assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert not isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert [surface for surface in Surface if tool in registry.view(surface)] != []
