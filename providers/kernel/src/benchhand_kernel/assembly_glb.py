@@ -1,0 +1,168 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The product and scene GLB of an exported model (spec 016, FR-021, FR-058; spec 006 FR-034, FR-052), on the
+standard library only.
+
+``assemble_glb`` merges the verified GLB of each part a tree names into one GLB with the tree's occurrences: a
+group node for each tree node, named by its label, and for each leaf a node named by the leaf's identity
+(``benchhand_kernel.placement.identity``) that carries the placement and holds a copy of the part's nodes. A mesh
+is shared by every occurrence of its part, so a standard part is one definition placed many times (FR-040). Each
+node carries ``extras.benchhand``: its kind, its tree key or part number, and ``hidden``, which is true for a leaf
+under a hidden node, as the STEP file marks it. Nothing of a part is taken but its nodes, meshes, accessors and
+buffer views: a material or a texture is left out.
+
+glTF is in metres with Y up, and the tree in millimetres with Z up. The part's own vertices are already in glTF
+space (``benchhand_kernel.glb``), so a placement moves into it as ``C M C^-1``, where ``C`` turns (x, y, z)
+millimetres into (x, z, -y) / 1000 metres: the rotation becomes ``P R P^T`` and the translation ``P t / 1000``."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any
+
+from benchhand_kernel import glb
+from benchhand_kernel.placement import Rotation, Vector, identity, is_identity, rigid
+
+KEPT = ("name", "matrix", "translation", "rotation", "scale", "extras")
+"""The keys of a part's node that an occurrence's copy keeps."""
+DIGITS = 9
+
+
+@dataclass(frozen=True)
+class _Template:
+    nodes: list[dict[str, Any]]
+    roots: list[int]
+    meshes: dict[int, int]
+
+
+def to_gltf(rotation: Rotation, translation: Vector) -> list[float]:
+    """The column-major glTF matrix of a placement given in millimetres, Z up."""
+    p = ((1.0, 0.0, 0.0), (0.0, 0.0, 1.0), (0.0, -1.0, 0.0))
+    pr = [[sum(p[i][k] * rotation[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    moved = [[sum(pr[i][k] * p[j][k] for k in range(3)) for j in range(3)] for i in range(3)]
+    shifted = [sum(p[i][k] * translation[k] for k in range(3)) / 1000.0 for i in range(3)]
+    column_major = [moved[row][col] for col in range(3) for row in range(3)]
+    flat = [*column_major[0:3], 0.0, *column_major[3:6], 0.0, *column_major[6:9], 0.0, *shifted, 1.0]
+    return [round(value, DIGITS) + 0.0 for value in flat]
+
+
+class _Merged:
+    """The accumulating GLB: one buffer, and the lists a glTF document holds."""
+
+    def __init__(self) -> None:
+        self.nodes: list[dict[str, Any]] = []
+        self.meshes: list[dict[str, Any]] = []
+        self.accessors: list[dict[str, Any]] = []
+        self.views: list[dict[str, Any]] = []
+        self.blob = bytearray()
+
+    def add_part(self, document: dict[str, Any], binary: bytes, pn: str) -> _Template:
+        """Copy the meshes of a part's GLB into the merge and give the template to place its nodes from."""
+        base_view, base_accessor, base_mesh = len(self.views), len(self.accessors), len(self.meshes)
+        self.blob += b"\0" * (-len(self.blob) % 4)
+        shift = len(self.blob)
+        self.blob += binary
+        for view in document.get("bufferViews", []):
+            self.views.append({**view, "buffer": 0, "byteOffset": shift + view.get("byteOffset", 0)})
+        for accessor in document.get("accessors", []):
+            self.accessors.append({**accessor, "bufferView": base_view + accessor["bufferView"]})
+        for mesh in document.get("meshes", []):
+            self.meshes.append(
+                {**mesh, "primitives": [_primitive(each, base_accessor) for each in mesh["primitives"]]}
+            )
+        scenes = document.get("scenes", [])
+        scene = scenes[document.get("scene", 0)] if scenes else {}
+        roots = list(scene.get("nodes", range(len(document.get("nodes", [])))))
+        if not roots:
+            raise glb.GlbError(f"the GLB of {pn} has no node to place")
+        return _Template(
+            document.get("nodes", []),
+            roots,
+            {index: base_mesh + index for index in range(len(document.get("meshes", [])))},
+        )
+
+    def add(self, node: dict[str, Any]) -> int:
+        self.nodes.append(node)
+        return len(self.nodes) - 1
+
+    def clone(self, template: _Template, index: int) -> int:
+        """A copy of node ``index`` of a part and, below it, its children."""
+        source = template.nodes[index]
+        node = {key: source[key] for key in KEPT if key in source}
+        if "mesh" in source:
+            node["mesh"] = template.meshes[source["mesh"]]
+        children = [self.clone(template, child) for child in source.get("children", [])]
+        if children:
+            node["children"] = children
+        return self.add(node)
+
+
+def _primitive(source: Mapping[str, Any], base: int) -> dict[str, Any]:
+    found = {key: value for key, value in source.items() if key not in ("material", "targets")}
+    found["attributes"] = {
+        name: base + each for name, each in source["attributes"].items() if name == "POSITION"
+    }
+    if "indices" in source:
+        found["indices"] = base + source["indices"]
+    return found
+
+
+def _group(merged: _Merged, node: Mapping[str, Any], templates: Mapping[str, _Template], hidden: bool) -> int:
+    hidden = hidden or bool(node["hidden"])
+    children = [
+        _group(merged, child, templates, hidden)
+        if "children" in child
+        else _leaf(merged, child, templates, hidden)
+        for child in node["children"]
+    ]
+    extras = {"benchhand": {"kind": glb.GROUP, "key": node["key"], "hidden": bool(node["hidden"])}}
+    found: dict[str, Any] = {"name": node["label"], "extras": extras}
+    if children:
+        found["children"] = children
+    return merged.add(found)
+
+
+def _leaf(merged: _Merged, leaf: Mapping[str, Any], templates: Mapping[str, _Template], hidden: bool) -> int:
+    who = identity(leaf)
+    rotation, translation = rigid(leaf["placement"], who)
+    template = templates[leaf["pn"]]
+    found: dict[str, Any] = {
+        "name": who,
+        "children": [merged.clone(template, root) for root in template.roots],
+        "extras": {
+            "benchhand": {
+                "kind": "occurrence",
+                "pn": leaf["pn"],
+                "occurrence": leaf["occurrence"],
+                "hidden": hidden,
+            }
+        },
+    }
+    if not is_identity(rotation, translation):
+        found["matrix"] = to_gltf(rotation, translation)
+    return merged.add(found)
+
+
+def assemble_glb(root: Mapping[str, Any], parts: Mapping[str, tuple[dict[str, Any], bytes]]) -> bytes:
+    """The GLB of the tree ``root``, a tree node as the message carries it, from ``parts``, each part number's GLB
+    document and binary chunk. A tree with no leaf, such as an empty product root, gives groups alone: no buffer and
+    no binary chunk, since glTF 2.0 allows no buffer of zero bytes. ``GlbError`` when a part's GLB has nothing to place or the result fails
+    ``glb.check_nodes``; ``PlacementError`` for a placement that isn't rigid."""
+    merged = _Merged()
+    templates = {pn: merged.add_part(document, binary, pn) for pn, (document, binary) in parts.items()}
+    top = _group(merged, root, templates, False)
+    document: dict[str, Any] = {
+        "asset": {"version": "2.0", "generator": "benchhand-kernel"},
+        "scene": 0,
+        "scenes": [{"name": root["label"], "nodes": [top]}],
+        "nodes": merged.nodes,
+        "meshes": merged.meshes,
+        "accessors": merged.accessors,
+        "bufferViews": merged.views,
+        "buffers": [{"byteLength": len(merged.blob)}] if merged.blob else [],
+    }
+    glb.check_nodes(document, len(merged.blob))
+    return glb.pack({key: value for key, value in document.items() if value != []}, bytes(merged.blob))

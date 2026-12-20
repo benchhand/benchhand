@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +72,9 @@ class ReadBack:
     faces: int
     volume_mm3: float
     bounds_mm: tuple[tuple[float, float, float], tuple[float, float, float]]
+    shape: Any = field(default=None, compare=False, repr=False)
+    """The shape the file reads back as, an OCCT ``TopoDS_Shape``: what the part's GLB is made from and checked
+    against."""
 
 
 def _label_sequence() -> Any:
@@ -156,6 +159,11 @@ def write_step(shape: Any, name: str, path: Path) -> None:
         raise StepError(f"OCCT couldn't write {path.name}")
 
 
+def is_valid(shape: Any) -> bool:
+    """Whether ``shape``, a kernel shape or an OCCT ``TopoDS_Shape``, passes OCCT's ``BRepCheck_Analyzer``."""
+    return measure.is_valid(getattr(shape, "wrapped", shape))
+
+
 def _free_shapes(path: Path) -> list[tuple[str, Any]]:
     """The name and shape of each top-level shape of the STEP file at ``path``. ``StepError`` when the file doesn't
     read."""
@@ -210,4 +218,5 @@ def read_step(path: Path) -> ReadBack:
         measure.count_faces(shape),
         measure.mass_of(shape).volume_mm3,
         measure.bounds_of(shape),
+        shape,
     )
