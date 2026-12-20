@@ -25,7 +25,8 @@ top of ``site-packages``, or above it, can't open every distribution. Any other 
 ``provider`` root is ``rules.compile.not_policy_provider``, and nothing is listed or written. The discovery reports
 what it read to the call first, the manifest that authorizes the folder and the settings file that lists it among
 them; when it can't, the run is refused with that finding, ``rules.compile.provider_unreported`` for a file under no
-root of the call, and nothing is listed or written.
+root of the call and ``rules.compile.provider_unstampable`` for one at a path the stamp can't carry, and nothing is
+listed or written.
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
 that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
@@ -91,7 +92,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.record.finding import Severity
 
-__all__ = ["TOOL", "provider_unreported", "rules_compile_body", "run_rules_compile"]
+__all__ = ["TOOL", "provider_unreported", "provider_unstampable", "rules_compile_body", "run_rules_compile"]
 
 TOOL: Final = "rules.compile"
 ROOT_INVALID = "rules.compile.root_invalid"
@@ -100,6 +101,7 @@ NO_LISTS = "rules.compile.no_lists"
 MANIFEST_UNREPORTED = "rules.compile.manifest_unreported"
 NOT_POLICY_PROVIDER = "rules.compile.not_policy_provider"
 PROVIDER_UNREPORTED = "rules.compile.provider_unreported"
+PROVIDER_UNSTAMPABLE = "rules.compile.provider_unstampable"
 CELCHECK_PREFIX: Final = "infra.celcheck."
 """The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
 
@@ -120,6 +122,10 @@ _Folders = Callable[[], Sequence[Path] | Finding]
 _UNREPORTED_ACTION = (
     "Keep each provider manifest and benchhand.toml under the project, the user's configuration folder or the"
     " installed packages, then run the compile again."
+)
+_UNSTAMPABLE_ACTION = (
+    "Give each provider manifest and benchhand.toml, and the file a link to one leads to, a path without a"
+    " backslash, then run the compile again."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _KINDS = ", ".join(kind.value for kind in RuleListKind)
@@ -150,6 +156,13 @@ def provider_unreported() -> Finding:
     name what authorized the write."""
     message = "a file the provider discovery read lies under no root of the call, so the stamp can't name it"
     return _note(Severity.error, PROVIDER_UNREPORTED, message, _UNREPORTED_ACTION)
+
+
+def provider_unstampable(subject: str, root: str) -> Finding:
+    """The refusal of a run whose provider discovery read ``subject`` under ``root`` at a path the stamp can't
+    carry, such as a project path with a backslash, so the stamp can't name what authorized the write."""
+    message = f"{subject} under the {root} root lies at a path the stamp can't name, so nothing is written"
+    return _note(Severity.error, PROVIDER_UNSTAMPABLE, message, _UNSTAMPABLE_ACTION)
 
 
 def run_rules_compile(

@@ -557,6 +557,7 @@ _OWN: Mapping[str, str] = {
     "rules.compile.no_lists": "the root holds no rule list, so nothing was compiled",
     "rules.compile.not_policy_provider": "the root of a rules compile lies in the installed packages, outside benchhand's shipped rule lists and the folder of every policy provider discovered, so nothing is written",
     "rules.compile.provider_unreported": "a file the provider discovery of a rules compile read lies under no root of the call, so the stamp can't name what authorized the write, and nothing is written",
+    "rules.compile.provider_unstampable": "a file the provider discovery of a rules compile read lies at a path the stamp can't carry, so the stamp can't name what authorized the write, and nothing is written",
     "rules.compile.root_invalid": "the root of a rules compile isn't a directory under design/rules/, benchhand's shipped rule lists or a policy provider's folder",
     # selection: the selection of a design choice
     "selection.assessment_stale": "the recorded selection assessment isn't of the current inputs",

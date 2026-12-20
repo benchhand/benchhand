@@ -42,7 +42,7 @@ from benchhand_contracts.models.server.project_open_schema import BindingSource
 from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.cel.host import PACKAGED_PROFILES
-from benchhand_core.cel.rules_compile import PolicyFolders, provider_unreported
+from benchhand_core.cel.rules_compile import PolicyFolders, provider_unreported, provider_unstampable
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
@@ -76,6 +76,7 @@ from benchhand_core.middleware import (
     Surface,
     ToolRegistry,
     build_chain,
+    stampable,
 )
 from benchhand_core.middleware.parse import ArgumentBounds
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
@@ -602,8 +603,9 @@ def _policy_folders(loaded: LoadedConfig[BenchhandConfig], call: CallState) -> t
     The inputs that decide them go into the call's stamp first (spec 009, FR-058): each ``benchhand.toml`` the
     loader read, the user's file that lists a provider among them, and each manifest the discovery read, the
     manifest that authorizes the write among them, each opened through the call's report and checked against the
-    bytes read before. One that lies outside every root, is gone or changed refuses the call with its finding, and no
-    folder is authorized (fail closed)."""
+    bytes read before. One that lies outside every root, is gone or changed refuses the call with its finding, and one
+    the stamp can't carry, such as a project path with a backslash that a link resolves to, refuses it with
+    ``rules.compile.provider_unstampable``: no folder is authorized (fail closed)."""
     context = call.context
     root = _resolved(context.provider_root) if context.provider_root is not None else None
     found = discovery.discover(loaded, roots=[] if root is None else [root])
@@ -621,6 +623,9 @@ def _policy_folders(loaded: LoadedConfig[BenchhandConfig], call: CallState) -> t
         return provider_unreported()
     except ProviderFailure as failure:
         return failure_finding(failure, None)
+    for file in files:
+        if not stampable(file.root, file.path):
+            return provider_unstampable(file.subject, "project" if file.root is None else file.root.value)
     return discovery.policy_folders(found)
 
 

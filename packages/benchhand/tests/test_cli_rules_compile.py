@@ -345,6 +345,40 @@ def test_a_provider_compile_whose_authorizing_manifest_is_under_no_root_is_refus
     assert envelope["payload"]["bundles"] == []
 
 
+def test_a_provider_compile_whose_listing_settings_the_stamp_cant_name_is_refused(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """The user's ``benchhand.toml`` that lists the policy provider links to a contained file whose path has a
+    backslash, which POSIX allows in a name but a stamp can't carry: the run is refused, and the provider's folder,
+    its old bundle among it, is left byte for byte."""
+    provider = listed_policy(user_config_dir, tmp_path / "site" / "acme")
+    listing(provider, "dispatch.celpolicy")
+    (provider / "dispatch.celbundle.json").write_text("an old bundle")
+    settings = user_config_dir / "benchhand.toml"
+    settings.rename(user_config_dir / "settings\\local.toml")
+    settings.symlink_to("settings\\local.toml")
+    before = tree(provider)
+
+    result = run(
+        make_edge,
+        monkeypatch,
+        ["rules", "compile", str(provider), "--json"],
+        cwd=tmp_path,
+        provider=provider.parent,
+    )
+
+    envelope = envelope_of(result)
+    assert tree(provider) == before
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert [finding["code"] for finding in envelope["findings"]][0] == "rules.compile.provider_unstampable"
+    assert "a benchhand.toml under the user-config root" in envelope["findings"][0]["message"]
+    assert envelope["payload"]["bundles"] == []
+
+
 def test_the_package_root_of_an_installed_wheel_is_benchhand_core_not_site_packages(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
