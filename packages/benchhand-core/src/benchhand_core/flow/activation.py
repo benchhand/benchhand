@@ -190,9 +190,10 @@ def profile_settings(record: Record) -> list[ProfileSettingFacts]:
     (`profile.conflict`), stay in `profile.findings`, which refuses every gate from specify on (FR-059). A product
     with no profile has none."""
     flow_profile = record.product.flow.profile
-    if flow_profile is None or not cites_approval(flow_profile.decision, record.decisions):
+    decision = flow_profile.decision if flow_profile is not None else None
+    if decision is None or not cites_approval(decision, record.decisions):
         return []
-    cited = record.decisions[flow_profile.decision]
+    cited = record.decisions[decision]
     if getattr(cited.front, "subject", None) != PROFILE_SUBJECT:
         return []
     profile = conflicts.Record(product=as_json(record.product))

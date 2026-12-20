@@ -31,6 +31,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.models.record.decision_schema import DesignDecision
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.formats import FormatError
@@ -398,6 +399,7 @@ def test_the_profile_decision_names_the_profile_it_approves_as_its_subject(lamp_
     """The decision binds itself to `product.flow.profile`, which `profile_settings` reads (spec 005, FR-005)."""
     result = record(lamp_arm, {"/flow/profile/fea": {"enabled": False}}, accept=[*COMMON, *PRINTING])
     decision = store.read_record(lamp_arm).decisions[result.decision or ""]
+    assert isinstance(decision.front, DesignDecision)
     assert decision.front.subject == "product.flow.profile"
     (written,) = (lamp_arm / documents.DECISIONS_DIR).glob(f"{result.decision}-*.md")
     assert "subject: product.flow.profile" in written.read_text(encoding="utf-8")
