@@ -383,10 +383,14 @@ def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(
 
 
 def test_the_module_prints_the_registry_and_the_unregistered_codes_as_json() -> None:
-    # No timeout: the scan of the whole package is CPU work with nothing to wait for, so how long it takes depends
-    # only on how busy the host is, and a bound would fail the test there without finding anything wrong.
+    # The scan of the whole package is CPU work whose time depends only on how busy the host is, so the bound is far
+    # off: it is a hang guard (a scan that never ends), not a speed check.
     run = subprocess.run(
-        [sys.executable, "-m", "benchhand_core.codes"], capture_output=True, text=True, check=True
+        [sys.executable, "-m", "benchhand_core.codes"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=900,
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == []
