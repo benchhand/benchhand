@@ -9,7 +9,7 @@ The report is a ``Common.Runtime.RuntimeReport``. ``RuntimeReporter.report()`` r
 call and gives the same report to every call after it, so a second hook call doesn't read the version again. The
 addons are the ones the provider's environment holds; the report lists them sorted by url.
 
-The report stays in this process: nothing sends it yet (the stub in provider.py).
+``main()`` builds it once for the process, before it serves, and ``initialize`` sends it (``provider.py``).
 """
 
 from __future__ import annotations
@@ -17,9 +17,13 @@ from __future__ import annotations
 import threading
 from collections.abc import Callable, Sequence
 
+from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon, RuntimeReport
 
 NAME = "freecad"
+REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
+"""The published schema of the report. The generated model's patterns don't carry every rule of the contract, such
+as a URL's ban on control characters, so the report is checked against the schema itself."""
 VERSION_PARTS = 3
 """``FreeCAD.Version()`` starts with the major, minor and patch numbers."""
 
@@ -46,9 +50,14 @@ class RuntimeReporter:
         self._lock = threading.Lock()  # hooks run on threads of their own
 
     def report(self) -> RuntimeReport:
-        """The report. A failed version read builds nothing, so the next call reads again."""
+        """The report. A failed version read, or a report that breaks ``common/runtime``, raises ``ValueError`` and
+        keeps nothing, so the next call reads again."""
         with self._lock:
             if self._report is None:
                 addons = sorted(self._addons, key=lambda addon: addon.url)
-                self._report = RuntimeReport(name=NAME, version=self._read_version(), addons=addons)
+                built = RuntimeReport(name=NAME, version=self._read_version(), addons=addons)
+                found = violations(REPORT_ID, built.model_dump(mode="json", by_alias=True, exclude_none=True))
+                if found:
+                    raise ValueError(f"the runtime report breaks common/runtime: {found[0]}")
+                self._report = built
             return self._report
