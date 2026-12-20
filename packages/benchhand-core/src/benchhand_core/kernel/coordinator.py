@@ -58,8 +58,12 @@ children's recovery action is the parent's ``model.build`` call (``kernel.jobs``
 Not here: making the ``BuildOrder`` and the ``Preflight`` from the record and the reuse keys, and the envelope the
 body returns, which are the ``model.build`` body's (T024). The coordinator reads no record: an order of another
 snapshot than its preflight is refused, and so is a build whose launch snapshot of ``design/`` isn't the plan's
-inputs. Each part to build sends its header's ``model.py`` to its header's kernel, and a reused record names its
-header's kernel. A fresh part earns credit only when its record names the kernel its
+inputs. The build reads nothing of the live ``design/`` to build: it claims the plan's private snapshot, the copy
+``build.prepare`` read, sends each part's ``model.py`` there and that copy as the request's ``projectRoot``, so a
+model and every helper beside it are the bytes the plan hashed, and releases it once every child's request is
+over (FR-020). A preflight with no snapshot, or one another build claimed, builds nothing. Each part to build sends
+its header's ``model.py`` to its header's kernel, and a reused record names its header's kernel and was built from
+the model source the plan hashed. A fresh part earns credit only when its record names the kernel its
 request asks for and measures the solids it expects, and its raw reply meets the provider's output contract and
 names the request's destinations. An assembly is
 never reused: no store of assemblies is on
@@ -108,7 +112,8 @@ from benchhand_core.jobs.finalise import FINISHED_STATUSES, ResultFinaliser
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.work import WaitTimedOut, WorkLauncher
 from benchhand_core.kernel import keys, staging
-from benchhand_core.kernel.build import Plan
+from benchhand_core.kernel.build import Plan, Snapshot
+from benchhand_core.kernel.header import PartHeader
 from benchhand_core.kernel.jobs import (
     ASSEMBLE_KIND,
     BUILD_JOB_MISMATCH,
@@ -210,7 +215,9 @@ _MODEL_FIELDS: Final = {
 class PartOrder:
     """One part to build: its kernel provider, its ``KernelPartRequest`` without ``outputs``, which the coordinator
     makes under the request root, the project-relative path of its ``model.py``, the sha256 the body read of that
-    source, its revision and its part key, None when no key covers the provider's code. The staged row's
+    source, its revision and its part key, None when no key covers the provider's code. The request's ``model``
+    names the project's ``model.py``; the coordinator sends the path of its copy in the plan's snapshot, so the
+    part is built from the bytes the plan hashed and never from the live tree (FR-020). The staged row's
     ``source_sha256`` is never this one: it is the digest the provider reports of the source it executed, once
     that is the plan's (``_source_mismatch``)."""
 
@@ -250,7 +257,8 @@ class Preflight:
     """The preflight a build runs on: the ``Plan`` that ``build.prepare`` returned for the validated record
     snapshot, whose made parts a call without ``parts`` requests, whose headers name each part's model and kernel,
     and whose ``inputs``, hashed by the same call, the order's ``inputs`` and the build's launch snapshot must
-    equal."""
+    equal. Its plan's ``snapshot`` is the private copy those checks read: the build claims it, runs every part
+    from it and releases it once every worker it started has exited."""
 
     plan: Plan
 
@@ -355,10 +363,21 @@ def _header_refusal(order: BuildOrder, preflight: Preflight, root: Path) -> str 
     return None
 
 
-def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: str | None) -> str | None:
-    """Why the stored build ``part`` doesn't earn reuse: its record isn't one of this part, names another kernel
-    than its header's ``made`` or the call's, or has no part key equal to the current one (an absent key never
-    matches, FR-059)."""
+def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: PartHeader | None, plan: Plan) -> str | None:
+    """Why the stored build ``part`` doesn't earn reuse: it isn't a made part of the plan, its ``source_sha256`` isn't
+    the sha256 the plan holds for the part's ``model.py`` (a row of another model, FR-020), its record isn't one of
+    this part, names another kernel than its header's or the call's, or has no part key equal to the current one
+    (an absent key never matches, FR-059)."""
+    if made is None:
+        return (
+            f"the build's order reuses {_named(part.pn)}, which isn't a made part of the record's preflight"
+        )
+    wanted = plan.inputs.get(made.path.removeprefix(f"{documents.DESIGN}/"))
+    if wanted is None or part.source_sha256 != wanted:
+        return (
+            f"the stored build of {_named(part.pn)} was built from the model source "
+            f"{str(part.source_sha256)[:64]}, and its plan's is {wanted or 'nothing'}, so it isn't reused"
+        )
     artifact = part.artifacts.get(staging.PART_BUILD)
     try:
         record = PartBuildRecord.model_validate_json(artifact.data) if artifact is not None else None
@@ -366,10 +385,10 @@ def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: str | None) -> str 
         record = None
     if record is None or record.pn != part.pn:
         return f"the stored build of {_named(part.pn)} has no record of that part, so it isn't reused"
-    built = record.kernel.name.value
-    if built != made or (kernel is not None and built != kernel):
-        wanted = made if built != made else kernel
-        return f"the stored build of {_named(part.pn)} was built with {built}, not {wanted}"
+    built, header_kernel = record.kernel.name.value, made.header.kernel.value
+    if built != header_kernel or (kernel is not None and built != kernel):
+        named = header_kernel if built != header_kernel else kernel
+        return f"the stored build of {_named(part.pn)} was built with {built}, not {named}"
     if not keys.matches(record.part_key, part.part_key):
         return f"the stored build of {_named(part.pn)} has no part key equal to the current one, so it isn't reused"
     return None
@@ -383,23 +402,36 @@ def _kernel_refusal(
     kernel = arguments.get("kernel")
     if kernel is not None and any(part.request.get("kernel") != kernel for part in order.parts):
         return f"the build's order builds a part with a kernel other than {kernel}, which the call names"
-    made = {each.pn: each.header.kernel.value for each in preflight.plan.parts}
-    reasons = (_reuse_refusal(part, kernel, made.get(part.pn)) for part in order.reused)
+    made = {each.pn: each for each in preflight.plan.parts}
+    reasons = (_reuse_refusal(part, kernel, made.get(part.pn), preflight.plan) for part in order.reused)
     return next((why for why in reasons if why), None)
+
+
+def _snapshot_refusal(preflight: Preflight) -> str | None:
+    """Why the preflight gives no snapshot to build from: it holds none, or the one it holds is released or its
+    inputs aren't the plan's. A build reads nothing of the live tree in its place."""
+    held = preflight.plan.snapshot
+    if held is None or held.released:
+        return "the build's preflight holds no private snapshot of the record, so nothing is built from it"
+    if dict(held.inputs) != dict(preflight.plan.inputs):
+        return "the build's preflight holds a snapshot of another state of the record than its plan"
+    return None
 
 
 def order_refusal(
     arguments: Mapping[str, JsonValue], order: BuildOrder, preflight: Preflight, root: Path
 ) -> str | None:
     """Why the ``model.build`` call ``arguments`` can't run ``order`` in the project at ``root``, or None: the one
-    rule an order passes before any child starts (FR-004, FR-064). The order's inputs are the preflight's; the
+    rule an order passes before any child starts (FR-004, FR-064). The preflight holds the snapshot of its plan;
+    the order's inputs are the preflight's; the
     requested parts are the call's resolved request (its ``parts``, each a made part of the preflight, else every
     made part of it), non-empty and each once; the parts to build and the reused parts split them exactly; a part
-    to build sends its header's model to its header's kernel; a reused part's record names its header's kernel and
-    the call's, and carries the current part key. An order that fails it is refused, never re-planned: that is the
+    to build sends its header's model to its header's kernel; a reused part was built from the model source the
+    plan hashed, and its record names its header's kernel and the call's, and carries the current part key. An order that fails it is refused, never re-planned: that is the
     body's (T024)."""
     return (
-        _selection_refusal(arguments, order, preflight)
+        _snapshot_refusal(preflight)
+        or _selection_refusal(arguments, order, preflight)
         or _partition_refusal(order)
         or _header_refusal(order, preflight, root)
         or _kernel_refusal(arguments, order, preflight)
@@ -827,6 +859,10 @@ class _ChildWork:
         self._project()
         return True
 
+    def over(self) -> bool:
+        """Whether the provider request is over, so none of its workers reads the build's snapshot any more."""
+        return self._inner.exited()
+
     def settled(self) -> bool:
         return self._inner.settled()
 
@@ -857,21 +893,28 @@ class _Child:
     fraction: float = 0.0
 
 
+@dataclass(frozen=True)
+class _Admission:
+    """What the start found of an order: why it is refused, or None; the parts the call requests, or None when its
+    ``parts`` isn't a list; and the snapshot the build claimed, which it runs from and releases."""
+
+    refusal: str | None = None
+    requested: tuple[str, ...] | None = None
+    snapshot: Snapshot | None = None
+
+
 class _Build:
     """The parent build's work and the thread that runs it."""
 
     def __init__(
-        self,
-        coordinator: BuildCoordinator,
-        order: BuildOrder,
-        context: CallContext,
-        refusal: str | None = None,
-        requested: tuple[str, ...] | None = None,
+        self, coordinator: BuildCoordinator, order: BuildOrder, context: CallContext, admission: _Admission
     ) -> None:
         self._coordinator = coordinator
+        self._snapshot = admission.snapshot
         self._service = coordinator.service
         self._order = order
-        self._refusal = refusal
+        self._refusal = refusal = admission.refusal
+        requested = admission.requested
         self._required = requested if requested is not None else order.requested
         self._rows = self._required if refusal is not None else order.requested
         self._context = context
@@ -891,6 +934,7 @@ class _Build:
         self._grants: list[_Grant] = []
         self.job_id = ""
         self.path = ""
+        self.launched = False
         pid = os.getpid()
         self._identity = ProcessIdentity(pid=pid, identity=process_identity(pid) or "")
 
@@ -906,7 +950,9 @@ class _Build:
             threading.Thread(target=self._run, name=f"build-{launch.job_id}", daemon=True).start()
         except BaseException:
             staging.discard(self._writer)
+            self._release()
             raise
+        self.launched = True
         return self
 
     # JobWork
@@ -976,8 +1022,30 @@ class _Build:
         finally:
             for grant in self._grants:
                 grant.release()
+            self._settle_children()
+            self._release()
             shutil.rmtree(self._scratch, ignore_errors=True)
             self._done.set()
+
+    def _settle_children(self) -> None:
+        """Wait, at most ``STOP_WAIT_SECONDS`` in all, until the request of every child the build started is over,
+        so the snapshot stays until no worker reads it. A worker that outlives the wait reads a released copy and
+        fails: nothing is read from the live tree in its place."""
+        deadline = time.monotonic() + STOP_WAIT_SECONDS
+        with self._state:
+            works = [child.prepared.work for child in self._children]
+        for work in works:
+            while work is not None and not work.over() and time.monotonic() < deadline:
+                time.sleep(POLL_SECONDS)
+
+    def _release(self) -> None:
+        if self._snapshot is not None:
+            self._snapshot.release()
+
+    def snapshot_root(self) -> Path:
+        """The folder that holds the build's private copy of ``design/``, which every part is built from."""
+        assert self._snapshot is not None  # order_refusal refused a preflight without one
+        return self._snapshot.root
 
     def _running(self) -> bool:
         """Wait until the service has written the parent ``running``, which a child's start checks (FR-061)."""
@@ -996,6 +1064,10 @@ class _Build:
         order that didn't, or a record edited since its preflight, fails the build before any child starts."""
         if self._refusal is not None:
             self._fail([error(BUILD_FAILED, self.path, self._refusal)])
+            return False
+        if self._snapshot is None or self._snapshot.released:
+            message = "the build's snapshot of the record is gone, so nothing is built from it"
+            self._fail([error(BUILD_FAILED, self.path, message)])
             return False
         changes = compare_record(self._order.inputs, self._writer.record)
         if changes:
@@ -1031,12 +1103,13 @@ class _Build:
         out_dir = staging.new_request_root(self._scratch)
         expected: list[ExpectedOutput] = []
         requests = []
+        held = self.snapshot_root()
         for part in parts:
             outputs = staging.part_outputs(out_dir, part.pn, manufacture="manufacture" in part.request)
             expected.extend(outputs)
-            requests.append(
-                {**part.request, "outputs": {_PART_FIELDS[each.role]: each.path for each in outputs}}
-            )
+            copied = str(held / part.path)  # the plan's copy of the header's model.py, never the live file
+            fields = {_PART_FIELDS[each.role]: each.path for each in outputs}
+            requests.append({**part.request, "model": copied, "outputs": fields})
         staging.prepare_destinations(out_dir, expected)
         params = {"stage": "parts", "parts": requests, "workers": grant.count}
         names = tuple(part.pn for part in parts)
@@ -1425,10 +1498,18 @@ class BuildCoordinator:
         ``jobs.too_many_running``, is returned as it is. An order that fails ``order_refusal`` starts a parent that
         fails before any child starts, with a row for each part the call requests, and the call waits for it."""
         refusal = order_refusal(arguments, order, preflight, self.layout.root)
+        snapshot = preflight.plan.snapshot
+        held = snapshot if snapshot is not None and snapshot.claim() else None
+        if refusal is None and held is None:
+            refusal = "the build's preflight snapshot is another build's, so this build doesn't run from it"
         wait = refusal is not None or estimate_seconds(order) <= SYNC_WINDOW_SECONDS
         requested = resolved_request(arguments, preflight)
-        launcher: WorkLauncher = _Build(self, order, context, refusal, requested).launch
-        outcome = start_job(self.service, parent_start(arguments, launcher, finaliser=finaliser))
+        parent = _Build(self, order, context, _Admission(refusal, requested, held))
+        try:
+            outcome = start_job(self.service, parent_start(arguments, parent.launch, finaliser=finaliser))
+        finally:
+            if held is not None and not parent.launched:
+                held.release()  # no build of this call runs from it: a refused start, or a replay
         if isinstance(outcome, Refused):
             return outcome
         if not wait:
@@ -1472,7 +1553,7 @@ class BuildCoordinator:
             if provider is None:
                 raise LookupError(f"no kernel provider {prepared.provider} is installed")
             params = {
-                "projectRoot": str(self.layout.root),
+                "projectRoot": str(prepared.build.snapshot_root()),
                 "outDir": prepared.out_dir,
                 "input": prepared.params,
             }

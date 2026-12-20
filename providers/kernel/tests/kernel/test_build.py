@@ -325,6 +325,35 @@ def test_a_passing_row_reports_the_sha256_of_the_model_source_it_executed(tmp_pa
     assert built.parts[0]["sourceSha256"] == hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
+def test_a_models_local_import_reads_the_helper_beside_it_and_never_another_parts(tmp_path: Path) -> None:
+    """Review P0, FR-020: the host sends the ``model.py`` of its private snapshot, and a model's import of a helper
+    beside it resolves from that folder. Two parts built one after the other by one worker, each with its own
+    ``helper.py`` of one name, build their own sizes, and no bytecode is written beside them."""
+    base = tmp_path / "run"
+    project, out, scratch = base / "project", base / "out", base / "tmp"
+    for folder in (project, scratch):
+        folder.mkdir(parents=True)
+    sizes = {"TST-0001": 10.0, "TST-0002": 20.0}
+    for pn, size in sizes.items():
+        (project / "parts" / pn).mkdir(parents=True)
+        (project / "parts" / pn / "helper.py").write_text(f"SIZE = {size}\n", encoding="utf-8")
+    source = (
+        BOXES[SUITE]
+        .format(x="SIZE", y="SIZE", z="SIZE")
+        .replace("\nPARAMS", "\nfrom helper import SIZE\n\nPARAMS", 1)
+    )
+
+    with provider(project, scratch) as host:
+        built = host.build(out, [_part(project, out, pn, source) for pn in sizes], 1)
+
+    assert [row["status"] for row in built.parts] == ["pass", "pass"]
+    volumes = {pn: _record(out, pn)["metrics"]["volume_mm3"] for pn in sizes}
+    assert volumes == {pn: pytest.approx(size**3, rel=1e-9) for pn, size in sizes.items()}
+    assert sorted(path.name for path in (project / "parts").rglob("*")) == sorted(
+        [*sizes, "helper.py", "helper.py", "model.py", "model.py"]
+    )
+
+
 def test_the_data_section_hash_in_the_record_hashes_the_lines_between_data_and_endsec(tmp_path: Path) -> None:
     out, _ = _build(tmp_path, {"TST-0001": _box()})
 

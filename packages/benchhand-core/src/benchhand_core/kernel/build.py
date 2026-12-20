@@ -33,7 +33,9 @@ the plan's findings.
 
 from __future__ import annotations
 
+import shutil
 import tempfile
+import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,16 +81,74 @@ class Environments(Protocol):
         ...
 
 
+class Snapshot:
+    """The private copy of ``design/`` a plan was read from: ``root`` is a folder that holds that copy as its
+    ``design/``, so a part's ``model.py`` and every other file of its folder are at their project paths below it.
+    ``inputs`` is the sha256 of each file copied, hashed from the bytes copied (``storage.hashing.copy_snapshot``).
+
+    One build owns it: ``claim`` answers True once, for the build that runs from it, and that build releases it
+    once every worker it started has exited. A plan that no build claims is released by whoever holds it.
+    ``release`` removes the copy and is idempotent."""
+
+    def __init__(self, folder: Path, root: Path, inputs: Mapping[str, str]) -> None:
+        self._folder = folder
+        self.root = root
+        self.inputs: Mapping[str, str] = dict(inputs)
+        self._lock = threading.Lock()
+        self._claimed = False
+        self._released = False
+
+    @classmethod
+    def take(cls, project: Path, scratch: Path | None = None) -> Snapshot:
+        """A fresh copy of ``project``'s ``design/`` in a private folder of its own, below ``scratch`` when given,
+        else the system's temporary folder. Raises ``TreeRefusedError`` or ``OSError``, with nothing left behind,
+        when the tree can't be copied."""
+        folder = Path(tempfile.mkdtemp(prefix="benchhand-snapshot-", dir=scratch))
+        try:
+            root = folder / "project"
+            root.mkdir(mode=0o700)
+            return cls(folder, root, copy_snapshot(project, root))
+        except BaseException:
+            shutil.rmtree(folder, ignore_errors=True)
+            raise
+
+    @property
+    def released(self) -> bool:
+        with self._lock:
+            return self._released
+
+    def claim(self) -> bool:
+        """Whether the caller now owns the copy: True once, while it isn't released."""
+        with self._lock:
+            if self._claimed or self._released:
+                return False
+            self._claimed = True
+            return True
+
+    def release(self) -> None:
+        """Remove the copy. A later read of it fails: nothing is ever read from elsewhere in its place."""
+        with self._lock:
+            self._released = True
+        shutil.rmtree(self._folder, ignore_errors=True)
+
+
 @dataclass(frozen=True)
 class Plan:
     """A record that passed the checks: its made parts with their headers, grouped by kernel in the record's part
     order, the sha256 of each record file below ``design/`` as the checks read it (``storage.hashing.snapshot``),
-    and the findings that never blocked."""
+    the findings that never blocked, and the private ``snapshot`` those checks read, which a build runs from. A
+    build reads nothing of the project's own ``design/`` once the snapshot is taken (FR-020)."""
 
     parts: tuple[PartHeader, ...]
     by_kernel: dict[KernelName, tuple[PartHeader, ...]]
     inputs: Mapping[str, str]
     findings: tuple[Finding, ...] = ()
+    snapshot: Snapshot | None = None
+
+    def release(self) -> None:
+        """Release the plan's snapshot, for a holder that dispatches no build from it."""
+        if self.snapshot is not None:
+            self.snapshot.release()
 
 
 @dataclass(frozen=True)
@@ -222,11 +282,10 @@ def _header_findings(
 
 @dataclass(frozen=True)
 class _Taken:
-    """One pass of the preflight's read: the private copy of ``design/`` it made, the sha256 of each file it
+    """One pass of the preflight's read: the private copy of ``design/`` it made, with the sha256 of each file it
     copied, and the record read from that copy."""
 
-    copy: Path
-    inputs: dict[str, str]
+    snapshot: Snapshot
     read: RecordRead
 
 
@@ -236,21 +295,22 @@ def _unobserved(path: Path, sha256: str) -> None:
     del path, sha256
 
 
-def _take(root: Path, scratch: Path) -> _Taken | Finding:
-    """Copy ``design/`` into a fresh folder below ``scratch``, each file read once and hashed from the bytes
-    copied, and read the record from that copy; or the finding of why the tree couldn't be copied. The record the
-    plan is made of is then exactly the bytes its inputs name, an edit undone during the read included."""
-    copy = Path(tempfile.mkdtemp(dir=scratch))
+def _take(root: Path, taken: list[Snapshot]) -> _Taken | Finding:
+    """Copy ``design/`` into a fresh private folder, each file read once and hashed from the bytes copied, and read
+    the record from that copy; or the finding of why the tree couldn't be copied. The record the plan is made of is
+    then exactly the bytes its inputs name, an edit undone during the read included. Each copy is put in ``taken``,
+    so the copies of passes that don't count are released."""
     try:
-        inputs = copy_snapshot(root, copy)
+        snapshot = Snapshot.take(root)
     except TreeRefusedError as refused:
         return refused.finding
     except OSError as failure:
         return error(
             PATH_REFUSED, documents.DESIGN, f"{documents.DESIGN} couldn't be hashed: {failure.strerror}"
         )
+    taken.append(snapshot)
     with observing(_unobserved):
-        return _Taken(copy, inputs, read_pass(copy))
+        return _Taken(snapshot, read_pass(snapshot.root))
 
 
 def _checked(taken: _Taken, environments: Environments, kernel: KernelName | None) -> Plan | Refused:
@@ -259,11 +319,23 @@ def _checked(taken: _Taken, environments: Environments, kernel: KernelName | Non
         return Refused(tuple(budget))
     blocked = _completeness(read)
     with observing(_unobserved):
-        parts, headers = _header_findings(taken.copy, read, environments, kernel)
+        parts, headers = _header_findings(taken.snapshot.root, read, environments, kernel)
     refused = [*blocked, *headers]
     if any(_is_blocking(each) for each in refused):
         return Refused(tuple(refused))
-    return Plan(tuple(parts), header.group_by_kernel(parts), taken.inputs, tuple(refused))
+    snapshot = taken.snapshot
+    return Plan(tuple(parts), header.group_by_kernel(parts), snapshot.inputs, tuple(refused), snapshot)
+
+
+def _planned(
+    root: Path, environments: Environments, kernel: KernelName | None, taken: list[Snapshot]
+) -> Plan | Refused:
+    found = read_consistent(root, lambda: _take(root, taken))
+    if isinstance(found, RecordTransactionError):
+        return Refused(tuple(found.findings()))
+    if isinstance(found, Finding):
+        return Refused((found,))
+    return _checked(found, environments, kernel)
 
 
 def prepare(root: Path, environments: Environments, *, kernel: KernelName | None = None) -> Plan | Refused:
@@ -271,14 +343,20 @@ def prepare(root: Path, environments: Environments, *, kernel: KernelName | None
     must be the kernel of every part's header. Copies ``design/`` once into a private folder, hashing each file
     from the bytes copied, and reads the record and the headers from that copy alone, all of one committed state
     of the transaction (FR-081): the plan's ``inputs`` are the digests of exactly the bytes the checks parsed. A
-    tree that can't be hashed is refused with ``storage.path_refused``. Starts nothing."""
-    with tempfile.TemporaryDirectory(prefix="benchhand-preflight-") as scratch:
-        taken = read_consistent(root, lambda: _take(root, Path(scratch)))
-        if isinstance(taken, RecordTransactionError):
-            return Refused(tuple(taken.findings()))
-        if isinstance(taken, Finding):
-            return Refused((taken,))
-        return _checked(taken, environments, kernel)
+    tree that can't be hashed is refused with ``storage.path_refused``. Starts nothing.
+
+    A plan keeps that copy as its ``snapshot``, which the build it is dispatched to runs from and releases; a
+    caller that dispatches none releases it (``Plan.release``). A refusal keeps no copy."""
+    taken: list[Snapshot] = []
+    planned: Plan | Refused = Refused(())
+    try:
+        planned = _planned(root, environments, kernel, taken)
+    finally:
+        kept = planned.snapshot if isinstance(planned, Plan) else None
+        for each in taken:
+            if each is not kept:
+                each.release()
+    return planned
 
 
 def build[T](
@@ -289,8 +367,13 @@ def build[T](
     kernel: KernelName | None = None,
 ) -> T | Refused:
     """``dispatch``'s result for a record that passed the checks, else the ``Refused`` findings, with ``dispatch``
-    never called: no job is journaled and no provider request is sent."""
+    never called: no job is journaled and no provider request is sent. ``dispatch`` takes the plan's snapshot: it
+    gives it to the build that runs from it, or releases it. One that raises has it released."""
     prepared = prepare(root, environments, kernel=kernel)
     if isinstance(prepared, Refused):
         return prepared
-    return dispatch(prepared)
+    try:
+        return dispatch(prepared)
+    except BaseException:
+        prepared.release()
+        raise

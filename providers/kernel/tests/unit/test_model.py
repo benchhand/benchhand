@@ -14,7 +14,14 @@ import sys
 from pathlib import Path
 
 import pytest
-from benchhand_kernel.model import ModelError, build_result, forget_loaded, load_model, loaded_sha256
+from benchhand_kernel.model import (
+    ModelError,
+    build_result,
+    forget_loaded,
+    load_model,
+    loaded_sha256,
+    local_imports,
+)
 
 MODEL = "PARAMS = {{'width': {width}}}\n\n\ndef build(params):\n    return params['width']\n"
 
@@ -83,3 +90,27 @@ def test_the_loaded_digest_is_of_the_bytes_compiled_not_of_the_file_saved_after(
     assert loaded_sha256(path) is None  # two loads of different bytes name no one source
     forget_loaded()
     assert loaded_sha256(path) is None
+
+
+def test_a_models_import_of_a_helper_beside_it_resolves_from_its_own_folder_and_is_forgotten_after(
+    tmp_path: Path,
+) -> None:
+    """Review P0, FR-020: inside ``local_imports`` a model imports the helper beside it, from its own folder, with
+    no bytecode written; after it the folder leaves the path and the helper is forgotten, so the next part's helper
+    of the same name is its own."""
+    built = []
+    for value in (1, 2):
+        folder = tmp_path / f"part-{value}"
+        folder.mkdir()
+        (folder / "helper.py").write_text(f"VALUE = {value}\n", encoding="utf-8")
+        model = folder / "model.py"
+        model.write_text(
+            "from helper import VALUE\n\nPARAMS = {}\n\n\ndef build(params):\n    return VALUE\n"
+        )
+        with local_imports(folder):
+            built.append(build_result(model))
+        assert str(folder) not in sys.path
+        assert "helper" not in sys.modules
+        assert sorted(each.name for each in folder.iterdir()) == ["helper.py", "model.py"]
+
+    assert built == [1, 2]

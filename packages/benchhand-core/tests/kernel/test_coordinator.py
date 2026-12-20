@@ -76,7 +76,19 @@ from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 from record_support import convert
 
 from kernel.build_bench import BUILD_CALL as BENCH_CALL
-from kernel.build_bench import INPUTS, Bench, order, part, part_key, preflight, sha, stored_part
+from kernel.build_bench import (
+    INPUTS,
+    RAW_OUTPUT,
+    Bench,
+    order,
+    part,
+    part_key,
+    preflight,
+    sha,
+    stored_part,
+    with_snapshot,
+)
+from kernel.build_bench import context as context_of
 from kernel.test_build import HEADER as LAMP_ARM_HEADER
 from kernel.test_build import LAMP_ARM_HW, LockEnvironments
 from kernel.test_build import MADE as LAMP_ARM_MADE
@@ -1361,6 +1373,73 @@ def test_a_row_reporting_another_model_source_than_its_plans_earns_no_credit(ben
         c.job_id for c in bench.children() if c.kind == "kernel/build_parts" and c.status is JobStatus.failed
     ]
     assert bench.service.kept_result(child).result["findings"][0]["code"] == "kernel.reply_mismatch"
+
+
+HELPER = {"name": "helper.py", "read": "helper-read", "hold": "helper-restored"}
+"""A fake provider's config that builds each part from the helper beside its model, and holds once it has read it."""
+
+
+def test_a_helper_edited_and_restored_while_its_part_builds_is_built_and_credited_from_the_snapshot(
+    benches: Any, project: Path
+) -> None:
+    """Review P0, FR-020: ``LMP-0001``'s ``model.py`` imports a helper beside it. The helper is saved with other bytes
+    once the part's request is under way, read by the provider, and then restored before publication. The part is
+    built from the plan's private snapshot, so its geometry is of the helper's original bytes, the ones its staged
+    inputs and its row credit, and the snapshot is released once the build is over."""
+    _lamp_arm(project)
+    helper = project / "design" / "parts" / "LMP-0001" / "helper.py"
+    original = b"WIDTH = 20.0\n"
+    helper.write_bytes(original)
+    plan = build.prepare(project, LockEnvironments())
+    assert isinstance(plan, Plan)
+    assert plan.snapshot is not None
+    assert plan.inputs["parts/LMP-0001/helper.py"] == sha(original)
+    full = _lamp_arm_order(project, plan.inputs)
+    built = replace(full, requested=(LAMP_ARM_MADE[0],), parts=full.parts[:1])
+    bench = benches(cadquery={**HOLD, "helper": HELPER})
+    release = bench.fakes["kernel-cadquery"].folder
+
+    answers = bench.start_in_thread(built, {**BENCH_CALL, "parts": [LAMP_ARM_MADE[0]]}, Preflight(plan))
+    assert bench.held(1)
+    helper.write_bytes(b"WIDTH = 99.0\n")  # saved while the part's request is under way
+    bench.release("kernel-cadquery")
+    assert wait_until(lambda: (release / HELPER["read"]).exists(), 60.0)
+    helper.write_bytes(original)  # and undone before publication
+    (release / HELPER["hold"]).touch()
+
+    assert wait_until(lambda: answers, 60.0)
+    assert answers[0].handle.status is JobStatus.succeeded
+    staged = bench.staging(answers[0].handle.job_id)
+    manifest = json.loads((staged / "build.json").read_bytes())
+    assert manifest["inputs"]["parts/LMP-0001/helper.py"] == sha(original)
+    assert manifest["parts"]["LMP-0001"]["source_sha256"] == plan.inputs["parts/LMP-0001/model.py"]
+    step = (staged / "build" / "parts" / "LMP-0001.step").read_bytes()
+    assert step.endswith(f" with helper {sha(original)}".encode())
+    assert plan.snapshot.released
+    assert not plan.snapshot.root.exists()
+
+
+def test_a_preflight_with_no_snapshot_or_one_another_build_runs_from_builds_nothing(benches: Any) -> None:
+    """Review P0, FR-020: a build reads nothing of the live tree, so a preflight that holds no private snapshot of
+    the record starts no child; nor does a second build handed the snapshot a first build already claimed."""
+    bench = benches(cadquery=HOLD, build123d=HOLD)
+    one = order(bench.project, ("LMP-0001", "kernel-cadquery"), trees=False)
+    call = {**BENCH_CALL, "parts": ["LMP-0001"]}
+    bare = preflight()
+
+    answer = bench.coordinator.start(call, one, context_of(bench.project), RAW_OUTPUT, preflight=bare)
+
+    assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert bench.requests() == []
+    held = with_snapshot(bare, bench.project, bench.folder)
+    first = bench.start_in_thread(one, {**call, "idempotency_key": "build:first"}, held)
+    assert bench.held(1)
+    second = bench.start(one, {**call, "idempotency_key": "build:second"}, held)
+    assert_failed_and_unstaged(bench, second, "kernel.build_failed")
+    assert len(bench.requests()) == 1
+    bench.release()
+    assert wait_until(lambda: first, 60.0)
+    assert first[0].handle.status is JobStatus.succeeded
 
 
 def test_the_wait_or_pending_choice_is_made_before_the_parent_starts(benches: Any) -> None:

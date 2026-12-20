@@ -190,7 +190,7 @@ export interface KernelPartRequest {
    */
   name?: string;
   /**
-   * The part's model.py
+   * The part's model.py, in the host's private snapshot of the record, where its part folder's other files are beside it as the plan hashed them. The provider executes these bytes and resolves the model's own imports from that folder first, so a build reads nothing of the project's live tree (FR-020)
    */
   model: string;
   /**

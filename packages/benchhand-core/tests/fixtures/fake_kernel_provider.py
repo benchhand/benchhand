@@ -24,7 +24,10 @@ with `answered` and the time. The config's keys:
 - `readback`: fields that replace those of each record's `readback`;
 - `source`: part numbers whose passing row reports, as `sourceSha256`, the sha256 of the given text instead of the
   bytes of the part's `model`, which it reads as a kernel provider executes it (an unreadable model reports none);
-- `coverage`: the coverage status every result states, whatever its rows say.
+- `coverage`: the coverage status every result states, whatever its rows say;
+- `helper`: `{"name", "read", "hold"}`. Each part's geometry is built from the file `name` beside its `model`, as a
+  model's local import reads it: its STEP names that file's sha256. Once read, the file `read` is put in the
+  `release` folder, and the answer waits until the file `hold` is there.
 """
 
 from __future__ import annotations
@@ -107,11 +110,23 @@ def executed_source(part: dict[str, Any]) -> str | None:
         return None
 
 
+def helper_of(part: dict[str, Any]) -> str:
+    """What the `helper` config puts in a part's STEP: the sha256 of the helper beside its model, read now."""
+    if "helper" not in CONFIG:
+        return ""
+    given, release = CONFIG["helper"], Path(CONFIG["release"])
+    data = (Path(part["model"]).parent / given["name"]).read_bytes()
+    (release / given["read"]).touch()
+    while not (release / given["hold"]).exists():
+        time.sleep(0.01)
+    return f" with helper {sha(data)}"
+
+
 def built_part(part: dict[str, Any], out_dir: str) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     pn = part["pn"]
     if pn in CONFIG.get("fail", {}):
         return {"pn": pn, "status": "fail", "error": CONFIG["fail"][pn], "warnings": []}, []
-    step = f"ISO-10303-21; {pn} by {CONFIG['kernel']}".encode()
+    step = f"ISO-10303-21; {pn} by {CONFIG['kernel']}{helper_of(part)}".encode()
     glb = f"glTF {pn} by {CONFIG['kernel']}".encode()
     outputs = part["outputs"]
     artifacts = [

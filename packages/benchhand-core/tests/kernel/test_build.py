@@ -12,6 +12,7 @@ manifest."""
 from __future__ import annotations
 
 import shutil
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -66,6 +67,16 @@ class Dispatch:
     def __call__(self, plan: Plan) -> str:
         self.plans.append(plan)
         return "dispatched"
+
+
+@pytest.fixture(autouse=True)
+def snapshots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The folder each plan's private snapshot is taken in: the test's own, so a plan no build released goes with
+    it."""
+    folder = tmp_path / "snapshots"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
 
 
 @pytest.fixture
@@ -313,3 +324,27 @@ def test_a_part_saved_as_bought_and_restored_during_the_preflight_is_planned_fro
     assert isinstance(plan, Plan)
     assert dict(plan.inputs) == snapshot(project)
     assert [each.pn for each in plan.parts] == MADE
+
+
+def test_a_plans_snapshot_holds_every_file_of_a_part_folder_and_a_refusal_keeps_none(
+    project: Path, snapshots: Path
+) -> None:
+    """Review P0, FR-020: the plan keeps the private copy its checks read, which a build runs from: a helper beside
+    a part's ``model.py`` is in it with the bytes its input hash names, and it is gone once released. A refused
+    record keeps no copy."""
+    helper = project / "design" / "parts" / "LMP-0001" / "helper.py"
+    helper.write_bytes(b"WIDTH = 20.0\n")
+
+    plan = build.prepare(project, LockEnvironments())
+
+    assert isinstance(plan, Plan)
+    assert plan.snapshot is not None
+    copied = plan.snapshot.root / "design" / "parts" / "LMP-0001" / "helper.py"
+    assert copied.read_bytes() == b"WIDTH = 20.0\n"
+    assert dict(plan.snapshot.inputs) == dict(plan.inputs) == snapshot(project)
+    assert [each.name for each in snapshots.iterdir()] == [plan.snapshot.root.parent.name]
+    plan.release()
+    assert list(snapshots.iterdir()) == []
+    (project / "design" / "parts" / "LMP-0001" / "model.py").write_text("no header", encoding="utf-8")
+    assert isinstance(build.prepare(project, LockEnvironments()), Refused)
+    assert list(snapshots.iterdir()) == []

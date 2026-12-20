@@ -12,13 +12,20 @@ line (FR-003).
 
 ``loaded_sha256`` gives the sha256 of the bytes ``load_model`` compiled for a path, so a part's reply names the
 source it executed, not a hash of the file taken apart from the run (FR-020). ``forget_loaded`` clears them before
-the next part."""
+the next part.
+
+``local_imports`` resolves a model's own imports from its folder: the host sends the ``model.py`` of its private
+snapshot of the record, so a helper beside it is imported from that same snapshot, and never from the project's
+live tree or from another part's folder (FR-020)."""
 
 from __future__ import annotations
 
 import hashlib
+import importlib
 import importlib.util
-from collections.abc import Callable, Mapping
+import sys
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -63,6 +70,37 @@ def load_model(path: Path) -> ModuleType:
     module = importlib.util.module_from_spec(spec)
     exec(compile(source, str(absolute), "exec", dont_inherit=True), module.__dict__)
     return module
+
+
+def _from_folder(module: object, folder: Path) -> bool:
+    where = getattr(module, "__file__", None)
+    try:
+        return isinstance(where, str) and Path(where).resolve().is_relative_to(folder)
+    except (OSError, ValueError):
+        return False
+
+
+@contextmanager
+def local_imports(folder: Path) -> Iterator[None]:
+    """Inside the block, a model's ``import`` of a module beside it finds it in ``folder``, the model's own folder,
+    first on the path; no bytecode is written there. After it, the folder leaves the path and each module imported
+    from it is forgotten, so the next part of the worker imports its own helper of the same name afresh."""
+    where = folder.resolve()
+    before = set(sys.modules)
+    writes = sys.dont_write_bytecode
+    sys.path.insert(0, str(where))
+    sys.dont_write_bytecode = True
+    importlib.invalidate_caches()
+    try:
+        yield
+    finally:
+        sys.dont_write_bytecode = writes
+        if str(where) in sys.path:
+            sys.path.remove(str(where))
+        for name in [each for each in sys.modules if each not in before]:
+            if _from_folder(sys.modules[name], where):
+                del sys.modules[name]
+        importlib.invalidate_caches()
 
 
 def _params(

@@ -6,7 +6,9 @@
 job service and the coordinator with its own chain (spec 016, research R16).
 
 ``preflight`` is the ``Preflight`` of a record whose made parts are ``pns``, with each part's header built the way
-``build.prepare`` reads it and the input hashes of the bench project's record, ``INPUTS``; ``RECORD`` is the made parts of the record a bench's calls build unless a test names
+``build.prepare`` reads it and the input hashes of the bench project's record, ``INPUTS``; ``Bench.start`` gives a
+preflight with no snapshot the private copy of the bench project's ``design/`` that ``build.prepare`` would have
+taken (``with_snapshot``); ``RECORD`` is the made parts of the record a bench's calls build unless a test names
 its own. ``Bench`` runs the fake providers of ``fixtures/fake_kernel_provider.py``, one process per lease, so each request
 has a connection of its own and the log of each request names the process that served it. ``order`` is a two-part
 ``BuildOrder``, one part per kernel, assembled into one model; ``Bench.release`` ends the requests the providers
@@ -20,7 +22,7 @@ import json
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,7 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob
 from benchhand_core.kernel import header
-from benchhand_core.kernel.build import Plan
+from benchhand_core.kernel.build import Plan, Snapshot
 from benchhand_core.kernel.coordinator import (
     BuildCoordinator,
     BuildOrder,
@@ -181,6 +183,17 @@ def preflight(
     return Preflight(Plan(tuple(parts), header.group_by_kernel(parts), INPUTS if inputs is None else inputs))
 
 
+def with_snapshot(checked: Preflight, project: Path, scratch: Path) -> Preflight:
+    """``checked``, with the private copy of ``project``'s ``design/``, below ``scratch``, as its plan's snapshot when
+    it holds none: the copy a real ``build.prepare`` keeps. A snapshot of another state than the plan's inputs holds the plan's
+    inputs all the same, so the case is judged on the record, not on the stand-in."""
+    if checked.plan.snapshot is not None:
+        return checked
+    taken = Snapshot.take(project, scratch)
+    taken.inputs = dict(checked.plan.inputs)
+    return Preflight(replace(checked.plan, snapshot=taken))
+
+
 def artifact(name: str, role: str, data: bytes) -> VerifiedArtifact:
     return VerifiedArtifact(name, "application/octet-stream", role, len(data), sha(data), data)
 
@@ -267,13 +280,14 @@ class Bench:
         call: dict[str, Any] | None = None,
         checked: Preflight | None = None,
     ) -> Any:
-        """Start a build of the record ``checked``, ``preflight()`` unless given."""
+        """Start a build of the record ``checked``, ``preflight()`` unless given, with a snapshot of the bench
+        project's record when it holds none."""
         return self.coordinator.start(
             call or BUILD_CALL,
             built or order(self.project),
             context(self.project),
             RAW_OUTPUT,
-            preflight=checked or preflight(),
+            preflight=with_snapshot(checked or preflight(), self.project, self.folder),
         )
 
     def start_in_thread(

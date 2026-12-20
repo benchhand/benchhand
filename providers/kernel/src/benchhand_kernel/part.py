@@ -10,7 +10,9 @@ runs inside a worker, in the part's scratch folder, and for one request:
    code runs;
 2. refuses text with no font path, checks the request's verified copy of the pinned font
    (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls its ``build``, with the copy's path,
-   relative to the part's scratch folder, in ``params`` and the kernel's text calls bound to that copy;
+   relative to the part's scratch folder, in ``params`` and the kernel's text calls bound to that copy. The
+   request's ``model`` is the host's private snapshot copy, and the model's own imports resolve from its folder
+   there (``model.local_imports``), so a helper beside it is of the same snapshot;
 3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's. A shape that reads back invalid, or with another number of solids than the request expects,
@@ -161,7 +163,7 @@ def _shapes(request: dict[str, Any], adapter: Any, runner: dict[str, Any]) -> tu
     declaration checked against its hooks before any of them runs. Their text calls are bound to the pinned font's
     verified copy (``benchhand_kernel.fonts.bound``)."""
     path = Path(request["model"])
-    with fonts.bound(adapter, runner.get(fonts.FONT_PARAM)):
+    with fonts.bound(adapter, runner.get(fonts.FONT_PARAM)), model.local_imports(path.parent):
         module = model.load_model(path)
         declared = request.get("manufacture")
         hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))

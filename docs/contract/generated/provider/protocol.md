@@ -967,7 +967,7 @@ Type: object
 |---|---|---|---|
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `name` | [`KernelLabel`](#kernellabel) | no | Written as the STEP product name, encoded as data (FR-022, FR-029) |
-| `model` | [`KernelAbsPath`](#kernelabspath) | yes | The part's model.py |
+| `model` | [`KernelAbsPath`](#kernelabspath) | yes | The part's model.py, in the host's private snapshot of the record, where its part folder's other files are beside it as the plan hashed them. The provider executes these bytes and resolves the model's own imports from that folder first, so a build reads nothing of the project's live tree (FR-020) |
 | `modelFrame` | one of `"assembly_zero"`, `"part_local"` | no | From the part record's model_frame |
 | `kernel` | [`KernelName`](#kernelname) | yes | From the model.py inline header; a different value fails the part (FR-008) |
 | `outputs` | object | yes | Where the part's files go, each made by the host under `outDir/parts/<pn>/` before dispatch (FR-069). The part's scratch folder, `outDir/scratch/<pn>/`, is its working directory, and the provider removes it before it replies (FR-066) |

@@ -455,7 +455,7 @@ class KernelPartRequest(ContractModel):
     """
     model: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
     """
-    The part's model.py
+    The part's model.py, in the host's private snapshot of the record, where its part folder's other files are beside it as the plan hashed them. The provider executes these bytes and resolves the model's own imports from that folder first, so a build reads nothing of the project's live tree (FR-020)
     """
     model_frame: Annotated[ModelFrame | None, Field(alias="modelFrame")] = None
     """
