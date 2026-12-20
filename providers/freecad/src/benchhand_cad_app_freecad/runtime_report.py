@@ -9,7 +9,7 @@ The report is a ``Common.Runtime.RuntimeReport``. ``RuntimeReporter.report()`` r
 call and gives the same report to every call after it, so a second hook call doesn't read the version again. The
 addons are the ones the provider's environment holds; the report lists them sorted by url.
 
-The report stays in this process: nothing sends it yet (the stub in provider.py).
+``main()`` builds it once for the process, before it serves, and ``initialize`` sends it (``provider.py``).
 """
 
 from __future__ import annotations
