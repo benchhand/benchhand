@@ -16,7 +16,8 @@ written that frame. Whether a reply or a notification may still be sent is decid
 same step that queues it, so no ``$/progress`` follows its request's reply. ``shutdown`` is answered only
 after the reply of every hook it cancelled, and ``request-cancelled`` only when the hook has stopped: a hook
 that ignores a cancel leaves its request, and ``shutdown``, pending, and the host's kill rule applies
-(protocol sections 2 and 8). The runtime has no timer of its own.
+(protocol sections 2 and 8). The runtime's only timer bounds the provider's own at-exit functions
+(``AT_EXIT_SECONDS``).
 
 The only entry point is :meth:`Provider.run`, which serves the process's own standard streams: the runtime
 offers no way to load a provider into another program's process (FR-041).
@@ -29,6 +30,7 @@ import os
 import queue
 import sys
 import threading
+import time
 import traceback
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
@@ -67,6 +69,12 @@ CLI_RUN = "cli/run"
 
 EXIT_AFTER_SHUTDOWN = 0
 EXIT_OTHERWISE = 1
+AT_EXIT_SECONDS = 1.0
+"""How long the functions registered with :meth:`Provider.at_exit` have, together, before the provider exits
+without the rest: half the host's exit timer, after which it kills the process group (FR-022). Fixed, not a
+setting."""
+_AT_EXIT_NOTE_SECONDS = 0.1
+"""The last part of ``AT_EXIT_SECONDS``, kept for the one line that says the at-exit functions ran out of time."""
 
 RUNNING, REPLYING, ANSWERED = "running", "replying", "answered"
 
@@ -223,21 +231,32 @@ class Provider:
         return register
 
     def at_exit(self, fn: Callable[[], None]) -> Callable[[], None]:
-        """Register ``fn()`` to run on the main thread just before the process exits, however the exit comes:
+        """Register ``fn()`` to run just before the process exits, however the exit comes:
         ``exit``, end of input or a framing error. Hooks may still run then.
 
-        ``fn`` ends what the provider's own hooks started, such as child processes and their scratch files, and
-        must be quick and bounded: the runtime has no timer of its own, and the host kills the process group 2 s
-        after ``exit`` (FR-022). Functions run in the order registered; one that raises is logged and the exit
-        goes on."""
+        ``fn`` ends what the provider's own hooks started, such as child processes and their scratch files.
+        Functions run in the order registered, on a thread of their own, and together have ``AT_EXIT_SECONDS``:
+        the provider then exits without waiting for the rest, as the host kills its process group 2 s after
+        ``exit`` (FR-022). One that raises anything, ``SystemExit`` included, is logged to standard error and the
+        next runs; the exit status stays the protocol's."""
         self._at_exit.append(fn)
         return fn
 
     def _run_at_exit(self) -> None:
+        """Run the at-exit functions until they are done or ``AT_EXIT_SECONDS`` pass. Nothing here waits past
+        that: a function, or a line to a standard error nobody reads, blocked for good only keeps its own
+        thread."""
+        if not self._at_exit:
+            return
+        deadline = time.monotonic() + AT_EXIT_SECONDS
+        if not _bounded(self._call_at_exit, deadline - _AT_EXIT_NOTE_SECONDS):
+            _bounded(_note_at_exit_overdue, deadline)
+
+    def _call_at_exit(self) -> None:
         for fn in self._at_exit:
             try:
                 fn()
-            except Exception:  # the exit must still come
+            except BaseException:  # SystemExit and KeyboardInterrupt too: the rest still run
                 log.error("an at-exit function failed:\n%s", traceback.format_exc())
 
     @staticmethod
@@ -259,15 +278,18 @@ class Provider:
         """Serve on the process's standard streams and exit with the protocol's exit status.
 
         Refuses to start on native Windows (FR-069). The process exits as soon as standard input closes
-        (protocol section 2, FR-022), once the functions registered with :meth:`at_exit` have run."""
+        (protocol section 2, FR-022), once the functions registered with :meth:`at_exit` have run or run out of
+        time."""
         refuse_windows()
         frames = claim_stdout()
         logging.basicConfig(stream=sys.stderr, level=logging.INFO)
         # Exit at once: hook threads may still run, and the writer may be blocked on a host that stopped
         # reading; neither may hold up the exit. Only the provider's own at-exit functions run first.
         status = self._serve(sys.stdin.buffer, frames)
-        self._run_at_exit()
-        os._exit(status)
+        try:
+            self._run_at_exit()
+        finally:
+            os._exit(status)
 
     def _serve(self, stdin: IO[bytes], stdout: IO[bytes]) -> int:
         """Run the lifecycle on the given streams and return the exit status. Frames may still be queued
@@ -635,6 +657,22 @@ def _common_version(init: InitializeParams) -> int:
         error.supported = (PROTOCOL_MIN, PROTOCOL_MAX)
         raise error
     return min(highest, PROTOCOL_MAX)
+
+
+def _bounded(fn: Callable[[], None], deadline: float) -> bool:
+    """Run ``fn`` on a daemon thread and wait for it until ``deadline`` (``time.monotonic``) at most; whether it
+    ended."""
+    thread = threading.Thread(target=fn, name="at-exit", daemon=True)
+    thread.start()
+    thread.join(max(0.0, deadline - time.monotonic()))
+    return not thread.is_alive()
+
+
+def _note_at_exit_overdue() -> None:
+    log.error(
+        "the at-exit functions ran out of time after %s s; the provider exits without the rest",
+        AT_EXIT_SECONDS,
+    )
 
 
 def refuse_windows() -> None:

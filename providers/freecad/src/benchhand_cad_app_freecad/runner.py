@@ -30,10 +30,14 @@ running. The scratch folder is removed after that and before the hook answers, s
 result lists (FR-068).
 
 A provider that exits mid-request, at ``exit`` or at the end of its input, runs ``end_jobs`` first, which it registers
-with ``Provider.at_exit``: each running job's group gets ``SIGKILL`` at once, without the watchdog's grace, which the
-provider's exit can't wait out (spec 010 FR-022), and its scratch folder is removed. No job starts after that. A
+with ``Provider.at_exit``: every running job's group gets ``SIGKILL`` at once, without the watchdog's grace, which the
+provider's exit can't wait out (spec 010 FR-022), then the watchdogs are reaped and the scratch folders removed, all
+within ``EXIT_SECONDS``. A folder still there then is left, and said so on stderr. No job starts after that. A
 provider killed outright leaves its jobs to the watchdog, which ends each group at the pipe's end-of-file; their
 scratch folders then stay in the temp folder.
+
+A scratch folder is removed as ``tempfile.TemporaryDirectory`` removes its own: a read-only folder in it, such as one
+copied from a read-only user template, is made writable and the removal tried once more.
 
 Every read of the result opens it without following a link and without blocking, refuses anything but a regular
 file in the scratch folder, and reads at most ``RESULT_MAX_BYTES`` (FR-068). A FIFO, a link or an oversized result
@@ -63,6 +67,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from collections.abc import Callable, Mapping
 from pathlib import Path
@@ -77,7 +82,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     HookResultBase,
     Status,
 )
-from benchhand_provider import Context, ExternalMissing, RequestCancelled
+from benchhand_provider import AT_EXIT_SECONDS, Context, ExternalMissing, RequestCancelled
 
 import benchhand_cad_app_freecad
 from benchhand_cad_app_freecad import job_guard
@@ -97,10 +102,13 @@ REAP_MARGIN_SECONDS = 3.0
 DRAIN_SECONDS = 2.0
 """How long the runner waits for the job's output pipe to close once the group is gone. A process that left the
 group can hold it open; the runner stops reading then."""
-KILL_WAIT_SECONDS = 0.5
-"""How long ``end_jobs`` waits for a killed watchdog to be reaped."""
-EXIT_LOCK_SECONDS = 1.0
-"""How long ``end_jobs`` waits for a job that is being started or removed; it goes on without it after that."""
+EXIT_SECONDS = AT_EXIT_SECONDS - 0.25
+"""The one deadline of ``end_jobs``, for the wait on a start or removal in progress, every watchdog's reap and every
+scratch folder's removal together. It ends before the provider's own at-exit deadline, so ``end_jobs`` says
+which folders it leaves before the provider exits without it."""
+REMOVE_SECONDS = 0.25
+"""The last part of ``EXIT_SECONDS``, kept for the removals: the reaps don't wait into it, so a watchdog that isn't
+reaped in time doesn't keep every scratch folder."""
 SCRATCH_PREFIX = "benchhand-freecad-job-"
 SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
@@ -141,8 +149,8 @@ def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> Jo
 def end_jobs() -> None:
     """End every running job at once and remove its scratch folder; no job starts after it. The provider registers
     it with ``Provider.at_exit``, so a host that goes away mid-request leaves no job and no scratch folder behind
-    (FR-047, FR-068). Bounded: ``SIGKILL`` to each job's group, without the watchdog's grace, which the provider's
-    exit can't wait out (spec 010 FR-022), and ``KILL_WAIT_SECONDS`` for each watchdog to be reaped."""
+    (FR-047, FR-068). Bounded: ``SIGKILL`` to every job's group, without the watchdog's grace, which the provider's
+    exit can't wait out (spec 010 FR-022), then one deadline, ``EXIT_SECONDS``, for the reaps and removals."""
     _JOBS.end_all()
 
 
@@ -380,12 +388,14 @@ class _Job:
         self._tail.close()
 
     def kill(self) -> None:
-        """``SIGKILL`` to the job's group at once, then a bounded wait for the watchdog. The descriptors stay
-        for ``stop``."""
+        """``SIGKILL`` to the job's group at once. The descriptors stay for ``stop``."""
         if self._process.poll() is None:
             _kill_group(self._process.pid)
+
+    def reap(self, deadline: float) -> None:
+        """Wait for the killed watchdog until ``deadline`` (``time.monotonic``) at most."""
         try:
-            self._process.wait(KILL_WAIT_SECONDS)
+            self._process.wait(_left(deadline))
         except subprocess.TimeoutExpired:
             pass
 
@@ -417,7 +427,7 @@ class _Jobs:
                 )
                 job = _Job.start(command, folder, environment)
             except BaseException:
-                shutil.rmtree(folder, ignore_errors=True)
+                remove_scratch(folder)
                 raise
             self._running.append(job)
         return spec, job
@@ -428,18 +438,32 @@ class _Jobs:
         with self._lock:
             if job in self._running:
                 self._running.remove(job)
-            shutil.rmtree(job.folder, ignore_errors=True)
+            remove_scratch(job.folder)
 
     def end_all(self) -> None:
-        """Kill every running job, remove its scratch folder and refuse later starts (``end_jobs``)."""
-        locked = self._lock.acquire(timeout=EXIT_LOCK_SECONDS)
+        """Kill every running job, remove its scratch folder and refuse later starts (``end_jobs``), all within
+        ``EXIT_SECONDS``: the wait for the lock, then ``SIGKILL`` to every group, every reap against the one
+        deadline less ``REMOVE_SECONDS``, and the removals while the deadline lasts. A start or removal that still
+        holds the lock when the reaps' time comes isn't waited for."""
+        deadline = time.monotonic() + EXIT_SECONDS
+        locked = self._lock.acquire(timeout=_left(deadline - REMOVE_SECONDS))
         try:
             self._ended = True
             running = list(self._running)
             for job in running:
                 job.kill()
             for job in running:
-                shutil.rmtree(job.folder, ignore_errors=True)
+                job.reap(deadline - REMOVE_SECONDS)
+            left = [
+                job.folder
+                for job in running
+                if time.monotonic() >= deadline or not remove_scratch(job.folder)
+            ]
+            if left:
+                print(
+                    f"benchhand-freecad: scratch folders left at exit: {', '.join(map(str, left))}",
+                    file=sys.stderr,
+                )
         finally:
             if locked:
                 self._lock.release()
@@ -462,6 +486,38 @@ def _write_spec(folder: Path, hook: str, params: HookParamsBase) -> JobSpec:
         json.dumps(spec.model_dump(mode="json", by_alias=True, exclude_none=True))
     )
     return spec
+
+
+def remove_scratch(folder: Path) -> bool:
+    """Remove the scratch folder ``folder`` and say whether it is gone. A folder in it that can't be emptied, such as a
+    read-only copy of the user template, is made writable when the provider owns it, and the removal is tried once
+    more, as ``tempfile.TemporaryDirectory``'s cleanup does."""
+    shutil.rmtree(folder, ignore_errors=True)
+    if not os.path.lexists(folder):
+        return True
+    _make_writable(folder)
+    shutil.rmtree(folder, ignore_errors=True)
+    return not os.path.lexists(folder)
+
+
+def _make_writable(top: Path) -> None:
+    """Give the owner full rights to ``top`` and every folder under it the provider owns, without following a link."""
+    owner, pending = os.getuid(), [str(top)]
+    while pending:
+        path = pending.pop()
+        try:
+            found = os.lstat(path)
+            if not stat.S_ISDIR(found.st_mode) or found.st_uid != owner:
+                continue
+            os.chmod(path, stat.S_IMODE(found.st_mode) | stat.S_IRWXU)
+            with os.scandir(path) as entries:
+                pending.extend(entry.path for entry in entries if entry.is_dir(follow_symlinks=False))
+        except OSError:
+            continue
+
+
+def _left(deadline: float) -> float:
+    return max(0.0, deadline - time.monotonic())
 
 
 def _kill_group(leader: int) -> None:

@@ -8,21 +8,28 @@ The prototype's runner cases, ported (``reference/skills/cad-motion/tests/test_f
 orderings where a job ends between the runner's reads use a job whose ``poll()`` writes the result and reports the
 exit, as the prototype's did, because a real process can't be made to hit that window every time. The interrupted
 write runs ``job_main`` in a child process that is killed in the middle of writing its result.
+
+The exit's cleanup (``end_jobs``) runs real jobs, whose watchdogs a loaded runner may not reap at once: the tests
+make that happen every time by keeping ``SIGKILL`` from their groups, and kill the groups themselves afterwards.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import stat
 import subprocess
 import sys
+import tempfile
 import textwrap
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_cad_app_freecad import job_main
+from benchhand_cad_app_freecad import job_main, runner
 from benchhand_cad_app_freecad.runner import (
     RESULT_MAX_BYTES,
     await_result,
@@ -32,6 +39,8 @@ from benchhand_cad_app_freecad.runner import (
     site_folder,
 )
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult
+from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
+from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
 
 RUN = "race-run"
 VALID: dict[str, Any] = {
@@ -260,3 +269,107 @@ def test_job_folders_of_a_built_environment_copy_the_user_template_and_link_mod(
         "user",
         "user.cfg",
     ]
+
+
+SLEEPS = [sys.executable, "-c", "import time; time.sleep(60)"]
+"""A job that runs until its group is ended."""
+
+
+def params_in(folder: Path) -> HookParamsBase:
+    return HookParamsBase.model_validate(
+        {"projectRoot": str(folder), "outDir": str(folder / "out"), "input": {}}
+    )
+
+
+@pytest.fixture
+def scratch_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The provider's temp folder, where the runner makes each call's scratch folder."""
+    folder = tmp_path / "tmp"
+    folder.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(folder))
+    return folder
+
+
+@pytest.mark.parametrize("starting", [False, True], ids=["idle", "a start in progress"])
+def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_reaped(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, starting: bool
+) -> None:
+    """Four running jobs whose watchdogs aren't reaped in time, while another call's start holds the lock or not:
+    every group is signalled, and the wait for the lock, the reaps and the removals share one deadline, so the exit
+    cleanup ends within the host's exit timer (spec 010 FR-022) and still removes every scratch folder."""
+    signalled: list[int] = []
+    kill = runner._kill_group
+    monkeypatch.setattr(runner, "_kill_group", signalled.append)
+    jobs = runner._Jobs()
+    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(4)]
+    release = threading.Event()
+    if starting:
+        held = threading.Event()
+        threading.Thread(target=_hold, args=(jobs, held, release), daemon=True).start()
+        held.wait()
+    try:
+        began = time.monotonic()
+        jobs.end_all()
+        took = time.monotonic() - began
+    finally:
+        release.set()
+        for job in started:
+            kill(job._process.pid)
+            job.stop()
+
+    assert took < KIT_EXIT_SECONDS
+    assert sorted(signalled) == sorted(job._process.pid for job in started)
+    assert list(scratch_in.iterdir()) == []
+
+
+def _hold(jobs: runner._Jobs, held: threading.Event, release: threading.Event) -> None:
+    with jobs._lock:
+        held.set()
+        release.wait()
+
+
+def test_end_jobs_names_the_folders_it_leaves(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """When the deadline passes before the removals, the folders stay and one stderr line names them."""
+    monkeypatch.setattr(runner, "EXIT_SECONDS", 0.0)
+    jobs = runner._Jobs()
+    started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(2)]
+    try:
+        jobs.end_all()
+    finally:
+        for job in started:
+            job.stop()
+
+    lines = capsys.readouterr().err.splitlines()
+    assert len(lines) == 1
+    assert all(str(job.folder) in lines[0] for job in started)
+
+
+@pytest.mark.parametrize("ending", ["finish", "end_jobs"])
+def test_a_read_only_folder_copied_from_the_user_template_goes_with_the_scratch_folder(
+    tmp_path: Path, scratch_in: Path, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """A read-only folder holding a file in the user template is copied with its mode (FR-069); the scratch folder
+    is still removed whole, when the call ends and at the exit (FR-068)."""
+    environment = tmp_path / "env"
+    (environment / "site").mkdir(parents=True)
+    (environment / "Mod").mkdir()
+    locked = environment / "user" / "locked"
+    locked.mkdir(parents=True)
+    (locked / "user.cfg").write_text("<FCParameters/>\n")
+    locked.chmod(0o555)
+    monkeypatch.setattr(runner, "site_folder", lambda: environment / "site")
+    jobs = runner._Jobs()
+    try:
+        _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+        assert stat.S_IMODE((job.folder / "user" / "locked").stat().st_mode) == 0o555
+        if ending == "finish":
+            jobs.finish(job)
+        else:
+            jobs.end_all()
+            job.stop()
+    finally:
+        locked.chmod(0o755)
+
+    assert list(scratch_in.iterdir()) == []

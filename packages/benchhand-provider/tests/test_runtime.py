@@ -28,6 +28,7 @@ import pytest
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import Notification, SuccessResponse
 from benchhand_provider import (
+    AT_EXIT_SECONDS,
     Artifact,
     Context,
     Coverage,
@@ -44,6 +45,8 @@ from benchhand_provider import (
 from benchhand_provider.context import Request
 
 WAIT = 10.0
+EXIT_MARGIN_SECONDS = 0.75
+"""How long past ``AT_EXIT_SECONDS`` a provider may take to exit: it still ends within the host's 2 s exit timer."""
 PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "runtime_provider.py"
@@ -967,10 +970,15 @@ def test_end_of_input_exits_within_a_second_while_a_hook_is_blocked(tmp_path: Pa
         process.popen.kill()
 
 
+@pytest.mark.parametrize("raises", ["RuntimeError", "SystemExit", "KeyboardInterrupt"])
 @pytest.mark.parametrize("ending", ["end of input", "exit"])
-def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(tmp_path: Path, ending: str) -> None:
+def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(
+    tmp_path: Path, ending: str, raises: str
+) -> None:
+    """Whatever an at-exit function raises, ``SystemExit`` included, the next one runs and the exit status is the
+    protocol's."""
     mark = tmp_path / "at-exit"
-    process = Process("at-exit", env={**os.environ, "AT_EXIT_FILE": str(mark)})
+    process = Process("at-exit", env={**os.environ, "AT_EXIT_FILE": str(mark), "AT_EXIT_RAISES": raises})
     try:
         process.send(_initialize())
         assert process.reply()["id"] == 1
@@ -984,6 +992,29 @@ def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(tmp_path
         _, stderr = process.finish()
     assert mark.read_text() == "exited"
     assert b"an at-exit function failed" in stderr
+
+
+@pytest.mark.parametrize("ending", ["end of input", "exit"])
+def test_an_at_exit_function_that_blocks_holds_up_the_exit_only_until_the_deadline(
+    tmp_path: Path, ending: str
+) -> None:
+    """The at-exit functions together have ``AT_EXIT_SECONDS``: one that sleeps far past it doesn't hold up the exit,
+    whose status stays the protocol's, and the functions after it don't run."""
+    mark = tmp_path / "at-exit"
+    process = Process("at-exit-late", env={**os.environ, "AT_EXIT_FILE": str(mark)})
+    try:
+        process.send(_initialize())
+        assert process.reply()["id"] == 1
+        if ending == "exit":
+            process.send({"jsonrpc": "2.0", "method": "exit"})
+        else:
+            process.stdin.close()
+        assert process.popen.wait(timeout=AT_EXIT_SECONDS + EXIT_MARGIN_SECONDS) == 1
+    finally:
+        process.popen.kill()
+        _, stderr = process.finish()
+    assert not mark.exists()
+    assert b"the at-exit functions ran out of time" in stderr
 
 
 def test_end_of_input_exits_although_the_writer_is_blocked_on_a_host_that_stopped_reading(
