@@ -69,11 +69,40 @@ const projectCheckProfileTool: Tool.Descriptor.ToolDescriptor = #{
   },
 };
 
-/** Provisional: the arguments of project.record_profile (spec 005, FR-002 to FR-007, FR-077, FR-082 and FR-087). answers holds, for each field that applies, the value the user gave or accepted_default true; a field the call leaves out is neither. Each value takes its field's own product contract, an enum, a boolean or a number, so the input holds no free text. decision is the new decision's id; without it the transaction takes the next free DR-###. A refusal is an error whose first finding is the skipped option, an answer to a field that doesn't apply (profile.option_skipped, FR-004), then one finding per field neither answered nor accepted (profile.answer_missing) or both (profile.answer_conflict), each at the field's pointer; nothing is written. The payload is RecordedProfile. The $defs hold the payloads of the three profile tools and the arguments of the two that take none */
+/** Provisional: the arguments of project.record_profile (spec 005, FR-002 to FR-007, FR-077, FR-082 and FR-087). answers holds, for each field that applies, the value the user gave or accepted_default true; a field the call leaves out is neither. Each value takes its field's own product contract, an enum, a boolean or a number, so the input holds no free text. decision is the new decision's id; without it the transaction takes the next free DR-###. A refusal is an error whose first finding is the skipped option, an answer to a field that doesn't apply (profile.option_skipped, FR-004), then one finding per field neither answered nor accepted (profile.answer_missing) or both (profile.answer_conflict), each at the field's pointer; nothing is written. Its x-tool-result holds an example refusal, which the tool's bundled output schema carries. The payload is RecordedProfile. The $defs hold the payloads of the three profile tools and the arguments of the two that take none */
 @summary("benchhand project.record_profile arguments and spec 005's profile tool payloads, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/project/profile.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
+@extension(
+  "x-tool-result",
+  #{
+    examples: #[
+      #{
+        status: "error",
+        warm: true,
+        warm_reason: "no provider ran",
+        findings: #[
+          #{
+            code: "profile.option_skipped",
+            severity: "error",
+            path: "design/product.yaml",
+            pointer: "/flow/profile/processes/fdm/overhang_deg",
+            message: "question 5 doesn't apply to this product, so /flow/profile/processes/fdm/overhang_deg is skipped",
+          },
+          #{
+            code: "profile.answer_missing",
+            severity: "error",
+            path: "design/product.yaml",
+            pointer: "/flow/profile/critique",
+            message: "question 3: /flow/profile/critique is neither answered nor accepted as its default",
+          }
+        ],
+        next_actions: #[],
+      }
+    ],
+  }
+)
 @extension("x-tool", projectRecordProfileTool)
 @extension("x-tool-payload", RecordedProfile)
 model RecordProfileInput {
@@ -230,7 +259,36 @@ model ProfileQuestionField {
   reason?: ProfileNotApplicable;
 }
 
-/** The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck */
+/** The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck. Its x-tool-result rule holds an ok result to an envelope verdict, equal to the payload's verdict when the payload is there; a result cut to its fallback keeps the verdict and leaves the payload out */
+@extension(
+  "x-tool-result",
+  #{
+    `if`: #{ properties: #{ status: #{ `const`: "ok" } } },
+    then: #{
+      required: #["verdict"],
+      allOf: #[
+        #{
+          `if`: #{
+            required: #["payload"],
+            properties: #{
+              payload: #{ properties: #{ verdict: #{ `const`: "fail" } } },
+            },
+          },
+          then: #{ properties: #{ verdict: #{ `const`: "fail" } } },
+        },
+        #{
+          `if`: #{
+            required: #["payload"],
+            properties: #{
+              payload: #{ properties: #{ verdict: #{ `const`: "pass" } } },
+            },
+          },
+          then: #{ properties: #{ verdict: #{ `const`: "pass" } } },
+        }
+      ],
+    },
+  }
+)
 @extension("x-tool", projectCheckProfileTool)
 @extension("x-tool-payload", ProfileCheck)
 model ProjectCheckProfileInput is Tool.Descriptor.NoArguments;
@@ -334,11 +392,87 @@ union ProfileVerdict {
         ],
       },
       #{
+        number: 2,
+        wording: "Which fits must not jam or rattle with real, imperfect parts: only the critical ones, all of them, or none?",
+        applies: true,
+        fields: #[#{ field: "stack_up", default: "auto", applies: true }],
+      },
+      #{
+        number: 3,
+        wording: "How much review before release: full, a quick re-check of retainers, mounts and walls, or none?",
+        applies: true,
+        fields: #[#{ field: "critique", default: "full", applies: true }],
+      },
+      #{
         number: 4,
         wording: "Which printer, nozzle and filament? What is the bed size?",
         applies: false,
         reason: "fdm_not_planned",
         fields: #[],
+      },
+      #{
+        number: 5,
+        wording: "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and smallest-feature limits?",
+        applies: false,
+        reason: "fdm_not_planned",
+        fields: #[
+          #{
+            field: "processes/fdm/supports",
+            default: "allowed",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/overhang_deg",
+            default: "calibrated",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/bridge_mm",
+            default: "calibrated",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/min_wall_mm",
+            default: "calibrated",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/min_feature_mm",
+            default: "calibrated",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/warp",
+            default: "calibrated",
+            applies: false,
+            reason: "fdm_not_planned",
+          }
+        ],
+      },
+      #{
+        number: 6,
+        wording: "Will you pick the print orientation, or should I propose options? Which faces must stay clean?",
+        applies: false,
+        reason: "fdm_not_planned",
+        fields: #[
+          #{
+            field: "processes/fdm/orientation",
+            default: "user",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/cosmetic_faces",
+            default: false,
+            applies: false,
+            reason: "fdm_not_planned",
+          }
+        ],
       },
       #{
         number: 7,
@@ -354,6 +488,12 @@ union ProfileVerdict {
           },
           #{
             field: "processes/fdm/pip_clearance_mm/xy",
+            default: "calibrated",
+            applies: false,
+            reason: "fdm_not_planned",
+          },
+          #{
+            field: "processes/fdm/pip_clearance_mm/z",
             default: "calibrated",
             applies: false,
             reason: "fdm_not_planned",
@@ -380,6 +520,86 @@ union ProfileVerdict {
   #{
     questions: #[
       #{
+        number: 1,
+        wording: "Must any part carry a load where breaking or bending would matter? Should I simulate it?",
+        applies: true,
+        fields: #[
+          #{
+            field: "fea",
+            default: #{ enabled: true, mode: "accurate" },
+            applies: true,
+          }
+        ],
+      },
+      #{
+        number: 2,
+        wording: "Which fits must not jam or rattle with real, imperfect parts: only the critical ones, all of them, or none?",
+        applies: true,
+        fields: #[#{ field: "stack_up", default: "auto", applies: true }],
+      },
+      #{
+        number: 3,
+        wording: "How much review before release: full, a quick re-check of retainers, mounts and walls, or none?",
+        applies: true,
+        fields: #[#{ field: "critique", default: "full", applies: true }],
+      },
+      #{
+        number: 4,
+        wording: "Which printer, nozzle and filament? What is the bed size?",
+        applies: true,
+        fields: #[],
+      },
+      #{
+        number: 5,
+        wording: "Are supports allowed, or must parts print support-free? Do you know your overhang, bridge, thinnest-wall and smallest-feature limits?",
+        applies: true,
+        fields: #[
+          #{
+            field: "processes/fdm/supports",
+            default: "allowed",
+            applies: true,
+          },
+          #{
+            field: "processes/fdm/overhang_deg",
+            default: "calibrated",
+            applies: true,
+          },
+          #{
+            field: "processes/fdm/bridge_mm",
+            default: "calibrated",
+            applies: true,
+          },
+          #{
+            field: "processes/fdm/min_wall_mm",
+            default: "calibrated",
+            applies: true,
+          },
+          #{
+            field: "processes/fdm/min_feature_mm",
+            default: "calibrated",
+            applies: true,
+          },
+          #{ field: "processes/fdm/warp", default: "calibrated", applies: true }
+        ],
+      },
+      #{
+        number: 6,
+        wording: "Will you pick the print orientation, or should I propose options? Which faces must stay clean?",
+        applies: true,
+        fields: #[
+          #{
+            field: "processes/fdm/orientation",
+            default: "user",
+            applies: true,
+          },
+          #{
+            field: "processes/fdm/cosmetic_faces",
+            default: false,
+            applies: true,
+          }
+        ],
+      },
+      #{
         number: 7,
         wording: "Would you like hinges or joints printed already assembled where that fits?",
         applies: true,
@@ -400,6 +620,18 @@ union ProfileVerdict {
             default: "calibrated",
             applies: false,
             reason: "print_in_place_not_offered",
+          }
+        ],
+      },
+      #{
+        number: 8,
+        wording: "How should sealed generated binaries (STEP, GLB, renders) be tracked: out of git, in Git LFS, or in plain git?",
+        applies: true,
+        fields: #[
+          #{
+            field: "storage/sealed_binaries",
+            default: "ignored",
+            applies: true,
           }
         ],
       }

@@ -11,11 +11,13 @@ are bead bhn-6bia's."""
 from __future__ import annotations
 
 import json
+import shutil
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
+from ajv_support import run_ajv
 from benchhand_contracts import violations
 from benchhand_contracts.validation import ContractValidator
 from benchhand_core.middleware.descriptors import (
@@ -24,6 +26,7 @@ from benchhand_core.middleware.descriptors import (
     check_descriptors,
     defined_flags,
 )
+from benchhand_core.record.profile.questions import QUESTIONS
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.checks import check_registry
 from capability_catalogue.cli import CATALOGUE_FILE
@@ -91,32 +94,37 @@ CONTRACT_OF = {
     ),
 }
 
-# FR-077, FR-004: a refusal of project.record_profile is an error whose first finding is the skipped option, an
-# answer to a question that doesn't apply, then one per field neither answered nor accepted. These are the
-# recorder's codes and messages (benchhand_core.record.profile.recorder) for a machining-only product given an
-# overhang answer and no critique answer.
-REFUSAL = {
-    "status": "error",
-    **NO_PROVIDER,
-    "findings": [
-        {
-            "code": "profile.option_skipped",
-            "severity": "error",
-            "path": "design/product.yaml",
-            "pointer": "/flow/profile/processes/fdm/overhang_deg",
-            "message": "question 5 doesn't apply to this product, so /flow/profile/processes/fdm/overhang_deg is"
-            " skipped",
-        },
-        {
-            "code": "profile.answer_missing",
-            "severity": "error",
-            "path": "design/product.yaml",
-            "pointer": "/flow/profile/critique",
-            "message": "question 3: /flow/profile/critique is neither answered nor accepted as its default",
-        },
-    ],
-    "next_actions": [],
-}
+UI_SHARED = REPO_ROOT / "ui" / "shared"
+AJV_2020 = UI_SHARED / "node_modules" / "ajv" / "dist" / "2020.js"
+needs_ajv = pytest.mark.skipif(
+    shutil.which("node") is None or not AJV_2020.is_file(),
+    reason="needs node and `pnpm install` in ui/",
+)
+
+# A bundled schema compiled by Ajv as `just contracts` compiles the published ones (ui/shared/scripts/
+# gen-contracts.mjs): strict, with each x- keyword an annotation and formats unchecked.
+AJV_BUNDLE = """\
+const { default: loaded } = await import(cases.ajv);
+const Ajv2020 = loaded.default ?? loaded;
+const ajv = new Ajv2020({
+  strictSchema: true, strictNumbers: true, strictTypes: false, strictTuples: false, strictRequired: false,
+  validateFormats: false,
+});
+const keywords = new Set();
+const walk = (node) => {
+  if (Array.isArray(node)) node.forEach(walk);
+  else if (node && typeof node === "object") {
+    for (const [key, value] of Object.entries(node)) {
+      if (key.startsWith("x-")) keywords.add(key);
+      walk(value);
+    }
+  }
+};
+walk(cases.schema);
+for (const keyword of keywords) ajv.addKeyword(keyword);
+const check = ajv.compile(cases.schema);
+console.log(JSON.stringify(cases.instances.map((instance) => check(instance))));
+"""
 
 ERROR_FINDING = {
     "code": "profile.not_asked",
@@ -142,6 +150,12 @@ def _examples() -> dict[str, list[Any]]:
     """The published examples of the contract, by the schema id each validates against."""
     doc = json.loads((PACKAGE / "examples" / "project" / "profile.examples.json").read_text())
     return {case["schema_id"]: case["valid"] for case in doc["cases"]}
+
+
+def _ajv_bundle_verdicts(name: str, side: str, instances: list[Any]) -> list[bool]:
+    """What Ajv says of each instance against the tool's bundled ``input`` or ``output`` schema alone."""
+    schema = json.loads((TOOLS / f"{name}.{side}.schema.json").read_text())
+    return run_ajv(AJV_BUNDLE, {"ajv": AJV_2020.as_uri(), "schema": schema, "instances": instances})
 
 
 def _ok(payload: dict[str, Any], verdict: str | None = None) -> dict[str, Any]:
@@ -252,31 +266,106 @@ def test_every_payload_example_validates_inside_its_tools_ok_envelope(name: str)
         assert _bundle(name, "output").is_valid(_ok(payload, verdict)), payload
 
 
-def test_the_record_profile_refusal_is_an_error_whose_first_finding_is_the_skipped_option() -> None:
-    assert _bundle("project.record_profile", "output").is_valid(REFUSAL)
-    assert [finding["code"] for finding in REFUSAL["findings"]] == [
-        "profile.option_skipped",
-        "profile.answer_missing",
-    ]
+def test_the_record_profile_output_publishes_a_refusal_that_fits_its_envelope() -> None:
+    """FR-077: the refusal example is the tool's own, published in its bundled output schema from the project
+    contract's x-tool-result; the recorder test (record/profile/test_record.py) proves the order of its findings."""
+    bundle = json.loads((TOOLS / "project.record_profile.output.schema.json").read_text())
+    refusals = bundle.get("examples", [])
+
+    assert [(refusal["status"], "payload" in refusal) for refusal in refusals] == [("error", False)]
+    assert _bundle("project.record_profile", "output").is_valid(refusals[0])
     # An error carries at least one finding (envelope/envelope), so a refusal never stands without its reason.
-    assert not _bundle("project.record_profile", "output").is_valid({**REFUSAL, "findings": []})
+    assert not _bundle("project.record_profile", "output").is_valid({**refusals[0], "findings": []})
 
 
-def test_a_questions_example_holds_an_entry_that_does_not_apply_with_its_reason() -> None:
-    questions = [
-        question
-        for payload in _examples()[f"{SCHEMA_ID}#/$defs/ProfileQuestions"]
-        for question in payload["questions"]
+QUESTION_FIELDS = [
+    (1, ["fea"]),
+    (2, ["stack_up"]),
+    (3, ["critique"]),
+    (4, []),
+    (
+        5,
+        [
+            "processes/fdm/supports",
+            "processes/fdm/overhang_deg",
+            "processes/fdm/bridge_mm",
+            "processes/fdm/min_wall_mm",
+            "processes/fdm/min_feature_mm",
+            "processes/fdm/warp",
+        ],
+    ),
+    (6, ["processes/fdm/orientation", "processes/fdm/cosmetic_faces"]),
+    (
+        7,
+        [
+            "processes/fdm/print_in_place",
+            "processes/fdm/pip_clearance_mm/xy",
+            "processes/fdm/pip_clearance_mm/z",
+        ],
+    ),
+    (8, ["storage/sealed_binaries"]),
+]
+"""Every project-start question in order, with the fields its answer fills, as FR-001 and FR-004 list them."""
+
+
+def _questions_examples() -> list[list[dict[str, Any]]]:
+    return [payload["questions"] for payload in _examples()[f"{SCHEMA_ID}#/$defs/ProfileQuestions"]]
+
+
+def test_each_questions_example_is_a_full_response_with_every_question_in_order() -> None:
+    examples = _questions_examples()
+    service = [
+        (question.number, question.text, [(field.asked_key, field.default) for field in question.fields])
+        for question in QUESTIONS
     ]
-    fields = [field for question in questions for field in question["fields"]]
 
-    assert {"number": 4, "applies": False, "reason": "fdm_not_planned"}.items() <= questions[1].items()
-    assert [(field["field"], field["reason"]) for field in fields if field["applies"] is False] == [
-        ("processes/fdm/print_in_place", "fdm_not_planned"),
-        ("processes/fdm/pip_clearance_mm/xy", "fdm_not_planned"),
-        ("processes/fdm/pip_clearance_mm/xy", "print_in_place_not_offered"),
-        ("processes/fdm/pip_clearance_mm/z", "print_in_place_not_offered"),
+    assert len(examples) == 2
+    for questions in examples:
+        listed = [
+            (question["number"], [field["field"] for field in question["fields"]]) for question in questions
+        ]
+        assert listed == QUESTION_FIELDS
+        assert [
+            (
+                question["number"],
+                question["wording"],
+                [(field["field"], field["default"]) for field in question["fields"]],
+            )
+            for question in questions
+        ] == service
+
+
+def test_the_questions_examples_give_each_entry_that_does_not_apply_its_reason() -> None:
+    """The first example's product plans no FDM process, so questions 4 to 7 and their fields don't apply; the
+    second's plans FDM and doesn't offer print-in-place, so only the two clearances don't."""
+
+    def not_applying(questions: list[dict[str, Any]]) -> list[tuple[int, str | None, str]]:
+        entries = [(question["number"], None, question.get("reason", "")) for question in questions]
+        entries += [
+            (question["number"], field["field"], field.get("reason", ""))
+            for question in questions
+            for field in question["fields"]
+        ]
+        return [entry for entry in entries if entry[2]]
+
+    without_fdm, without_print_in_place = _questions_examples()
+
+    assert not_applying(without_fdm) == [
+        *((number, None, "fdm_not_planned") for number in (4, 5, 6, 7)),
+        *(
+            (number, field, "fdm_not_planned")
+            for number, fields in QUESTION_FIELDS
+            if number in (5, 6, 7)
+            for field in fields
+        ),
     ]
+    assert not_applying(without_print_in_place) == [
+        (7, "processes/fdm/pip_clearance_mm/xy", "print_in_place_not_offered"),
+        (7, "processes/fdm/pip_clearance_mm/z", "print_in_place_not_offered"),
+    ]
+    for questions in (without_fdm, without_print_in_place):
+        entries = [*questions, *(field for question in questions for field in question["fields"])]
+        assert all(entry["applies"] is ("reason" not in entry) for entry in entries)
 
 
 @pytest.mark.parametrize("where", ["question", "field"])
@@ -329,6 +418,60 @@ def test_the_check_verdict_is_fail_exactly_when_a_finding_is_an_error(
 
     assert (violations(f"{SCHEMA_ID}#/$defs/ProfileCheck", payload) == []) is valid
     assert _bundle("project.check_profile", "output").is_valid(_ok(payload, verdict)) is valid
+
+
+NO_ERROR = {"verdict": "pass", "findings": []}
+ONE_ERROR = {"verdict": "fail", "findings": [ERROR_FINDING]}
+GENERIC_ERROR = {
+    "status": "error",
+    **NO_PROVIDER,
+    "findings": [{**ERROR_FINDING, "code": "record.version_unsupported", "pointer": "/record_version"}],
+    "next_actions": [],
+}
+# The chain's fallback for a result over its bound keeps the status and the verdict and leaves the payload out.
+CUT_TO_FALLBACK = {key: value for key, value in _ok(ONE_ERROR, "fail").items() if key != "payload"}
+
+
+@needs_ajv
+@pytest.mark.parametrize(
+    ("mismatch", "match"),
+    [
+        (_ok(ONE_ERROR, "pass"), _ok(ONE_ERROR, "fail")),
+        (_ok(NO_ERROR, "fail"), _ok(NO_ERROR, "pass")),
+        (_ok(ONE_ERROR), _ok(ONE_ERROR, "fail")),
+        (_ok(NO_ERROR), _ok(NO_ERROR, "pass")),
+        ({key: value for key, value in CUT_TO_FALLBACK.items() if key != "verdict"}, CUT_TO_FALLBACK),
+    ],
+    ids=[
+        "pass-over-fail",
+        "fail-over-pass",
+        "omitted-over-fail",
+        "omitted-over-pass",
+        "omitted-without-payload",
+    ],
+)
+def test_an_ok_check_result_carries_its_payloads_verdict_on_its_envelope(
+    mismatch: dict[str, Any], match: dict[str, Any]
+) -> None:
+    """FR-077, spec 008 FR-034: the bundled output schema refuses an ok result whose envelope verdict differs from
+    its payload's, or is left out, in both validators, and still takes the matching result, a result cut to the
+    chain's fallback, which keeps the verdict without the payload, and a generic error."""
+    instances = [mismatch, match, CUT_TO_FALLBACK, GENERIC_ERROR]
+    expected = [False, True, True, True]
+
+    assert [
+        _bundle("project.check_profile", "output").is_valid(instance) for instance in instances
+    ] == expected
+    assert _ajv_bundle_verdicts("project.check_profile", "output", instances) == expected
+
+
+def test_only_check_profile_ties_the_envelope_verdict_to_its_payload() -> None:
+    """The rule is the tool's own: another tool's ok result still takes no verdict, and the shared envelope is
+    unchanged."""
+    payload = {"decision": "DR-004", "asked": {"fea": "user"}}
+
+    assert _bundle("project.record_profile", "output").is_valid(_ok(payload))
+    assert violations(f"{CONTRACTS}envelope/envelope.schema.json", _ok(ONE_ERROR)) == []
 
 
 @pytest.mark.parametrize(

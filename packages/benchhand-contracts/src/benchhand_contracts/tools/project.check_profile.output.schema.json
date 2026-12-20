@@ -172,6 +172,68 @@
           "warm_reason"
         ]
       }
+    },
+    {
+      "if": {
+        "properties": {
+          "status": {
+            "const": "ok"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "verdict"
+        ],
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "payload"
+              ],
+              "properties": {
+                "payload": {
+                  "properties": {
+                    "verdict": {
+                      "const": "fail"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "verdict": {
+                  "const": "fail"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "payload"
+              ],
+              "properties": {
+                "payload": {
+                  "properties": {
+                    "verdict": {
+                      "const": "pass"
+                    }
+                  }
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "verdict": {
+                  "const": "pass"
+                }
+              }
+            }
+          }
+        ]
+      }
     }
   ],
   "$defs": {

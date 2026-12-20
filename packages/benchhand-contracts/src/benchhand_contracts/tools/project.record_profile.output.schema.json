@@ -174,6 +174,30 @@
       }
     }
   ],
+  "examples": [
+    {
+      "status": "error",
+      "warm": true,
+      "warm_reason": "no provider ran",
+      "findings": [
+        {
+          "code": "profile.option_skipped",
+          "severity": "error",
+          "path": "design/product.yaml",
+          "pointer": "/flow/profile/processes/fdm/overhang_deg",
+          "message": "question 5 doesn't apply to this product, so /flow/profile/processes/fdm/overhang_deg is skipped"
+        },
+        {
+          "code": "profile.answer_missing",
+          "severity": "error",
+          "path": "design/product.yaml",
+          "pointer": "/flow/profile/critique",
+          "message": "question 3: /flow/profile/critique is neither answered nor accepted as its default"
+        }
+      ],
+      "next_actions": []
+    }
+  ],
   "$defs": {
     "common.finding": {
       "title": "benchhand finding",

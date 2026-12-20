@@ -176,7 +176,8 @@ class Bodies:
     def body(self, call: CallState) -> Envelope:
         self.calls.append(call)
         assert call.descriptor is not None
-        return self.result.get(call.descriptor.name, ok())
+        name = call.descriptor.name
+        return self.result.get(name, RULED_RESULTS[name]() if name in RULED_RESULTS else ok())
 
 
 def ok(payload: JsonObject | None = None) -> Envelope:
@@ -184,6 +185,15 @@ def ok(payload: JsonObject | None = None) -> Envelope:
         {"status": "ok", "warm": True, "warm_reason": NO_PROVIDER_RAN, "findings": [], "next_actions": []}
         | ({} if payload is None else {"payload": payload})
     )
+
+
+def _passing_check() -> Envelope:
+    return ok({"verdict": "pass", "findings": []}).model_copy(update={"verdict": Verdict.pass_})
+
+
+RULED_RESULTS = {"project.check_profile": _passing_check}
+"""The result a body gives by default for each tool whose output schema holds a rule of its own beyond the payload's
+contract (x-tool-result): project.check_profile's ok result carries its payload's verdict on the envelope."""
 
 
 @dataclass
@@ -673,6 +683,47 @@ def test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given(
 
     assert result.status is EnvelopeStatus.ok
     assert without_stamp(result).model_dump() == ok(payload).model_dump()
+
+
+CHECK_PROFILE_TOOL = "project.check_profile"
+FAILING_CHECK: JsonObject = {
+    "verdict": "fail",
+    "findings": [
+        {
+            "code": "profile.not_asked",
+            "severity": "error",
+            "path": "design/product.yaml",
+            "pointer": "/flow/profile/asked/critique",
+            "message": "/flow/profile/critique has no flow.profile.asked entry: its question was never asked",
+        }
+    ],
+}
+
+
+@pytest.mark.parametrize(
+    ("verdict", "withheld"),
+    [(Verdict.pass_, True), (None, True), (Verdict.fail, False)],
+    ids=["pass-over-fail", "omitted", "fail"],
+)
+def test_a_check_profile_result_whose_envelope_verdict_is_not_its_payloads_is_withheld(
+    tools: Tools, verdict: Verdict | None, withheld: bool
+) -> None:
+    """project/profile's x-tool-result rule, in the bundled output schema the chain checks each result against."""
+    output = tools.registered.schemas(CHECK_PROFILE_TOOL).output_schema
+    given = ok(FAILING_CHECK)
+    tools.bodies.result[CHECK_PROFILE_TOOL] = (
+        given if verdict is None else given.model_copy(update={"verdict": verdict})
+    )
+
+    result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
+
+    assert len(tools.bodies.calls) == 1
+    if withheld:
+        assert (result.status, result.payload) == (EnvelopeStatus.error, None)
+        assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    else:
+        assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
 
 
 SEAL_TOOL = "version.seal"
