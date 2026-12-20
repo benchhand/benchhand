@@ -89,6 +89,7 @@ pythonpath = [
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",
+  "tools/pytest_env",
   "tools/kernel_env",
 ]
 # Keep the tmp_path folders of failed tests only. The slowest test takes 42 s; pytest-timeout fails any test after 120 s
@@ -97,7 +98,7 @@ tmp_path_retention_policy = "failed"
 timeout = 120
 # The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow.
-addopts = "-q -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat'"
+addopts = "-q -p benchhand_pytest_env -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
