@@ -1075,7 +1075,7 @@ def test_a_refused_guard_names_the_profile_findings_whatever_its_spacing(ready: 
     shipped = "      && record.profile.findings.size() == 0\n"
     assert source.count(shipped) == 1
     spaced = source.replace(shipped, "      && record .profile .findings.size() == 0\n")
-    load = load_flow(spaced.encode(), cel=SyntaxOnlyCel(), rule_lists=verified_bundles(PROTOTYPE_FLOW))
+    load = load_flow(spaced.encode(), cel=SyntaxOnlyCel(), rule_lists=shipped_rule_lists())
     assert load.flow is not None, load.issues
     state = _at_specify(ready, load.flow)
     _at_storage_unasked(ready)
