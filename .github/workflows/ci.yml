@@ -46,9 +46,11 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
-# the `tests` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and leaves
-# the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and no
-# `shards` or `wheels`. The queue adds `shards` and `wheels` before anything lands.
+# the `test-shard` matrix, and `lint` (one step per check) runs beside them. A pull request gets an answer fast and
+# leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and
+# no `shards` or `wheels`. The queue adds `shards` and `wheels` before anything lands. In the queue, a shard stopped
+# by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
+# the shards for the gate.
 #
 # The heavy tier (T3 of srobroek/ci-workflows docs/test-tiers.md) holds the line coverage of the six shards, the
 # generated and random examples of the fuzz targets, and `provider-conformance` with the spec 016 kernel suites. It
@@ -63,7 +65,7 @@ permissions:
 # passed. The `main` ruleset requires only `check`; once it requires `ci-gate / verdict` instead, `check` keeps only
 # the coverage report.
 #
-# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `tests` and `lint` run on the org's self-hosted
+# Runner routing (gh-runner-pool, bead bhn-h378s) is best-effort. `test-shard` and `lint` run on the org's self-hosted
 # pool when their selector (the shared select-runner.yml) sees an idle runner at selection time, and on ubuntu-latest
 # otherwise. Another run can take the runner between selection and dispatch, and a routed job then waits for a free
 # slot. `lint` routes on every event through `select-light`. Each test shard has its own heavy selector
@@ -119,7 +121,7 @@ jobs:
     permissions: {}
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
-      # The one place that sets the shard count: `tests` takes its matrix from here, and the `shards` and `check`
+      # The one place that sets the shard count: `test-shard` takes its matrix from here, and the `shards` and `check`
       # jobs read the count. Each shard has its own selector below, `select-tests-1` to `select-tests-<count>`.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
@@ -240,20 +242,23 @@ jobs:
   # parallel. On a heavy-tier run it collects coverage and uploads the data for the `check` job to merge. The tests
   # check the committed function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR
   # set and CI=true the map's coverage and the inventory against the prototype are required, not skipped.
-  tests:
+  # The `tests` job further down judges the shards, after one retry of the ones an infrastructure failure stopped.
+  test-shard:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
     needs: [changes, select-tests-1, select-tests-2, select-tests-3, select-tests-4, select-tests-5, select-tests-6]
     if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
     # Shard k runs where `select-tests-k` sent it; an empty output (a skipped or failed selector) means ubuntu-latest.
     runs-on: ${{ fromJSON(needs[format('select-tests-{0}', matrix.group)].outputs.runs-on || '"ubuntu-latest"') }}
     # With coverage (a heavy-tier run), a shard took up to 1133 s on a hosted runner and over 1200 s on the pool
-    # (workflow_dispatch run 50539441264, 2026-12-19), so 30 minutes. Without it, shards take 358-570 s (run
-    # 50542366139), and 20 minutes stays.
-    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 20 }}
+    # (workflow_dispatch run 50539441264, 2026-12-19), so 30 minutes. Without it, a hosted shard took 650-1133 s in
+    # the merge queue, and merge groups of #742, #730 and #754 were ejected when a shard hit 20 minutes (run
+    # 50582595564), so 35 minutes.
+    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
-    steps:
+    # `test-retry` runs these same steps (the YAML alias *shard-steps), so they read only `matrix` and `changes`.
+    steps: &shard-steps
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0 # the breaking-change tests compare with the last v* release tag
@@ -323,6 +328,111 @@ jobs:
           if-no-files-found: error
           # The window GitHub allows for re-running failed jobs: a rerun of `check` alone needs these files.
           retention-days: 30
+
+  # One retry, in the merge queue only, of the shards an infrastructure failure stopped (owner, bead grp-tmu.7). The
+  # queue ejects a group as soon as its required `check` fails, and a shard that lost its runner or hit its time
+  # limit can't rerun itself, so this job looks at the shards once they have all finished, before `check` reports.
+  # It reads this run's jobs (the latest attempt of each) and sorts every shard that did not pass into one class:
+  # - `hard`: a step failed, which covers a failed test and a failed setup step. Never retried.
+  # - `timeout`: the job was cancelled at its time limit (a step `cancelled`, in a run that is not itself cancelled).
+  # - `lost`: the runner stopped reporting ("The self-hosted runner ... lost communication"): the job failed with
+  #   a runner name and with steps left unfinished.
+  # - `no-runner`: the job ended waiting for a runner, with no runner name and no steps.
+  # A job that fits none of these counts as `hard`. The retry runs only when every shard that did not pass is
+  # `timeout`, `lost` or `no-runner`: one `hard` shard fails the group anyway, so a retry would only spend runners.
+  # `actions: read` is the only grant, to list the jobs; the selectors' App can read the pool's runners only.
+  test-retry-plan:
+    needs: [changes, test-shard]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(fromJSON('["failure", "cancelled"]'), needs.test-shard.result) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read # the jobs of this run and their steps
+    outputs:
+      retry: ${{ steps.classify.outputs.retry }}
+      matrix: ${{ steps.classify.outputs.matrix }}
+    steps:
+      - name: The jobs of this run, the latest attempt of each
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+        run: gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[]' > "$RUNNER_TEMP/jobs.jsonl"
+      - id: classify
+        name: Retry the shards only when every one that did not pass stopped on its runner or its time limit
+        env:
+          JOBS_FILE: ${{ runner.temp }}/jobs.jsonl
+          SPLITS: ${{ needs.changes.outputs.splits }}
+        run: |
+          set -euo pipefail
+          # One line per shard: its group and its class.
+          classes=$(jq -rs --arg n "$SPLITS" '
+            [.[] | (.name | capture("^tests \\((?<g>[0-9]+)/(?<n>[0-9]+)\\)$")? ) as $m | select($m and $m.n == $n)
+              | (.steps // []) as $s | (.runner_name // "") as $runner
+              | {group: ($m.g | tonumber), class: (
+                  if .conclusion == "success" then "pass"
+                  elif any($s[]; .conclusion == "failure") then "hard"
+                  elif .conclusion == "cancelled" and any($s[]; .conclusion == "cancelled") then "timeout"
+                  elif .conclusion == "failure" and $runner != "" and any($s[]; .status != "completed") then "lost"
+                  elif $runner == "" and ($s | length) == 0 then "no-runner"
+                  else "hard" end)}]
+            | sort_by(.group) | .[] | "\(.group) \(.class)"' "$JOBS_FILE")
+          echo "$classes"
+          retry=false
+          groups=$(awk '$2 != "pass" {print $1}' <<<"$classes" | paste -sd, -)
+          if [ "$(awk '{print $1}' <<<"$classes" | paste -sd, -)" != "$(seq -s, 1 "$SPLITS")" ]; then
+            echo "::error::expected one job for each of the $SPLITS shards; no retry"
+          elif grep -q ' hard$' <<<"$classes"; then
+            echo "::error::a shard failed a step; no retry"
+          elif [ -z "$groups" ]; then
+            echo "::error::every shard passed, yet the matrix did not; no retry"
+          else
+            echo "::notice::retrying shards $groups once, on ubuntu-latest"
+            retry=true
+          fi
+          {
+            echo "retry=$retry"
+            echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
+          } >> "$GITHUB_OUTPUT"
+
+  # The retried shards, on ubuntu-latest: a lost runner or a slow pool slot should not stop the same shard twice.
+  # Same steps and time limit as `test-shard`. A shard that fails here fails the group: there is no second retry.
+  test-retry:
+    name: tests retry (${{ matrix.group }}/${{ matrix.splits }})
+    needs: [changes, test-retry-plan]
+    if: ${{ !cancelled() && needs.test-retry-plan.outputs.retry == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.test-retry-plan.outputs.matrix) }}
+    steps: *shard-steps
+
+  # The verdict on the tests, which `ci-gate` checks under the plan's `tests` key: every shard passed on its first
+  # run, or the retry plan found only infrastructure failures and every retried shard passed.
+  tests:
+    needs: [changes, test-shard, test-retry-plan, test-retry]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every shard passed, on its first run or on its one retry
+        env:
+          FIRST: ${{ needs.test-shard.result }}
+          RETRY_PLANNED: ${{ needs.test-retry-plan.outputs.retry }}
+          RETRY: ${{ needs.test-retry.result }}
+        run: |
+          echo "first run: $FIRST; retry planned: ${RETRY_PLANNED:-no}; retry: $RETRY"
+          if [ "$FIRST" = success ]; then
+            exit 0
+          fi
+          if [ "$RETRY_PLANNED" = true ] && [ "$RETRY" = success ]; then
+            echo "::notice::the shards an infrastructure failure stopped passed on their retry"
+            exit 0
+          fi
+          echo "::error::the tests did not pass: first run $FIRST, retry ${RETRY:-none} (the test-retry-plan job says why)"
+          exit 1
 
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
@@ -511,7 +621,7 @@ jobs:
       - name: Each shipped rule list's bundle is current
         run: just cel-bundles-check
       # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead
-      # code. The tests the pre-push hook runs belong to the `tests` job, and the contract errors the pre-commit hook
+      # code. The tests the pre-push hook runs belong to the `test-shard` job, and the contract errors the pre-commit hook
       # checks to `contracts-check` above.
       - name: Every hook on every file
         run: just hooks

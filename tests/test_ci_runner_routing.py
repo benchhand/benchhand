@@ -153,16 +153,17 @@ def test_the_shared_plan_decides_the_heavy_tier_and_starts_no_selector() -> None
 
 
 def test_the_heavy_jobs_follow_the_heavy_output() -> None:
-    shard = next(s for s in JOBS["tests"]["steps"] if "test-shard" in s.get("run", ""))
-    upload = next(s for s in JOBS["tests"]["steps"] if "upload-artifact" in s.get("uses", ""))
+    shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
+    upload = next(s for s in JOBS["test-shard"]["steps"] if "upload-artifact" in s.get("uses", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
 
     for step in (shard, fuzz):
         assert step["env"]["HEAVY"] == "${{ needs.changes.outputs.heavy }}"
         assert "EVENT" not in step["env"]
     assert upload["if"] == "needs.changes.outputs.heavy == 'true'"
-    # A shard with coverage took over 20 minutes on the pool.
-    assert JOBS["tests"]["timeout-minutes"] == "${{ needs.changes.outputs.heavy == 'true' && 30 || 20 }}"
+    # A shard with coverage took over 20 minutes on the pool, and one without it hit 20 minutes in the merge queue.
+    for job in ("test-shard", "test-retry"):
+        assert JOBS[job]["timeout-minutes"] == "${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}"
     coverage_steps = [
         s
         for s in JOBS["check"]["steps"]
@@ -181,7 +182,7 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
     tmp_path: Path, heavy: str, recipes: list[str]
 ) -> None:
-    shard = next(s for s in JOBS["tests"]["steps"] if "test-shard" in s.get("run", ""))
+    shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
@@ -208,7 +209,7 @@ def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp
     count = int(outputs["splits"])
 
     assert json.loads(outputs["matrix"]) == {"splits": [count], "group": list(range(1, count + 1))}
-    assert JOBS["tests"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
+    assert JOBS["test-shard"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
     assert count == HEAVY_RUNNERS_PER_ORG
 
 
@@ -217,8 +218,8 @@ def test_each_shard_has_exactly_one_heavy_selector(tmp_path: Path) -> None:
     heavy = {f"select-tests-{group}" for group in range(1, splits(tmp_path) + 1)}
 
     assert selectors() == heavy | {"select-light"}
-    assert set(JOBS["tests"]["needs"]) == heavy | {"changes"}
-    assert JOBS["tests"]["runs-on"] == (
+    assert set(JOBS["test-shard"]["needs"]) == heavy | {"changes"}
+    assert JOBS["test-shard"]["runs-on"] == (
         "${{ fromJSON(needs[format('select-tests-{0}', matrix.group)].outputs.runs-on || '\"ubuntu-latest\"') }}"
     )
 
@@ -338,7 +339,7 @@ def test_every_other_shard_count_reads_the_plan() -> None:
     assert coverage_step["env"] == {"SPLITS": "${{ needs.changes.outputs.splits }}"}
     assert {"changes", "tests"} <= set(JOBS["check"]["needs"])
     # No literal shard count is left to drift: the matrix, `just` calls and loops hold none.
-    for job in ("tests", "shards", "check"):
+    for job in ("test-shard", "test-retry-plan", "tests", "shards", "check"):
         for step in JOBS[job]["steps"]:
             assert "1 2 3 4 5 6" not in step.get("run", "")
             assert "test-shards-complete 6" not in step.get("run", "")
@@ -424,3 +425,187 @@ def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() 
 
     assert "pipx:reuse" not in mise_tools
     assert "pipx:reuse" not in mise_toml["tools"]
+
+
+# The merge queue's one retry of a shard an infrastructure failure stopped (bead grp-tmu.7). The job records below
+# have the shape of the Actions jobs API, with the signatures seen in this repository's runs: a shard at its time
+# limit is `cancelled` with its test step `cancelled` (run 50582595564), a lost runner leaves a `failure` with steps
+# never completed (run 50577916650), and a failed test fails its step.
+def shard_job(
+    group: int, conclusion: str = "success", steps: str = "ok", runner: str = "pool-1"
+) -> dict[str, Any]:
+    step_sets: dict[str, list[dict[str, Any]]] = {
+        "ok": [{"name": "Shard", "status": "completed", "conclusion": "success"}],
+        "failed": [{"name": "Shard", "status": "completed", "conclusion": "failure"}],
+        "cancelled": [
+            {"name": "Set up", "status": "completed", "conclusion": "success"},
+            {"name": "Shard", "status": "completed", "conclusion": "cancelled"},
+        ],
+        "unfinished": [
+            {"name": "Set up", "status": "completed", "conclusion": "success"},
+            {"name": "Shard", "status": "in_progress", "conclusion": None},
+            {"name": "Complete job", "status": "pending", "conclusion": None},
+        ],
+        "none": [],
+    }
+    return {
+        "name": f"tests ({group}/6)",
+        "conclusion": conclusion,
+        "runner_name": runner,
+        "steps": step_sets[steps],
+    }
+
+
+TIMEOUT = {"conclusion": "cancelled", "steps": "cancelled"}
+LOST = {"conclusion": "failure", "steps": "unfinished"}
+NO_RUNNER = {"conclusion": "failure", "steps": "none", "runner": ""}
+FAILED_TEST = {"conclusion": "failure", "steps": "failed"}
+
+
+def run_retry_plan(
+    tmp_path: Path, jobs: list[dict[str, Any]]
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    step = next(s for s in JOBS["test-retry-plan"]["steps"] if s.get("id") == "classify")
+    assert step["env"] == {
+        "JOBS_FILE": "${{ runner.temp }}/jobs.jsonl",
+        "SPLITS": "${{ needs.changes.outputs.splits }}",
+    }
+    jobs_file = tmp_path / "jobs.jsonl"
+    jobs_file.write_text("".join(json.dumps(job) + "\n" for job in jobs), encoding="utf-8")
+    output = tmp_path / "github-output"
+    output.write_text("", encoding="utf-8")
+    env = {**os.environ, "JOBS_FILE": str(jobs_file), "SPLITS": "6", "GITHUB_OUTPUT": str(output)}
+    completed = subprocess.run(
+        ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
+    )
+    outputs = dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
+    return completed, outputs
+
+
+def first_run(**stopped: dict[str, str]) -> list[dict[str, Any]]:
+    """Six shards that passed, except those named `g<k>`, plus jobs the plan must ignore."""
+    jobs = [shard_job(g, **stopped.get(f"g{g}", {})) for g in range(1, 7)]
+    return [
+        *jobs,
+        {"name": "lint", "conclusion": "failure", "runner_name": "x", "steps": []},
+        {"name": "tests retry (3/6)", "conclusion": "failure", "runner_name": "", "steps": []},
+        {"name": "tests (3/7)", "conclusion": "failure", "runner_name": "", "steps": []},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("jobs", "groups"),
+    [
+        (first_run(g4=TIMEOUT), [4]),
+        (first_run(g2=LOST), [2]),
+        (first_run(g6=NO_RUNNER), [6]),
+        (first_run(g6={**NO_RUNNER, "conclusion": "cancelled"}), [6]),
+        (first_run(g1=TIMEOUT, g3=LOST, g5=NO_RUNNER), [1, 3, 5]),
+    ],
+)
+def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
+    tmp_path: Path, jobs: list[dict[str, Any]], groups: list[int]
+) -> None:
+    completed, outputs = run_retry_plan(tmp_path, jobs)
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert outputs["retry"] == "true"
+    assert json.loads(outputs["matrix"]) == {"splits": [6], "group": groups}
+
+
+@pytest.mark.parametrize(
+    ("jobs", "reason"),
+    [
+        # A failed test is never retried, and it fails the group whatever the other shards did.
+        (first_run(g3=FAILED_TEST), "failed a step"),
+        (first_run(g3=FAILED_TEST, g4=TIMEOUT), "failed a step"),
+        # A failure that matches no infrastructure signature counts as a failed step.
+        (first_run(g2={"conclusion": "failure", "steps": "ok"}), "failed a step"),
+        (first_run(g2={"conclusion": "failure", "steps": "none"}), "failed a step"),
+        (first_run(g2={"conclusion": "cancelled", "steps": "ok"}), "failed a step"),
+        # The plan must see each shard exactly once.
+        (first_run(g4=TIMEOUT)[1:], "one job for each"),
+        ([*first_run(g4=TIMEOUT), shard_job(4)], "one job for each"),
+        (first_run(), "every shard passed"),
+    ],
+)
+def test_the_merge_queue_retries_nothing_unless_every_stopped_shard_was_an_infrastructure_failure(
+    tmp_path: Path, jobs: list[dict[str, Any]], reason: str
+) -> None:
+    completed, outputs = run_retry_plan(tmp_path, jobs)
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert outputs["retry"] == "false"
+    assert reason in completed.stdout
+
+
+def test_the_retry_plan_runs_in_the_merge_queue_only_and_reads_the_latest_attempt_of_each_job() -> None:
+    job = JOBS["test-retry-plan"]
+    fetch = job["steps"][0]
+
+    assert job["if"] == (
+        "${{ !cancelled() && github.event_name == 'merge_group' "
+        '&& contains(fromJSON(\'["failure", "cancelled"]\'), needs.test-shard.result) }}'
+    )
+    assert job["needs"] == ["changes", "test-shard"]
+    assert job["permissions"] == {"actions": "read"}
+    assert job["runs-on"] == "ubuntu-latest"
+    assert "filter=latest" in fetch["run"] and "--paginate" in fetch["run"]
+    assert fetch["env"]["RUN_ID"] == "${{ github.run_id }}"
+
+
+def test_a_retried_shard_runs_the_same_steps_on_a_hosted_runner() -> None:
+    retry = JOBS["test-retry"]
+
+    assert retry["steps"] == JOBS["test-shard"]["steps"]
+    assert retry["runs-on"] == "ubuntu-latest"
+    assert retry["needs"] == ["changes", "test-retry-plan"]
+    assert retry["if"] == "${{ !cancelled() && needs.test-retry-plan.outputs.retry == 'true' }}"
+    assert retry["strategy"] == {
+        "fail-fast": False,
+        "matrix": "${{ fromJSON(needs.test-retry-plan.outputs.matrix) }}",
+    }
+    assert not set(retry["needs"]) & selectors()
+
+
+def run_tests_verdict(first: str, planned: str, retry: str) -> subprocess.CompletedProcess[str]:
+    (step,) = JOBS["tests"]["steps"]
+    assert step["env"] == {
+        "FIRST": "${{ needs.test-shard.result }}",
+        "RETRY_PLANNED": "${{ needs.test-retry-plan.outputs.retry }}",
+        "RETRY": "${{ needs.test-retry.result }}",
+    }
+    env = {**os.environ, "FIRST": first, "RETRY_PLANNED": planned, "RETRY": retry}
+    return subprocess.run(["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+
+
+@pytest.mark.parametrize(
+    ("first", "planned", "retry", "passes"),
+    [
+        ("success", "", "skipped", True),
+        ("failure", "true", "success", True),
+        ("cancelled", "true", "success", True),
+        ("failure", "true", "failure", False),
+        ("failure", "false", "skipped", False),
+        # The plan failed or never ran (not a merge group): no retry, so the first run decides.
+        ("failure", "", "skipped", False),
+        ("skipped", "", "skipped", False),
+        ("failure", "", "success", False),
+    ],
+)
+def test_the_tests_verdict_passes_only_on_a_clean_first_run_or_a_planned_retry_that_passed(
+    first: str, planned: str, retry: str, passes: bool
+) -> None:
+    completed = run_tests_verdict(first, planned, retry)
+
+    assert (completed.returncode == 0) is passes, completed.stdout
+
+
+def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
+    verdict = JOBS["tests"]
+
+    assert verdict["needs"] == ["changes", "test-shard", "test-retry-plan", "test-retry"]
+    assert verdict["permissions"] == {}
+    assert verdict["runs-on"] == "ubuntu-latest"
+    assert "test-shard" not in JOBS["ci-gate"]["needs"]
+    assert "test-retry" not in JOBS["ci-gate"]["needs"]
