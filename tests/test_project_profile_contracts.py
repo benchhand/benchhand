@@ -1,0 +1,425 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""project/profile 0.1.0: the inputs, the payloads and the descriptors of spec 005's three Phase 3 profile tools,
+project.questions, project.record_profile and project.check_profile (spec 005, FR-077; plan.md, Contracts 3; lead
+decision 005-Q1; critique C6; task review T3). Each test reads the generated registry, the published schemas, their
+examples and the committed catalogue, as the chain and the catalogue check read them. The bodies and the chain test
+are bead bhn-6bia's."""
+
+from __future__ import annotations
+
+import json
+from importlib.resources import files
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts import violations
+from benchhand_contracts.validation import ContractValidator
+from benchhand_core.middleware.descriptors import (
+    DeclaredTool,
+    ToolDescriptor,
+    check_descriptors,
+    defined_flags,
+)
+from capability_catalogue.catalogue import load_catalogue
+from capability_catalogue.checks import check_registry
+from capability_catalogue.cli import CATALOGUE_FILE
+from referencing import Registry
+
+CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+PACKAGE = files("benchhand_contracts")
+TOOLS = PACKAGE / "tools"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"
+SOURCE = REPO_ROOT / "contracts" / "project" / "profile.tsp"
+SCHEMA_ID = f"{CONTRACTS}project/profile.schema.json"
+NAMES = ["project.questions", "project.record_profile", "project.check_profile"]
+NO_PROVIDER = {"warm": True, "warm_reason": "no provider ran"}
+
+# plan.md, Contracts 3: the table of the three descriptors, value for value. None is "no idempotency key".
+READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
+WRITE_HINTS = {"read_only": False, "destructive": False, "idempotent": False, "open_world": False}
+PLAN_TABLE = {
+    "project.questions": ("read", "none", "sync", None, 3, READ_HINTS),
+    "project.record_profile": ("write", "none", "sync", None, 3, WRITE_HINTS),
+    "project.check_profile": ("read", "none", "sync", None, 3, READ_HINTS),
+}
+
+# Each title and description, word for word: what the tool does and its preconditions, never when to call it.
+TEXT = {
+    "project.questions": (
+        "List the project-start questions",
+        "Returns the project-start questions in order: each one's number and wording, the profile fields its answer"
+        " fills with each field's default, and whether the question and each field apply to the project's product"
+        " and parts, with the reason when one doesn't. Needs a project with a product record. Changes nothing.",
+    ),
+    "project.record_profile": (
+        "Record the project profile",
+        "Writes the answers to the project-start questions into design/product.yaml, as flow.profile and"
+        " storage.sealed_binaries, and an accepted design decision that lists each answer and who gave it, both in"
+        " one transaction. Every field that applies needs an answer or an accepted default, never both. Without"
+        " decision, takes the next free DR-###. A second recording replaces the profile under its new decision."
+        " Refuses, and writes nothing, for an answer to a field that doesn't apply, a field neither answered nor"
+        " accepted or both, a decision id that is taken, a product.yaml that changed meanwhile, and one whose edit"
+        " would drop a comment.",
+    ),
+    "project.check_profile": (
+        "Check the project profile",
+        "Checks the project's recorded profile: that it exists, cites an approving decision, records how each"
+        " field that applies was settled and keeps each accepted default, and doesn't conflict with the parts,"
+        " requirements, interfaces, FEA cases or policy. Returns the findings, with the verdict fail when one is an"
+        " error and pass otherwise. Needs a project with a product record. Changes nothing.",
+    ),
+}
+
+# Each tool's input and payload, as the registry and the catalogue name them.
+CONTRACT_OF = {
+    "project.questions": (
+        "project/profile.schema.json#/$defs/ProjectQuestionsInput",
+        "project/profile.schema.json#/$defs/ProfileQuestions",
+    ),
+    "project.record_profile": (
+        "project/profile.schema.json",
+        "project/profile.schema.json#/$defs/RecordedProfile",
+    ),
+    "project.check_profile": (
+        "project/profile.schema.json#/$defs/ProjectCheckProfileInput",
+        "project/profile.schema.json#/$defs/ProfileCheck",
+    ),
+}
+
+# FR-077, FR-004: a refusal of project.record_profile is an error whose first finding is the skipped option, an
+# answer to a question that doesn't apply, then one per field neither answered nor accepted. These are the
+# recorder's codes and messages (benchhand_core.record.profile.recorder) for a machining-only product given an
+# overhang answer and no critique answer.
+REFUSAL = {
+    "status": "error",
+    **NO_PROVIDER,
+    "findings": [
+        {
+            "code": "profile.option_skipped",
+            "severity": "error",
+            "path": "design/product.yaml",
+            "pointer": "/flow/profile/processes/fdm/overhang_deg",
+            "message": "question 5 doesn't apply to this product, so /flow/profile/processes/fdm/overhang_deg is"
+            " skipped",
+        },
+        {
+            "code": "profile.answer_missing",
+            "severity": "error",
+            "path": "design/product.yaml",
+            "pointer": "/flow/profile/critique",
+            "message": "question 3: /flow/profile/critique is neither answered nor accepted as its default",
+        },
+    ],
+    "next_actions": [],
+}
+
+ERROR_FINDING = {
+    "code": "profile.not_asked",
+    "severity": "error",
+    "path": "design/product.yaml",
+    "pointer": "/flow/profile/asked/critique",
+    "message": "/flow/profile/critique has no flow.profile.asked entry: its question was never asked",
+}
+
+
+def _entries() -> dict[str, dict[str, Any]]:
+    registry = json.loads((TOOLS / "registry.json").read_text())
+    return {entry["descriptor"]["name"]: entry for entry in registry["tools"]}
+
+
+def _bundle(name: str, side: str) -> ContractValidator:
+    """A validator for the tool's bundled ``input`` or ``output`` schema alone, as a host reads it."""
+    bundle = json.loads((TOOLS / f"{name}.{side}.schema.json").read_text())
+    return ContractValidator(bundle, registry=Registry())
+
+
+def _examples() -> dict[str, list[Any]]:
+    """The published examples of the contract, by the schema id each validates against."""
+    doc = json.loads((PACKAGE / "examples" / "project" / "profile.examples.json").read_text())
+    return {case["schema_id"]: case["valid"] for case in doc["cases"]}
+
+
+def _ok(payload: dict[str, Any], verdict: str | None = None) -> dict[str, Any]:
+    envelope = {"status": "ok", **NO_PROVIDER, "payload": payload, "findings": [], "next_actions": []}
+    return envelope if verdict is None else {**envelope, "verdict": verdict}
+
+
+def test_the_contract_is_published_at_0_1_0_provisional() -> None:
+    schema = json.loads((PACKAGE / "schemas" / "project" / "profile.schema.json").read_text())
+
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.1.0", "provisional")
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_each_descriptor_validates_against_tool_descriptor_and_spec_011s_check(name: str) -> None:
+    entry = _entries()[name]
+    input_schema = json.loads((TOOLS / entry["input_schema"]).read_text())
+    declared = DeclaredTool(
+        ToolDescriptor.model_validate(entry["descriptor"]),
+        entry["input_schema"],
+        list(input_schema.get("properties", {})),
+        entry["payload"]["id"],
+    )
+
+    assert violations(f"{CONTRACTS}tool/descriptor.schema.json", entry["descriptor"]) == []
+    assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_each_descriptor_equals_the_plans_table(name: str) -> None:
+    descriptor = _entries()[name]["descriptor"]
+
+    assert (
+        descriptor["access"],
+        descriptor["stage_gate_class"],
+        descriptor["execution_mode"],
+        descriptor.get("idempotency_key"),
+        descriptor["phase"],
+        descriptor["annotations"],
+    ) == PLAN_TABLE[name]
+    assert "flag" not in descriptor
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_each_title_and_description_say_what_the_tool_does_and_its_preconditions(name: str) -> None:
+    descriptor = _entries()[name]["descriptor"]
+
+    assert (descriptor["title"], descriptor["description"]) == TEXT[name]
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_each_tool_registers_its_project_profile_input_and_payload(name: str) -> None:
+    entry = _entries()[name]
+    input_contract, payload_contract = CONTRACT_OF[name]
+
+    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}
+    assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": "0.1.0"}
+    assert (entry["input_schema"], entry["output_schema"]) == (
+        f"{name}.input.schema.json",
+        f"{name}.output.schema.json",
+    )
+
+
+@pytest.mark.parametrize(
+    ("name", "model"),
+    [("project.questions", "ProjectQuestionsInput"), ("project.check_profile", "ProjectCheckProfileInput")],
+)
+def test_questions_and_check_profile_declare_no_arguments_as_their_input(name: str, model: str) -> None:
+    assert f"model {model} is Tool.Descriptor.NoArguments;" in SOURCE.read_text(encoding="utf-8")
+    bundle = json.loads((TOOLS / f"{name}.input.schema.json").read_text())
+
+    assert (bundle["type"], bundle["additionalProperties"], "properties" in bundle) == (
+        "object",
+        False,
+        False,
+    )
+    assert _bundle(name, "input").is_valid({})
+    assert not _bundle(name, "input").is_valid({"project": "/home/dev/lamp"})
+
+
+def test_every_input_and_payload_example_validates_against_its_schema() -> None:
+    examples = _examples()
+
+    assert sorted(examples) == sorted(
+        f"{SCHEMA_ID}{suffix}"
+        for suffix in (
+            "",
+            "#/$defs/RecordedProfile",
+            "#/$defs/ProjectQuestionsInput",
+            "#/$defs/ProfileQuestions",
+            "#/$defs/ProjectCheckProfileInput",
+            "#/$defs/ProfileCheck",
+        )
+    )
+    for schema_id, instances in examples.items():
+        for instance in instances:
+            assert violations(schema_id, instance) == [], (schema_id, instance)
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_every_payload_example_validates_inside_its_tools_ok_envelope(name: str) -> None:
+    _input_contract, payload_contract = CONTRACT_OF[name]
+    payloads = _examples()[CONTRACTS + payload_contract]
+
+    assert payloads
+    for payload in payloads:
+        verdict = payload.get("verdict")
+        assert _bundle(name, "output").is_valid(_ok(payload, verdict)), payload
+
+
+def test_the_record_profile_refusal_is_an_error_whose_first_finding_is_the_skipped_option() -> None:
+    assert _bundle("project.record_profile", "output").is_valid(REFUSAL)
+    assert [finding["code"] for finding in REFUSAL["findings"]] == [
+        "profile.option_skipped",
+        "profile.answer_missing",
+    ]
+    # An error carries at least one finding (envelope/envelope), so a refusal never stands without its reason.
+    assert not _bundle("project.record_profile", "output").is_valid({**REFUSAL, "findings": []})
+
+
+def test_a_questions_example_holds_an_entry_that_does_not_apply_with_its_reason() -> None:
+    questions = [
+        question
+        for payload in _examples()[f"{SCHEMA_ID}#/$defs/ProfileQuestions"]
+        for question in payload["questions"]
+    ]
+    fields = [field for question in questions for field in question["fields"]]
+
+    assert {"number": 4, "applies": False, "reason": "fdm_not_planned"}.items() <= questions[1].items()
+    assert [(field["field"], field["reason"]) for field in fields if field["applies"] is False] == [
+        ("processes/fdm/print_in_place", "fdm_not_planned"),
+        ("processes/fdm/pip_clearance_mm/xy", "fdm_not_planned"),
+        ("processes/fdm/pip_clearance_mm/xy", "print_in_place_not_offered"),
+        ("processes/fdm/pip_clearance_mm/z", "print_in_place_not_offered"),
+    ]
+
+
+@pytest.mark.parametrize("where", ["question", "field"])
+def test_an_entry_needs_its_reason_exactly_when_it_does_not_apply(where: str) -> None:
+    field = {"field": "fea", "default": {"enabled": True, "mode": "accurate"}, "applies": True}
+    question = {"number": 1, "wording": "Should I simulate it?", "applies": True, "fields": [field]}
+
+    def payload(change: dict[str, Any]) -> dict[str, Any]:
+        if where == "field":
+            return {"questions": [{**question, "fields": [{**field, **change}]}]}
+        return {"questions": [{**question, **change}]}
+
+    schema = f"{SCHEMA_ID}#/$defs/ProfileQuestions"
+    assert violations(schema, payload({})) == []
+    assert violations(schema, payload({"applies": False, "reason": "fdm_not_planned"})) == []
+    assert violations(schema, payload({"applies": False})) != []
+    assert violations(schema, payload({"reason": "fdm_not_planned"})) != []
+    assert violations(schema, payload({"applies": False, "reason": "no printer"})) != []
+
+
+def test_a_check_profile_example_with_one_error_finding_carries_the_verdict_fail() -> None:
+    payloads = _examples()[f"{SCHEMA_ID}#/$defs/ProfileCheck"]
+    failing = [
+        payload
+        for payload in payloads
+        if [finding["severity"] for finding in payload["findings"]] == ["error"]
+    ]
+
+    assert [payload["verdict"] for payload in failing] == ["fail"]
+    assert _bundle("project.check_profile", "output").is_valid(_ok(failing[0], "fail"))
+
+
+@pytest.mark.parametrize(
+    ("findings", "verdict", "valid"),
+    [
+        ([], "pass", True),
+        ([], "fail", False),
+        ([ERROR_FINDING], "fail", True),
+        ([ERROR_FINDING], "pass", False),
+        ([{**ERROR_FINDING, "severity": "warning"}], "pass", True),
+        ([{**ERROR_FINDING, "severity": "warning"}], "fail", False),
+        ([{**ERROR_FINDING, "severity": "info"}, ERROR_FINDING], "fail", True),
+        ([{**ERROR_FINDING, "severity": "info"}, ERROR_FINDING], "pass", False),
+    ],
+)
+def test_the_check_verdict_is_fail_exactly_when_a_finding_is_an_error(
+    findings: list[dict[str, Any]], verdict: str, valid: bool
+) -> None:
+    payload = {"verdict": verdict, "findings": findings}
+
+    assert (violations(f"{SCHEMA_ID}#/$defs/ProfileCheck", payload) == []) is valid
+    assert _bundle("project.check_profile", "output").is_valid(_ok(payload, verdict)) is valid
+
+
+@pytest.mark.parametrize(
+    ("answers", "pointer"),
+    [
+        (
+            {"processes": {"fdm": {"min_wall_mm": {"value": "ghp_0123456789abcdefSECRET"}}}},
+            "/answers/processes/fdm/min_wall_mm/value",
+        ),
+        ({"critique": {"value": "ghp_0123456789abcdefSECRET"}}, "/answers/critique/value"),
+        ({"fea": {"value": "on"}}, "/answers/fea/value"),
+        ({"stack_up": {"accepted_default": False}}, "/answers/stack_up/accepted_default"),
+        ({"storage": {"results_in_git": {"value": True}}}, "/answers/storage"),
+        ({"motion": {"value": "auto"}}, "/answers"),
+    ],
+)
+def test_an_answer_outside_its_fields_product_contract_is_refused_by_the_input(
+    answers: dict[str, Any], pointer: str
+) -> None:
+    """FR-082: each answer takes its field's enum, boolean or number, so a pasted string is refused at the input,
+    before any body runs; an accepted default is only ever true; and a field no question fills has no answer."""
+    assert [violation.pointer for violation in violations(SCHEMA_ID, {"answers": answers})] == [pointer]
+    assert not _bundle("project.record_profile", "input").is_valid({"answers": answers})
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"answers": {}},
+        {"answers": {"fea": {"value": {"enabled": True, "mode": "fast", "fast_band_pct": 10}}}},
+        {"answers": {"processes": {"fdm": {"min_wall_mm": {"value": "calibrated"}}}}},
+        {"answers": {"processes": {"fdm": {"overhang_deg": {"value": "off"}}}}},
+        # Both and neither reach the recording, which names them (profile.answer_conflict, .answer_missing).
+        {"answers": {"critique": {"value": "full", "accepted_default": True}}},
+        {"answers": {"critique": {}}},
+        {"answers": {"storage": {"sealed_binaries": {"value": "git"}}}, "decision": "DR-012"},
+    ],
+)
+def test_the_input_passes_every_typed_answer_and_leaves_both_or_neither_to_the_recording(
+    arguments: dict[str, Any],
+) -> None:
+    assert violations(SCHEMA_ID, arguments) == []
+    assert _bundle("project.record_profile", "input").is_valid(arguments)
+
+
+@pytest.mark.parametrize("arguments", [{}, {"answers": {}, "decision": "DR-1"}, {"answers": {}, "date": "x"}])
+def test_the_input_needs_answers_and_takes_only_a_well_formed_decision(arguments: dict[str, Any]) -> None:
+    assert not _bundle("project.record_profile", "input").is_valid(arguments)
+
+
+@pytest.mark.parametrize(
+    ("asked", "valid"),
+    [
+        ({"fea": "user", "storage/sealed_binaries": "asked-accepted-default"}, True),
+        ({"processes/fdm/pip_clearance_mm/xy": "user"}, True),
+        ({"motion": "user"}, False),
+        ({"fea": "stated"}, False),
+    ],
+)
+def test_the_recorded_payload_keys_each_asked_entry_by_a_profile_field(
+    asked: dict[str, str], valid: bool
+) -> None:
+    payload = {"decision": "DR-004", "asked": asked}
+
+    assert (violations(f"{SCHEMA_ID}#/$defs/RecordedProfile", payload) == []) is valid
+    assert _bundle("project.record_profile", "output").is_valid(_ok(payload)) is valid
+
+
+def test_spec_011s_catalogue_check_passes_with_the_three_entries_in_the_descriptor_vocabularies() -> None:
+    catalogue = load_catalogue(REPO_ROOT / CATALOGUE_FILE)
+    tools = {tool["name"]: tool for tool in catalogue.tools}
+    registry = json.loads((TOOLS / "registry.json").read_text())
+
+    assert check_registry(catalogue, registry) == []
+    for name in NAMES:
+        input_contract, payload_contract = CONTRACT_OF[name]
+        tool = tools[name]
+        descriptor = _entries()[name]["descriptor"]
+        assert (tool["input"], tool["output"]) == (input_contract, payload_contract), name
+        assert (tool["status"], tool["source"]["kind"]) == ("planned", "contract"), name
+        assert (tool["access"], tool["envelope"], tool["gate"], tool["phase"]) == (
+            descriptor["access"],
+            descriptor["execution_mode"],
+            descriptor["stage_gate_class"],
+            descriptor["phase"],
+        ), name
+        line = int(tool["source"]["ref"].rpartition(":")[2])
+        assert f'name: "{name}"' in SOURCE.read_text(encoding="utf-8").splitlines()[line - 1], name
+
+
+def test_versioning_lists_project_profile_at_0_1_0_provisional() -> None:
+    text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
+
+    assert "\n`project/profile.schema.json` (version `0.1.0`) is provisional." in text

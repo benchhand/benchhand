@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/project.check_profile.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectCheckProfileInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ]
+}
