@@ -42,7 +42,7 @@ from benchhand_core.flow.basis import basis_from_scope, brief_items
 from benchhand_core.flow.commitment_facts import NO_HISTORY, ActivationFacts, BasisHistory, basis_sha256
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
-from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_assembly
+from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_designs
 from benchhand_core.flow.item_states import current_item_states
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
@@ -87,7 +87,7 @@ def _context(root: Path, flow: LoadedFlow, *labels: str) -> tuple[GateContext, d
     )
     named = {label: found for label, found in read.items() if found is not None}
     history = read_history(root, record, named, legacy_record=True)
-    attempts = attempts_by_version(history, sealed_assembly(root, record, legacy_record=True))
+    attempts = attempts_by_version(history, sealed_designs(root, record, legacy_record=True))
     sealed = routed_versions(inputs, named, attempts)
     return gate_context(inputs, SyntaxOnlyCel(), sealed), sealed
 
@@ -789,6 +789,50 @@ def test_workflow_metadata_recorded_before_a_reseal_is_no_change_of_the_whole_de
     assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
 
 
+def _advance(root: Path) -> None:
+    """The layout_freeze provisional step's write: product.yaml's stage moved from layout to parts, every other value
+    as it was (`transition._moved_product`)."""
+    _product(root, stage="parts")
+
+
+def _commit(root: Path) -> None:
+    """A commitment-only edit: the owner's brief commitment appended to product.yaml's `flow.commitments`."""
+    _product(root, commitments=[_brief(root)])
+
+
+def _ledger(root: Path) -> None:
+    """An evidence ledger entry on v1 that no finding of the route check rests on."""
+    write_ledger(root, ledger_entry(root, sha256(root / ".benchhand/sealed/versions/v1/manifest.json")))
+
+
+@pytest.mark.parametrize(
+    "record_workflow",
+    [
+        pytest.param(_advance, id="a-stage-advance"),
+        pytest.param(_commit, id="a-commitment"),
+        pytest.param(_ledger, id="a-ledger-entry"),
+    ],
+)
+def test_workflow_state_recorded_before_a_reseal_is_no_change_of_the_whole_design(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, record_workflow: Any
+) -> None:
+    # fix3 P1: the stage, the commitments and the ledger are workflow state. product.yaml's projection and the sealed
+    # design without the ledger leave them out, while its technical settings, flow.profile among them, stay in.
+    whole = (*evidence_conftest.SNAPSHOT_DOCUMENTS, "manufacturing/evidence.yaml")
+    monkeypatch.setattr(evidence_conftest, "SNAPSHOT_DOCUMENTS", whole)
+    _product(lamp_arm)
+    _rerun(lamp_arm, "v1", subject={"product": True})
+    record_workflow(lamp_arm)
+    _rerun(lamp_arm, "v2", subject={"product": True})
+    sealed = [
+        read_sealed_version(lamp_arm, _record(lamp_arm), label, legacy_record=True) for label in ("v1", "v2")
+    ]
+
+    assert sealed[0] is not None and sealed[1] is not None
+    assert sealed[0].record != sealed[1].record
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
+
+
 def _install_arm_sub(root: Path) -> None:
     """A step that places the arm sub-build as one unit into the base plate, as `assembly.tsp`'s example does."""
     path = root / "design/assembly.yaml"
@@ -819,9 +863,48 @@ def test_a_rerun_of_an_unchanged_sub_build_install_is_not_an_attempt(
     model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
     _rerun(lamp_arm, "v3", subject=subject)
 
-    assert sealed_assembly(lamp_arm, _record(lamp_arm), legacy_record=True)("v1") is not None
+    assert sealed_designs(lamp_arm, _record(lamp_arm), legacy_record=True)("v1").assembly is not None
     assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
     assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
+
+
+def _move_ring(root: Path) -> None:
+    """A move of the ring-head occurrence, a member of the arm sub-build, with no other change."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (ring,) = (occurrence for occurrence in data["occurrences"] if occurrence["id"] == "ring-head")
+    ring["placement"]["translation_mm"][0] += 1
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_a_moved_member_of_an_installed_sub_build_is_an_attempt(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix3 P2: the assembly checker places each member of the unit, so a member's move alone changes the inputs.
+    _install_arm_sub(lamp_arm)
+    subject = {"assembly_operation": "arm_install"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _rerun(lamp_arm, "v2", subject=subject)
+    _move_ring(lamp_arm)
+    _rerun(lamp_arm, "v3", subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
+
+
+def test_reruns_of_a_sub_build_install_with_a_member_without_a_source_sha_are_never_counted(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix3 P1 #2: LMP-0005, a member of arm_sub, has no model source, so the seal records no source sha256 for it.
+    # Its digest is unknown on each version, and the count stays absent: two reruns are never two attempts.
+    _install_arm_sub(lamp_arm)
+    (lamp_arm / "design/parts/LMP-0005/model.py").unlink()
+    subject = {"assembly_operation": "arm_install"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _rerun(lamp_arm, "v2", subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v1") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v2") is None
 
 
 def _unknown_operations(root: Path) -> None:
@@ -835,13 +918,15 @@ def _unknown_operations(root: Path) -> None:
 def test_an_operation_the_sealed_record_does_not_know_is_never_an_unchanged_rerun(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    # Unknown operations don't confirm that "gone" is absent, so its digest is unknown and counts as changed.
+    # Unknown operations don't confirm that "gone" is absent, so its digest is unknown and its count absent: two
+    # reruns are never two attempts (fix3 lead ruling 1).
     _unknown_operations(lamp_arm)
     for label in ("v1", "v2"):
         _rerun(lamp_arm, label, subject={"assembly_operation": "gone"})
 
-    assert sealed_assembly(lamp_arm, _record(lamp_arm), legacy_record=True)("v1") is None
-    assert _attempts(lamp_arm, hybrid_flow, "v2") == 2
+    assert sealed_designs(lamp_arm, _record(lamp_arm), legacy_record=True)("v1").assembly is None
+    assert _attempts(lamp_arm, hybrid_flow, "v1") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v2") is None
 
 
 def test_a_stale_bundle_of_another_run_keeps_the_verified_pass_that_ends_the_attempts(

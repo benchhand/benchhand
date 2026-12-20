@@ -272,10 +272,16 @@ def test_each_change_of_inputs_is_one_more_attempt() -> None:
     assert count_attempts(history) == {_ACCESS: 3}
 
 
-def test_an_unknown_inputs_digest_counts_as_changed() -> None:
-    assert count_attempts([_seen((_ACCESS, None)), _seen((_ACCESS, None))]) == {_ACCESS: 2}
-    assert count_attempts([_seen((_ACCESS, _INPUTS)), _seen((_ACCESS, None))]) == {_ACCESS: 2}
-    assert count_attempts([_seen((_ACCESS, None)), _seen((_ACCESS, _INPUTS))]) == {_ACCESS: 2}
+def test_an_unknown_inputs_digest_leaves_the_count_absent_until_a_run_ends_it() -> None:
+    # Lead ruling, fix3: two unknown digests never count as two attempts; an unknown one latches the streak.
+    unknown, known = _seen((_ACCESS, None)), _seen((_ACCESS, _INPUTS))
+    assert count_attempts([unknown]) == {}
+    assert count_attempts([unknown, unknown]) == {}
+    assert count_attempts([known, unknown]) == {}
+    assert count_attempts([unknown, known]) == {}
+    assert count_attempts([known, unknown, _seen((_ACCESS, _CHANGED))]) == {}
+    gone = _seen(runs=(_ACCESS.run,))
+    assert count_attempts([unknown, gone, known]) == {_ACCESS: 1}
 
 
 def test_of_one_key_on_a_version_the_last_digest_counts() -> None:

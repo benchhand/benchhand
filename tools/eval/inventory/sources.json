@@ -2202,8 +2202,8 @@
         "file": "specs/001-flow-engine-gate-policy/spec.md",
         "line": 571,
         "ref": "FR-070",
-        "text_sha256": "0b9bbd7fb02a78855d0b51e3d5d276137536a1f680c7a0ab925c1f358c8e7ae6",
-        "text": "**FR-070** (H-8): Every finding a run gives MUST be recorded against its version, with its disposition and the activity that owns it, which the profile's route table sets. A finding MUST go to chat for the owner after K attempts in a row. An attempt counts only when the inputs the finding depends on changed since the last attempt: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. K defaults to 3 (registry entry `flow.escalate_after_attempts`), and a project may set its own value (ADR-0024). The findings MUST be append-only: a rerun adds findings and never removes a fail. (Source: memo, \"These come from B\", items 2 and 4; lead ruling on open question 4.)",
+        "text_sha256": "d60ea3fce30a45beab6a618c81f2eccf17aa2e17cdd9686f4ebe1b97a8141e28",
+        "text": "**FR-070** (H-8): Every finding a run gives MUST be recorded against its version, with its disposition and the activity that owns it, which the profile's route table sets. A finding MUST go to chat for the owner after K attempts in a row. An attempt counts only when the inputs the finding depends on changed since the last attempt: the geometry and parameters of its subject, and its run's own inputs. A rerun on unchanged inputs isn't an attempt. K defaults to 3 (registry entry `flow.escalate_after_attempts`), and a project may set its own value (ADR-0024). The findings MUST be append-only: a rerun adds findings and never removes a fail. (Source: memo, \"These come from B\", items 2 and 4; lead ruling on open question 4.) *Amended 2026-12-20 (bead `bhn-mol-g7o.23`, lead ruling).* An attempt counts only when the previous and the current entry of the finding's streak each have a digest of its inputs derived from verified sealed content, and the two differ. When either digest is unknown, absent or not derived from verified sealed content, the streak's attempt count is absent until a verified run of the finding's check ends the streak. An absent count is never a pass, never credit and never counted, so two unknown digests never count as two attempts. Workflow state is no input: the stage, the recheck threshold, the freeze, the open change, the commitments and the release purpose in `product.yaml`, the findings' dispositions, the decision records and the evidence ledger. A technical setting in `product.yaml`, such as `flow.profile`, is an input, as is any input a check bundle's manifest records.",
         "spec": "001"
       },
       "report_only": false
@@ -2213,7 +2213,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 572,
+        "line": 573,
         "ref": "FR-071",
         "text_sha256": "32cc48900141db7c0a4c549a76eb63aeb32f89386fd4fa52184277a826fe6154",
         "text": "**FR-071** (H-7): An `accepted_not_verified` disposition MUST name one requirement, one version, one result bundle and one obligation in it, and the owner's decision. It MUST count only when that decision exists in the record, is accepted, and its scope names the same requirement, obligation, version and bundle, and the identity of that bundle's current result. It MUST apply to that one row, and only while the row's outcome is unknown. The same obligation reported by another bundle stays unverified. A result it covers MUST still read unknown. A disposition that names a pass or a fail MUST be refused, naming it, and MUST NOT count or show as accepted, not verified. A legacy decision that accepts results without naming a requirement, such as DR-023 and DR-036, MUST import as an unscoped acceptance: it counts for no result, the engine MUST NOT infer its scope, and it MUST block freeze and issue until the owner confirms or scopes it. (Source: owner, 2026-11-30, decision 2; DR-023 and DR-036; lead ruling on review F5.)",
@@ -2226,7 +2226,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 573,
+        "line": 574,
         "ref": "FR-072",
         "text_sha256": "8f7a3a510fa1e812da4beb0e40abf5773599118be31117f4f1c061ac42a40201",
         "text": "**FR-072** (H-3, H-4): Freeze and issue MUST be refused unless the exact sealed version has a complete, current full check: - every check that the pinned check list (`checks_by_iteration`) selects for the version's facts is present: the `full` iteration at its stage, the `design_freeze` iteration for a freeze, and the `release` iteration for an issue, which keeps the freeze's checks. The check's identity decides what counts, so a smoke or changed-only sweep never stands in for a full one; - every bundle is bound to the version's manifest, its seal verifies over every file it lists, drawing sheets included, and it is complete, with an outcome for every expected obligation; - every applicable result is a pass, or an unknown that FR-071 accepts. A missing result reads missing, and an unknown status or `not_assessed` reads unknown, never pass; - every applicable output is sealed in the version, such as each made part's manufacturing outputs and drawing. A result is applicable only when both scope predicates hold: its obligation is due at or before the version's stage, and it is in scope for the version's service class by spec 007's `scope.in_scope()` (FR-020). The engine MUST apply both, to the expected checks, to the results and to the failed-version rule. A version with a failed applicable result of an expected check MUST stay ineligible for good. No rerun, waiver or profile change makes it eligible, and only a new candidate can qualify. A known fail outside either scope, or of a diagnostic that no check expects, blocks nothing. Diagnostics on a failed version MAY still run. The invariant MUST hold against the sealed identity both when the design-freeze step is approved and when the release is packaged (FR-057). (Source: memo, \"The invariant\"; owner, 2026-11-30; lead rulings on review F2, F3, F7 and F8.)",
@@ -2239,7 +2239,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 580,
+        "line": 581,
         "ref": "FR-073",
         "text_sha256": "a2639cf5796fcbe875f1f94b7965a6870f864f02ca20e5f8cc98d18764f5d738",
         "text": "**FR-073** (H-9): A trial MUST record the revision, the specimen, the requirement, the conditions and the observed result. Which trials are due MUST be read from the candidate version's sealed requirements, never from the live ones, so an edit of the live requirements can't remove a sealed candidate's trial obligation. Freeze MUST need a passing trial for each requirement whose sealed verification says a trial is due before freeze. Issue MUST need one for each requirement whose trial is due before issue, and, when the release claims trial evidence, a passing trial on the version. A trial MUST count only when it passed, is on the candidate version, and names a specimen and a revision. A trial due before issue, because of a requirement or because the release claims trial evidence, MUST name the exact revision being issued. A trial of another revision, or without a revision or a specimen, MUST NOT count. (Source: owner, 2026-11-30; DR-016; lead rulings on the round-2 and round-3 reviews.)",
@@ -2252,7 +2252,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 581,
+        "line": 582,
         "ref": "FR-074",
         "text_sha256": "87a6a1032589f3f652c96c53647e0cc165eb9f506efaeada4f95439a083472ee",
         "text": "**FR-074** (H-2, H-6): Every human step in the flow definition MUST carry `asks_user`, a boolean. A step with `asks_user: false` is agent-owned (FR-011). The four commitment steps (`brief`, `layout_freeze`, `design_freeze` and `release`) MUST have `asks_user: true`, and loading MUST refuse a profile that sets any of them to false (FR-027). A policy MAY set an agent-owned step to ask, which needs no citation, since it adds assurance. (Source: bead `bhn-db47`, acceptance 3; FR-027.)",
@@ -2265,7 +2265,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 582,
+        "line": 583,
         "ref": "FR-075",
         "text_sha256": "aea4a09878e33b82c49c679799deafe18b94cd2edd3adf26824db0fcb0826a34",
         "text": "**FR-075** (H-10): The legacy profile MUST stay pinned for every existing project. The record MUST name the profile it runs under and its revision. A project MUST move to the hybrid profile only after a read-only preview, which shows the phase, the commitments it would migrate, each one's state, the failed versions and the newly expected checks. The migration MUST NOT backfill consent: INTENT never becomes the brief, a migrated approval becomes an unconfirmed commitment, an unscoped legacy acceptance imports unscoped (FR-071), a failed version stays failed, and running it twice writes no second decision. (Source: `4-phases-challenge.md` §6; bead `bhn-db47`, acceptance 3.)",
@@ -2278,7 +2278,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 617,
+        "line": 618,
         "ref": "SC-001",
         "text_sha256": "e9ca77ac8aa4dc1fe6fa76f2eb02cd11352fe5292cbeb07fb77257cea7adc83f",
         "text": "**SC-001**: Across the flow tests, 100% of out-of-order transitions are refused with a reason and at least one next action, and none of them moves the stage.",
@@ -2291,7 +2291,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 618,
+        "line": 619,
         "ref": "SC-002",
         "text_sha256": "c6e5bae62d65133a9a5e361d2e571b2fef606aac751e5cad60b0ce62b383e94b",
         "text": "**SC-002**: The shipped flow loads with 0 issues, and 100% of the prototype flow's edges at the reference commit are present in it.",
@@ -2304,7 +2304,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 619,
+        "line": 620,
         "ref": "SC-003",
         "text_sha256": "efd92ed3cc149357ab3b25fc424bc2c461aa505f082ed43ecdd5362d6ccc8dc6",
         "text": "**SC-003**: A parseable flow file seeded with several independent errors reports every one of them in a single load, up to 100, each with its location. A file with more than 100 gives 100 of them and one finding with the count of the rest. A file that can't be parsed gives exactly one structural finding.",
@@ -2317,7 +2317,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 620,
+        "line": 621,
         "ref": "SC-004",
         "text_sha256": "7d37502cc3f4549cab798d7ec10a7cbc31ae9cc1a7a5dd180dce6290c6247564",
         "text": "**SC-004**: Across the gate tests, 0 gates pass on an unknown obligation, and 100% of aggregates of passes and not-assessed checks report not_assessed. *Amended 2026-11-30 (H-7).* Under the legacy profile this holds as it stands. Under the hybrid profile, the one exception is an unknown that a scoped owner acceptance covers (FR-071): it lets a gate pass and still reads unknown. Across the gate tests, 0 gates pass on an unknown without one, and 0 pass on an acceptance that is unscoped, on another version or requirement, or names another result.",
@@ -2330,7 +2330,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 623,
+        "line": 624,
         "ref": "SC-005",
         "text_sha256": "b1b2314704529ee6e96a9561f4e0c673de721446a0cefc10e58ff8fb9401f244",
         "text": "**SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):* 0 profiles that drop, move or set `asks_user: false` on any of the four commitment gates load, and 0 policies that set any of them to `auto` load. Under a cited `default: auto`, all four need the user's approval in 100% of the gate tests.",
@@ -2343,7 +2343,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 624,
+        "line": 625,
         "ref": "SC-006",
         "text_sha256": "79d339defaefe193653c33765f4ab662e9d8d959248d544fa84a8a5f5adb7153",
         "text": "**SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface. *Amended 2026-11-30 (H-2):* under the hybrid profile, the owner is asked exactly 3 times on the way: the brief, the approach and the freeze.",
@@ -2356,7 +2356,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 625,
+        "line": 626,
         "ref": "SC-007",
         "text_sha256": "34aa2a1f9a0c50d9a5227099af6a5345e1d2a5ed23b4a1163a5d4fc49e5bae6c",
         "text": "**SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.",
@@ -2369,7 +2369,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 626,
+        "line": 627,
         "ref": "SC-008",
         "text_sha256": "258312a265942d3603996aac357711dafe7bb4fb6fa1d15cd3599d1f5a851e58",
         "text": "**SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.",
@@ -2382,7 +2382,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 627,
+        "line": 628,
         "ref": "SC-009",
         "text_sha256": "4a3efe2431b689d6d54c97adec1fbae71fc7b19f42f7495234e2025fb231f836",
         "text": "**SC-009**: After the state database and every cache are deleted, the stage, every gate decision and the policy read back unchanged.",
@@ -2395,7 +2395,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 628,
+        "line": 629,
         "ref": "SC-010",
         "text_sha256": "0972c0b95cf41976430eb4b32ca4e779eaedfb41cf245973d0a2b10e87bd66d7",
         "text": "**SC-010**: Every flow tool's descriptor passes spec 011's descriptor check, and 0 MCP tools change the gate policy.",
@@ -2408,7 +2408,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 629,
+        "line": 630,
         "ref": "SC-011",
         "text_sha256": "c0dbdc1fec59f5da4ecc4f27e41181c02cac01397cea5752efd342e0d073a7c4",
         "text": "**SC-011**: The acceptance test of each register entry this spec closes (IR-001, IR-048, IR-061, IR-083) passes.",
@@ -2421,7 +2421,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 630,
+        "line": 631,
         "ref": "SC-012",
         "text_sha256": "90e35a73581697e507494d41f33aee3cbf2e340de2a5df9b40a2db72d2a20a28",
         "text": "**SC-012**: Across the write-boundary tests, a failure is injected at each point of a record transaction. After each, a fresh read shows the whole write in force or none of it: 0 failures leave a relaxation, a stage move, a gate approval or a frozen marker in force without its decision. Of two or more calls that read the same state, 0 cases write more than one, and 0 recoveries overwrite a file that changed after the caller read it.",
@@ -2434,7 +2434,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 631,
+        "line": 632,
         "ref": "SC-013",
         "text_sha256": "9973d7d1b98ad8a9ae0e7bc5e8fac1907a0bce60713ba82a5351307513573abf",
         "text": "**SC-013** (added 2026-11-30): Replayed under both profiles, 0 of the test project's 36 versions can freeze or issue, and v36 is refused under each.",
@@ -2447,7 +2447,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 632,
+        "line": 633,
         "ref": "SC-014",
         "text_sha256": "0825ad9b6f09a7d45a13d85e56a2538c818a8be7ddfe6c561901b03a7f2fc00b",
         "text": "**SC-014** (added 2026-11-30): 0 failed versions become eligible after a rerun, a waiver or a profile change, and 0 dispositions turn a fail into an accepted result.",
@@ -2460,7 +2460,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 633,
+        "line": 634,
         "ref": "SC-015",
         "text_sha256": "987c555befad099d0fcf9ad327126247ac58a8456cda060d4a153d5cdcaa80aa",
         "text": "**SC-015** (added 2026-11-30): 100% of freezes that miss a check the pinned check list expects are refused, naming the check, and 0 freezes count a smoke sweep as the full sweep.",
@@ -2473,7 +2473,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 634,
+        "line": 635,
         "ref": "SC-016",
         "text_sha256": "ac5783beed897caf40a3d6463bf9472b7cb14888a47ad717190c4928c6e90d5d",
         "text": "**SC-016** (added 2026-11-30): 0 record writes hold a phase, and 100% of stale commitments read as stale, with their changed items, until the owner re-confirms them.",

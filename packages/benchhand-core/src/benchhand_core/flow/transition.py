@@ -147,7 +147,7 @@ from benchhand_core.flow.decision_writer import GateDecisionError
 from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
-from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_assembly
+from benchhand_core.flow.finding_inputs import attempts_by_version, read_history, sealed_designs
 from benchhand_core.flow.findings import (
     RECHECK_INCOMPLETE,
     REFRESH_FAILED,
@@ -548,7 +548,7 @@ def _attempts(
     """The attempts of each finding on each version, counted over every sealed version of the project, not only the
     ones the call or a decision names (FR-070)."""
     history = read_history(root, record, sealed, legacy_record=call.legacy_record)
-    return attempts_by_version(history, sealed_assembly(root, record, legacy_record=call.legacy_record))
+    return attempts_by_version(history, sealed_designs(root, record, legacy_record=call.legacy_record))
 
 
 def _item_states(call: TransitionState, root: Path, record: Record) -> ItemStates | None:

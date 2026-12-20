@@ -7,7 +7,9 @@
 Each finding on a version goes to the activity that the profile's route table names for its code. It goes to chat
 for the owner once it has K attempts in a row, K being `flow.escalate_after_attempts` (`FlowLimits`). An attempt is
 a version whose run gave the finding when the inputs the finding depends on had changed since the last attempt. A
-rerun on unchanged inputs isn't an attempt. `finding_inputs` gives this module each
+rerun on unchanged inputs isn't an attempt. A digest of the inputs that is unknown makes the finding's count
+absent, never an attempt, until a run that reads ends its attempts (the amendment of FR-070 of 2026-12-20).
+`finding_inputs` gives this module each
 version's findings with a cross-version key and the sha256 of their inputs. The view groups findings by the
 `activity` filled here and does no routing of its own. Nothing here is written, and no value of a finding is
 quoted.
@@ -57,8 +59,8 @@ class FindingKey:
 @dataclass(frozen=True)
 class FindingObservation:
     """A finding one run gave on one version. `inputs_sha256` is the sha256 of what the finding depends on: the
-    geometry and parameters of its subject, and its run's own inputs. It is None when the caller can't derive it,
-    and an unknown digest always counts as changed."""
+    geometry and parameters of its subject, and its run's own inputs. It is None when the caller can't derive it
+    from verified sealed content, and an unknown digest makes the finding's count absent (`count_attempts`)."""
 
     key: FindingKey
     outcome: Outcome
@@ -128,11 +130,13 @@ def count_attempts(history: Sequence[VersionObservation]) -> dict[FindingKey, in
     """The attempts in a row of each finding that the version judged, the end of `history`, gives unresolved
     (failing or unknown).
 
-    `history` is the versions in order, oldest first. A finding's first version is its first
-    attempt. A later version adds one when the finding's inputs digest differs from its last attempt's, or either
-    is unknown, and adds nothing on a rerun with the same digest. A version whose run ran without giving the
-    finding unresolved ends its attempts in a row, and a version whose run didn't run leaves them. A finding whose
-    run was unread on a version since its attempts last ended has no count (`VersionObservation.unread`)."""
+    `history` is the versions in order, oldest first. A finding's first version is its first attempt. A later
+    version adds one when the finding's inputs digest differs from its last attempt's, and adds nothing on a rerun
+    with the same digest. An unknown digest, on the first version or a later one, makes the finding's count absent,
+    never an attempt: two unknown digests never count as two. A version whose run ran without giving the finding
+    unresolved ends its attempts in a row, an absent count among them, and a version whose run didn't run leaves
+    them. A finding whose run was unread on a version since its attempts last ended has no count
+    (`VersionObservation.unread`)."""
     counter = AttemptCounter()
     found: dict[FindingKey, int] = {}
     for version in history:
@@ -145,8 +149,9 @@ class AttemptCounter:
     that needs every version's counts reads the history once."""
 
     def __init__(self) -> None:
-        # each finding's attempts and its last attempt's digest; None while they rest on a run that didn't read
-        self._attempts: dict[FindingKey, tuple[int, str | None] | None] = {}
+        # each finding's attempts and its last attempt's digest; None while they rest on a run that didn't read or
+        # on a digest that is unknown
+        self._attempts: dict[FindingKey, tuple[int, str] | None] = {}
         self._unread: set[str] = set()
         self._all_unread = False
         self._read_since: set[str] = set()
@@ -156,15 +161,16 @@ class AttemptCounter:
         return run in self._unread or (self._all_unread and run not in self._read_since)
 
     def _count(self, key: FindingKey, digest: str | None) -> None:
-        if key not in self._attempts and self._blind(key.run):
+        """Count the finding's next entry: one more when its digest is known and differs from the last one's, or it
+        is the first; absent from an unknown digest on until the finding's run ends its attempts."""
+        if digest is None or (key not in self._attempts and self._blind(key.run)):
             self._attempts[key] = None
             return
-        state = self._attempts.get(key, (0, None))
+        state = self._attempts.get(key, (0, digest))
         if state is None:
             return
         count, last = state
-        changed = digest is None or last is None or digest != last
-        self._attempts[key] = (count + 1 if changed else count, digest)
+        self._attempts[key] = (count + 1 if count == 0 or digest != last else count, digest)
 
     def _mark_unread(self, unread: frozenset[str] | None) -> None:
         if unread is None:

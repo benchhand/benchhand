@@ -10,18 +10,23 @@ the finding's subject and of its run's own inputs. A finding on a part reads tha
 sealed manifest. A finding on an assembly operation reads the operation as the version's sealed record holds it,
 with the sealed `source_sha256` of each part it names, each member of a sub-build it installs as one unit among
 them. Any other subject, or an operation the sealed record's operation list doesn't hold, depends on the whole
-sealed design: its record snapshot's files but the workflow-only ones (`WORKFLOW_ONLY`), and its parts'
-`source_sha256`, as the version's verified manifest lists them. Unlike the replay, which hashes the version
-manifest's raw bytes there, the seal's own identity, such as the version label, is left out, so an unchanged
-rerun on another seal is no attempt; the manifest digest stays the finding's evidence identity (`FindingRef`).
+sealed design: its record snapshot's files but the workflow-only ones (`WORKFLOW_ONLY`: the dispositions, the
+evidence ledger and the decision records) and product.yaml, whose projection without its workflow state stands for
+it (`WORKFLOW_STATE`), read from the verified snapshot, and its parts' `source_sha256`, as the version's verified
+manifest lists them. An operation that installs a sub-build as one unit also reads the step's access fingerprints,
+where the assembly checker resolves each member of the unit with its composed placement. Unlike the replay, which
+hashes the version manifest's raw bytes there, the seal's own identity, such as the version label, and its workflow
+state are left out, so an unchanged rerun on another seal, or after a stage advance, is no attempt; the manifest
+digest stays the finding's evidence identity (`FindingRef`).
 
 The run's inputs are the `dependencies` of its result packet, less the whole-record ones (`version_manifest`,
 `assembly_yaml`, `interfaces_yaml`), which the subject's own inputs replace, and the other inputs its bundle's
 verified manifest records (`BundleManifest.inputs`). A digest that can't be derived is None: a part the sealed
 manifest holds no source sha256 for, an operation that names such a part or an occurrence the sealed record
 doesn't place, a version whose parts or sealed record don't read, a sealed record whose operations are unknown
-or a sealed design whose manifest lists no record file. An unknown digest counts as changed, so it never reads as
-an unchanged rerun.
+or a sealed design whose manifest lists no product.yaml or whose snapshot doesn't read against the same manifest.
+An unknown digest makes the finding's count absent until a run that reads ends its attempts
+(`routing.count_attempts`), so it never reads as an unchanged rerun nor as another attempt.
 
 `attempts_by_version` counts, over every version in `history` in order, the runs on changed inputs
 (`routing.AttemptCounter`) and gives each version's count by `FindingRef`. A stale check bundle drops only its own
@@ -50,34 +55,61 @@ from benchhand_core.flow.routing import (
     FindingRef,
     VersionObservation,
 )
-from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.record import documents
+from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import Packet
+from benchhand_core.record.impact.sides import NoSide, Side, version_side
 from benchhand_core.record.model import Assembly as RecordAssembly
 from benchhand_core.record.model import Record, as_json
+from benchhand_core.record.rules.assembly import AssemblyTooLargeError
 from benchhand_core.storage.labels import taken_labels
 from benchhand_core.storage.layout import ProjectLayout
 
 __all__ = [
     "Assembly",
     "Seal",
+    "SealedDesign",
     "attempts_by_version",
     "finding_inputs_sha256",
     "read_history",
-    "sealed_assembly",
+    "sealed_designs",
 ]
 
 WHOLE_RECORD_DEPENDENCIES = ("version_manifest", "assembly_yaml", "interfaces_yaml")
 """The dependencies of a run that stand for the whole record. A finding with a subject reads the subject's own
 inputs instead."""
 
+
+def _snapshot_key(path: str) -> str:
+    """The key of a design file `path` in a version manifest's record snapshot."""
+    return f"record/{path.removeprefix(f'{documents.DESIGN}/')}"
+
+
 WORKFLOW_ONLY = tuple(
-    f"record/{path.removeprefix(f'{documents.DESIGN}/')}"
-    for path in (f"{documents.MANUFACTURING_DIR}/findings.yaml", f"{documents.DECISIONS_DIR}/")
+    _snapshot_key(path)
+    for path in (
+        f"{documents.MANUFACTURING_DIR}/findings.yaml",
+        f"{documents.MANUFACTURING_DIR}/evidence.yaml",
+        f"{documents.DECISIONS_DIR}/",
+    )
 )
-"""The keys of the record snapshot files that hold workflow metadata only, the findings' dispositions and the
-decision records, as prefixes. The sealed design leaves them out, so recording a disposition or a decision is no
-change of design; a run that reads one records it among its own inputs (`BundleManifest.inputs`)."""
+"""The keys of the record snapshot files that hold workflow metadata only, as prefixes: the findings' dispositions,
+the evidence ledger and the decision records. The sealed design leaves them out, so recording a disposition, a
+ledger entry or a decision is no change of design; a run that reads one records it among its own inputs
+(`BundleManifest.inputs`)."""
+
+PRODUCT_KEY = _snapshot_key(documents.PRODUCT.path)
+"""The key of product.yaml in a record snapshot. The sealed design holds its projection (`WORKFLOW_STATE`) instead of
+its bytes."""
+
+WORKFLOW_STATE = ("stage", "recheck_from", "frozen", "change", "commitments", "release_purpose")
+"""The keys of product.yaml's `flow` that hold workflow state, which the flow engine's steps and the owner's
+commitments write: the sealed design's projection of product.yaml leaves them out and keeps every other value, the
+technical settings such as `flow.profile` among them (spec 001, FR-070, amended 2026-12-20)."""
+
+
+def _no_access(_operation: str) -> Mapping[str, str] | None:
+    return None
 
 
 @dataclass(frozen=True)
@@ -85,12 +117,29 @@ class Assembly:
     """A sealed record's assembly operations by id, as its file states them, the PN of each explicit occurrence id,
     and the PN of each member of each sub-build by its subassembly id: the subassembly's own members and those of the
     subassemblies nested below it, None for an occurrence it names that the record doesn't list. A subassembly id
-    defined more than once has the one unknown member None."""
+    defined more than once has the one unknown member None. `access` gives the access fingerprints of an operation by
+    id, as the assembly checker resolves the unit it installs (`fingerprints.access_fingerprints`): each member it
+    holds, the steps' own claims among them, with its composed placement; None when they can't be formed."""
 
     operations: Mapping[str, Mapping[str, Any]]
     occurrences: Mapping[str, str]
     units: Mapping[str, tuple[str | None, ...]] = field(default_factory=dict)
+    access: Callable[[str], Mapping[str, str] | None] = _no_access
 
+
+@dataclass(frozen=True)
+class SealedDesign:
+    """What the verified record snapshot of one sealed version gives the digests: its assembly (None when the snapshot
+    doesn't read or its operations are unknown), the sha256 of its product.yaml projection (`WORKFLOW_STATE`; None
+    when the snapshot doesn't read) and the sha256 of the version manifest the snapshot was checked against."""
+
+    assembly: Assembly | None
+    product_sha256: str | None
+    manifest_sha256: str | None
+
+
+UNREAD = SealedDesign(None, None, None)
+"""The design of a version whose record snapshot doesn't read."""
 
 _UNKNOWN: Any = object()
 """The inputs of a subject that can't be derived."""
@@ -98,12 +147,12 @@ _UNKNOWN: Any = object()
 
 @dataclass(frozen=True)
 class Seal:
-    """What one sealed version gives a finding's digest: the sha256 of its sealed design (`design_sha256`, see the
-    module; None when it can't be derived), its parts' `source_sha256` by PN (None when its parts didn't read), and
-    its sealed record's assembly, read only when a finding names an operation (None when it doesn't read or its
-    operations are unknown)."""
+    """What one sealed version gives a finding's digest: the sha256 of its sealed design (`design`, see the module;
+    None when it can't be derived), its parts' `source_sha256` by PN (None when its parts didn't read), and its
+    sealed record's assembly (None when it doesn't read or its operations are unknown). The design and the assembly
+    are read only when a finding needs them."""
 
-    design_sha256: str | None
+    design: Callable[[], str | None]
     parts: Mapping[str, str | None] | None
     assembly: Callable[[], Assembly | None]
 
@@ -147,7 +196,15 @@ def _operation_inputs(seal: Seal, operation: str) -> Any:
     shas = {pn: seal.parts.get(pn) for pn in pns if pn is not None}
     if None in pns or None in shas.values():
         return _UNKNOWN
-    return {"operation": found, "parts": shas}
+    if not _installs_unit(assembly, found):
+        return {"operation": found, "parts": shas}
+    access = assembly.access(operation)
+    return _UNKNOWN if access is None else {"operation": found, "parts": shas, "access": dict(access)}
+
+
+def _installs_unit(assembly: Assembly, operation: Mapping[str, Any]) -> bool:
+    """Whether `operation` names a sub-build as one unit, as its `part` or `into`."""
+    return any(operation.get(key) in assembly.units for key in ("part", "into"))
 
 
 def _subject_inputs(seal: Seal, subject: Mapping[str, Any]) -> Any:
@@ -160,7 +217,8 @@ def _subject_inputs(seal: Seal, subject: Mapping[str, Any]) -> Any:
         inputs = _operation_inputs(seal, str(subject["assembly_operation"]))
     if inputs is not None:
         return inputs
-    return _UNKNOWN if seal.design_sha256 is None else {"version": seal.design_sha256}
+    design = seal.design()
+    return _UNKNOWN if design is None else {"version": design}
 
 
 def finding_inputs_sha256(
@@ -203,21 +261,40 @@ def _observed(seal: Seal, packet: Packet) -> list[tuple[FindingRef, FindingObser
     return found
 
 
-def _design_sha256(sealed: SealedVersion, parts: Mapping[str, str | None]) -> str | None:
+def _design_sha256(
+    sealed: SealedVersion, parts: Mapping[str, str | None], product_sha256: str | None
+) -> str | None:
     """The sha256 of the sealed design of `sealed`: its record snapshot's files but the workflow-only ones
-    (`WORKFLOW_ONLY`), and its parts' source sha256, as its verified manifest lists them; None when it lists no
-    other record file or a part has no source sha256."""
-    design = {path: sha for path, sha in sealed.record.items() if not path.startswith(WORKFLOW_ONLY)}
-    if not design or None in parts.values():
+    (`WORKFLOW_ONLY`) and product.yaml, whose projection `product_sha256` stands for it (`WORKFLOW_STATE`), and its
+    parts' source sha256, as its verified manifest lists them; None when it lists no product.yaml, the projection
+    wasn't derived or a part has no source sha256."""
+    design = {
+        path: sha
+        for path, sha in sealed.record.items()
+        if not path.startswith(WORKFLOW_ONLY) and path != PRODUCT_KEY
+    }
+    if PRODUCT_KEY not in sealed.record or product_sha256 is None or None in parts.values():
         return None
-    return _sha256({"record": design, "parts": dict(parts)})
+    return _sha256({"record": design, "product": product_sha256, "parts": dict(parts)})
 
 
-def _seal(sealed: SealedVersion, assembly: Callable[[], Assembly | None]) -> Seal:
+def _seal(sealed: SealedVersion, read: Callable[[], SealedDesign]) -> Seal:
+    """The seal of `sealed`, whose record snapshot `read` reads when a finding needs it. A snapshot checked against
+    another manifest than the version's doesn't read, so nothing rests on it (fail closed)."""
     if sealed.version.manifest_sha256 is None or sealed.parts is None:
-        return Seal(None, None, assembly)
+        return Seal(lambda: None, None, lambda: None)
     parts = {part.pn: part.source_sha256 for part in sealed.parts}
-    return Seal(_design_sha256(sealed, parts), parts, assembly)
+
+    @cache
+    def design() -> SealedDesign:
+        found = read()
+        return found if found.manifest_sha256 == sealed.version.manifest_sha256 else UNREAD
+
+    return Seal(
+        cache(lambda: _design_sha256(sealed, parts, design().product_sha256)),
+        parts,
+        lambda: design().assembly,
+    )
 
 
 def _number(label: str) -> int:
@@ -233,17 +310,18 @@ def _unread(sealed: SealedVersion) -> frozenset[str] | None:
 
 
 def attempts_by_version(
-    history: Mapping[str, SealedVersion], assembly: Callable[[str], Assembly | None]
+    history: Mapping[str, SealedVersion], designs: Callable[[str], SealedDesign]
 ) -> dict[str, dict[FindingRef, int]]:
     """The attempts of each finding on each version of `history` (by label), counted over the versions up to it in
-    order (`routing.AttemptCounter`), reading each version once. `assembly` reads the assembly of a version's
-    sealed record by label. A finding that isn't failing or unknown, or whose count rests on a run that didn't
-    read, has no entry. A version with a stale check bundle gets no entry, but its verified packets still count."""
+    order (`routing.AttemptCounter`), reading each version once. `designs` reads what the verified record snapshot of
+    a version gives the digests by label (`sealed_designs`). A finding that isn't failing or unknown, or whose count
+    rests on a run that didn't read or on an unknown digest, has no entry. A version with a stale check bundle gets
+    no entry, but its verified packets still count."""
     counter = AttemptCounter()
     found: dict[str, dict[FindingRef, int]] = {}
     for label in sorted(history, key=_number):
         sealed = history[label]
-        seal = _seal(sealed, partial(assembly, label))
+        seal = _seal(sealed, partial(designs, label))
         pairs = [pair for packet in sealed.packets for pair in _observed(seal, packet)]
         runs = frozenset(_run(packet) for packet in sealed.packets)
         observed = VersionObservation(runs, tuple(obs for _, obs in pairs), _unread(sealed))
@@ -253,26 +331,52 @@ def attempts_by_version(
     return found
 
 
-def sealed_assembly(
+def sealed_designs(
     root: Path, record: Record, *, legacy_record: bool = False
-) -> Callable[[str], Assembly | None]:
-    """A reader of the assembly of each sealed version's record of the project at `root`, which reads each version
-    once; None for a version that holds no snapshot, or whose operations are unknown or not recorded, so an
-    operation it lacks is never taken for one it confirms absent."""
+) -> Callable[[str], SealedDesign]:
+    """A reader of what the verified record snapshot of each sealed version of the project at `root` gives the
+    digests (`SealedDesign`), which reads each version once; `UNREAD` for a version that holds no snapshot. Its
+    assembly is None when its operations are unknown or not recorded, so an operation it lacks is never taken for one
+    it confirms absent."""
 
     @cache
-    def read(label: str) -> Assembly | None:
-        snapshot = sealed_record(root, record, label, legacy_record=legacy_record)
-        if snapshot is None:
-            return None
-        listed = snapshot.assembly.operations
-        if not isinstance(listed, list):
-            return None
-        occurrences = {occurrence.id: occurrence.pn for occurrence in snapshot.assembly.occurrences or ()}
-        operations = {op.id: as_json(op) for op in listed}
-        return Assembly(operations, occurrences, _units(snapshot.assembly, occurrences))
+    def read(label: str) -> SealedDesign:
+        side = version_side(root, record, label, legacy_record=legacy_record)
+        if isinstance(side, NoSide) or side.since is None:
+            return UNREAD
+        return SealedDesign(_sealed_assembly(side), _product_sha256(side.record), side.since.manifest_sha256)
 
     return read
+
+
+def _product_sha256(record: Record) -> str:
+    """The sha256 of `record`'s product.yaml without its workflow state (`WORKFLOW_STATE`)."""
+    product = as_json(record.product)
+    flow = product.get("flow")
+    if isinstance(flow, Mapping):
+        product["flow"] = {key: value for key, value in flow.items() if key not in WORKFLOW_STATE}
+    return _sha256(product)
+
+
+def _sealed_assembly(side: Side) -> Assembly | None:
+    """The assembly of the sealed record `side` holds; None when its operations are unknown or not recorded."""
+    snapshot = side.record
+    listed = snapshot.assembly.operations
+    if not isinstance(listed, list):
+        return None
+    occurrences = {occurrence.id: occurrence.pn for occurrence in snapshot.assembly.occurrences or ()}
+    operations = {op.id: as_json(op) for op in listed}
+    return Assembly(operations, occurrences, _units(snapshot.assembly, occurrences), partial(_access, side))
+
+
+def _access(side: Side, operation: str) -> Mapping[str, str] | None:
+    """The access fingerprints of `operation` on the sealed record `side` holds, as the assembly checker resolves the
+    step and the unit it installs; None for a record past the size budget."""
+    subject = {"assembly_operation": operation}
+    try:
+        return fp.fingerprints(side.record_view(), side.inventory, subject, side.geometry, fp.ACCESS)
+    except AssemblyTooLargeError:
+        return None
 
 
 def _units(assembly: RecordAssembly, occurrences: Mapping[str, str]) -> dict[str, tuple[str | None, ...]]:
