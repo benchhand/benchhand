@@ -76,7 +76,7 @@ from benchhand_core.providers.environments.warmer import EnvironmentState
 from job_support import running, wait_until
 from record_support import convert
 
-from .provider_support import SYSTEM, Session, manifest_text, select, selected, session, switch_link
+from .provider_support import SYSTEM, Session, manifest_text, session
 from .provider_support import UV as UV_ENVIRONMENT
 
 P, W, F, S, U = (
@@ -1404,7 +1404,7 @@ def inspected_as(live: Session, environment: EnvironmentState) -> Any:
     replaced = dataclasses.replace(
         inspection, providers=(dataclasses.replace(entry, environment=environment),)
     )
-    return SimpleNamespace(inspect=lambda: replaced, check_inputs=live.host.check_inputs)
+    return SimpleNamespace(inspect=lambda: replaced)
 
 
 @pytest.mark.parametrize(
@@ -1442,108 +1442,6 @@ def test_doctor_environment_states_the_warmer_can_report(  # noqa: PLR0913 - the
     check = only(ProviderEnvironmentCheck("beta", "beta", inspect))
     assert (check.status, check.reason) == (status, reason)
     assert check.warm == WarmState(state=WarmUpValue(environment.warm_up), progress=environment.progress)
-
-
-# --- r1 P1: a settings or manifest edit after discovery fails every provider check, never a pass -----------------
-
-PROVIDER_CHECKS = (
-    "provider.manifests",
-    "provider.manifest.alpha",
-    "provider.manifest.beta",
-    "provider.environment.alpha",
-    "provider.environment.beta",
-)
-CHANGED = "infra.provider.manifest_changed"
-CHANGED_FIX = (
-    "Restart benchhand to pick up the changed settings or manifests, then run benchhand doctor again."
-)
-
-
-def edit_manifest(live: Session) -> None:
-    (live.user / "beta" / "benchhand-provider.toml").write_text(
-        manifest_text("beta", UV_ENVIRONMENT).replace('version = "1.0.0"', 'version = "1.0.1"')
-    )
-
-
-def add_project_settings(live: Session) -> None:
-    (live.project / "benchhand.toml").write_text("[providers]\n")
-
-
-@pytest.mark.parametrize(
-    "edit",
-    [edit_manifest, lambda live: select(live, "alpha"), add_project_settings],
-    ids=["manifest edited", "selection edited", "settings file appeared"],
-)
-def test_doctor_an_edit_after_discovery_fails_each_provider_check_with_manifest_changed(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv, edit: Any
-) -> None:
-    live = session(
-        tmp_path, wheels, fake_uv, {"alpha": SYSTEM, "beta": UV_ENVIRONMENT}, select=("alpha", "beta")
-    )
-    warm_up(live)
-    before = by_id(provider_report(tmp_path, live))
-    assert [before[name].status for name in PROVIDER_CHECKS] == [P, P, P, S, P]
-    built = fake_uv.commands()
-
-    edit(live)
-    report = provider_report(tmp_path, live)
-    live.host.close()
-
-    checks = by_id(report)
-    for name in PROVIDER_CHECKS:
-        check = checks[name]
-        assert (check.status, check.fix, facts_of(check)) == (F, CHANGED_FIX, {"code": CHANGED}), name
-        assert check.reason and "changed since the host discovered" in check.reason
-    assert report.status is DoctorStatus.fail
-    assert fake_uv.commands() == built
-
-
-# --- r2 P1: a settings or manifest link switched to another file fails every provider check, never a pass --------
-
-
-def switch_manifest(live: Session) -> None:
-    switch_link(
-        live.user / "beta" / "benchhand-provider.toml",
-        manifest_text("beta", UV_ENVIRONMENT).replace('version = "1.0.0"', 'version = "1.0.1"'),
-    )
-
-
-def switch_settings(live: Session) -> None:
-    listing = live.user / "benchhand.toml"
-    switch_link(listing, selected(listing.read_text(), "alpha"))
-
-
-@pytest.mark.parametrize(
-    "switch", [switch_manifest, switch_settings], ids=["manifest link switched", "settings link switched"]
-)
-def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_manifest_changed(
-    tmp_path: Path, wheels: Path, fake_uv: FakeUv, switch: Any
-) -> None:
-    # The old targets stay as discovery read them, so only the link shows the change.
-    live = session(
-        tmp_path,
-        wheels,
-        fake_uv,
-        {"alpha": SYSTEM, "beta": UV_ENVIRONMENT},
-        select=("alpha", "beta"),
-        linked=True,
-    )
-    warm_up(live)
-    before = by_id(provider_report(tmp_path, live))
-    assert [before[name].status for name in PROVIDER_CHECKS] == [P, P, P, S, P]
-
-    switch(live)
-    failure = live.host.check_inputs()
-    report = provider_report(tmp_path, live)
-    live.host.close()
-
-    assert failure is not None
-    assert failure.code == CHANGED
-    assert "leads to another file than the one discovery read" in failure.message
-    checks = by_id(report)
-    for name in PROVIDER_CHECKS:
-        assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name
-    assert report.status is DoctorStatus.fail
 
 
 # freecad (FR-028, FR-029, FR-035; ledger 009-Q4)

@@ -13,26 +13,22 @@ constraint to the path it resolves and opens (``within``), with the package as t
 resolved again, so a link changed since is refused too, and so is a package moved away and left behind as a
 link. Two providers that pin one lock each keep their own lock file in the opened inputs; the bytes are read once.
 
-The calling tool opens each reported file through spec 011's step interface (``ToolReport.open_input``), which
-reports it as a tool input and hashes the bytes it hands out. ``open_inputs`` does that, reads each file to its end,
-and keeps the bytes with the file they came from: the host and the builder use them and open no path again. A
-settings or manifest file whose bytes differ from the discovery's is refused with ``infra.provider.manifest_changed``,
-and so is a settings or manifest path that had no file at discovery and has one now, or had one and has none
-(``presence_changed``; analyze.md), and a configured settings or manifest path that leads to another file now, such as
-a switched link (``target_changed``); a lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged against its sha256 by the
-build (FR-076), which runs before any ``uv`` command.
+The calling tool reports each file through spec 011's step interface (``ToolReport``). A settings or manifest file is
+reported with the sha256 discovery validated (``pre_read_input``), so the stamp names the bytes the server decided on
+and the file is read no second time: discovery's result is the session's snapshot, and an edited, created or
+removed file is picked up by a restart, never by a call (ADR-0026). A lock is opened and read to its end, since the
+build needs its bytes: ``open_inputs`` keeps them with the file they came from, and the host and the builder use them
+and open no path again. A lock over ``MAX_INPUT_BYTES`` is refused unread past the cap. The lock's bytes are judged
+against its sha256 by the build (FR-076), which runs before any ``uv`` command.
 
-``check_opened`` is the lease's gate: a lease is given only for opened bytes of the settings files and the
-provider's manifest that match the discovery's, and that the same call's report opened: the bytes are bound to that
-report (``OpenedInputs.report``), so a snapshot of an earlier call can't start a provider for this one. None without
-them gives ``infra.provider.inputs_unopened``.
+``check_opened`` is the lease's gate: a lease is given only for a call whose own report reported the settings files
+and the provider's manifest: the opened inputs are bound to that report (``OpenedInputs.report``), so a snapshot of
+an earlier call can't start a provider for this one. None without them gives ``infra.provider.inputs_unopened``.
 """
 
 from __future__ import annotations
 
-import hashlib
 import os
-import stat
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,9 +46,6 @@ if TYPE_CHECKING:
     from benchhand_core.middleware.step import InputHandle, ToolReport
     from benchhand_core.providers.discovery import DiscoveredProvider, ManifestRead
 
-MANIFEST_CHANGED = "manifest-changed"
-"""The refusal of a settings or manifest file whose bytes differ from the ones discovery validated:
-``infra.provider.manifest_changed``. A restart picks up the change."""
 INPUTS_UNOPENED = "inputs-unopened"
 """The refusal of a lease whose call didn't open the provider's settings and manifest files through the step
 interface: ``infra.provider.inputs_unopened``."""
@@ -162,8 +155,9 @@ def lock_file(provider: DiscoveredProvider, roots: InputRoots) -> InputFile | No
 
 @dataclass(frozen=True)
 class OpenedInputs:
-    """The bytes of the files a tool opened through the step interface, by file, and the files as they were chosen
-    when opened. The host and the builder read them from here and open or resolve no path of these files again."""
+    """The bytes of the locks a tool opened through the step interface, by file, and every file it reported as they
+    were chosen. The host and the builder read the bytes from here and open or resolve no path of these files
+    again."""
 
     data: dict[Path, bytes] = field(default_factory=dict)
     files: tuple[InputFile, ...] = ()
@@ -171,8 +165,9 @@ class OpenedInputs:
     """The report of the call that opened them. A lease takes them only with that same report: bytes of an earlier
     call, whose files this call never opened or reported, give ``infra.provider.inputs_unopened``."""
 
-    def get(self, file: InputFile) -> bytes | None:
-        return self.data.get(file.real)
+    def reported(self, file: InputFile) -> bool:
+        """Whether the call reported ``file``, by the path it resolved."""
+        return any(each.real == file.real for each in self.files)
 
     def lock_of(self, provider: str) -> tuple[InputFile, bytes] | None:
         """The lock of ``provider`` as it was opened, and its bytes, or None when no lock of it was opened."""
@@ -181,13 +176,6 @@ class OpenedInputs:
             if file.kind == "lock" and file.owner == provider and data is not None:
                 return file, data
         return None
-
-
-def _changed(file: InputFile, why: str) -> ProviderFailure:
-    return host_failure(
-        MANIFEST_CHANGED,
-        f"{file.subject} {why} since discovery read it, so the call is refused; restart to pick up the change",
-    )
 
 
 def over_cap(file: InputFile) -> ProviderFailure:
@@ -223,33 +211,39 @@ def _narrowest(files: Iterable[InputFile], real: Path) -> Path | None:
     return max(folders, key=lambda folder: len(folder.parts), default=None)
 
 
-def _open_one(report: ToolReport, file: InputFile, within: Path | None) -> bytes:
-    """The whole of ``file`` opened through ``report``, judged as its kind is: see ``open_inputs``."""
+def _cannot_read(file: InputFile, error: OSError) -> ProviderFailure:
+    return host_failure(
+        PROVIDER_ENVIRONMENT_FAILED,
+        f"{file.subject} can't be read ({os.strerror(error.errno or 0) or 'error'}), so nothing is built",
+    )
+
+
+def _open_lock(report: ToolReport, file: InputFile, within: Path | None) -> bytes:
+    """The whole of the lock ``file`` opened through ``report``; refused when it is over the cap."""
     try:
         with report.open_input(file.real, within=within) as handle:
             data = _read_to_end(handle)
     except OSError as error:
-        if file.kind == "lock":
-            raise host_failure(
-                PROVIDER_ENVIRONMENT_FAILED,
-                f"{file.subject} can't be read ({os.strerror(error.errno or 0) or 'error'})",
-            ) from None
-        raise _changed(file, "is gone or unreadable") from None
-    if file.kind == "lock":
-        if data is None:
-            raise over_cap(file)
-        return data
-    if data is None or hashlib.sha256(data).hexdigest() != file.sha256:
-        raise _changed(file, "changed")
+        raise _cannot_read(file, error) from None
+    if data is None:
+        raise over_cap(file)
     return data
 
 
+def _report_discovered(report: ToolReport, file: InputFile) -> None:
+    """Report a settings or manifest file with the digest discovery validated; its bytes aren't read again."""
+    try:
+        report.pre_read_input(file.root, file.path, sha256=file.sha256)
+    except OSError as error:
+        raise _cannot_read(file, error) from None
+
+
 def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
-    """Open each of ``files`` through ``report``, each once and to its end, and keep its bytes with the file.
-    Raises ``ProviderFailure``: ``infra.provider.manifest_changed`` for a settings or manifest file that is gone or
-    whose bytes differ from the discovery's, and ``provider-environment-failed`` for a lock that carries a refusal,
-    which is never opened, one that can't be read, or one over ``MAX_INPUT_BYTES``. A file outside every root
-    raises the opener's ``InputOutsideRoots``. The files opened before a failure stay reported."""
+    """Report each of ``files`` through ``report``, each once. A settings or manifest file is reported with the
+    sha256 discovery read and isn't read again; a lock is opened and read to its end, and its bytes are kept with
+    the file. Raises ``ProviderFailure``: ``provider-environment-failed`` for a lock that carries a refusal, which
+    is never opened, a file that can't be read, or a lock over ``MAX_INPUT_BYTES``. A file outside every root raises
+    the opener's ``InputOutsideRoots``. The files reported before a failure stay reported."""
     files = list(files)
     opened: dict[Path, bytes] = {}
     kept: list[InputFile] = []
@@ -258,111 +252,21 @@ def open_inputs(report: ToolReport, files: Iterable[InputFile]) -> OpenedInputs:
             continue
         if file.refusal is not None:  # of every owner, though the path is read once
             raise host_failure(PROVIDER_ENVIRONMENT_FAILED, file.refusal)
-        if file.real not in opened:  # one read of a path, though each owner keeps its file
-            opened[file.real] = _open_one(report, file, _narrowest(files, file.real))
+        if file.kind != "lock":
+            _report_discovered(report, file)
+        elif file.real not in opened:  # one read of a path, though each owner keeps its file
+            opened[file.real] = _open_lock(report, file, _narrowest(files, file.real))
         kept.append(file)
     return OpenedInputs(opened, tuple(kept), report)
-
-
-def entry_present(path: Path) -> bool | None:
-    """Whether ``path`` has a directory entry, by ``lstat``: a dangling link is present. None when the system
-    won't say, such as a folder it refuses to search."""
-    try:
-        os.lstat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except (OSError, ValueError):
-        return None
-    return True
-
-
-def file_present(path: Path) -> bool | None:
-    """Whether ``path`` leads to a regular file, by ``stat``, as ``is_file`` chooses a manifest: False when nothing
-    is there or what is there isn't a regular file, None when the system won't say, such as a folder it refuses to
-    search."""
-    try:
-        found = os.stat(path)
-    except (FileNotFoundError, NotADirectoryError):
-        return False
-    except (OSError, ValueError):
-        return None
-    return stat.S_ISREG(found.st_mode)
-
-
-Look = tuple[Path, bool, str, bool]
-"""A path discovery looked at: the path, whether it was present, what a failure calls it, and whether presence is
-``is_file`` (a candidate discovery selects by that predicate) rather than the entry's presence by ``lstat``."""
-
-
-def presence_changed(looked: Iterable[Look]) -> ProviderFailure | None:
-    """The refusal of a call when a settings or manifest path discovery looked at, given as a ``Look``, now has a
-    file where it had none, or has none where it had one: ``infra.provider.manifest_changed``. Presence is judged as
-    discovery judged it: a regular file by ``stat`` for a candidate it selects by ``is_file`` (``file_present``), else
-    the entry by ``lstat``, never a link's target. A path whose file or entry the system won't tell now is refused
-    too, since the call can't show it is unchanged (fail closed). None when nothing appeared or went."""
-    for path, present, subject, by_file in looked:
-        now = file_present(path) if by_file else entry_present(path)
-        if now != present:
-            why = "can't be checked" if now is None else "is gone" if present else "appeared"
-            return host_failure(
-                MANIFEST_CHANGED,
-                f"{subject} {why} since discovery looked for it, so the call is refused; restart to pick up the change",
-            )
-    return None
-
-
-def target_changed(links: Iterable[tuple[Path, Path, str]]) -> ProviderFailure | None:
-    """The refusal of a call when a configured settings or manifest path, given with the file discovery resolved it
-    to and read and what a failure calls it, now leads to another file, such as a link switched to another target:
-    ``infra.provider.manifest_changed``, before the old target's bytes are judged. The path is resolved as discovery
-    resolved it, links followed; one that can't be resolved now is refused too (fail closed). Nothing is reloaded.
-    None when each path still leads to the file read."""
-    for configured, target, subject in links:
-        try:
-            now: Path | None = Path(os.path.realpath(configured))
-        except (OSError, ValueError):
-            now = None
-        if now != target:
-            return host_failure(
-                MANIFEST_CHANGED,
-                f"{subject} leads to another file than the one discovery read, so the call is refused; "
-                "restart to pick up the change",
-            )
-    return None
-
-
-def settings_target_changed(reads: Iterable[ConfigRead]) -> ProviderFailure | None:
-    """``target_changed`` for each ``benchhand.toml`` the loader read: its configured path and the file it read."""
-    return target_changed((read.file, read.resolved, "a benchhand.toml") for read in reads)
-
-
-def check_unchanged(files: Iterable[InputFile]) -> ProviderFailure | None:
-    """Why the settings and manifest files among ``files`` no longer show what discovery validated, or None when
-    each still holds the bytes discovery read: the per-call input check of a caller that isn't a tool call, such
-    as the doctor or setup, which has no step interface to open them through. Each is read to its end, at most
-    ``MAX_INPUT_BYTES`` and once; one that is gone, can't be read, is over the cap or hashes otherwise is
-    ``infra.provider.manifest_changed`` (fail closed). A lock is left to its build, which checks its sha256."""
-    for file in files:
-        if file.kind == "lock":
-            continue
-        try:
-            with file.real.open("rb") as stream:
-                data = stream.read(MAX_INPUT_BYTES + 1)
-        except (OSError, ValueError):
-            return _changed(file, "is gone or unreadable")
-        if len(data) > MAX_INPUT_BYTES or hashlib.sha256(data).hexdigest() != file.sha256:
-            return _changed(file, "changed")
-    return None
 
 
 def check_opened(
     name: str, inputs: OpenedInputs | None, files: Iterable[InputFile], report: ToolReport | None
 ) -> ProviderFailure | None:
     """Why the call whose report is ``report``, holding ``inputs``, may not lease the provider ``name``, or None when
-    it may. The inputs must be the ones this call's own report opened: ``files`` are the settings files and the
-    provider's manifest, each of which must be among the opened bytes and hash to the discovery's sha256. No inputs
-    at all, inputs another call opened, or a file missing from them, is ``infra.provider.inputs_unopened``; bytes
-    that differ are ``infra.provider.manifest_changed``."""
+    it may. The inputs must be the ones this call's own report reported, and ``files``, the settings files and the
+    provider's manifest, must be among them. No inputs at all, inputs another call opened, or a file missing from
+    them, is ``infra.provider.inputs_unopened``."""
     if inputs is None:
         return host_failure(
             INPUTS_UNOPENED,
@@ -376,12 +280,9 @@ def check_opened(
             "so it isn't started",
         )
     for file in files:
-        data = inputs.get(file)
-        if data is None:
+        if not inputs.reported(file):
             return host_failure(
                 INPUTS_UNOPENED,
                 f"{file.subject} wasn't opened through the step interface for this call, so {name} isn't started",
             )
-        if len(data) > MAX_INPUT_BYTES or hashlib.sha256(data).hexdigest() != file.sha256:
-            return _changed(file, "changed")
     return None

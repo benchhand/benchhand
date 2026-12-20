@@ -8,8 +8,8 @@ FR-039, FR-052 to FR-054, FR-066; critique C3, C4; security review S4; lead deci
 The caller gives ``{provider, command, args}`` and nothing of the host. The body:
 
 1. opens every file the host read through spec 011's step interface (``ProviderHost.open_inputs``), the lock of a
-   ``uv`` provider included, which reports each as a tool input; a settings or manifest file changed since discovery
-   ends the call with ``infra.provider.manifest_changed`` before any provider is negotiated or built;
+   ``uv`` provider included, which reports each as a tool input; a settings or manifest file is reported with the
+   sha256 discovery read, the session's snapshot, and a file edited since is picked up by a restart;
 2. finds the runnable provider and the ``cli`` entry, and refuses an entry whose declared access differs from the
    descriptor the call runs under (``provider.cli_access_mismatch``). An ``admin`` entry of a provider whose
    environment the host builds, any kind but ``system``, is always refused with ``provider.cli_admin_shared_env``
