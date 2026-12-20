@@ -10,6 +10,7 @@ transition does, on the reference lamp-arm record."""
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -48,10 +49,13 @@ from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
 from benchhand_core.flow.routing import finding_ref, route_findings
 from benchhand_core.record.model import Decision
+from benchhand_core.record.selection.refresh import RefreshKind, SelectionRefresh
 from benchhand_core.record.store import render_new_decision
 from record.evidence import conftest as evidence_conftest
 from record.evidence.conftest import build, seal_check, sha256
 from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
+from record.selection.test_digest import record_assessment
+from record.selection.test_refresh import TODAY
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
@@ -64,6 +68,7 @@ from .test_transition import flow as flow  # noqa: F401 - the fixture
 
 PRODUCT = "design/product.yaml"
 DECISIONS = "design/decisions"
+SELECTION = "design/manufacturing/selection.yaml"
 OWNER = "owner"
 
 
@@ -738,17 +743,60 @@ def test_a_rerun_on_an_unchanged_design_is_not_an_attempt_on_another_seal(
     assert _attempts(lamp_arm, hybrid_flow, "v3") == 1
 
 
-def test_a_rerun_on_a_changed_design_is_an_attempt_on_the_whole_design(
+def test_a_finding_on_the_whole_design_counts_a_change_of_its_runs_recorded_inputs_only(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    # The unchanged reseal of v2 is no attempt, so v3's change alone counts (review fix2, ruling 1's fail-on-old).
-    _rerun(lamp_arm, "v1", subject={"product": True})
-    _rerun(lamp_arm, "v2", subject={"product": True})
+    # fix6 lead ruling 5: nothing sealed says which record files the run read, so a changed model alone is no
+    # attempt on the whole design, and a changed input the bundle manifest records is one.
+    selection = "design/manufacturing/selection.yaml"
+    _rerun(lamp_arm, "v1", subject={"product": True}, inputs={selection: "1" * 64})
     _edit_model(lamp_arm)
-    _rerun(lamp_arm, "v3", subject={"product": True})
+    _rerun(lamp_arm, "v2", subject={"product": True}, inputs={selection: "1" * 64})
+    _rerun(lamp_arm, "v3", subject={"product": True}, inputs={selection: "2" * 64})
 
     assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
     assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
+
+
+def _stale_candidate(root: Path) -> None:
+    """One selection candidate whose recorded assessment is of other inputs than the record's, so a refresh
+    assesses it again."""
+    record_assessment(root)
+    path = root / SELECTION
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["assessment"]["input_sha256"] = "0" * 64
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def _refresh_selection(root: Path) -> None:
+    """The selection refresh a committed advance runs: `status` and `assessment` written to selection.yaml, its
+    candidates as they were."""
+    before = yaml.safe_load((root / SELECTION).read_text(encoding="utf-8"))
+    plan = SelectionRefresh(root, lambda: TODAY).refresh()
+    after = yaml.safe_load((root / SELECTION).read_text(encoding="utf-8"))
+
+    assert plan.kind is RefreshKind.ASSESSED
+    assert {key: value for key, value in after.items() if key not in ("status", "assessment")} == {
+        key: value for key, value in before.items() if key not in ("status", "assessment")
+    }
+
+
+def test_a_selection_refresh_before_a_reseal_is_no_attempt_on_the_whole_design(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix6 P1 #3: the seal snapshots selection.yaml, and the refresh rewrites its status and assessment. The run
+    # records no input of the selection, so an unchanged rerun stays at one attempt.
+    _stale_candidate(lamp_arm)
+    _rerun(lamp_arm, "v1", subject={"product": True})
+    _refresh_selection(lamp_arm)
+    _rerun(lamp_arm, "v2", subject={"product": True})
+    sealed = [
+        read_sealed_version(lamp_arm, _record(lamp_arm), label, legacy_record=True) for label in ("v1", "v2")
+    ]
+
+    assert sealed[0] is not None and sealed[1] is not None
+    assert sealed[0].record != sealed[1].record
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
 
 
 def _record_decision(root: Path) -> None:
@@ -770,8 +818,8 @@ def test_workflow_metadata_recorded_before_a_reseal_is_no_change_of_the_whole_de
     lamp_arm: Path, hybrid_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, record_workflow: Any
 ) -> None:
     # The host's seal snapshots the whole record tree, findings.yaml and decisions/ among it (storage.seal
-    # `_read_record`); a disposition of v1's finding or a decision changes a snapshot file but no design input
-    # (review fix2 P1).
+    # `_read_record`); a disposition of v1's finding or a decision changes a snapshot file but no input the run
+    # records (review fix2 P1).
     decisions = sorted(
         p.relative_to(lamp_arm / "design").as_posix() for p in (lamp_arm / DECISIONS).iterdir()
     )
@@ -816,8 +864,8 @@ def _ledger(root: Path) -> None:
 def test_workflow_state_recorded_before_a_reseal_is_no_change_of_the_whole_design(
     lamp_arm: Path, hybrid_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, record_workflow: Any
 ) -> None:
-    # fix3 P1: the stage, the commitments and the ledger are workflow state. product.yaml's projection and the sealed
-    # design without the ledger leave them out, while its technical settings, flow.profile among them, stay in.
+    # fix3 P1: the stage, the commitments and the ledger are workflow state. They change a snapshot file but no
+    # input the run records, so the rerun stays at one attempt (fix6 lead ruling 5).
     whole = (*evidence_conftest.SNAPSHOT_DOCUMENTS, "manufacturing/evidence.yaml")
     monkeypatch.setattr(evidence_conftest, "SNAPSHOT_DOCUMENTS", whole)
     _product(lamp_arm)
@@ -868,21 +916,77 @@ def _install_arm_sub(root: Path) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
-def test_a_rerun_of_an_unchanged_sub_build_install_is_not_an_attempt(
-    lamp_arm: Path, hybrid_flow: LoadedFlow
-) -> None:
-    # `part: arm_sub` names a sub-build, so its members' sources are its inputs, not a PN no part has (fix2 P1).
+def _edit_lower_link(root: Path) -> None:
+    """A change to the model source of the lower link LMP-0002, a member of the arm sub-build."""
+    model = root / "design/parts/LMP-0002/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+
+
+def test_a_sub_build_install_is_never_counted(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
+    # `part: arm_sub` names a sub-build, which resolves to no occurrence, and nothing sealed states which members'
+    # sources the install read, so its count stays absent, a changed member included (fix6 lead ruling 5).
     _install_arm_sub(lamp_arm)
     subject = {"assembly_operation": "arm_install"}
     _rerun(lamp_arm, "v1", subject=subject)
     _rerun(lamp_arm, "v2", subject=subject)
-    model = lamp_arm / "design/parts/LMP-0002/model.py"
-    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    _edit_lower_link(lamp_arm)
     _rerun(lamp_arm, "v3", subject=subject)
 
     assert sealed_designs(lamp_arm, _record(lamp_arm), legacy_record=True)("v1").assembly is not None
-    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
-    assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
+    assert _attempts(lamp_arm, hybrid_flow, "v2") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v3") is None
+
+
+def _unplace_base_plate(root: Path) -> None:
+    """The base plate LMP-0001, which arm_install goes into, taken out of base_sub, its part record and model source
+    left as they are, so its bare PN names no occurrence."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (base,) = (sub for sub in data["subassemblies"] if sub["id"] == "base_sub")
+    base["parts"].remove("LMP-0001")
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_a_sub_build_install_into_a_part_no_occurrence_places_is_never_counted(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix6 P1 #1: the planner can't resolve `into: LMP-0001`, so a changed member between two seals earns nothing.
+    _install_arm_sub(lamp_arm)
+    _unplace_base_plate(lamp_arm)
+    subject = {"assembly_operation": "arm_install"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _edit_lower_link(lamp_arm)
+    _rerun(lamp_arm, "v2", subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v2") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v1") is None
+
+
+def _move_base_pin_to_a_sibling(root: Path) -> None:
+    """The base pin LMP-0005 moved from arm_sub into a sibling subassembly, with press_base_pin still a step of the
+    arm sub-build, and left with no model source, so the seal records no source sha256 for it."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (arm,) = (sub for sub in data["subassemblies"] if sub["id"] == "arm_sub")
+    arm["parts"].remove("LMP-0005")
+    data["subassemblies"].append({"id": "pin_sub", "title": "Base pin", "parts": ["LMP-0005"]})
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    (root / "design/parts/LMP-0005/model.py").unlink()
+
+
+def test_a_sub_build_install_with_a_step_claimed_member_without_a_source_is_never_counted(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix6 P1 #2: the install still installs the pin, whose source is unknown, so a changed member earns nothing.
+    _install_arm_sub(lamp_arm)
+    _move_base_pin_to_a_sibling(lamp_arm)
+    subject = {"assembly_operation": "arm_install"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _edit_lower_link(lamp_arm)
+    _rerun(lamp_arm, "v2", subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v2") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v1") is None
 
 
 def _move_ring(root: Path) -> None:
@@ -990,8 +1094,7 @@ def test_a_sub_build_install_whose_base_does_not_resolve_is_never_counted(
     subject = {"assembly_operation": "arm_install"}
     _rerun(lamp_arm, "v1", subject=subject)
     _rerun(lamp_arm, "v2", subject=subject)
-    model = lamp_arm / "design/parts/LMP-0002/model.py"
-    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    _edit_lower_link(lamp_arm)
     _rerun(lamp_arm, "v3", subject=subject)
 
     assert _attempts(lamp_arm, hybrid_flow, "v2") is None
@@ -1018,6 +1121,25 @@ def test_an_operation_the_sealed_record_does_not_know_is_never_an_unchanged_reru
     assert sealed_designs(lamp_arm, _record(lamp_arm), legacy_record=True)("v1").assembly is None
     assert _attempts(lamp_arm, hybrid_flow, "v1") is None
     assert _attempts(lamp_arm, hybrid_flow, "v2") is None
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root lists a folder whatever its mode")
+def test_a_history_whose_labels_cannot_all_be_listed_gives_no_count(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix6 P1 #4: with legacy reads on, an unreadable hw/versions fails the listing after the modern labels. v1 and
+    # v2, which the call doesn't name, can't be seen, so v3's count is withheld rather than started again at one.
+    for label in ("v1", "v2", "v3"):
+        _edit_model(lamp_arm)
+        _rerun(lamp_arm, label)
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 3
+    legacy = lamp_arm / "hw/versions"
+    legacy.mkdir(parents=True)
+    legacy.chmod(0)
+    try:
+        assert _attempts(lamp_arm, hybrid_flow, "v3") is None
+    finally:
+        legacy.chmod(0o755)
 
 
 def test_a_stale_bundle_of_another_run_keeps_the_verified_pass_that_ends_the_attempts(

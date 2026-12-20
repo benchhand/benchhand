@@ -134,7 +134,7 @@ class BuiltVersion:
     # the acceptance digest hold (`ledger.unsealed_check_file`)
     sealed_check_files: frozenset[str] = frozenset()
     # the sha256 of each file of the version's record snapshot, by its key in the version's manifest (record/...),
-    # as the folder check matched them: the sealed design without the seal's own identity, such as its label
+    # as the folder check matched them, without the seal's own identity, such as its label
     sealed_record: Mapping[str, str] = field(default_factory=dict)
 
 

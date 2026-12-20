@@ -6,8 +6,9 @@
 holds is checked against the phase replay's `Replay.fingerprint` (`tools/replay/phase_replay/replay.py`), the
 oracle. The replay reads the prototype's version folder, so each such case writes one, and reads the same inputs
 through `Seal` for the builder; the prototype names a finding's part `part` where the record names it `PN`. A
-finding on the whole design leaves the replay on purpose: it hashes the sealed design, never the seal's identity,
-so an unchanged rerun on another seal is no attempt (lead ruling 1 on review fix1 of PR #782)."""
+finding on the whole design leaves the replay on purpose: nothing sealed states which record files its run read, so
+it hashes its run's explicitly recorded inputs only, never the seal nor the record (lead ruling 5 on review fix6 of
+PR #782)."""
 
 from __future__ import annotations
 
@@ -32,7 +33,7 @@ _PART, _OTHER = "LMP-0001", "LMP-0002"
 _SHA, _OTHER_SHA = "a" * 64, "b" * 64
 _GEOMETRY, _OTHER_GEOMETRY = "c" * 64, "d" * 64
 _OPERATION = {"id": "fit-arm", "kind": "press_fit", "part": "@arm", "into": _OTHER}
-_OCCURRENCES = {"arm": _PART}
+_RESOLVED = {"@arm": _PART, _OTHER: _OTHER}
 _DEPENDENCIES = {"geometry": _GEOMETRY, "assembly_yaml": "e" * 64}
 
 
@@ -52,29 +53,27 @@ def _folder(root: Path) -> str:
     return sha256_file(folder / "manifest.json")
 
 
-def _seal(design: str | None, *, readable: bool = True) -> Seal:
-    assembly = Assembly({"fit-arm": _OPERATION}, _OCCURRENCES)
+def _seal(*, readable: bool = True) -> Seal:
+    assembly = Assembly({"fit-arm": _OPERATION}, _RESOLVED.get)
     return Seal(
-        lambda: design,
-        {_PART: _SHA, _OTHER: _OTHER_SHA} if readable else None,
-        lambda: assembly if readable else None,
+        {_PART: _SHA, _OTHER: _OTHER_SHA} if readable else None, lambda: assembly if readable else None
     )
 
 
-def _assembly(operations: Mapping[str, Mapping[str, Any]], occurrences: Mapping[str, str]) -> Seal:
-    """A seal of the cases' parts whose sealed record holds `operations` and places `occurrences`."""
-    found = Assembly(operations, occurrences)
-    return Seal(lambda: "f" * 64, {_PART: _SHA, _OTHER: _OTHER_SHA}, lambda: found)
+def _assembly(operations: Mapping[str, Mapping[str, Any]], resolved: Mapping[str, str]) -> Seal:
+    """A seal of the cases' parts whose sealed record holds `operations` and resolves the names of `resolved`."""
+    found = Assembly(operations, resolved.get)
+    return Seal({_PART: _SHA, _OTHER: _OTHER_SHA}, lambda: found)
 
 
 def _oracle(tmp_path: Path, subject: dict[str, str], dependencies: Mapping[str, str]) -> tuple[str, Seal]:
     """The replay's fingerprint of a finding on `subject` and the seal to derive the same digest from."""
-    manifest = _folder(tmp_path)
+    _folder(tmp_path)
     replay = Replay(tmp_path, load_profile())
     bundle = _bundle("route", "unused")
     bundle = replace(bundle, dependencies=dict(dependencies))
     finding = ReplayFinding("route.consistency", subject, "", "fail")
-    return replay.fingerprint("v1", finding, bundle), _seal(manifest)
+    return replay.fingerprint("v1", finding, bundle), _seal()
 
 
 @pytest.mark.parametrize(
@@ -100,20 +99,33 @@ _WHOLE = [
 
 
 @pytest.mark.parametrize("subject", _WHOLE)
-def test_a_finding_on_the_whole_design_reads_the_sealed_design_and_not_the_seal(
+def test_a_finding_on_the_whole_design_reads_only_its_runs_explicit_inputs(subject: dict[str, Any]) -> None:
+    # The staged build's inputs are every record file, workflow state among them, so nothing sealed says what the
+    # run read: the digest is the run's own dependencies and its manifest's inputs, never the seal or the record.
+    before = finding_inputs_sha256(_seal(), _DEPENDENCIES, subject)
+    resealed = {**_DEPENDENCIES, "version_manifest": "9" * 64, "assembly_yaml": "0" * 64}
+    own = {**_DEPENDENCIES, "geometry": _OTHER_GEOMETRY}
+    expected = {"run": {"geometry": _GEOMETRY}}
+
+    assert before == hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
+    assert finding_inputs_sha256(_seal(), resealed, subject) == before
+    assert finding_inputs_sha256(_seal(), own, subject) != before
+
+
+@pytest.mark.parametrize("subject", _WHOLE)
+def test_a_finding_on_the_whole_design_whose_run_records_no_input_has_no_digest(
     subject: dict[str, Any],
 ) -> None:
-    # The replay hashes the version manifest's bytes, which hold the version label, so each seal was a change.
-    before = finding_inputs_sha256(_seal("f" * 64), _DEPENDENCIES, subject)
-    resealed = {**_DEPENDENCIES, "version_manifest": "9" * 64}
+    whole = {"version_manifest": "9" * 64, "assembly_yaml": "e" * 64}
+    recorded = {"design/manufacturing/selection.yaml": "1" * 64}
 
-    assert before == "c9f336fcc99f956f15ae49e4f6e55012611126a322bb92af5eb7349cd734d23c"
-    assert finding_inputs_sha256(_seal("f" * 64), resealed, subject) == before
-    assert finding_inputs_sha256(_seal("1" * 64), _DEPENDENCIES, subject) != before
+    assert finding_inputs_sha256(_seal(), whole, subject) is None
+    assert finding_inputs_sha256(_seal(), {}, subject, {}) is None
+    assert finding_inputs_sha256(_seal(), whole, subject, recorded) is not None
 
 
 def test_a_change_of_the_inputs_the_bundle_manifest_records_changes_the_digest() -> None:
-    seal = _seal("f" * 64)
+    seal = _seal()
     recorded = {"design/manufacturing/selection.yaml": "1" * 64}
     before = finding_inputs_sha256(seal, _DEPENDENCIES, {"PN": _PART}, recorded)
     changed = {"design/manufacturing/selection.yaml": "2" * 64}
@@ -131,16 +143,16 @@ def test_the_digest_of_a_part_is_this_literal_value(tmp_path: Path) -> None:
 
 
 def test_a_change_of_the_subjects_part_changes_the_digest_and_another_part_does_not() -> None:
-    before = finding_inputs_sha256(_seal("f" * 64), _DEPENDENCIES, {"PN": _PART})
-    moved = Seal(lambda: "1" * 64, {_PART: _OTHER_SHA, _OTHER: _OTHER_SHA}, _seal("f" * 64).assembly)
-    elsewhere = Seal(lambda: "1" * 64, {_PART: _SHA, _OTHER: "9" * 64}, _seal("f" * 64).assembly)
+    before = finding_inputs_sha256(_seal(), _DEPENDENCIES, {"PN": _PART})
+    moved = Seal({_PART: _OTHER_SHA, _OTHER: _OTHER_SHA}, _seal().assembly)
+    elsewhere = Seal({_PART: _SHA, _OTHER: "9" * 64}, _seal().assembly)
 
     assert finding_inputs_sha256(moved, _DEPENDENCIES, {"PN": _PART}) != before
     assert finding_inputs_sha256(elsewhere, _DEPENDENCIES, {"PN": _PART}) == before
 
 
 def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_one_does_not() -> None:
-    seal = _seal("f" * 64)
+    seal = _seal()
     before = finding_inputs_sha256(seal, _DEPENDENCIES, {"PN": _PART})
 
     own = {**_DEPENDENCIES, "geometry": _OTHER_GEOMETRY}
@@ -153,16 +165,16 @@ def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_o
 @pytest.mark.parametrize(
     ("seal", "subject"),
     [
-        pytest.param(_seal("f" * 64, readable=False), {"PN": _PART}, id="parts-unread"),
-        pytest.param(_seal("f" * 64), {"PN": "LMP-0009"}, id="part-not-sealed"),
+        pytest.param(_seal(readable=False), {"PN": _PART}, id="parts-unread"),
+        pytest.param(_seal(), {"PN": "LMP-0009"}, id="part-not-sealed"),
         pytest.param(
-            Seal(lambda: "f" * 64, {_PART: None}, _seal("f" * 64).assembly),
+            Seal({_PART: None}, _seal().assembly),
             {"PN": _PART},
             id="part-without-source-sha",
         ),
-        pytest.param(_seal("f" * 64, readable=False), {"assembly_operation": "fit-arm"}, id="record-unread"),
+        pytest.param(_seal(readable=False), {"assembly_operation": "fit-arm"}, id="record-unread"),
         pytest.param(
-            Seal(lambda: "f" * 64, {_PART: _SHA, _OTHER: None}, _seal("f" * 64).assembly),
+            Seal({_PART: _SHA, _OTHER: None}, _seal().assembly),
             {"assembly_operation": "fit-arm"},
             id="operation-part-without-source-sha",
         ),
@@ -171,7 +183,11 @@ def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_o
             {"assembly_operation": "fit-arm"},
             id="operation-occurrence-not-placed",
         ),
-        pytest.param(_seal(None), {"product": True}, id="no-manifest"),
+        pytest.param(
+            _assembly({"fit-arm": _OPERATION}, {"@arm": _PART}),
+            {"assembly_operation": "fit-arm"},
+            id="operation-receiver-not-resolved",
+        ),
     ],
 )
 def test_a_digest_that_cannot_be_derived_is_none(seal: Seal, subject: dict[str, Any]) -> None:
@@ -180,8 +196,8 @@ def test_a_digest_that_cannot_be_derived_is_none(seal: Seal, subject: dict[str, 
 
 def test_an_operation_that_names_one_part_reads_that_part() -> None:
     place = {"id": "place-arm", "kind": "place", "part": "@arm"}
-    seal = _assembly({"place-arm": place}, _OCCURRENCES)
-    moved = Seal(lambda: "f" * 64, {_PART: _OTHER_SHA, _OTHER: _OTHER_SHA}, seal.assembly)
+    seal = _assembly({"place-arm": place}, _RESOLVED)
+    moved = Seal({_PART: _OTHER_SHA, _OTHER: _OTHER_SHA}, seal.assembly)
 
     before = finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "place-arm"})
 
@@ -192,46 +208,9 @@ def test_an_operation_that_names_one_part_reads_that_part() -> None:
 _INSTALL = {"id": "arm_install", "kind": "place", "part": "arm_sub", "into": _OTHER}
 
 
-def _unit(
-    members: tuple[str | None, ...],
-    parts: Mapping[str, str | None],
-    base: str | None = _PART,
-) -> Seal:
-    """A seal of `parts` whose sealed record installs the sub-build arm_sub, of `members`, into the other part, and
-    whose assembly checker resolves the sub-build's base to the part `base`."""
-    found = Assembly({"arm_install": _INSTALL}, {}, {"arm_sub": members}, lambda _sub_build: base)
-    return Seal(lambda: "f" * 64, parts, lambda: found)
-
-
-def test_an_operation_that_installs_a_sub_build_reads_the_sub_builds_members() -> None:
-    # The contract's `part: arm_sub` names a sub-build, not a PN: its members' and its base's source sha256 are the
-    # inputs (review fix2 P1, fix5), so an unchanged rerun keeps its digest and a changed member changes it.
-    subject = {"assembly_operation": "arm_install"}
-    parts = {_PART: _SHA, _OTHER: _OTHER_SHA}
-    before = finding_inputs_sha256(_unit((_PART,), parts), _DEPENDENCIES, subject)
-    changed = finding_inputs_sha256(_unit((_PART,), {**parts, _PART: "9" * 64}), _DEPENDENCIES, subject)
-
-    members = {"operation": _INSTALL, "parts": {_PART: _SHA, _OTHER: _OTHER_SHA}}
-    expected = {"subject": members, "run": {"geometry": _GEOMETRY}}
-
-    assert before == hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
-    assert finding_inputs_sha256(_unit((_PART,), parts), _DEPENDENCIES, subject) == before
-    assert changed is not None
-    assert changed != before
-
-
-@pytest.mark.parametrize(
-    ("members", "base"),
-    [
-        pytest.param((_PART, None), _PART, id="an-occurrence-not-listed"),
-        pytest.param((_PART, "LMP-0009"), _PART, id="a-member-not-sealed"),
-        pytest.param((_PART,), None, id="a-base-not-resolved"),
-        pytest.param((_PART,), "LMP-0009", id="a-base-not-sealed"),
-    ],
-)
-def test_a_sub_build_with_a_member_or_base_that_cannot_be_read_has_no_digest(
-    members: tuple[str | None, ...], base: str | None
-) -> None:
-    seal = _unit(members, {_PART: _SHA, _OTHER: _OTHER_SHA}, base)
+def test_an_operation_that_installs_a_sub_build_has_no_digest() -> None:
+    # `part: arm_sub` names a sub-build, which no occurrence resolves: nothing sealed states which members' sources
+    # the install read, so its count is absent rather than counted (review fix6, rule 5).
+    seal = _assembly({"arm_install": _INSTALL}, _RESOLVED)
 
     assert finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "arm_install"}) is None

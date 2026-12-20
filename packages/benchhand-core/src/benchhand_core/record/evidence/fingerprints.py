@@ -1058,16 +1058,6 @@ class _Values:
         base = None if state is None else assembly_steps.unit_base(state, unit)
         return "unresolved" if base is None else {"id": base, "occurrence": self._occurrence(base)}
 
-    def unit_base_pns(self) -> dict[str, str]:
-        """The PN of the base of each sub-build as the access check resolves it (`assembly_steps.unit_base`), for each
-        base that names an inventoried occurrence; none when the build state can't be formed."""
-        state, placed = self._state, self.inventory
-        if state is None or placed is None:
-            return {}
-        bases = {unit: assembly_steps.unit_base(state, unit) for unit in state.builds if unit is not None}
-        found = {unit: placed.occurrences.get(base) for unit, base in bases.items() if base is not None}
-        return {unit: occurrence.pn for unit, occurrence in found.items() if occurrence is not None}
-
     def _access_inputs(self, ident: str) -> Any:
         """What the access check of step `ident` reads of the build (`assembly_steps.access_plan`): the operated
         occurrence (a unit's members), the receiving one and every other occurrence present once the step is done,
@@ -1429,15 +1419,6 @@ def viewed_fingerprints(
     else:
         values = view.values(key)
     return {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
-
-
-def unit_base_pns(record: RecordView, inventory: Inventory | None) -> dict[str, str]:
-    """The PN of the base of each sub-build of `record`, as the access check resolves it (`assembly_steps.unit_base`),
-    for each base that names an occurrence of `inventory`; none when the build state can't be formed: no inventory, a
-    refused one, records that don't validate or steps that don't normalize. A bench part that is a bare id or a
-    reference the planner doesn't resolve gives its sub-build no base. The flow's attempt digest reads them
-    (`flow.finding_inputs`), where a unit install whose base doesn't resolve has no digest."""
-    return _Values(record, inventory, {}).unit_base_pns()
 
 
 def _subject_keys(record: RecordView, view: _Values) -> list[str]:
