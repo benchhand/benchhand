@@ -750,7 +750,6 @@ def _misspelt_folder(root: Path, at: str) -> RecordReadError | None:
     if other is None:
         return None
     return _misspelt(f"{documents.DESIGN}/{other}", documents.PARTS_FOLDER)
-    return True
 
 
 class _Reader:
