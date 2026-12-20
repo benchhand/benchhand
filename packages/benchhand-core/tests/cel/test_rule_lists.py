@@ -1412,7 +1412,8 @@ class TestCompileBounds:
             f"{flood}time.sleep(60)"
         )
         select(monkeypatch, fake_tool(project.root.parent / "tool", stall))
-        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5 if kind == "output" else 0.5)
+        if kind == "timeout":
+            bound_the_compile_after(monkeypatch, pidfile)  # the stand-in's version run keeps its own bound
         started = time.monotonic()
 
         found = only(refused_load(host, project))

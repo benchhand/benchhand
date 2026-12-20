@@ -2053,11 +2053,12 @@ def test_an_unexpected_failure_in_the_send_gives_the_slot_and_the_out_dir_back(
 def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_write(
     tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # The frame waits 0.8 s for its first byte, released before its 1.5 s cutoff. Made at the call it would carry
-    # about 1.5 s; made at the write it carries no more than 0.7 s. The bound sits halfway, so a slow runner's
-    # extra few milliseconds can't fail it.
+    # The frame waits 0.8 s for its first byte. The deadline is far, so a slow runner can't bring the cutoff
+    # before the release. Made at the call it would carry about FAR_SECONDS less the headroom; made at the write
+    # it carries no more than 0.8 s less than that. The bound sits halfway, so a slow runner's extra few
+    # milliseconds can't fail it.
     held = HeldWrite(monkeypatch, b'"/project/out/budgeted"', hold=0.8)
-    host = seam_host(tmp_path, site, project=SHORT)
+    host = seam_host(tmp_path, site, project=FAR)
     try:
         with call_lease(host, "synth") as lease:
             outcome = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM).result(
@@ -2068,7 +2069,7 @@ def test_a_first_byte_delayed_before_the_write_carries_a_budget_made_at_the_writ
     assert held.writing.is_set()
     assert outcome.coverage == "pass", outcome.failure
     budget = received_builds(tmp_path)[0]["input"]["budget_s"]
-    assert 0 < budget < 1.1
+    assert 0 < budget < FAR_SECONDS - HEADROOM - 0.4
 
 
 def test_a_first_byte_that_waits_for_room_in_the_pipe_carries_a_budget_made_at_the_retry(
