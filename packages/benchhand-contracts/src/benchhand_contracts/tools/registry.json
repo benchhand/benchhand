@@ -635,6 +635,33 @@
     },
     {
       "descriptor": {
+        "name": "project.check_profile",
+        "title": "Check the project profile",
+        "description": "Checks the project's recorded profile: that it exists, cites an approving decision, records how each field that applies was settled and keeps each accepted default, and doesn't conflict with the parts, requirements, interfaces, FEA cases or policy. Returns the findings, with the verdict fail when one is an error and pass otherwise. Needs a project with a product record. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectCheckProfileInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProfileCheck",
+        "version": "0.1.0"
+      },
+      "input_schema": "project.check_profile.input.schema.json",
+      "output_schema": "project.check_profile.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "project.open",
         "title": "Open a project",
         "description": "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
@@ -659,6 +686,60 @@
       },
       "input_schema": "project.open.input.schema.json",
       "output_schema": "project.open.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "project.questions",
+        "title": "List the project-start questions",
+        "description": "Returns the project-start questions in order: each one's number and wording, the profile fields its answer fills with each field's default, and whether the question and each field apply to the project's product and parts, with the reason when one doesn't. Needs a project with a product record. Changes nothing.",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": true,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectQuestionsInput",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProfileQuestions",
+        "version": "0.1.0"
+      },
+      "input_schema": "project.questions.input.schema.json",
+      "output_schema": "project.questions.output.schema.json"
+    },
+    {
+      "descriptor": {
+        "name": "project.record_profile",
+        "title": "Record the project profile",
+        "description": "Writes the answers to the project-start questions into design/product.yaml, as flow.profile and storage.sealed_binaries, and an accepted design decision that lists each answer and who gave it, both in one transaction. Every field that applies needs an answer or an accepted default, never both. Without decision, takes the next free DR-###. A second recording replaces the profile under its new decision. Refuses, and writes nothing, for an answer to a field that doesn't apply, a field neither answered nor accepted or both, a decision id that is taken, a product.yaml that changed meanwhile, and one whose edit would drop a comment.",
+        "access": "write",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": false,
+          "open_world": false
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/RecordedProfile",
+        "version": "0.1.0"
+      },
+      "input_schema": "project.record_profile.input.schema.json",
+      "output_schema": "project.record_profile.output.schema.json"
     },
     {
       "descriptor": {
