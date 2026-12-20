@@ -155,12 +155,6 @@ def call(root: Path, tool: str, arguments: Any = None, *, raw: bytes | None = No
     return chain.call(tool, body, context)
 
 
-def finding_codes(result: Envelope) -> list[str]:
-    """The codes of the result's findings, and of the findings of a `project.check_profile` payload."""
-    payload = wire(result).get("payload") or {}
-    return [*codes(result), *(found["code"] for found in payload.get("findings", []))]
-
-
 def wire(result: Envelope) -> dict[str, Any]:
     return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
@@ -470,10 +464,11 @@ def test_project_record_profile_answers_ok_with_the_decision_and_each_asked_entr
 def test_a_recording_that_conflicts_with_the_record_is_written_and_the_check_reports_the_conflict(
     lamp_arm: Path,
 ) -> None:
-    """Spec 005 FR-003 lists the only reasons to refuse a recording: an answer missing or given twice. A conflict of
-    FR-009 is the check's finding, because it depends on the requirements, parts and cases, which change after the
-    recording; the prototype's `record` wrote critique `light` with FEA on too. So critique `light` beside FEA's
-    default (on) is recorded, and the next check fails with `profile.conflict`."""
+    """A conflict of FR-009 is the check's finding, not a reason for the recorder to refuse: FR-003 refuses an answer
+    missing or given twice (and FR-005 a decision id that exists or is malformed), while a conflict depends on the
+    requirements, parts and cases, which change after the recording. The prototype's `record` wrote critique `light`
+    with FEA on too. So critique `light` beside FEA's default (on) is recorded, and the next check fails with
+    `profile.conflict`."""
     recorded = call(lamp_arm, RECORD, answers(critique={"value": "light"}))
 
     assert (recorded.status, codes(recorded)) == (EnvelopeStatus.ok, [])
@@ -692,7 +687,7 @@ def test_profile_tools_on_project() -> None:
     }
     for tool, result in results.items():
         verdict = None if result.verdict is None else result.verdict.value
-        print(f"{tool}: status={result.status.value} verdict={verdict} findings={finding_codes(result)}")  # noqa: T201
+        print(f"{tool}: status={result.status.value} verdict={verdict} findings={codes(result)}")  # noqa: T201
 
     assert results[QUESTIONS].status is EnvelopeStatus.ok
     assert results[RECORD].status in (EnvelopeStatus.ok, EnvelopeStatus.error)
