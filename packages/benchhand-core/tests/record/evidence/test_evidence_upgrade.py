@@ -330,14 +330,14 @@ def test_a_carried_v2_packets_evidence_digest_is_the_one_of_its_bytes(
 def test_a_consistent_packet_earns_its_obligation_status_in_both_forms(
     form: int, migrated_v2: Path, tmp_path: Path
 ) -> None:
-    """The pinned fixture's packet contradicts itself (a fail outcome under a pass result), so assessment
-    refuses it in both forms. With the outcome and the aggregate agreeing, the carried v2 packet, upgraded in
-    memory, and its v3 twin each supply the obligation's status."""
+    """The built fixture's packet is a consistent fail. With the outcome and the aggregate agreeing on a pass, the
+    carried v2 packet, upgraded in memory, and its v3 twin each supply the obligation's status."""
     root = rebuilt(migrated_v2, tmp_path, form)
     result_json = root / SEALED_PACKET / "result.json"
     data = json.loads(result_json.read_text(encoding="utf-8"))
     assert data["record_version"] == form
     data["outcomes"][0]["outcome"] = "pass"
+    data["result"] = "pass"
     result_json.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     seal_check(root / SEALED_PACKET, version_manifest_sha256=_version_sha(root))
     result = dumped(root)
