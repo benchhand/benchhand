@@ -526,11 +526,16 @@ _OWN: Mapping[str, str] = {
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
     "jobs.unknown_job": "no job of that id is known",
     # kernel: the kernel tools and their reuse keys (spec 016)
+    "kernel.geometry_mismatch": "an inspection's input file differs from the sha256 the request gives for it, so the provider refused the inspection",
     "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.input_missing": "an inspection's input file doesn't exist, so the provider refused the inspection",
+    "kernel.input_too_large": "an inspection's input file is over 1 GiB, so the provider refused the inspection without reading it",
+    "kernel.input_unreadable": "an inspection's input file can't be read, isn't a regular file or doesn't read as the shape it should be, so the provider refused the inspection",
     "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
+    "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     # recheck: the recheck of a record against its stamp
@@ -651,6 +656,7 @@ _OWN: Mapping[str, str] = {
     "tool.write_read_only": "a write tool is read-only",
     "chain.audit.failed": "the audit step failed",
     "chain.provenance.failed": "the provenance step failed",
+    "chain.result.already_cut": "a tool body returned a result that already carries the cut's marks, so the result is withheld",
     "chain.result.over_bound": "a result is over its size bound, so the fallback result stands",
     "chain.result.cut_failed": "the cut of a result to its size bound failed, so the call ends with an error and no part of the result",
     "chain.provenance.stamp_saved": "the provenance stamp doesn't fit the fallback result, so it stays in the saved result",
@@ -661,13 +667,19 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 # Registered codes with no emission site that names them. A constant of the chain's findings
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
-# no site names it. A part error the kernel provider sets (`providers/kernel`, outside this package's scan), which
-# reaches the host in a part's result. When one gets a site, take it out of this list.
+# no site names it. A part error or an inspection refusal the kernel provider sets (`providers/kernel`, outside this
+# package's scan), which reaches the host in a part's result or an inspection's output. When one gets a site, take it
+# out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
+        "kernel.geometry_mismatch",
+        "kernel.input_missing",
+        "kernel.input_too_large",
+        "kernel.input_unreadable",
         "kernel.model_failed",
+        "kernel.query_invalid",
         "kernel.step_invalid",
         "provider.input_unsupported",
         "provider.invalid_request",

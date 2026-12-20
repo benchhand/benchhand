@@ -293,7 +293,8 @@ def test_a_case_without_a_manifest_runs_nothing_and_exits_2(capsys: pytest.Captu
 def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
     justfile = (ROOT / "justfile").read_text(encoding="utf-8")
     assert re.search(
-        r"^provider-conformance:\n    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance$",
+        r"^\[positional-arguments\]\nprovider-conformance \*args:\n"
+        r'    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "\$@"$',
         justfile,
         re.MULTILINE,
     )

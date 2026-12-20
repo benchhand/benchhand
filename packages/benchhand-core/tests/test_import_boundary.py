@@ -429,7 +429,9 @@ def test_benchhand_provider_has_no_code_that_loads_a_provider_in_process() -> No
     # The one dynamic import is the package's lazy attribute lookup, which loads only its own submodules.
     assert found == {"__init__.py": ["import_module"]}
     for name in benchhand_provider.__all__:
-        owner = getattr(benchhand_provider, name).__module__
+        value = getattr(benchhand_provider, name)
+        # A constant such as AT_EXIT_SECONDS has no __module__; its lazy-import entry names where it comes from.
+        owner = getattr(value, "__module__", None) or "benchhand_provider" + benchhand_provider._FROM[name]
         assert owner.startswith(("benchhand_provider.", "benchhand_contracts.")), (name, owner)
     with pytest.raises(AttributeError):
         _ = benchhand_provider.load_provider

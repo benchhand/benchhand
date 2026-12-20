@@ -92,6 +92,22 @@ def tool_failed(call: CallState, error: Exception) -> Envelope:
     )
 
 
+def already_cut(call: CallState) -> Envelope:
+    """The error envelope of a tool body whose result already carries the cut's marks (``truncated`` or a
+    ``synthetic`` finding), which only the chain's own cut sets. The result is withheld whole, so a verdict that
+    contradicts the payload the body kept back never reaches the caller."""
+    name = codes.DISPATCH_SUBJECT if call.descriptor is None else call.descriptor.name
+    message = f"The tool {name} returned a result that was already cut; the result is withheld."
+    finding = codes.chain_finding(codes.RESULT_ALREADY_CUT, Severity.error, name, message)
+    return Envelope(
+        status=EnvelopeStatus.error,
+        warm=True,
+        warm_reason=NO_PROVIDER_RAN,
+        findings=[finding],
+        next_actions=[],
+    )
+
+
 def arguments_changed(step: str) -> Envelope:
     """The error envelope of a call whose inbound step ``step`` changed the validated arguments or input in place,
     which FR-067 forbids: the body doesn't run, so no result is credited to arguments it never got (bhn-gs4g4)."""
