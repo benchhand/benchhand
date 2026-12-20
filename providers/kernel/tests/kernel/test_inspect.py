@@ -1,0 +1,573 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``kernel/inspect`` hook (spec 016, FR-034 to FR-038, FR-070; bead bhn-tvyop). Each case drives the real
+provider over the protocol with the real kernel (``just kernel-test cadquery|build123d``), on STEP files this suite
+writes with the provider's own writer. The part geometry comes in the request, as the host sends it from a version's
+snapshot, and the provider reads nothing from the project.
+
+The prototype's ``test_metrics_volumes_and_mass``, ``test_check_measures_each_read_back_shape_once`` and
+``test_check_reads_declarations_from_the_version_snapshot_not_hw`` are ported by name. Then each operation, the strict
+Boolean report, the not-applicable reason and the findings for an input the provider can't use. After every operation
+the project and the snapshot hold the same bytes."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import pytest
+from _builds import SUITE
+from benchhand_kernel import inspection, measure, step
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
+from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
+from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt
+from provider_driver import Result, provider
+
+IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
+BASE_V = 7434.513322353837  # 20 x 20 x 20 with a through bore of diameter 6: 8000 - 180 pi
+ARM_V = 1858.6283305884592  # 20 x 20 x 5, 20 above the base, with a bore of diameter 6: 2000 - 45 pi
+BASE, ARM = "TST-0001", "TST-0002"
+
+
+def box(low: tuple[float, float, float], size: tuple[float, float, float]) -> Any:
+    return BRepPrimAPI_MakeBox(gp_Pnt(*low), *size).Shape()
+
+
+def bored(shape: Any, z: float, height: float) -> Any:
+    """``shape`` with a bore of diameter 6 about the z axis, from ``z`` up by ``height``."""
+    bore = BRepPrimAPI_MakeCylinder(gp_Ax2(gp_Pnt(0, 0, z), gp_Dir(0, 0, 1)), 3.0, height).Shape()
+    return BRepAlgoAPI_Cut(shape, bore).Shape()
+
+
+def base_block() -> Any:
+    return bored(box((-10, -10, 0), (20, 20, 20)), -1, 22)
+
+
+def swing_arm() -> Any:
+    return bored(box((-10, -10, 20), (20, 20, 5)), 19, 7)
+
+
+class World:
+    """A project folder, a version's snapshot folder beside it, and the provider that serves both."""
+
+    def __init__(self, base: Path) -> None:
+        self.base = base
+        self.project = base / "project"
+        self.snapshot = base / "snapshot"
+        for folder in (self.project, self.snapshot, base / "tmp"):
+            folder.mkdir()
+        self.runs = 0
+
+    def part(self, pn: str, shape: Any) -> dict[str, Any]:
+        """The ``PartGeometry`` of ``shape`` written into the snapshot, as the host sends it."""
+        path = self.snapshot / f"{pn}.step"
+        step.write_step(shape, f"{pn} part", path)
+        return self.entry(pn, path)
+
+    def entry(self, pn: str, path: Path) -> dict[str, Any]:
+        glb = self.snapshot / f"{pn}.glb"
+        glb.write_bytes(b"glTF")  # carried by the request; no inspection reads it
+        return {
+            "pn": pn,
+            "step": {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()},
+            "glb": {"path": str(glb), "sha256": hashlib.sha256(b"glTF").hexdigest()},
+            "source": "built",
+        }
+
+    def files(self) -> dict[str, str]:
+        """Every file of the project and the snapshot with its sha256: the record, as far as a test can see it."""
+        found = {}
+        for root in (self.project, self.snapshot):
+            for path in sorted(root.rglob("*")):
+                if path.is_file():
+                    found[str(path)] = hashlib.sha256(path.read_bytes()).hexdigest()
+        return found
+
+    def inspect(self, request: dict[str, Any]) -> Result:
+        """One request, in a provider of its own, with the record checked against change."""
+        before = self.files()
+        self.runs += 1
+        with provider(self.project, self.base / "tmp") as host:
+            result = host.inspect(self.base / f"out-{self.runs}", request)
+        assert self.files() == before, "an inspection changed the record"
+        return result
+
+    def values(self, request: dict[str, Any]) -> dict[str, Any]:
+        output = self.inspect(request).result["output"]
+        assert output["operation"] == request["operation"]
+        assert output["kernel"]["name"] == SUITE
+        return output["values"]
+
+    def out(self) -> Path:
+        """The out folder of the last request."""
+        return self.base / f"out-{self.runs}"
+
+    def out_path(self, name: str) -> Path:
+        """``name`` in the out folder of the next request, which the host makes before it sends one."""
+        folder = self.base / f"out-{self.runs + 1}"
+        folder.mkdir(exist_ok=True)
+        return folder / name
+
+
+@pytest.fixture
+def world(tmp_path: Path) -> World:
+    return World(tmp_path)
+
+
+@pytest.fixture
+def twoarm(world: World) -> list[dict[str, Any]]:
+    return [world.part(BASE, base_block()), world.part(ARM, swing_arm())]
+
+
+def test_metrics_volumes_and_mass(world: World, twoarm: list[dict[str, Any]]) -> None:
+    values = world.values(
+        {
+            "operation": "mass_props",
+            "geometry": twoarm,
+            "densities": [{"pn": BASE, "gPerCm3": 1.27}, {"pn": ARM, "gPerCm3": 2.70}],
+        }
+    )
+    base, arm = values["parts"]
+    assert (base["pn"], arm["pn"]) == (BASE, ARM)
+    assert base["volume_mm3"] == pytest.approx(BASE_V, abs=1e-4)
+    assert arm["volume_mm3"] == pytest.approx(ARM_V, abs=1e-4)
+    assert base["mass_g"] == pytest.approx(9.441831919389372, abs=1e-6)
+    assert arm["mass_g"] == pytest.approx(5.01829649258884, abs=1e-6)
+    assert base["centre_mm"] == pytest.approx([0.0, 0.0, 10.0], abs=1e-6)
+    assert arm["centre_mm"] == pytest.approx([0.0, 0.0, 22.5], abs=1e-6)
+    parts = world.values({"operation": "inspect", "geometry": twoarm})["parts"]
+    assert [(each["pn"], each["solids"], each["valid"], each["faces"]) for each in parts] == [
+        (BASE, 1, True, 7),
+        (ARM, 1, True, 7),
+    ]
+    assert parts[1]["bounds_mm"]["min"] == pytest.approx([-10.0, -10.0, 20.0], abs=1e-6)
+    assert parts[1]["bounds_mm"]["max"] == pytest.approx([10.0, 10.0, 25.0], abs=1e-6)
+
+
+def test_a_part_without_a_density_has_no_mass(world: World, twoarm: list[dict[str, Any]]) -> None:
+    values = world.values(
+        {"operation": "mass_props", "geometry": twoarm, "densities": [{"pn": ARM, "gPerCm3": 2.70}]}
+    )
+    assert [("mass_g" in each) for each in values["parts"]] == [False, True]
+
+
+def test_mass_props_of_named_parts_measures_only_those(world: World, twoarm: list[dict[str, Any]]) -> None:
+    values = world.values({"operation": "mass_props", "geometry": twoarm, "parts": [ARM]})
+    assert [each["pn"] for each in values["parts"]] == [ARM]
+
+
+class Counted:
+    """A stand-in for a measurement that keeps each shape it was given and gives the real answer."""
+
+    def __init__(self, real: Any) -> None:
+        self.real = real
+        self.shapes: list[Any] = []
+
+    def __call__(self, shape: Any) -> Any:
+        self.shapes.append(shape)
+        return self.real(shape)
+
+    @property
+    def repeated(self) -> int:
+        return sum(
+            1 for i, one in enumerate(self.shapes) if any(one.IsSame(each) for each in self.shapes[:i])
+        )
+
+
+def test_check_measures_each_read_back_shape_once(
+    world: World, twoarm: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The box and the volume of a read-back part are OCCT passes over the whole B-rep: an inspection that names a
+    part twice reads and measures it once."""
+    bounds, mass = Counted(measure.bounds_of), Counted(measure.mass_of)
+    monkeypatch.setattr(measure, "bounds_of", bounds)
+    monkeypatch.setattr(measure, "mass_of", mass)
+    names = [BASE, ARM, BASE, ARM, BASE]
+    inspection.op_inspect(
+        inspection.KernelInspectPartsInput.model_validate(
+            {"operation": "inspect", "geometry": twoarm, "parts": names}
+        ),
+        world.base / "tmp",
+    )
+    inspection.op_mass_props(
+        inspection.KernelMassPropsInput.model_validate(
+            {"operation": "mass_props", "geometry": twoarm, "parts": names}
+        ),
+        world.base / "tmp",
+    )
+    for counted in (bounds, mass):
+        assert len(counted.shapes) == 2
+        assert counted.repeated == 0
+
+
+def test_check_reads_declarations_from_the_version_snapshot_not_hw(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    """The working tree changes after the version was sealed: its part file holds a bigger block and its
+    interfaces declare the pair. The request carries the snapshot's geometry, densities and pairs, and the answers are
+    the snapshot's."""
+    (world.project / "parts").mkdir()
+    step.write_step(
+        box((-50, -50, 0), (100, 100, 100)), f"{BASE} part", world.project / "parts" / f"{BASE}.step"
+    )
+    (world.project / "interfaces.yaml").write_text(f"joints:\n  - pair: [{BASE}, {ARM}]\n", encoding="utf-8")
+    (world.project / "materials.yaml").write_text(f"{BASE}: {{density: 9.0}}\n", encoding="utf-8")
+    mass = world.values(
+        {
+            "operation": "mass_props",
+            "geometry": twoarm,
+            "parts": [BASE],
+            "densities": [{"pn": BASE, "gPerCm3": 1.27}],
+        }
+    )["parts"][0]
+    assert mass["volume_mm3"] == pytest.approx(BASE_V, abs=1e-4)
+    assert mass["mass_g"] == pytest.approx(9.441831919389372, abs=1e-6)
+    moved = IDENTITY.copy()
+    moved[11] = 18.0  # the arm, sunk 2 mm into the base
+    declared = world.values(
+        {
+            "operation": "interference",
+            "geometry": twoarm,
+            "occurrences": [
+                {"occurrence": "base", "pn": BASE, "placement": IDENTITY},
+                {"occurrence": "arm", "pn": ARM, "placement": moved},
+            ],
+            "pairs": [],
+        }
+    )
+    assert declared == {"pairs": []}
+
+
+def test_measure_gives_the_exact_distance_between_parts_faces_and_points(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    far = [world.part("TST-0003", box((30, 0, 0), (10, 10, 10)))]
+    geometry = [*twoarm, *far]
+    part_to_part = world.values(
+        {"operation": "measure", "geometry": geometry, "from": {"pn": BASE}, "to": {"pn": "TST-0003"}}
+    )
+    assert part_to_part == {"distance_mm": pytest.approx(20.0, abs=1e-9), "method": "exact"}
+    point = world.values(
+        {
+            "operation": "measure",
+            "geometry": geometry,
+            "from": {"pn": "TST-0003"},
+            "to": {"point": [30, 0, 17]},
+        }
+    )
+    assert point["distance_mm"] == pytest.approx(7.0, abs=1e-9)
+    each_face = [
+        world.values(
+            {
+                "operation": "measure",
+                "geometry": far,
+                "from": {"pn": "TST-0003", "face": face},
+                "to": {"point": [35, 5, 25]},
+            }
+        )["distance_mm"]
+        for face in range(6)
+    ]
+    assert sorted(each_face) == pytest.approx([15.0] + [15.811388300841896] * 4 + [25.0], abs=1e-9)
+
+
+def test_a_section_gives_the_cut_area_and_perimeter_and_writes_its_drawing(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    request = {
+        "operation": "section",
+        "geometry": twoarm,
+        "parts": [BASE],
+        "plane": {"origin": [0, 0, 10], "normal": [0, 0, 1]},
+        "svg": str(world.out_path("section.svg")),
+    }
+    result = world.inspect(request)
+    values = result.result["output"]["values"]
+    assert values["area_mm2"] == pytest.approx(371.72566611769184, abs=1e-6)
+    assert values["perimeter_mm"] == pytest.approx(98.84955592153875, abs=1e-6)
+    assert values["svg"] == request["svg"]
+    text = Path(request["svg"]).read_text(encoding="utf-8")
+    assert text.startswith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 20 20"')
+    assert text.count("<path") == 5  # the four sides of the square and the bore
+    assert [(each["role"], each["mediaType"]) for each in result.result["artifacts"]] == [
+        ("section", "image/svg+xml")
+    ]
+
+
+def test_a_plane_that_misses_the_parts_gives_no_area(world: World, twoarm: list[dict[str, Any]]) -> None:
+    values = world.values(
+        {"operation": "section", "geometry": twoarm, "plane": {"origin": [0, 0, 60], "normal": [0, 0, 1]}}
+    )
+    assert values == {"area_mm2": 0.0, "perimeter_mm": 0.0}
+
+
+def test_interference_gives_the_overlap_volume_of_each_pair(world: World) -> None:
+    cube = world.part("TST-0001", box((0, 0, 0), (10, 10, 10)))
+    sunk = IDENTITY.copy()
+    sunk[11] = 9.99  # a 0.01 mm sliver: 10 x 10 x 0.01 mm3
+    touching = IDENTITY.copy()
+    touching[11] = 10.0
+    apart = IDENTITY.copy()
+    apart[3] = 40.0
+    occurrences = [
+        {"occurrence": "one", "pn": "TST-0001", "placement": IDENTITY},
+        {"occurrence": "two", "pn": "TST-0001", "placement": sunk},
+        {"occurrence": "three", "pn": "TST-0001", "placement": apart},
+        {"occurrence": "four", "pn": "TST-0001", "placement": touching},
+    ]
+    every = world.values({"operation": "interference", "geometry": [cube], "occurrences": occurrences})
+    assert [(each["a"], each["b"]) for each in every["pairs"]] == [("one", "two"), ("two", "four")]
+    assert every["pairs"][0]["overlap_mm3"] == pytest.approx(1.0, rel=1e-6)
+    named = world.values(
+        {
+            "operation": "interference",
+            "geometry": [cube],
+            "occurrences": occurrences,
+            "pairs": [{"a": "one", "b": "three"}, {"a": "one", "b": "four"}],
+        }
+    )
+    assert named["pairs"] == [
+        {"a": "one", "b": "three", "overlap_mm3": 0.0},
+        {"a": "one", "b": "four", "overlap_mm3": 0.0},
+    ]
+
+
+def test_an_interference_of_half_a_block_gives_its_volume(world: World) -> None:
+    cube = world.part("TST-0001", box((0, 0, 0), (10, 10, 10)))
+    half = IDENTITY.copy()
+    half[3] = 5.0
+    values = world.values(
+        {
+            "operation": "interference",
+            "geometry": [cube],
+            "occurrences": [
+                {"occurrence": "a", "pn": "TST-0001", "placement": IDENTITY},
+                {"occurrence": "b", "pn": "TST-0001", "placement": half},
+            ],
+        }
+    )
+    assert values["pairs"][0]["overlap_mm3"] == pytest.approx(500.0, rel=1e-9)
+
+
+def _two_overlapping_blocks() -> Any:
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Compound  # noqa: PLC0415
+
+    whole, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(whole)
+    builder.Add(whole, box((0, 0, 0), (10, 10, 10)))
+    builder.Add(whole, box((5, 0, 0), (10, 10, 10)))
+    return whole
+
+
+def _keys(value: Any) -> set[str]:
+    if isinstance(value, dict):
+        return set(value) | {key for each in value.values() for key in _keys(each)}
+    if isinstance(value, list):
+        return {key for each in value for key in _keys(each)}
+    return set()
+
+
+def test_the_strict_boolean_check_reports_a_failure_and_never_gates(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    bad = world.part("TST-0009", _two_overlapping_blocks())
+    result = world.inspect({"operation": "inspect", "geometry": [*twoarm, bad]})
+    output = result.result["output"]
+    good, _, failed = output["values"]["parts"]
+    assert good["strict_boolean"] == {"status": "pass", "failures": []}
+    assert failed["strict_boolean"]["status"] == "fail"
+    assert failed["strict_boolean"]["failures"][0].startswith("SelfIntersect: ")
+    assert set(failed) == {"pn", "valid", "solids", "faces", "bounds_mm", "strict_boolean"}
+    assert set(failed["strict_boolean"]) == {"status", "failures"}
+    assert result.result["coverage"]["status"] == "pass", (
+        "a failing strict check never refuses the inspection"
+    )
+    assert not _keys(output) & {"verdict", "passed", "ok", "blocking", "findings"}
+
+
+def test_a_part_with_no_solid_gets_its_measurements_and_a_not_applicable_reason(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    sheet = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 10, 0, 10).Face()
+    result = world.inspect({"operation": "inspect", "geometry": [twoarm[0], world.part("TST-0008", sheet)]})
+    part = result.result["output"]["values"]["parts"][1]
+    assert (part["solids"], part["faces"]) == (0, 1)
+    assert part["strict_boolean"] == {"status": "not_run", "failures": []}
+    assert part["bounds_mm"]["max"] == pytest.approx([10.0, 10.0, 0.0], abs=1e-6)
+    assert result.result["coverage"] == {
+        "status": "pass",
+        "reason": "the strict Boolean check is not applicable to TST-0008: no solid to check",
+    }
+
+
+class StepFile:
+    """A synthetic STEP file outside the record: a 10 mm cube, its sha256 and its path."""
+
+    def __init__(self, folder: Path) -> None:
+        self.path = folder / "study.step"
+        step.write_step(box((0, 0, 0), (10, 10, 10)), "study", self.path)
+        self.ref = {"path": str(self.path), "sha256": hashlib.sha256(self.path.read_bytes()).hexdigest()}
+
+    def query(self, select: dict[str, Any]) -> dict[str, Any]:
+        return {"operation": "step_query", "step": self.ref, "select": select}
+
+
+@pytest.fixture
+def study(world: World) -> StepFile:
+    folder = world.base / "study"
+    folder.mkdir()
+    return StepFile(folder)
+
+
+def test_a_step_query_gives_the_files_faces(world: World, study: StepFile) -> None:
+    assert world.values(study.query({"kind": "faces"})) == {"faces": 6}
+
+
+def test_a_step_query_gives_the_files_bounds(world: World, study: StepFile) -> None:
+    values = world.values(study.query({"kind": "bounds"}))
+    assert values["bounds_mm"]["min"] == pytest.approx([0.0, 0.0, 0.0], abs=1e-6)
+    assert values["bounds_mm"]["max"] == pytest.approx([10.0, 10.0, 10.0], abs=1e-6)
+
+
+def test_a_step_distance_query_with_explicit_targets_returns_its_distance(
+    world: World, study: StepFile
+) -> None:
+    between_points = world.values(
+        study.query({"kind": "distance", "from": {"point": [0, 0, 0]}, "to": {"point": [3, 4, 0]}})
+    )
+    assert between_points == {"distance_mm": pytest.approx(5.0, abs=1e-9)}
+    to_faces = sorted(
+        world.values(study.query({"kind": "distance", "from": {"face": face}, "to": {"point": [5, 5, 25]}}))[
+            "distance_mm"
+        ]
+        for face in range(6)
+    )
+    assert to_faces == pytest.approx([15.0, 15.811388300841896] + [15.811388300841896] * 3 + [25.0], abs=1e-9)
+    face_to_face = sorted(
+        world.values(study.query({"kind": "distance", "from": {"face": 0}, "to": {"face": face}}))[
+            "distance_mm"
+        ]
+        for face in range(6)
+    )
+    assert face_to_face == pytest.approx([0.0, 0.0, 0.0, 0.0, 0.0, 10.0], abs=1e-9)
+
+
+def _refused(result: Result, operation: str) -> dict[str, str]:
+    output = result.result["output"]
+    assert output["operation"] == operation
+    assert set(output) == {"operation", "kernel", "invalid"}, "one finding, no value"
+    assert result.result["coverage"]["status"] == "fail"
+    return output["invalid"]
+
+
+def test_a_malformed_query_gives_one_named_finding(world: World, study: StepFile) -> None:
+    missing = _refused(
+        world.inspect(study.query({"kind": "distance", "from": {"face": 6}, "to": {"face": 0}})), "step_query"
+    )
+    assert missing == {"code": "kernel.query_invalid", "message": "the STEP file has no face 6, it has 6"}
+    zero = {"operation": "section", "geometry": [], "plane": {"origin": [0, 0, 0], "normal": [0, 0, 0]}}
+    part = world.part("TST-0001", box((0, 0, 0), (1, 1, 1)))
+    zero["geometry"] = [part]
+    assert _refused(world.inspect(zero), "section") == {
+        "code": "kernel.query_invalid",
+        "message": "the plane's normal is zero",
+    }
+    unknown = {"operation": "mass_props", "geometry": [part], "parts": ["TST-0404"]}
+    assert _refused(world.inspect(unknown), "mass_props") == {
+        "code": "kernel.query_invalid",
+        "message": "the request has no geometry for TST-0404",
+    }
+    skewed = IDENTITY.copy()
+    skewed[12] = 1.0
+    bad = {
+        "operation": "interference",
+        "geometry": [part],
+        "occurrences": [
+            {"occurrence": "a", "pn": "TST-0001", "placement": IDENTITY},
+            {"occurrence": "b", "pn": "TST-0001", "placement": skewed},
+        ],
+    }
+    assert _refused(world.inspect(bad), "interference") == {
+        "code": "kernel.query_invalid",
+        "message": "the placement of b: the last row of a placement is 0 0 0 1",
+    }
+
+
+def test_a_step_that_is_not_a_regular_file_gives_its_named_finding(world: World, study: StepFile) -> None:
+    folder = world.base / "a-folder.step"
+    folder.mkdir()
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(folder), "sha256": study.ref["sha256"]}
+    finding = _refused(world.inspect(request), "step_query")
+    assert finding == {
+        "code": "kernel.input_unreadable",
+        "message": "the STEP file (a-folder.step) is not a regular file",
+    }
+
+
+def test_an_oversized_step_gives_its_named_finding(world: World, study: StepFile) -> None:
+    huge = world.base / "huge.step"
+    with huge.open("wb") as handle:
+        handle.truncate(inspection.MAX_INPUT_BYTES + 1)  # a sparse file: no disk is used
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(huge), "sha256": "0" * 64}
+    finding = _refused(world.inspect(request), "step_query")
+    assert finding == {
+        "code": "kernel.input_too_large",
+        "message": f"the STEP file (huge.step) is over {inspection.MAX_INPUT_BYTES} bytes",
+    }
+
+
+def test_a_missing_step_and_a_step_that_differs_from_its_digest_give_their_named_findings(
+    world: World, study: StepFile
+) -> None:
+    request = study.query({"kind": "faces"})
+    request["step"] = {"path": str(world.base / "gone.step"), "sha256": study.ref["sha256"]}
+    assert _refused(world.inspect(request), "step_query")["code"] == "kernel.input_missing"
+    request["step"] = {"path": str(study.path), "sha256": "1" * 64}
+    assert _refused(world.inspect(request), "step_query") == {
+        "code": "kernel.geometry_mismatch",
+        "message": "the STEP file (study.step) differs from its sha256",
+    }
+
+
+def test_a_part_whose_snapshot_file_changed_gives_a_geometry_mismatch(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    Path(twoarm[0]["step"]["path"]).write_bytes(Path(twoarm[1]["step"]["path"]).read_bytes())
+    request = {"operation": "mass_props", "geometry": twoarm}
+    assert world.inspect(request).result["output"]["invalid"] == {
+        "code": "kernel.geometry_mismatch",
+        "message": f"the STEP of {BASE} ({BASE}.step) differs from its sha256",
+    }
+
+
+def test_the_provider_leaves_no_scratch_in_its_out_dir(world: World, study: StepFile) -> None:
+    world.values(study.query({"kind": "faces"}))
+    assert sorted(path.name for path in world.out().iterdir()) == []
+
+
+def test_a_step_query_reads_the_verified_bytes_and_not_the_path(
+    world: World, study: StepFile, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The reader is given a copy under the request's scratch, never the path the request named."""
+    seen: list[Path] = []
+    real = step.read_shapes
+
+    def spy(path: Path) -> Any:
+        seen.append(path)
+        return real(path)
+
+    monkeypatch.setattr(step, "read_shapes", spy)
+    request = inspection.KernelStepQueryInput.model_validate(study.query({"kind": "faces"}))
+    out = world.base / "spy"
+    with inspection.scratch(out) as work:
+        inspection.op_step_query(request, work)
+    assert [(path.parent.parent, path.read_bytes() if path.exists() else b"") for path in seen] == [
+        (out / "scratch", b"")
+    ]
+    assert seen[0] != study.path

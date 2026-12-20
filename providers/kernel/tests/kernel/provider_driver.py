@@ -110,6 +110,12 @@ class Host:
         params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
         return self._call("kernel/build", params)
 
+    def inspect(self, out_dir: Path, input_value: dict[str, Any]) -> Result:
+        """A ``kernel/inspect`` request of the operation ``input_value`` holds."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        params = messages.hook_params("kernel/inspect", str(self.project_root), str(out_dir), input_value)
+        return self._call("kernel/inspect", params)
+
     def close(self) -> None:
         with contextlib.suppress(OSError):
             assert self.process.stdin is not None

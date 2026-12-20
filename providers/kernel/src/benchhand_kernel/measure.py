@@ -1,0 +1,300 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The OCCT measurements behind ``kernel/inspect`` (spec 016, FR-034, FR-036, FR-037).
+
+Every function takes OCCT ``TopoDS_Shape`` values, which both kernels carry as ``OCP``, and gives plain numbers, so
+one set of functions serves CadQuery and build123d. Each imports OCCT when called, so this module imports in an
+environment without a kernel. A measurement is a value with its unit in its name and never a verdict over a part.
+
+- **Face index.** A face is named by its B-rep index: the position, counted from 0, of the face in the order
+  ``TopExp.MapShapes_s`` gives the shape's faces. The order is OCCT's, and it is the same for the same STEP bytes.
+- **Distance.** The exact minimum distance between two shapes' boundaries, from ``BRepExtrema_DistShapeShape``. A point
+  inside a solid is as far from it as from its nearest face.
+- **Section.** A plane's common area with the shape, so a plane through a bore leaves the bore out.
+- **Strict Boolean check.** OCCT's ``BOPAlgo_ArgumentAnalyzer`` with every mode on, run on the shape as one Boolean
+  argument. It reports what it finds and gates nothing."""
+
+from __future__ import annotations
+
+import math
+from collections import Counter
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any
+
+Vector = tuple[float, float, float]
+Bounds = tuple[Vector, Vector]
+
+CURVE_DEFLECTION_MM = 0.01
+"""How far a section drawing's polyline may stray from an edge."""
+OVERLAP_EPSILON_MM3 = 1e-6
+"""The overlap below which two parts are touching, not overlapping."""
+
+
+class MeasureError(Exception):
+    """OCCT couldn't give a measurement the request asked for, such as a Boolean it stopped."""
+
+
+@dataclass(frozen=True)
+class Mass:
+    """A shape's volume and its centre of mass."""
+
+    volume_mm3: float
+    centre_mm: Vector
+
+
+@dataclass(frozen=True)
+class Section:
+    """What a plane cuts from some shapes: the total area and perimeter, and each cut edge as a polyline in the plane's
+    own two axes (x to the right, y up), for the drawing."""
+
+    area_mm2: float
+    perimeter_mm: float
+    polylines: tuple[tuple[tuple[float, float], ...], ...]
+
+
+def shape_map() -> Any:
+    """A new indexed map of shapes: OCP 7.9 names it in ``TopTools``, OCP 8 in ``collections``."""
+    try:
+        from OCP.TopTools import TopTools_IndexedMapOfShape  # type: ignore[attr-defined]  # noqa: PLC0415
+
+        return TopTools_IndexedMapOfShape()
+    except ImportError:
+        from OCP.collections import IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher  # type: ignore[attr-defined]  # noqa: PLC0415
+
+        return IndexedMap_TopoDS_Shape_TopTools_ShapeMapHasher()
+
+
+def _sub_shapes(shape: Any, kind: Any) -> Any:
+    from OCP.TopExp import TopExp  # noqa: PLC0415
+
+    found = shape_map()
+    TopExp.MapShapes_s(shape, kind, found)
+    return found
+
+
+def count_solids(shape: Any) -> int:
+    from OCP.TopAbs import TopAbs_SOLID  # noqa: PLC0415
+
+    return int(_sub_shapes(shape, TopAbs_SOLID).Extent())
+
+
+def count_faces(shape: Any) -> int:
+    from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+
+    return int(_sub_shapes(shape, TopAbs_FACE).Extent())
+
+
+def face_at(shape: Any, index: int) -> Any | None:
+    """The face at B-rep ``index`` of ``shape``, or None when the shape has fewer faces."""
+    from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+
+    faces = _sub_shapes(shape, TopAbs_FACE)
+    return faces.FindKey(index + 1) if 0 <= index < faces.Extent() else None
+
+
+def is_valid(shape: Any) -> bool:
+    from OCP.BRepCheck import BRepCheck_Analyzer  # noqa: PLC0415
+
+    return bool(BRepCheck_Analyzer(shape).IsValid())
+
+
+def bounds_of(shape: Any) -> Bounds:
+    """The tight axis-aligned bounds of ``shape``, in mm."""
+    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
+    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+
+    box = Bnd_Box()
+    BRepBndLib.AddOptimal_s(shape, box, True, False)
+    low, high = box.CornerMin(), box.CornerMax()
+    return (low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z())
+
+
+def mass_of(shape: Any) -> Mass:
+    """The volume of ``shape`` and its centre of mass."""
+    from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
+    from OCP.GProp import GProp_GProps  # noqa: PLC0415
+
+    properties = GProp_GProps()
+    BRepGProp.VolumeProperties_s(shape, properties)
+    centre = properties.CentreOfMass()
+    return Mass(float(properties.Mass()), (centre.X(), centre.Y(), centre.Z()))
+
+
+def vertex(point: Sequence[float]) -> Any:
+    """A vertex at ``point``, for a distance to a point."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeVertex  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+
+    return BRepBuilderAPI_MakeVertex(gp_Pnt(*point)).Vertex()
+
+
+def distance(one: Any, other: Any) -> float:
+    """The exact distance between two shapes, in mm."""
+    from OCP.BRepExtrema import BRepExtrema_DistShapeShape  # noqa: PLC0415
+
+    found = BRepExtrema_DistShapeShape(one, other)
+    if not found.IsDone():
+        raise MeasureError("OCCT couldn't measure the distance")
+    return float(found.Value())
+
+
+def compound(shapes: Sequence[Any]) -> Any:
+    """One shape that holds ``shapes``, or the shape itself when there is one."""
+    from OCP.BRep import BRep_Builder  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS_Compound  # noqa: PLC0415
+
+    if len(shapes) == 1:
+        return shapes[0]
+    whole, builder = TopoDS_Compound(), BRep_Builder()
+    builder.MakeCompound(whole)
+    for each in shapes:
+        builder.Add(whole, each)
+    return whole
+
+
+def placed(shape: Any, matrix: Sequence[float]) -> Any:
+    """``shape`` moved by a 4 by 4 row-major ``matrix``. ``ValueError`` when the matrix isn't a placement: its last row
+    isn't ``0 0 0 1``, or OCCT refuses its rotation."""
+    from OCP.gp import gp_Trsf  # noqa: PLC0415
+    from OCP.Standard import Standard_Failure  # noqa: PLC0415
+    from OCP.TopLoc import TopLoc_Location  # noqa: PLC0415
+
+    if list(matrix[12:]) != [0.0, 0.0, 0.0, 1.0]:
+        raise ValueError("the last row of a placement is 0 0 0 1")
+    transform = gp_Trsf()
+    try:
+        transform.SetValues(*matrix[:12])
+    except Standard_Failure as failure:
+        raise ValueError(f"OCCT refuses the placement: {failure}") from failure
+    return shape.Moved(TopLoc_Location(transform))
+
+
+def overlap_mm3(one: Any, other: Any) -> float:
+    """The volume the two shapes share, 0 when their bounds are apart."""
+    from OCP.Bnd import Bnd_Box  # noqa: PLC0415
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
+    from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
+
+    boxes = (Bnd_Box(), Bnd_Box())
+    for box, shape in zip(boxes, (one, other), strict=True):
+        BRepBndLib.Add_s(shape, box)
+    if boxes[0].IsOut(boxes[1]):
+        return 0.0
+    common = BRepAlgoAPI_Common(one, other)
+    if not common.IsDone():
+        raise MeasureError("OCCT couldn't intersect the two shapes")
+    return mass_of(common.Shape()).volume_mm3
+
+
+def _plane_frame(origin: Sequence[float], normal: Sequence[float]) -> Any:
+    from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt  # noqa: PLC0415
+
+    return gp_Ax3(gp_Pnt(*origin), gp_Dir(*normal))
+
+
+def _plane_face(frame: Any, shapes: Sequence[Any]) -> Any:
+    """A square face of the plane, large enough to cover every shape."""
+    from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace  # noqa: PLC0415
+    from OCP.gp import gp_Pln  # noqa: PLC0415
+
+    origin = frame.Location()
+    reach = 1.0
+    for shape in shapes:
+        low, high = bounds_of(shape)
+        for x in (low[0], high[0]):
+            for y in (low[1], high[1]):
+                for z in (low[2], high[2]):
+                    reach = max(reach, math.dist((x, y, z), (origin.X(), origin.Y(), origin.Z())) + 1.0)
+    return BRepBuilderAPI_MakeFace(gp_Pln(frame), -reach, reach, -reach, reach).Face()
+
+
+def _edges(shape: Any) -> list[Any]:
+    from OCP.TopAbs import TopAbs_EDGE  # noqa: PLC0415
+
+    found = _sub_shapes(shape, TopAbs_EDGE)
+    return [found.FindKey(i) for i in range(1, found.Extent() + 1)]
+
+
+def _edge(shape: Any) -> Any:
+    """``shape`` as a ``TopoDS_Edge``: OCP 7.9 names the cast ``Edge_s``, OCP 8 ``Edge``."""
+    from OCP.TopoDS import TopoDS  # noqa: PLC0415
+
+    cast = getattr(TopoDS, "Edge_s", None) or TopoDS.Edge
+    return cast(shape)
+
+
+def _polyline(edge: Any, frame: Any) -> tuple[tuple[float, float], ...]:
+    """One edge as points in the plane's own axes."""
+    from OCP.BRepAdaptor import BRepAdaptor_Curve  # noqa: PLC0415
+    from OCP.GCPnts import GCPnts_QuasiUniformDeflection  # noqa: PLC0415
+
+    curve = BRepAdaptor_Curve(_edge(edge))
+    points = GCPnts_QuasiUniformDeflection(curve, CURVE_DEFLECTION_MM)
+    x, y, origin = frame.XDirection(), frame.YDirection(), frame.Location()
+    found = []
+    for number in range(1, points.NbPoints() + 1):
+        point = points.Value(number)
+        dx, dy, dz = point.X() - origin.X(), point.Y() - origin.Y(), point.Z() - origin.Z()
+        found.append((dx * x.X() + dy * x.Y() + dz * x.Z(), dx * y.X() + dy * y.Y() + dz * y.Z()))
+    return tuple(found)
+
+
+def section(shapes: Sequence[Any], origin: Sequence[float], normal: Sequence[float]) -> Section:
+    """What the plane through ``origin`` with ``normal`` cuts from ``shapes``: area, perimeter and the cut's edges.
+    ``ValueError`` for a zero normal."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common  # noqa: PLC0415
+    from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
+    from OCP.GProp import GProp_GProps  # noqa: PLC0415
+
+    if math.hypot(*normal) == 0.0:
+        raise ValueError("the plane's normal is zero")
+    frame = _plane_frame(origin, normal)
+    face = _plane_face(frame, shapes)
+    area = perimeter = 0.0
+    lines: list[tuple[tuple[float, float], ...]] = []
+    for shape in shapes:
+        common = BRepAlgoAPI_Common(face, shape)
+        if not common.IsDone():
+            raise MeasureError("OCCT couldn't cut the shape with the plane")
+        cut = common.Shape()
+        surface, outline = GProp_GProps(), GProp_GProps()
+        BRepGProp.SurfaceProperties_s(cut, surface)
+        BRepGProp.LinearProperties_s(cut, outline)
+        area += surface.Mass()
+        perimeter += outline.Mass()
+        lines.extend(_polyline(edge, frame) for edge in _edges(cut))
+    return Section(area, perimeter, tuple(lines))
+
+
+def strict_boolean(shape: Any) -> tuple[str, list[str]]:
+    """OCCT's strict Boolean argument check of ``shape``: ``("pass", [])``, ``("fail", failures)`` with one line per
+    kind of fault and how many it found, or ``("not_run", [])`` for a shape with no solid, which no Boolean takes as
+    an argument to check."""
+    from OCP.BOPAlgo import BOPAlgo_ArgumentAnalyzer  # noqa: PLC0415
+
+    if count_solids(shape) == 0:
+        return "not_run", []
+    analyzer = BOPAlgo_ArgumentAnalyzer()
+    analyzer.SetShape1(shape)
+    for mode in (
+        "ArgumentTypeMode",
+        "SelfInterMode",
+        "SmallEdgeMode",
+        "RebuildFaceMode",
+        "TangentMode",
+        "MergeVertexMode",
+        "MergeEdgeMode",
+        "ContinuityMode",
+        "CurveOnSurfaceMode",
+    ):
+        setattr(analyzer, mode, True)
+    analyzer.Perform()
+    if not analyzer.HasFaulty():
+        return "pass", []
+    found = Counter(
+        result.GetCheckStatus().name.removeprefix("BOPAlgo_") for result in analyzer.GetCheckResult()
+    )
+    return "fail", [f"{name}: {number} found" for name, number in sorted(found.items())]
