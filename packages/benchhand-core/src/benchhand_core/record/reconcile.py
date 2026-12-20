@@ -13,8 +13,10 @@ cycle or repeated final-assembly marker, and no occurrence's chain stops short o
 occurrence, the template's implicit placeholder included, names a part record (validate leaves a placeholder with no
 part record to `record.no_parts`); the BOM has a row that names a part record; every part number a product or kit
 occurrence places has a BOM row; every BOM row names a part or an assembly, states what its part record states and
-counts what assembly.yaml places (`bom.check`); and every BOM row that names a part record is placed by a product or
-kit occurrence. An assembly that places nothing reconciles only for a product that is one bought part, which the BOM
+counts what assembly.yaml places (`bom.check`); and every BOM row names a part record that a product or kit
+occurrence places. A row's level proves no assembly: the record gives neither the assembly nor a subassembly a PN
+(a subassembly's id is no PN), so a level-0 or header row whose PN has no part record resolves to nothing and the
+BOM doesn't reconcile, though `bom.check` exempts it. An assembly that places nothing reconciles only for a product that is one bought part, which the BOM
 lists alone. Any other outcome, a check that couldn't run included, is not reconciled (fail closed).
 
 `made_part_outputs(record, parts, geometry)` judges each made part of the record (`make_buy: make`) on the parts of a
@@ -71,16 +73,17 @@ def _single_bought_part(record: Record) -> bool:
 
 def _rows_match(record: Record, placed: Inventory, resolved: Mapping[str, roles.ResolvedOccurrence]) -> bool:
     """Whether the BOM rows and the product and kit occurrences name the same part records, with `bom.check`'s
-    states and counts."""
+    states and counts. Every row must name a part record: no record field gives the assembly or a subassembly a PN,
+    so a row that names none, at level 0 or as a header, resolves to no assembly and proves nothing (fail closed)."""
     in_bom = {
         occurrence.pn
         for ident, occurrence in placed.occurrences.items()
         if ident in resolved and resolved[ident].role in roles.BOM_ROLES
     }
     rows = {row.pn for row in record.bom}
-    if not rows & record.parts.keys() or not in_bom <= rows:
+    if not rows or not rows <= record.parts.keys() or not in_bom <= rows:
         return False
-    if any(row.pn in record.parts and row.pn not in in_bom for row in record.bom):
+    if any(row.pn not in in_bom for row in record.bom):
         return False
     return not _errors(bom.check(record.bom, record.parts, placed, frozenset(), resolved))
 

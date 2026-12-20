@@ -129,6 +129,23 @@ def test_a_bom_that_disagrees_with_the_assembly_is_not_reconciled_and_the_bom_ed
     assert _bom_edge(lamp_arm, shipped_flow) == (False, False)
 
 
+def test_a_level_zero_row_with_a_mistyped_pn_is_not_reconciled_and_the_bom_edge_stays_shut(
+    lamp_arm: Path, shipped_flow: LoadedFlow
+) -> None:
+    """A row's level alone proves no assembly. The lamp-arm BOM with one level-0 row appended whose PN, LMP-0012, is
+    a typo with no part record: no record field gives an assembly a PN (the root and each subassembly have none, a
+    subassembly's id is no PN), so the row resolves to nothing and the BOM doesn't reconcile. Every other row still
+    counts what the assembly places."""
+    path = lamp_arm / BOM
+    path.write_text(
+        path.read_text(encoding="utf-8") + "0,LMP-0012,X1,1,Lamp arm assembly,,,,,,pcs,,,,,,\n",
+        encoding="utf-8",
+    )
+
+    assert "LMP-0012" not in _record(lamp_arm).parts
+    assert _bom_edge(lamp_arm, shipped_flow) == (False, False)
+
+
 @pytest.fixture
 def template(tmp_path: Path) -> Path:
     """A project root whose design/ is the empty project template, converted: a header-only BOM and one
