@@ -52,6 +52,7 @@ from benchhand_core.middleware import (
     StageDecision,
     Surface,
     ToolRegistry,
+    bounding,
     findings,
     parse_arguments,
     validation,
@@ -725,6 +726,29 @@ def test_a_check_profile_result_whose_envelope_verdict_is_not_its_payloads_is_wi
     else:
         assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
     assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+def test_a_check_profile_pass_the_body_already_cut_over_a_failing_payload_is_withheld(tools: Tools) -> None:
+    """The motivating case of the chain's already-cut guard: a body that bounds its own result sends the fallback's
+    wire shape (a pass, no payload, ``chain.result.over_bound``) over a payload whose verdict is ``fail``. The
+    contract's rule takes that shape, so the chain withholds it before the contract sees it."""
+    many = {**FAILING_CHECK, "findings": FAILING_CHECK["findings"] * 100}
+    failing = ok(many).model_copy(update={"verdict": Verdict.fail})
+    cut = bounding.bound(failing, context(), ResultStore(), tool=CHECK_PROFILE_TOOL, budget=2_048)
+    already_cut = cut.model_copy(update={"verdict": Verdict.pass_})
+    assert already_cut.truncated is not None
+    tools.bodies.result[CHECK_PROFILE_TOOL] = already_cut
+
+    result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
+
+    assert len(tools.bodies.calls) == 1
+    assert (result.status, result.verdict, result.payload, result.truncated) == (
+        EnvelopeStatus.error,
+        None,
+        None,
+        None,
+    )
+    assert [f.code for f in result.findings] == [findings.RESULT_ALREADY_CUT]
 
 
 @pytest.mark.parametrize("verdict", [Verdict.pass_, Verdict.fail], ids=["pass", "fail"])
