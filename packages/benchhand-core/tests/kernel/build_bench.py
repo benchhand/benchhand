@@ -213,17 +213,32 @@ class Bench:
             WorkerBound(bound),
         )
 
-    def start(self, built: BuildOrder | None = None, call: dict[str, Any] | None = None) -> Any:
+    def start(
+        self,
+        built: BuildOrder | None = None,
+        call: dict[str, Any] | None = None,
+        selection: tuple[str, ...] | None = None,
+    ) -> Any:
+        """Start a build; ``selection`` is the record's buildable parts a call without ``parts`` requests."""
         return self.coordinator.start(
-            call or BUILD_CALL, built or order(self.project), context(self.project), RAW_OUTPUT
+            call or BUILD_CALL,
+            built or order(self.project),
+            context(self.project),
+            RAW_OUTPUT,
+            selection=selection,
         )
 
     def start_in_thread(
-        self, built: BuildOrder | None = None, call: dict[str, Any] | None = None
+        self,
+        built: BuildOrder | None = None,
+        call: dict[str, Any] | None = None,
+        selection: tuple[str, ...] | None = None,
     ) -> list[Any]:
         """Start a build on a thread of its own, for a call that waits; the list gets its answer."""
         answers: list[Any] = []
-        threading.Thread(target=lambda: answers.append(self.start(built, call)), daemon=True).start()
+        threading.Thread(
+            target=lambda: answers.append(self.start(built, call, selection)), daemon=True
+        ).start()
         return answers
 
     def release(self, *providers: str) -> None:

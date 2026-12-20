@@ -705,9 +705,15 @@ def test_a_build_holds_the_parent_and_one_slot_per_kernel_at_once(
         "two kernels": order(fits.project),
     }[case]
 
-    assert fits.start(built, {"idempotency_key": "build:fits"}).handle.status is JobStatus.succeeded
+    assert (
+        fits.start(built, {"idempotency_key": "build:fits"}, built.requested).handle.status
+        is JobStatus.succeeded
+    )
     if short is not None:
-        assert short.start(built, {"idempotency_key": "build:short"}).handle.status is JobStatus.failed
+        assert (
+            short.start(built, {"idempotency_key": "build:short"}, built.requested).handle.status
+            is JobStatus.failed
+        )
 
 
 def test_a_build_that_ends_inside_the_sync_window_returns_the_parent_jobs_finalised_result(
@@ -873,24 +879,83 @@ REFUSED_ORDERS: dict[str, tuple[Callable[[Path], BuildOrder], dict[str, Any]]] =
     "unkeyed reuse": (_reusing((None, None)), ONE),
     "reuse whose key isn't the current one": (_reusing((part_key("LMP-0001"), sha(b"another key"))), ONE),
     "reuse with no current key": (_reusing((part_key("LMP-0001"), None)), ONE),
+    "a build-all order that leaves out a buildable part": (_one, ALL),
+    "a build-all call with no resolved selection": (_one, ALL),
+    "a build-all order in another order than the selection": (
+        lambda root: order(
+            root, ("LMP-0001", "kernel-cadquery"), ("LMP-0003", "kernel-cadquery"), trees=False
+        ),
+        ALL,
+    ),
 }
+SELECTIONS: dict[str, tuple[str, ...]] = {
+    "a build-all order that leaves out a buildable part": ("LMP-0001", "LMP-0002"),
+    "a build-all order in another order than the selection": ("LMP-0003", "LMP-0001"),
+}
+"""The record's buildable parts the body resolved for a build-all case, apart from its order; absent is none."""
 
 
 @pytest.mark.parametrize("case", list(REFUSED_ORDERS))
 def test_an_order_that_breaks_the_rule_fails_before_any_child_and_writes_no_build_json(
     benches: Any, case: str
 ) -> None:
-    """``order_refusal``: the requested parts are the call's, non-empty and each once; dispatch and reuse split them
-    exactly; a reused record names the call's kernel and carries the current key. Otherwise nothing starts."""
+    """``order_refusal``: the requested parts are the call's, or for a build-all call the resolved selection,
+    non-empty and each once; dispatch and reuse split them exactly; a reused record names the call's kernel and
+    carries the current key. Otherwise nothing starts."""
     bench = benches()
     made, call = REFUSED_ORDERS[case]
 
-    answer = bench.start(made(bench.project), call)
+    answer = bench.start(made(bench.project), call, SELECTIONS.get(case))
 
     output = assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
     assert bench.children() == []
     assert bench.requests() == []
     assert {row["state"] for row in output["payload"]["parts"]} <= {"not_run"}
+
+
+@pytest.mark.parametrize(
+    ("call", "selection"),
+    [({**BENCH_CALL, "parts": ["LMP-0001", "LMP-0002"]}, None), (ALL, ("LMP-0001", "LMP-0002"))],
+    ids=["the call names both", "the record's selection holds both"],
+)
+def test_a_refused_order_that_drops_a_requested_part_still_reports_it(
+    benches: Any, call: dict[str, Any], selection: tuple[str, ...] | None
+) -> None:
+    """The failure report has a row for each part the call requests, not for each part the untrusted order keeps."""
+    bench = benches()
+
+    answer = bench.start(_one(bench.project), call, selection)
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert output["payload"]["parts"] == [
+        {"pn": "LMP-0001", "state": "not_run"},
+        {"pn": "LMP-0002", "state": "not_run"},
+    ]
+
+
+def _expecting_two_solids(root: Path) -> BuildOrder:
+    built = _one(root)
+    asked = built.parts[0]
+    return replace(built, parts=(replace(asked, request={**asked.request, "expectedSolids": 2}),))
+
+
+@pytest.mark.parametrize(
+    ("made", "config"),
+    [(_expecting_two_solids, {}), (_one, {"kernel": "build123d"})],
+    ids=["a record of 1 solid for a request of 2", "a record of another kernel than the request's"],
+)
+def test_a_passing_reply_whose_record_contradicts_its_request_earns_no_credit(
+    benches: Any, made: Callable[[Path], BuildOrder], config: dict[str, Any]
+) -> None:
+    """FR-008, FR-025: a passing row with verified artifacts still fails its child when its record names another
+    kernel than its request, or measures other solids than the request expects."""
+    bench = benches(cadquery=config)
+
+    answer = bench.start(made(bench.project), ONE)
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.reply_mismatch")
+    assert output["payload"]["parts"][0]["state"] == "failed"
+    assert_child_failed(bench, "kernel-cadquery", "kernel.reply_mismatch")
 
 
 @pytest.mark.parametrize("readback", [{"valid": False}, {"solids_match": False}])
@@ -1073,13 +1138,13 @@ def test_the_wait_or_pending_choice_is_made_before_the_parent_starts(benches: An
     short = order(bench.project)
     assert (estimate_seconds(long), estimate_seconds(short)) == (40.0, 10.0)
 
-    pending = bench.start(long, {"idempotency_key": "build:long"})
+    pending = bench.start(long, {"idempotency_key": "build:long"}, long.requested)
 
     assert isinstance(pending, Pending)
     assert pending.handle.status in (JobStatus.queued, JobStatus.running)
     assert status_of(bench, pending.handle.job_id) is JobStatus.running
     bench.release()
-    waited = bench.start(short, {"idempotency_key": "build:short"})
+    waited = bench.start(short, {"idempotency_key": "build:short"}, short.requested)
     assert isinstance(waited, Waited)
     kept = bench.project / ".benchhand" / "logs" / "jobs" / f"{waited.handle.job_id}.result.json"
     assert waited.result == kept.read_bytes()
@@ -1298,8 +1363,8 @@ def test_two_overlapping_mixed_kernel_builds_never_exceed_the_server_worker_boun
         ("LMP-0006", "kernel-build123d"),
         ("LMP-0008", "kernel-build123d"),
     )
-    firsts = bench.start_in_thread(first, {"idempotency_key": "build:first"})
-    seconds = bench.start_in_thread(second, {"idempotency_key": "build:second"})
+    firsts = bench.start_in_thread(first, {"idempotency_key": "build:first"}, first.requested)
+    seconds = bench.start_in_thread(second, {"idempotency_key": "build:second"}, second.requested)
     assert bench.held(2)
     time.sleep(1.0)  # a request the bound let through would arrive by now
 

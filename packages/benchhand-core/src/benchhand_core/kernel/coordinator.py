@@ -7,7 +7,9 @@ assembly child, then the staged build (spec 016, FR-010, FR-016, FR-057, FR-058,
 FR-071; research R16, R17; plan.md X14, X17, X19).
 
 ``BuildCoordinator.start`` takes the ``model.build`` call's arguments, the ``BuildOrder`` the body made of the
-record after the checks before dispatch and the reuse keys, the call's context and its chain finaliser. Before it
+record after the checks before dispatch and the reuse keys, the call's context, its chain finaliser and, apart from
+the order, the selection: every buildable part of the validated record snapshot, which a call without ``parts``
+requests. Before it
 starts the parent it chooses between waiting and ``pending`` from ``estimate_seconds``, the parts left to build and
 whether an assembly request is needed, with no kernel call: over ``SYNC_WINDOW_SECONDS`` it returns the parent's
 handle at once (``Pending``), otherwise it waits for the parent's end and returns its finalised result, the bytes
@@ -52,8 +54,11 @@ through the same service, removes the staging folder, waits for a build that is 
 check, and writes the cancelled output. Process-identity ownership and ``interrupted`` recovery are spec 004's: the
 children's recovery action is the parent's ``model.build`` call (``kernel.jobs``).
 
-Not here: making the ``BuildOrder`` from the record and the reuse keys, and the envelope the body returns, which
-are the ``model.build`` body's (T024). An assembly is never reused: no store of assemblies is on ``main``, and
+Not here: making the ``BuildOrder`` and resolving the selection from the record and the reuse keys, and the
+envelope the body returns, which are the ``model.build`` body's (T024). The coordinator reads no record: a
+build-all call without a selection is refused. A fresh part earns credit only when its record names the kernel its
+request asks for and measures the solids it expects. An assembly is never reused: no store of assemblies is on
+``main``, and
 with spec 010's accessor behind ``STUB(bhn-cy83)`` no key covers a provider's code (``keys.py``).
 """
 
@@ -67,7 +72,7 @@ import shutil
 import threading
 import time
 from collections import Counter, deque
-from collections.abc import Collection, Iterator, Mapping
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field, replace
 from enum import Enum
@@ -139,6 +144,7 @@ __all__ = [
     "assembling_provider",
     "estimate_seconds",
     "order_refusal",
+    "resolved_request",
 ]
 
 log = logging.getLogger("benchhand.kernel")
@@ -253,19 +259,34 @@ def _named(pn: str) -> str:
     return str(pn)[:64]
 
 
-def _selection_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> str | None:
-    """Why the order's requested parts aren't the call's selection: none, a part twice, or other parts than the
-    call names, in its order. Whether a call without ``parts`` requests every part of the record is the body's
-    (T024): the coordinator doesn't read the record."""
+def _selection_refusal(
+    arguments: Mapping[str, JsonValue], order: BuildOrder, selection: Sequence[str] | None
+) -> str | None:
+    """Why the order's requested parts aren't the call's resolved request (``resolved_request``): none, a part
+    twice, a build-all call with no resolved selection, or other parts than the request, in its order."""
     requested = order.requested
     if not requested:
         return "the build's order requests no part"
     if len(set(requested)) != len(requested):
         return "the build's order requests a part twice"
-    explicit = arguments.get("parts")
-    if explicit is not None and (not isinstance(explicit, list) or tuple(explicit) != requested):
-        return "the build's order doesn't request the parts the call names, in the call's order"
+    wanted = resolved_request(arguments, selection)
+    if wanted is None and arguments.get("parts") is None:
+        return "the call builds every part of the record, and no selection of the record's parts was resolved"
+    if wanted != requested:
+        return "the build's order doesn't request the parts the call selects, in the call's order"
     return None
+
+
+def resolved_request(
+    arguments: Mapping[str, JsonValue], selection: Sequence[str] | None
+) -> tuple[str, ...] | None:
+    """The parts the ``model.build`` call ``arguments`` requests, in its order: its ``parts``, or, when it names
+    none, ``selection``, every buildable part of the validated record snapshot, which the body resolves apart from
+    the order (T024). None when it can't be known: ``parts`` isn't a list, or a build-all call has no selection."""
+    explicit = arguments.get("parts")
+    if explicit is None:
+        return None if selection is None else tuple(str(pn) for pn in selection)
+    return tuple(str(pn) for pn in explicit) if isinstance(explicit, list) else None
 
 
 def _partition_refusal(order: BuildOrder) -> str | None:
@@ -313,13 +334,18 @@ def _kernel_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> st
     return next((why for why in (_reuse_refusal(part, kernel) for part in order.reused) if why), None)
 
 
-def order_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> str | None:
+def order_refusal(
+    arguments: Mapping[str, JsonValue], order: BuildOrder, selection: Sequence[str] | None = None
+) -> str | None:
     """Why the ``model.build`` call ``arguments`` can't run ``order``, or None: the one rule an order passes before
-    any child starts (FR-004, FR-064). The requested parts are the call's selection, non-empty and each once; the
-    parts to build and the reused parts split them exactly; a reused part's record names the call's kernel and
-    carries the current part key. An order that fails it is refused, never re-planned: that is the body's (T024)."""
+    any child starts (FR-004, FR-064). The requested parts are the call's resolved request (its ``parts``, else
+    ``selection``), non-empty and each once; the parts to build and the reused parts split them exactly; a reused
+    part's record names the call's kernel and carries the current part key. An order that fails it is refused,
+    never re-planned: that is the body's (T024)."""
     return (
-        _selection_refusal(arguments, order) or _partition_refusal(order) or _kernel_refusal(arguments, order)
+        _selection_refusal(arguments, order, selection)
+        or _partition_refusal(order)
+        or _kernel_refusal(arguments, order)
     )
 
 
@@ -527,6 +553,30 @@ class _Prepared:
             )
         return json.dumps({"findings": _dumped(found)}).encode(), True, ChildOutcome(document, matched, found)
 
+    def _record_mismatch(self, matched: Mapping[str, Mapping[str, VerifiedArtifact]]) -> str | None:
+        """Why a part's record doesn't answer its request, or None: it names another kernel than the request's, or
+        measures another number of solids than the request expects (FR-008, FR-025). A record that doesn't read is
+        staging's to refuse. A record that doesn't answer its request earns no build credit."""
+        for request in self.params.get("parts", []):
+            artifact = matched.get(request["pn"], {}).get(staging.PART_BUILD)
+            try:
+                record = PartBuildRecord.model_validate_json(artifact.data) if artifact is not None else None
+            except ValidationError:
+                record = None
+            if record is None:
+                continue
+            if record.kernel.name.value != request.get("kernel"):
+                return (
+                    f"the record of {_named(request['pn'])} was built with {record.kernel.name.value}, and its "
+                    f"request asks for {request.get('kernel')}"
+                )
+            if record.metrics.solids != request.get("expectedSolids"):
+                return (
+                    f"the record of {_named(request['pn'])} measures {record.metrics.solids} solids, and its "
+                    f"request expects {request.get('expectedSolids')}"
+                )
+        return None
+
     def project(self, outcome: HookOutcome | None) -> tuple[bytes | None, bool, ChildOutcome]:
         """The child's output, whether it failed, and what the coordinator keeps."""
         if outcome is None:
@@ -541,7 +591,7 @@ class _Prepared:
             matched = staging.match_outputs(self.out_dir, expected, outcome.artifacts)
         except KernelStagingError as refusal:
             return self._failed_reply(refusal.code, refusal.message)
-        mismatch = _reply_mismatch(self.kind, self.names, output)
+        mismatch = _reply_mismatch(self.kind, self.names, output) or self._record_mismatch(matched)
         if mismatch is not None:
             return self._failed_reply(REPLY_MISMATCH, mismatch)
         key = "pn" if self.kind == PARTS_KIND else "model"
@@ -655,11 +705,13 @@ class _Build:
         order: BuildOrder,
         context: CallContext,
         refusal: str | None = None,
+        requested: tuple[str, ...] | None = None,
     ) -> None:
         self._coordinator = coordinator
         self._service = coordinator.service
         self._order = order
         self._refusal = refusal
+        self._rows = requested if refusal is not None and requested is not None else order.requested
         self._context = context
         self._state = threading.RLock()
         self._done = threading.Event()
@@ -1046,7 +1098,7 @@ class _Build:
         with self._state:
             reused = {part.pn for part in self._order.reused} if self._refusal is None else set()
             cancelled = {pn for child in self._children if child.cancelled for pn in child.prepared.names}
-            rows = [self._row(pn, reused, cancelled) for pn in self._order.requested]
+            rows = [self._row(pn, reused, cancelled) for pn in self._rows]
             assembly = "built" if self._assembled else "not_run"
         return {"job_id": self.job_id, "parts": rows, "assembly": assembly}
 
@@ -1194,13 +1246,19 @@ class BuildCoordinator:
         order: BuildOrder,
         context: CallContext,
         finaliser: ResultFinaliser,
+        *,
+        selection: Sequence[str] | None,
     ) -> Waited | Pending | Refused:
         """Start the parent build of the ``model.build`` call ``arguments``, choosing to wait or not before the
-        start (FR-016). A refused start, such as ``jobs.too_many_running``, is returned as it is. An order that fails
-        ``order_refusal`` starts a parent that fails before any child starts, and the call waits for it."""
-        refusal = order_refusal(arguments, order)
+        start (FR-016). ``selection`` is every buildable part of the validated record snapshot, which the body
+        resolves apart from the order (T024); a call without ``parts`` needs it, and its order must request exactly
+        it. A refused start, such as ``jobs.too_many_running``, is returned as it is. An order that fails
+        ``order_refusal`` starts a parent that fails before any child starts, with a row for each part the call
+        requests, and the call waits for it."""
+        refusal = order_refusal(arguments, order, selection)
         wait = refusal is not None or estimate_seconds(order) <= SYNC_WINDOW_SECONDS
-        launcher: WorkLauncher = _Build(self, order, context, refusal).launch
+        requested = resolved_request(arguments, selection)
+        launcher: WorkLauncher = _Build(self, order, context, refusal, requested).launch
         outcome = start_job(self.service, parent_start(arguments, launcher, finaliser=finaliser))
         if isinstance(outcome, Refused):
             return outcome
