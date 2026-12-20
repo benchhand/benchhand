@@ -31,6 +31,8 @@ dev = [
   "hypothesis-jsonschema==0.23.2",
   "tzdata==2025.2",
   "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
+  "pytest-randomly==5.1.0",
+  "pytest-timeout==2.4.0",
 ]
 
 [tool.ruff]
@@ -89,6 +91,10 @@ pythonpath = [
   "tools/pins",
   "tools/kernel_env",
 ]
+# Keep the tmp_path folders of failed tests only. The slowest test takes 42 s; pytest-timeout fails any test after 120 s
+# (the fuzz, wheel and bench recipes switch it off with `--timeout=0`: they run long by design).
+tmp_path_retention_policy = "failed"
+timeout = 120
 # The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow.
 addopts = "-q -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat'"

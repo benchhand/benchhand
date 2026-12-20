@@ -6,10 +6,6 @@
 
 default: check
 
-# Hypothesis writes its unicode and constants caches to `.hypothesis/` in the working directory even with
-# `database=None`, and `reuse lint` running beside the tests flags them. Every recipe keeps them outside the tree.
-export HYPOTHESIS_STORAGE_DIRECTORY := env("TMPDIR", "/tmp") / "benchhand-hypothesis"
-
 # The tools pinned in mise.toml are not on PATH until mise is activated. Without this guard the recipe fails
 # with a bare "command not found" (exit 127).
 [private]
@@ -339,22 +335,22 @@ test-durations:
 # The fuzz targets of the release eval (spec 017) at HYPOTHESIS_PROFILE, `ci` by default: serially, without
 # pytest-xdist, so the corpus replay item runs before any generation. The other test recipes leave them out.
 test-fuzz:
-    uv run pytest -p no:xdist -m fuzz tests/fuzz
+    uv run pytest -p no:xdist --timeout=0 -m fuzz tests/fuzz
 
 # The fixed cases of the fuzz targets, serially: the seeds, the matrices, the corpus replay and the harness checks,
 # without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A pull
 # request's `fuzz` job runs it; every other CI run runs `test-fuzz`.
 test-fuzz-matrix:
-    uv run pytest -p no:xdist -m 'fuzz and not fuzz_generation' tests/fuzz
+    uv run pytest -p no:xdist --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
 
 # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
 # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.
 bench:
-    uv run pytest -p no:xdist -m bench packages
+    uv run pytest -p no:xdist --timeout=0 -m bench packages
 
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
-    uv run pytest -m wheel
+    uv run pytest --timeout=0 -m wheel
 
 # The conformance kit's provider half against every built-in provider (each manifest under
 # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
