@@ -124,8 +124,12 @@ _record_write_decision = built_factory(record_write_decision_body)
 _record_validate = built_factory(record_validate_body)
 """Spec 007's ``record.validate`` body, which reads the packaged flow the record pins."""
 
-_evidence_assess = built_factory(evidence_assess_body)
-"""Spec 007's ``evidence.assess`` body, over the latest sealed version or the one the call names."""
+
+def _evidence_assess(inputs: RunInputs) -> ToolBody:
+    """Spec 007's ``evidence.assess`` body, over the latest sealed version or the one the call names. A large version
+    runs as a job of the run's job service."""
+    return built_factory(lambda: evidence_assess_body(jobs=inputs.jobs))(inputs)
+
 
 _evidence_digest = built_factory(evidence_digest_body)
 """Spec 007's ``evidence.digest`` body, over the same version choice."""

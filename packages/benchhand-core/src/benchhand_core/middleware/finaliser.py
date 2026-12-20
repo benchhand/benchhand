@@ -81,6 +81,12 @@ class ChainResultFinaliser:
         self._finish = finish
         self._kept: dict[str, bytes] = {}
 
+    @property
+    def report(self) -> ToolReport:
+        """The starting call's live report, which holds the inputs reported before the start (``reserve_input``) and
+        takes the inputs the job opens after it (``open_reserved``)."""
+        return self._report
+
     def finalise(self, finished: FinishedJob) -> bytes:
         """The RFC 8785 bytes of the job's finalised envelope; the kept bytes on a second call for the job."""
         kept = self._kept.get(finished.job_id)

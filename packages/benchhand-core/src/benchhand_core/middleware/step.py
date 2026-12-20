@@ -33,6 +33,7 @@ from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
     check_contained,
+    contained_name,
     open_contained,
 )
 from benchhand_core.middleware.descriptors import ToolDescriptor
@@ -151,6 +152,15 @@ class ReportedInput:
     sha256: str
 
 
+class InputNotReserved(Exception):
+    """A job opened an input its starting call didn't report before the start (``ToolReport.open_reserved``). The
+    message quotes no path; ``path`` is the contained relative path the job asked for."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__("the job opened an input its starting call didn't report")
+        self.path = path
+
+
 class InputHandle(BufferedIOBase):
     """The read-only handle ``open_input`` returns. It hashes each byte as the body reads it, so the digest is of
     the bytes the body consumed: a partial read digests only what was read, and an edit in place between two
@@ -161,6 +171,12 @@ class InputHandle(BufferedIOBase):
         super().__init__()
         self._inner = inner
         self._hash = hashlib.sha256()
+        self._ended = False
+
+    @property
+    def read_to_end(self) -> bool:
+        """Whether a read has reached the end of the file, so the digest is of the whole file and not of a part."""
+        return self._ended
 
     def hexdigest(self) -> str:
         """The sha256 of the bytes read so far."""
@@ -170,19 +186,31 @@ class InputHandle(BufferedIOBase):
         return True
 
     def read(self, size: int | None = -1, /) -> bytes:
-        return self._seen(self._inner.read(size))
+        data = self._seen(self._inner.read(size))
+        self._ended = self._ended or size is None or size < 0 or len(data) < size
+        return data
 
     def read1(self, size: int = -1, /) -> bytes:
-        return self._seen(self._inner.read1(size))
+        data = self._seen(self._inner.read1(size))
+        self._ended = self._ended or (not data and size != 0)
+        return data
 
     def readinto(self, buffer: Buffer, /) -> int:
-        return self._seen_into(buffer, self._inner.readinto(buffer))
+        count = self._seen_into(buffer, self._inner.readinto(buffer))
+        self._ended = self._ended or count < memoryview(buffer).nbytes
+        return count
 
     def readinto1(self, buffer: Buffer, /) -> int:
-        return self._seen_into(buffer, self._inner.readinto1(buffer))
+        count = self._seen_into(buffer, self._inner.readinto1(buffer))
+        self._ended = self._ended or (count == 0 and memoryview(buffer).nbytes > 0)
+        return count
 
     def readline(self, size: int | None = -1, /) -> bytes:
-        return self._seen(self._inner.readline(-1 if size is None else size))
+        data = self._seen(self._inner.readline(-1 if size is None else size))
+        self._ended = (
+            self._ended or not data.endswith(b"\n") and (size is None or size < 0 or len(data) < size)
+        )
+        return data
 
     def close(self) -> None:
         try:
@@ -232,6 +260,13 @@ class ToolReport:
     """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
     A job's finaliser stamps only a frozen report (FR-062)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
+    _reserved: set[tuple[NamedRoot | None, str]] = field(default_factory=set, repr=False)
+
+    @property
+    def reserved(self) -> frozenset[tuple[NamedRoot | None, str]]:
+        """The root (None for the project) and the contained relative path of each input a job was reported to
+        open after the body returned (``reserve_input``)."""
+        return frozenset(self._reserved)
 
     @property
     def inputs(self) -> list[ReportedInput]:
@@ -255,6 +290,32 @@ class ToolReport:
         handle = InputHandle(contained.handle)
         self._opened.append(_OpenedInput(root=contained.root, path=contained.path, handle=handle))
         return handle
+
+    def reserve_input(self, path: str | PathLike[str]) -> None:
+        """Report the path of an input a job will open after this body returns, as the chain stamps only inputs
+        reported before the start (spec 011, FR-062). Nothing is opened or read, and the stamp names no input for
+        it: only a file the job opens through ``open_reserved`` is stamped, with the digest of the bytes it reads.
+        The file need not exist. A path that lies outside every root is refused as ``open_input`` refuses it."""
+        self._reserved.add(self._named(path))
+
+    def open_reserved(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
+        """``open_input`` for an input that ``reserve_input`` reported, which is the only kind a job may open. Any
+        other path raises ``InputNotReserved`` before it is opened."""
+        named = self._named(path)
+        if named not in self._reserved:
+            raise InputNotReserved(named[1])
+        return self.open_input(path, within=within)
+
+    def _named(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str]:
+        try:
+            found = contained_name(path, self.context)
+        except InputOutsideRoots as refused:
+            self.refusals.append(refused.finding.model_copy(deep=True))
+            raise
+        if found is None:
+            self._open_contained(path)  # records and raises the refusal of a path outside every root
+            raise RuntimeError("a path outside every root was opened")  # pragma: no cover
+        return found
 
     def read_input_matching(self, path: str | PathLike[str], expected_sha256: str) -> bytes:
         """Open a reported input as ``open_input`` does, read all of it, and return its bytes, registering the
@@ -324,6 +385,7 @@ class ToolReport:
         )
         copied.frozen = self.frozen
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
+        copied._reserved = set(self._reserved)
         return copied
 
 

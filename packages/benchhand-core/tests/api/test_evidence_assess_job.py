@@ -1,0 +1,652 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``evidence.assess`` as a sync-or-job tool (spec 007, FR-028, FR-044, FR-045; spec 011, FR-023, FR-051, FR-062;
+bead bhn-w38s), through the shipped registry, wiring and spec 011's ``Chain.call``.
+
+Most tests drive the job by hand. A recording job service keeps the ``JobStart`` the body passed and runs nothing;
+the test then runs the work the start names, as the service does, and hands the output to the start's finaliser. So
+the test, not the job, decides when the job reads, and a file can change between the start and the job's read. The
+files the job opens are watched at the system's opens, and the bytes it reads at the handles of the step interface,
+so neither the stamp nor the report is its own oracle. One test runs the job on the real ``JobService``."""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import json
+import os
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus
+from benchhand_core.jobs import (
+    JobKinds,
+    JobService,
+    JobStart,
+    WorkLaunch,
+    WorkSpec,
+    job_result,
+)
+from benchhand_core.jobs.errors import KindRequiresOwnTool
+from benchhand_core.jobs.finalise import FinishedJob
+from benchhand_core.jobs.work import BoundedLog
+from benchhand_core.middleware import CallContext, Envelope, InputHandle, Surface, ToolReport, build_chain
+from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.tools import evidence_job
+from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
+from job_support import wait_until
+from middleware.test_audit_step import entries_in
+from recheck_support import FLAGS_FILE
+from record.evidence.conftest import build, seal_check
+
+from api.test_validation_tools import (
+    ASSESS,
+    CAD_BUNDLE,
+    DIGEST,
+    PACKAGE_ROOT,
+    _RunInputs,
+    carried_refused_packet,
+    codes,
+    observed,
+    packet_with_a_ledger_entry,
+    reported,
+    sealed,
+    second_seal_of_v1,
+    table_read_again,  # noqa: F401 - an autouse fixture of the shipped-table reads
+    wire,
+)
+from api.test_validation_tools import opened as opened  # the fixture that watches the opens
+
+pytestmark = pytest.mark.skipif(
+    not Path("/proc/self/fd").is_dir(), reason="the opens are named through /proc"
+)
+
+DAY = date(2026, 12, 20)
+LEDGER = "design/manufacturing/evidence.yaml"
+READBACK_FILE = "design/docs/readback.txt"
+JOB_ARGUMENTS: dict[str, Any] = {}
+"""The arguments of the calls here: no `version`, so the latest sealed version is the one assessed."""
+
+
+# --- a job service that keeps the start, and the call through the shipped chain -----------------------------------
+
+
+def _handle(job_id: str, arguments: dict[str, Any]) -> JobHandle:
+    return JobHandle.model_validate(
+        {
+            "jobId": job_id,
+            "kind": "evidence/assess",
+            "idempotencyKey": None,
+            "inputsDigest": "a" * 64,
+            "status": "running",
+            "progress": {"fraction": None, "message": None},
+            "resultPath": None,
+            "logPath": f"/home/user/lamp/.benchhand/logs/jobs/{job_id}.log",
+            "exitCode": None,
+            "error": None,
+            "createdAt": "2026-12-20T05:08:13Z",
+            "startedAt": "2026-12-20T05:08:14Z",
+            "finishedAt": None,
+        }
+    )
+
+
+@dataclass
+class RecordingService:
+    """Spec 004's service as far as a body's start goes: it keeps each ``JobStart`` and runs nothing."""
+
+    starts: list[JobStart] = field(default_factory=list)
+
+    def start_or_replay(self, start: JobStart) -> tuple[JobHandle, bool]:
+        self.starts.append(start)
+        return _handle(f"job{len(self.starts)}", dict(start.arguments)), False
+
+
+@dataclass
+class Port:
+    """The job port of a run, over any service."""
+
+    service: Any
+    on_start: Callable[[], None] = lambda: None
+
+    def run[T](self, operation: Callable[[Any], T], /) -> T:
+        return operation(self.service)
+
+
+def call(root: Path, tool: str, arguments: Any, jobs: Port | None = None) -> Envelope:
+    """`tool` through the shipped registry, wiring and chain, with `jobs` as the run's job service."""
+    inputs = _RunInputs(root) if jobs is None else _RunInputs(root, jobs=jobs)  # type: ignore[arg-type]
+    _registry, chain = build_chain(inputs, defined_flags=defined_flags(FLAGS_FILE), enabled_flags=())
+    context = CallContext(
+        project_root=root,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        package_root=PACKAGE_ROOT,
+    )
+    return chain.call(tool, json.dumps(arguments).encode(), context)
+
+
+@pytest.fixture
+def recording() -> RecordingService:
+    return RecordingService()
+
+
+@pytest.fixture
+def job_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every version with a packet is over the job threshold."""
+    monkeypatch.setattr(evidence_job, "JOB_THRESHOLD_PACKETS", 0)
+
+
+def started(recording: RecordingService) -> JobStart:
+    assert len(recording.starts) == 1, recording.starts
+    return recording.starts[0]
+
+
+@dataclass
+class Ended:
+    """A job run to its end by hand: the final result the finaliser kept, and what the job read."""
+
+    result: dict[str, Any]
+    status: JobStatus
+    output: bytes | None
+
+    @property
+    def payload(self) -> dict[str, Any]:
+        return self.result["payload"]
+
+    @property
+    def stamped(self) -> dict[tuple[str | None, str], str]:
+        return {
+            (item.get("root"), item["path"]): item["sha256"] for item in self.result["provenance"]["inputs"]
+        }
+
+
+def run_job(start: JobStart, folder: Path, job_id: str = "job1") -> Ended:
+    """Run the work `start` names and finalise its output, as the job service does when the job ends."""
+    assert isinstance(start.spec, WorkSpec)
+    output = folder / f"{job_id}.output.json"
+    launch = WorkLaunch(job_id, folder, output, BoundedLog(io.BytesIO()), 5.0)
+    work = start.spec.launcher(launch)
+    assert wait_until(work.exited, 60), "the job didn't end"
+    status = JobStatus.succeeded if work.terminate(1.0) == 0 else JobStatus.failed
+    data = output.read_bytes() if output.exists() else None
+    finished = FinishedJob(job_id, start.tool, start.arguments, status, data)
+    return Ended(json.loads(start.finaliser.finalise(finished)), status, data)
+
+
+@pytest.fixture
+def seen_through_the_opener(monkeypatch: pytest.MonkeyPatch) -> dict[str, list[bytes]]:
+    """The bytes each open of each file read through the step interface's handles, by resolved path."""
+    got: dict[str, list[bytes]] = {}
+    names: dict[int, str] = {}
+    real_open, real_read = ToolReport.open_reserved, InputHandle.read
+
+    def open_reserved(self: ToolReport, path: Any, **keywords: Any) -> InputHandle:
+        handle = real_open(self, path, **keywords)
+        names[id(handle)] = str(Path(path).resolve())
+        got.setdefault(names[id(handle)], []).append(b"")
+        return handle
+
+    def read(self: InputHandle, size: int | None = -1, /) -> bytes:
+        data = real_read(self, size)
+        got[names[id(self)]][-1] += data
+        return data
+
+    monkeypatch.setattr(ToolReport, "open_reserved", open_reserved)
+    monkeypatch.setattr(InputHandle, "read", read)
+    return got
+
+
+def sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def assessed_sync(root: Path, arguments: Any = JOB_ARGUMENTS) -> dict[str, Any]:
+    """The payload of the call that runs in the call: no job service, so the assessment is never started as a job."""
+    result = call(root, ASSESS, arguments)
+    assert result.status is EnvelopeStatus.ok, [found.message for found in result.findings]
+    return wire(result)["payload"]
+
+
+# --- one version, both paths ------------------------------------------------------------------------------------
+
+
+def test_the_sync_result_and_the_jobs_final_result_carry_the_same_payload(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    sync = assessed_sync(lamp_arm)
+
+    pending = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    ended = run_job(started(recording), tmp_path)
+
+    assert pending.status is EnvelopeStatus.pending
+    assert pending.job is not None and pending.job.job_id == "job1"
+    assert ended.status is JobStatus.succeeded
+    assert ended.result["status"] == "ok"
+    assert ended.payload == sync
+    assert sync["version"] == "v1"
+
+
+def test_the_job_runs_through_the_real_job_service_and_its_kept_result_has_the_sync_payload(
+    lamp_arm: Path, job_threshold: None
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    sync = assessed_sync(lamp_arm)
+    with JobService(lamp_arm, grace_seconds=0.5) as service:
+        pending = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(service))
+        assert pending.status is EnvelopeStatus.pending
+        assert pending.job is not None
+        job_id = pending.job.job_id
+
+        def ended() -> bool:
+            service.reap()
+            return service.status(job_id).status not in (JobStatus.queued, JobStatus.running)
+
+        assert wait_until(ended, 60)
+        delivered = job_result(service, job_id)
+    result = delivered.payload.result  # type: ignore[union-attr]
+    assert result["status"] == "ok"
+    assert result["payload"] == sync
+    assert result["provenance"]["tool"] == ASSESS
+
+
+# --- the preflight (FR-044) -------------------------------------------------------------------------------------
+
+
+def manifest_of(root: Path) -> Path:
+    return root / ".benchhand/sealed/versions/v1/manifest.json"
+
+
+def carried_many(root: Path, count: int) -> None:
+    """v1 sealed with `count` carried check bundles, each sealed to v1."""
+    subjects = tuple(f"S{number:04d}" for number in range(count))
+    version_sha = build(root, carried=subjects)
+    for subject in subjects:
+        bundle = root / ".benchhand/sealed/checks/v1" / subject
+        bundle.mkdir(parents=True)
+        (bundle / "result.json").write_text("{}", encoding="utf-8")
+        seal_check(bundle, version_manifest_sha256=version_sha)
+
+
+def opened_names(seen: list[Path], root: Path) -> set[str]:
+    top = root.resolve()
+    return {path.relative_to(top).as_posix() for path in seen if path.is_relative_to(top)}
+
+
+@pytest.mark.parametrize(("count", "pending"), [(201, True), (200, False)], ids=["over 200", "200"])
+def test_a_manifest_listing_over_200_packets_returns_pending_before_any_payload_is_read(
+    lamp_arm: Path, recording: RecordingService, opened: list[Path], count: int, pending: bool
+) -> None:
+    carried_many(lamp_arm, count)
+    before = len(opened)
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    read = opened_names(opened[before:], lamp_arm)
+    assert len(recording.starts) == (1 if pending else 0)
+    if pending:
+        assert result.status is EnvelopeStatus.pending
+        assert not {name for name in read if name.endswith("/result.json")}, (
+            "a payload was read before the start"
+        )
+    else:
+        assert result.status is not EnvelopeStatus.pending, "the assessment ran in the call"
+        assert {name for name in read if name.endswith("/result.json")}
+
+
+def test_a_manifest_listing_over_256_mib_returns_pending_before_any_payload_is_read_or_hashed(
+    lamp_arm: Path, recording: RecordingService, opened: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sealed(lamp_arm)
+    manifest = manifest_of(lamp_arm)
+    listing = json.loads(manifest.read_text(encoding="utf-8"))
+    big = manifest.parent / "big.bin"
+    with big.open("wb") as handle:
+        handle.truncate(256 * 1024 * 1024 + 1)
+    listing["files"]["big.bin"] = "0" * 64
+    manifest.write_text(json.dumps(listing, indent=1, sort_keys=True), encoding="utf-8")
+    hashed: list[Path] = []
+    from benchhand_core.storage import inside  # noqa: PLC0415
+
+    real = inside.sha256_regular
+    monkeypatch.setattr(inside, "sha256_regular", lambda path: (hashed.append(path), real(path))[1])
+    before = len(opened)
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.pending
+    assert len(recording.starts) == 1
+    assert hashed == []
+    assert big.resolve() not in opened[before:]
+
+
+def test_a_version_under_both_thresholds_runs_in_the_call(
+    lamp_arm: Path, recording: RecordingService
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    assert result.status is EnvelopeStatus.ok
+    assert recording.starts == []
+
+
+def test_with_no_job_service_a_large_version_is_assessed_in_the_call(
+    lamp_arm: Path, job_threshold: None
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    assert assessed_sync(lamp_arm)["version"] == "v1"
+
+
+def test_evidence_digest_has_no_job_path(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    result = call(lamp_arm, DIGEST, JOB_ARGUMENTS, Port(recording))
+    assert result.status is EnvelopeStatus.ok
+    assert recording.starts == []
+
+
+# --- the reported set and the stamp (FR-045, 011 FR-051, FR-062) ---------------------------------------------------
+
+
+def test_the_stamp_lists_exactly_the_files_the_job_opens_each_reported_before_the_start_and_digested_as_read(  # noqa: PLR0913
+    lamp_arm: Path,
+    recording: RecordingService,
+    opened: list[Path],
+    seen_through_the_opener: dict[str, list[bytes]],
+    job_threshold: None,
+    tmp_path: Path,
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    pending = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+    reserved = start.finaliser.report.reserved  # type: ignore[attr-defined]
+    assert pending.provenance is not None
+    assert reported(pending) == {}, (
+        "the starting call stamps no input: the job's stamp holds what the job read"
+    )
+    before = len(opened)
+
+    ended = run_job(start, tmp_path)
+
+    top = lamp_arm.resolve()
+    opens = observed(opened[before:], lamp_arm)
+    assert ended.stamped.keys() == opens
+    assert {
+        (None, "design/manufacturing/evidence.yaml"),
+        (None, ".benchhand/sealed/checks/v1/cad/result.json"),
+    } <= opens
+    for root, path in opens:
+        if root is None:
+            assert (None, path) in reserved, f"{path} was opened but not reported before the start"
+            assert [sha(read) for read in seen_through_the_opener[str(top / path)]] == [
+                ended.stamped[(root, path)]
+            ], path
+    assert ended.stamped[("package", "benchhand_core/record/evidence/data/service-scope.yaml")] == sha(
+        (PACKAGE_ROOT / "benchhand_core/record/evidence/data/service-scope.yaml").read_bytes()
+    )
+    assert LEDGER in {path for _root, path in opens}
+
+
+def test_a_reported_file_changed_in_place_after_the_start_is_stamped_and_credited_as_the_job_read_it(
+    lamp_arm: Path,
+    recording: RecordingService,
+    seen_through_the_opener: dict[str, list[bytes]],
+    job_threshold: None,
+    tmp_path: Path,
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    before = assessed_sync(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+    changed = b"readback changed after the start\n"
+    (lamp_arm / READBACK_FILE).write_bytes(changed)
+
+    ended = run_job(start, tmp_path)
+
+    assert ended.stamped[(None, READBACK_FILE)] == sha(changed)
+    assert seen_through_the_opener[str((lamp_arm / READBACK_FILE).resolve())] == [changed]
+    assert ended.payload == assessed_sync(lamp_arm), "the credit is computed from the bytes the job read"
+    assert ended.payload != before, "the changed file changes the credit"
+    assert ended.payload["acceptance"]["inventory"][READBACK_FILE] == sha(changed)
+    assert before["acceptance"]["inventory"][READBACK_FILE] != sha(changed)
+
+
+def cite_bundle_in_ledger(root: Path, bundle: str) -> None:
+    ledger = root / LEDGER
+    data = yaml.safe_load(ledger.read_text(encoding="utf-8"))
+    data["entries"][0]["bundle"] = {"path": bundle, "manifest_sha256": "e" * 64}
+    ledger.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_a_ledger_edited_after_the_start_to_cite_an_unreported_packet_gives_input_unreported_and_no_credit(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+    extra = lamp_arm / ".benchhand/sealed/checks/v1/extra"
+    extra.mkdir(parents=True)
+    (extra / "result.json").write_text("{}", encoding="utf-8")
+    seal_check(extra, version_manifest_sha256=sha(manifest_of(lamp_arm).read_bytes()))
+    cite_bundle_in_ledger(lamp_arm, ".benchhand/sealed/checks/v1/extra")
+
+    ended = run_job(start, tmp_path)
+
+    assert ended.status is JobStatus.failed
+    assert ended.result["status"] == "error"
+    assert "evidence.input_unreported" in [found["code"] for found in ended.result["findings"]]
+    assert "payload" not in ended.result, "no credit"
+    assert "evidence_sha256" not in json.dumps(ended.result), "no digest"
+    assert (None, ".benchhand/sealed/checks/v1/extra/manifest.json") not in ended.stamped
+
+
+def test_a_new_seal_landing_after_the_job_starts_does_not_change_the_version_it_assesses(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    build(lamp_arm, "v2")
+
+    ended = run_job(started(recording), tmp_path)
+
+    assert ended.payload["version"] == "v1"
+    assert assessed_sync(lamp_arm)["version"] == "v2"
+
+
+# --- the refusals (FR-044) ----------------------------------------------------------------------------------------
+
+
+def test_a_cited_packet_that_does_not_resolve_refuses_the_call_and_starts_no_job(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    (lamp_arm / ".benchhand/sealed/checks/v1/cad/manifest.json").unlink()
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.refused
+    assert codes(result) == ["evidence.inputs_unresolved"]
+    assert result.findings[0].path == ".benchhand/sealed/checks/v1/cad/manifest.json"
+    assert ".benchhand/sealed/checks/v1/cad" in result.findings[0].message
+    assert [action.reason for action in result.next_actions] == ["fix the named citations"]
+    assert result.payload is None
+    assert recording.starts == [], "spec 004 holds no job for it"
+
+
+def test_a_ledger_cited_packet_that_does_not_resolve_is_named_too(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    cite_bundle_in_ledger(lamp_arm, ".benchhand/sealed/checks/v1/gone")
+
+    result = call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    assert result.status is EnvelopeStatus.refused
+    assert [found.path for found in result.findings] == [".benchhand/sealed/checks/v1/gone/manifest.json"]
+    assert recording.starts == []
+
+
+def refusal_no_version(root: Path) -> dict[str, Any]:
+    return {}
+
+
+def refusal_collided(root: Path) -> dict[str, Any]:
+    sealed(root)
+    second_seal_of_v1(root)
+    return {}
+
+
+def refusal_unknown(root: Path) -> dict[str, Any]:
+    sealed(root)
+    return {"version": "v9"}
+
+
+@pytest.mark.parametrize("make", [refusal_no_version, refusal_collided, refusal_unknown])
+def test_each_refusal_before_the_path_is_chosen_gives_the_same_finding_on_both_paths(
+    lamp_arm: Path, recording: RecordingService, monkeypatch: pytest.MonkeyPatch, make: Callable[[Path], Any]
+) -> None:
+    arguments = make(lamp_arm)
+    on_sync = call(lamp_arm, ASSESS, arguments, Port(recording))
+    monkeypatch.setattr(evidence_job, "JOB_THRESHOLD_PACKETS", 0)
+    on_job = call(lamp_arm, ASSESS, arguments, Port(recording))
+
+    assert on_job.status is on_sync.status is not EnvelopeStatus.ok
+    assert wire(on_job)["findings"] == wire(on_sync)["findings"]
+    assert recording.starts == []
+
+
+@pytest.mark.parametrize("refusal", ["contradicts itself", "another subject"])
+def test_a_digest_that_cannot_form_gives_the_same_findings_on_both_paths(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path, refusal: str
+) -> None:
+    carried_refused_packet(lamp_arm, refusal)
+    sync = call(lamp_arm, ASSESS, JOB_ARGUMENTS)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    ended = run_job(started(recording), tmp_path)
+
+    assert sync.status is EnvelopeStatus.error
+    assert ended.result["status"] == "error"
+    assert [found["code"] for found in ended.result["findings"]] == [
+        *codes(sync),
+        "chain.job.not_succeeded",
+    ]
+    assert ended.result["findings"][:2] == wire(sync)["findings"]
+    assert ended.payload == wire(sync)["payload"]
+    assert "evidence_sha256" not in json.dumps(ended.result)
+    assert CAD_BUNDLE in json.dumps(ended.result["findings"])
+
+
+# --- the chain's finaliser (011 FR-023, FR-062) -------------------------------------------------------------------
+
+
+def completions(root: Path) -> list[dict[str, Any]]:
+    return [entry for entry in entries_in(root / AUDIT_PATH) if entry["status"] != "pending"]
+
+
+def test_the_jobs_work_passes_the_chain_with_the_tools_own_descriptor(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+
+    ended = run_job(start, tmp_path)
+
+    assert start.tool == ASSESS
+    assert ended.result["provenance"]["tool"] == ASSESS
+    assert ended.result["provenance"]["contracts"]["payload"]["id"].endswith(
+        "evidence-assessment.schema.json"
+    )
+    (completion,) = completions(lamp_arm)
+    assert (completion["tool"], completion["job_id"], completion["status"]) == (ASSESS, "job1", "ok")
+    assert completion["provenance"] == ended.result["provenance"]
+
+
+def test_the_chains_commit_runs_once_for_the_job_and_a_second_finalise_returns_the_first_bytes(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+    ended = run_job(start, tmp_path)
+    entries = entries_in(lamp_arm / AUDIT_PATH)
+    reads = len(os.listdir(lamp_arm / ".benchhand"))
+    finished = FinishedJob("job1", start.tool, start.arguments, ended.status, ended.output)
+
+    first = start.finaliser.finalise(finished)
+    again = start.finaliser.finalise(finished)
+
+    assert again == first
+    assert json.loads(first) == ended.result
+    assert entries_in(lamp_arm / AUDIT_PATH) == entries
+    assert len(completions(lamp_arm)) == 1
+    assert len(os.listdir(lamp_arm / ".benchhand")) == reads
+
+
+def test_the_job_start_declares_no_idempotency_key(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+    start = started(recording)
+    assert "idempotency_key" not in start.arguments
+    assert isinstance(start.spec, WorkSpec) and start.spec.kind == "evidence/assess"
+
+
+def test_the_job_kind_is_in_spec_004_s_registry_and_jobs_start_refuses_it_naming_the_tool() -> None:
+    kinds = JobKinds()
+    evidence_job.register_job_kind(kinds)
+    registered = kinds.get("evidence/assess")
+    assert registered is not None and registered.repeatable
+    with pytest.raises(KindRequiresOwnTool) as refused:
+        kinds.start_of(
+            "evidence/assess",
+            {},
+            project_root=Path("."),
+            finaliser=None,  # type: ignore[arg-type]
+        )
+    assert refused.value.tool == "evidence.assess"
+
+
+def test_an_input_the_job_read_only_in_part_leaves_the_result_unstamped_rather_than_stamp_a_partial_digest(
+    lamp_arm: Path, recording: RecordingService, job_threshold: None, tmp_path: Path
+) -> None:
+    sealed(lamp_arm)
+    packet_with_a_ledger_entry(lamp_arm)
+    bundle = lamp_arm / ".benchhand/sealed/checks/v1/cad"
+    result = bundle / "result.json"
+    result.write_text(result.read_text(encoding="utf-8") + " " * (4 * 1024 * 1024 + 1), encoding="utf-8")
+    seal_check(bundle, version_manifest_sha256=sha(manifest_of(lamp_arm).read_bytes()))
+    call(lamp_arm, ASSESS, JOB_ARGUMENTS, Port(recording))
+
+    ended = run_job(started(recording), tmp_path)
+
+    assert "provenance" not in ended.result
+    assert "chain.provenance.not_stamped" in [found["code"] for found in ended.result["findings"]]
