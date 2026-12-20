@@ -577,6 +577,7 @@ def test_the_rename_of_build_json_happens_while_the_project_lock_is_held(
 def test_a_writer_killed_mid_publication_leaves_the_folder_incomplete_and_the_lock_free(
     layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """SC-007: one real SIGKILL of a build before `build.json` is published leaves no `build.json`."""
     script = """
 import os, sys, time
 from pathlib import Path

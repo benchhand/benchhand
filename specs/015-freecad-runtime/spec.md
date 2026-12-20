@@ -354,7 +354,7 @@ A new FreeCAD release comes out. A maintainer adds it to the list as a candidate
 
 - **SC-001**: Across the lookup fixtures of User Story 1, the lookup gives the expected outcome in 100% of cases. No present-but-unsupported FreeCAD is reported absent, and an unlisted version never yields PASS.
 - **SC-002**: On a machine without FreeCAD, the lookup answers within 2 s, starts zero provider processes and opens zero network connections.
-- **SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.
+- **SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 3 jobs in a row on one provider. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): 3 jobs in a row, not 20 runs; the ported fault cases stay separate tests.* After each reaped job, the provider answers its next request.
 - **SC-004**: A digest mismatch, an escaping member, an oversize transfer or an expansion past the cap each leave no usable FreeCAD from that download. An interrupted publication leaves the earlier install usable in 100% of runs.
 - **SC-005**: An addon archive whose bytes differ from the lock's SHA-256 is refused in 100% of builds. After every build, the FreeCAD install and the user's FreeCAD folders are byte for byte unchanged.
 - **SC-006**: Spec 009's swap beads `bhn-mfw8` and `bhn-unr7` and spec 010's `bhn-k9ib` pass against this spec's real lookup and download step.

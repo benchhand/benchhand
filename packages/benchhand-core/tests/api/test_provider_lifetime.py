@@ -503,10 +503,10 @@ def test_a_provider_dies_with_its_server_killed_mid_call(
     pids.assert_gone(family.supervisor, family.provider, family.child)
 
 
-@pytest.mark.parametrize("run", range(20))
 def test_no_group_process_is_left_after_the_server_is_killed_outright(
-    tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]], run: int
+    tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]]
 ) -> None:
+    """SC-003: one real SIGKILL of a server with a hung provider that has a child; 10 s later the whole group is gone."""
     server, family = start_hung_server(servers, tmp_path, pids, "sleep", "sleep")
     assert sorted(group_members(family.group)) == sorted([family.group, family.provider, family.child])
     killed = kill_outright(server)

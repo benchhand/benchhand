@@ -29,7 +29,7 @@ Without ``kill_at`` it seals round after round, for the race tests. The JSON hol
 waits for ``<folder>/go-<name>-<n>``, seals, and writes what the seal answered to
 ``<folder>/result-<name>-<n>.json``: ``{"version", "manifest_sha256", "carried", "not_carried", "findings",
 "elapsed"}`` for a published version, ``{"refused", "elapsed"}`` with the finding codes for a refusal; ``elapsed`` is
-the seconds the seal took.
+the seconds the seal took. The contender waits for the project lock ``lock_wait_seconds`` (default 0.5) in the JSON.
 
 The ``holder`` pauses its seal, still under the project lock, at ``pause_at``: ``publish`` (the default), after its
 intent and before the version's publish (step 9), or ``claim``, after the publish and before the claim (step 10). It
@@ -229,9 +229,10 @@ def _rounds(config: dict[str, Any]) -> None:
     if config["role"] == "holder":
         setattr(seal, step, held)
     else:
-        # `lock.py:_take` polls the real nonblocking flock until LOCK_WAIT_SECONDS has passed; the contender waits
-        # 0.5 s instead of 10 s, so that it answers `storage.busy` while the holder still holds the lock.
-        lock.LOCK_WAIT_SECONDS = CONTENDER_LOCK_WAIT_SECONDS
+        # `lock.py:_take` polls the real nonblocking flock until LOCK_WAIT_SECONDS has passed. By default the
+        # contender waits 0.5 s instead of 10 s, so that it answers `storage.busy` while the holder still holds the
+        # lock; a test that wants it to outwait the holder sets `lock_wait_seconds` higher.
+        lock.LOCK_WAIT_SECONDS = config.get("lock_wait_seconds", CONTENDER_LOCK_WAIT_SECONDS)
     for number in range(1, config["rounds"] + 1):
         held.number = number
         (folder / f"ready-{name}-{number}").touch()

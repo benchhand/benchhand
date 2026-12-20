@@ -283,12 +283,12 @@ def test_a_segfaulting_job_fails_its_hook_and_the_provider_answers_the_next(worl
     assert not managed.unavailable
 
 
-def test_no_process_of_a_jobs_group_remains_after_twenty_runs(world: World) -> None:
-    """SC-003: twenty lingering jobs in a row on one provider process; 5 s after each hook returns, none of its
-    group's processes is left, and the provider answers the next request."""
+def test_no_process_of_a_jobs_group_remains_after_three_jobs_in_a_row(world: World) -> None:
+    """SC-003: three lingering jobs in a row on one provider process; 5 s after each hook returns, none of its
+    group's processes is left, and the provider answers the next request. The ported fault cases stay apart."""
     lease = world.lease()
     first = lease.identity
-    for _ in range(20):
+    for _ in range(3):
         outcome = outcome_of(world, lease, "linger")
         assert outcome.coverage == "pass", reason_of(outcome)
         assert outcome.result is not None

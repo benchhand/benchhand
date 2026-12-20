@@ -418,7 +418,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 
 - **SC-001**: Every built-in provider and the reference provider pass every case of the kit's provider half, or the case doesn't apply, in 100% of CI runs.
 - **SC-002**: For each fault in the kit's host half, the host reaches the reaction that the protocol states within the fault's timer plus 1 s, and the server stays up.
-- **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.
+- **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, in one run. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run with a real SIGKILL and the whole-group check, not 20 runs.*
 - **SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.
 - **SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.
 - **SC-006**: A cold start that builds several environments has two measures: the first response time, and the warm-up completion time. Warm-up completion takes at most the time of the slowest single build plus 20%, with both measured under the same offline fixture conditions.

@@ -46,7 +46,7 @@ from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.seal import SealOutcome, SealRefused
 from benchhand_core.storage.staged_results import write_staged_result
-from benchhand_core.storage.staging import BuildWriter
+from benchhand_core.storage.staging import BuildWriter, StagingError
 from benchhand_core.storage.state import _SIDECAR_SUFFIXES, StateUnavailable, storage_registry
 from benchhand_core.storage.verify import verify_bundle
 from benchhand_core.storage.version_verify import verify_versions
@@ -2014,12 +2014,50 @@ def test_cleanup_failure_leaves_the_intent_when_the_claim_cannot_be_synced(layou
     assert outcome.staging_removed == ()
 
 
-# Seal races (bhn-phpm; SC-008, FR-008, FR-069), each seal in a process of its own, round after round. There are
-# no leases: the project lock alone decides which seal publishes. In each round the holder pauses its seal at the
-# version's publish, still under the lock, and the contender seals then, so the two always overlap.
+# A seal and a check result's admission, in the two orders the project lock allows (bhn-4ryy0; SC-014): the
+# admission before the take, and the take before the admission.
+
+
+def test_admission_before_the_take_is_carried_into_the_version(layout: ProjectLayout) -> None:
+    """SC-014: a result admitted before the seal takes the build is carried."""
+    digest = _build(layout, "job-1", result=False)
+    admitted = _check(layout, digest, "LMP-0001")
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert [(entry.subject, entry.staged_manifest_sha256) for entry in outcome.carried] == [
+        ("LMP-0001", admitted)
+    ]
+    assert outcome.not_carried == ()
+
+
+def test_admission_after_the_take_is_refused_build_taken_and_is_not_in_the_version(
+    layout: ProjectLayout,
+) -> None:
+    """SC-014: a result written after the seal took the build is refused with `staging.build_taken`, and the
+    version carries only what was admitted before."""
+    digest = _build(layout, "job-1", result=False)
+    _check(layout, digest, "LMP-0001")
+    outcome = _sealed(seal.seal(layout))
+
+    with pytest.raises(StagingError) as refused:
+        _check(layout, digest, "LMP-0002")
+
+    assert refused.value.code == "staging.build_taken"
+    assert [entry.subject for entry in outcome.carried] == ["LMP-0001"]
+    assert not (layout.sealed(BundleKind.checks) / "v1" / "LMP-0002").exists()
+
+
+# Seal races (bhn-phpm; SC-008, FR-008, FR-069), each seal in a process of its own. There are no leases: the project
+# lock alone decides which seal publishes. The holder pauses its seal at the version's publish, still under the
+# lock, and the contender seals then, so the two always overlap. Each of the two outcomes SC-008 names runs once,
+# with the state database present and with it unavailable (bhn-4ryy0): the contender's wait for the lock runs out
+# while the holder holds it, or the contender gets the lock after the holder's cleanup.
 
 SEAL_IN_PROCESS = Path(__file__).parent.parent / "fixtures/seal_in_process.py"
-RACE_ROUNDS = 20
+ROUND = 1
+OUTWAIT_LOCK_SECONDS = 30.0
+"""A contender's lock wait long enough to outlast the holder, which releases the lock within a second or two."""
 RACE_WAIT_SECONDS = 60.0
 REAP_SECONDS = 10.0
 HOLDER = "holder"
@@ -2032,8 +2070,11 @@ STATE_FILES = ("state.sqlite", *("state.sqlite" + suffix for suffix in _SIDECAR_
 
 
 @contextlib.contextmanager
-def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[dict[str, subprocess.Popen[bytes]]]:
-    """The holder and the contender, two processes of `seal_in_process.py` on `layout`, stopped on leaving."""
+def _sealers(
+    layout: ProjectLayout, folder: Path, lock_wait_seconds: float | None = None
+) -> Iterator[dict[str, subprocess.Popen[bytes]]]:
+    """The holder and the contender, two processes of `seal_in_process.py` on `layout`, stopped on leaving. The
+    contender waits `lock_wait_seconds` for the lock when given, else the fixture's short wait."""
     children: dict[str, subprocess.Popen[bytes]] = {}
     try:
         for name in (HOLDER, CONTENDER):
@@ -2041,9 +2082,11 @@ def _sealers(layout: ProjectLayout, folder: Path) -> Iterator[dict[str, subproce
                 "root": str(layout.root),
                 "folder": str(folder),
                 "name": name,
-                "rounds": RACE_ROUNDS,
+                "rounds": ROUND,
                 "role": name,
             }
+            if lock_wait_seconds is not None:
+                config["lock_wait_seconds"] = lock_wait_seconds
             children[name] = subprocess.Popen([sys.executable, str(SEAL_IN_PROCESS), json.dumps(config)])
         yield children
     finally:
@@ -2098,6 +2141,20 @@ def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: in
     return _answer(folder, children, HOLDER, number), contender
 
 
+def _race_through_cleanup(
+    folder: Path, children: dict[str, subprocess.Popen[bytes]], number: int
+) -> tuple[Any, Any]:
+    """Round `number` as in `_race`, but the holder goes on at once, and the contender, which waits for the lock
+    as long as it takes, gets it after the holder's cleanup. What the holder and the contender answered."""
+    for name in (HOLDER, CONTENDER):
+        _wait_for(folder / f"ready-{name}-{number}", children[name], name, number)
+    (folder / f"go-{HOLDER}-{number}").touch()
+    _wait_for(folder / f"holding-{number}", children[HOLDER], HOLDER, number)
+    (folder / f"go-{CONTENDER}-{number}").touch()
+    (folder / f"release-{number}").touch()
+    return _answer(folder, children, HOLDER, number), _answer(folder, children, CONTENDER, number)
+
+
 def _assert_refused_busy_while_held(contender: dict[str, Any]) -> None:
     assert contender["refused"] == ["storage.busy"]
     assert contender["elapsed"] >= CONTENDER_POLLED_SECONDS
@@ -2138,8 +2195,8 @@ def _state_database_unavailable(
 
 
 def _assert_no_version_overwritten_or_unverified(layout: ProjectLayout, published: dict[str, str]) -> None:
-    """Each label `v1` to `v<RACE_ROUNDS>` holds the manifest its one winner published, and every version verifies."""
-    labels = [f"v{number}" for number in range(1, RACE_ROUNDS + 1)]
+    """Label `v1` holds the manifest its one winner published, and every version verifies."""
+    labels = [f"v{ROUND}"]
     assert sorted(published) == sorted(labels)
     assert [entry for entry in _versions(layout) if not entry.endswith(".claim.json")] == sorted(labels)
     assert {
@@ -2151,55 +2208,90 @@ def _assert_no_version_overwritten_or_unverified(layout: ProjectLayout, publishe
     assert verify_versions(layout) == ()
 
 
-def test_race_a_seal_while_another_holds_the_lock_is_refused_busy_and_each_label_is_published_once(
+def _stage_one_build_with_a_check(layout: ProjectLayout) -> None:
+    digest = _build(layout, f"job-{ROUND}", minute=ROUND, result=False)
+    _check(layout, digest, "LMP-0001", job_id=f"job-{ROUND}")
+
+
+def test_race_a_seal_while_another_holds_the_lock_is_refused_busy_and_the_label_is_published_once(
     layout: ProjectLayout, tmp_path: Path
 ) -> None:
+    """SC-008: the contender's wait runs out while the holder holds the lock: `storage.busy`, one version."""
     folder = tmp_path / "race"
     folder.mkdir()
-    published: dict[str, str] = {}
-    refusals: list[list[str]] = []
+    _stage_one_build_with_a_check(layout)
     with _sealers(layout, folder) as children:
-        for number in range(1, RACE_ROUNDS + 1):
-            digest = _build(layout, f"job-{number}", minute=number, result=False)
-            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+        winner, contender = _race(folder, children, ROUND)
 
-            winner, contender = _race(folder, children, number)
-
-            _assert_refused_busy_while_held(contender)
-            assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
-                f"v{number}",
-                ["LMP-0001"],
-                [],
-                [],
-            )
-            published[winner["version"]] = winner["manifest_sha256"]
-            refusals.append(contender["refused"])
-
-    assert [refused for refused in refusals if "version.label_taken" in refused] == []
-    _assert_no_version_overwritten_or_unverified(layout, published)
+    _assert_refused_busy_while_held(contender)
+    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+        "v1",
+        ["LMP-0001"],
+        [],
+        [],
+    )
+    _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})
 
 
-def test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavailable_publishes_each_label_once(
+def test_race_a_seal_while_another_holds_the_lock_with_the_state_database_unavailable_publishes_the_label_once(
     layout: ProjectLayout, tmp_path: Path
 ) -> None:
+    """SC-008 with the state database unavailable to both: the wait runs out, `storage.busy`, one version."""
     folder = tmp_path / "race"
     folder.mkdir()
-    published: dict[str, str] = {}
-    with _sealers(layout, folder) as children:
-        for number in range(1, RACE_ROUNDS + 1):
-            digest = _build(layout, f"job-{number}", minute=number, result=False)
-            _check(layout, digest, "LMP-0001", job_id=f"job-{number}")
+    _stage_one_build_with_a_check(layout)
+    with _sealers(layout, folder) as children, _state_database_unavailable(layout, children):
+        winner, contender = _race(folder, children, ROUND)
 
-            with _state_database_unavailable(layout, children):
-                winner, contender = _race(folder, children, number)
+    _assert_refused_busy_while_held(contender)
+    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+        "v1",
+        [],
+        [["LMP-0001", "writer_unverified"]],
+        ["state.unavailable"],
+    )
+    _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})
 
-            _assert_refused_busy_while_held(contender)
-            assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
-                f"v{number}",
-                [],
-                [["LMP-0001", "writer_unverified"]],
-                ["state.unavailable"],
-            )
-            published[winner["version"]] = winner["manifest_sha256"]
 
-    _assert_no_version_overwritten_or_unverified(layout, published)
+def test_race_a_seal_that_gets_the_lock_after_the_cleanup_is_refused_with_no_staged_build(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    """SC-008: the contender gets the lock after the holder's cleanup: `version.no_staged_build`, never
+    `version.label_taken`, and one version."""
+    folder = tmp_path / "race"
+    folder.mkdir()
+    _stage_one_build_with_a_check(layout)
+    with _sealers(layout, folder, OUTWAIT_LOCK_SECONDS) as children:
+        winner, contender = _race_through_cleanup(folder, children, ROUND)
+
+    assert contender["refused"] == ["version.no_staged_build"]
+    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+        "v1",
+        ["LMP-0001"],
+        [],
+        [],
+    )
+    _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})
+
+
+def test_race_a_seal_that_gets_the_lock_after_the_cleanup_with_the_state_database_unavailable_is_refused(
+    layout: ProjectLayout, tmp_path: Path
+) -> None:
+    """SC-008 with the state database unavailable to both: `version.no_staged_build`, one version."""
+    folder = tmp_path / "race"
+    folder.mkdir()
+    _stage_one_build_with_a_check(layout)
+    with (
+        _sealers(layout, folder, OUTWAIT_LOCK_SECONDS) as children,
+        _state_database_unavailable(layout, children),
+    ):
+        winner, contender = _race_through_cleanup(folder, children, ROUND)
+
+    assert contender["refused"] == ["version.no_staged_build"]
+    assert (winner["version"], winner["carried"], winner["not_carried"], _codes(winner)) == (
+        "v1",
+        [],
+        [["LMP-0001", "writer_unverified"]],
+        ["state.unavailable"],
+    )
+    _assert_no_version_overwritten_or_unverified(layout, {winner["version"]: winner["manifest_sha256"]})

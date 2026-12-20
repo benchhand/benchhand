@@ -5868,8 +5868,8 @@
         "file": "specs/003-project-storage/spec.md",
         "line": 887,
         "ref": "SC-007",
-        "text_sha256": "87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca",
-        "text": "**SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.",
+        "text_sha256": "5f334e0cefa1b08a023d23d69279ec140918a1b43d083be0e01dc5eec9c594c8",
+        "text": "**SC-007**: In one run that kills a build while it stages, the killed build leaves no `build.json`, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run, not 20. The kill is a real `SIGKILL`, and a repeat adds no case.*",
         "spec": "003"
       },
       "report_only": false
@@ -5879,10 +5879,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 891,
+        "line": 892,
         "ref": "SC-008",
-        "text_sha256": "83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1",
-        "text": "**SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt.",
+        "text_sha256": "ce6b137af04007b61f2d8f91622b5e1144604f3819361ad6fc06f63778448e0f",
+        "text": "**SC-008**: In two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt. Each of the two outcomes runs once, with the state database present and with it unavailable. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run of each named outcome, not 5 runs.*",
         "spec": "003"
       },
       "report_only": false
@@ -5892,7 +5892,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 895,
+        "line": 898,
         "ref": "SC-009",
         "text_sha256": "937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99",
         "text": "**SC-009**: After a merge that brings two different seals of one label, validation reports the collision every time, and 0 versions are overwritten.",
@@ -5905,7 +5905,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 897,
+        "line": 900,
         "ref": "SC-010",
         "text_sha256": "a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc",
         "text": "**SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest names.",
@@ -5918,7 +5918,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 899,
+        "line": 902,
         "ref": "SC-011",
         "text_sha256": "8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00",
         "text": "**SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte, 0 checks are rerun, and 0 checks of another build are carried.",
@@ -5931,7 +5931,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 901,
+        "line": 904,
         "ref": "SC-012",
         "text_sha256": "3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d",
         "text": "**SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061 remain, and every staged build after it remains.",
@@ -5944,7 +5944,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 903,
+        "line": 906,
         "ref": "SC-013",
         "text_sha256": "0fce9ba6b7dcdfe599bda3c46b60a1dcdd441e911e6c2088067adeb541284eef",
         "text": "**SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the next seal completes it in 100% of 20 runs, with the state database present and with it deleted.",
@@ -5957,10 +5957,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 905,
+        "line": 908,
         "ref": "SC-014",
-        "text_sha256": "64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78",
-        "text": "**SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version.",
+        "text_sha256": "5bf35ab1db2e920040080c71d4191c4aa49192febd9c8f05f6b02ae6951dd8f9",
+        "text": "**SC-014**: In a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version. The two lock orderings, the admission before the take and the take before the admission, each run once. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): the two named lock orderings, not 20 runs.*",
         "spec": "003"
       },
       "report_only": false
@@ -18296,8 +18296,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 421,
         "ref": "SC-003",
-        "text_sha256": "760e149db994195bb9ab2c77b13b60946ac253465518ae6ce8a2166bd8f3818b",
-        "text": "**SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.",
+        "text_sha256": "4012d2661053168f85d3ea3a11c0595f824758c950fc40508908cadf97cfb6a1",
+        "text": "**SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, in one run. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run with a real SIGKILL and the whole-group check, not 20 runs.*",
         "spec": "010"
       },
       "report_only": false
@@ -25056,8 +25056,8 @@
         "file": "specs/014-mcp-server/spec.md",
         "line": 358,
         "ref": "SC-005",
-        "text_sha256": "08d31e4e899b8c68703b94f5e1f621174e8e54b9c2574e5f9995f9eb61e57582",
-        "text": "**SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.",
+        "text_sha256": "23d591d5301e41336967b64d1e45167412c88fe0bf30f49ee19b34b3e40a691e",
+        "text": "**SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, in one run of each. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run each of end of input, SIGTERM, SIGINT and SIGHUP, not 20 runs of each; the code isn't built yet.* With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.",
         "spec": "014"
       },
       "report_only": false
@@ -26525,8 +26525,8 @@
         "file": "specs/015-freecad-runtime/spec.md",
         "line": 357,
         "ref": "SC-003",
-        "text_sha256": "09d239b63d9e216a74af36b94b48113d3955ca6a2ce628b112789b781eea49d8",
-        "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.",
+        "text_sha256": "d30d2ca3c9b2ce5df36f018d218683ebe72ce58ec39c6d725eb9a83ac877728f",
+        "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 3 jobs in a row on one provider. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): 3 jobs in a row, not 20 runs; the ported fault cases stay separate tests.* After each reaped job, the provider answers its next request.",
         "spec": "015"
       },
       "report_only": false
