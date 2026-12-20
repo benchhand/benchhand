@@ -862,6 +862,10 @@ export interface DesignDecision {
   policy?: PolicyScope;
   accepts_unproved_intervals?: IntervalAcceptance;
   recheck?: RecheckScope;
+  /**
+   * What the decision approves, when it approves one record field as a whole. product.flow.profile marks the decision that holds the project's profile answers (spec 005, FR-005); only an accepted decision with it gives the settings of the profile that cites it any credit (spec 001, data-model.md, RecordFacts flow.profile). A decision without it, such as an unrelated accepted one, approves no profile
+   */
+  subject?: "product.flow.profile";
 }
 /**
  * The unknown result this decision accepts as not verified. A decision that accepts results without it is an unscoped acceptance, which counts for no result

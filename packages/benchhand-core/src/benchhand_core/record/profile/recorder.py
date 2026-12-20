@@ -51,7 +51,7 @@ from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.formats import FormatError
 from benchhand_core.record.migrate.yaml_edit import BlockScalarError, LayoutError, comments, merge_entry
-from benchhand_core.record.model import Decision, as_json
+from benchhand_core.record.model import PROFILE_SUBJECT, Decision, as_json
 from benchhand_core.record.profile.questions import (
     PRODUCT_SCHEMA_ID,
     QUESTIONS,
@@ -376,9 +376,12 @@ def _keeps_comments(source: str, text: str) -> None:
 def _decision(
     decision: str, recording: Recording, questions: tuple[Question, ...], asked: Mapping[str, str]
 ) -> Decision:
-    """The accepted design decision that lists every answer and who gave it (FR-005)."""
+    """The accepted design decision that lists every answer and who gave it (FR-005), with the subject that binds it
+    to `product.flow.profile`."""
     day = recording.date or datetime.datetime.now(datetime.UTC).date().isoformat()
-    front = DesignDecision(id=decision, kind="design", title=TITLE, date=day, status=Status1.accepted)
+    front = DesignDecision(
+        id=decision, kind="design", title=TITLE, date=day, status=Status1.accepted, subject=PROFILE_SUBJECT
+    )
     rows = [
         f"| {item.asked_key} | {json.dumps(_value(recording, item.pointer))} | {asked[item.asked_key]} |"
         for _, item in _fields(questions)

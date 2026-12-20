@@ -4,9 +4,9 @@
 
 """`record.flow.profile` and `record.profile.findings` come from spec 005's profile check (spec 001, data-model.md
 RecordFacts; spec 005, FR-008, FR-009, FR-059): each answer the check reads as turning a check off or making it
-light is a setting that turns a check off, but only the approved profile's settings are listed, and no record field
-binds a decision to the profile it approves, so none is (fail closed). The check's open findings, regulated rigor's
-conflicts included, refuse every gate from specify on. Each case reads the reference lamp-arm record, whose profile
+light is a setting that turns a check off, but only the approved profile's settings are listed: those of a profile
+whose cited decision approves and carries the subject `product.flow.profile` (record/decision 2.4.0). The check's
+open findings, regulated rigor's conflicts included, refuse every gate from specify on. Each case reads the reference lamp-arm record, whose profile
 answers FEA off and a light critique."""
 
 from __future__ import annotations
@@ -62,31 +62,59 @@ def _cite(root: Path, decision: str) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
-@pytest.mark.parametrize(
-    "decision",
-    [
-        pytest.param("DR-010", id="its-own-profile-decision"),
-        pytest.param("DR-004", id="an-unrelated-accepted-decision"),
-    ],
-)
+def _bind(root: Path, decision: str) -> None:
+    """Give the decision of `root`'s record the subject the profile recording sets, as its front matter writes it."""
+    (path,) = (root / "design" / "decisions").glob(f"{decision}-*.md")
+    text = path.read_text(encoding="utf-8")
+    assert text.startswith("---\n")
+    path.write_text(f"---\nsubject: product.flow.profile\n{text[4:]}", encoding="utf-8")
+
+
 def test_an_approving_citation_that_binds_no_profile_lists_no_setting(
-    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle], decision: str
+    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
 ) -> None:
     """The lamp-arm profile answers FEA off and a light critique. DR-010 records it, DR-004 approves the hardware's
-    sourcing and tolerances; both are accepted, so each citation approves by its status alone. No record field binds a
-    decision to the profile it approves, so neither gives a setting credit (fail closed), and a rule that tests for
-    an off setting, the rigor list's included, finds none."""
-    _cite(lamp_arm, decision)
-    assert cites_approval(decision, _record(lamp_arm).decisions)
+    sourcing and tolerances, and DR-004 carries no subject. Both are accepted, so each citation approves by its status
+    alone, but only a decision with the subject `product.flow.profile` gives a setting credit (fail closed), so a
+    rule that tests for an off setting, the rigor list's included, finds none."""
+    _cite(lamp_arm, "DR-004")
+    assert cites_approval("DR-004", _record(lamp_arm).decisions)
+    _bind(lamp_arm, "DR-010")
 
     assert _settings(lamp_arm) == []
     assert _rigor(host, lists, lamp_arm, "regulated") == ()
     assert _rigor(host, lists, lamp_arm, "standard") == ()
 
 
+def test_a_citation_of_a_decision_that_names_the_profile_lists_the_off_answers_as_settings(
+    lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
+) -> None:
+    """The lamp-arm profile answers FEA off (`fea.enabled`) and a light critique, so two settings turn a check off,
+    and the shipped rigor list reads them under regulated rigor only."""
+    _bind(lamp_arm, "DR-010")
+    assert cites_approval("DR-010", _record(lamp_arm).decisions)
+
+    assert _settings(lamp_arm) == [{"turns_check_off": True}, {"turns_check_off": True}]
+    assert _rigor(host, lists, lamp_arm, "regulated") != ()
+    assert _rigor(host, lists, lamp_arm, "standard") == ()
+
+
+def test_a_bound_decision_that_does_not_approve_lists_no_setting(lamp_arm: Path) -> None:
+    """The subject binds a decision to the profile, but a proposed decision approves nothing, so it gives no credit."""
+    _bind(lamp_arm, "DR-010")
+    (path,) = (lamp_arm / "design" / "decisions").glob("DR-010-*.md")
+    path.write_text(
+        path.read_text(encoding="utf-8").replace("status: accepted", "status: proposed", 1), encoding="utf-8"
+    )
+
+    assert not cites_approval("DR-010", _record(lamp_arm).decisions)
+    assert _settings(lamp_arm) == []
+
+
 def test_a_profile_that_leaves_every_check_on_has_no_setting_that_turns_one_off(
     lamp_arm: Path, host: CelHost, lists: dict[RuleListKind, LoadedBundle]
 ) -> None:
+    _bind(lamp_arm, "DR-010")
     _profile(lamp_arm, fea={"enabled": True, "mode": "accurate"}, critique="full")
 
     assert _settings(lamp_arm) == []

@@ -70,6 +70,10 @@ def is_recheck_record(decision: Decision | DecisionFront) -> bool:
     return getattr(front, "recheck", None) is not None
 
 
+PROFILE_SUBJECT = "product.flow.profile"
+"""The `subject` of the design decision that holds the project's profile answers: it names the record field the
+decision approves (spec 005, FR-005; spec 001, RecordFacts `flow.profile`)."""
+
 AUDIT_ONLY_EXCLUDED = ("accepts", "confirms", "migrated_gate")
 """The fields a recheck record never carries: it scopes no acceptance, confirms no migrated decision and traces no
 prototype gate (spec 013, FR-043; lead ruling 12-18)."""

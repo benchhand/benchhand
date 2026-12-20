@@ -394,6 +394,15 @@ def test_record_writes_an_accepted_design_decision_that_approves_the_profile_it_
     assert profile(lamp_arm)["decision"] == decision.id
 
 
+def test_the_profile_decision_names_the_profile_it_approves_as_its_subject(lamp_arm: Path) -> None:
+    """The decision binds itself to `product.flow.profile`, which `profile_settings` reads (spec 005, FR-005)."""
+    result = record(lamp_arm, {"/flow/profile/fea": {"enabled": False}}, accept=[*COMMON, *PRINTING])
+    decision = store.read_record(lamp_arm).decisions[result.decision or ""]
+    assert decision.front.subject == "product.flow.profile"
+    (written,) = (lamp_arm / documents.DECISIONS_DIR).glob(f"{result.decision}-*.md")
+    assert "subject: product.flow.profile" in written.read_text(encoding="utf-8")
+
+
 def test_the_decision_id_is_allocated_past_every_decision_the_record_holds(lamp_arm: Path) -> None:
     existing = sorted(path.name for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-*.md"))
     result = record(lamp_arm, accept=[*COMMON, *PRINTING])

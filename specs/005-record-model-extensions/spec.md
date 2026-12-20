@@ -421,7 +421,8 @@ chose for them (analyze.md):
   print-in-place is offered. A skipped option MUST be named before any missing answer. (Source: IR-165.)
 - **FR-005**: Recording MUST write an accepted design decision that lists every answer with who gave it. It MUST
   refuse an existing or malformed decision id. A second recording MUST replace the profile under its new decision.
-  (Source: the oracle `Record` cases; `docs/contract/record-migration.md:47`.)
+  The decision MUST carry the `subject` `product.flow.profile` (record/decision 2.4.0), the only binding that lets
+  the flow read the profile's settings as approved (spec 001, `RecordFacts` `flow.profile`; `bhn-3r35o`). (Source: the oracle `Record` cases; `docs/contract/record-migration.md:47`.)
 - **FR-006**: Recording MUST be atomic: a failure in writing the product, the decision or its index MUST leave the
   product and the decisions as they were. A recording that writes a flow-effect target or allocates a decision id
   MUST run under the project lock of FR-081 (`bhn-6rao`, for 012 FR-005; ADR-0026). (Source: the

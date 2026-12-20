@@ -88,7 +88,8 @@ from benchhand_core.record.evidence.reader import (
     read_built_version,
 )
 from benchhand_core.record.finding import Finding, Severity
-from benchhand_core.record.model import Record, cites_approval
+from benchhand_core.record.model import PROFILE_SUBJECT, Record, as_json, cites_approval
+from benchhand_core.record.profile import conflicts
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.reconcile import bom_reconciled, made_part_outputs
 from benchhand_core.record.rules.assembly import AssemblyTooLargeError
@@ -179,17 +180,23 @@ def open_profile_findings(root: Path) -> tuple[Finding, ...]:
 
 def profile_settings(record: Record) -> list[ProfileSettingFacts]:
     """The settings of `record`'s approved flow profile that the shipped rule lists read (data-model.md, RecordFacts
-    `flow.profile`, "the approved profile's settings"). None are listed, whatever the profile answers (fail closed).
-    A setting is the approved profile's only when the decision `flow.profile.decision` cites is recorded, approves and
-    binds the profile, and no record field binds a decision to the profile it approves: a decision has no subject or
-    scope that names `product.flow.profile`, and spec 005 defines no decision kind for it (FR-005 writes an accepted
-    design decision whose body lists the answers). An approving status alone (`cites_approval`) can't tell the
-    profile's own decision from an unrelated accepted one, so it gives no setting any credit. The profile check's
-    findings, its regulated-rigor conflicts included (`profile.conflict`), stay in `profile.findings`, which refuses
-    every gate from specify on (FR-059). Until the binding field exists the rigor list's off-setting rule reads no
-    setting."""
-    del record
-    return []
+    `flow.profile`, "the approved profile's settings"): one for each answer spec 005's profile check reads as turning
+    a check off or making it light (`conflicts.off_answers`, FR-009), each `turns_check_off`. A light answer counts as
+    off, as the profile check's regulated-rigor conflict counts it. The settings are the approved profile's only when
+    the decision `flow.profile.decision` cites is recorded, approves (`cites_approval`) and carries the subject
+    `product.flow.profile`, which the profile recording sets (spec 005, FR-005). An approving status alone can't tell
+    the profile's own decision from an unrelated accepted one, so such a citation lists none, and a rule that tests
+    for an off setting finds none (fail closed). The profile check's findings, its regulated-rigor conflicts included
+    (`profile.conflict`), stay in `profile.findings`, which refuses every gate from specify on (FR-059). A product
+    with no profile has none."""
+    flow_profile = record.product.flow.profile
+    if flow_profile is None or not cites_approval(flow_profile.decision, record.decisions):
+        return []
+    cited = record.decisions[flow_profile.decision]
+    if getattr(cited.front, "subject", None) != PROFILE_SUBJECT:
+        return []
+    profile = conflicts.Record(product=as_json(record.product))
+    return [ProfileSettingFacts(turns_check_off=True) for _answer in conflicts.off_answers(profile)]
 
 
 def record_facts(

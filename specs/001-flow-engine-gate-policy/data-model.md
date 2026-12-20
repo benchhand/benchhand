@@ -87,7 +87,7 @@ part of the scope belongs to the spec that owns scoped re-approval, and isn't he
 | `bom.reconciled` | the BOM reconciles with the assembly |
 | `made_parts` | a list of `{pn, manufacturing_outputs.complete}` |
 | `frozen.present` | the record has a frozen marker |
-| `flow.profile` | a list of `{turns_check_off}`, the approved profile's settings |
+| `flow.profile` | a list of `{turns_check_off}`, the approved profile's settings: listed only when the decision the profile cites approves and carries the `subject` `product.flow.profile` |
 | `profile.findings` | a list of `{code}`, the open findings of spec 005's profile check, which block from `specify` on (FR-059) |
 
 **`EdgeActivation`**: what an edge guard sees: `record` (`RecordFacts`) and `critique`, a late fact read through
