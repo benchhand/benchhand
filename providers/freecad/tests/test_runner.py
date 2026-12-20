@@ -498,7 +498,7 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
 
 
 def _release_once_ended(jobs: runner._Jobs, release: threading.Event) -> None:
-    while not jobs.ended:
+    while not jobs._ended:
         time.sleep(0.005)
     release.set()
 
@@ -576,8 +576,11 @@ def test_a_job_that_ends_once_the_exit_has_begun_answers_request_cancelled(
     jobs = runner._Jobs()
     monkeypatch.setattr(runner, "_JOBS", jobs)
 
-    def exit_begins(_seconds: float) -> bool:
-        if not jobs.ended:
+    exits: list[float] = []
+
+    def exit_begins(seconds: float) -> bool:
+        if not exits:
+            exits.append(seconds)
             jobs.end_all()
         return False
 
@@ -660,7 +663,7 @@ def test_end_jobs_names_a_folder_whose_removal_outlasts_its_deadline(
 
     def stalls(folder: Path) -> bool:
         removing.set()
-        release.wait(2)
+        release.wait(3)
         return True
 
     monkeypatch.setattr(runner, "remove_scratch", stalls)
