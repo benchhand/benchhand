@@ -158,9 +158,10 @@ def _drain_to_end(stream: IO[bytes], tail: _Tail) -> None:
     """Read ``stream`` into ``tail`` on this thread until it ends, for at most ``READER_JOIN_SECONDS``: for a stream
     whose reader never started."""
     due = time.monotonic() + READER_JOIN_SECONDS
-    with suppress(OSError, ValueError), selectors.DefaultSelector() as selector:  # the pipe was closed already
+    # Unlike select.select, a selector has no limit on the descriptor's number.
+    with suppress(OSError, ValueError), selectors.DefaultSelector() as selector:  # closed already
         descriptor = stream.fileno()
-        selector.register(descriptor, selectors.EVENT_READ)  # unlike select(), no limit on the descriptor's number
+        selector.register(descriptor, selectors.EVENT_READ)
         while (left := due - time.monotonic()) > 0 and selector.select(left):
             if not (chunk := os.read(descriptor, READ_BYTES)):
                 return
