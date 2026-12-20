@@ -19,7 +19,9 @@ A provider registers its hooks on a :class:`Provider` and calls :meth:`Provider.
     if __name__ == "__main__":
         provider.run()
 
-A provider whose own imports may write to standard output calls :func:`claim_stdout` before them.
+A provider whose own imports may write to standard output calls :func:`claim_stdout` before them. One whose hooks
+start child processes or scratch files that must not outlive it registers a quick function to end them with
+:meth:`Provider.at_exit`: the process exits at once at ``exit`` or end of input, hooks still running.
 
 :mod:`benchhand_provider.framing` and :mod:`benchhand_provider.contract` import nothing else of the runtime,
 so the host's side of the connection uses the same framing and validator (research R4). The names below load

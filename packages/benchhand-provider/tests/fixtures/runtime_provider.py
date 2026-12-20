@@ -9,12 +9,15 @@
 - ``floods``: the hook queues far more ``$/log`` frames than a pipe holds, then says so on stderr;
 - ``blocks``: the hook says ``entered`` on stderr, then blocks for good, ignoring cancels;
 - ``huge-init``: a provider version so long that the ``initialize`` reply exceeds the pre-initialize limit;
-- ``windows``: patches ``sys.platform`` to ``win32`` before :meth:`Provider.run`.
+- ``windows``: patches ``sys.platform`` to ``win32`` before :meth:`Provider.run`;
+- ``at-exit``: two at-exit functions, one that raises and then one that writes ``exited`` to the file
+  ``AT_EXIT_FILE`` names.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 import threading
 
@@ -55,6 +58,18 @@ def probe(params: CliRunParams, ctx: Context) -> HookResultBase:
         threading.Event().wait()
     said = json.dumps({"command": params.input.command, "args": params.input.args})
     return HookResultBase(coverage=Coverage.model_validate({"status": "pass", "reason": said}), artifacts=[])
+
+
+if MODE == "at-exit":
+
+    @provider.at_exit
+    def fails() -> None:
+        raise RuntimeError("an at-exit function that fails")
+
+    @provider.at_exit
+    def notes() -> None:
+        with open(os.environ["AT_EXIT_FILE"], "w") as handle:
+            handle.write("exited")
 
 
 if __name__ == "__main__":

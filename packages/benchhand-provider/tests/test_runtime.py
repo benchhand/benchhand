@@ -967,6 +967,25 @@ def test_end_of_input_exits_within_a_second_while_a_hook_is_blocked(tmp_path: Pa
         process.popen.kill()
 
 
+@pytest.mark.parametrize("ending", ["end of input", "exit"])
+def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(tmp_path: Path, ending: str) -> None:
+    mark = tmp_path / "at-exit"
+    process = Process("at-exit", env={**os.environ, "AT_EXIT_FILE": str(mark)})
+    try:
+        process.send(_initialize())
+        assert process.reply()["id"] == 1
+        if ending == "exit":
+            process.send({"jsonrpc": "2.0", "method": "exit"})
+        else:
+            process.stdin.close()
+        assert process.popen.wait(timeout=1.0) == 1
+    finally:
+        process.popen.kill()
+        _, stderr = process.finish()
+    assert mark.read_text() == "exited"
+    assert b"an at-exit function failed" in stderr
+
+
 def test_end_of_input_exits_although_the_writer_is_blocked_on_a_host_that_stopped_reading(
     tmp_path: Path,
 ) -> None:

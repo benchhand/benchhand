@@ -16,7 +16,7 @@ import threading
 from collections.abc import Callable
 from pathlib import Path
 
-from benchhand_cad_app_freecad.runner import hook_result, run_job
+from benchhand_cad_app_freecad.runner import end_jobs, hook_result, run_job
 from benchhand_provider import (
     Context,
     HookParamsBase,
@@ -54,4 +54,5 @@ def main() -> None:
     )
     for hook_id in HOOKS:
         provider.hook("cad-app", hook_id)(hook(f"cad-app/{hook_id}"))
+    provider.at_exit(end_jobs)
     provider.run()

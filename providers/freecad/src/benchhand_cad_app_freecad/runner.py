@@ -29,6 +29,12 @@ signals only the watchdog and its group, never the provider's group, so the prov
 running. The scratch folder is removed after that and before the hook answers, so ``outDir`` holds only what the
 result lists (FR-068).
 
+A provider that exits mid-request, at ``exit`` or at the end of its input, runs ``end_jobs`` first, which it registers
+with ``Provider.at_exit``: each running job's group gets ``SIGKILL`` at once, without the watchdog's grace, which the
+provider's exit can't wait out (spec 010 FR-022), and its scratch folder is removed. No job starts after that. A
+provider killed outright leaves its jobs to the watchdog, which ends each group at the pipe's end-of-file; their
+scratch folders then stay in the temp folder.
+
 Every read of the result opens it without following a link and without blocking, refuses anything but a regular
 file in the scratch folder, and reads at most ``RESULT_MAX_BYTES`` (FR-068). A FIFO, a link or an oversized result
 fails the hook like any other invalid one.
@@ -91,6 +97,11 @@ REAP_MARGIN_SECONDS = 3.0
 DRAIN_SECONDS = 2.0
 """How long the runner waits for the job's output pipe to close once the group is gone. A process that left the
 group can hold it open; the runner stops reading then."""
+KILL_WAIT_SECONDS = 0.5
+"""How long ``end_jobs`` waits for a killed watchdog to be reaped."""
+EXIT_LOCK_SECONDS = 1.0
+"""How long ``end_jobs`` waits for a job that is being started or removed; it goes on without it after that."""
+SCRATCH_PREFIX = "benchhand-freecad-job-"
 SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
 """FreeCAD's headless setting: Qt draws nowhere."""
@@ -112,31 +123,27 @@ ResultRead = JobResult | str
 def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> JobResult:
     """Run ``script`` as the FreeCAD job of ``hook`` with ``params``, and return its result, or a ``failed`` one
     with ``freecad.job_result_invalid`` when it gave no valid result. Raises ``RequestCancelled`` once the job's
-    group is reaped after a cancel, and ``ExternalMissing`` when no ``freecadcmd`` is named or found."""
+    group is reaped after a cancel, or when the provider is already exiting, and ``ExternalMissing`` when no
+    ``freecadcmd`` is named or found."""
     program = freecadcmd()
-    with tempfile.TemporaryDirectory(prefix="benchhand-freecad-job-", ignore_cleanup_errors=True) as scratch:
-        folder = Path(scratch).resolve()
-        spec = JobSpec.model_validate(
-            {
-                "run_id": uuid.uuid4().hex,
-                "hook": hook,
-                "params": params.model_dump(mode="json", by_alias=True, exclude_none=True),
-                "result_path": str(folder / RESULT_FILE),
-            }
+    spec, job = _JOBS.start(hook, [program, str(script)], params)
+    try:
+        found = await_result(
+            job, lambda: read_result(job.folder / RESULT_FILE, job.folder, spec.run_id), ctx.wait_cancelled
         )
-        spec_path = folder / SPEC_FILE
-        spec_path.write_text(json.dumps(spec.model_dump(mode="json", by_alias=True, exclude_none=True)))
-        environment = job_environment(os.environ, job_folders(folder, site_folder()), spec_path)
-        job = _Job.start([program, str(script)], folder, environment)
-        try:
-            found = await_result(
-                job, lambda: read_result(folder / RESULT_FILE, folder, spec.run_id), ctx.wait_cancelled
-            )
-        finally:
-            job.stop()
-        if isinstance(found, str):
-            return invalid_result(spec, found, job.output())
-        return found
+    finally:
+        _JOBS.finish(job)
+    if isinstance(found, str):
+        return invalid_result(spec, found, job.output())
+    return found
+
+
+def end_jobs() -> None:
+    """End every running job at once and remove its scratch folder; no job starts after it. The provider registers
+    it with ``Provider.at_exit``, so a host that goes away mid-request leaves no job and no scratch folder behind
+    (FR-047, FR-068). Bounded: ``SIGKILL`` to each job's group, without the watchdog's grace, which the provider's
+    exit can't wait out (spec 010 FR-022), and ``KILL_WAIT_SECONDS`` for each watchdog to be reaped."""
+    _JOBS.end_all()
 
 
 def hook_result(result: JobResult) -> HookResultBase:
@@ -320,7 +327,9 @@ class _Tail:
 class _Job:
     """One running job: its watchdog, the write end of the watchdog's pipe, and the tail of its output."""
 
-    def __init__(self, process: subprocess.Popen[bytes], write_fd: int, tail: _Tail) -> None:
+    def __init__(self, process: subprocess.Popen[bytes], write_fd: int, tail: _Tail, folder: Path) -> None:
+        self.folder = folder
+        """The call's scratch folder, where the job runs."""
         self._process = process
         self._write_fd: int | None = write_fd
         self._tail = tail
@@ -350,7 +359,7 @@ class _Job:
         finally:
             os.close(read_fd)
             os.close(output_write)
-        return cls(process, write_fd, _Tail(output_read))
+        return cls(process, write_fd, _Tail(output_read), folder)
 
     def poll(self) -> int | None:
         return self._process.poll()
@@ -370,8 +379,89 @@ class _Job:
             self._write_fd = None
         self._tail.close()
 
+    def kill(self) -> None:
+        """``SIGKILL`` to the job's group at once, then a bounded wait for the watchdog. The descriptors stay
+        for ``stop``."""
+        if self._process.poll() is None:
+            _kill_group(self._process.pid)
+        try:
+            self._process.wait(KILL_WAIT_SECONDS)
+        except subprocess.TimeoutExpired:
+            pass
+
     def output(self) -> str:
         return self._tail.text()
+
+
+class _Jobs:
+    """The provider's running jobs, so that its exit can end them and remove their scratch folders (FR-047). One
+    lock covers making a job's scratch folder and starting it, and removing that folder, so the exit never removes
+    a folder that a start is still filling, and no start begins after the exit."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running: list[_Job] = []
+        self._ended = False
+
+    def start(self, hook: str, command: list[str], params: HookParamsBase) -> tuple[JobSpec, _Job]:
+        """Make the call's scratch folder in the provider's temp folder, write the job's spec there and start the
+        job in it (FR-068, FR-069)."""
+        with self._lock:
+            if self._ended:
+                raise RequestCancelled()
+            folder = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX)).resolve()
+            try:
+                spec = _write_spec(folder, hook, params)
+                environment = job_environment(
+                    os.environ, job_folders(folder, site_folder()), folder / SPEC_FILE
+                )
+                job = _Job.start(command, folder, environment)
+            except BaseException:
+                shutil.rmtree(folder, ignore_errors=True)
+                raise
+            self._running.append(job)
+        return spec, job
+
+    def finish(self, job: _Job) -> None:
+        """Stop ``job`` and remove its scratch folder, before the hook answers (FR-068)."""
+        job.stop()
+        with self._lock:
+            if job in self._running:
+                self._running.remove(job)
+            shutil.rmtree(job.folder, ignore_errors=True)
+
+    def end_all(self) -> None:
+        """Kill every running job, remove its scratch folder and refuse later starts (``end_jobs``)."""
+        locked = self._lock.acquire(timeout=EXIT_LOCK_SECONDS)
+        try:
+            self._ended = True
+            running = list(self._running)
+            for job in running:
+                job.kill()
+            for job in running:
+                shutil.rmtree(job.folder, ignore_errors=True)
+        finally:
+            if locked:
+                self._lock.release()
+
+
+_JOBS = _Jobs()
+
+
+def _write_spec(folder: Path, hook: str, params: HookParamsBase) -> JobSpec:
+    """The job's spec, with a fresh ``run_id`` and its result path in ``folder``, written to ``folder``."""
+    spec = JobSpec.model_validate(
+        {
+            "run_id": uuid.uuid4().hex,
+            "hook": hook,
+            "params": params.model_dump(mode="json", by_alias=True, exclude_none=True),
+            "result_path": str(folder / RESULT_FILE),
+        }
+    )
+    (folder / SPEC_FILE).write_text(
+        json.dumps(spec.model_dump(mode="json", by_alias=True, exclude_none=True))
+    )
+    return spec
 
 
 def _kill_group(leader: int) -> None:

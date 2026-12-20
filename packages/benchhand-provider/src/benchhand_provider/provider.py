@@ -185,6 +185,7 @@ class Provider:
         self._lock = threading.Lock()
         self._writer: _Writer | None = None
         self._dropped_methods: set[str] = set()
+        self._at_exit: list[Callable[[], None]] = []
         self._routes: dict[str, Callable[[int, Any], None]] = {
             "initialize": self._initialize,
             "shutdown": self._shutdown,
@@ -221,6 +222,24 @@ class Provider:
 
         return register
 
+    def at_exit(self, fn: Callable[[], None]) -> Callable[[], None]:
+        """Register ``fn()`` to run on the main thread just before the process exits, however the exit comes:
+        ``exit``, end of input or a framing error. Hooks may still run then.
+
+        ``fn`` ends what the provider's own hooks started, such as child processes and their scratch files, and
+        must be quick and bounded: the runtime has no timer of its own, and the host kills the process group 2 s
+        after ``exit`` (FR-022). Functions run in the order registered; one that raises is logged and the exit
+        goes on."""
+        self._at_exit.append(fn)
+        return fn
+
+    def _run_at_exit(self) -> None:
+        for fn in self._at_exit:
+            try:
+                fn()
+            except Exception:  # the exit must still come
+                log.error("an at-exit function failed:\n%s", traceback.format_exc())
+
     @staticmethod
     def _declare(kind: str, hook_id: str) -> tuple[HookDecl, str]:
         decl = HookDecl.model_validate({"kind": kind, "id": hook_id})
@@ -240,13 +259,15 @@ class Provider:
         """Serve on the process's standard streams and exit with the protocol's exit status.
 
         Refuses to start on native Windows (FR-069). The process exits as soon as standard input closes
-        (protocol section 2, FR-022)."""
+        (protocol section 2, FR-022), once the functions registered with :meth:`at_exit` have run."""
         refuse_windows()
         frames = claim_stdout()
         logging.basicConfig(stream=sys.stderr, level=logging.INFO)
         # Exit at once: hook threads may still run, and the writer may be blocked on a host that stopped
-        # reading; neither may hold up the exit.
-        os._exit(self._serve(sys.stdin.buffer, frames))
+        # reading; neither may hold up the exit. Only the provider's own at-exit functions run first.
+        status = self._serve(sys.stdin.buffer, frames)
+        self._run_at_exit()
+        os._exit(status)
 
     def _serve(self, stdin: IO[bytes], stdout: IO[bytes]) -> int:
         """Run the lifecycle on the given streams and return the exit status. Frames may still be queued

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_core.providers.calls import outcome_of
@@ -25,7 +26,7 @@ from benchhand_core.providers.connection import HookRequest
 from benchhand_provider.conformance import load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
-from freecad_stand_in import TEST_MANIFEST, make_stand_in
+from freecad_stand_in import TEST_MANIFEST, assert_gone, make_stand_in, wait_until
 from provider_conformance.cli import run_provider
 
 
@@ -35,6 +36,20 @@ def stand_in_on_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("PATH", f"{stand_in.freecadcmd.parent}:{os.environ['PATH']}")
     monkeypatch.delenv("FREECADCMD", raising=False)
     return stand_in.freecadcmd
+
+
+def kit_over(freecadcmd: Path, folder: Path, inputs: dict[str, Any]) -> Kit:
+    """The kit over the test manifest, run under the stand-in ``freecadcmd``, with its scratch in ``folder``."""
+    manifest = load_manifest(TEST_MANIFEST)
+    kit = Kit(
+        command=[str(freecadcmd), *manifest["command"][1:]],
+        scratch=folder.resolve(),
+        env=provider_environment([]),
+        manifest=manifest,
+        inputs=inputs,
+    )
+    kit.scratch.mkdir()
+    return kit
 
 
 @pytest.mark.usefixtures("stand_in_on_path")
@@ -49,15 +64,7 @@ def test_provider_conformance_passes_against_the_test_manifest() -> None:
 def test_result_with_listed_artifact_passes_host_verification(stand_in_on_path: Path, tmp_path: Path) -> None:
     """The job writes ``drawing.pdf`` in ``outDir`` and lists it; its spec and result live in the call's scratch
     folder, which is gone when the call is answered, so ``outDir`` holds only the listed file (FR-068)."""
-    manifest = load_manifest(TEST_MANIFEST)
-    kit = Kit(
-        command=[str(stand_in_on_path), *manifest["command"][1:]],
-        scratch=(tmp_path / "kit").resolve(),
-        env=provider_environment([]),
-        manifest=manifest,
-        inputs={"cad-app/drawing": {"call": {"mode": "artifact"}}},
-    )
-    kit.scratch.mkdir()
+    kit = kit_over(stand_in_on_path, tmp_path / "kit", {"cad-app/drawing": {"call": {"mode": "artifact"}}})
     with kit.ready() as (session, _):
         params = kit.hook_params(session, "cad-app/drawing")
         reply = kit.checked_call(session, "cad-app/drawing", params)
@@ -77,3 +84,27 @@ def test_result_with_listed_artifact_passes_host_verification(stand_in_on_path: 
     assert not scratch.is_relative_to(out_dir)
     assert result["output"]["cwd"] == str(scratch)
     assert scratch_left is False
+
+
+@pytest.mark.parametrize("ending", ["end of input", "exit"])
+def test_the_host_going_away_mid_job_ends_the_job_and_leaves_no_scratch_folder(
+    stand_in_on_path: Path, tmp_path: Path, ending: str
+) -> None:
+    """The kit's ``crash`` and ``exit-in-flight`` cases, with the job surely started: the provider exits within the
+    exit timer, its job is gone, and nothing of the call's scratch folder is left in its ``TMPDIR``, which the
+    kit's write check sees when the session ends (FR-047, FR-068; spec 010 FR-022)."""
+    kit = kit_over(stand_in_on_path, tmp_path / "kit", {"cad-app/drawing": {"slow": {"mode": "slow"}}})
+    with kit.ready() as (session, _):
+        params = kit.hook_params(session, "cad-app/drawing", "slow")
+        session.request("cad-app/drawing", params)
+        note = Path(params["outDir"]) / "pid.txt"
+        wait_until(note.exists, "the job to start")
+        if ending == "exit":
+            session.notify("exit")
+        else:
+            session.close_stdin()
+        session.drain_to_eof(kit.timers.exit, f"{ending} with a job running")
+        left = sorted(path.name for path in session.tmp_dir.iterdir())
+
+    assert left == []
+    assert_gone([int(note.read_text())])

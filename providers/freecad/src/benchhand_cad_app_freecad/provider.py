@@ -11,6 +11,9 @@ is defined here (FR-032), and the provider isn't resident (FR-043). Until the pr
 ``make_provider(runtime)`` sends ``runtime``, the process's runtime report (FreeCAD's version and its addons' commits,
 ``runtime_report.py``), in its ``initialize`` reply. Spec 010's host keeps it for the process and spec 011's
 provenance step copies it into the stamp's provider entry (FR-033, FR-050, FR-058).
+
+Its exit runs the job runner's ``end_jobs`` first, so a host that goes away mid-request leaves no FreeCAD job and no
+scratch folder behind (FR-047, FR-068).
 """
 
 from __future__ import annotations
@@ -29,6 +32,8 @@ from benchhand_provider import (
     Provider,
     ProviderOptions,
 )
+
+from benchhand_cad_app_freecad.runner import end_jobs
 
 NAME = "freecad"
 PROBE = "probe"
@@ -53,4 +58,5 @@ def make_provider(runtime: RuntimeReport | None = None) -> Provider:
         runtime=runtime,
     )
     provider.cli(PROBE)(probe)
+    provider.at_exit(end_jobs)
     return provider
