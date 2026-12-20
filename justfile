@@ -289,15 +289,21 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
+# The pytest-randomly seed every shard and the completeness check use. A shard's membership comes from the order
+# pytest-split sees the tests in, and tests of equal recorded duration tie on that order. A fixed seed gives every
+# separate pytest session (each CI job) the same order, so the shards neither share a test nor drop one. Local
+# runs of the other recipes keep a random seed each time.
+shard_seed := "0"
+
 # One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
 # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
 # tests/.test_durations. The shards together run exactly the tests `test` runs.
 test-shard group splits:
-    uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+    uv run pytest -n auto --randomly-seed={{shard_seed}} --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
 test-shard-no-cov group splits:
-    uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+    uv run pytest -n auto --randomly-seed={{shard_seed}} --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -308,7 +314,7 @@ test-shards-complete splits:
     work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
     trap 'rm -rf "$work"' EXIT
     # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
-    collect() { uv run pytest --collect-only "$@" | grep '::' | sort; }
+    collect() { uv run pytest --collect-only --randomly-seed={{shard_seed}} "$@" | grep '::' | sort; }
     collect > "$work/full"
     : > "$work/union"
     for group in $(seq 1 {{splits}}); do
@@ -333,15 +339,16 @@ test-durations:
     echo >> tests/.test_durations
 
 # The fuzz targets of the release eval (spec 017) at HYPOTHESIS_PROFILE, `ci` by default: serially, without
-# pytest-xdist, so the corpus replay item runs before any generation. The other test recipes leave them out.
+# pytest-xdist and without pytest-randomly, so the corpus replay item (tests/fuzz/test_f00_replay.py, collected first)
+# runs before any generation: a shuffled order could generate first and still pass. The other test recipes leave them out.
 test-fuzz:
-    uv run pytest -p no:xdist --timeout=0 -m fuzz tests/fuzz
+    uv run pytest -p no:xdist -p no:randomly --timeout=0 -m fuzz tests/fuzz
 
 # The fixed cases of the fuzz targets, serially: the seeds, the matrices, the corpus replay and the harness checks,
 # without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A pull
 # request's `fuzz` job runs it; every other CI run runs `test-fuzz`.
 test-fuzz-matrix:
-    uv run pytest -p no:xdist --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
+    uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
 
 # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
 # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.

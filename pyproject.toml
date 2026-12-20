@@ -92,8 +92,10 @@ pythonpath = [
   "tools/pytest_env",
   "tools/kernel_env",
 ]
-# Keep the tmp_path folders of failed tests only. The slowest test takes 42 s; pytest-timeout fails any test after 120 s
-# (the fuzz, wheel and bench recipes switch it off with `--timeout=0`: they run long by design).
+# Keep the tmp_path folders of failed tests only. pytest-timeout fails any test after 120 s. The fuzz, wheel and bench
+# recipes switch it off with `--timeout=0`: they run long by design. The few default-run tests that record over 90 s in
+# tests/.test_durations (the contract generators, which shell out to node, buf, tsp and go) carry their own
+# `@pytest.mark.timeout(N)`, at least twice the recorded time.
 tmp_path_retention_policy = "failed"
 timeout = 120
 # The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
