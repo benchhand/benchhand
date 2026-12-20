@@ -97,13 +97,15 @@ def make_stand_in(
 
 
 class FoundFreeCAD:
-    """The test locator: it finds the stand-in, as a ``supported`` FreeCAD."""
+    """The test locator: it finds the stand-in, as a FreeCAD of selection ``status`` (``supported`` unless the test
+    says otherwise, and None for a selection with no status)."""
 
-    def __init__(self, program: Path) -> None:
+    def __init__(self, program: Path, status: str | None = "supported") -> None:
         self.program = program
+        self.status = status
 
     def find(self) -> FreeCADInterpreter | FreeCADNotFound:
-        return FreeCADInterpreter(self.program, status="supported")
+        return FreeCADInterpreter(self.program, status=self.status)
 
 
 @dataclass
@@ -156,9 +158,11 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
     name: str = NAME,
     timeouts: Mapping[str, int] | None = None,
     builtin: Path | None = None,
+    status: str | None = "supported",
 ) -> World:
     """Spec 010's host over a copy of ``manifest`` listed by the user's ``benchhand.toml``, as ``name``, with the
-    deadline overrides ``timeouts`` (``<hook>`` to seconds) and the stand-in found as a supported FreeCAD."""
+    deadline overrides ``timeouts`` (``<hook>`` to seconds) and the stand-in found as a FreeCAD whose selection has
+    ``status``."""
     user, project = root / "user", root / "project"
     (user / name).mkdir(parents=True)
     project.mkdir()
@@ -182,7 +186,7 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
         project_root=project,
         builtin_root=builtin_root,
         roots=[],
-        freecad=FoundFreeCAD(stand_in.freecadcmd),
+        freecad=FoundFreeCAD(stand_in.freecadcmd, status),
         input_roots=InputRoots(project=project, user_config=user, package=builtin_root),
     )
     return World(root, host)
