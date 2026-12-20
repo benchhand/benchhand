@@ -15,10 +15,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -48,7 +49,12 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
 )
 from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
-from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder, locate_environment
+from benchhand_core.providers.environments.store import (
+    MARKER_FILE,
+    RootRecord,
+    environments_folder,
+    locate_environment,
+)
 from benchhand_core.providers.manifests import MANIFEST_FILE
 from pydantic import JsonValue
 
@@ -206,20 +212,99 @@ def test_the_built_environment_holds_both_addons_at_their_commits_and_the_locked
     assert world.entries() == [built.key.digest, f"{built.key.digest}.lock"]
 
 
-def test_the_built_environment_records_its_addons_sorted_by_url_for_the_provider_to_report(
+def test_the_built_environment_records_its_key_and_addons_sorted_by_url_for_the_provider_to_report(
     world: World,
 ) -> None:
     """The provider's runtime report names the addons from this record (``benchhand_cad_app_freecad``), so it holds
-    each addon's url and commit as ``common/runtime`` has them, sorted by url, whatever the manifest's order."""
+    each addon's url and commit as ``common/runtime`` has them, sorted by url, whatever the manifest's order, and
+    the key of the build that wrote it, which the provider checks against the marker's."""
     data = world.serve(SHEETMETAL, ASSEMBLY4)
 
     built = world.build(world.environment(data))
 
-    assert json.loads((built.path / ADDONS_FILE).read_text()) == [
-        {"url": f"https://github.com/{owner}/{repo}", "commit": commit}
-        for owner, repo, commit in sorted((ASSEMBLY4, SHEETMETAL), key=lambda each: each[1])
-    ]
+    assert json.loads((built.path / ADDONS_FILE).read_text()) == {
+        "key": built.key.digest,
+        "addons": [
+            {"url": f"https://github.com/{owner}/{repo}", "commit": commit}
+            for owner, repo, commit in sorted((ASSEMBLY4, SHEETMETAL), key=lambda each: each[1])
+        ],
+    }
     assert ADDONS_FILE == "addons.json"
+
+
+MOVED_SHEETMETAL = (SHEETMETAL[0], SHEETMETAL[1], "6d3b7e4f0a1c2b5d8e9f3a4b7c0d1e2f5a6b8c9d")
+
+
+def _no_record(folder: Path, world: World) -> str:
+    """A folder built before the record existed: its marker and folders match, and it has no ``addons.json``."""
+    (folder / ADDONS_FILE).unlink()
+    return f"the environment has no {ADDONS_FILE}"
+
+
+def _another_builds_record(folder: Path, world: World) -> str:
+    """The record of a build of another SheetMetal commit, copied over this one's, as a cache restore could."""
+    other = world.build(world.environment(world.serve(MOVED_SHEETMETAL)))
+    shutil.copyfile(other.path / ADDONS_FILE, folder / ADDONS_FILE)
+    return f"the environment's {ADDONS_FILE} isn't the one its build writes"
+
+
+def _record_of_the_key_with_another_commit(folder: Path, world: World) -> str:
+    """The record still names the key, and lists another commit."""
+    record = json.loads((folder / ADDONS_FILE).read_text())
+    record["addons"][0]["commit"] = MOVED_SHEETMETAL[2]
+    (folder / ADDONS_FILE).write_text(json.dumps(record))
+    return f"the environment's {ADDONS_FILE} isn't the one its build writes"
+
+
+def _record_with_more_bytes(folder: Path, world: World) -> str:
+    (folder / ADDONS_FILE).write_bytes((folder / ADDONS_FILE).read_bytes() + b" ")
+    return f"the environment's {ADDONS_FILE} isn't the one its build writes"
+
+
+def _fifo_record(folder: Path, world: World) -> str:
+    (folder / ADDONS_FILE).unlink()
+    os.mkfifo(folder / ADDONS_FILE)
+    return f"the environment's {ADDONS_FILE} isn't a regular file"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _no_record,
+        _another_builds_record,
+        _record_of_the_key_with_another_commit,
+        _record_with_more_bytes,
+        _fifo_record,
+    ],
+    ids=["missing", "another build's", "another commit", "longer", "a fifo"],
+)
+def test_a_ready_environment_whose_addon_record_isnt_its_builds_is_rebuilt_and_never_reused(
+    world: World, spoil: Callable[[Path, World], str]
+) -> None:
+    """The marker, the folders and the pinned files all match, but ``addons.json`` is missing, or isn't the bytes
+    this build writes for its key and addons: the builder's cache hit and the store's lookup refuse the folder,
+    and the next build rebuilds it cold with the right record."""
+    environment = world.environment(world.serve(SHEETMETAL))
+    first = world.build(environment)
+    written = (first.path / ADDONS_FILE).read_bytes()
+    reason = spoil(first.path, world)
+    requests = len(world.server.requests)
+    resolved = resolve_freecad_environment(world.builder, environment)
+
+    assert resolved.records == (RootRecord(ADDONS_FILE, written),)
+    assert world.builder.found(resolved) is None
+    lookup = locate_environment(
+        first.key, (), cache=world.builder.cache, layout=resolved.layout, records=resolved.records
+    )
+    assert lookup.found is None
+    assert [refused.reason for refused in lookup.refused] == [reason]
+
+    again = world.build(environment)
+
+    assert (again.key, again.path, again.built) == (first.key, first.path, True)
+    assert (again.path / ADDONS_FILE).read_bytes() == written
+    assert len(world.server.requests) == requests + 1, "the addon fetched again: a cold build"
+    assert world.build(environment).built is False
 
 
 def test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added(world: World) -> None:

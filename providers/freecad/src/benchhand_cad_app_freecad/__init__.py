@@ -11,7 +11,7 @@ imports neither FreeCAD nor the provider runtime: both load when ``main()`` runs
 ``main(environment)`` builds the process's runtime report once, before it serves: FreeCAD's version and the addons the
 selected ``freecad`` environment holds, read from that environment's own record (FR-033). With no ``environment``
 the provider runs under no built environment and reports no addons. A FreeCAD whose version can't be read, or an
-environment whose addon record can't be read, starts no provider: the process exits with ``EXIT_NO_RUNTIME`` and the
+environment whose addon record can't be read or was written for another environment, starts no provider: the process exits with ``EXIT_NO_RUNTIME`` and the
 reason on standard error, so no hook runs, and no stamp is made, without them.
 """
 

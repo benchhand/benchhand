@@ -10,20 +10,39 @@ and the provider process runs under a stand-in ``freecadcmd`` (``freecad_stand_i
 
 from __future__ import annotations
 
+import json
+import os
+import shutil
 import subprocess
 import sys
+import threading
 import types
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_cad_app_freecad import EXIT_NO_RUNTIME
-from benchhand_cad_app_freecad.runtime_report import ADDONS_FILE, RuntimeReporter, environment_addons
+from benchhand_cad_app_freecad.runtime_report import (
+    ADDONS_FILE,
+    MARKER_FILE,
+    MAX_MARKER_BYTES,
+    MAX_RECORD_BYTES,
+    RuntimeReporter,
+    environment_addons,
+)
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
 from benchhand_core.freecad.environment import ADDONS_FILE as BUILT_ADDONS_FILE
+from benchhand_core.providers.environments.store import MARKER_FILE as BUILT_MARKER_FILE
+from benchhand_core.providers.environments.store import MAX_MARKER_BYTES as BUILT_MAX_MARKER_BYTES
 from benchhand_provider import contract, framing
-from freecad_stand_in import make_environment, make_stand_in
+from freecad_stand_in import (
+    Codeload,
+    build_environment,
+    codeload,  # noqa: F401 - a fixture
+    make_environment,
+    make_stand_in,
+)
 
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -222,33 +241,128 @@ def test_a_freecad_whose_version_cant_be_read_starts_no_provider() -> None:
     assert b"no runtime report, so the provider doesn't start: No module named 'FreeCAD'" in done.stderr
 
 
-def test_the_addons_are_the_selected_environments_record_the_build_writes(tmp_path: Path) -> None:
-    """The provider reads the file that the environment build writes (``benchhand_core.freecad.environment``)."""
-    environment = make_environment(
-        tmp_path / "env", addons=[{"url": SHEET_METAL.url, "commit": SHEET_METAL.commit}]
-    )
+def as_addon(addon: RuntimeAddon) -> dict[str, str]:
+    return {"url": addon.url, "commit": addon.commit}
+
+
+def test_the_addons_are_the_selected_environments_record_the_build_writes(
+    tmp_path: Path,
+    codeload: Codeload,  # noqa: F811
+) -> None:
+    """The provider reads the file that the environment build writes (``benchhand_core.freecad.environment``), in an
+    environment spec 010's builder built with spec 015's steps, and the marker the builder writes beside it."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    environment = build_environment(tmp_path, stand_in, codeload, [as_addon(SHEET_METAL)])
 
     assert ADDONS_FILE == BUILT_ADDONS_FILE == "addons.json"
+    assert (MARKER_FILE, MAX_MARKER_BYTES) == (BUILT_MARKER_FILE, BUILT_MAX_MARKER_BYTES)
     assert environment_addons(environment) == (SHEET_METAL,)
 
 
+def test_a_record_copied_from_another_build_is_refused(tmp_path: Path, codeload: Codeload) -> None:  # noqa: F811
+    """Two builds, of SheetMetal at two commits. The record of one copied into the other, as a cache restore of the
+    wrong file would leave it, names a key that isn't the one in the environment's marker: it is refused, so the
+    report never names the other build's commit."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    moved = SHEET_METAL.model_copy(update={"commit": FASTENERS.commit})
+    selected = build_environment(tmp_path / "selected", stand_in, codeload, [as_addon(SHEET_METAL)])
+    other = build_environment(tmp_path / "other", stand_in, codeload, [as_addon(moved)])
+    assert environment_addons(other) == (moved,)
+
+    shutil.copyfile(other / ADDONS_FILE, selected / ADDONS_FILE)
+
+    with pytest.raises(ValueError, match="written for another environment than its marker names"):
+        environment_addons(selected)
+
+
+KEY = "a" * 64
+
+
 @pytest.mark.parametrize(
-    "record",
-    [None, "", "not json", '{"url": "https://x.test"}', '[{"url": "https://x.test"}]'],
-    ids=["missing", "empty", "not json", "not a list", "no commit"],
+    ("record", "problem"),
+    [
+        (None, "can't be opened"),
+        ("", "Expecting value"),
+        ("not json", "Expecting value"),
+        ('[{"url": "https://x.test", "commit": "' + "c" * 40 + '"}]', "isn't an object of a key and addons"),
+        ('{"addons": []}', "isn't an object of a key and addons"),
+        ('{"key": "' + "b" * 64 + '", "addons": []}', "written for another environment"),
+        ('{"key": "' + KEY + '", "addons": {}}', "its addons aren't a list"),
+        ('{"key": "' + KEY + '", "addons": [{"url": "https://x.test"}]}', "commit"),
+    ],
+    ids=["missing", "empty", "not json", "a bare list", "no key", "another key", "not a list", "no commit"],
 )
 def test_an_environment_whose_addon_record_cant_be_read_names_no_addons(
-    tmp_path: Path, record: str | None
+    tmp_path: Path, record: str | None, problem: str
 ) -> None:
-    """Fail closed: an environment that names no addons isn't taken to hold none."""
+    """Fail closed: an environment that names no addons, or only another build's, isn't taken to hold none. A bare
+    list is the record of a build from before the record named its key."""
     environment = make_environment(tmp_path / "env")
+    (environment / MARKER_FILE).write_text(json.dumps({"key": KEY}))
     if record is None:
         (environment / ADDONS_FILE).unlink()
     else:
         (environment / ADDONS_FILE).write_text(record)
 
+    with pytest.raises(ValueError, match="addon record") as refused:
+        environment_addons(environment)
+    assert problem in str(refused.value)
+
+
+@pytest.mark.parametrize(
+    "marker", [None, "", '{"key": 1}', "[]"], ids=["missing", "empty", "no key", "a list"]
+)
+def test_an_environment_whose_marker_names_no_key_names_no_addons(tmp_path: Path, marker: str | None) -> None:
+    """The record's key is checked against the marker's: with no key in the marker, no record is taken."""
+    environment = make_environment(tmp_path / "env")
+    if marker is None:
+        (environment / MARKER_FILE).unlink()
+    else:
+        (environment / MARKER_FILE).write_text(marker)
+
     with pytest.raises(ValueError, match="addon record"):
         environment_addons(environment)
+
+
+@pytest.mark.parametrize("name", [ADDONS_FILE, MARKER_FILE])
+def test_a_fifo_in_place_of_the_record_or_marker_is_refused_without_waiting(
+    tmp_path: Path, name: str
+) -> None:
+    """A FIFO is refused at once, never read: the read doesn't wait for a writer that never comes."""
+    environment = make_environment(tmp_path / "env")
+    (environment / name).unlink()
+    os.mkfifo(environment / name)
+    outcome: list[BaseException | object] = []
+
+    def read() -> None:
+        try:
+            outcome.append(environment_addons(environment))
+        except ValueError as error:
+            outcome.append(error)
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(10)
+    if reader.is_alive():  # an open that waits for a writer: give it one, so the thread ends
+        os.close(os.open(environment / name, os.O_WRONLY | os.O_NONBLOCK))
+        reader.join(10)
+        pytest.fail(f"the read of a FIFO {name} waited for a writer")
+    (error,) = outcome
+    assert isinstance(error, ValueError)
+    assert f"{name} isn't a regular file" in str(error)
+
+
+@pytest.mark.parametrize(("name", "cap"), [(ADDONS_FILE, MAX_RECORD_BYTES), (MARKER_FILE, MAX_MARKER_BYTES)])
+def test_a_record_or_marker_over_its_cap_is_refused(tmp_path: Path, name: str, cap: int) -> None:
+    """A file one byte over its cap is refused, though it is otherwise valid: JSON with trailing spaces."""
+    environment = make_environment(tmp_path / "env")
+    valid = (environment / name).read_bytes()
+    (environment / name).write_bytes(valid + b" " * (cap + 1 - len(valid)))
+
+    with pytest.raises(ValueError, match=f"{name} is over {cap} bytes"):
+        environment_addons(environment)
+    (environment / name).write_bytes(valid + b" " * (cap - len(valid)))
+    assert environment_addons(environment) == ()
 
 
 def test_a_provider_under_an_environment_with_no_addon_record_starts_no_provider(tmp_path: Path) -> None:
