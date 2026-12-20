@@ -127,10 +127,9 @@ def test_renovate_json_at_the_root_covers_uv_pnpm_gomod_and_github_actions() -> 
     config = renovate()
 
     assert (
-        "config:recommended" in config["extends"]
-    )  # turns on pep621 (uv.lock), npm (pnpm), gomod, github-actions
-    assert "gomod" in config["packageRules"][0]["matchManagers"]
-    assert "github-actions" in config["packageRules"][0]["matchManagers"]
+        "github>srobroek/ci-workflows//renovate/default" in config["extends"]
+    )  # extends config:recommended, which turns on pep621 (uv.lock), npm (pnpm), gomod, github-actions
+    assert "github>sjors-agentic/harness-kit" not in config["extends"]
     # The files those managers read exist, and none is in ignorePaths.
     for managed in [
         "uv.lock",
@@ -143,9 +142,12 @@ def test_renovate_json_at_the_root_covers_uv_pnpm_gomod_and_github_actions() -> 
     assert (ROOT / ".github" / "workflows" / "ci.yml").is_file()
     assert config["ignorePaths"] == [
         "**/node_modules/**",
+        "**/vendor/**",
+        "**/.venv/**",
+        "**/third_party/**",
+        ".specify/**",
         "reference/**",
         "research/**",
-        ".specify/**",
         "tests/fixtures/**",
     ]
     assert not (ROOT / ".github" / "renovate.json5").exists()  # one config, or Renovate reads only the first
