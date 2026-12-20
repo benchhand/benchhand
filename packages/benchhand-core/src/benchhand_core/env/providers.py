@@ -217,6 +217,8 @@ class ProviderManifestCheck(_Provider):
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
             DoctorFact(name="kinds", value=", ".join(entry.kinds)),
+            DoctorFact(name="hooks", value=", ".join(entry.hooks) or "none"),
+            DoctorFact(name="needs", value=_needs_of(entry)),
             *_code_facts(findings),
         ]
         if not findings:
@@ -369,6 +371,12 @@ class ProviderEnvironmentCheck(_Provider):
             facts=facts,
             warm=warm,
         )
+
+
+def _needs_of(entry: ProviderInspection) -> str:
+    """The external needs the manifest declares, by name, or ``none``."""
+    needs = [name for name in ("freecad", "chromium", "network") if getattr(entry.needs, name)]
+    return ", ".join(needs) or "none"
 
 
 def _build_fix(name: str) -> str:
