@@ -28,7 +28,8 @@ from typing import Any
 
 import pytest
 from _builds import part
-from benchhand_kernel import adapters, glb, step
+from _font import write_font
+from benchhand_kernel import adapters, fonts, glb, step
 from benchhand_kernel.model import ModelError
 from provider_driver import Result, provider
 
@@ -377,6 +378,94 @@ def test_a_curved_part_has_one_primitive_per_face_too(tmp_path: Path) -> None:
     glb.check_nodes(document, len(binary))
     assert [len(mesh["primitives"]) for mesh in document["meshes"]] == [3, 3]
     assert _record(out, "TST-0001")["glb"] == {"faces": 3, "edges_node": 1}
+
+
+TEXT_PARTS = {
+    "cadquery": (
+        "import cadquery as cq\n\nPARAMS = {'text': 'LMP'}\n\n\ndef build(params):\n"
+        "    body = cq.Workplane('XY').box(20, 30, 3, centered=(True, True, False))\n"
+        "    text = cq.Workplane('XY').workplane(offset=3).text(\n"
+        "        params['text'], 8, -0.6, combine=False, fontPath=params['font_path']\n    )\n"
+        "    return body.cut(text)\n"
+    ),
+    "build123d": (
+        "from build123d import Align, Box, Pos, Text, extrude\n\nPARAMS = {'text': 'LMP'}\n\n\ndef build(params):\n"
+        "    body = Box(20, 30, 3, align=(Align.CENTER, Align.CENTER, Align.MIN))\n"
+        "    text = Text(params['text'], 8, font_path=params['font_path'])\n"
+        "    return body - extrude(Pos(0, 0, 3) * text, amount=-0.6)\n"
+    ),
+}
+TEXT_VOLUME_MM3 = 1783.0234260559
+"""The volume of the text fixture's block after its lettering is cut. Both kernels give it, to a millionth: they
+lay the test font out the same way."""
+
+
+def _text_run(tmp_path: Path, source: str, label: str, workers: int = 1) -> tuple[Path, Result]:
+    font = write_font(tmp_path / f"{label}.ttf")
+    base = tmp_path / label
+    project, out, scratch = base / "project", base / "out", base / "tmp"
+    for folder in (project, scratch):
+        folder.mkdir(parents=True)
+    pinned = {"path": str(font), "sha256": hashlib.sha256(font.read_bytes()).hexdigest()}
+    with provider(project, scratch) as host:
+        built = host.build(out, [_part(project, out, "TXT-0001", source)], workers=workers, font=pinned)
+    return out, built
+
+
+def test_text_fixtures_build_identically_in_both_kernels(tmp_path: Path) -> None:
+    """The block with lettering cut into its top builds from the pinned font in each kernel to the same volume, and
+    builds again to the same STEP and GLB bytes, in another folder with another worker count."""
+    first, built = _text_run(tmp_path, TEXT_PARTS[SUITE], "first")
+    second, _ = _text_run(tmp_path, TEXT_PARTS[SUITE], "second", workers=2)
+
+    assert built.parts[0]["status"] == "pass", built.parts[0]
+    record = _record(first, "TXT-0001")
+    assert record["metrics"]["volume_mm3"] == pytest.approx(TEXT_VOLUME_MM3, rel=1e-9)
+    assert record["metrics"]["solids"] == 1
+    assert record["readback"] == {"valid": True, "solids_match": True, "agreement": "agree"}
+    for name in ("part.step", "part.glb", "build.json"):
+        assert (first / "parts/TXT-0001" / name).read_bytes() == (
+            second / "parts/TXT-0001" / name
+        ).read_bytes()
+
+
+TEXT_WITHOUT_A_FONT_PATH = {
+    "cadquery": "cq.Workplane('XY').workplane(offset=3).text('LMP', 8, -0.6)",
+    "build123d": "Text('LMP', 8)",
+}
+
+
+def test_runner_refuses_text_without_font_path(tmp_path: Path) -> None:
+    source = (
+        TEXT_PARTS[SUITE]
+        .replace("    return", f"    unused = {TEXT_WITHOUT_A_FONT_PATH[SUITE]}\n    return", 1)
+        .replace("params['font_path']", "'font.ttf'")
+    )
+
+    out, built = _text_run(tmp_path, source, "refused")
+
+    failed = built.parts[0]
+    assert failed["status"] == "fail"
+    assert failed["error"]["code"] == "kernel.font_refused"
+    line = next(number for number, text in enumerate(source.splitlines(), start=1) if "unused = " in text)
+    assert (
+        failed["error"]["message"]
+        == f"FontError: model.py:{line}: text() must pass an explicit font file path"
+    )
+    assert failed["error"]["file"] == "parts/TXT-0001/model.py"
+    assert sorted(path.name for path in (out / "parts" / "TXT-0001").iterdir()) == []
+
+
+@pytest.mark.parametrize("kernel", adapters.KERNELS)
+def test_runner_accepts_explicit_cadquery_and_build123d_font_paths(tmp_path: Path, kernel: str) -> None:
+    calls = {
+        "cadquery": 'cq.Workplane("XY").text("LMP", 8, -0.6, fontPath="font.ttf")',
+        "build123d": 'bd.Text("LMP", 8, font_path="font.ttf")',
+    }
+    model = tmp_path / "model.py"
+    model.write_text(f"PARAMS = {{}}\nSHAPE = {calls[kernel]}\n", encoding="utf-8")
+
+    fonts.refuse_without_font_path(model, {"path": "font.ttf", "sha256": "0" * 64})
 
 
 def test_a_deliberate_fillet_failure_fails_that_part_alone_and_names_the_part_file_and_line(

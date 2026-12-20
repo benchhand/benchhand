@@ -103,10 +103,15 @@ class Host:
             elif message.get("method") == "$/progress":
                 found.progress.append(message["params"])
 
-    def build(self, out_dir: Path, parts: list[dict[str, Any]], workers: int = 1) -> Result:
-        """A ``kernel/build`` request of the ``parts`` stage."""
+    def build(
+        self, out_dir: Path, parts: list[dict[str, Any]], workers: int = 1, font: dict[str, str] | None = None
+    ) -> Result:
+        """A ``kernel/build`` request of the ``parts`` stage, with the pinned ``font`` (a path and its sha256) when
+        one is given."""
         out_dir.mkdir(parents=True, exist_ok=True)
-        input_value = {"stage": "parts", "parts": parts, "workers": workers}
+        input_value: dict[str, Any] = {"stage": "parts", "parts": parts, "workers": workers}
+        if font is not None:
+            input_value["font"] = font
         params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
         return self._call("kernel/build", params)
 

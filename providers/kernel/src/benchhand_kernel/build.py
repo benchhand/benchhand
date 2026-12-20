@@ -19,7 +19,7 @@ Each part's printed output and OCCT messages go to the job log under its part nu
 folders and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
 
 The coverage is ``pass`` when every part passed and ``fail`` when one did not; the parts' own results carry the
-reasons. Not here: the manufacturing state (spec 016 task T015)."""
+reasons. A part with a different manufacturing state also lists its state's STEP file under the role ``manufacture-step``."""
 
 from __future__ import annotations
 
@@ -32,6 +32,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     Artifact,
     KernelBuildPartsInput,
     KernelBuildPartsOutput,
+    KernelFileRef,
     KernelIdentity,
     KernelPartRequest,
     KernelPartResult,
@@ -50,8 +51,16 @@ RECORD_MEDIA_TYPE = "application/json"
 POLL_S = 0.1
 
 
-def _request(part: KernelPartRequest, params: HookParamsBase, kernel: KernelIdentity) -> dict[str, Any]:
-    """The JSON request ``part.build_part`` takes for ``part``."""
+def _request(
+    part: KernelPartRequest, params: HookParamsBase, kernel: KernelIdentity, font: KernelFileRef | None
+) -> dict[str, Any]:
+    """The JSON request ``part.build_part`` takes for ``part``: its declared manufacturing state, with the state's
+    own file, and the stage's pinned font when it has one."""
+    declared = (
+        part.manufacture.model_dump(mode="json", by_alias=True, exclude_none=True)
+        if part.manufacture
+        else None
+    )
     return {
         "pn": part.pn,
         "name": part.name or part.pn,
@@ -63,6 +72,9 @@ def _request(part: KernelPartRequest, params: HookParamsBase, kernel: KernelIden
         "record": part.outputs.record,
         "expected_solids": part.expected_solids,
         "project_root": params.project_root,
+        "manufacture": declared,
+        "manufacture_step": part.outputs.manufacture_step,
+        "font": font.model_dump(mode="json", by_alias=True) if font else None,
     }
 
 
@@ -128,6 +140,8 @@ def _artifacts(ctx: Context, parts: Sequence[tuple[KernelPartRequest, KernelPart
         if result.status.value == "pass":
             found.append(ctx.artifact(part.outputs.step, STEP_MEDIA_TYPE, "step"))
             found.append(ctx.artifact(part.outputs.glb, GLB_MEDIA_TYPE, "glb"))
+            if part.manufacture is not None and part.outputs.manufacture_step:
+                found.append(ctx.artifact(part.outputs.manufacture_step, STEP_MEDIA_TYPE, "manufacture-step"))
             found.append(ctx.artifact(part.outputs.record, RECORD_MEDIA_TYPE, "part-build"))
     return found
 
@@ -146,7 +160,7 @@ def serve_parts(
     """Build the parts of ``stage`` and answer the ``kernel/build`` request."""
     out_dir = Path(params.out_dir)
     mine = [each for each in stage.parts if each.kernel == kernel.name]
-    jobs = [PartJob(each.pn, _request(each, params, kernel)) for each in mine]
+    jobs = [PartJob(each.pn, _request(each, params, kernel, stage.font)) for each in mine]
     pool = Pool(out_dir, WORK, workers=stage.workers, on_done=Forwarder(ctx).outcome)
     built = dict(zip((each.pn for each in mine), run_pool(pool, jobs, ctx) if jobs else [], strict=True))
     pairs: list[tuple[KernelPartRequest, KernelPartResult]] = []
