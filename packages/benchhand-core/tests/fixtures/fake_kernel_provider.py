@@ -143,6 +143,10 @@ def assemble_result(given: dict[str, Any]) -> dict[str, Any]:
         refs = [{"path": f["path"], "sha256": f["sha256"]} for f in files]
         if CONFIG.get("files_elsewhere"):
             refs[0] = {**refs[0], "path": str(Path(refs[0]["path"]).with_name("elsewhere.step"))}
+        if "no_files" in CONFIG:  # "absent" drops the model's files, "empty" sends none
+            bare = {"model": output["model"]}
+            models.append(bare if CONFIG["no_files"] == "absent" else {**bare, "files": []})
+            continue
         models.append({"model": output["model"], "files": refs})
     return {
         "coverage": {"status": "pass"},

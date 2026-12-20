@@ -27,7 +27,7 @@ import textwrap
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from dataclasses import replace
 from importlib.resources import files
@@ -37,7 +37,7 @@ from typing import Any
 import benchhand_core.kernel.coordinator as coordinator_module
 import benchhand_core.providers.deadlines as deadlines_module
 import pytest
-from benchhand_contracts import schema_at
+from benchhand_contracts import schema_at, violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobStatus, ProcessIdentity
 from benchhand_contracts.models.jobs.tools_schema import JobStartInput
@@ -53,7 +53,9 @@ from benchhand_core.jobs import (
     start_kind_job,
 )
 from benchhand_core.jobs.journal import JobJournal, StartUndetermined
-from benchhand_core.kernel.coordinator import BuildOrder, Pending, Waited, estimate_seconds
+from benchhand_core.kernel import build
+from benchhand_core.kernel.build import Plan
+from benchhand_core.kernel.coordinator import BuildOrder, Pending, Preflight, Waited, estimate_seconds
 from benchhand_core.kernel.jobs import (
     ASSEMBLE_KIND,
     PARENT_KIND,
@@ -64,15 +66,21 @@ from benchhand_core.kernel.jobs import (
 )
 from benchhand_core.middleware import CallContext, Surface
 from benchhand_core.middleware import findings as codes
+from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.staging import BuildWriter
 from job_support import EMPTY_RESULT, rows, wait_until
 from jsonschema import Draft202012Validator
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
+from record_support import convert
 
 from kernel.build_bench import BUILD_CALL as BENCH_CALL
 from kernel.build_bench import INPUTS, Bench, order, part, part_key, preflight, sha, stored_part
+from kernel.test_build import HEADER as LAMP_ARM_HEADER
+from kernel.test_build import LAMP_ARM_HW, LockEnvironments
+from kernel.test_build import MADE as LAMP_ARM_MADE
 
 BUILD_JOBS = "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json"
+BUILD_PAYLOAD = "https://benchhand.github.io/benchhand/contracts/model/build.schema.json#/$defs/BuildPayload"
 BUILD_CALL: dict[str, Any] = {
     "parts": ["LMP-0003", "LMP-0004"],
     "kernel": "build123d",
@@ -836,14 +844,24 @@ def _two_orders(root: Path) -> BuildOrder:
     return replace(built, parts=(*built.parts, part("LMP-0001", "kernel-build123d", root)))
 
 
-def _reusing(keys: tuple[str | None, str | None] | None = None) -> Callable[[Path], BuildOrder]:
-    """A build of ``LMP-0001`` that reuses its stored build123d build, whose stored and current keys are ``keys``."""
-    stored = stored_part("LMP-0001", keys=keys)
+def _reusing(
+    keys: tuple[str | None, str | None] | None = None, kernel: str = "cadquery"
+) -> Callable[[Path], BuildOrder]:
+    """A build of ``LMP-0001`` that reuses its stored ``kernel`` build, whose stored and current keys are
+    ``keys``."""
+    stored = stored_part("LMP-0001", kernel, keys=keys)
     return lambda _root: BuildOrder(requested=("LMP-0001",), reused=(stored,), inputs=INPUTS)
 
 
 def _one(root: Path) -> BuildOrder:
     return order(root, ("LMP-0001", "kernel-cadquery"), trees=False)
+
+
+def _asking(root: Path, **fields: str) -> BuildOrder:
+    """``_one`` with its request's ``fields`` replaced."""
+    built = _one(root)
+    asked = built.parts[0]
+    return replace(built, parts=(replace(asked, request={**asked.request, **fields}),))
 
 
 ONE = {**BENCH_CALL, "parts": ["LMP-0001"]}
@@ -872,7 +890,27 @@ REFUSED_ORDERS: dict[str, tuple[Callable[[Path], BuildOrder], dict[str, Any]]] =
         ONE,
     ),
     "a part built with another kernel than the call's": (_one, {**ONE, "kernel": "build123d"}),
-    "reuse with the wrong kernel": (_reusing(), {**ONE, "kernel": "cadquery"}),
+    "reuse with the wrong kernel": (_reusing(), {**ONE, "kernel": "build123d"}),
+    "reuse of another kernel than its header's, with no kernel in the call": (
+        _reusing(kernel="build123d"),
+        ONE,
+    ),
+    "a part sent to another provider than its header's kernel": (
+        lambda root: order(root, ("LMP-0001", "kernel-build123d"), trees=False),
+        ONE,
+    ),
+    "a part asking for another kernel than its header's, at its header's provider": (
+        lambda root: _asking(root, kernel="build123d"),
+        ONE,
+    ),
+    "a part built from another model than its header's": (
+        lambda root: _asking(root, model=str(root / "design" / "parts" / "LMP-0002" / "model.py")),
+        ONE,
+    ),
+    "a part whose order names another model path than its header's": (
+        lambda root: replace(_one(root), parts=(replace(_one(root).parts[0], path="design/other.py"),)),
+        ONE,
+    ),
     "unkeyed reuse": (_reusing((None, None)), ONE),
     "reuse whose key isn't the current one": (_reusing((part_key("LMP-0001"), sha(b"another key"))), ONE),
     "reuse with no current key": (_reusing((part_key("LMP-0001"), None)), ONE),
@@ -892,9 +930,7 @@ REFUSED_ORDERS: dict[str, tuple[Callable[[Path], BuildOrder], dict[str, Any]]] =
 PREFLIGHTS: dict[str, Any] = {
     "a build-all order that leaves out a made part": preflight(("LMP-0001", "LMP-0002")),
     "a build-all order in another order than the record's": preflight(("LMP-0001", "LMP-0003")),
-    "an order of another snapshot than its preflight": preflight(
-        inputs={"design/assembly.yaml": sha(b"other")}
-    ),
+    "an order of another snapshot than its preflight": preflight(inputs={"assembly.yaml": sha(b"other")}),
 }
 """The preflight of each case whose record isn't the bench's ``RECORD``."""
 
@@ -1172,13 +1208,100 @@ def test_a_passing_reply_naming_other_files_than_its_destinations_earns_no_credi
     assert bench.service.kept_result(child).result["findings"][0]["code"] == "kernel.reply_mismatch"
 
 
+@pytest.mark.parametrize("files", ["absent", "empty"])
+def test_an_assembly_reply_whose_model_has_no_files_fails_its_contract_and_writes_no_build_json(
+    benches: Any, files: str
+) -> None:
+    """Review P1, protocol.tsp: each assembled model's ``files`` is a nonempty list. The raw reply is checked
+    against the provider's output contract before its paths are stripped, so a passing reply with all four
+    artifacts verified and no ``files`` on its model fails its child and stages nothing."""
+    bench = benches(build123d={"no_files": files})
+
+    answer = bench.start()
+
+    assert_failed_and_unstaged(bench, answer, "chain.job.output_invalid")
+    [child] = [c.job_id for c in bench.children() if c.kind == "kernel/build_assemble"]
+    assert status_of(bench, child) is JobStatus.failed
+
+
+def test_a_failed_row_with_a_line_and_no_file_names_the_model_and_keeps_the_payload_valid(
+    benches: Any,
+) -> None:
+    """Review P1, protocol.tsp: a provider may give a failure's ``line`` without its ``file``. The part's row names
+    its ``model.py``, as its finding does, so the payload meets ``BuildPayload`` (a line needs a file) and its
+    sibling rows aren't withheld with it."""
+    located = {key: value for key, value in MODEL_ERROR.items() if key != "file"}
+    bench = benches(cadquery={"fail": {"LMP-0001": located}})
+
+    answer = bench.start()
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.model_failed")
+    assert output["payload"]["parts"][0] == {"pn": "LMP-0001", "state": "failed", "error": MODEL_ERROR}
+    assert violations(BUILD_PAYLOAD, output["payload"]) == []
+
+
+def _lamp_arm(project: Path) -> None:
+    """The lamp-arm record, its four made parts with a cadquery header, in ``project``."""
+    convert(LAMP_ARM_HW, project)
+    for pn in LAMP_ARM_MADE:
+        model = project / "design" / "parts" / pn / "model.py"
+        model.write_text(LAMP_ARM_HEADER + model.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _lamp_arm_order(project: Path, inputs: Mapping[str, str]) -> BuildOrder:
+    parts = tuple(part(pn, "kernel-cadquery", project) for pn in LAMP_ARM_MADE)
+    return BuildOrder(requested=tuple(LAMP_ARM_MADE), parts=parts, inputs=inputs)
+
+
+@pytest.mark.parametrize(
+    ("hashed", "code"),
+    [("now", "kernel.build_failed"), ("by the preflight", "version.record_changed")],
+    ids=["an order hashed after the edit", "an order with the preflight's hashes"],
+)
+def test_a_record_edited_between_its_preflight_and_its_order_is_refused_before_any_child(
+    benches: Any, project: Path, hashed: str, code: str
+) -> None:
+    """Review P0, ADR-0026: ``build.prepare`` gives the plan and the input hashes of one read of a real record. An
+    ordinary edit after it, before the order is made, is refused whatever hashes the order carries: other hashes
+    than the plan's fail the rule, and the plan's fail against the build's launch snapshot. No child starts and no
+    build.json is written."""
+    _lamp_arm(project)
+    plan = build.prepare(project, LockEnvironments())
+    assert isinstance(plan, Plan)
+    model = project / "design" / "parts" / "LMP-0002" / "model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# an ordinary edit\n", encoding="utf-8")
+    bench = benches()
+    inputs = snapshot(project) if hashed == "now" else plan.inputs
+
+    answer = bench.start(_lamp_arm_order(project, inputs), ALL, Preflight(plan))
+
+    output = assert_failed_and_unstaged(bench, answer, code)
+    assert bench.children() == []
+    assert bench.requests() == []
+    assert [row["pn"] for row in output["payload"]["parts"]] == LAMP_ARM_MADE
+
+
+def test_a_real_record_unedited_since_its_preflight_builds(benches: Any, project: Path) -> None:
+    """The control of the case above: the same order of the same record, unedited, builds and stages."""
+    _lamp_arm(project)
+    plan = build.prepare(project, LockEnvironments())
+    assert isinstance(plan, Plan)
+    bench = benches()
+
+    answer = bench.start(_lamp_arm_order(project, plan.inputs), ALL, Preflight(plan))
+
+    assert answer.handle.status is JobStatus.succeeded
+    assert (bench.staging(answer.handle.job_id) / "build.json").is_file()
+
+
 def test_the_wait_or_pending_choice_is_made_before_the_parent_starts(benches: Any) -> None:
     bench = benches(cadquery=HOLD)
     long = order(bench.project, *((f"LMP-{n:04d}", "kernel-cadquery") for n in range(1, 8)), workers=1)
     short = order(bench.project)
     assert (estimate_seconds(long), estimate_seconds(short)) == (40.0, 10.0)
 
-    pending = bench.start(long, {"idempotency_key": "build:long"}, preflight(long.requested))
+    # every part of the long build goes to cadquery, so every header names cadquery
+    pending = bench.start(long, {"idempotency_key": "build:long"}, preflight(long.requested, build123d=()))
 
     assert isinstance(pending, Pending)
     assert pending.handle.status in (JobStatus.queued, JobStatus.running)
@@ -1403,8 +1526,14 @@ def test_two_overlapping_mixed_kernel_builds_never_exceed_the_server_worker_boun
         ("LMP-0006", "kernel-build123d"),
         ("LMP-0008", "kernel-build123d"),
     )
-    firsts = bench.start_in_thread(first, {"idempotency_key": "build:first"}, preflight(first.requested))
-    seconds = bench.start_in_thread(second, {"idempotency_key": "build:second"}, preflight(second.requested))
+    # each part's header names the kernel it is sent to: a part sent elsewhere is refused (see REFUSED_ORDERS)
+    build123d = ("LMP-0002", "LMP-0004", "LMP-0006", "LMP-0008")
+    firsts = bench.start_in_thread(
+        first, {"idempotency_key": "build:first"}, preflight(first.requested, build123d=build123d)
+    )
+    seconds = bench.start_in_thread(
+        second, {"idempotency_key": "build:second"}, preflight(second.requested, build123d=build123d)
+    )
     assert bench.held(2)
     time.sleep(1.0)  # a request the bound let through would arrive by now
 

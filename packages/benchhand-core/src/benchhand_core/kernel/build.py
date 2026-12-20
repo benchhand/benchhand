@@ -33,7 +33,7 @@ the plan's findings.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -53,6 +53,8 @@ from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly as assembly_rules
 from benchhand_core.record.rules import completeness, nesting
 from benchhand_core.record.store import RecordRead, read_record
+from benchhand_core.storage.hashing import PATH_REFUSED, TreeRefusedError, snapshot
+from benchhand_core.storage.record_changes import RecordChangedError, compare_record
 
 MODEL_FILE = "model.py"
 RECORD_TOO_LARGE = "record.too_large"
@@ -79,10 +81,12 @@ class Environments(Protocol):
 @dataclass(frozen=True)
 class Plan:
     """A record that passed the checks: its made parts with their headers, grouped by kernel in the record's part
-    order, and the findings that never blocked."""
+    order, the sha256 of each record file below ``design/`` as the checks read it (``storage.hashing.snapshot``),
+    and the findings that never blocked."""
 
     parts: tuple[PartHeader, ...]
     by_kernel: dict[KernelName, tuple[PartHeader, ...]]
+    inputs: Mapping[str, str]
     findings: tuple[Finding, ...] = ()
 
 
@@ -215,9 +219,37 @@ def _header_findings(
     return parts, found
 
 
+def _hashes(root: Path) -> dict[str, str] | Finding:
+    """The sha256 of each record file below ``design/``, or the finding of why the tree couldn't be hashed."""
+    try:
+        return snapshot(root)
+    except TreeRefusedError as refused:
+        return refused.finding
+    except OSError as failure:
+        return error(
+            PATH_REFUSED, documents.DESIGN, f"{documents.DESIGN} couldn't be hashed: {failure.strerror}"
+        )
+
+
+def _coherent(root: Path, before: dict[str, str] | Finding) -> dict[str, str] | Refused:
+    """The record's hashes when ``design/`` hashes the same after the read as before it, so the plan and its
+    inputs are of one state of the record; else the refusal (ADR-0026: a concurrent edit refuses, nothing locks)."""
+    after = _hashes(root)
+    if isinstance(after, Finding):
+        return Refused((after,))
+    if isinstance(before, Finding):
+        return Refused((before,))
+    if before != after:
+        return Refused((RecordChangedError(compare_record(before, after)).finding(),))
+    return after
+
+
 def prepare(root: Path, environments: Environments, *, kernel: KernelName | None = None) -> Plan | Refused:
     """The checks before dispatch, on the record of the project at ``root``. ``kernel``, when the call names one,
-    must be the kernel of every part's header. Reads the record once; starts nothing."""
+    must be the kernel of every part's header. Reads the record once, hashing ``design/`` before and after the
+    read: the plan's ``inputs`` are those hashes, and a record that changed during the read is refused with
+    ``version.record_changed``. Starts nothing."""
+    before = _hashes(root)
     read = read_record(root)
     transaction = [each for each in read.errors if isinstance(each, RecordTransactionError)]
     if transaction:
@@ -229,7 +261,10 @@ def prepare(root: Path, environments: Environments, *, kernel: KernelName | None
     refused = [*blocked, *headers]
     if any(_is_blocking(each) for each in refused):
         return Refused(tuple(refused))
-    return Plan(tuple(parts), header.group_by_kernel(parts), tuple(refused))
+    inputs = _coherent(root, before)
+    if isinstance(inputs, Refused):
+        return inputs
+    return Plan(tuple(parts), header.group_by_kernel(parts), inputs, tuple(refused))
 
 
 def build[T](

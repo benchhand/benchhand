@@ -8,9 +8,9 @@ FR-071; research R16, R17; plan.md X14, X17, X19).
 
 ``BuildCoordinator.start`` takes the ``model.build`` call's arguments, the ``BuildOrder`` the body made of the
 record after the checks before dispatch and the reuse keys, the call's context, its chain finaliser and the
-``Preflight``: the ``Plan`` that ``build.prepare`` gave for the validated record snapshot, with that snapshot's input
-hashes. A call without ``parts`` requests every made part of that plan, and a call with ``parts`` only made parts of
-it. Before it
+``Preflight``: the ``Plan`` that ``build.prepare`` gave for the validated record snapshot, which carries the input
+hashes of the same read. A call without ``parts`` requests every made part of that plan, and a call with ``parts``
+only made parts of it. Before it
 starts the parent it chooses between waiting and ``pending`` from ``estimate_seconds``, the parts left to build and
 whether an assembly request is needed, with no kernel call: over ``SYNC_WINDOW_SECONDS`` it returns the parent's
 handle at once (``Pending``), otherwise it waits for the parent's end and returns its finalised result, the bytes
@@ -57,8 +57,11 @@ children's recovery action is the parent's ``model.build`` call (``kernel.jobs``
 
 Not here: making the ``BuildOrder`` and the ``Preflight`` from the record and the reuse keys, and the envelope the
 body returns, which are the ``model.build`` body's (T024). The coordinator reads no record: an order of another
-snapshot than its preflight is refused. A fresh part earns credit only when its record names the kernel its
-request asks for and measures the solids it expects, and its reply names the request's destinations. An assembly is
+snapshot than its preflight is refused, and so is a build whose launch snapshot of ``design/`` isn't the plan's
+inputs. Each part to build sends its header's ``model.py`` to its header's kernel, and a reused record names its
+header's kernel. A fresh part earns credit only when its record names the kernel its
+request asks for and measures the solids it expects, and its raw reply meets the provider's output contract and
+names the request's destinations. An assembly is
 never reused: no store of assemblies is on
 ``main``, and
 with spec 010's accessor behind ``STUB(bhn-cy83)`` no key covers a provider's code (``keys.py``).
@@ -82,7 +85,7 @@ from importlib.resources import files
 from pathlib import Path
 from typing import Any, Final
 
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobHandle, JobStatus, ProcessIdentity
 from benchhand_contracts.models.kernel.build_jobs_schema import BuildJobResult
@@ -127,6 +130,7 @@ from benchhand_core.record.finding import error
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.storage.record_changes import RecordChangedError, compare_record
 from benchhand_core.storage.staging import BuildWriter, StagingError
 
 __all__ = [
@@ -173,6 +177,10 @@ DEFAULT_WORKERS: Final = KernelSettings().build_workers
 KERNEL_BUILD = "kernel/build"
 PARTS_TOOL, ASSEMBLE_TOOL = "kernel.build_parts", "kernel.build_assemble"
 INTERNAL_TOOLS = files("benchhand_contracts") / "internal_tools"
+KERNEL_BUILD_OUTPUT: Final = (
+    "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/KernelBuildOutput"
+)
+"""The provider's ``kernel/build`` output contract, which a raw reply must meet before its paths are stripped."""
 
 BUILD_CANCELLED = "kernel.build_cancelled"
 BUILD_FAILED = "kernel.build_failed"
@@ -237,11 +245,11 @@ class BuildOrder:
 @dataclass(frozen=True)
 class Preflight:
     """The preflight a build runs on: the ``Plan`` that ``build.prepare`` returned for the validated record
-    snapshot, whose made parts a call without ``parts`` requests, and the sha256 of each record file that snapshot
-    read, which the order's ``inputs`` must equal."""
+    snapshot, whose made parts a call without ``parts`` requests, whose headers name each part's model and kernel,
+    and whose ``inputs``, hashed by the same call, the order's ``inputs`` and the build's launch snapshot must
+    equal."""
 
     plan: Plan
-    inputs: Mapping[str, str]
 
 
 def assembling_provider(kernels: Collection[str]) -> str:
@@ -284,7 +292,7 @@ def _selection_refusal(
         return "the build's order requests no part"
     if len(set(requested)) != len(requested):
         return "the build's order requests a part twice"
-    if dict(preflight.inputs) != dict(order.inputs):
+    if dict(preflight.plan.inputs) != dict(order.inputs):
         return "the build's order was made of another snapshot of the record than its preflight"
     wanted = resolved_request(arguments, preflight)
     made = {part.pn for part in preflight.plan.parts}
@@ -324,9 +332,30 @@ def _partition_refusal(order: BuildOrder) -> str | None:
     return None
 
 
-def _reuse_refusal(part: BuiltPart, kernel: JsonValue) -> str | None:
+def _header_refusal(order: BuildOrder, preflight: Preflight, root: Path) -> str | None:
+    """Why a part to build doesn't build what its preflight header names: its ``model.py`` is the header's path,
+    sent as that path under the project ``root``, and its kernel and provider are the header's (FR-008)."""
+    headers = {each.pn: each for each in preflight.plan.parts}
+    for part in order.parts:
+        made = headers.get(part.pn)
+        if made is None:
+            return f"the build's order builds {_named(part.pn)}, which isn't a made part of the record's preflight"
+        kernel = made.header.kernel.value
+        if part.path != made.path or part.request.get("model") != str(root / made.path):
+            return (
+                f"the build's order builds {_named(part.pn)} from another model than its header's {made.path}"
+            )
+        if part.request.get("kernel") != kernel or part.provider != f"kernel-{kernel}":
+            return (
+                f"the build's order builds {_named(part.pn)} with another kernel than its header's {kernel}"
+            )
+    return None
+
+
+def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: str | None) -> str | None:
     """Why the stored build ``part`` doesn't earn reuse: its record isn't one of this part, names another kernel
-    than the call's, or has no part key equal to the current one (an absent key never matches, FR-059)."""
+    than its header's ``made`` or the call's, or has no part key equal to the current one (an absent key never
+    matches, FR-059)."""
     artifact = part.artifacts.get(staging.PART_BUILD)
     try:
         record = PartBuildRecord.model_validate_json(artifact.data) if artifact is not None else None
@@ -334,34 +363,43 @@ def _reuse_refusal(part: BuiltPart, kernel: JsonValue) -> str | None:
         record = None
     if record is None or record.pn != part.pn:
         return f"the stored build of {_named(part.pn)} has no record of that part, so it isn't reused"
-    if kernel is not None and record.kernel.name.value != kernel:
-        return (
-            f"the stored build of {_named(part.pn)} was built with {record.kernel.name.value}, not {kernel}"
-        )
+    built = record.kernel.name.value
+    if built != made or (kernel is not None and built != kernel):
+        wanted = made if built != made else kernel
+        return f"the stored build of {_named(part.pn)} was built with {built}, not {wanted}"
     if not keys.matches(record.part_key, part.part_key):
         return f"the stored build of {_named(part.pn)} has no part key equal to the current one, so it isn't reused"
     return None
 
 
-def _kernel_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder) -> str | None:
-    """Why a part to build or a reused part doesn't answer the call's kernel or the part's current key."""
+def _kernel_refusal(
+    arguments: Mapping[str, JsonValue], order: BuildOrder, preflight: Preflight
+) -> str | None:
+    """Why a part to build or a reused part doesn't answer the call's kernel, its header's or the part's current
+    key."""
     kernel = arguments.get("kernel")
     if kernel is not None and any(part.request.get("kernel") != kernel for part in order.parts):
         return f"the build's order builds a part with a kernel other than {kernel}, which the call names"
-    return next((why for why in (_reuse_refusal(part, kernel) for part in order.reused) if why), None)
+    made = {each.pn: each.header.kernel.value for each in preflight.plan.parts}
+    reasons = (_reuse_refusal(part, kernel, made.get(part.pn)) for part in order.reused)
+    return next((why for why in reasons if why), None)
 
 
-def order_refusal(arguments: Mapping[str, JsonValue], order: BuildOrder, preflight: Preflight) -> str | None:
-    """Why the ``model.build`` call ``arguments`` can't run ``order``, or None: the one rule an order passes before
-    any child starts (FR-004, FR-064). The order and ``preflight`` are of one snapshot of the record; the requested
-    parts are the call's resolved request (its ``parts``, each a made part of the preflight, else every made part of
-    it), non-empty and each once; the parts to build and the reused parts split them exactly; a reused part's record
-    names the call's kernel and carries the current part key. An order that fails it is refused, never re-planned:
-    that is the body's (T024)."""
+def order_refusal(
+    arguments: Mapping[str, JsonValue], order: BuildOrder, preflight: Preflight, root: Path
+) -> str | None:
+    """Why the ``model.build`` call ``arguments`` can't run ``order`` in the project at ``root``, or None: the one
+    rule an order passes before any child starts (FR-004, FR-064). The order's inputs are the preflight's; the
+    requested parts are the call's resolved request (its ``parts``, each a made part of the preflight, else every
+    made part of it), non-empty and each once; the parts to build and the reused parts split them exactly; a part
+    to build sends its header's model to its header's kernel; a reused part's record names its header's kernel and
+    the call's, and carries the current part key. An order that fails it is refused, never re-planned: that is the
+    body's (T024)."""
     return (
         _selection_refusal(arguments, order, preflight)
         or _partition_refusal(order)
-        or _kernel_refusal(arguments, order)
+        or _header_refusal(order, preflight, root)
+        or _kernel_refusal(arguments, order, preflight)
     )
 
 
@@ -551,12 +589,27 @@ def _file_reference_mismatch(
     return None
 
 
+def _model_path(order: BuildOrder, pn: str) -> str | None:
+    """The project-relative ``model.py`` of the part to build ``pn``, or None."""
+    return next((each.path for each in order.parts if each.pn == pn), None)
+
+
+def _located(order: BuildOrder, pn: str, failure: dict[str, Any]) -> dict[str, Any]:
+    """A part row's error with the finding's file: a line with no file names the part's ``model.py``, as its
+    finding does, since a row's line needs a file (``BuildPartError``); with no model to name, the line goes."""
+    if "line" not in failure or failure.get("file"):
+        return failure
+    path = _model_path(order, pn)
+    if path is None:
+        return {k: v for k, v in failure.items() if k != "line"}
+    return {**failure, "file": path}
+
+
 def _part_finding(order: BuildOrder, pn: str, failure: Mapping[str, Any]) -> Finding:
     """The finding of the part ``pn`` that failed with ``failure``: its error, file and line (FR-003)."""
-    part = next((each for each in order.parts if each.pn == pn), None)
     return error(
         failure["code"],
-        failure.get("file") or (part.path if part is not None else "."),
+        failure.get("file") or _model_path(order, pn) or ".",
         f"{pn}: {failure['message']}",
         subject=pn,
         line=failure.get("line"),
@@ -659,6 +712,12 @@ class _Prepared:
         if mismatch is not None:
             return self._failed_reply(REPLY_MISMATCH, mismatch)
         key = "pn" if self.kind == PARTS_KIND else "model"
+        if violations(KERNEL_BUILD_OUTPUT, output):
+            return (
+                None,
+                True,
+                ChildOutcome(),
+            )  # the reply breaks its own contract before its paths are stripped
         artifacts = [
             {key: owner, "role": role, "sha256": artifact.sha256, "bytes": artifact.size}
             for owner, roles in matched.items()
@@ -897,12 +956,17 @@ class _Build:
             time.sleep(POLL_SECONDS / 5)
 
     def _admitted(self) -> bool:
-        """Whether the order passed ``order_refusal`` at the start; an order that didn't fails the build before any
-        child starts."""
-        if self._refusal is None:
-            return True
-        self._fail([error(BUILD_FAILED, self.path, self._refusal)])
-        return False
+        """Whether the order passed ``order_refusal`` at the start and the record is still the snapshot its
+        preflight read: the writer's launch snapshot must equal the order's inputs, which are the preflight's. An
+        order that didn't, or a record edited since its preflight, fails the build before any child starts."""
+        if self._refusal is not None:
+            self._fail([error(BUILD_FAILED, self.path, self._refusal)])
+            return False
+        changes = compare_record(self._order.inputs, self._writer.record)
+        if changes:
+            self._fail([RecordChangedError(changes).finding()])
+            return False
+        return True
 
     def _check_stop(self) -> None:
         with self._state:
@@ -1159,7 +1223,7 @@ class _Build:
             return {"pn": pn, "state": "built"}
         if pn in self._failed:
             failure = {k: v for k, v in self._failed[pn].items() if k in ("code", "message", "file", "line")}
-            return {"pn": pn, "state": "failed", "error": failure}
+            return {"pn": pn, "state": "failed", "error": _located(self._order, pn, failure)}
         return {"pn": pn, "state": "cancelled" if pn in cancelled else "not_run"}
 
     def _payload(self) -> dict[str, Any]:
@@ -1320,11 +1384,11 @@ class BuildCoordinator:
     ) -> Waited | Pending | Refused:
         """Start the parent build of the ``model.build`` call ``arguments``, choosing to wait or not before the
         start (FR-016). ``preflight`` is the ``Plan`` of the validated record snapshot the order was made of, with
-        that snapshot's input hashes: the order must request exactly the call's ``parts``, each a made part of the
+        that read's input hashes: the order must request exactly the call's ``parts``, each a made part of the
         plan, or, for a call without ``parts``, every made part of it. A refused start, such as
         ``jobs.too_many_running``, is returned as it is. An order that fails ``order_refusal`` starts a parent that
         fails before any child starts, with a row for each part the call requests, and the call waits for it."""
-        refusal = order_refusal(arguments, order, preflight)
+        refusal = order_refusal(arguments, order, preflight, self.layout.root)
         wait = refusal is not None or estimate_seconds(order) <= SYNC_WINDOW_SECONDS
         requested = resolved_request(arguments, preflight)
         launcher: WorkLauncher = _Build(self, order, context, refusal, requested).launch

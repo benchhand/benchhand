@@ -6,7 +6,7 @@
 job service and the coordinator with its own chain (spec 016, research R16).
 
 ``preflight`` is the ``Preflight`` of a record whose made parts are ``pns``, with each part's header built the way
-``build.prepare`` reads it; ``RECORD`` is the made parts of the record a bench's calls build unless a test names
+``build.prepare`` reads it and the input hashes of the bench project's record, ``INPUTS``; ``RECORD`` is the made parts of the record a bench's calls build unless a test names
 its own. ``Bench`` runs the fake providers of ``fixtures/fake_kernel_provider.py``, one process per lease, so each request
 has a connection of its own and the log of each request names the process that served it. ``order`` is a two-part
 ``BuildOrder``, one part per kernel, assembled into one model; ``Bench.release`` ends the requests the providers
@@ -53,7 +53,10 @@ FAKE = Path(__file__).resolve().parent.parent / "fixtures" / "fake_kernel_provid
 WAIT_SECONDS = 60.0
 BUILD_CALL: dict[str, Any] = {"parts": ["LMP-0001", "LMP-0002"], "idempotency_key": "build:2026-12-18:01"}
 """The arguments of a model.build call, as the agent sent them."""
-INPUTS = {"design/assembly.yaml": hashlib.sha256(b"assembly").hexdigest()}
+ASSEMBLY = b"assembly"
+"""The bytes of the bench project's ``design/assembly.yaml``, written when the project has none."""
+INPUTS = {"assembly.yaml": hashlib.sha256(ASSEMBLY).hexdigest()}
+"""The input hashes of the bench project's record, ``storage.hashing.snapshot`` of its ``design/``."""
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 KERNELS = {"kernel-cadquery": "cadquery", "kernel-build123d": "build123d"}
 RECORD = tuple(f"LMP-{n:04d}" for n in range(1, 9))
@@ -151,17 +154,20 @@ def order(root: Path, *parts: tuple[str, str], workers: int = 4, trees: bool = T
     )
 
 
-def preflight(pns: tuple[str, ...] = RECORD, inputs: dict[str, str] | None = None) -> Preflight:
-    """The preflight of a record whose made parts are ``pns``: ``LMP-0002``'s header names build123d, every other
-    part's cadquery. ``inputs`` are the snapshot's input hashes, ``INPUTS`` unless given."""
+def preflight(
+    pns: tuple[str, ...] = RECORD,
+    inputs: dict[str, str] | None = None,
+    build123d: tuple[str, ...] = ("LMP-0002",),
+) -> Preflight:
+    """The preflight of a record whose made parts are ``pns``: the headers of ``build123d`` name build123d, every
+    other part's cadquery. ``inputs`` are the plan's input hashes, ``INPUTS`` unless given."""
     parts = []
     for pn in pns:
-        kernel = "build123d" if pn == "LMP-0002" else "cadquery"
+        kernel = "build123d" if pn in build123d else "cadquery"
         path = f"design/parts/{pn}/model.py"
         text = f'# /// script\n# requires-python = ">=3.12"\n# dependencies = ["{kernel}"]\n# ///\n'
         parts.append(header.PartHeader(pn, path, header.parse_header(text, path)))
-    plan = Plan(tuple(parts), header.group_by_kernel(parts))
-    return Preflight(plan, INPUTS if inputs is None else inputs)
+    return Preflight(Plan(tuple(parts), header.group_by_kernel(parts), INPUTS if inputs is None else inputs))
 
 
 def artifact(name: str, role: str, data: bytes) -> VerifiedArtifact:
@@ -174,7 +180,7 @@ def part_key(pn: str) -> str:
 
 
 def stored_part(
-    pn: str, kernel: str = "build123d", keys: tuple[str | None, str | None] | None = None
+    pn: str, kernel: str = "cadquery", keys: tuple[str | None, str | None] | None = None
 ) -> BuiltPart:
     """A part a stored build stands in for, with its STEP, GLB and record, built with ``kernel``. ``keys`` is the
     part key its record carries and the current one, both ``part_key(pn)`` unless given; None is no key."""
@@ -220,6 +226,8 @@ class Bench:
         self, project: Path, folder: Path, *, service: JobService, bound: int = 16, **configs: dict[str, Any]
     ) -> None:
         (project / "design").mkdir(exist_ok=True)
+        if not (project / "design" / "assembly.yaml").exists():
+            (project / "design" / "assembly.yaml").write_bytes(ASSEMBLY)
         self.project = project
         self.folder = folder
         self.service = service

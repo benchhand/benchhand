@@ -165,6 +165,11 @@ class BuildWriter:
             writer._initialize()
         return writer
 
+    @property
+    def record(self) -> dict[str, str]:
+        """`design/` as `start` hashed it (`storage.hashing.snapshot`), a copy; empty before `start`."""
+        return dict(self._record)
+
     def _refuse_linked_staging(self) -> None:
         """Refuse a `staging/` that is a link, wherever it points, and a `.benchhand/` that resolves outside the
         project, before anything is made through them (FR-063)."""
