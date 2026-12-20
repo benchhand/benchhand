@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -238,6 +239,44 @@ FEA_OFF_PROFILE = {
     },
     "fea": {"enabled": False},
 }
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file under ``root`` by relative path, with its bytes."""
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes() for path in root.rglob("*") if path.is_file()
+    }
+
+
+def test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit_entry(
+    tmp_path: Path,
+    machine: Path,
+    private_user_state: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SC-003 (amended 2026-12-20, owner decision on #731): the temporary ``HOME`` and project are the same before
+    and after, but for the call's audit entry. The fixed local probes are pinned by ``test_probe_allowlist``."""
+    _install_uv(machine)
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    monkeypatch.chdir(project)
+    home_before, project_before = _tree(private_user_state), _tree(project)
+
+    code, _out, _err = _run(["doctor"], capsys)
+
+    assert code == 1
+    home_after, project_after = _tree(private_user_state), _tree(project)
+    changed = {
+        f"{where}/{name}"
+        for where, before, after in (
+            ("home", home_before, home_after),
+            ("project", project_before, project_after),
+        )
+        for name in before.keys() | after.keys()
+        if before.get(name) != after.get(name)
+    }
+    [audit] = changed
+    assert re.fullmatch(r"project/\.benchhand/logs/audit/\d{4}-\d{2}-\d{2}\.jsonl", audit)
 
 
 def test_doctor_stamp_inputs(
