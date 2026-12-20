@@ -67,10 +67,10 @@ print(json.dumps(sorted(registry.view(Surface.cli))))
 
 @pytest.fixture(scope="module")
 def dependency_wheels(tmp_path_factory: pytest.TempPathFactory) -> list[Path]:
-    """The built benchhand-provider and benchhand-core wheels."""
+    """The built benchhand-provider, benchhand-sdk and benchhand-core wheels."""
     assert UV is not None
     dist = tmp_path_factory.mktemp("dist")
-    for package in ("benchhand-provider", "benchhand-core"):
+    for package in ("benchhand-provider", "benchhand-sdk", "benchhand-core"):
         _run(dist, UV, "build", "--wheel", "--quiet", "--out-dir", dist, PACKAGES / package)
     return sorted(dist.glob("*.whl"))
 
