@@ -894,21 +894,6 @@ def _move_ring(root: Path) -> None:
     path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
 
 
-def test_a_moved_member_of_an_installed_sub_build_is_an_attempt(
-    lamp_arm: Path, hybrid_flow: LoadedFlow
-) -> None:
-    # fix3 P2: the assembly checker places each member of the unit, so a member's move alone changes the inputs.
-    _install_arm_sub(lamp_arm)
-    subject = {"assembly_operation": "arm_install"}
-    _rerun(lamp_arm, "v1", subject=subject)
-    _rerun(lamp_arm, "v2", subject=subject)
-    _move_ring(lamp_arm)
-    _rerun(lamp_arm, "v3", subject=subject)
-
-    assert _attempts(lamp_arm, hybrid_flow, "v2") == 1
-    assert _attempts(lamp_arm, hybrid_flow, "v3") == 2
-
-
 def test_reruns_of_a_sub_build_install_with_a_member_without_a_source_sha_are_never_counted(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
@@ -940,11 +925,11 @@ def _claim_lower_link_by_a_bench_step(root: Path) -> None:
     (root / "design/parts/LMP-0002/model.py").unlink()
 
 
-def test_a_moved_member_of_a_sub_build_whose_bench_claimed_member_has_no_source_is_never_counted(
+def test_a_moved_member_of_a_sub_build_whose_bench_claimed_base_has_no_source_is_never_counted(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    # fix4 P1: the unit's members are those its steps claim, not only its tree. A claimed member with no sealed
-    # source leaves the digest unknown, so moving another member between seals earns no attempt.
+    # fix4 P1: the bench step makes the lower link the unit's base (FR-029), an input of the install. A base with no
+    # sealed source leaves the digest unknown, so moving another member between seals earns no attempt.
     _install_arm_sub(lamp_arm)
     _claim_lower_link_by_a_bench_step(lamp_arm)
     subject = {"assembly_operation": "arm_install"}
@@ -959,7 +944,7 @@ def test_a_moved_member_of_a_sub_build_whose_bench_claimed_member_has_no_source_
 
 def _leave_arm_install_unresolved(root: Path) -> None:
     """The sub-build install's acceptance naming one feature where `seated` names two, so the steps don't normalize
-    and the access check holds no build state for the install."""
+    and the assembly checker resolves no base for the sub-build."""
     path = root / "design/assembly.yaml"
     data = yaml.safe_load(path.read_text(encoding="utf-8"))
     (install,) = (operation for operation in data["operations"] if operation["id"] == "arm_install")
@@ -970,14 +955,43 @@ def _leave_arm_install_unresolved(root: Path) -> None:
 def test_a_sub_build_install_the_access_check_cannot_resolve_is_never_counted(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    # fix4 P1: where the checker can't resolve the step, the access fingerprints fall back to the whole assembly for
-    # evidence staleness; the attempt digest stays unknown instead, so a member's move earns no attempt.
+    # fix4 P1: where the steps don't normalize, the checker resolves no base for the unit, so the attempt digest
+    # stays unknown and a rerun earns no attempt.
     _install_arm_sub(lamp_arm)
     _leave_arm_install_unresolved(lamp_arm)
     subject = {"assembly_operation": "arm_install"}
     _rerun(lamp_arm, "v1", subject=subject)
     _rerun(lamp_arm, "v2", subject=subject)
     _move_ring(lamp_arm)
+    _rerun(lamp_arm, "v3", subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v2") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v3") is None
+
+
+def _bench_arm_sub_on_a_missing_occurrence(root: Path) -> None:
+    """A first step that opens the arm sub-build on `@missing`, which names no occurrence, so the planner leaves the
+    bench step unresolved and the sub-build has no base. Every part and its source stay as they are."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["operations"].insert(
+        0, {"id": "arm_bench", "kind": "bench", "part": "@missing", "sub_build": "arm_sub"}
+    )
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_a_sub_build_install_whose_base_does_not_resolve_is_never_counted(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # fix5 P1: the install's unit base is one of its inputs (FR-029). One that names no occurrence leaves the digest
+    # unknown, though every member has its sealed source, so neither a rerun nor a changed member earns an attempt.
+    _install_arm_sub(lamp_arm)
+    _bench_arm_sub_on_a_missing_occurrence(lamp_arm)
+    subject = {"assembly_operation": "arm_install"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _rerun(lamp_arm, "v2", subject=subject)
+    model = lamp_arm / "design/parts/LMP-0002/model.py"
+    model.write_text(model.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
     _rerun(lamp_arm, "v3", subject=subject)
 
     assert _attempts(lamp_arm, hybrid_flow, "v2") is None

@@ -190,31 +190,28 @@ def test_an_operation_that_names_one_part_reads_that_part() -> None:
 
 
 _INSTALL = {"id": "arm_install", "kind": "place", "part": "arm_sub", "into": _OTHER}
-_PLACED = {"geometry": "5" * 64}
-"""The access fingerprints of the install step, as the assembly checker places the unit's members."""
 
 
 def _unit(
     members: tuple[str | None, ...],
     parts: Mapping[str, str | None],
-    access: Mapping[str, str] | None = _PLACED,
+    base: str | None = _PART,
 ) -> Seal:
     """A seal of `parts` whose sealed record installs the sub-build arm_sub, of `members`, into the other part, and
-    whose assembly checker gives the step `access`."""
-    found = Assembly({"arm_install": _INSTALL}, {}, {"arm_sub": members}, lambda _operation: access)
+    whose assembly checker resolves the sub-build's base to the part `base`."""
+    found = Assembly({"arm_install": _INSTALL}, {}, {"arm_sub": members}, lambda _sub_build: base)
     return Seal(lambda: "f" * 64, parts, lambda: found)
 
 
 def test_an_operation_that_installs_a_sub_build_reads_the_sub_builds_members() -> None:
-    # The contract's `part: arm_sub` names a sub-build, not a PN: its members' source sha256 and the step's access
-    # fingerprints are the inputs (review fix2 P1, fix3 P2), so an unchanged rerun keeps its digest and a changed
-    # member changes it.
+    # The contract's `part: arm_sub` names a sub-build, not a PN: its members' and its base's source sha256 are the
+    # inputs (review fix2 P1, fix5), so an unchanged rerun keeps its digest and a changed member changes it.
     subject = {"assembly_operation": "arm_install"}
     parts = {_PART: _SHA, _OTHER: _OTHER_SHA}
     before = finding_inputs_sha256(_unit((_PART,), parts), _DEPENDENCIES, subject)
     changed = finding_inputs_sha256(_unit((_PART,), {**parts, _PART: "9" * 64}), _DEPENDENCIES, subject)
 
-    members = {"operation": _INSTALL, "parts": {_PART: _SHA, _OTHER: _OTHER_SHA}, "access": _PLACED}
+    members = {"operation": _INSTALL, "parts": {_PART: _SHA, _OTHER: _OTHER_SHA}}
     expected = {"subject": members, "run": {"geometry": _GEOMETRY}}
 
     assert before == hashlib.sha256(json.dumps(expected, sort_keys=True).encode()).hexdigest()
@@ -223,31 +220,18 @@ def test_an_operation_that_installs_a_sub_build_reads_the_sub_builds_members() -
     assert changed != before
 
 
-def test_a_moved_member_of_an_installed_sub_build_changes_the_digest() -> None:
-    # fix3 P2: a member's placement changes the step's access fingerprints and no member's source sha256.
-    subject = {"assembly_operation": "arm_install"}
-    parts = {_PART: _SHA, _OTHER: _OTHER_SHA}
-    before = finding_inputs_sha256(_unit((_PART,), parts), _DEPENDENCIES, subject)
-    moved = finding_inputs_sha256(_unit((_PART,), parts, {"geometry": "6" * 64}), _DEPENDENCIES, subject)
-
-    assert moved is not None
-    assert moved != before
-
-
 @pytest.mark.parametrize(
-    "members",
+    ("members", "base"),
     [
-        pytest.param((_PART, None), id="an-occurrence-not-listed"),
-        pytest.param((_PART, "LMP-0009"), id="a-member-not-sealed"),
+        pytest.param((_PART, None), _PART, id="an-occurrence-not-listed"),
+        pytest.param((_PART, "LMP-0009"), _PART, id="a-member-not-sealed"),
+        pytest.param((_PART,), None, id="a-base-not-resolved"),
+        pytest.param((_PART,), "LMP-0009", id="a-base-not-sealed"),
     ],
 )
-def test_a_sub_build_with_a_member_that_cannot_be_read_has_no_digest(members: tuple[str | None, ...]) -> None:
-    seal = _unit(members, {_PART: _SHA, _OTHER: _OTHER_SHA})
-
-    assert finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "arm_install"}) is None
-
-
-def test_a_sub_build_install_whose_access_cannot_be_formed_has_no_digest() -> None:
-    seal = _unit((_PART,), {_PART: _SHA, _OTHER: _OTHER_SHA}, None)
+def test_a_sub_build_with_a_member_or_base_that_cannot_be_read_has_no_digest(
+    members: tuple[str | None, ...], base: str | None
+) -> None:
+    seal = _unit(members, {_PART: _SHA, _OTHER: _OTHER_SHA}, base)
 
     assert finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "arm_install"}) is None

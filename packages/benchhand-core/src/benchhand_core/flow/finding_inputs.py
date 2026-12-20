@@ -8,18 +8,17 @@
 `Replay.fingerprint` (`tools/replay/phase_replay/replay.py`, the oracle): the sha256 of the sealed version's view of
 the finding's subject and of its run's own inputs. A finding on a part reads that part's `source_sha256` from the
 sealed manifest. A finding on an assembly operation reads the operation as the version's sealed record holds it,
-with the sealed `source_sha256` of each part it names, each member of a sub-build it installs as one unit among
-them. Any other subject, or an operation the sealed record's operation list doesn't hold, depends on the whole
-sealed design: its record snapshot's files but the workflow-only ones (`WORKFLOW_ONLY`: the dispositions, the
-evidence ledger and the decision records) and product.yaml, whose projection without its workflow state stands for
-it (`WORKFLOW_STATE`), read from the verified snapshot, and its parts' `source_sha256`, as the version's verified
-manifest lists them. An operation that installs a sub-build as one unit also reads the step's access fingerprints,
-where the assembly checker resolves each member of the unit with its composed placement; a step the checker doesn't
-resolve, or one that places an occurrence with no sealed source sha256, a member its steps claim among them, has no
-digest. Unlike the replay, which
-hashes the version manifest's raw bytes there, the seal's own identity, such as the version label, and its workflow
-state are left out, so an unchanged rerun on another seal, or after a stage advance, is no attempt; the manifest
-digest stays the finding's evidence identity (`FindingRef`).
+with the sealed `source_sha256` of each part it names, each member of a sub-build it installs as one unit and that
+sub-build's base among them. Any other subject, or an operation the sealed record's operation list doesn't hold,
+depends on the whole sealed design: its record snapshot's files but the workflow-only ones (`WORKFLOW_ONLY`: the
+dispositions, the evidence ledger and the decision records) and product.yaml, whose projection without its
+workflow state stands for it (`WORKFLOW_STATE`), read from the verified snapshot, and its parts' `source_sha256`,
+as the version's verified manifest lists them. A sub-build's base is the occurrence the assembly checker resolves
+for it (FR-029); an install whose base doesn't resolve to an inventoried occurrence has no digest. A member's
+placement isn't an input, so a move alone is no attempt. Unlike the replay, which hashes the version manifest's raw
+bytes there, the seal's own identity, such as the version label, and its workflow state are left out, so an
+unchanged rerun on another seal, or after a stage advance, is no attempt; the manifest digest stays the finding's
+evidence identity (`FindingRef`).
 
 The run's inputs are the `dependencies` of its result packet, less the whole-record ones (`version_manifest`,
 `assembly_yaml`, `interfaces_yaml`), which the subject's own inputs replace, and the other inputs its bundle's
@@ -110,7 +109,7 @@ commitments write: the sealed design's projection of product.yaml leaves them ou
 technical settings such as `flow.profile` among them (spec 001, FR-070, amended 2026-12-20)."""
 
 
-def _no_access(_operation: str) -> Mapping[str, str] | None:
+def _no_base(_unit: str) -> str | None:
     return None
 
 
@@ -119,15 +118,14 @@ class Assembly:
     """A sealed record's assembly operations by id, as its file states them, the PN of each explicit occurrence id,
     and the PN of each member of each sub-build by its subassembly id: the subassembly's own members and those of the
     subassemblies nested below it, None for an occurrence it names that the record doesn't list. A subassembly id
-    defined more than once has the one unknown member None. `access` gives the access fingerprints of an operation by
-    id, as the assembly checker resolves the unit it installs (`fingerprints.access_fingerprints`): each member it
-    holds, the steps' own claims among them, with its composed placement; None when they can't be formed: the checker
-    doesn't resolve the step, or an occurrence it places has no sealed source sha256."""
+    defined more than once has the one unknown member None. `base` gives the PN of a sub-build's base by its id, as
+    the assembly checker resolves it (`fingerprints.unit_base_pns`); None for a base that doesn't resolve to an
+    inventoried occurrence."""
 
     operations: Mapping[str, Mapping[str, Any]]
     occurrences: Mapping[str, str]
     units: Mapping[str, tuple[str | None, ...]] = field(default_factory=dict)
-    access: Callable[[str], Mapping[str, str] | None] = _no_access
+    base: Callable[[str], str | None] = _no_base
 
 
 @dataclass(frozen=True)
@@ -171,15 +169,15 @@ def _part_inputs(seal: Seal, pn: str) -> Any:
 
 def _named_parts(assembly: Assembly, operation: Mapping[str, Any]) -> list[str | None]:
     """The PN of each part `operation` names, `part` and `into`: through the occurrence an `@` name places, and each
-    member of the sub-build a subassembly id names (`assembly.tsp` `assembly_operation.part`); None for an occurrence
-    the sealed record doesn't place."""
+    member of the sub-build a subassembly id names (`assembly.tsp` `assembly_operation.part`) with the sub-build's
+    base (FR-029); None for an occurrence the sealed record doesn't place or a base that doesn't resolve."""
     names = [str(operation[key]) for key in ("part", "into") if operation.get(key) is not None]
     found: list[str | None] = []
     for name in names:
         if name.startswith("@"):
             found.append(assembly.occurrences.get(name[1:]))
         elif name in assembly.units:
-            found.extend(assembly.units[name])
+            found.extend((*assembly.units[name], assembly.base(name)))
         else:
             found.append(assembly.occurrences.get(name, name))
     return found
@@ -199,15 +197,7 @@ def _operation_inputs(seal: Seal, operation: str) -> Any:
     shas = {pn: seal.parts.get(pn) for pn in pns if pn is not None}
     if None in pns or None in shas.values():
         return _UNKNOWN
-    if not _installs_unit(assembly, found):
-        return {"operation": found, "parts": shas}
-    access = assembly.access(operation)
-    return _UNKNOWN if access is None else {"operation": found, "parts": shas, "access": dict(access)}
-
-
-def _installs_unit(assembly: Assembly, operation: Mapping[str, Any]) -> bool:
-    """Whether `operation` names a sub-build as one unit, as its `part` or `into`."""
-    return any(operation.get(key) in assembly.units for key in ("part", "into"))
+    return {"operation": found, "parts": shas}
 
 
 def _subject_inputs(seal: Seal, subject: Mapping[str, Any]) -> Any:
@@ -369,18 +359,22 @@ def _sealed_assembly(side: Side) -> Assembly | None:
         return None
     occurrences = {occurrence.id: occurrence.pn for occurrence in snapshot.assembly.occurrences or ()}
     operations = {op.id: as_json(op) for op in listed}
-    return Assembly(operations, occurrences, _units(snapshot.assembly, occurrences), partial(_access, side))
+    return Assembly(operations, occurrences, _units(snapshot.assembly, occurrences), _unit_bases(side))
 
 
-def _access(side: Side, operation: str) -> Mapping[str, str] | None:
-    """The access fingerprints of `operation` on the sealed record `side` holds, as the assembly checker resolves the
-    step and the unit it installs (`fingerprints.resolved_access_fingerprints`); None when the checker doesn't
-    resolve the step, an occurrence it places, a member of the unit among them, has no sealed source sha256, or the
-    record is past the size budget."""
-    try:
-        return fp.resolved_access_fingerprints(side.record_view(), side.inventory, operation, side.geometry)
-    except AssemblyTooLargeError:
-        return None
+def _unit_bases(side: Side) -> Callable[[str], str | None]:
+    """A reader of the PN of each sub-build's base on the sealed record `side` holds, as the assembly checker resolves
+    it (`fingerprints.unit_base_pns`), reading the record once; None for a base that doesn't resolve to an
+    inventoried occurrence, or for every base of a record past the size budget."""
+
+    @cache
+    def bases() -> Mapping[str, str]:
+        try:
+            return fp.unit_base_pns(side.record_view(), side.inventory)
+        except AssemblyTooLargeError:
+            return {}
+
+    return lambda unit: bases().get(unit)
 
 
 def _units(assembly: RecordAssembly, occurrences: Mapping[str, str]) -> dict[str, tuple[str | None, ...]]:
