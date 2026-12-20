@@ -171,14 +171,23 @@ def _packet(record: Record, result: str) -> dict[str, Any]:
     }
 
 
-def _bundle(root: Path, version: str, name: str, data: dict[str, Any], version_sha: str | None) -> None:
+def _bundle(  # noqa: PLR0913 - the bundle's place, its packet, its binding and its run, each its own argument
+    root: Path,
+    version: str,
+    name: str,
+    data: dict[str, Any],
+    version_sha: str | None,
+    check: str | None = None,
+) -> None:
     """Write .benchhand/sealed/checks/<version>/<name>/result.json, sealed to `version_sha`; None leaves it staged,
-    unsealed. `build` lists `name` as carried, so a sealed one is credited."""
+    unsealed. `build` lists `name` as carried, so a sealed one is read. Its manifest records `check` as the check
+    its run ran as, which a fast check needs to be credited; None records none."""
     bundle = root / ".benchhand/sealed/checks" / version / name
     bundle.mkdir(parents=True, exist_ok=True)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     if version_sha is not None:
-        seal_check(bundle, version_manifest_sha256=version_sha)
+        run = {} if check is None else {"check": check}
+        seal_check(bundle, version_manifest_sha256=version_sha, **run)
 
 
 def _record(root: Path) -> Record:
@@ -507,7 +516,7 @@ def test_staged_check_results_that_no_seal_carries_do_not_count(lamp_arm: Path, 
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     record = _record(lamp_arm)
     _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), None)
-    _bundle(lamp_arm, "v1", "build", _packet(record, "pass"), None)
+    _bundle(lamp_arm, "v1", "build", _packet(record, "pass"), None, check="build")
 
     sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
 
@@ -653,7 +662,7 @@ def _request(quote: str | None = None, **fields: Any) -> TransitionRequest:
 def test_each_built_activation_validates_against_flow_activation(lamp_arm: Path, flow: LoadedFlow) -> None:
     sha = build(lamp_arm, carried=("build", "full"))
     record = _record(lamp_arm)
-    _bundle(lamp_arm, "v1", "build", _packet(record, "pass"), sha)
+    _bundle(lamp_arm, "v1", "build", _packet(record, "pass"), sha, check="build")
     _bundle(lamp_arm, "v1", "full", _packet(record, "pass"), sha)
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     context = _context(lamp_arm, flow, NoLateFacts())
@@ -1356,7 +1365,7 @@ def test_a_sealed_bundle_whose_name_is_no_check_id_leaves_the_fast_checks_incomp
 ) -> None:
     sha = build(lamp_arm, carried=("LMP-0001", "build"))
     record = _record(lamp_arm)
-    _bundle(lamp_arm, "v1", "build", _packet(record, "pass"), sha)
+    _bundle(lamp_arm, "v1", "build", _packet(record, "pass"), sha, check="build")
     _bundle(lamp_arm, "v1", "LMP-0001", _packet(record, "fail"), sha)
     sealed = read_sealed_version(lamp_arm, record, "v1", legacy_record=True)
     assert sealed is not None
@@ -1747,7 +1756,7 @@ def _staged_record(root: Path, fast: str = "pass", *, carried: tuple[str, ...] =
     _decide(root, 11, "intent", "approved", transition={"from": "intent", "to": "specify"})
     _decide(root, 12, "variant", "approved", stage="concept", transition={"from": "concept", "to": "layout"})
     sha = build(root, carried=carried)
-    _bundle(root, "v1", "validate", _packet(_record(root), fast), sha)
+    _bundle(root, "v1", "validate", _packet(_record(root), fast), sha, check="validate")
     return sha
 
 
@@ -1973,7 +1982,7 @@ def test_a_provisional_step_on_a_version_whose_snapshot_was_edited_is_refused_as
         transition={"from": "concept", "to": "layout"},
     )
     sha = build(lamp_arm, carried=("validate",))
-    _bundle(lamp_arm, "v1", "validate", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "validate", _packet(_record(lamp_arm), "pass"), sha, check="validate")
     snapshot = lamp_arm / ".benchhand/sealed/versions/v1/record/requirements.yaml"
     data = snapshot.read_bytes()
     snapshot.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
@@ -2901,7 +2910,14 @@ def _voided_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, failing: bool
     _at(root, "parts")
     if failing:
         _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), build(root, "v2", carried=("validate",)))
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
     _derived_checks(monkeypatch, ["validate"])
 
 
@@ -3110,7 +3126,14 @@ def _unrecordable_layout(root: Path, monkeypatch: pytest.MonkeyPatch, *, design_
         )
     _at(root, "detail")
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), build(root, "v2", carried=("validate",)))
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
     _derived_checks(monkeypatch, ["validate"])
 
 

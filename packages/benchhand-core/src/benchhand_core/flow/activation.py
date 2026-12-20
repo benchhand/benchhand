@@ -80,6 +80,7 @@ from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.flow.sealed_bundles import version_bundles, version_outputs
+from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.record.evidence.assess import replacement_evidence
@@ -92,6 +93,8 @@ from benchhand_core.record.evidence.reader import (
     label_of,
     read_built_version,
 )
+from benchhand_core.record.evidence.view import view
+from benchhand_core.record.evidence.waivers import service_class
 from benchhand_core.record.finding import Finding, Severity
 from benchhand_core.record.model import Record, cites_approval
 from benchhand_core.record.profile.check import check_profile
@@ -455,7 +458,8 @@ def read_sealed_version(
     that no seal carries never count (lead 007-Q1). A refused evidence read is `refused_sealed_version`'s. Any other
     refusal of spec 003's reader, such as a collided label, or a manifest digest that differs between the two reads,
     leaves the version unsealed with every kind of its check bundles stale, so nothing on it is credited (fail
-    closed). `label` may be the version's folder as another read of the same call checked it."""
+    closed), as does a bundle manifest the bundle reread refuses (`version_bundles`), such as one changed since the
+    evidence read. `label` may be the version's folder as another read of the same call checked it."""
     name = label_of(label)
     identity = _sealed_identity(root, record, name, legacy_record=legacy_record)
     if identity is None:
@@ -467,7 +471,9 @@ def read_sealed_version(
     if isinstance(identity, PartsRefusedError) or identity.manifest_sha256 != built.manifest_sha256:
         return sealed_version(name, None, (), frozenset(BundleKind), _NOTHING_READ)
     stale = frozenset(bundle.kind for bundle in built.stale_bundles)
-    reads = BundleReads(version_bundles(root, built.packets), version_outputs(identity))
+    service = _sealed_class(root, record, label, legacy_record=legacy_record)
+    reads = BundleReads(version_bundles(root, built.packets, service), version_outputs(identity))
+    stale = frozenset(BundleKind) if reads.bundles is None else stale
     found = sealed_version(built.label, identity.manifest_sha256, built.packets, stale, reads)
     return replace(
         found,
@@ -475,6 +481,14 @@ def read_sealed_version(
         parts=tuple(identity.parts),
         geometry=dict(built.current_geometry),
     )
+
+
+def _sealed_class(root: Path, record: Record, label: VersionRef, *, legacy_record: bool) -> str | None:
+    """The known service class of the record sealed `label` was built from (`waivers.service_class`), which its
+    bundles' rows are scoped by (FR-072); None when its snapshot doesn't read or the class isn't known, so every
+    row stays in scope. `label` may be the folder another read of the same call checked, so it is hashed once."""
+    sealed = sealed_record(root, record, label, legacy_record=legacy_record)
+    return None if sealed is None else service_class(view(sealed))
 
 
 def _read_identity(root: Path, record: Record, label: str, *, legacy_record: bool) -> VersionPartsPayload:

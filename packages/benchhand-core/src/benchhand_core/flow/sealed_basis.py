@@ -11,7 +11,8 @@ the commitment's kind as that version's record snapshot fingerprints them (`snap
 approval scope's fingerprints over the version (`approval_scope.side_scope`), the ones a gate decision's scope
 records and the item states compare, so an interface, which the scope fingerprints by its evidence subject, is
 compared like with like. A commitment on a version no seal published, such as one only under hw/ or only staged,
-has no history: the versions since it can't be told. A published version whose snapshot doesn't read or whose seal doesn't check, such as a
+has no history: the versions since it can't be told. A `sealed/versions/` whose listing fails, such as one refused
+permission, gives None, as does a published version whose snapshot doesn't read or whose seal doesn't check, such as a
 claim whose folder is gone, gives None for the whole history: a change on it can't be ruled out. Each version is
 read once per history, which lives for one call.
 
@@ -93,7 +94,10 @@ class History:
 
     def __call__(self, commitment: Commitment) -> Sequence[Sequence[BasisItem]] | None:
         since = _number(commitment.version)
-        published = published_labels(ProjectLayout(self._root))
+        try:
+            published = published_labels(ProjectLayout(self._root))
+        except OSError:  # a listing that fails, such as one refused permission, says nothing of what changed
+            return None
         if since is None or commitment.kind not in BASIS_KINDS or commitment.version not in published:
             return None
         numbered = ((_number(label), label) for label in published)

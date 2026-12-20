@@ -211,7 +211,14 @@ def _pending_void(
     layout. v2 is built with its fast check passing."""
     sha = _provisional_layout(root, ("validate", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), build(root, "v2", carried=("validate",)))
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
     _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
@@ -240,7 +247,14 @@ def _recorded_void(
     _decide(
         root, 16, "layout_freeze", "void", supersedes=["DR-013"], transition={"from": "layout", "to": "parts"}
     )
-    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), build(root, "v2", carried=("validate",)))
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
     _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
@@ -259,7 +273,14 @@ def _held(root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch) -> tupl
     )
     _at(root, "parts")
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), build(root, "v2", carried=("validate",)))
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
     _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
@@ -277,7 +298,7 @@ def _release_held(root: Path, flow: LoadedFlow, _: pytest.MonkeyPatch) -> tuple[
     bundle of v1 then goes stale, which voids that approval in a VOID the engine can't record. The release gate
     sits on no edge, and no gate before it is approved."""
     sha = build(root, carried=("build",))
-    _bundle(root, "v1", "build", _packet(_record(root), "pass"), sha)
+    _bundle(root, "v1", "build", _packet(_record(root), "pass"), sha, check="build")
     _decide(root, 11, "release", "approved", stage="release", evidence_sha256=None)
     _at(root, "release")
     _rewrite_result(root, CAD, "fail")

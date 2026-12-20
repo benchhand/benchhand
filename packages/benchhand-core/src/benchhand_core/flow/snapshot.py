@@ -146,7 +146,9 @@ def sealed_snapshot(
     return found.reason if isinstance(found, Unread) else found
 
 
-def sealed_record(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> Record | None:
+def sealed_record(
+    root: Path, record: Record, version: VersionRef, *, legacy_record: bool = False
+) -> Record | None:
     """The record sealed `version` of the project at `root` was built from, read and checked as `sealed_snapshot`
     reads it; None when it holds no snapshot values."""
     side = version_side(root, record, version, legacy_record=legacy_record)

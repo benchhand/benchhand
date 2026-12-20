@@ -140,7 +140,14 @@ def _analysis(
 def _checks(*checks: str) -> tuple[SealedBundle, ...]:
     return tuple(
         SealedBundle(
-            f".benchhand/sealed/checks/v4/{check}", BundleKind.checks, SHA, True, True, (PASS,), kind=check
+            f".benchhand/sealed/checks/v4/{check}",
+            BundleKind.checks,
+            SHA,
+            True,
+            True,
+            (PASS,),
+            kind=check,
+            check=check,
         )
         for check in checks
     )

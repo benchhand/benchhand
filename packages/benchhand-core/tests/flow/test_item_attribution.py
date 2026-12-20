@@ -212,7 +212,7 @@ def _held_detail(root: Path, flow: LoadedFlow) -> TransitionState:
     _decide(root, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), _manifest_sha256(root, "v1"))
     sha = build(root, "v2", carried=("validate", "full"))
-    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), sha)
+    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), sha, check="validate")
     _decide(
         root,
         15,

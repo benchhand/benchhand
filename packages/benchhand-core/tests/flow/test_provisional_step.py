@@ -47,7 +47,8 @@ def hybrid(hybrid_folder: Path) -> Flow:
 
 
 def _bundle(label: str, check: str, result: str) -> SealedBundle:
-    """The sealed bundle of `check` on `label`, bound to its manifest, with one row of `result`."""
+    """The sealed bundle of `check` on `label`, bound to its manifest, which records `check` as the check its run
+    ran as, with one row of `result`."""
     row = BundleRow(
         f"{check}@product", ResultOutcome(result), due=True, in_scope=True, accepted_not_verified=False
     )
@@ -59,6 +60,7 @@ def _bundle(label: str, check: str, result: str) -> SealedBundle:
         complete=True,
         rows=(row,),
         kind=check,
+        check=check,
         result=result,
     )
 

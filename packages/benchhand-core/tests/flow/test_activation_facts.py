@@ -10,6 +10,7 @@ transition does, on the reference lamp-arm record."""
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -520,6 +521,30 @@ def test_a_sealed_version_since_the_brief_whose_seal_does_not_check_leaves_its_c
     snapshot.write_text(snapshot.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
     (found,) = _commitments(lamp_arm, hybrid_flow)
+
+    assert found == {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
+
+
+@pytest.fixture
+def unlisted_versions(lamp_arm: Path) -> Iterator[Path]:
+    """The brief on v1 sealed, and `.benchhand/sealed/versions/` then refused permission, so its listing fails with
+    an OSError other than a missing folder; restored afterwards."""
+    _sealed_brief(lamp_arm)
+    build(lamp_arm, "v2")
+    versions = lamp_arm / ".benchhand/sealed/versions"
+    versions.chmod(0)
+    try:
+        yield lamp_arm
+    finally:
+        versions.chmod(0o755)
+
+
+def test_a_sealed_versions_folder_that_doesnt_list_leaves_the_briefs_currency_unknown(
+    unlisted_versions: Path, hybrid_flow: LoadedFlow
+) -> None:
+    """Which versions were sealed since the brief can't be told when the folder doesn't list, as when a later
+    snapshot doesn't verify: its currency is unknown, neither current nor stale, and nothing raises."""
+    (found,) = _commitments(unlisted_versions, hybrid_flow)
 
     assert found == {"kind": "brief", "version": "v1", "decision": "DR-020", "unconfirmed": False}
 

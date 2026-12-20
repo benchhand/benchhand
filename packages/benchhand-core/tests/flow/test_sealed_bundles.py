@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from benchhand_contracts.models.flow.activation_schema import OutputFacts
 from benchhand_core.flow.activation import FAILED_NOT_DERIVED, read_sealed_version
 from record.evidence.conftest import build, seal, seal_check, sha256
@@ -27,15 +28,20 @@ TST = "TST producer 1.0"
 ANALYSIS = "cad-analysis 2.1"
 
 
-def _check_bundle(root: Path, name: str, result: str, producer: str = TST, **manifest: Any) -> None:
-    """v1, which carries the check bundle `name`, and that bundle with a packet of `result` by `producer`, its
-    manifest bound to v1's and recording `manifest`'s fields, such as the check the run ran as."""
-    sha = build(root, carried=(name,))
-    data = _packet(_record(root), result) | {"producer": producer}
+def _write_check(root: Path, sha: str, name: str, data: dict[str, Any], **manifest: Any) -> None:
+    """The check bundle `name` of v1 with the packet `data`, its manifest bound to v1's `sha` and recording
+    `manifest`'s fields, such as the check the run ran as."""
     bundle = root / ".benchhand/sealed/checks/v1" / name
     bundle.mkdir(parents=True)
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
     seal_check(bundle, version_manifest_sha256=sha, **manifest)
+
+
+def _check_bundle(root: Path, name: str, result: str, producer: str = TST, **manifest: Any) -> None:
+    """v1, which carries the check bundle `name`, and that bundle with a packet of `result` by `producer`
+    (`_write_check`)."""
+    sha = build(root, carried=(name,))
+    _write_check(root, sha, name, _packet(_record(root), result) | {"producer": producer}, **manifest)
 
 
 def _fast_checks(root: Path) -> list[dict[str, Any]]:
@@ -53,10 +59,28 @@ def _failed(root: Path) -> list[str]:
     return [str(check) for check in sealed.version.failed]
 
 
-def test_a_bundle_is_the_fast_check_whose_identity_it_has(lamp_arm: Path) -> None:
-    _check_bundle(lamp_arm, "validate", "pass")
+def test_a_bundle_whose_manifest_records_its_check_is_that_fast_check(lamp_arm: Path) -> None:
+    _check_bundle(lamp_arm, "validate", "pass", check="validate")
 
     assert _fast_checks(lamp_arm) == [{"id": "validate", "status": "pass", "current": True}]
+
+
+@pytest.mark.parametrize("folder", ["validate", "process"])
+def test_a_bundle_only_its_folder_names_is_credited_with_no_check(lamp_arm: Path, folder: str) -> None:
+    """A generic producer's passing bundle under validate/, or under process/ where form_check.due's bundles lie,
+    whose manifest records no check: the pin names only where the bundle lies, and the seal proves the bytes are
+    the version's, not which check ran, so the bundle leaves the fast checks incomplete (FR-072)."""
+    _check_bundle(lamp_arm, folder, "pass")
+
+    assert _fast_checks(lamp_arm) == INCOMPLETE
+
+
+def test_a_process_bundle_whose_manifest_records_form_check_due_is_that_fast_check(lamp_arm: Path) -> None:
+    """The check a run records and the folder it lies in are distinct for form_check.due, whose bundles lie under
+    process/: the evidence reader reads the bundle, and it is credited to the check it records."""
+    _check_bundle(lamp_arm, "process", "pass", check="form_check.due")
+
+    assert _fast_checks(lamp_arm) == [{"id": "form_check.due", "status": "pass", "current": True}]
 
 
 def test_an_analysis_bundle_is_the_check_its_manifest_records(lamp_arm: Path) -> None:
@@ -110,6 +134,52 @@ def test_a_failed_bundle_fails_the_check_that_produced_it_unless_it_was_a_diagno
     _check_bundle(lamp_arm, "validate", "fail", **manifest)
 
     assert _failed(lamp_arm) == failed
+
+
+def _set_class(root: Path, value: str) -> None:
+    """The product's service class as a contract-valid known fact."""
+    path = root / "design/product.yaml"
+    product = yaml.safe_load(path.read_text(encoding="utf-8"))
+    sources = [{"kind": "user", "reference": "TST", "origin": "the owner"}]
+    product["use_case"]["service_class"] = {
+        "status": "known",
+        "value": value,
+        "sources": sources,
+        "basis": "user_declared",
+    }
+    path.write_text(yaml.safe_dump(product, sort_keys=False), encoding="utf-8")
+
+
+def _strength(data: dict[str, Any]) -> dict[str, Any]:
+    """The packet `data` with its one obligation a simulated strength check of LMP-0001 instead, a family no
+    appearance_concept release resolves."""
+    (expected,) = data["expected"]
+    obligation = expected | {
+        "id": "engineering.strength@LMP-0001",
+        "family": "engineering.strength",
+        "level": "simulation_supported",
+    }
+    outcomes = [outcome | {"obligation": obligation["id"]} for outcome in data["outcomes"]]
+    return data | {"expected": [obligation], "outcomes": outcomes}
+
+
+def test_a_failure_out_of_scope_for_the_sealed_versions_class_fails_no_check(lamp_arm: Path) -> None:
+    """v1 is sealed from a record whose service class is appearance_concept. Its validate run fails a strength
+    obligation, which no appearance release resolves, so it blocks nothing (FR-072); its build run fails the CAD
+    readback, which every class resolves, so build failed. The class is the sealed record's: the product's class
+    now, functional_demo, would put the strength obligation in scope."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("build", "validate"))
+    record = _record(lamp_arm)
+    _write_check(lamp_arm, sha, "validate", _strength(_packet(record, "fail")), check="validate")
+    _write_check(lamp_arm, sha, "build", _packet(record, "fail"), check="build")
+    _set_class(lamp_arm, "functional_demo")
+
+    sealed = read_sealed_version(lamp_arm, _record(lamp_arm), "v1")
+
+    assert sealed is not None
+    assert (sealed.stale, len(sealed.packets)) == (frozenset(), 2)
+    assert sealed.version.failed == ["build"]
 
 
 def test_a_passing_bundle_fails_no_check(lamp_arm: Path) -> None:

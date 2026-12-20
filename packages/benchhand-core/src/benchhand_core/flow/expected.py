@@ -24,7 +24,10 @@ Whether a run was expected is a fact of the run, which each bundle's manifest re
 (``record/bundle-manifest`` 1.1.0) and the engine reads through spec 003's anchored storage read (spec 003, FR-063).
 A bundle without it counts as expected, so its failed applicable results fail the version closed. The manifest
 records the check the run ran as in ``check`` (1.2.0), which attributes a bundle that matches several checks' pinned
-identities, such as an analysis case's, to one of them. Without it, such a bundle is attributed to none.
+identities, such as an analysis case's, to one of them. Without it, such a bundle is attributed to none. A bundle's
+folder never credits it alone: a pin that names only where a bundle lies (its top and folder) credits only a bundle
+whose manifest records the check, while a pin that names a producer or a recipe operation also credits one that
+records none. A failure is still counted for the one check the folder names, so that none is dropped.
 
 Each derivation fails closed: a list that wasn't evaluated, or that evaluated to UNKNOWN, gives ``None`` and never
 ``[]``. An empty set that the list did give is accepted.
@@ -139,6 +142,25 @@ def pinned_evidence(check: str) -> CheckEvidence:
     if pinned is None:
         return CheckEvidence(top=CheckEvidenceTop.checks, kind=check)
     return pinned.model_copy(deep=True)
+
+
+def storage_subject(check: str) -> str:
+    """The folder under ``checks/<version>/`` that a bundle of ``check`` lies in: the kind its pinned identity
+    names, or its id when the pin names none. ``form_check.due``'s bundles lie under ``process/``, so the check a
+    run records and the folder it is stored in stay distinct where the pin makes them so."""
+    return pinned_evidence(check).kind or check
+
+
+def _identifies(check: str, bundle: SealedBundle) -> bool:
+    """Whether ``bundle``'s run is identified as ``check``'s apart from where it lies (FR-072): its manifest records
+    ``check``, or it records none and ``check``'s pinned identity names a producer or a recipe operation, which
+    the bundle's own packet and recipe must have. A pin of only a top and a folder, such as a check bundle named by
+    the check's id or ``form_check.due``'s ``process``, names where a bundle lies, not which check ran, so its
+    bundle needs the recorded check."""
+    if bundle.check is not None:
+        return bundle.check == check
+    pinned = pinned_evidence(check)
+    return pinned.producer is not None or pinned.operation is not None
 
 
 def same_value(left: object, right: object) -> bool:
@@ -326,14 +348,12 @@ def inconsistent(bundle: SealedBundle) -> bool:
 
 
 def _counts_for(check: str, bundle: SealedBundle) -> bool:
-    """Whether ``bundle`` is evidence of ``check``: it has the check's pinned identity, and the check its manifest
-    records, when it records one, is ``check``. A bundle never counts for a check other than the one it ran as,
-    and one that records a check whose identity it lacks counts for none. Without a recorded check, every check
-    whose identity it has may count it. An inconsistent bundle counts for none: it is refused, and its fail still
-    counts in ``failed_checks``."""
-    return (
-        matches(pinned_evidence(check), bundle) and bundle.check in (None, check) and not inconsistent(bundle)
-    )
+    """Whether ``bundle`` is evidence of ``check``: it has the check's pinned identity, and its run is identified
+    as ``check``'s (``_identifies``). A bundle never counts for a check other than the one it ran as, one that
+    records a check whose identity it lacks counts for none, and its folder alone credits it with none. Without a
+    recorded check, every check whose producer or recipe it has may count it. An inconsistent bundle counts for
+    none: it is refused, and its fail still counts in ``failed_checks``."""
+    return matches(pinned_evidence(check), bundle) and _identifies(check, bundle) and not inconsistent(bundle)
 
 
 def _matched(
@@ -397,11 +417,13 @@ class _Unattributed(Exception):
 
 
 def producing_check(bundle: SealedBundle) -> str | None:
-    """The check that produced ``bundle``, by the rule of ``_counts_for``. A bundle whose manifest records a check
-    is that check's when it has that pinned check's identity, and otherwise raises ``_Unattributed``, even when it
-    matches no identity at all, so a recorded run's failure is never dropped or counted for a check it didn't run
-    as. A bundle that records none is the one pinned check whose identity it matches, None when it matches none,
-    so it is no check's evidence, and raises ``_Unattributed`` when it matches several."""
+    """The check that produced ``bundle``, the one a failure of it counts for. A bundle whose manifest records a
+    check is that check's when it has that pinned check's identity, and otherwise raises ``_Unattributed``, even
+    when it matches no identity at all, so a recorded run's failure is never dropped or counted for a check it
+    didn't run as. A bundle that records none is the one pinned check whose identity it matches, its folder
+    included, None when it matches none, so it is no check's evidence, and raises ``_Unattributed`` when it matches
+    several. A failure is counted on that weaker evidence so that none is dropped; a pass is credited only through
+    ``credited_check``, which also needs the run identified."""
     matched = [check for check in sorted(PINNED_CHECK_IDS) if matches(pinned_evidence(check), bundle)]
     if bundle.check is not None:
         if bundle.check in matched:
@@ -414,15 +436,17 @@ def producing_check(bundle: SealedBundle) -> str | None:
 
 def credited_check(bundle: SealedBundle) -> str | None:
     """The check ``bundle`` is the evidence of, as a version's fast check: the check that produced it
-    (``producing_check``), never the folder it lies in alone. None when it is no pinned check's, when its check
-    can't be told, as it matches several pinned identities and its manifest records none, or records a check whose
-    identity it lacks, and when it is inconsistent, so the caller fails closed on it."""
+    (``producing_check``) when its run is identified as that check's (``_identifies``), never by the folder it
+    lies in alone. None when it is no pinned check's, when its check can't be told, as it matches several pinned
+    identities and its manifest records none, or records a check whose identity it lacks, when only its folder
+    names the check, and when it is inconsistent, so the caller fails closed on it."""
     if inconsistent(bundle):
         return None
     try:
-        return producing_check(bundle)
+        check = producing_check(bundle)
     except _Unattributed:
         return None
+    return check if check is not None and _identifies(check, bundle) else None
 
 
 def _applicable_fail(bundle: SealedBundle) -> bool:
