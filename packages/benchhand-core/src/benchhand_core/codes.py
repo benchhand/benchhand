@@ -421,6 +421,8 @@ _OWN: Mapping[str, str] = {
     "chain.validation.failed": "the validation step failed",
     "chain.validation.result_invalid": "a tool's result breaks its output contract and can't be repaired",
     # doctor: the checks of benchhand doctor
+    "doctor.freecad.probe_output": "the FreeCAD version probe wrote more than its output cap, so FreeCAD's state is unknown",
+    "doctor.freecad.probe_timeout": "the FreeCAD version probe didn't end within its time limit, so FreeCAD's state is unknown",
     "doctor.uv.probe_output": "the uv probe wrote more than its output cap, so uv's state is unknown",
     "doctor.uv.probe_timeout": "the uv probe didn't end within its time limit, so uv's state is unknown",
     # envelope: the result envelope
@@ -433,8 +435,10 @@ _OWN: Mapping[str, str] = {
     "evidence.acceptance_refused": "an accepted not-verified row is refused: no sealed bundle of that name, no outcome row, or the row isn't unknown",
     "evidence.carry_forward": "an entry cites evidence sealed for another version without an approving impact decision",
     "evidence.csv_unsupported": "a requirement states a result that only a CSV file shows, which isn't evidence",
+    "evidence.digest_unavailable": "the acceptance digest of a version can't form, so none is given; the findings before it say why",
     "evidence.hash_mismatch": "an entry cites a file whose hash differs from the one recorded",
     "evidence.level": "an entry's evidence level isn't the level its obligation asks",
+    "evidence.no_version": "the project has no sealed version for an evidence tool to read",
     "evidence.physical_claim": "a packet claims physical evidence that its check can't give",
     "evidence.physical_fields": "an entry is physical evidence without the fields of the test it reports",
     "evidence.record_decided": "an entry names an obligation that the record decides, so it credits nothing",
@@ -451,6 +455,7 @@ _OWN: Mapping[str, str] = {
     "evidence.unsealed_check_file": "an entry cites a file in a check bundle that no verified check manifest holds, so it earns no credit",
     "evidence.unsealed_version_file": "an entry cites a file in a sealed version folder that its manifest doesn't list, so it earns no credit",
     "evidence.unverified_bundle": "an entry cites a sealed bundle that no check verifies, so it earns no credit",
+    "evidence.version_unknown": "a tool call names a version that no sealed label holds",
     "intent.dual_authority": "the operations of an assembly are declared in both assembly.yaml and drawing.operations",
     "intent.guideline": "a guideline file is refused, so it resolves nothing",
     "intent.number": "a fact's quantity is an interval whose lower bound is above its upper",
