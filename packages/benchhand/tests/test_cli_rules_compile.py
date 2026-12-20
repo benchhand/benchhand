@@ -19,10 +19,12 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+import benchhand
+import benchhand_contracts
 import benchhand_core
 import pytest
 from benchhand.cli.app import app as cli_app
-from benchhand.cli.edge import Edge, installed_packages
+from benchhand.cli.edge import Edge, Host
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_core.cel import CelHost, rules_compile
@@ -30,6 +32,7 @@ from benchhand_core.cel import compile as celcompile
 from benchhand_core.cel.bundle import Origin, RuleListSource, load_bundle
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.middleware.audit import AUDIT_PATH
+from benchhand_core.providers import builtin
 from typer.testing import CliRunner, Result
 
 MakeEdge = Callable[..., Edge]
@@ -93,9 +96,10 @@ def run(  # noqa: PLR0913  (a command line, where it runs, and the roots it runs
     package_dir: Path | None = None,
 ) -> Result:
     """Run ``benchhand <args>`` in ``cwd``, with ``provider`` the folder of the ``provider`` root, the
-    ``site-packages`` an installed provider lies in, which the host gives the edge."""
+    ``site-packages`` an installed provider lies in, which the host gives the edge, and ``package_dir`` the folder of
+    the ``package`` root, by default the production one, ``benchhand_core``."""
     monkeypatch.chdir(cwd)
-    edge = make_edge(args, package_dir=installed_packages() if package_dir is None else package_dir)
+    edge = make_edge(args, package_dir=package_dir)
     return CliRunner().invoke(cli_app, args, obj=replace(edge, provider_root=provider))
 
 
@@ -261,29 +265,30 @@ def test_compile_stamp_lists_inputs(
     listing(provider, "dispatch.celpolicy")
     listing(provider, "sub/dispatch.celpolicy")
 
-    packages = Path(str(PACKAGED_PROFILES)).parents[1]  # the folder that holds benchhand_contracts/cel/
     result = run(
         make_edge,
         monkeypatch,
         ["rules", "compile", str(provider), "--json"],
         cwd=tmp_path,
         provider=provider.parent,
-        package_dir=packages,
     )
 
     assert result.exit_code == 0, result.output
     inputs = [(item["root"], item["path"]) for item in envelope_of(result)["provenance"]["inputs"]]
     assert inputs == [
-        ("package", "benchhand_contracts/cel/rule_list.checks_by_iteration.binpb"),
-        ("package", "benchhand_contracts/cel/rule_list.checks_by_iteration.profile.json"),
-        ("package", "benchhand_contracts/cel/rule_list.dispatch.binpb"),
-        ("package", "benchhand_contracts/cel/rule_list.dispatch.profile.json"),
-        ("package", "benchhand_contracts/cel/rule_list.fidelity.binpb"),
-        ("package", "benchhand_contracts/cel/rule_list.fidelity.profile.json"),
-        ("package", "benchhand_contracts/cel/rule_list.rigor.binpb"),
-        ("package", "benchhand_contracts/cel/rule_list.rigor.profile.json"),
+        ("package", "providers/builtin/freecad/benchhand-provider.toml"),
+        ("package", "rule_list.checks_by_iteration.binpb"),
+        ("package", "rule_list.checks_by_iteration.profile.json"),
+        ("package", "rule_list.dispatch.binpb"),
+        ("package", "rule_list.dispatch.profile.json"),
+        ("package", "rule_list.fidelity.binpb"),
+        ("package", "rule_list.fidelity.profile.json"),
+        ("package", "rule_list.rigor.binpb"),
+        ("package", "rule_list.rigor.profile.json"),
+        ("provider", "acme/benchhand-provider.toml"),  # the manifest that authorizes the write
         ("provider", "acme/dispatch.celpolicy"),
         ("provider", "acme/sub/dispatch.celpolicy"),
+        ("user-config", "benchhand.toml"),  # the user's file that lists it
     ]
 
 
@@ -316,17 +321,50 @@ def test_compile_audit_not_written_keeps_the_outcome(
     ]
 
 
-def test_the_package_root_of_a_run_holds_the_profile_manifests() -> None:
-    """``Host.current()`` gives the folder that holds ``benchhand_contracts/cel/``, so the stamp can name them."""
-    assert Path(str(PACKAGED_PROFILES)).is_relative_to(installed_packages())
+def test_a_provider_compile_whose_authorizing_manifest_is_under_no_root_is_refused(
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+) -> None:
+    """The listed policy provider's manifest lies under no root of the call, so the stamp can't name what authorizes
+    the write: the run is refused before anything is compiled."""
+    provider = listed_policy(user_config_dir, tmp_path / "elsewhere" / "acme")
+    listing(provider, "dispatch.celpolicy")
+
+    result = run(make_edge, monkeypatch, ["rules", "compile", str(provider), "--json"], cwd=tmp_path)
+
+    envelope = envelope_of(result)
+    assert list(provider.glob("*.celbundle.json")) == []
+    assert (result.exit_code, envelope["status"]) == (1, "error")
+    assert [finding["code"] for finding in envelope["findings"]] == [
+        "rules.compile.provider_unreported",
+        "chain.provenance.input_outside_roots",
+    ]
+    assert envelope["payload"]["bundles"] == []
+
+
+def test_the_package_root_of_an_installed_wheel_is_benchhand_core_not_site_packages(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An installed wheel puts ``benchhand``, ``benchhand_core`` and ``benchhand_contracts`` in one
+    ``site-packages``; ``Host.current()`` mounts ``benchhand_core``'s own folder as the ``package`` root."""
+    site = tmp_path / "site-packages"
+    for module in (benchhand, benchhand_core, benchhand_contracts):
+        init = site / module.__name__ / "__init__.py"
+        init.parent.mkdir(parents=True)
+        init.touch()
+        monkeypatch.setattr(module, "__file__", str(init))
+
+    host = Host.current()
+
+    assert host.package_dir == tmp_path / "site-packages" / "benchhand_core"
 
 
 # --- one write rule: each destination against the root that authorizes its kind (FR-043, FR-069) -------------
 
 TYPE_ERROR = FIXTURES / "policy-refusals" / "condition-type.celpolicy"
-PACKAGE = Path(str(PACKAGED_PROFILES)).parent
-"""The folder that holds the profile manifests, given as the provider root where a case needs the stamp to name
-them under a root the case's own package root doesn't cover."""
 
 
 @pytest.mark.parametrize("target", ["design", "design/rules"])
@@ -370,22 +408,17 @@ def test_a_subroot_compile_refuses_a_list_that_links_to_a_sibling_folder(
     assert inputs == ["design/rules/sub/checks_by_iteration.celpolicy"]  # the linked list is never read
 
 
-def test_another_distribution_in_the_package_root_gets_no_bundle(
+def test_another_distribution_in_site_packages_gets_no_bundle(
     tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
 ) -> None:
-    """For a wheel the package root is all of site-packages: it names what the stamp reads, and authorizes no
+    """For a wheel the provider root is all of site-packages: it names what the stamp reads, and authorizes no
     write beside another distribution's lists."""
     site = tmp_path / "site-packages"
     other = site / "otherdist"
     listing(other, "dispatch.celpolicy")
 
     result = run(
-        make_edge,
-        monkeypatch,
-        ["rules", "compile", str(other), "--json"],
-        cwd=tmp_path,
-        provider=PACKAGE,
-        package_dir=site,
+        make_edge, monkeypatch, ["rules", "compile", str(other), "--json"], cwd=tmp_path, provider=site
     )
 
     envelope = envelope_of(result)
@@ -407,9 +440,21 @@ def installed_elsewhere(site: Path) -> Path:
     return other
 
 
+def wheel(site: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An installed wheel's copies of benchhand's package data in ``site``: the built-in providers, which discovery
+    reads, and the CEL profiles, which the compile reads, so the stamp can name both under a root that is ``site``."""
+    builtin_folder = Path(builtin.__file__).parent
+    shutil.copytree(builtin_folder, site / "benchhand_core" / "providers" / "builtin")
+    shutil.copytree(Path(str(PACKAGED_PROFILES)), site / "benchhand_contracts" / "cel")
+    monkeypatch.setattr(
+        builtin, "__file__", str(site / "benchhand_core" / "providers" / "builtin" / "__init__.py")
+    )
+    monkeypatch.setattr(celcompile, "PACKAGED_PROFILES", site / "benchhand_contracts" / "cel")
+
+
 def wheel_run(make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, root: Path, site: Path) -> Result:
-    """``rules compile ROOT`` with ``site`` both the package root and the provider root, as an installed wheel
-    gives them."""
+    """``rules compile ROOT`` with ``site``, laid out by ``wheel``, both the package root and the provider root:
+    the roots coincide, so neither may decide where the compile writes."""
     args = ["rules", "compile", str(root), "--json"]
     return run(make_edge, monkeypatch, args, cwd=site.parent, provider=site, package_dir=site)
 
@@ -423,8 +468,13 @@ def test_an_unrelated_installed_package_is_refused_where_the_package_and_provide
     user_config_dir: Path,
     root: str,
 ) -> None:
+    """Another distribution's lists get no bundle, and the one it shipped stays, where both roots are one
+    ``site-packages`` that holds benchhand's profiles; the policy provider listed beside it compiles under the same
+    roots, and its stamp names the manifest and the settings file that authorized the write."""
     site = tmp_path / "site-packages"
-    listed_policy(user_config_dir, site / "acmepolicy")
+    wheel(site, monkeypatch)
+    acme = listed_policy(user_config_dir, site / "acmepolicy")
+    listing(acme, "dispatch.celpolicy")
     other = installed_elsewhere(site)
     listing(other, "sub/dispatch.celpolicy")
     before = tree(site)
@@ -432,11 +482,25 @@ def test_an_unrelated_installed_package_is_refused_where_the_package_and_provide
     result = wheel_run(make_edge, monkeypatch, site / root, site)
 
     envelope = envelope_of(result)
+    assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE  # not overwritten
+    assert sorted(path.relative_to(site).as_posix() for path in site.rglob("*.celbundle.json")) == [
+        "otherdist/dispatch.celbundle.json"
+    ]
+    assert tree(site) == before
     assert (result.exit_code, envelope["status"]) == (1, "error"), result.output
     assert [finding["code"] for finding in envelope["findings"]] == ["rules.compile.not_policy_provider"]
     assert envelope["payload"]["bundles"] == []
-    assert (other / "dispatch.celbundle.json").read_bytes() == PRIOR_BUNDLE
-    assert tree(site) == before
+
+    ours = envelope_of(wheel_run(make_edge, monkeypatch, acme, site))
+
+    assert (ours["status"], ours["findings"]) == ("ok", []), ours
+    assert [b["bundle"] for b in ours["payload"]["bundles"]] == ["dispatch.celbundle.json"]
+    inputs = {(item.get("root"), item["path"]) for item in ours["provenance"]["inputs"]}
+    assert {
+        ("package", "acmepolicy/benchhand-provider.toml"),
+        ("package", "benchhand_contracts/cel/rule_list.dispatch.profile.json"),
+        ("user-config", "benchhand.toml"),
+    } <= inputs
 
 
 def test_a_registered_policy_provider_gets_its_bundles_and_its_neighbour_none(
@@ -473,6 +537,7 @@ def test_a_provider_folder_that_holds_the_root_or_isnt_a_policy_one_authorizes_n
     """A manifest at the top of site-packages would open every distribution, and one that declares no policy kind
     is no policy provider: neither authorizes a write."""
     site = tmp_path / "site-packages"
+    wheel(site, monkeypatch)
     other = installed_elsewhere(site)
     folder = site if kinds == "policy" else other
     listed_policy(user_config_dir, folder, kinds=kinds)
@@ -499,14 +564,14 @@ def test_benchhands_own_shipped_lists_get_their_bundles_beside_them(
         monkeypatch,
         ["rules", "compile", str(shipped), "--json"],
         cwd=tmp_path,
-        provider=PACKAGE,
-        package_dir=site,
+        provider=site,
+        package_dir=site / "benchhand_core",
     )
 
     envelope = envelope_of(result)
     assert (result.exit_code, envelope["status"]) == (0, "ok"), result.output
     assert [b["bundle"] for b in envelope["payload"]["bundles"]] == ["dispatch.celbundle.json"]
-    assert ("package", "benchhand_core/flow/data/dispatch.celpolicy") in [
+    assert ("package", "flow/data/dispatch.celpolicy") in [
         (item.get("root"), item["path"]) for item in envelope["provenance"]["inputs"]
     ]
     assert sorted(p.relative_to(site).as_posix() for p in site.rglob("*.celbundle.json")) == [

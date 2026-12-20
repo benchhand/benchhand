@@ -86,7 +86,8 @@ def open_contained(
 
     A relative path is taken from the project folder, never the working folder; with no project it is
     refused. The path, resolved once with links followed, is tried against each root in the order project,
-    user-config, package, provider, and the first that holds it names it."""
+    user-config, package, provider, and the first that holds it names it. The ``package`` root has two folders,
+    ``benchhand_core`` and then the packaged CEL profiles (``CallContext.profiles_root``)."""
     given = os.fspath(reported)
     _refuse_unreadable(given)
     resolved = _resolve(given, context)
@@ -136,6 +137,7 @@ def _roots(context: CallContext) -> list[tuple[NamedRoot | None, Path]]:
         (None, context.project_root),
         (NamedRoot.user_config, context.user_config_root),
         (NamedRoot.package, context.package_root),
+        (NamedRoot.package, context.profiles_root),
         (NamedRoot.provider, context.provider_root),
     ]
     return [(name, folder) for name, folder in roots if folder is not None]

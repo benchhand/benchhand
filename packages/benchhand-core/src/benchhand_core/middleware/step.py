@@ -90,6 +90,11 @@ class CallContext:
     surface: Surface
     user_config_root: Path | None = None
     package_root: Path | None = None
+    profiles_root: Path | None = None
+    """The packaged CEL profiles, ``benchhand_contracts/cel``: a second folder of the ``package`` root, beside
+    ``package_root``, so a profile read is named by its path in that folder and ``package_root`` stays
+    ``benchhand_core`` alone (spec 009, FR-058). A path given under ``package`` by name (``pre_read_input``) is
+    taken from ``package_root`` only. None: no profile is under ``package``."""
     provider_root: Path | None = None
     state_dir: Path | None = None
     """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state

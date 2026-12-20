@@ -62,7 +62,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from benchhand.cli.edge import Edge, Host, build_edge, installed_packages
+import benchhand_core
+from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
@@ -85,13 +86,13 @@ _WRITE_ATOMIC_NAME = _WRITE_ATOMIC.__name__
 
 
 def _host(project: Path, user_config: Path) -> Host:
-    """The project's host, with the production package root ``Host.current()`` gives: the folder that holds
-    ``benchhand``, ``benchhand_core`` and ``benchhand_contracts``."""
+    """The project's host, with the production package root ``Host.current()`` gives: the ``benchhand_core``
+    package, and the packaged CEL profiles as its second folder."""
     return Host(
         cwd=project,
         user_config_dir=user_config,
         home=None,
-        package_dir=installed_packages(),
+        package_dir=Path(benchhand_core.__file__).parent,
         flag_provider=file_provider,
     )
 

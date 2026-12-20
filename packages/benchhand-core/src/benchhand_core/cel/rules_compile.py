@@ -16,13 +16,16 @@ host discovered a provider's; those bundles go beside the list. A bundle carries
 (ADR-0026).
 
 Write authority and provenance are separate (FR-043, FR-058). The call's ``package`` and ``provider`` roots are where
-the stamp names the files read from the installed packages, which an installed wheel puts in one ``site-packages``
-with every other distribution, so neither authorizes a write. Only ``PACKAGED_RULES`` and the folder of a policy
+the stamp names the files read from the installed packages: ``package`` is ``benchhand_core`` and the packaged CEL
+profiles, and ``provider`` the ``site-packages`` that holds every other distribution, so neither authorizes a write. Only ``PACKAGED_RULES`` and the folder of a policy
 provider the host discovered do: one whose manifest declares the ``policy`` kind, listed in the user's settings or
 registered by an entry point, found by ``policy_folders``, the edge's discovery, only when the root is no project's
 and no benchhand's. A provider folder that holds a root of the call authorizes nothing, so a manifest placed at the
 top of ``site-packages``, or above it, can't open every distribution. Any other folder under the ``package`` or
-``provider`` root is ``rules.compile.not_policy_provider``, and nothing is listed or written.
+``provider`` root is ``rules.compile.not_policy_provider``, and nothing is listed or written. The discovery reports
+what it read to the call first, the manifest that authorizes the folder and the settings file that lists it among
+them; when it can't, the run is refused with that finding, ``rules.compile.provider_unreported`` for a file under no
+root of the call, and nothing is listed or written.
 
 The tool is found first, by spec 002's lookup (``compile.find_celcheck``): the installed wheel's binary, else a build
 that ``BENCHHAND_CELCHECK`` selects and that lies outside the loaded project and the root, else
@@ -88,7 +91,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.record.finding import Severity
 
-__all__ = ["TOOL", "rules_compile_body", "run_rules_compile"]
+__all__ = ["TOOL", "provider_unreported", "rules_compile_body", "run_rules_compile"]
 
 TOOL: Final = "rules.compile"
 ROOT_INVALID = "rules.compile.root_invalid"
@@ -96,6 +99,7 @@ KIND_UNKNOWN = "rules.compile.kind_unknown"
 NO_LISTS = "rules.compile.no_lists"
 MANIFEST_UNREPORTED = "rules.compile.manifest_unreported"
 NOT_POLICY_PROVIDER = "rules.compile.not_policy_provider"
+PROVIDER_UNREPORTED = "rules.compile.provider_unreported"
 CELCHECK_PREFIX: Final = "infra.celcheck."
 """The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
 
@@ -108,8 +112,15 @@ _PROVIDER_ACTION = (
     "Give the folder of a policy provider: one an installed package registers under the benchhand.providers entry"
     " point, or one providers.manifests lists in the user's benchhand.toml, whose manifest declares the policy kind."
 )
-PolicyFolders = Callable[[CallContext], Sequence[Path]]
-"""The folders of the policy providers the host discovered for a call (``discovery.policy_folders``)."""
+PolicyFolders = Callable[[CallState], Sequence[Path] | Finding]
+"""The folders of the policy providers the host discovered for a call (``discovery.policy_folders``), once each file
+the discovery read is reported to the call, or the finding that refuses the call when one can't be."""
+_Folders = Callable[[], Sequence[Path] | Finding]
+"""``PolicyFolders`` asked for the one call that runs."""
+_UNREPORTED_ACTION = (
+    "Keep each provider manifest and benchhand.toml under the project, the user's configuration folder or the"
+    " installed packages, then run the compile again."
+)
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
 _KINDS = ", ".join(kind.value for kind in RuleListKind)
 PACKAGED_RULES: Final = Path(__file__).resolve().parents[1] / "flow" / "data"
@@ -126,16 +137,23 @@ def rules_compile_body(policy_folders: PolicyFolders | None = None) -> ToolBody:
         if not isinstance(arguments, RulesCompileInput):
             raise TypeError("rules.compile runs only on its validated arguments")
 
-        def folders() -> Sequence[Path]:
-            return () if policy_folders is None else policy_folders(call.context)
+        def folders() -> Sequence[Path] | Finding:
+            return () if policy_folders is None else policy_folders(call)
 
         return run_rules_compile(arguments.root, call.context, call.report, folders)
 
     return body
 
 
+def provider_unreported() -> Finding:
+    """The refusal of a run whose provider discovery read a file under no root of the call, so the stamp can't
+    name what authorized the write."""
+    message = "a file the provider discovery read lies under no root of the call, so the stamp can't name it"
+    return _note(Severity.error, PROVIDER_UNREPORTED, message, _UNREPORTED_ACTION)
+
+
 def run_rules_compile(
-    root: str, context: CallContext, report: ToolReport, policy_folders: Callable[[], Sequence[Path]] = tuple
+    root: str, context: CallContext, report: ToolReport, policy_folders: _Folders = tuple
 ) -> Envelope:
     """Compile each rule list under ``root`` and give the envelope of the run. ``policy_folders`` gives the folders
     of the policy providers the host discovered, asked only for a root that is no project's and no benchhand's."""
@@ -178,9 +196,7 @@ def _note(severity: Severity, code: str, message: str, action: str | None = None
     return Finding.model_validate(fields | ({} if action is None else {"action": action}))
 
 
-def _target(
-    root: str, context: CallContext, policy_folders: Callable[[], Sequence[Path]]
-) -> _Target | Finding:
+def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Target | Finding:
     """Where ``root`` is, and which origin its lists have, or the finding that refuses it. The root is resolved
     with its links followed and must then lie in an origin's folder; nothing under it is listed before that."""
     project = _resolved(context.project_root)
@@ -205,7 +221,7 @@ def _target(
 
 
 def _origin(
-    directory: Path, project: Path | None, context: CallContext, policy_folders: Callable[[], Sequence[Path]]
+    directory: Path, project: Path | None, context: CallContext, policy_folders: _Folders
 ) -> _Target | Finding | None:
     """The target of ``directory`` by the origin folder that holds it, the refusal of a folder of the installed
     packages that no origin holds, or None when the directory lies under no root. A folder of the project outside
@@ -221,8 +237,12 @@ def _origin(
     packaged = _resolved(PACKAGED_RULES)
     if packaged is not None and directory.is_relative_to(packaged):
         return _Target(Origin.benchhand, directory, directory, directory)
-    roots = _call_roots(context, project)
-    if any(directory.is_relative_to(folder) for folder in _provider_folders(policy_folders(), roots)):
+    found = policy_folders()
+    if isinstance(found, Finding):
+        return found
+    if any(
+        directory.is_relative_to(folder) for folder in _provider_folders(found, _call_roots(context, project))
+    ):
         return _Target(Origin.provider, directory, directory, directory)
     # the package and provider roots are provenance only: a wheel's site-packages holds every distribution's files
     installed = (_resolved(context.package_root), _resolved(context.provider_root))
@@ -234,7 +254,13 @@ def _origin(
 
 def _call_roots(context: CallContext, project: Path | None) -> tuple[Path, ...]:
     """Each root of the call, resolved."""
-    folders = (project, context.user_config_root, context.package_root, context.provider_root)
+    folders = (
+        project,
+        context.user_config_root,
+        context.package_root,
+        context.profiles_root,
+        context.provider_root,
+    )
     return tuple(folder for folder in map(_resolved, folders) if folder is not None)
 
 
