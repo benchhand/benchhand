@@ -78,13 +78,27 @@ def test_report_with_no_addons_has_an_empty_list(freecad: StandInFreeCAD) -> Non
     }
 
 
-def test_report_is_built_once_per_process(freecad: StandInFreeCAD) -> None:
+def test_report_is_built_once_per_reporter(freecad: StandInFreeCAD) -> None:
     reporter = RuntimeReporter([FASTENERS])
 
     first, second = reporter.report(), reporter.report()
 
     assert second is first
     assert freecad.reads == 1
+
+
+def test_a_report_whose_addon_url_holds_a_control_character_is_refused_and_not_kept(
+    freecad: StandInFreeCAD,
+) -> None:
+    """The generated model's URL pattern lets U+0001 through; the published schema doesn't (common/url)."""
+    broken = RuntimeAddon(url="https://github.com/shaise/FreeCAD\u0001SheetMetal", commit=SHEET_METAL.commit)
+    reporter = RuntimeReporter([broken])
+
+    with pytest.raises(ValueError, match="breaks common/runtime: .*/addons/0/url"):
+        reporter.report()
+    with pytest.raises(ValueError, match="breaks common/runtime"):
+        reporter.report()  # nothing was kept: the next call checks again
+    assert freecad.reads == 2
 
 
 def test_a_failed_version_read_builds_no_report_and_the_next_call_reads_again(
