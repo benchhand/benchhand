@@ -10,9 +10,11 @@ families read and write files the same way. Then come the random combinations of
 runnable tool of its family with its seed arguments on a fresh damaged copy, through the debug entry (FR-034, O1 to
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
-no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.read`` and ``record.write_decision``),
-the ``result`` family (``result.retrieve``) and the ``version`` family (``version.verify``) run."""
+no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``env`` family
+(``env.doctor``), the ``evidence`` family (``evidence.assess`` and ``evidence.digest``), the ``provider`` family
+(``provider.cli``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
+(``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``) and
+the ``version`` family (``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -65,14 +67,45 @@ NOT_STAGED = "recheck.decision_not_staged"
 NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
 """``version.verify`` on the seeded project, which has no sealed version; it reads no part file and no stamp and
 takes no lock, so no damage reaches it."""
+UNREACHED = {
+    "version.verify": NOT_SEALED,
+    # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
+    "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
+    "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
+    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's and the
+    # verdict fail. The debug worker's package root is benchhand_core's folder, which holds the packaged flow
+    # (benchhand_core/flow/data) the validation reads, so provenance names it and reports no input outside the roots,
+    # as F01's record.validate seed states.
+    "record.validate": ExpectedOutcome(
+        "ok",
+        ("decision.transition_undeclared", "decision.approval_missing"),
+        verdict="fail",
+        path="design/decisions/DR-099-ground-gate.md",
+    ),
+    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
+    # reaches either.
+    "record.read": ExpectedOutcome("ok", ()),
+    "record.write_decision": ExpectedOutcome("ok", ()),
+    # The seed's handle names no saved result in a fresh worker, whatever is damaged.
+    "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
+    # env.doctor reads only design/product.yaml of the project (its FEA check), which no damage touches, and takes no
+    # lock. The debug worker's host passes no environment, so uv isn't found (a required fail) and the render provider
+    # isn't installed (a required unknown): the report fails with no findings, as F01's seed states.
+    "env.doctor": ExpectedOutcome("ok", (), verdict="fail"),
+    # provider.cli reads only the provider host's discovery inputs, never the stamp or a part file, and takes no lock.
+    # No provider named solver-calculix serves the cli hook, so the seed is UNKNOWN, as F01's seed states.
+    "provider.cli": ExpectedOutcome("ok", ("provider.hook_missing",), verdict="unknown"),
+}
+"""The literal result of each runnable non-recheck tool's seed, which no F6 damage reaches."""
 
 
 def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
-    """The literal result of a recheck tool on an F6 example, from the damages it names. A content damage to the
+    """The literal result of a tool on an F6 example, from the damages it names. A content damage to the
     stamp is ``recheck.malformed`` for verify. A temporary file under ``design/`` is a stray file, which fails a
-    verify and refuses a stamp. A stale lock is reclaimed, and no other damage reaches the tools."""
-    if tool == "version.verify":
-        return NOT_SEALED
+    verify and refuses a stamp. A stale lock is reclaimed, and no other damage reaches the tools. Every other tool
+    gives its ``UNREACHED`` result."""
+    if tool in UNREACHED:
+        return UNREACHED[tool]
     damages = [(DamageKind(item["kind"]), item.get("file", "")) for item in value["damages"]]
     lost = any(file == STAMP_FILE and kind in CONTENT_DAMAGES for kind, file in damages)
     stray = any(
@@ -86,30 +119,6 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         return ExpectedOutcome("ok", (), verdict="pass")
     if tool == "recheck.stamp":
         return ExpectedOutcome("refused", (STRAY_FILE if stray else NOT_STAGED,))
-    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
-    # reaches either.
-    # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
-    if tool in {"evidence.assess", "evidence.digest"}:
-        return ExpectedOutcome("error", ("evidence.version_unknown",))
-    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
-    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
-    if tool == "record.validate":
-        return ExpectedOutcome(
-            "ok",
-            (
-                "decision.transition_undeclared",
-                "decision.approval_missing",
-                "chain.provenance.input_outside_roots",
-            ),
-            verdict="fail",
-            path="design/decisions/DR-099-ground-gate.md",
-        )
-    if tool in {"record.read", "record.write_decision"}:
-        return ExpectedOutcome("ok", ())
-    if (
-        tool == "result.retrieve"
-    ):  # the seed's handle names no saved result in a fresh worker, whatever is damaged
-        return ExpectedOutcome("refused", ("envelope.handle_unknown",))
     raise AssertionError(f"no intended result for {tool}")
 
 
@@ -319,11 +328,15 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
+def test_only_the_built_non_admin_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
+    # env.doctor and provider.cli are built and offered on debug since F01 dropped their stub skips (53790235b);
+    # provider.cli_admin is admin, refused at dispatch on debug.
     assert f06_context.families.runnable == {
+        "env": ("env.doctor",),
         "evidence": ("evidence.assess", "evidence.digest"),
+        "provider": ("provider.cli",),
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),
