@@ -308,7 +308,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 
 **The process boundary for GPL tools**
 
-- **FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A test MUST fail when the core's imports reach a CAD kernel, FreeCAD or a provider environment (Constitution III).
+- **FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A check in `just check` MUST fail when the host or core reaches provider code or a provider environment (Constitution III).
 - **FR-041**: GPL and AGPL tools MUST run only inside a provider's process or a container, never in the host's process. The runtime MUST offer no way to load a provider in process (RULE-44, CAD-libraries D-17).
 - **FR-071**: A provider's manifest MUST be able to list the pinned upstream files it needs, each with its URL and sha256. The URL MUST use spec 005's `Provider.Manifest.HttpsUrl` and the digest `Provider.Protocol.Sha256`, so the manifest has one URL rule. The environment builder MUST download each file into the provider's environment and check its sha256 before the provider is used. A mismatch or a failed download MUST fail the build with `provider-environment-failed`, and the file MUST NOT be used. benchhand MUST NOT rehost the file. The manifest contract gains the list as a minor change (RULE-44, CAD-libraries D-17, owner decision clarify 2026-11-28, A-16). The builder's own policy is FR-076.
 

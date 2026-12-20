@@ -715,7 +715,7 @@
 
 - id: S009-FR-018
   kind: cited
-  test: tests/test_call_path_imports.py::test_no_edge_module_reaches_a_tool_body_outside_the_chain
+  test: tests/test_import_contracts.py::test_an_edge_module_that_imports_a_tool_body_outside_the_gate_breaks_the_edge_contract
   bound_sha256: 87e7995c8e5aaed0688107c9896d7e55d3d67916be1a307b9f4eba9ccb0aeac3
 
 - id: S009-FR-019

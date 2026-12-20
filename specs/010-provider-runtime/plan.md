@@ -57,7 +57,7 @@ The host is synchronous and thread-based, like the prior work's runtime (researc
 | Unit | `packages/benchhand-provider/tests/test_runtime.py` and `test_code_digest.py`; `packages/benchhand-core/tests/providers/test_environment_key.py` and `test_deadlines.py` |
 | Contract | `tests/test_provider_contracts.py` (new), and the existing `tests/test_contracts.py`, which needs examples on every protocol object shape |
 | API | `packages/benchhand-provider/tests/test_conformance.py` (the provider half); `packages/benchhand-core/tests/api/test_provider_host.py` (the host half), `test_provider_lifetime.py`, `test_provider_residency.py`, `test_provider_environments.py`, `test_provider_discovery.py` and `test_provider_jobs.py`; `packages/benchhand/tests/api/test_provider_cli.py` |
-| Architecture | `packages/benchhand-core/tests/test_import_boundary.py` (FR-040, research R21) |
+| Architecture | `packages/benchhand-core/tests/test_import_boundary.py` (FR-040, research R21), and the import-linter contracts in `pyproject.toml` with `tests/test_import_contracts.py` |
 
 Every provider in a test is synthetic. The environment tests build real uv environments offline, from wheels of synthetic packages built into a temporary folder, with `--offline` and `--find-links`. They reach no index. No test needs FreeCAD, a kernel or Chromium, so none of them is an end-to-end test (constitution IX).
 

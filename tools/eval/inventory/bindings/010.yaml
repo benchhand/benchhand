@@ -1079,10 +1079,10 @@
   surface: internal
   expected:
     requirement: The host and the core MUST NOT import a provider's
-      code or any package of a provider's environment. A test MUST
-      fail when the core's imports reach a CAD kernel, FreeCAD or
-      a provider environment (Constitution III).
-  bound_sha256: c697b7fe5c551538166285661ac369e20f3323d8ea9f8be863ea270ddc105130
+      code or any package of a provider's environment. A check in
+      `just check` MUST fail when the host or core reaches provider
+      code or a provider environment (Constitution III).
+  bound_sha256: 06523ba0c85ba0882a3ef5ab8fdba62dca7c3a8681e8b721c477d9fe6049aa34
 
 - id: S010-FR-041
   kind: simple

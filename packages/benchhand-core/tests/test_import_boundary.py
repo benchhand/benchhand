@@ -2,13 +2,15 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The import boundary (spec 010 FR-040, FR-041; research R21).
+"""The runtime half of the import boundary (spec 010 FR-040, FR-041; research R21).
 
 Importing every ``benchhand_core`` module, in a fresh interpreter, loads no CAD kernel, no FreeCAD, no built-in
 provider's package, no part of ``benchhand_provider`` beyond the modules the host shares with it (framing, contract,
 errors) and the conformance kit with its fake provider, and no module from a provider environment under the cache
-root or the prebuilt folder. No ``benchhand_core`` source imports those names statically either, and
-``benchhand_provider`` has no code that loads a provider into the calling process.
+root or the prebuilt folder. ``benchhand_provider`` has no code that loads a provider into the calling process.
+
+The static half, that no ``benchhand_core`` source imports those names, is a set of import-linter contracts in
+``pyproject.toml``, which ``tests/test_import_contracts.py`` runs against a forced bad import for each.
 """
 
 from __future__ import annotations
@@ -18,10 +20,10 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-import benchhand_core
 import benchhand_provider
 import pytest
 from benchhand_core.providers import builtin
@@ -72,7 +74,12 @@ start with ``freecad:``, to ``benchhand_core.freecad``'s), and prints each loade
 folders it came from. An import that fails ends the probe."""
 
 
-WORKSPACE_PROVIDER_MANIFESTS = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "manifests"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+KERNEL_CONTRACT = "The core loads no CAD kernel or FreeCAD"
+PROVIDER_PACKAGES_CONTRACT = "The core loads no provider package"
+"""The names of the import-linter contracts in ``pyproject.toml`` that the two sets below must match."""
+
+WORKSPACE_PROVIDER_MANIFESTS = REPO_ROOT / "providers" / "kernel" / "manifests"
 """The manifests of the kernel providers, kernel-cadquery and kernel-build123d (spec 016, FR-006). Their package,
 benchhand-kernel, is a workspace member, so the workspace environment has it: the core must never import it."""
 
@@ -150,20 +157,6 @@ def loaded_violations(
     return found
 
 
-def static_violations(source: str, forbidden: Mapping[str, str]) -> list[str]:
-    """Each absolute import in ``source`` the boundary forbids. A name imported from the ``benchhand_provider``
-    package counts as its submodule, so ``from benchhand_provider import Provider`` is refused."""
-    names: list[str] = []
-    for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Import):
-            names += [alias.name for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module == "benchhand_provider":
-            names += [f"benchhand_provider.{alias.name}" for alias in node.names]
-        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            names.append(node.module)
-    return [problem for name in names if (problem := name_violation(name, forbidden)) is not None]
-
-
 def import_core(environ: Mapping[str, str], *extra_core_folders: Path | str) -> dict[str, list[str]]:
     done = subprocess.run(
         [sys.executable, "-c", PROBE, *map(str, extra_core_folders)],
@@ -177,17 +170,18 @@ def import_core(environ: Mapping[str, str], *extra_core_folders: Path | str) -> 
     return json.loads(done.stdout)
 
 
-def core_sources() -> list[Path]:
-    return sorted(Path(benchhand_core.__file__).parent.rglob("*.py"))
+def contract_forbidden_modules(name: str) -> list[str]:
+    """The ``forbidden_modules`` of the import-linter contract called ``name`` in the root ``pyproject.toml``."""
+    config = tomllib.loads((REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8"))
+    contracts = config["tool"]["importlinter"]["contracts"]
+    return next(contract["forbidden_modules"] for contract in contracts if contract["name"] == name)
 
 
 def test_benchhand_kernel_is_in_the_forbidden_set_as_the_kernel_manifests_module() -> None:
     assert workspace_provider_modules() == {"benchhand_kernel"}
     forbidden = forbidden_tops(Path(builtin.__file__).parent)
     assert forbidden["benchhand_kernel"] == BUILTIN
-    assert static_violations("from benchhand_kernel import __version__", forbidden) == [
-        "benchhand_kernel: a built-in provider's package"
-    ]
+    assert "benchhand_kernel" in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
 
 
 def test_benchhand_cad_app_freecad_is_in_the_forbidden_set_as_the_builtin_manifests_module() -> None:
@@ -197,12 +191,11 @@ def test_benchhand_cad_app_freecad_is_in_the_forbidden_set_as_the_builtin_manife
     assert builtin_provider_modules(root) == {"benchhand_cad_app_freecad"}
     forbidden = forbidden_tops(root)
     assert forbidden["benchhand_cad_app_freecad"] == BUILTIN
-    assert static_violations("from benchhand_cad_app_freecad import main", forbidden) == [
-        "benchhand_cad_app_freecad: a built-in provider's package"
-    ]
-    assert static_violations("import benchhand_cad_app_freecad.provider", forbidden) == [
-        "benchhand_cad_app_freecad.provider: a built-in provider's package"
-    ]
+    assert "benchhand_cad_app_freecad" in contract_forbidden_modules(PROVIDER_PACKAGES_CONTRACT)
+
+
+def test_the_kernel_contract_names_every_kernel_the_runtime_probe_forbids() -> None:
+    assert set(contract_forbidden_modules(KERNEL_CONTRACT)) == set(KERNELS_AND_FREECAD)
 
 
 def test_a_core_module_that_imports_benchhand_cad_app_freecad_fails_the_boundary(tmp_path: Path) -> None:
@@ -240,21 +233,6 @@ def test_importing_every_core_module_loads_no_kernel_freecad_provider_or_environ
     assert loaded_violations(loaded, forbidden_tops(Path(builtin.__file__).parent), roots) == []
 
 
-def test_no_core_source_imports_a_kernel_freecad_or_provider_runtime_module() -> None:
-    forbidden = forbidden_tops(Path(builtin.__file__).parent)
-    found = {
-        str(path): static_violations(path.read_text(encoding="utf-8"), forbidden) for path in core_sources()
-    }
-    assert len(found) > 200
-    assert {path: problems for path, problems in found.items() if problems} == {}
-
-
-def test_the_scans_cover_benchhand_core_freecad() -> None:
-    """FR-034: the lookup, host and findings modules of ``benchhand_core.freecad`` are among the scanned sources."""
-    scanned = {path.name for path in core_sources() if path.parent.name == "freecad"}
-    assert {"host.py", "lookup.py", "findings.py", "versions.py"} <= scanned
-
-
 def test_a_freecad_module_that_imports_freecad_fails_the_boundary(tmp_path: Path) -> None:
     site = tmp_path / "site"
     stand_in(site, "FreeCAD")
@@ -268,7 +246,6 @@ def test_a_freecad_module_that_imports_freecad_fails_the_boundary(tmp_path: Path
     assert loaded_violations(loaded, forbidden, environment_roots(environ)) == [
         "FreeCAD: a CAD kernel or FreeCAD"
     ]
-    assert static_violations("import FreeCAD\n", forbidden) == ["FreeCAD: a CAD kernel or FreeCAD"]
 
 
 def stand_in(folder: Path, name: str) -> None:
@@ -350,33 +327,6 @@ def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(
     loaded = import_core(environ, core_module_importing(tmp_path, statement))
     assert "benchhand_core._boundary_probe" in loaded
     assert loaded_violations(loaded, forbidden_tops(builtin_root), environment_roots(environ)) == expected
-
-
-@pytest.mark.parametrize(
-    ("source", "expected"),
-    [
-        ("import OCP.TopoDS", ["OCP.TopoDS: a CAD kernel or FreeCAD"]),
-        ("from build123d import Box", ["build123d: a CAD kernel or FreeCAD"]),
-        ("import FreeCADGui", ["FreeCADGui: a CAD kernel or FreeCAD"]),
-        ("from Part import Shape", ["Part: a CAD kernel or FreeCAD"]),
-        ("def f():\n    import cadquery", ["cadquery: a CAD kernel or FreeCAD"]),
-        (
-            "from benchhand_provider import Provider",
-            ["benchhand_provider.Provider: the provider runtime, not a module the host shares"],
-        ),
-        (
-            "from benchhand_provider.provider import claim_stdout",
-            ["benchhand_provider.provider: the provider runtime, not a module the host shares"],
-        ),
-        ("from benchhand_provider import contract, framing\nimport benchhand_provider.errors", []),
-        ("from benchhand_provider.conformance import fake_provider", []),
-        ("from .OCP import x", []),
-    ],
-)
-def test_the_static_scan_refuses_a_kernel_freecad_or_provider_runtime_import(
-    source: str, expected: list[str]
-) -> None:
-    assert static_violations(source, dict.fromkeys(KERNELS_AND_FREECAD, KERNEL)) == expected
 
 
 LOADING_CALLS = frozenset(
