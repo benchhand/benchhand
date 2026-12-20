@@ -370,8 +370,12 @@
   expected:
     given: the package source
     when: it is searched for the three row ids
-    then: none is found.
-  bound_sha256: 50d977fd3872e977d1d7b90d4668a6b7b26891a5bdd4eed66d5ac2a8ddcc2e08
+    then: >-
+      `record/migrate/rules.py` registers `assembly-bench-sub-build` and `assembly-place-retained-by` as refusal
+      rows only: each returns its file unchanged and reports `migrate.bench_sub_build` or
+      `migrate.retained_by_scalar`, one finding per step. The bench conversion is the separate row
+      `assembly-bench-unit`, and no row `assembly-install-place` exists.
+  bound_sha256: a02730e1c69ea58097258ec74f8155b0134734f8b4733e2ea2578b91ad3e0af8
 
 - id: S006-US8
   kind: journey

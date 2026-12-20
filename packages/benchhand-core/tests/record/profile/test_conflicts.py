@@ -9,10 +9,13 @@ Ported from the `Conflicts` cases of `reference/skills/cad-record/tests/test_flo
 differs from the oracle, and why:
 
 - The oracle's gate took the parsed documents and FEA case ids; here the check reads the record from disk, and an
-  authored FEA case is an entry of `design/analysis/cases/`, listed and never parsed. The oracle's
+  authored case is an entry of `design/analysis/cases/`. The oracle's
   `test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case` told the case types apart by `case.yaml`'s
-  contents; a case folder declares no type the listing could see, so here a stack-up case conflicts with FEA off
-  too, whether or not an interface cites it.
+  contents, and so does the check, by a bounded read of each case folder's `case.yaml`: a case whose `contributors`
+  is a list, empty as the oracle's is or not, and that names no key but the stack-up format's is a stack-up case and
+  conflicts with nothing, and whether or not an interface cites it is of no weight. A case that is ambiguous, or whose `case.yaml` doesn't read, stays a conflict
+  and a read that fails is a named finding (bead bhn-48zhx); a `case.yaml` past a work bound is its one
+  `record.work_limit`, and no conflict beside it (FR-083).
 - A conflict is one `profile.conflict` per pair: it sits at the record value the profile conflicts with, by file and
   pointer, and its message names the profile field, so no two findings of the code share a location (FR-083). The
   oracle's `refuse` flag has no counterpart: every conflict is an error, and whether it blocks at a stage is spec
@@ -28,17 +31,20 @@ differs from the oracle, and why:
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record import documents
+from benchhand_core.record import documents, store
 from benchhand_core.record.finding import Finding
+from benchhand_core.record.profile import cases
 from benchhand_core.record.profile.cases import CASES_DIR as CASES
 from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
+from benchhand_core.record.store import MAX_DOCUMENT_BYTES
 
 CONFLICT = "profile.conflict"
 PRODUCT = documents.PRODUCT.path
@@ -165,6 +171,12 @@ def test_fea_off_conflicts_with_each_fea_case_and_requirement_at_its_own_locatio
     ]
 
 
+def test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case(printing: Path) -> None:
+    author_case(printing, "arm_stack", STACK_CASE)
+    answer(printing, fea={"enabled": False})
+    assert check_profile(printing) == []
+
+
 def test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_junk_is_no_case(
     printing: Path,
 ) -> None:
@@ -182,9 +194,200 @@ def test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_j
     edit(printing, INTERFACES, stacked)
     answer(printing, fea={"enabled": False})
     assert [(path, subject) for _kind, path, _at, subject, _other in found(printing)] == [
-        (f"{CASES}/arm_stack", "arm_stack"),
         (f"{CASES}/bracket_load", "bracket_load"),
     ]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "contributors: []\nstep: bracket.step\n",  # both kinds of key
+        "contributors: []\nloads: []\n",
+        "name: unknown\n",  # neither
+        "contributors: []\nnotes: draft\n",  # a key of neither format beside the contributors
+        "{}\n",
+        "- contributors\n",  # not a mapping
+        "",
+    ],
+)
+def test_a_case_that_is_not_plainly_a_stack_up_case_conflicts(printing: Path, text: str) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "contributors:\n",  # null
+        "contributors: {H: {tol: 0.08}}\n",  # a mapping
+        "contributors: H\n",
+        "contributors: 3\n",
+        "contributors:\nfixed_faces: {indices: [1]}\nmesh_size: 5\n",  # the review's unfinished FEA draft
+    ],
+)
+def test_a_case_whose_contributors_are_no_list_conflicts(printing: Path, text: str) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+@pytest.mark.parametrize(
+    "fea",
+    [
+        "fixed_faces: {indices: [1]}\n",
+        "mesh_size: 5\n",
+        "material: {E: 69000, nu: 0.33, density: 2700, yield: 276}\n",
+        "part: LMP-0001\n",
+        'occurrence: "@arm"\n',
+        "solid_index: 2\n",
+        "pose: {J-001: 17}\n",
+        "timeout_seconds: 60\n",
+    ],
+)
+@pytest.mark.parametrize("contributors", ["contributors: []\n", "contributors: [{id: H, tol: 0.08}]\n"])
+def test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts(
+    printing: Path, contributors: str, fea: str
+) -> None:
+    author_case(printing, "arm_stack", contributors + fea)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+ORACLE = Path(__file__).parents[5] / "reference/skills"
+FEA_SCHEMA = ORACLE / "cad-record/schemas/fea-case.schema.json"
+STACK_UP_SCHEMA = ORACLE / "cad-record/schemas/stackup.schema.json"
+STACK_UP_FIXTURES = ORACLE / "cad-fits/tests/fixtures"
+STACK_UP_TESTS = ORACLE / "cad-fits/tests/test_stackup.py"
+
+
+def _properties(schema: Path) -> set[str]:
+    return set(json.loads(schema.read_text(encoding="utf-8"))["properties"])
+
+
+ORACLE_FEA_KEYS = sorted(_properties(FEA_SCHEMA) - {"contributors"})
+
+
+def test_the_fea_keys_are_the_oracle_fea_schema_properties() -> None:
+    assert cases.FEA_KEYS == set(ORACLE_FEA_KEYS)
+
+
+def test_the_stack_up_keys_are_the_oracle_stack_up_format_and_no_fea_key() -> None:
+    """The stack-up schema declares only its bounded keys, so the oracle's stack files and the keys its stack-up
+    tests set on a stack complete the format."""
+    fixtures = [yaml.safe_load(path.read_text(encoding="utf-8")) for path in STACK_UP_FIXTURES.glob("*.yaml")]
+    set_by_tests = set(re.findall(r'stack\["(\w+)"\]', STACK_UP_TESTS.read_text(encoding="utf-8")))
+    assert cases.STACK_UP_KEYS == _properties(STACK_UP_SCHEMA).union(*fixtures, set_by_tests)
+    assert cases.STACK_UP_KEYS.isdisjoint(cases.FEA_KEYS)
+
+
+@pytest.mark.parametrize("key", ORACLE_FEA_KEYS)
+def test_each_fea_key_beside_an_empty_contributor_list_conflicts(printing: Path, key: str) -> None:
+    author_case(printing, "arm_stack", f"contributors: []\n{key}: 1\n")
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+
+
+STACK_UP_FIXTURE = Path(__file__).parents[5] / "reference/skills/cad-fits/tests/fixtures/closing_gap.yaml"
+"""The oracle's stack-up file, with every top-level field of the stack-up format."""
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        STACK_CASE,
+        "intent_version: 2\nid: STK-001\ntitle: draft\nunits: mm\nrequirements: [REQ-001]\ncontributors: []\n",
+        STACK_UP_FIXTURE.read_text(encoding="utf-8"),
+    ],
+    ids=["oracle draft", "empty-list draft", "oracle stack"],
+)
+def test_a_stack_up_case_with_a_contributor_list_empty_or_not_is_no_fea_case(
+    printing: Path, text: str
+) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert check_profile(printing) == []
+
+
+def test_a_commit_between_the_requirements_read_and_the_case_read_is_read_again(
+    printing: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Before: an FEA case and no requirement FEA verifies. One transaction replaces the case with a stack-up case
+    and makes a requirement FEA-verified, and lands after the requirements are read and before the case is: the
+    check reads both again, so the requirement conflicts, as it does in the committed state."""
+    author_case(printing, "arm_stack", FEA_CASE)
+    answer(printing, fea={"enabled": False})
+    requirements = yaml.safe_load((printing / REQUIREMENTS).read_text(encoding="utf-8"))
+    verified_by_fea(requirements)
+    committed: list[bool] = []
+
+    def commit_then_read(root: Path, path: str) -> Any:
+        if not committed:
+            committed.append(True)
+            with store.RecordTransaction(root) as transaction:
+                transaction.write(f"{CASES}/arm_stack/case.yaml", STACK_CASE)
+                transaction.write(REQUIREMENTS, yaml.safe_dump(requirements, sort_keys=False))
+        return store.read_yaml(root, path)
+
+    monkeypatch.setattr(cases, "read_yaml", commit_then_read)
+    assert found(printing) == [
+        ("fea_off", REQUIREMENTS, "/requirements/0/verification/step", "REQ-001", f"{PRODUCT} at {FEA}")
+    ]
+    assert committed == [True]
+
+
+@pytest.mark.parametrize("text", ["contributors: [unclosed\n", "\ufffe: [\n"])
+def test_a_case_yaml_that_does_not_read_is_a_named_finding_and_a_conflict(printing: Path, text: str) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert [(item.code, item.path) for item in check_profile(printing)] == [
+        ("record.unreadable", f"{CASES}/arm_stack/case.yaml"),
+        (CONFLICT, f"{CASES}/arm_stack"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("text", "bound"),
+    [
+        ("deep: " + "[" * 65 + "]" * 65 + "\n", "record.yaml_depth"),
+        ("a: &a [x]\nb: [" + ", ".join(["*a"] * 1001) + "]\n", "record.yaml_aliases"),
+    ],
+)
+def test_a_case_yaml_past_a_parse_bound_is_its_one_work_limit_and_no_conflict(
+    printing: Path, text: str, bound: str
+) -> None:
+    author_case(printing, "arm_stack", text)
+    answer(printing, fea={"enabled": False})
+    assert [
+        (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
+    ] == [("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", bound)]
+
+
+def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(printing: Path) -> None:
+    (printing / CASES / "arm_stack").mkdir(parents=True)
+    answer(printing, fea={"enabled": False})
+    assert [(item.code, item.path) for item in check_profile(printing)] == [
+        ("record.missing", f"{CASES}/arm_stack/case.yaml"),
+        (CONFLICT, f"{CASES}/arm_stack"),
+    ]
+
+
+def test_a_case_yaml_past_the_byte_cap_is_refused_unread_as_its_one_finding(printing: Path) -> None:
+    author_case(printing, "arm_stack", STACK_CASE)
+    (printing / CASES / "arm_stack" / "case.yaml").write_text(
+        STACK_CASE + "#" + "x" * MAX_DOCUMENT_BYTES.value, encoding="utf-8"
+    )
+    answer(printing, fea={"enabled": False})
+    assert [
+        (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
+    ] == [
+        ("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", MAX_DOCUMENT_BYTES.name),
+    ]
+
+
+def test_a_case_yaml_is_read_only_while_fea_is_off(printing: Path) -> None:
+    author_case(printing, "arm_stack", "contributors: [unclosed\n")
+    assert check_profile(printing) == []
 
 
 def test_entries_that_are_no_case_folder_with_a_case_id_conflict_once_at_the_case_folder(
@@ -246,7 +449,7 @@ def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(pr
     answer(printing, fea={"enabled": False})
     findings = check_profile(printing)
     assert [(finding.code, finding.path, finding.subject) for finding in findings] == [
-        ("record.too_large", CASES, PROFILE_CASE_LIMIT.name)
+        ("record.work_limit", CASES, PROFILE_CASE_LIMIT.name)
     ]
 
 
@@ -256,7 +459,7 @@ def test_junk_entries_count_against_the_entry_bound(printing: Path) -> None:
         (printing / CASES / f"._case_{index}").write_bytes(b"")
     answer(printing, fea={"enabled": False})
     assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
-        ("record.too_large", CASES)
+        ("record.work_limit", CASES)
     ]
 
 

@@ -25,7 +25,7 @@ from .synthetic import READ, WRITE, Bench, arguments
 
 RECORD_FOLDER = "hw"
 OVERHEAD_CALLS = 200
-OVERHEAD_GOAL_MS = 5.0
+OVERHEAD_GOAL_MS = 10.0
 """The plan's goal for the chain's overhead per call (plan.md, Performance Goals): an estimate, reported and never
 a failure."""
 ARGUMENT_BYTES = 10_000

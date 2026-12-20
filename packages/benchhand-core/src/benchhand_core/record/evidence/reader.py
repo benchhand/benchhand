@@ -1256,7 +1256,6 @@ def _built_version(
         staleness=staleness,
         packets=tuple(collected.packets),
         packet_findings=tuple(collected.findings),
-        unread_packets=tuple(collected.unread),
         bound_bundles=tuple(collected.bound),
         stale_bundles=tuple(collected.stale),
         current_geometry=geometry,

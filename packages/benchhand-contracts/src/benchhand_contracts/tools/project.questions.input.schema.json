@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/tools/project.questions.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectQuestionsInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of project.questions, which takes none. The payload is ProfileQuestions",
+  "type": "object",
+  "additionalProperties": false,
+  "examples": [
+    {}
+  ]
+}

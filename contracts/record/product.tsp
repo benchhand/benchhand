@@ -322,12 +322,7 @@ enum ProductProductProfileMotion {
 model fdm_profile {
   orientation: ProductFdmProfileOrientation = ProductFdmProfileOrientation.user;
   supports: ProductFdmProfileSupports = ProductFdmProfileSupports.allowed;
-
-  @oneOf
-  overhang_deg:
-    | @minValueExclusive(0) @maxValueExclusive(90) scalar extends float64
-    | ProductFdmProfileOverhangDeg1 = ProductFdmProfileOverhangDeg1.calibrated;
-
+  overhang_deg: ProductFdmProfileOverhangDeg = ProductFdmProfileOverhangDeg1.calibrated;
   bridge_mm: product_limit = ProductProductLimit1.calibrated;
   min_wall_mm: product_limit = ProductProductLimit1.calibrated;
   min_feature_mm: product_limit = ProductProductLimit1.calibrated;
@@ -358,6 +353,19 @@ enum ProductFdmProfileSupports {
   free,
   off,
 }
+
+// The overhang answer, named so project/profile's answer can take it (spec 005, FR-077); written in place.
+@extension("x-inline", true)
+@oneOf
+union ProductFdmProfileOverhangDeg {
+  ProductFdmProfileOverhangDeg0,
+  ProductFdmProfileOverhangDeg1,
+}
+
+@extension("x-inline", true)
+@minValueExclusive(0)
+@maxValueExclusive(90)
+scalar ProductFdmProfileOverhangDeg0 extends float64;
 
 @extension("x-inline", true)
 enum ProductFdmProfileOverhangDeg1 {

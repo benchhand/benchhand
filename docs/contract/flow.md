@@ -138,7 +138,7 @@ The flow loader checks what refers across the file. It refuses a stage in no pha
 
 ## Activations
 
-[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.8.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml` and each rule-list kind has one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation` and `RigorActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
+[`contracts/flow/activation.tsp`](../../contracts/flow/activation.tsp), version `0.9.0`, provisional, says what each CEL expression of the flow sees. Each standalone slot of `flow.yaml`, each rule-list kind and a part's design-parameter rules have one model: `GateActivation`, `EdgeActivation`, `VoidScopeActivation`, `ReapprovalScopeActivation`, `StageCheckActivation`, `ChecksByIterationActivation`, `DispatchActivation`, `FidelityActivation`, `RigorActivation` and `DesignParametersActivation`. The fields are in [the generated activation reference](generated/flow/activation.md).
 
 Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.yaml) point at these models. Each scope declares one CEL variable per top-level field of its model and omits no field:
 
@@ -152,8 +152,9 @@ Spec 002's scopes in [`contracts/cel/scopes.yaml`](../../contracts/cel/scopes.ya
 | `rule_list.dispatch` | `dispatch` | `DispatchActivation` | `obligation`, `operation` |
 | `rule_list.fidelity` | `fidelity` | `FidelityActivation` | `stage`, `stage_order` |
 | `rule_list.rigor` | `rigor` | `RigorActivation` | `policy`, `record` |
+| `part.design_parameters` | design parameters | `DesignParametersActivation` | `part` |
 
-The approval-scope selector and the design parameters have no scope yet. The selector's model, `ReapprovalScopeActivation`, is in place, and spec 002's swap `bhn-efb0` declares its scope. The design parameters wait for spec 002's design-parameter work. Superseded by flow/activation 0.6.0 (bead `bhn-8pg19`). History: "The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work."
+The approval-scope selector has no scope yet. Its model, `ReapprovalScopeActivation`, is in place, and spec 002's swap `bhn-efb0` declares its scope. Superseded by flow/activation 0.6.0 (bead `bhn-8pg19`). The design parameters have a scope since flow/activation 0.9.0 (spec 002, FR-044; bead `bhn-fale`): the rules of a part's `parameter_rules` (`record/part` 2.1.0) read `part.parameters`, the part's parameters by name with each `default`, `min` and `max` in its dimension's canonical unit, and `benchhand_core.cel.parameters` checks and evaluates them when the flow loads. History: "The selector waits for the approvals spec's node, and the design parameters wait for spec 002's design-parameter work."
 
 - A CEL variable is a message or a scalar, never a list or a map ([CEL scopes](cel.md)). So a top-level list is wrapped in a message that holds it as `items`, and a top-level map in one that holds it as `entries`, as `ProvisionalChecks` holds `version.provisional_checks`. A rule reads `gates.items`, `decisions.items`, `unconfirmed_decisions.items`, `commitments.items` and `stale.items`, and `stage_order.entries` and, in `checks_by_iteration`, the map `gates.entries`. The field names didn't change in version `0.5.0`, only their shapes (`docs/contract/versioning.md`).
 

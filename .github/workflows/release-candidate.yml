@@ -9,7 +9,7 @@
 # Release candidates (docs/release/candidates.md).
 #
 # A push of `rc/vX.Y.Z-rc.N` runs: validate (parse the tag, derive the Python version X.Y.ZrcN, require the
-# commit on main) -> ci (the whole of ci.yml on the tagged commit) and release-gate (the gate's command items)
+# commit on main) -> ci (the whole of ci.yml on the tagged commit, its heavy tier included) and release-gate (the gate's command items)
 # -> build (stamp the version, build every wheel and sdist, check them) -> smoke (install the built wheels the
 # way the docs say and run the gate's command items against them) -> release (attest the build provenance,
 # then publish a GitHub prerelease with the wheels, sdists, SHA256SUMS, the schema archive and SCHEMAS-SHA256SUMS).
@@ -113,10 +113,17 @@ jobs:
           PYTHONPATH: tools/release
         run: python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${GITHUB_SHA}"
 
+  # build needs ci, so a candidate is built only after ci.yml passed with its heavy tier: the coverage of the shards,
+  # every fuzz example and provider-conformance with the kernel suites. ci.yml fails a candidate's run that has the
+  # heavy tier off. `actions: read` is for ci.yml's nightly check, which reads the Actions runs on a schedule only.
+  # `pull-requests: read` is for ci.yml's runner selectors, which read the merge queue on a merge group only. A called
+  # workflow can't ask for more than this grant, even for a job that doesn't run.
   ci:
     needs: validate
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
     uses: ./.github/workflows/ci.yml
 
   release-gate:

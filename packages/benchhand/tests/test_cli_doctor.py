@@ -150,6 +150,24 @@ def test_allow_unsupported_is_the_tools_argument(
     assert [json.loads(raw) for raw in given] == [{"allow_unsupported": False}, {"allow_unsupported": True}]
 
 
+def test_doctor_reports_spec28_freecad_check(
+    machine: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-028, FR-035: ``benchhand doctor`` runs spec 28's FreeCAD lookup, not the owner placeholder. With no FreeCAD
+    on the test's PATH or under its home, the optional check warns with the setup fix, and the report's status stays
+    that of the required checks."""
+    for name in ("FREECADCMD", "BENCHHAND_FREECAD_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    _install_uv(machine)
+    code, out, _err = _run(["doctor", "--json"], capsys)
+    report = json.loads(out)["payload"]
+    freecad = _checks(report)["freecad"]
+    assert (freecad["status"], freecad["required"], freecad["owner"]) == ("warn", False, "freecad-runtime")
+    assert freecad["fix"] == "Run benchhand setup to download a supported FreeCAD."
+    assert "No supported FreeCAD was found" in freecad["reason"]
+    assert (code, report["status"], report["results_unknown"]) == (1, "unknown", False)
+
+
 def test_a_limit_the_files_set_out_of_range_is_a_failed_config_check_not_a_refusal(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -191,14 +209,14 @@ def test_each_check_that_isnt_pass_or_skip_is_a_finding_and_the_envelope_validat
     assert code == 1
     assert validation.violations(ENVELOPE_SCHEMA, envelope) == []
     checks = _checks(envelope["payload"])
-    assert (checks["fea.solver"]["status"], checks["freecad"]["status"]) == ("skip", "unknown")
+    assert (checks["fea.solver"]["status"], checks["freecad"]["status"]) == ("skip", "warn")
     summary = [(f["code"], f["severity"], f["subject"]) for f in envelope["findings"]]
     assert summary == [
         ("doctor.uv.fail", "error", "uv"),
         ("doctor.config.fail", "error", "config"),
         ("doctor.chromium.unknown", "warning", "chromium"),
         ("doctor.viewer.threejs.unknown", "warning", "viewer.threejs"),
-        ("doctor.freecad.unknown", "warning", "freecad"),
+        ("doctor.freecad.warn", "warning", "freecad"),
     ]
     uv = envelope["findings"][0]
     assert uv["action"] == UV_FIX
@@ -215,11 +233,8 @@ def test_an_optional_failed_check_is_a_warning_and_a_skipped_one_has_no_finding(
     assert code == 1
     by_code = {f["code"]: f for f in envelope["findings"]}
     assert "doctor.uv.pass" not in by_code
-    assert by_code["doctor.freecad.unknown"]["severity"] == "warning"
-    assert (
-        by_code["doctor.freecad.unknown"]["action"]
-        == "Upgrade benchhand to a version with the FreeCAD runtime."
-    )
+    assert by_code["doctor.freecad.warn"]["severity"] == "warning"
+    assert by_code["doctor.freecad.warn"]["action"] == "Run benchhand setup to download a supported FreeCAD."
     assert by_code["doctor.chromium.unknown"]["severity"] == "warning"
 
 

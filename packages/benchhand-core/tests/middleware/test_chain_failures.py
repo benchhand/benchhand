@@ -43,6 +43,7 @@ from benchhand_core.middleware.chain import ChainSteps
 from benchhand_core.middleware.chain_log import CHAIN_LOG
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.record.finding import Finding, Severity
+from pydantic import BaseModel
 
 from .conftest import assert_findings_match_contract, encoded
 
@@ -597,6 +598,164 @@ def test_a_descriptor_a_failing_step_changed_in_place_is_restored() -> None:
     call_with_body(scenario, body)
 
     assert seen == [descriptor().title]
+
+
+class CountedArguments(dict[str, str]):
+    """Arguments that count each deep copy of themselves, so a test sees how often the chain copies them."""
+
+    copies = 0
+
+    def __deepcopy__(self, memo: dict[int, object]) -> CountedArguments:
+        type(self).copies += 1
+        return CountedArguments(self)
+
+
+def test_the_arguments_are_copied_once_per_call_not_once_per_step() -> None:
+    """bhn-gs4g4: the chain's snapshot before each step once copied the arguments, 16 times a call."""
+    CountedArguments.copies = 0
+    scenario = Scenario()
+
+    def check(raw: JsonObject, call: CallState) -> None:
+        call.arguments = CountedArguments(value="argument")
+
+    scenario.steps.validation.check = check  # type: ignore[attr-defined,method-assign]
+    result = call_with_body(scenario, lambda call: fresh_body_result())
+
+    assert result.status is EnvelopeStatus.ok
+    assert CountedArguments.copies == 1
+
+
+def test_arguments_two_failing_steps_and_a_failing_body_changed_in_place_are_each_restored() -> None:
+    scenario = Scenario()
+    seen: list[tuple[str, JsonObject | None]] = []
+
+    def change(call: CallState) -> None:
+        assert call.arguments is not None
+        call.arguments["value"] = "changed"
+
+    def body(call: CallState) -> Envelope:
+        seen.append(("body", dict(call.arguments or {})))
+        change(call)
+        raise StepBroke(f"body broke on {SEED}")
+
+    def telemetry_commit(call: CallState) -> None:
+        seen.append(("after the body", dict(call.arguments or {})))
+
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    scenario.steps.provenance.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    scenario.steps.telemetry.commit = telemetry_commit  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [("body", RAW), ("after the body", RAW)]
+
+
+def test_arguments_a_step_replaced_are_what_a_later_failing_step_is_restored_to() -> None:
+    scenario = Scenario()
+    seen: list[JsonObject | None] = []
+    replacement: JsonObject = {"value": "replaced"}
+
+    def replace(call: CallState) -> None:
+        call.arguments = dict(replacement)
+
+    def change(call: CallState) -> None:
+        assert call.arguments is not None
+        call.arguments["value"] = "changed"
+
+    def body(call: CallState) -> Envelope:
+        seen.append(call.arguments)
+        return fresh_body_result()
+
+    scenario.steps.policy.inbound = lambda call: replace(call)  # type: ignore[method-assign,assignment,return-value]
+    scenario.steps.audit.inbound = mutate_then_raise(change)  # type: ignore[method-assign]
+    call_with_body(scenario, body)
+
+    assert seen == [replacement]
+
+
+LISTED: JsonObject = {"points": ["p0", "p1", "p2"]}
+"""Validated arguments that hold an ordered list, so a step can reverse it in place."""
+
+
+class ListedInput(BaseModel):
+    points: list[str]
+
+
+def validated_as_listed(raw: JsonObject, call: CallState) -> None:
+    """A validation stand-in that sets the arguments and the input model, as ``ContractValidation`` does."""
+    call.arguments = json.loads(json.dumps(LISTED))
+    call.input = ListedInput.model_validate(LISTED)
+
+
+def reverse_arguments(call: CallState) -> None:
+    assert call.arguments is not None
+    points = call.arguments["points"]
+    assert isinstance(points, list)
+    points.reverse()
+
+
+def reverse_input(call: CallState) -> None:
+    assert isinstance(call.input, ListedInput)
+    call.input.points.reverse()
+
+
+@pytest.mark.parametrize("step", ["policy", "audit", "provenance", "cache", "telemetry"])
+@pytest.mark.parametrize("change", [reverse_arguments, reverse_input], ids=["arguments", "input"])
+def test_an_inbound_step_that_changes_the_validated_value_in_place_refuses_the_call(
+    step: str, change: Callable[[CallState], None]
+) -> None:
+    """bhn-gs4g4, lead ruling on FR-067: the change is refused, not passed to the body, and nothing credits it."""
+    scenario = Scenario()
+    scenario.steps.validation.check = validated_as_listed  # type: ignore[attr-defined,method-assign]
+
+    changing: StandIn = getattr(scenario.steps, step)
+    changing.inbound = change  # type: ignore[method-assign,assignment]
+    result = scenario.call(None)
+
+    assert result.status is EnvelopeStatus.error
+    assert [(item.code, item.subject) for item in result.findings] == [
+        (codes.ARGUMENTS_CHANGED, f"chain.{step}")
+    ]
+    assert_findings_match_contract(result.findings)
+    assert scenario.body_runs == 0
+    assert EnvelopeStatus.ok not in [stored.status for stored in scenario.cache().stored]
+    assert scenario.audit().written == [EnvelopeStatus.error]
+
+
+@pytest.mark.parametrize("change", [reverse_arguments, reverse_input], ids=["arguments", "input"])
+def test_a_change_the_body_or_an_outbound_step_makes_is_undone_before_the_later_steps(
+    change: Callable[[CallState], None],
+) -> None:
+    """The stamp, the audit and the cache see the validated value, not the body's or a step's own edit."""
+    scenario = Scenario()
+    scenario.steps.validation.check = validated_as_listed  # type: ignore[attr-defined,method-assign]
+    seen: list[tuple[str, JsonObject | None, BaseModel | None]] = []
+
+    def record(name: str) -> Callable[[CallState], None]:
+        def act(call: CallState) -> None:
+            seen.append(
+                (
+                    name,
+                    json.loads(json.dumps(call.arguments)),
+                    call.input and call.input.model_copy(deep=True),
+                )
+            )
+            change(call)
+
+        return act
+
+    def body(call: CallState) -> Envelope:
+        change(call)
+        return fresh_body_result()
+
+    for name in ("telemetry", "cache", "provenance"):
+        recording: StandIn = getattr(scenario.steps, name)
+        recording.outbound = record(name)  # type: ignore[method-assign]
+    scenario.steps.audit.commit = record("audit")  # type: ignore[method-assign]
+    result = call_with_body(scenario, body)
+
+    assert result.status is EnvelopeStatus.ok
+    validated = ListedInput.model_validate(LISTED)
+    assert seen == [(name, LISTED, validated) for name in ("telemetry", "cache", "provenance", "audit")]
 
 
 def test_the_report_keeps_its_own_copy_of_a_refused_inputs_finding(tmp_path: Path) -> None:
