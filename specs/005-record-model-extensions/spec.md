@@ -545,10 +545,14 @@ History: a `model.py` or a STEP artifact that resolved outside the record root, 
 - **FR-028**: `manifest_sha256` MUST be the sha256 of the sealed version manifest the approver saw, in the form of the
   record's other sha256 values. It MUST need the decision's `version`. (Source: D-31;
   `contracts/record/product.tsp:326`.)
-- **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
+- **FR-029** (deferred with FR-079): The owner cut this on 2026-12-06 (security cut). Bead `bhn-sqtk` (the rule and its
+  stub reader) is closed as will not do, so no comparison code exists. When the sealed manifest of the decision's
+  version is available, a hash that differs from it MUST give a
   finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
-- **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching. A
-  sealed manifest whose verification fails MUST give its own integrity finding (FR-079) in place of the unverified one.
+- **FR-030** (deferred with FR-079): The owner cut this on 2026-12-06 (security cut). Bead `bhn-sqtk` is closed as will
+  not do, so no code reports the hash as unverified. When no sealed manifest is available, the hash MUST be reported
+  as unverified, never as matching. A sealed manifest whose verification fails MUST give its own integrity finding
+  (FR-079, also deferred) in place of the unverified one.
   (Source: RULE-05; Assumption A-7; security review S1.)
 
 **FreeCAD environment pins (User Story 6)**
@@ -789,7 +793,9 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 
 **Integrity, containment and bounds**
 
-- **FR-079**: The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of
+- **FR-079** (deferred): The owner cut this on 2026-12-06 (security cut). Beads `bhn-sqtk` (the rule and its stub
+  reader) and `bhn-xwfx` (the real reader) are closed as will not do, so no code builds it. A later spec can take it
+  up. The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of
   the bytes it verified; absent; or verification failed. A failed verification MUST give `decision.manifest_integrity`,
   of severity error. The record service MUST report each approval's evidence as verified only when its hash matches
   verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified
@@ -930,7 +936,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   its result names supplier data in 100% of such cases.
 - **SC-005**: A product with identity fields and one without both validate, and a reader returns 4 values for the
   first and 4 unknowns for the second.
-- **SC-006**: A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding.
+- **SC-006** (deferred with FR-079): The owner cut it on 2026-12-06 (security cut). Beads `bhn-sqtk` and `bhn-xwfx`
+  are closed as will not do, so no comparison code exists. A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding.
   A matching hash gives 0.
 - **SC-007**: A FreeCAD manifest with 2 addons and a lock validates. The same manifest with 1 commit replaced by a branch
   name is refused with that addon located.

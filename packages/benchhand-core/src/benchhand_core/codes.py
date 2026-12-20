@@ -400,6 +400,7 @@ _OWN: Mapping[str, str] = {
     "cel.profile.not_canonical": "a profile manifest isn't in its canonical form",
     "cel.profile.unknown_type": "a descriptor set has no message of the type a variable names",
     # chain: the middleware chain every tool call runs through (spec 011)
+    "chain.arguments_changed": "a step changed the validated arguments in place, so the tool didn't run",
     "chain.audit.not_written": "a call's audit entry isn't written",
     "chain.cache.failed": "the cache step failed, so nothing is stored",
     "chain.dispatch.admin_refused": "an admin command was called as a tool",
@@ -420,6 +421,8 @@ _OWN: Mapping[str, str] = {
     "chain.validation.failed": "the validation step failed",
     "chain.validation.result_invalid": "a tool's result breaks its output contract and can't be repaired",
     # doctor: the checks of benchhand doctor
+    "doctor.freecad.probe_output": "the FreeCAD version probe wrote more than its output cap, so FreeCAD's state is unknown",
+    "doctor.freecad.probe_timeout": "the FreeCAD version probe didn't end within its time limit, so FreeCAD's state is unknown",
     "doctor.uv.probe_output": "the uv probe wrote more than its output cap, so uv's state is unknown",
     "doctor.uv.probe_timeout": "the uv probe didn't end within its time limit, so uv's state is unknown",
     # envelope: the result envelope
@@ -432,8 +435,10 @@ _OWN: Mapping[str, str] = {
     "evidence.acceptance_refused": "an accepted not-verified row is refused: no sealed bundle of that name, no outcome row, or the row isn't unknown",
     "evidence.carry_forward": "an entry cites evidence sealed for another version without an approving impact decision",
     "evidence.csv_unsupported": "a requirement states a result that only a CSV file shows, which isn't evidence",
+    "evidence.digest_unavailable": "the acceptance digest of a version can't form, so none is given; the findings before it say why",
     "evidence.hash_mismatch": "an entry cites a file whose hash differs from the one recorded",
     "evidence.level": "an entry's evidence level isn't the level its obligation asks",
+    "evidence.no_version": "the project has no sealed version for an evidence tool to read",
     "evidence.physical_claim": "a packet claims physical evidence that its check can't give",
     "evidence.physical_fields": "an entry is physical evidence without the fields of the test it reports",
     "evidence.record_decided": "an entry names an obligation that the record decides, so it credits nothing",
@@ -450,6 +455,7 @@ _OWN: Mapping[str, str] = {
     "evidence.unsealed_check_file": "an entry cites a file in a check bundle that no verified check manifest holds, so it earns no credit",
     "evidence.unsealed_version_file": "an entry cites a file in a sealed version folder that its manifest doesn't list, so it earns no credit",
     "evidence.unverified_bundle": "an entry cites a sealed bundle that no check verifies, so it earns no credit",
+    "evidence.version_unknown": "a tool call names a version that no sealed label holds",
     "intent.dual_authority": "the operations of an assembly are declared in both assembly.yaml and drawing.operations",
     "intent.guideline": "a guideline file is refused, so it resolves nothing",
     "intent.number": "a fact's quantity is an interval whose lower bound is above its upper",
@@ -514,6 +520,7 @@ _OWN: Mapping[str, str] = {
     # kernel: the kernel tools and their reuse keys (spec 016)
     "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
+    "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
     # recheck: the recheck of a record against its stamp

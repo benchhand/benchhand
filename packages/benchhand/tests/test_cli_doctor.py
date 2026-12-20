@@ -150,6 +150,24 @@ def test_allow_unsupported_is_the_tools_argument(
     assert [json.loads(raw) for raw in given] == [{"allow_unsupported": False}, {"allow_unsupported": True}]
 
 
+def test_doctor_reports_spec28_freecad_check(
+    machine: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-028, FR-035: ``benchhand doctor`` runs spec 28's FreeCAD lookup, not the owner placeholder. With no FreeCAD
+    on the test's PATH or under its home, the optional check warns with the setup fix, and the report's status stays
+    that of the required checks."""
+    for name in ("FREECADCMD", "BENCHHAND_FREECAD_ROOT"):
+        monkeypatch.delenv(name, raising=False)
+    _install_uv(machine)
+    code, out, _err = _run(["doctor", "--json"], capsys)
+    report = json.loads(out)["payload"]
+    freecad = _checks(report)["freecad"]
+    assert (freecad["status"], freecad["required"], freecad["owner"]) == ("warn", False, "freecad-runtime")
+    assert freecad["fix"] == "Run benchhand setup to download a supported FreeCAD."
+    assert "No supported FreeCAD was found" in freecad["reason"]
+    assert (code, report["status"], report["results_unknown"]) == (1, "unknown", False)
+
+
 def test_a_limit_the_files_set_out_of_range_is_a_failed_config_check_not_a_refusal(
     machine: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
