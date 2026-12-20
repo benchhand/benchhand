@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from benchhand_core.middleware import CallState, InputOutsideRoots, NamedRoot, ToolReport, stampable
-from benchhand_core.storage.observed import Observer, observing, observing_packaged
+from benchhand_core.storage.observed import Observer, also_observing_packaged, observing, observing_packaged
 
 __all__ = ["Reads", "reporting", "reporting_packaged"]
 
@@ -88,10 +88,11 @@ def reporting(call: CallState) -> Iterator[None]:
 
 @contextmanager
 def reporting_packaged(report: ToolReport) -> Iterator[None]:
-    """Report each packaged file the block loads to `report` once the block ends, even when it raises."""
+    """Report each packaged file the block loads to `report` once the block ends, even when it raises. The observer
+    the block finds installed, the call's own, is told of each load too, so the call's report names it as well."""
     packaged: _Seen = {}
     try:
-        with observing_packaged(_collector(packaged)):
+        with also_observing_packaged(_collector(packaged)):
             yield
     finally:
         package = report.context.package_root

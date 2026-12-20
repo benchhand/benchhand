@@ -5,11 +5,13 @@
 """The job path of ``evidence.assess`` (spec 007, FR-028, FR-044, FR-045; spec 011, FR-023, FR-051, FR-062; spec 004,
 FR-054, FR-056).
 
-The body resolves the version once and then chooses a path. ``estimate`` reads the version manifest alone, with the
-sizes of files, never their content: the number of packets it lists as carried, and the bytes of the files it lists
-and of the files below each carried check bundle. Over ``JOB_THRESHOLD_PACKETS`` or ``JOB_THRESHOLD_BYTES`` the
-assessment runs as a job and the call answers ``pending``; a surface with no job service refuses it with
-``evidence.job_unavailable`` rather than assess it in the call. Before the job starts, the body:
+The body resolves the version once and then chooses a path. ``estimate`` reads the version manifest, and under the
+packet threshold the manifest of each carried check bundle, with the sizes of files, never their content: the number
+of packets the version lists as carried, and the bytes of the files it lists and of the members each carried check
+bundle's manifest lists. A file no manifest lists counts for nothing, and no folder is walked. Over
+``JOB_THRESHOLD_PACKETS`` or ``JOB_THRESHOLD_BYTES`` the assessment runs as a job and the call answers ``pending``; a
+surface with no job service refuses it with ``evidence.job_unavailable`` rather than assess it in the call. Before
+the job starts, the body:
 
 - reads the record and the manifest of each packet the version carries or the ledger cites, once, and credits
   nothing. A manifest that doesn't read or breaks the bundle manifest contract refuses the call with
@@ -19,8 +21,12 @@ assessment runs as a job and the call answers ``pending``; a surface with no job
   (``reserve_input``): each file below ``design/``, the version's folder and its checks folder, the record's
   transaction generation, each file a cited packet's manifest lists and each other file the ledger cites. It
   reports there, with their digests, the manifests it read, whose bytes the job is handed, and the shipped
-  service-class table. A path a stamp can't name (``stampable``: a project path with a backslash, which a link can
-  resolve to) refuses the call with ``evidence.input_unstampable``, so a stamp never leaves out a credited file;
+  service-class table, which it reports to the call's own report too. A bundle manifest is chosen by its place at a
+  bundle's root, never by its name, so a payload named manifest.json is opened by the job. A known input (a
+  manifest, the ledger, a file it cites, the sources folder or the generation) whose path a stamp can't name
+  (``stampable``: a project path with a backslash, which a link can resolve to) refuses the call with
+  ``evidence.input_unstampable``, so a stamp never leaves out a credited file; any other such file ends the job with
+  the same finding, and no credit, only when the job opens it;
 - reports what it read to the call's own report, as the sync path does.
 
 The job runs in this process on a thread of its own, and the chain's finaliser stamps its result from the job's
@@ -28,9 +34,11 @@ report, which the job freezes as it ends, so the chain's freeze of the starting 
 job is still reading. It reads every project file through the report's opener (``open_reserved``, served to the
 bounded readers of ``storage.inside`` by ``serving``), so each stamped digest is of the bytes the assessment credited,
 and a file changed after the start is stamped and assessed as the job read it. A manifest the start read is served
-from the bytes the start read and never opened again. The generation is read afresh each time, so the record reader
-still sees a write that lands during the job. A file outside the reported set, or a packaged file the start didn't
-report, is ``InputNotReserved``, which ends the job with ``evidence.input_unreported``, no credit and no digest. An
+from the bytes the start read and never opened again. The generation is read afresh each time, and a generation
+that differs from the one the job began with ends the job with ``record.read_inconsistent`` and no credit: the record
+reader's second pass would read the first pass's documents from the kept bytes, a mixture of two states. A file
+outside the reported set, or a packaged file the start didn't report, is ``InputNotReserved``, which ends the job
+with ``evidence.input_unreported``, no credit and no digest. An
 input not read to its end, on any end of the job, leaves the stamp out (``chain.provenance.not_stamped``), as a digest
 of a part of a file would name bytes the assessment didn't judge.
 
@@ -70,14 +78,17 @@ from benchhand_core.jobs.errors import KindRequiresOwnTool
 from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.work import WaitTimedOut
 from benchhand_core.middleware import (
+    CallContext,
     CallState,
     Envelope,
     InputHandle,
     InputNotReserved,
+    InputOutsideRoots,
     JobServiceUnavailable,
     NamedRoot,
     stampable,
 )
+from benchhand_core.middleware.containment import contained_name
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.record import contracts
 from benchhand_core.record.errors import RecordError
@@ -89,7 +100,7 @@ from benchhand_core.record.evidence.reader import carried_checks, read_built_ver
 from benchhand_core.record.evidence.view import mapping, view
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
-from benchhand_core.record.store import TXN_GENERATION, read_record
+from benchhand_core.record.store import TXN_GENERATION, read_inconsistent, read_record
 from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside, read_regular
 from benchhand_core.storage.observed import observing_packaged
@@ -206,13 +217,15 @@ def _declared_size(folder: Path, name: object) -> int:
     return _size(folder / name)
 
 
-def _bundle_bytes(folder: Path) -> int:
-    """The bytes of the files below the check bundle `folder`, by their sizes on disk: no file is opened, and no link
-    is followed."""
-    total = 0
-    for directory, _folders, names in os.walk(folder, followlinks=False):
-        total += sum(_size(Path(directory) / name) for name in names)
-    return total
+def _bundle_bytes(root: Path, bundle: str) -> int:
+    """The bytes of the members the manifest of the check bundle `bundle` lists, by their sizes on disk: the manifest
+    is read, no member is opened, no folder is walked and no link is followed, so a file the manifest doesn't list
+    counts for nothing. 0 for a manifest that doesn't read or lists no files."""
+    manifest = _read_manifest(root, f"{bundle}/{MANIFEST}")
+    listed = manifest.data.get("files") if isinstance(manifest, _Manifest) else None
+    if not isinstance(listed, dict):
+        return 0
+    return sum(_declared_size(root / bundle, name) for name in listed)
 
 
 def _estimate_of(root: Path, label: str, manifest: dict[str, Any]) -> Estimate | None:
@@ -223,8 +236,12 @@ def _estimate_of(root: Path, label: str, manifest: dict[str, Any]) -> Estimate |
     listed = manifest.get("files")
     names = listed if isinstance(listed, dict) else {}
     declared = sum(_declared_size(root / SEALED_ROOT / "versions" / label, name) for name in names)
-    checks = root / SEALED_ROOT / "checks" / label
-    declared += sum(_bundle_bytes(checks / subject) for subject in carried if _one_name(subject))
+    if len(carried) > JOB_THRESHOLD_PACKETS:
+        return Estimate(
+            len(carried), declared
+        )  # over on its packets: no bundle manifest is read for its bytes
+    checks = f"{SEALED_ROOT}/checks/{label}"
+    declared += sum(_bundle_bytes(root, f"{checks}/{subject}") for subject in carried if _one_name(subject))
     return Estimate(len(carried), declared)
 
 
@@ -327,17 +344,22 @@ def _files_below(root: Path, folder: str) -> Iterator[str]:
             yield (Path(directory) / name).relative_to(root).as_posix()
 
 
-def _reported_paths(root: Path, label: str, record: Any, listed: list[str], bundles: list[str]) -> list[str]:
-    """The path of every file the job may open: the record below design/ and its transaction generation, the
-    version's folder and its checks folder, the files the cited packets' manifests list, the ledger files, the files
-    the ledger cites and the sources folder."""
-    found: set[str] = {*listed, TXN_GENERATION}
+def _reported_paths(root: Path, label: str, listed: list[str], known: set[str]) -> list[str]:
+    """The path of every file the job may open: the record below design/, the version's folder and its checks
+    folder, the files the cited packets' manifests list, and the `known` inputs (``_known_paths``)."""
+    found: set[str] = {*listed, *known}
     for folder in ("design", f"{SEALED_ROOT}/versions/{label}", f"{SEALED_ROOT}/checks/{label}"):
         found.update(_files_below(root, folder))
-    found.update(_files_below(root, SOURCES_DIR))
-    found.update(LEDGER_FILES)
-    found.update(cited_paths(view(record), bundles))
     return sorted(found)
+
+
+def _known_paths(root: Path, record: Any, bundles: list[str]) -> set[str]:
+    """The inputs the assessment is known to read, whose names the start checks a stamp can hold: the ledger files,
+    the files the ledger cites, the sources folder and the record's transaction generation. The manifests are
+    checked as they are handed over; any other reported file is checked as the job opens it."""
+    found: set[str] = {TXN_GENERATION, *LEDGER_FILES, *_files_below(root, SOURCES_DIR)}
+    found.update(cited_paths(view(record), bundles))
+    return found
 
 
 @dataclass(frozen=True)
@@ -361,26 +383,39 @@ def _handed(root: Path, job: ToolReport, manifests: list[_Manifest]) -> dict[Pat
     return handed
 
 
-def _other_manifests(root: Path, paths: list[str], read: set[str]) -> list[_Manifest]:
-    """Each sealed manifest among `paths` that isn't in `read` and reads, as a bundle no citation names holds one."""
-    sealed = (path for path in paths if path.startswith(f"{SEALED_ROOT}/") and path.endswith(f"/{MANIFEST}"))
-    found = (_read_manifest(root, path) for path in sealed)
-    return [manifest for manifest in found if isinstance(manifest, _Manifest) and manifest.path not in read]
+def _other_manifests(label: str, paths: list[str], read: set[str]) -> list[str]:
+    """The path of each bundle manifest among `paths` that isn't in `read`, as a bundle no citation names holds one:
+    a manifest chosen by its place at a bundle's root, `<checks>/<bundle>/manifest.json`, and never by its name, so a
+    bundle's payload named manifest.json is the job's to open. Nothing is opened."""
+    checks = f"{SEALED_ROOT}/checks/{label}/"
+    below = ((path, path.removeprefix(checks).split("/")) for path in paths if path.startswith(checks))
+    return [path for path, parts in below if parts[1:] == [MANIFEST] and path not in read]
 
 
-def _job_of(root: Path, call: CallState, paths: list[str], manifests: list[_Manifest]) -> _Job | Envelope:
-    """The job's report with every path of `paths` reported, `manifests` and the shipped table read into it; or the
-    refusal of a path a stamp can't name."""
+def _unstampable_known(context: CallContext, paths: list[str]) -> list[str]:
+    """The contained name of each of `paths` that a stamp can't name, sorted; a path outside every root is left to
+    the report, which refuses it."""
+    named = (contained_name(path, context) for path in paths)
+    return sorted({found[1] for found in named if found is not None and not stampable(*found)})
+
+
+def _job_of(
+    root: Path, call: CallState, label: str, inputs: tuple[list[str], set[str]], manifests: list[_Manifest]
+) -> _Job | Envelope:
+    """The job's report with every path of the reported `inputs` reported, `manifests` and the shipped table read
+    into it; or the refusal of a known input of `inputs` a stamp can't name."""
+    paths, known = inputs
     job = ToolReport(call.context)
     for path in paths:
         job.reserve_input(path)
-    names = sorted(name for named, name in job.reserved if not stampable(named, name))
+    others = _other_manifests(label, paths, {manifest.path for manifest in manifests})
+    names = _unstampable_known(call.context, sorted({*known, *others, *(item.path for item in manifests)}))
     if names:
         return unstampable(names)
-    others = _other_manifests(root, paths, {manifest.path for manifest in manifests})
-    handed = _handed(root, job, [*manifests, *others])
+    found = (_read_manifest(root, path) for path in others)
+    handed = _handed(root, job, [*manifests, *(item for item in found if isinstance(item, _Manifest))])
     with reporting_packaged(job):
-        scope.shipped()  # the table the job reads, reported to its report before the start
+        scope.shipped()  # the table the job reads, reported to its report and to the call's before the start
     return _Job(job, handed, frozenset({inside(root, TXN_GENERATION)}))
 
 
@@ -400,8 +435,9 @@ def _prepared(call: CallState, root: Path, label: str, version: _Manifest) -> _J
             mismatched, "a cited packet manifest isn't the one the ledger cites, so no job started"
         )
     listed = [f"{bundle}/{name}" for bundle, found in read.items() for name in sorted(found.data["files"])]
-    paths = _reported_paths(root, label, record, listed, bundles)
-    return _job_of(root, call, paths, [version, *read.values()])
+    known = _known_paths(root, record, bundles)
+    paths = _reported_paths(root, label, listed, known)
+    return _job_of(root, call, label, (paths, known), [version, *read.values()])
 
 
 # --- the body's choice ------------------------------------------------------------------------------------------
@@ -437,7 +473,12 @@ def _failed(findings: list[Finding]) -> Envelope:
 def unstampable(names: list[str]) -> Envelope:
     """The refusal of an assessment that read, or would read, the files `names` (contained project paths), whose
     names a provenance stamp can't hold: nothing is credited, so no stamp leaves out a credited file."""
-    findings = [
+    findings = _unstampable_findings(names)
+    return _refused(findings, "an input's name can't be stamped, so nothing is credited", _RENAME, user=True)
+
+
+def _unstampable_findings(names: list[str]) -> list[Finding]:
+    return [
         Finding.model_validate(
             {
                 "code": INPUT_UNSTAMPABLE,
@@ -450,7 +491,10 @@ def unstampable(names: list[str]) -> Envelope:
         )
         for name in names
     ]
-    return _refused(findings, "an input's name can't be stamped, so nothing is credited", _RENAME, user=True)
+
+
+def _dumped(findings: list[Finding]) -> list[dict[str, Any]]:
+    return [found.model_dump(mode="json", exclude_none=True) for found in findings]
 
 
 def _job_unavailable() -> Envelope:
@@ -597,10 +641,13 @@ class _Assessing:
         report = self._job.report
         once = _ReadOnce(report, self._job)
         try:
+            once.settle()
             with _declared_packaged(report), serving(once.open):
                 return self._output()
         except InputNotReserved as error:
             return _unreported(error), _WORKER_FAILED
+        except _Unstampable as error:
+            return _report(_dumped(_unstampable_findings([error.name]))), _WORKER_FAILED
         finally:
             if not once.all_read_to_the_end():
                 report.unstampable = _NOT_ENDED
@@ -610,8 +657,7 @@ class _Assessing:
         try:
             assessment = assess_version(self._root, self._label, self._today())
         except RecordError as failure:
-            findings = [found.model_dump(mode="json", exclude_none=True) for found in failure.findings()]
-            return _report(findings), _WORKER_FAILED
+            return _report(_dumped(failure.findings())), _WORKER_FAILED
         wire = self._make(assessment).to_wire()
         if wire["status"] == EnvelopeStatus.ok.value:
             return json.dumps(wire["payload"]).encode(), 0
@@ -649,28 +695,63 @@ class _Keeping(BufferedIOBase):
             super().close()
 
 
+class _Unstampable(Exception):
+    """The job opened a reported file whose name, `name`, a stamp can't hold: nothing is credited."""
+
+    def __init__(self, name: str) -> None:
+        super().__init__("the job opened a file whose name a provenance stamp can't hold")
+        self.name = name
+
+
 class _ReadOnce:
     """The opener of a job: each file is read through the step interface once. A manifest the start read is served
     from the bytes the start read and handed over, and never opened. A file of up to the text cap that was read to its
     end is served again from the bytes first read, so the record, the inventory and the stamp all name the one
-    reading even when the file changes during the job; a larger file is opened again. A `fresh` file, the record's
-    transaction generation, is opened each time, so a write during the job still shows to the record reader."""
+    reading even when the file changes during the job; a larger file is opened again. A file whose name a stamp can't
+    hold is refused as it is opened (``_Unstampable``), before any byte of it is read.
+
+    A `fresh` file, the record's transaction generation, is opened and read each time, and must hold what it held as
+    the job began (``settle``): a record write during the job is ``record.read_inconsistent``, as the record reader's
+    second pass would read the documents of the first from the kept bytes and could certify a mixture."""
 
     def __init__(self, report: ToolReport, job: _Job) -> None:
         self._report = report
         self._kept: dict[Path, bytes] = dict(job.manifests)
         self._fresh = job.fresh
+        self._first: dict[Path, bytes | None] = {}
         self._opened: list[InputHandle] = []
+
+    def settle(self) -> None:
+        """Take what each fresh file holds as the job begins: its bytes, or None while it is absent."""
+        self._first = {path: self._read(path) if os.path.lexists(path) else None for path in self._fresh}
 
     def open(self, path: Path) -> BufferedIOBase:
         kept = self._kept.get(path)
         if kept is not None:
             return BytesIO(kept)
+        self._refuse_unstampable(path)
+        if path in self._fresh:
+            data = self._read(path)
+            if data != self._first.get(path):
+                raise read_inconsistent()
+            return BytesIO(data)
         handle = self._report.open_reserved(path)
         self._opened.append(handle)
-        if path in self._fresh:
-            return handle
         return _Keeping(handle, lambda data: self._kept.update({path: data}), MAX_TEXT_BYTES)
+
+    def _refuse_unstampable(self, path: Path) -> None:
+        try:
+            found = contained_name(path, self._report.context)
+        except InputOutsideRoots:
+            return  # the report refuses it as it opens it, and keeps the refusal
+        if found is not None and not stampable(*found):
+            raise _Unstampable(found[1])
+
+    def _read(self, path: Path) -> bytes:
+        handle = self._report.open_reserved(path)
+        self._opened.append(handle)
+        with handle:
+            return handle.read(MAX_TEXT_BYTES + 1)
 
     def all_read_to_the_end(self) -> bool:
         return all(handle.read_to_end for handle in self._opened)

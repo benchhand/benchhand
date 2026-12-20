@@ -25,15 +25,16 @@ guideline sets not read, as the recheck stamp does, and the sealed history under
 record-migration flag doesn't reach a tool body yet). It changes nothing.
 
 ``evidence.assess`` runs in the call, or, for a version whose manifest lists over 200 packets or 256 MiB of declared
-and carried bytes, as a job that the call answers ``pending`` (``evidence_job``). The version is resolved once, before the path is
-chosen, and both paths assess it.
+bytes (the files its manifest and each carried check bundle's manifest list), as a job that the call answers
+``pending`` (``evidence_job``). The version is resolved once, before the path is chosen, and both paths assess it.
 
 Every file the call read is reported to the chain (FR-045): the record's, the packet manifests and payloads and the
 ledger, which the readers open through ``storage.inside``, and the shipped service-class table, under the ``package``
 root, by the digest of the bytes its cached load parsed. A call that starts a job reports what it read to resolve the
 job's inputs; the job's own stamp holds what the job read. An assessment in the call that read a file whose name a
 stamp can't hold (a project path with a backslash, which a link can lead to) is refused with
-``evidence.input_unstampable`` and credits nothing, as the job path refuses such a file before the start."""
+``evidence.input_unstampable`` and credits nothing, as the job path refuses such a known input before the start and
+any other such file as the job opens it."""
 
 from __future__ import annotations
 
