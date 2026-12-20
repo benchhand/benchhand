@@ -18,14 +18,18 @@ from typing import Any
 
 import pytest
 from ajv_support import run_ajv
-from benchhand_contracts import violations
+from benchhand_contracts import Envelope, violations
 from benchhand_contracts.validation import ContractValidator
+from benchhand_core.envelope.store import ResultStore
+from benchhand_core.middleware import bounding
 from benchhand_core.middleware.descriptors import (
     DeclaredTool,
     ToolDescriptor,
     check_descriptors,
     defined_flags,
 )
+from benchhand_core.middleware.findings import RESULT_OVER_BOUND as OVER_BOUND
+from benchhand_core.middleware.step import CallContext, Surface
 from benchhand_core.record.profile.questions import QUESTIONS
 from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.checks import check_registry
@@ -428,8 +432,24 @@ GENERIC_ERROR = {
     "findings": [{**ERROR_FINDING, "code": "record.version_unsupported", "pointer": "/record_version"}],
     "next_actions": [],
 }
-# The chain's fallback for a result over its bound keeps the status and the verdict and leaves the payload out.
-CUT_TO_FALLBACK = {key: value for key, value in _ok(ONE_ERROR, "fail").items() if key != "payload"}
+# A check with more findings than a result's bound holds, so its payload alone is over the bound and the chain sends
+# its fallback (spec 011, FR-063).
+MANY_ERRORS = {"verdict": "fail", "findings": [ERROR_FINDING] * 100}
+FALLBACK_BUDGET = 4_096
+
+
+def _real_fallback(verdict: str = "fail") -> dict[str, Any]:
+    """The chain's own fallback for an ok check result over its bound, from the production cut and fallback."""
+    whole = Envelope.model_validate(_ok(MANY_ERRORS, verdict))
+    context = CallContext(
+        project_root=None, session_id="s1", call_id="c1", benchhand_version="0.0.0", surface=Surface.mcp
+    )
+    sent = bounding.bound(
+        whole, context, ResultStore(), tool="project.check_profile", budget=FALLBACK_BUDGET
+    ).to_wire()
+    assert "payload" not in sent and "truncated" in sent, "the cut must send the fallback"
+    assert OVER_BOUND in [finding["code"] for finding in sent["findings"]]
+    return sent
 
 
 @needs_ajv
@@ -440,7 +460,7 @@ CUT_TO_FALLBACK = {key: value for key, value in _ok(ONE_ERROR, "fail").items() i
         (_ok(NO_ERROR, "fail"), _ok(NO_ERROR, "pass")),
         (_ok(ONE_ERROR), _ok(ONE_ERROR, "fail")),
         (_ok(NO_ERROR), _ok(NO_ERROR, "pass")),
-        ({key: value for key, value in CUT_TO_FALLBACK.items() if key != "verdict"}, CUT_TO_FALLBACK),
+        ({key: value for key, value in _real_fallback().items() if key != "verdict"}, _real_fallback()),
     ],
     ids=[
         "pass-over-fail",
@@ -454,10 +474,44 @@ def test_an_ok_check_result_carries_its_payloads_verdict_on_its_envelope(
     mismatch: dict[str, Any], match: dict[str, Any]
 ) -> None:
     """FR-077, spec 008 FR-034: the bundled output schema refuses an ok result whose envelope verdict differs from
-    its payload's, or is left out, in both validators, and still takes the matching result, a result cut to the
-    chain's fallback, which keeps the verdict without the payload, and a generic error."""
-    instances = [mismatch, match, CUT_TO_FALLBACK, GENERIC_ERROR]
+    its payload's, or is left out, in both validators, and still takes the matching result, the chain's real
+    fallback for a result over its bound, which keeps the verdict without the payload, and a generic error."""
+    instances = [mismatch, match, _real_fallback(), GENERIC_ERROR]
     expected = [False, True, True, True]
+
+    assert [
+        _bundle("project.check_profile", "output").is_valid(instance) for instance in instances
+    ] == expected
+    assert _ajv_bundle_verdicts("project.check_profile", "output", instances) == expected
+
+
+def _without_over_bound(result: dict[str, Any]) -> dict[str, Any]:
+    return {**result, "findings": [item for item in result["findings"] if item["code"] != OVER_BOUND]}
+
+
+def _unmarked(result: dict[str, Any]) -> dict[str, Any]:
+    findings = [
+        {**item, "synthetic": False} if item["code"] == OVER_BOUND else item for item in result["findings"]
+    ]
+    return {**result, "findings": findings}
+
+
+@needs_ajv
+def test_an_ok_check_result_without_its_payload_is_refused_unless_it_is_the_chains_fallback() -> None:
+    """FR-077: an ok result that leaves the payload out, as a body does that leaves ``ResultParts.payload`` at its
+    default, can't report a bare verdict. Only the chain's fallback leaves it out, and it carries ``truncated`` and
+    its synthetic ``chain.result.over_bound`` finding; without either it is refused, in both validators."""
+    fallback = _real_fallback()
+    bare = {"status": "ok", **NO_PROVIDER, "findings": [], "next_actions": []}
+    instances = [
+        {**bare, "verdict": "pass"},
+        {**bare, "verdict": "fail"},
+        {key: value for key, value in fallback.items() if key != "truncated"},
+        _without_over_bound(fallback),
+        _unmarked(fallback),
+        fallback,
+    ]
+    expected = [False, False, False, False, False, True]
 
     assert [
         _bundle("project.check_profile", "output").is_valid(instance) for instance in instances

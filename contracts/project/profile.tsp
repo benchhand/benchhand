@@ -259,13 +259,30 @@ model ProfileQuestionField {
   reason?: ProfileNotApplicable;
 }
 
-/** The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck. Its x-tool-result rule holds an ok result to an envelope verdict, equal to the payload's verdict when the payload is there; a result cut to its fallback keeps the verdict and leaves the payload out */
+/** The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck. Its x-tool-result rule holds an ok result to an envelope verdict, equal to the payload's verdict when the payload is there, and to its payload, unless the result is the chain's fallback for a result over its bound: that keeps the verdict and leaves the payload out, and carries truncated and the fallback's synthetic chain.result.over_bound finding */
 @extension(
   "x-tool-result",
   #{
     `if`: #{ properties: #{ status: #{ `const`: "ok" } } },
     then: #{
       required: #["verdict"],
+      anyOf: #[
+        #{ required: #["payload"] },
+        #{
+          required: #["truncated", "findings"],
+          properties: #{
+            findings: #{
+              contains: #{
+                required: #["code", "synthetic"],
+                properties: #{
+                  code: #{ `const`: "chain.result.over_bound" },
+                  synthetic: #{ `const`: true },
+                },
+              },
+            },
+          },
+        }
+      ],
       allOf: #[
         #{
           `if`: #{

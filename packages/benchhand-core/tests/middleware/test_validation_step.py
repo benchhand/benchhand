@@ -37,6 +37,7 @@ from benchhand_contracts.models.tool.descriptor_schema import (
 )
 from benchhand_contracts.models.version.parts_schema import VersionPartsPayload
 from benchhand_contracts.models.version.seal_schema import VersionSealPayload
+from benchhand_core.envelope.store import ResultStore
 from benchhand_core.middleware import (
     BoundTool,
     CallContext,
@@ -723,6 +724,38 @@ def test_a_check_profile_result_whose_envelope_verdict_is_not_its_payloads_is_wi
         assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
     else:
         assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+@pytest.mark.parametrize("verdict", [Verdict.pass_, Verdict.fail], ids=["pass", "fail"])
+def test_a_check_profile_ok_result_without_its_payload_is_withheld(tools: Tools, verdict: Verdict) -> None:
+    """project/profile's x-tool-result rule: a body that leaves the payload out, as ``ResultParts.payload``'s
+    default does, can't report a bare verdict, so outbound validation withholds it."""
+    output = tools.registered.schemas(CHECK_PROFILE_TOOL).output_schema
+    tools.bodies.result[CHECK_PROFILE_TOOL] = ok().model_copy(update={"verdict": verdict})
+
+    result = tools.call(CHECK_PROFILE_TOOL, encoded({}))
+
+    assert len(tools.bodies.calls) == 1
+    assert (result.status, result.verdict, result.payload) == (EnvelopeStatus.error, None, None)
+    assert [f.code for f in result.findings] == [findings.VALIDATION_RESULT_INVALID]
+    assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
+
+
+def test_a_check_profile_result_over_its_bound_is_sent_as_the_chains_fallback(tools: Tools) -> None:
+    """The one ok result that leaves the payload out is the chain's fallback, which the rule takes: the chain
+    checks the fallback it sends and sends it, with the verdict, ``truncated`` and ``chain.result.over_bound``."""
+    output = tools.registered.schemas(CHECK_PROFILE_TOOL).output_schema
+    many = {**FAILING_CHECK, "findings": FAILING_CHECK["findings"] * 100}
+    tools.bodies.result[CHECK_PROFILE_TOOL] = ok(many).model_copy(update={"verdict": Verdict.fail})
+    slots = ChainSlots(stage_check=AnyStage(), store=ResultStore(), result_bound=8_192)
+
+    result = tools.registered.chain(slots).call(CHECK_PROFILE_TOOL, encoded({}), context())
+
+    assert (result.status, result.verdict, result.payload) == (EnvelopeStatus.ok, Verdict.fail, None)
+    assert result.truncated is not None
+    assert findings.RESULT_OVER_BOUND in [f.code for f in result.findings]
+    assert findings.VALIDATION_RESULT_INVALID not in [f.code for f in result.findings]
     assert violations(output["$id"], result.to_wire(), registry=_registry_of(output)) == []
 
 

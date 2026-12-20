@@ -185,6 +185,37 @@
         "required": [
           "verdict"
         ],
+        "anyOf": [
+          {
+            "required": [
+              "payload"
+            ]
+          },
+          {
+            "required": [
+              "truncated",
+              "findings"
+            ],
+            "properties": {
+              "findings": {
+                "contains": {
+                  "required": [
+                    "code",
+                    "synthetic"
+                  ],
+                  "properties": {
+                    "code": {
+                      "const": "chain.result.over_bound"
+                    },
+                    "synthetic": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ],
         "allOf": [
           {
             "if": {
