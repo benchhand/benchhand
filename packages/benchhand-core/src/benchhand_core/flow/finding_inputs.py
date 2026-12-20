@@ -11,12 +11,13 @@ sealed manifest. A finding on an assembly operation reads the operation as the v
 with the sealed `source_sha256` of each part it names, `part`, `into` and each entry of `closes`, as the assembly
 checker resolves them, each resolved to one occurrence (`Inventory.resolve`): an `@` name an explicit occurrence, a
 bare PN its one occurrence. An operation that names a sub-build, or a part that doesn't resolve, has no digest: the
-sealed record states no inputs it could be checked against, so its count is absent. A subject that names both a PN
-and an operation is judged on the operation, and has no digest unless the operation names that PN, never on the PN
-alone (lead ruling 3 on review fix7 of PR #782).
+sealed record states no inputs it could be checked against, so its count is absent. Nor has an operation the sealed
+record's operation list doesn't hold: the finding names an operation, so the whole design never stands in for it
+(review fix8 of PR #782, rule 2). A subject that names both a PN and an operation is judged on the operation, and has
+no digest unless the operation names that PN, never on the PN alone (lead ruling 3 on review fix7 of PR #782).
 
-Any other subject, or an operation the sealed record's operation list doesn't hold, depends on the whole design,
-and nothing sealed states which of its files the run read: the staged build's `inputs` are every record file,
+Any other subject, one that names no operation and no PN, depends on the whole design, and nothing sealed states
+which of its files the run read: the staged build's `inputs` are every record file,
 which the seal requires (`storage.seal`), so workflow state such as the stage, the dispositions, the evidence
 ledger or a selection refresh would count as a change. Such a finding's digest is that of its run's explicitly
 recorded inputs only, and None when the run records none (lead ruling on review fix6 of PR #782, rule 5).
@@ -31,13 +32,18 @@ finding's count absent until a run that reads ends its attempts (`routing.count_
 unchanged rerun nor as another attempt.
 
 `attempts_by_version` counts, over every version in `history` in order, the runs on changed inputs
-(`routing.AttemptCounter`) and gives each version's count by `FindingRef`. A stale check bundle drops only its own
-run: the version's verified packets still count, a pass among them ending its run's attempts, and a finding whose
-attempts rest on the stale run has no count until that run ends them on a version that reads. A stale version gets
-no counts of its own, as `version_findings` gives it no findings. `read_history` gives no history when the
-project's labels can't all be listed, so no count spans a version it can't see, and a listed label whose version
-doesn't read, such as a claim whose manifest is gone, stays in the history with no run read, so no count spans it
-either (lead ruling 2 on review fix7 of PR #782).
+(`routing.AttemptCounter`) and gives each version's count by `FindingRef`. A run is its check bundle's folder and the
+check id its verified manifest records (`Packet.check`), so two checks never share a streak. A packet whose manifest
+records no check id can't be told from another check's, so its folder is unread on its version, and its findings'
+counts, and those of every check of that folder, are absent until a run that reads ends them (review fix8 of PR #782,
+rule 4). A partial packet, `complete: false`, ends no streak of an obligation it gives no outcome or finding for:
+that streak's count is absent instead (rule 5). A stale check bundle drops only its own run: the version's verified
+packets still count, a pass among them ending its run's attempts, and a finding whose attempts rest on the stale run
+has no count until that run ends them on a version that reads. A stale version's verified packets get their counts
+too, so the owner's question about one of their findings never rests on whether the version's findings can all be
+given (rule 3). `read_history` gives no history when the project's labels can't all be listed, so no count spans a
+version it can't see, and every listed label whose version doesn't read, such as a claim that is truncated or whose
+manifest or folder is gone, stays in the history with no run read, so no count spans it either (rule 1).
 """
 
 from __future__ import annotations
@@ -52,12 +58,13 @@ from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Outcome
 
-from benchhand_core.flow.activation import SealedVersion, read_sealed_version, sealed_refusal, sealed_version
+from benchhand_core.flow.activation import SealedVersion, read_sealed_version, sealed_version
 from benchhand_core.flow.routing import (
     AttemptCounter,
     FindingKey,
     FindingObservation,
     FindingRef,
+    RunId,
     VersionObservation,
 )
 from benchhand_core.record.evidence.built import BundleKind, Packet
@@ -66,7 +73,6 @@ from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import Occurrence
 from benchhand_core.storage.labels import taken_labels
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.storage.parts import NOT_SEALED
 
 __all__ = [
     "Assembly",
@@ -140,17 +146,14 @@ def _operation_names(operation: Mapping[str, Any]) -> list[str] | None:
 
 
 def _operation_inputs(seal: Seal, operation: str) -> Any:
-    """The operation as the sealed record states it and the sha256 of the parts it names, None when the sealed
-    record's operation list holds no such operation, and `_UNKNOWN` when the parts or the record don't read, its
-    operations are unknown, or a name it holds, `closes` among them, doesn't resolve to a part with a sealed source
-    sha256."""
+    """The operation as the sealed record states it and the sha256 of the parts it names; `_UNKNOWN` when the parts
+    or the record don't read, its operations are unknown, its operation list holds no such operation, or a name the
+    operation holds, `closes` among them, doesn't resolve to a part with a sealed source sha256."""
     assembly = seal.assembly()
     if assembly is None or seal.parts is None:
         return _UNKNOWN
     found = assembly.operations.get(operation)
-    if found is None:
-        return None
-    names = _operation_names(found)
+    names = None if found is None else _operation_names(found)
     if names is None:
         return _UNKNOWN
     pns = [assembly.resolve(name) for name in names]
@@ -198,8 +201,13 @@ def finding_inputs_sha256(
 
 
 def _run(packet: Packet) -> str:
-    """The run a packet is of across versions: the check's folder name."""
+    """The bundle a packet's run is of across versions: the check's folder name."""
     return packet.bundle.rsplit("/", 1)[-1]
+
+
+def _stream(packet: Packet) -> RunId:
+    """The run a packet is of across versions: its folder and the check id its verified manifest records."""
+    return _run(packet), packet.check
 
 
 def _subject_text(subject: Mapping[str, Any]) -> str:
@@ -207,16 +215,41 @@ def _subject_text(subject: Mapping[str, Any]) -> str:
 
 
 def _observed(seal: Seal, packet: Packet) -> list[tuple[FindingRef, FindingObservation]]:
-    """Each finding of `packet` with its key on the version and what it observes."""
+    """Each finding of `packet` with its key on the version and what it observes. A packet whose manifest records
+    no check id gives no digest: its run can't be told from another check's."""
     dependencies = packet.data.get("dependencies") or {}
     found = []
     for finding in packet.data.get("findings", []):
         subject = finding.get("subject") or {}
-        key = FindingKey(_run(packet), finding["code"], _subject_text(subject))
-        digest = finding_inputs_sha256(seal, dependencies, subject, packet.inputs)
-        observation = FindingObservation(key, Outcome(finding["outcome"]), digest)
+        key = FindingKey(_run(packet), finding["code"], _subject_text(subject), packet.check)
+        digest = None
+        if packet.check is not None:
+            digest = finding_inputs_sha256(seal, dependencies, subject, packet.inputs)
+        observation = FindingObservation(key, Outcome(finding["outcome"]), digest, finding.get("obligation"))
         found.append(((packet.bundle, packet.manifest_sha256, finding["id"]), observation))
     return found
+
+
+def _covered(packet: Packet) -> frozenset[str]:
+    """The obligations `packet` gives a result for: an outcome or a finding."""
+    outcomes = [entry.get("obligation") for entry in packet.data.get("outcomes", [])]
+    findings = [entry.get("obligation") for entry in packet.data.get("findings", [])]
+    return frozenset(str(name) for name in (*outcomes, *findings) if name is not None)
+
+
+def _observation(
+    sealed: SealedVersion, pairs: list[tuple[FindingRef, FindingObservation]]
+) -> VersionObservation:
+    """What the counter reads of `sealed`: its packets' runs and findings, its partial runs' covered obligations,
+    and its unread runs, a stale bundle's or one whose manifest records no check id among them."""
+    unread = _unread(sealed)
+    if unread is not None:
+        unread |= {_run(packet) for packet in sealed.packets if packet.check is None}
+    partial = {
+        _stream(packet): _covered(packet) for packet in sealed.packets if packet.data.get("complete") is False
+    }
+    runs = frozenset(_stream(packet) for packet in sealed.packets)
+    return VersionObservation(runs, tuple(obs for _, obs in pairs), unread, partial)
 
 
 def _seal(sealed: SealedVersion, read: Callable[[], SealedDesign]) -> Seal:
@@ -253,8 +286,8 @@ def attempts_by_version(
     order (`routing.AttemptCounter`), reading each version once; none when the history isn't known whole (None,
     `read_history`). `designs` reads what the verified record snapshot of a version gives the digests by label
     (`sealed_designs`). A finding that isn't failing or unknown, or whose count rests on a run that didn't read or
-    on an unknown digest, has no entry. A version with a stale check bundle gets no entry, but its verified packets
-    still count."""
+    on an unknown digest, has no entry. A version with a stale check bundle gets the entries of its verified
+    packets, which still count, and give their own counts."""
     if history is None:
         return {}
     counter = AttemptCounter()
@@ -263,10 +296,8 @@ def attempts_by_version(
         sealed = history[label]
         seal = _seal(sealed, partial(designs, label))
         pairs = [pair for packet in sealed.packets for pair in _observed(seal, packet)]
-        runs = frozenset(_run(packet) for packet in sealed.packets)
-        observed = VersionObservation(runs, tuple(obs for _, obs in pairs), _unread(sealed))
-        counts = counter.observe(observed)
-        if not sealed.stale and sealed.version.manifest_sha256 is not None:
+        counts = counter.observe(_observation(sealed, pairs))
+        if sealed.version.manifest_sha256 is not None:
             found[label] = {ref: counts[obs.key] for ref, obs in pairs if obs.key in counts}
     return found
 
@@ -304,13 +335,11 @@ def _sealed_assembly(side: Side) -> Assembly | None:
     return Assembly({op.id: as_json(op) for op in listed}, resolve)
 
 
-def _unread_version(root: Path, record: Record, label: str, *, legacy_record: bool) -> SealedVersion | None:
+def _unread_version(label: str) -> SealedVersion:
     """What the history holds for `label`, which the project lists but whose version doesn't read as the gates read
-    one: None only when spec 003's reader confirms no version is sealed under it (`version.not_sealed`); else, as
-    for a claim whose manifest is gone, a version none of whose runs read, so no count spans it."""
-    refused = sealed_refusal(root, record, label, legacy_record=legacy_record)
-    if refused and all(found.code == NOT_SEALED for found in refused):
-        return None
+    one: a version none of whose runs read, so no count spans it. A claim that doesn't parse, a folder or manifest
+    that is gone, or a folder no version was sealed in all leave it so: the label was taken, and nothing tells
+    whether a run on it gave or ended a finding (review fix8 of PR #782, rule 1)."""
     return sealed_version(label, None, (), frozenset(BundleKind))
 
 
@@ -318,10 +347,10 @@ def read_history(
     root: Path, record: Record, sealed: Mapping[str, SealedVersion], *, legacy_record: bool = False
 ) -> dict[str, SealedVersion] | None:
     """Every sealed version of the project at `root`, by label: `sealed` as given, and each other label the project
-    holds read as the gates read one. Only a label that spec 003's reader confirms holds no sealed version is left
-    out; one that is listed but doesn't read, such as a claim whose manifest is gone, stays in with no run read
-    (`_unread_version`), so no count spans it. None when the labels can't all be listed, even after some were, so
-    no count spans a version that can't be seen."""
+    holds read as the gates read one. Each listed label whose version doesn't read, such as one whose claim is
+    truncated or whose manifest or folder is gone, stays in with no run read (`_unread_version`), so no count spans
+    it. None when the labels can't all be listed, even after some were, so no count spans a version that can't be
+    seen."""
     try:
         labels = set(taken_labels(ProjectLayout(root, legacy_record=legacy_record)))
     except OSError:
@@ -329,8 +358,5 @@ def read_history(
     history = dict(sealed)
     for label in sorted(labels - sealed.keys()):
         found = read_sealed_version(root, record, label, legacy_record=legacy_record)
-        if found is None:
-            found = _unread_version(root, record, label, legacy_record=legacy_record)
-        if found is not None:
-            history[label] = found
+        history[label] = _unread_version(label) if found is None else found
     return history

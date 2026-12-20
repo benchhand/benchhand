@@ -1406,8 +1406,8 @@
 
 - id: S001-FR-070
   kind: cited
-  test: packages/benchhand-core/tests/flow/test_activation_facts.py::test_a_finding_goes_to_chat_after_k_attempts_on_changed_inputs
-  bound_sha256: 464752c74811e976056c469328f24838bc93c91225b3f9b6fce11e2e0790677a
+  test: packages/benchhand-core/tests/flow/test_escalation_regressions.py::test_the_count_and_the_owners_question_on_the_production_path
+  bound_sha256: ee0b3fc49b4d1ad7ac2842c294573513c480e3115a6cf16f7471af23250799a1
 
 - id: S001-FR-071
   kind: cited

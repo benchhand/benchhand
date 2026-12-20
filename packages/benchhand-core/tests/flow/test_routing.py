@@ -66,7 +66,8 @@ def _seen(
     *findings: tuple[FindingKey, str | None], runs: tuple[str, ...] = (), outcome: Outcome = Outcome.unknown
 ):
     return VersionObservation(
-        frozenset(runs), tuple(FindingObservation(key, outcome, digest) for key, digest in findings)
+        frozenset((run, None) for run in runs),
+        tuple(FindingObservation(key, outcome, digest) for key, digest in findings),
     )
 
 
@@ -149,7 +150,9 @@ def _observed(bundles: tuple[Bundle, ...]) -> VersionObservation:
         for bundle in live
         for found in bundle.findings
     )
-    return VersionObservation(frozenset(bundle.kind for bundle in live if not bundle.findings), findings)
+    return VersionObservation(
+        frozenset((bundle.kind, None) for bundle in live if not bundle.findings), findings
+    )
 
 
 def _against_the_replay(
@@ -410,7 +413,7 @@ def test_an_unread_run_withholds_a_finding_it_first_gives_later() -> None:
 
 
 def test_another_runs_unread_bundle_leaves_the_count() -> None:
-    other = VersionObservation(frozenset({_ACCESS.run}), (), frozenset({"checks/static"}))
+    other = VersionObservation(frozenset({_ACCESS.stream}), (), frozenset({"checks/static"}))
     assert count_attempts([_seen((_ACCESS, _INPUTS)), other, _seen((_ACCESS, _CHANGED))]) == {_ACCESS: 1}
     assert count_attempts(
         [_seen((_ACCESS, _INPUTS)), _unread("checks/static"), _seen((_ACCESS, _CHANGED))]
@@ -423,3 +426,48 @@ def test_a_version_none_of_whose_runs_read_withholds_every_count() -> None:
 
     assert count_attempts([_seen((_ACCESS, _INPUTS)), nothing, _seen((_ACCESS, _CHANGED))]) == {}
     assert count_attempts([nothing, ended, _seen((_ACCESS, _CHANGED))]) == {_ACCESS: 1}
+
+
+def test_two_checks_of_one_bundle_keep_their_own_streaks() -> None:
+    # Review fix8 of PR #782, rule 4: fea.all_cases and fea.stale_cases match one bundle identity, so a streak is
+    # keyed by the check its run ran as too. Neither check's run adds to the other's count, nor ends it.
+    every = FindingKey("case-1", "fea.stress", "PN=LMP-0001", "fea.all_cases")
+    stale = FindingKey("case-1", "fea.stress", "PN=LMP-0001", "fea.stale_cases")
+    first = _seen((every, _INPUTS), outcome=Outcome.fail)
+    other = _seen((stale, _CHANGED), outcome=Outcome.fail)
+    again = _seen((every, _CHANGED), outcome=Outcome.fail)
+    other_ran = VersionObservation(frozenset({stale.stream}), ())
+    own_ran = VersionObservation(frozenset({every.stream}), ())
+
+    assert count_attempts([first, other]) == {stale: 1}
+    assert count_attempts([first, other, again]) == {every: 2}
+    assert count_attempts([first, other_ran, again]) == {every: 2}
+    assert count_attempts([first, own_ran, again]) == {every: 1}
+
+
+def test_a_stale_bundle_withholds_the_count_of_every_check_of_that_bundle() -> None:
+    # Review fix8 of PR #782, rule 4: a stale bundle names no check, so it may have been either one's run.
+    every = FindingKey("case-1", "fea.stress", "PN=LMP-0001", "fea.all_cases")
+
+    assert count_attempts([_unread("case-1"), _seen((every, _INPUTS), outcome=Outcome.fail)]) == {}
+
+
+def test_a_partial_run_ends_only_the_streaks_of_the_obligations_it_gave_a_result_for() -> None:
+    # Review fix8 of PR #782, rule 5: a partial run that gives no result for the finding's obligation neither
+    # ends nor counts its streak, so its count is absent until a run that establishes the result ends it.
+    def fail(digest: str) -> VersionObservation:
+        return VersionObservation(
+            frozenset(), (FindingObservation(_ACCESS, Outcome.fail, digest, "op-1.access"),)
+        )
+
+    def partial(*covered: str) -> VersionObservation:
+        return VersionObservation(
+            frozenset({_ACCESS.stream}), (), partial={_ACCESS.stream: frozenset(covered)}
+        )
+
+    assert count_attempts([fail(_INPUTS), partial(), fail(_CHANGED)]) == {}
+    assert count_attempts([fail(_INPUTS), partial("other.obligation"), fail(_CHANGED)]) == {}
+    assert count_attempts([fail(_INPUTS), partial("op-1.access"), fail(_CHANGED)]) == {_ACCESS: 1}
+    assert count_attempts([fail(_INPUTS), partial(), _seen(runs=(_ACCESS.run,)), fail(_CHANGED)]) == {
+        _ACCESS: 1
+    }

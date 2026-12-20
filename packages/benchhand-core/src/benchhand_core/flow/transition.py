@@ -165,6 +165,7 @@ from benchhand_core.flow.gates import (
 from benchhand_core.flow.interval_credit import credits_intervals
 from benchhand_core.flow.item_states import ItemStates, Selector, current_item_states, item_states
 from benchhand_core.flow.items import Membership
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.merge import GateStepCheck, check_gate_step
 from benchhand_core.flow.next_actions import (
@@ -302,8 +303,8 @@ class FlowResult:
 @dataclass
 class TransitionState:
     """The one argument of every step function (research R9). The caller fills what the project gives: the write
-    boundary, the loaded flow, the CEL host, the date, the late-fact reader and whether the record is a legacy one
-    (the sealed history lies under hw/). `transition` copies it for the call, and the steps fill the rest: the
+    boundary, the loaded flow, the CEL host, the date, the late-fact reader, whether the record is a legacy one
+    (the sealed history lies under hw/) and the project's resolved flow limits. `transition` copies it for the call, and the steps fill the rest: the
     call's `to`, `version` and `request`, then what they derive. The caller's own object is never changed."""
 
     boundary: WriteBoundary
@@ -315,6 +316,9 @@ class TransitionState:
     # Spec 013's selection refresh of the project, `SelectionRefresh(root, clock).refresh`: it runs after a
     # committed advance, under the project lock it takes itself (FR-055). None runs none.
     refresh: Callable[[], RefreshPlan] | None = None
+    # The project's resolved flow limits (`FlowLimits.of` over spec 009's `resolve_limits`): K of FR-070 is its
+    # `escalate_after_attempts`, the value the project's benchhand.toml sets, or the default.
+    limits: FlowLimits = DEFAULT_LIMITS
     to: Stage | None = None
     version: str | None = None
     request: TransitionRequest = field(default_factory=TransitionRequest)
@@ -583,7 +587,15 @@ def _load(call: TransitionState) -> FlowResult | None:
     call.states = _item_states(call, root, read.record)
     if call.profile is None:
         call.profile = open_profile_findings(root)
-    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
+    inputs = GateInputs(
+        call.flow,
+        read.record,
+        loaded.policy,
+        call.facts,
+        call.states,
+        profile=call.profile,
+        limits=call.limits,
+    )
     call.policy, call.notes = loaded.policy, loaded.findings
     call.sealed = routed_versions(inputs, sealed, _attempts(call, root, read.record, sealed))
     call.read_stage = read.record.product.flow.stage
@@ -596,7 +608,9 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
+    inputs = GateInputs(
+        call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call), limits=call.limits
+    )
     call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
@@ -1655,7 +1669,9 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
+    inputs = GateInputs(
+        call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call), limits=call.limits
+    )
     return gate_context(inputs, call.cel, call.sealed).gates
 
 

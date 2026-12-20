@@ -24,7 +24,7 @@ import yaml
 from benchhand_contracts.models.config.benchhand_schema import FlowSettings
 from benchhand_contracts.models.config.limits_schema import LimitUnit
 
-from benchhand_core.config.limits import LimitEntry
+from benchhand_core.config.limits import LimitEntry, ResolvedLimits
 from benchhand_core.flow.definition import LoadIssue
 from benchhand_core.flow.findings import (
     ALIAS_NOT_ALLOWED,
@@ -78,6 +78,17 @@ class FlowLimits:
     def ceiling(cls, name: str) -> int:
         """The ceiling of the limit `flow.<name>`, from its registry entry (ADR-0024, decision 7)."""
         return _BY_FIELD[name].ceiling
+
+    @classmethod
+    def of(cls, resolved: ResolvedLimits) -> FlowLimits:
+        """The flow limits `resolved` gives (spec 009's `resolve_limits`): the user's file, the project's file or
+        ``--limit`` over each default. A limit it doesn't hold keeps its default."""
+        values = {
+            name: resolved.values[entry.name].value
+            for name, entry in _BY_FIELD.items()
+            if entry.name in resolved.values
+        }
+        return cls(**values)
 
 
 DEFAULT_LIMITS = FlowLimits()

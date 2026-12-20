@@ -27,12 +27,14 @@ class Packet:
     manifest.json (what a finding disposition cites) and its result.json, which met the
     manufacturing-check-result contract. `inputs` is the sha256 of each other input the run read, by its
     project-relative path, as the bundle's verified manifest records it (`BundleManifest.inputs`); empty when it
-    records none."""
+    records none. `check` is the check id the run ran as, as the verified manifest records it
+    (`BundleManifest.check`); None when it records none."""
 
     bundle: str
     manifest_sha256: str
     data: Mapping[str, Any]
     inputs: Mapping[str, str] = field(default_factory=dict)
+    check: str | None = None
 
 
 # The folder name of a version's full check bundle, hw/checks/<V>/full.

@@ -95,7 +95,6 @@ def test_the_digest_is_the_replays_fingerprint(
 _WHOLE = [
     pytest.param({"product": True}, id="the-product"),
     pytest.param({"interface": "IF-001"}, id="an-interface"),
-    pytest.param({"assembly_operation": "gone"}, id="a-missing-operation"),
 ]
 
 
@@ -207,6 +206,8 @@ def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_o
         pytest.param(
             _seal(), {"PN": _PART, "assembly_operation": "gone"}, id="part-with-a-missing-operation"
         ),
+        # Review fix8 of PR #782, rule 2: an operation the sealed list lacks is unknown, never the whole design.
+        pytest.param(_seal(), {"assembly_operation": "gone"}, id="a-missing-operation"),
     ],
 )
 def test_a_digest_that_cannot_be_derived_is_none(seal: Seal, subject: dict[str, Any]) -> None:

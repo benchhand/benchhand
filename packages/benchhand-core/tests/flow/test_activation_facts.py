@@ -551,24 +551,30 @@ def _rerun(  # noqa: PLR0913 - each way a case's seal differs is its own argumen
     subject: dict[str, Any] | None = None,
     inputs: dict[str, str] | None = None,
     stale: str | None = None,
+    check: str | None = "route",
 ) -> None:
     """`label` sealed with the route check, which gives the outcome `outcome` and its finding on a fail, against the
-    design as it stands now. The finding is on `subject`, the part by default, and the bundle's manifest records
-    `inputs` as the run's other inputs. `stale` names another carried check, which passes, whose result is changed
-    after its seal."""
+    design as it stands now; `partial` is a run that covered none of its expected obligations (`complete: false`),
+    with no outcome and no finding. The finding is on `subject`, the part by default, and the bundle's manifest
+    records `inputs` as the run's other inputs and `check` as the check id its run ran as, none when it is None.
+    `stale` names another carried check, which passes, whose result is changed after its seal."""
     sha = build(root, label, carried=("route",) if stale is None else ("route", stale))
     bundle = root / ".benchhand/sealed/checks" / label / "route"
     bundle.mkdir(parents=True)
     finding = ROUTE_FAIL if subject is None else {**ROUTE_FAIL, "subject": subject}
-    data = packet(root, {ROUTE: outcome}, findings=[finding] if outcome == "fail" else [])
+    if outcome == "partial":
+        data = {**packet(root, {ROUTE: "unknown"}), "outcomes": [], "complete": False, "result": "unknown"}
+    else:
+        data = packet(root, {ROUTE: outcome}, findings=[finding] if outcome == "fail" else [])
     (bundle / "result.json").write_text(json.dumps(data), encoding="utf-8")
-    seal_check(bundle, version_manifest_sha256=sha, **({} if inputs is None else {"inputs": inputs}))
+    fields = ({} if check is None else {"check": check}) | ({} if inputs is None else {"inputs": inputs})
+    seal_check(bundle, version_manifest_sha256=sha, **fields)
     if stale is not None:
         other = bundle.parent / stale
         other.mkdir()
         result = other / "result.json"
         result.write_text(json.dumps(packet(root, {ROUTE: "pass"})), encoding="utf-8")
-        seal_check(other, version_manifest_sha256=sha)
+        seal_check(other, version_manifest_sha256=sha, check=stale)
         result.write_text(result.read_text(encoding="utf-8") + "\n", encoding="utf-8")
 
 
@@ -756,7 +762,6 @@ def test_a_run_that_passes_ends_the_attempts(lamp_arm: Path, hybrid_flow: Loaded
     [
         pytest.param({"product": True}, id="the-product"),
         pytest.param({"interface": "IF-001"}, id="an-interface"),
-        pytest.param({"assembly_operation": "gone"}, id="a-missing-operation"),
     ],
 )
 def test_a_rerun_on_an_unchanged_design_is_not_an_attempt_on_another_seal(

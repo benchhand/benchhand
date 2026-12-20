@@ -323,6 +323,12 @@ def _misplaced(data: Mapping[str, Any], bundle: str, version: str) -> str | None
     return f"stale: its {MANIFEST} records another {' and '.join(wrong)} than the carried check it stands for"
 
 
+def _recorded_check(data: Mapping[str, Any]) -> str | None:
+    """The check id a bundle's manifest `data` records its run ran as, None when it records none."""
+    check = data.get("check")
+    return check if isinstance(check, str) else None
+
+
 def _result_bytes(tree: FileReader, bundle: str) -> tuple[bytes | None, str | None]:
     """The bytes of a sealed check bundle's result.json, read once through the text cap, or why it does not read
     (an OSError, a file past the text cap included). A refused path raises its LegacyPathRefusedError."""
@@ -567,7 +573,8 @@ def _collect_sealed(
     if refusal is not None:
         found.refuse(refusal, DigestRefusal.MALFORMED)
         return
-    found.packets.append(Packet(bundle, manifest.sha256, data, dict(manifest.data.get("inputs") or {})))
+    inputs = dict(manifest.data.get("inputs") or {})
+    found.packets.append(Packet(bundle, manifest.sha256, data, inputs, _recorded_check(manifest.data)))
 
 
 def _collect(

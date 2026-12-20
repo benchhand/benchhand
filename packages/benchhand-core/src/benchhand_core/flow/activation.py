@@ -73,10 +73,11 @@ from benchhand_core.flow.gates import (
 )
 from benchhand_core.flow.interval_credit import accepted_interval_version
 from benchhand_core.flow.item_states import ItemStates
+from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
-from benchhand_core.flow.routing import FindingRef
+from benchhand_core.flow.routing import FindingRef, RoutedFindings
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.record.evidence.assess import replacement_evidence
@@ -513,6 +514,8 @@ class GateInputs:
     which no commitment is current and its staleness is unknown."""
     profile: tuple[Finding, ...] = field(kw_only=True)
     """The open findings of spec 005's profile check of the project (`open_profile_findings`, FR-059)."""
+    limits: FlowLimits = field(default=DEFAULT_LIMITS, kw_only=True)
+    """The project's resolved flow limits, whose `escalate_after_attempts` is K of FR-070 (`FlowLimits.of`)."""
 
 
 @dataclass(frozen=True)
@@ -619,22 +622,23 @@ def routed_versions(
     sealed: Mapping[str, SealedVersion],
     attempts: Mapping[str, Mapping[FindingRef, int]],
 ) -> dict[str, SealedVersion]:
-    """`sealed` with the routed findings of each version whose check bundles all read (FR-070), each with its
-    `attempts` from `attempts` (`finding_inputs.attempts_by_version`) and the ones that go to chat for the owner
-    (`SealedVersion.escalated`). A version with a stale bundle keeps `findings` absent."""
-    readable = {label: version.packets for label, version in sealed.items() if not version.stale}
+    """`sealed` with the routed findings of each version (FR-070), each with its `attempts` from `attempts`
+    (`finding_inputs.attempts_by_version`) and the ones that go to chat for the owner (`SealedVersion.escalated`),
+    K being the project's (`GateInputs.limits`). A version with a stale bundle keeps `findings` absent, as its
+    findings aren't all known, but the findings of its verified packets still go to chat, so a stale bundle of
+    another check never keeps one from the owner (review fix8 of PR #782, rule 3)."""
+    packets = {label: version.packets for label, version in sealed.items()}
     replacements = {label: version.replacements for label, version in sealed.items()}
-    routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements, attempts)
-    return {
-        label: replace(
-            version,
-            version=version.version.model_copy(update={"findings": routed[label].findings}),
-            escalated=routed[label].escalated,
-        )
-        if label in routed
-        else version
-        for label, version in sealed.items()
-    }
+    routed = version_findings(inputs.flow.flow, inputs.record, packets, replacements, attempts, inputs.limits)
+    return {label: _routed(version, routed[label]) for label, version in sealed.items()}
+
+
+def _routed(version: SealedVersion, routed: RoutedFindings) -> SealedVersion:
+    """`version` with its owner's questions, and its routed findings when its check bundles all read."""
+    if version.stale:
+        return replace(version, escalated=routed.escalated)
+    facts = version.version.model_copy(update={"findings": routed.findings})
+    return replace(version, version=facts, escalated=routed.escalated)
 
 
 def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
