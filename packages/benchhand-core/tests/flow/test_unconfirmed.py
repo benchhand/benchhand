@@ -24,9 +24,13 @@ from benchhand_contracts.models.record.decision_schema import (
     Approval,
     Channel,
     CommitmentKind,
+    DesignDecision,
     GateDecision,
+    MigratedGate,
+    RecheckScope,
     RemovedItem,
     Status,
+    Status1,
 )
 from benchhand_contracts.models.record.product_schema import Commitment
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
@@ -330,6 +334,41 @@ def test_a_confirms_on_a_design_decision_that_isnt_accepted_confirms_nothing(
     _put(root, "DR-099-design-decision-that-confirms.md", text)
 
     assert [m[0] for m in _migrated(root)] == ["DR-011", "DR-024", "DR-037"]
+
+
+# The flow engine's recheck scope, which makes a decision audit only (spec 013, FR-043; bhn-mol-g7o.18 r1). The
+# record rules refuse it beside confirms or migrated_gate (decision.recheck_exclusive) on every write and in
+# validation, so these cases add the decision to the record in process: the reader must give it no credit even when
+# those rules are bypassed.
+RECHECK = RecheckScope(from_=Stage.layout, to=Stage.specify, impact="c" * 64)
+
+
+def _with_design(record: Record, **fields: Any) -> Record:
+    front = DesignDecision(
+        id="DR-099", kind="design", title="Recheck from specify (was layout)", date="2026-12-11",
+        status=Status1.accepted, decision_makers=["benchhand flow engine"], recheck=RECHECK, **fields,
+    )  # fmt: skip
+    record.decisions["DR-099"] = Decision(slug="recheck-threshold", front=front, body="Audit only.\n")
+    return record
+
+
+def test_a_confirms_on_an_accepted_recheck_decision_confirms_nothing(prototype_migrated: Path) -> None:
+    root = prototype_migrated
+    record = _with_design(_record(root), confirms=["DR-024"])
+
+    found = current_unconfirmed_items(root, record)
+
+    assert [m.id for m in found.migrated_decisions] == ["DR-011", "DR-024", "DR-037"]
+
+
+def test_an_accepted_recheck_decision_with_a_trace_is_no_former_gate_approval(
+    prototype_migrated: Path,
+) -> None:
+    record = _with_design(
+        _record(prototype_migrated), migrated_gate=MigratedGate(from_=Stage.parts, to=Stage.detail)
+    )
+
+    assert [front.id for front in migrated_gate_approvals(record.decisions)] == ["DR-011", "DR-024", "DR-037"]
 
 
 @pytest.mark.parametrize(

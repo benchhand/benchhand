@@ -10,6 +10,7 @@ import "../record/policy.tsp";
 import "../record/product.tsp";
 import "../record/bundle-manifest.tsp";
 import "../record/manufacturing-findings.tsp";
+import "../record/part.tsp";
 
 using TypeSpec.JsonSchema;
 using Flow.Flow;
@@ -21,7 +22,7 @@ namespace Flow.Activation;
 /** Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, "Structural scopes"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs */
 @summary("benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json")
-@extension("x-version", "0.7.0")
+@extension("x-version", "0.9.0")
 @extension("x-status", "provisional")
 union Activation {
   unknown,
@@ -127,26 +128,26 @@ model CommitmentStates {
   items: CommitmentFacts[];
 }
 
-/** One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069) */
+/** One commitment's state on the version the step judges. The record holds no stale flag: current, stale and unconfirmed are derived (FR-069). A brief's or an approach's staleness is judged over every sealed version since the commitment, so an item changed on a later version and put back stays changed; a freeze's or an issue's over its sealed files. Where that history isn't read yet, current, stale and changed_count are absent rather than false or 0: a typed read of an absent field gives its zero, so a rule guards each with has() and fails closed */
 model CommitmentFacts {
   kind: Records.Product.commitment.kind;
   version: Records.Product.commitment.version;
   decision: Records.Product.commitment.decision;
 
-  /** Every basis item is unchanged since the commitment, and its decision is the owner's scoped decision. Derived */
-  current: boolean;
+  /** Every basis item is unchanged on every version since the commitment and now, and its decision is the owner's scoped decision. false when a change or an invalidation is known, or the commitment is unconfirmed. Absent when neither is known and the history its currency needs isn't read. Derived */
+  current?: boolean;
 
-  /** A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Derived */
-  stale: boolean;
+  /** A basis item changed since the commitment, or it has an invalidation. It stays stale until the owner re-confirms it. Absent when no change is known and the history its staleness needs isn't read. Derived */
+  stale?: boolean;
 
   /** The commitment was migrated from a legacy approval, or its decision isn't a scoped owner decision. It blocks freeze and issue. Derived */
   unconfirmed: boolean;
 
-  /** How many basis items changed since the commitment. Derived */
+  /** How many basis items changed since the commitment. Absent when the history its count needs isn't read, since items could have changed that no fact names yet. Derived */
   @minValue(0)
-  changed_count: int32;
+  changed_count?: int32;
 
-  /** The basis items that changed since the commitment, each once. A producer supplies the complete list whenever changed_count is above 0. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived */
+  /** The basis items that changed since the commitment, each once. When changed_count is present, a producer supplies the complete list whenever it is above 0. When changed_count is absent, the list holds the items known to have changed, such as those of an invalidation, which may not be all. The list is optional because a repeated field has no presence (ADR-0020): a rule reads an absent list as empty, so a rule that relies on the list being complete checks it against changed_count. A rule reads each item as a string. Derived */
   @uniqueItems
   changed?: Records.Product.basis_item_name[];
 }
@@ -702,6 +703,37 @@ model RigorPolicy {
   rigor: Records.Policy.rigor;
 }
 
+/** What a rule across one part's design parameters sees (spec 002, FR-044): the part's parameters, in canonical units */
+model DesignParametersActivation {
+  part: DesignParameterFacts;
+}
+
+/** One part's design parameters by name, as its part.yaml states them (Records.Part.parameter_spec) but with each default, min and max converted to its dimension's canonical unit (spec 005, to_canonical), so that a rule never compares values in two units. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map (spec 002, cel.profile.unknown_type) */
+model DesignParameterFacts {
+  parameters: Record<Records.Part.parameter_spec>;
+}
+
+const designParametersOfAKnob = #{
+  part: #{
+    parameters: #{
+      grip_diameter: #{
+        description: "Outside diameter of the knob's grip",
+        default: #{ value: 32, units: "mm" },
+        min: #{ value: 24, units: "mm" },
+        max: #{ value: 45, units: "mm" },
+        role: "editable",
+      },
+      rib_pitch_angle: #{
+        description: "Angle between two neighbouring ribs",
+        default: #{ value: 30, units: "deg" },
+        min: #{ value: 15, units: "deg" },
+        max: #{ value: 60, units: "deg" },
+        role: "derived",
+      },
+    },
+  },
+};
+
 const dispatchOfAnFdmOperation = #{
   obligation: #{
     id: "process.fdm.orientation@LMP-0002/print",
@@ -753,3 +785,5 @@ const fidelityAtParts = #{
 @@example(DispatchActivation, dispatchOfAnFdmOperation);
 @@example(DispatchActivation, dispatchOfNoOperation);
 @@example(FidelityActivation, fidelityAtParts);
+@@example(Activation, designParametersOfAKnob);
+@@example(DesignParametersActivation, designParametersOfAKnob);

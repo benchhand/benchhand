@@ -51,7 +51,7 @@ TABLE = REPO / "packages/benchhand-core/src/benchhand_core/record/evidence/data/
 GENERATED = (
     *(
         f"packages/benchhand-contracts/src/benchhand_contracts/{kind}/"
-        for kind in ("models", "schemas", "examples")
+        for kind in ("models", "schemas", "examples", "tools")
     ),
     "ui/shared/contracts/",
 )
@@ -63,11 +63,13 @@ EVIDENCE_SRC = "packages/benchhand-core/src/benchhand_core/record/evidence"
 # The one-class rules that are distinct policies, not a class list (review round 1, PR #165). Each keys on the
 # recorded class, not the table, so a refused table can't lift it: a safety-critical use case needs its standards
 # and approval authority (use_case.py, manufacturing_intent.py:2350), and none of its mandatory requirements or
-# critical findings can be waived (waivers.py, evidence.py:360-369).
+# critical findings can be waived (waivers.py, evidence.py:360-369). A flow profile can't turn a check off or
+# light for a safety-critical use case (spec 005, profile.conflict `safety_off`; record/profile/conflicts.py).
 ALLOWED_CLASS_REFERENCES = Counter(
     {
         (f"{EVIDENCE_SRC}/use_case.py", "safety_critical"): 1,
         (f"{EVIDENCE_SRC}/waivers.py", "safety_critical"): 1,
+        ("packages/benchhand-core/src/benchhand_core/record/profile/conflicts.py", "safety_critical"): 1,
     }
 )
 # an approved waiver of the lamp-arm record (test_evidence.py `waiver`)

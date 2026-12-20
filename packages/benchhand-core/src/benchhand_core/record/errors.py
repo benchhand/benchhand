@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
+from typing import NamedTuple
 
-from benchhand_contracts import ContractViolation
+from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at
+from benchhand_contracts.quantity import unit_entry
 
 from benchhand_core.record.contracts import shown_location
 from benchhand_core.record.finding import Finding, Severity, error
@@ -112,6 +115,18 @@ class RecordTooLargeError(RecordError):
         return [error(self.code, self.path, self.message, subject=self.limit.name)]
 
 
+class RecordWorkLimitError(RecordTooLargeError):
+    """A work bound of spec 005 (FR-083) that a document exhausted: the same refusal as `RecordTooLargeError`, under
+    the code `record.work_limit`, for the documents the profile check and the annotation rules bound."""
+
+    code = "record.work_limit"
+
+    @classmethod
+    def of(cls, refusal: RecordTooLargeError) -> RecordWorkLimitError:
+        """`refusal` as the work-limit refusal of the same path and bound."""
+        return cls(refusal.path, refusal.limit)
+
+
 class RecordVersionError(RecordError):
     code = "record.version_unsupported"
 
@@ -174,20 +189,105 @@ class RecordMigratedGateError(RecordError):
 
 class RecordSchemaError(RecordError):
     """A document that breaks its contract; each violation carries its document pointer and the location of
-    the failing keyword in the contracts."""
+    the failing keyword in the contracts. A violation of a unit rule has its own code (`unit_findings`)."""
 
     code = "record.schema"
 
     def __init__(self, path: str, violations: list[ContractViolation]) -> None:
-        first = violations[0]
-        super().__init__(path, f"{first.pointer or '/'}: {described(first)}")
+        first = _classified(violations)[0]
+        shown = (
+            first.message if first.code != self.code else f"{first.violation.pointer or '/'}: {first.message}"
+        )
+        super().__init__(path, shown)
         self.violations = violations
 
     def findings(self) -> list[Finding]:
         return [
-            error(self.code, self.path, described(violation), pointer=violation.pointer)
-            for violation in self.violations
+            error(each.code, self.path, each.message, pointer=each.violation.pointer)
+            for each in _classified(self.violations)
         ]
+
+
+UNIT_UNKNOWN = "record.unit_unknown"
+UNIT_DIMENSION_MISMATCH = "record.unit_dimension_mismatch"
+_QUANTITY_UNITS_ENUM = (
+    "https://benchhand.github.io/benchhand/contracts/common/quantity.schema.json#/$defs/units/enum"
+)
+
+
+class _Classified(NamedTuple):
+    """A violation with the code and message of the finding it gives."""
+
+    violation: ContractViolation
+    code: str
+    message: str
+
+
+def _classified(violations: list[ContractViolation]) -> list[_Classified]:
+    """The finding each violation gives, in order (spec 005, research R5). A unit rule's violation gives
+    `record.unit_unknown` or `record.unit_dimension_mismatch` in place of `record.schema`. One quantity gives one
+    unit finding: a units `enum` that rejects a unit below a field whose `x-dimension` already rejected it adds
+    none, and nor does a second at the same pointer."""
+    units = [_unit_finding(violation) for violation in violations]
+    fields = [
+        unit.violation.pointer
+        for unit in units
+        if unit and unit.violation.schema_path.endswith("/x-dimension")
+    ]
+    found: list[_Classified] = []
+    seen: set[str] = set()
+    for violation, unit in zip(violations, units, strict=True):
+        if unit is None:
+            found.append(_Classified(violation, RecordSchemaError.code, described(violation)))
+        elif violation.pointer not in seen and not any(
+            violation.pointer.startswith(f"{field}/") for field in fields
+        ):
+            seen.add(violation.pointer)
+            found.append(unit)
+    return found
+
+
+def _unit_finding(violation: ContractViolation) -> _Classified | None:
+    """The finding of a violation of a unit rule, or None for any other violation. The message names the
+    pointer, the unit and the expected dimensions, and only a listed unit or a capped scalar."""
+    at = violation.pointer or "/"
+    keyword = violation.schema_path.rsplit("/", 1)[-1]
+    if keyword == "x-dimension":
+        return _Classified(violation, UNIT_DIMENSION_MISMATCH, f"{at}: {violation.message}")
+    if keyword != "enum" or not violation.pointer.endswith("/units"):
+        return None
+    unit = _quoted_text(violation.quote)
+    entry = unit_entry(unit) if unit is not None else None
+    if violation.schema_path == _QUANTITY_UNITS_ENUM or entry is None:
+        message = f"{at}: the unit {violation.quote or 'given'} is not on the unit list"
+        return _Classified(violation, UNIT_UNKNOWN, message)
+    message = (
+        f"{at}: unit {unit!r} is a {entry.dimension} unit, and the field takes {_dimensions_of(violation)}"
+    )
+    return _Classified(violation, UNIT_DIMENSION_MISMATCH, message)
+
+
+def _quoted_text(quote: str | None) -> str | None:
+    """The string that `quote`, a violation's JSON text of a scalar, holds; None for any other scalar or a cut one."""
+    try:
+        text = json.loads(quote) if quote is not None else None
+    except ValueError:
+        return None
+    return text if isinstance(text, str) else None
+
+
+def _dimensions_of(violation: ContractViolation) -> str:
+    """The dimensions of the units that the field-level `enum` of `violation` lists, in the order the list gives them."""
+    try:
+        listed = schema_at(violation.schema_path)
+    except UnknownSchemaError:
+        return "other units"
+    found: list[str] = []
+    for unit in listed if isinstance(listed, list) else ():
+        entry = unit_entry(unit) if isinstance(unit, str) else None
+        if entry is not None and entry.dimension not in found:
+            found.append(entry.dimension)
+    return " or ".join(found) or "other units"
 
 
 class RecordColumnError(RecordError):

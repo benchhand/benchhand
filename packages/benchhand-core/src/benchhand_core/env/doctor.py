@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import errno
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from typing import Any
 
 from benchhand_contracts import validation
@@ -24,11 +24,13 @@ from benchhand_contracts.models.env.doctor_schema import (
     DoctorReport,
     DoctorStatus,
 )
+from benchhand_contracts.models.provider.warm_state_schema import WarmState
 
 from .checks import DOCTOR_CHECK_SCHEMA_ID, CheckSource, ProviderNameError, provider_id_segments
 
 _FIX = "Run benchhand doctor again; if the check stays unknown, report its id."
 PROVIDER_NAMES_CHECK_ID = "provider.names"
+ENVIRONMENT_CHECK_PREFIX = "provider.environment."
 
 
 def fold_status(checks: Sequence[DoctorCheck]) -> DoctorStatus:
@@ -54,11 +56,13 @@ class DoctorService:
         *,
         benchhand_version: str,
         provider_names: Iterable[str] = (),
+        warm_states: Mapping[str, WarmState] | None = None,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._sources = tuple(sources)
         self._version = benchhand_version
         self._provider_names = tuple(provider_names)
+        self._warm_states = dict(warm_states or {})
         self._clock = clock
         # Every source's identity is read once, here, and never again: ``run`` and a later read can't change it.
         self._identities = _snapshot_identities(self._sources)
@@ -67,17 +71,21 @@ class DoctorService:
             raise ValueError("two check sources have one id")
         if not benchhand_version:
             raise ValueError("benchhand_version is empty")
+        if any(not check_id.startswith(ENVIRONMENT_CHECK_PREFIX) for check_id in self._warm_states):
+            raise ValueError("a warm-up state is for an environment check only")
 
     def run(self, *, results_unknown: bool = False) -> DoctorReport:
         """Run every source, in order, and fold the report."""
         started = self._clock()
         collision = self._provider_name_check()
-        checks = [collision] if collision else self._collect()
+        collected, accepted = ([], False) if collision else self._collect()
+        checks = [collision] if collision else _with_warm(collected, self._warm_states)
+        unknown = not collision and (results_unknown or accepted)
         elapsed_ms = max(0, round((self._clock() - started) * 1000))
         return DoctorReport(
             status=fold_status(checks),
             checks=checks,
-            results_unknown=results_unknown,
+            results_unknown=unknown,
             benchhand_version=self._version,
             elapsed_ms=elapsed_ms,
         )
@@ -96,8 +104,10 @@ class DoctorService:
             )
         return None
 
-    def _collect(self) -> list[DoctorCheck]:
+    def _collect(self) -> tuple[list[DoctorCheck], bool]:
+        """The checks of every source, in order, and whether a source accepted an unsupported FreeCAD (FR-029)."""
         checks: list[DoctorCheck] = []
+        accepted = False
         seen: set[str] = set()
         every_id = {identity["id"] for identity in self._identities if identity is not None}
         for index, (source, identity) in enumerate(zip(self._sources, self._identities, strict=True)):
@@ -105,10 +115,11 @@ class DoctorService:
                 produced = [_refused(index, every_id | seen)]
             else:
                 # Every other source's fallback id is reserved up front, so a source can't pre-empt it.
-                produced = _run_source(source, identity, seen | (every_id - {identity["id"]}))
+                produced, flag = _run_source(source, identity, seen | (every_id - {identity["id"]}))
+                accepted = accepted or flag
             seen.update(check.id for check in produced)
             checks.extend(produced)
-        return checks
+        return checks, accepted
 
 
 _Identity = dict[str, Any]
@@ -134,6 +145,22 @@ def _snapshot_identities(sources: Sequence[CheckSource]) -> list[_Identity | Non
     return identities
 
 
+def _with_warm(checks: list[DoctorCheck], warm_states: Mapping[str, WarmState]) -> list[DoctorCheck]:
+    """Each environment check named in ``warm_states`` gets its ``warm`` (FR-024). A state that breaks the
+    contract (a progress line with a line feed, say) makes that check ``unknown``, never a check with a bad
+    state and never a pass."""
+    filled: list[DoctorCheck] = []
+    for check in checks:
+        state = warm_states.get(check.id)
+        if state is None:
+            filled.append(check)
+            continue
+        candidate = _checked(check.model_copy(update={"warm": state}))
+        identity = {"id": check.id, "title": check.title, "owner": check.owner, "required": check.required}
+        filled.append(candidate or _fallback(identity, "The warm-up state breaks the doctor contract."))
+    return filled
+
+
 def _refused(index: int, taken: set[str]) -> DoctorCheck:
     check_id = f"doctor_source_{index}"
     while check_id in taken:
@@ -144,11 +171,33 @@ def _refused(index: int, taken: set[str]) -> DoctorCheck:
     )
 
 
-def _run_source(source: CheckSource, identity: _Identity, taken: set[str]) -> list[DoctorCheck]:
+def _run_source(source: CheckSource, identity: _Identity, taken: set[str]) -> tuple[list[DoctorCheck], bool]:
+    """The source's checks and its ``results_unknown`` (FR-029), both read inside the isolation: a source that
+    raises, or whose flag can't be read, is that source's unknown check, and its flag then counts as true, so a
+    report never claims known results on a source it couldn't read."""
     try:
         raw = list(source.run())
+        accepted = _accepted_unsupported(source)
     except Exception as error:  # noqa: BLE001 - FR-030: any failure in a source is that source's unknown check.
-        return [_fallback(identity, _reason_of(error))]
+        return [_fallback(identity, _reason_of(error))], _flag_after_failure(source)
+    return _judged(raw, identity, taken), accepted
+
+
+def _accepted_unsupported(source: CheckSource) -> bool:
+    """FR-029: a source that accepted an unsupported FreeCAD says so through ``results_unknown``, true after the
+    run, and the report then says its results are UNKNOWN."""
+    return getattr(source, "results_unknown", False) is True
+
+
+def _flag_after_failure(source: CheckSource) -> bool:
+    """The flag of a source whose run failed: its own when it can be read, else true (fail closed)."""
+    try:
+        return _accepted_unsupported(source)
+    except Exception:  # noqa: BLE001 - a flag that can't be read is not a "no".
+        return True
+
+
+def _judged(raw: list[Any], identity: _Identity, taken: set[str]) -> list[DoctorCheck]:
     if not raw:
         return [_fallback(identity, "The source returned no checks.")]
     checks = [_checked(item) for item in raw]

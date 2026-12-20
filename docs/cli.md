@@ -1,0 +1,215 @@
+<!--
+SPDX-FileCopyrightText: 2026 Sjors Robroek
+SPDX-License-Identifier: MPL-2.0
+-->
+# The benchhand command line
+
+Decisions: [ADR-0001](adr/0001-mcp-only-interface.md), [ADR-0024](adr/0024-settings-tunable-limits.md) and [ADR-0026](adr/0026-threat-model.md). This page states what `benchhand` does at the command line: its commands, how it exits, what it prints and where, and the configuration file `benchhand.toml`. The source is [spec 009](../specs/009-cli-setup-doctor/spec.md). The code is in `packages/benchhand/src/benchhand/cli/`, and the exit mapping is `exit_codes.py` there. A test, `packages/benchhand/tests/test_cli_docs.py`, checks the exit table and the limit table of this page against the code.
+
+## Commands
+
+Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command that works on a project takes `--project DIR`, and otherwise uses the working directory. Outside a project it refuses with the finding `cli.project_required` and a fix that names `--project`, and exits 1. Each command that prints an envelope takes `--json`.
+
+| Command | What it does | Access of its tool | Phase | State |
+| --- | --- | --- | --- | --- |
+| `mcp [--http] [--project DIR]` | Starts the MCP server (spec 24). | none, a launcher | 3 | Not built: it needs spec 24's server entry. |
+| `serve [--project DIR] [--open]` | Starts the preview host (spec 38). | none, a launcher | 5 | Not built. |
+| `install --harness X [--user\|--project DIR]` | Writes the host registration that spec 41 defines. | declared by spec 41 | 6 | Not built. |
+| `doctor [--allow-unsupported]` | Checks this machine, and gives the fix for each prerequisite that isn't met. Installs, downloads and starts nothing. | `read` (`env.doctor`) | 3 | Built. `doctor --warm` is Phase 4. |
+| `setup [--yes]` | Plans the steps that install what is missing, and runs them with consent. | `admin` (`env.setup`) | 3 | Not built. |
+| `policy get`, `policy set` | Reads or changes a gate's policy through spec 001's tools. | `read`, `admin` | 3 | Not built. |
+| `rules compile` | Compiles each rule list under a folder into its bundle (spec 002). | `admin` (`rules.compile`) | 3 | The tool is built; the command isn't. |
+| `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built for tools that finish in one call; the wait for a job is not. |
+| `config list`, `config get`, `config set` | Shows and writes the [limits](#limits) in `benchhand.toml`. | `admin` | 3 | Built. |
+| `version` | Prints the installed benchhand version. | none | 3 | Built. |
+| `record migrate` | Dry run of migrating a prototype record to record version 3. Experimental, behind the `record-migration` flag, off by default. It writes nothing, and refuses `--apply`, `--resume` and `--undo` with `migrate.deprecated`. | none | 3 | Built. |
+| `<provider> <name>` | Each `[cli]` entry of a provider manifest, mounted under the provider's name. A provider named like a core command isn't mounted. | by the entry | 4 | Not built. |
+| `inspect`, `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`, `standards search`, `standards show`, `docset list`, `docset show`, `docset unknowns`, `docset preview` | One read-only subcommand for each read-only tool, generated from the tool's descriptor and contracts. Each appears when its tool is registered. | `read` | 3 | Each arrives with its tool. |
+
+No command moves the flow or writes a gate decision, except `debug call`, which goes through the server's tools. Only `policy set`, `record migrate` and `debug call` may write under the record folder. `setup` writes only the main line, `rules compile` only the bundle of each list it compiles, and `config set` only a `benchhand.toml`.
+
+`doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call`, the `config` commands and the read-only subcommands offer `--json`.
+
+An `admin` tool runs only from its command. The registry leaves it out of the `mcp` and `debug` surfaces, so the MCP server doesn't offer it and `debug call` refuses it.
+
+### `debug call`
+
+`benchhand debug call TOOL [JSON]` runs the tool through the chain, on surface `debug`, in process, with the registry that the MCP server also uses. The names it offers are the tools of that surface, which leaves out every `admin` tool. The arguments are the JSON text given, or standard input when it is `-`.
+
+- An unknown name or an `admin` name is a usage error: nothing on stdout, the names the surface offers on stderr, exit 2.
+- Text that isn't JSON gives the finding `cli.debug.json_invalid` at the argument, an `error` envelope, and exit 1.
+- Valid JSON goes to the chain unchanged, so a schema failure or an argument over the budget is the chain's own finding.
+- A call with no JSON argument sends `{}`. Standard input is read up to one byte past the chain's argument bound, so the chain refuses an oversized input with its own finding.
+- The output is the envelope with `--json`. Without it, the text output shows the findings, then the payload as indented JSON.
+- The exit code is the envelope's, by the table below.
+- A tool that runs as a job answers `pending`. Waiting for its final result is not built yet (bead `bhn-mol-rk7c.2`). Until then the command prints the `pending` envelope on stderr, leaves stdout empty and exits 1, so the start of a job never passes for its result.
+
+## Exit codes
+
+The exit code comes from the envelope that the command prints. The envelope has no exit code field: its status, its verdict and the code of its first finding carry the code. One function, `exit_code` in `exit_codes.py`, makes the mapping.
+
+A command exits 0 when it did what was asked, 1 when it refused or reports a failure, and 2 for a usage or infrastructure error only.
+
+| Status | Verdict | First finding | Exit |
+| --- | --- | --- | --- |
+| `ok` | none or `pass` | any | 0 |
+| `pending` | none | any | 0 |
+| `ok` | `fail`, `unknown` or `not_assessed` | any | 1 |
+| `refused` | none | any | 1 |
+| `error` | none | any other code | 1 |
+| `error` | none | under `infra.` | 2 |
+
+`not_assessed` exits 1: nothing was checked, so it never passes. A report that is `unknown` exits 1 too, so `doctor` exits 1 while any required check is unknown.
+
+The CLI keeps no list of finding codes. The producer of an infrastructure failure, such as a missing compile tool or a provider that can't start, puts a finding whose code starts with `infra.` first.
+
+Two exits are not envelopes. A usage error, such as an unknown option or a malformed `--limit`, exits 2 before any call. An edge failure before dispatch, such as a tool registry that can't be read, exits 2 too.
+
+`record migrate` and a command run outside a project print plain text, not an envelope, and exit 1 on a refusal. That 1 is the table's 1.
+
+## Output
+
+Each kind of outcome has one row.
+
+| Outcome | stdout | stderr | Exit |
+| --- | --- | --- | --- |
+| Usage error, before any call | nothing | the usage message | 2 |
+| Edge failure before dispatch, such as an unreadable registry | with `--json`, one `error` envelope whose first finding is `infra.`; otherwise nothing | the finding | 2 |
+| Input that doesn't parse | the `error` envelope with the finding | nothing more | 1 |
+| A refusal by the chain or the tool | the envelope | nothing more | by the exit table |
+| A tool result (`ok` or `pending`) | the envelope, or its text | a one-line status, `<command>: <verdict or status>` | by the exit table |
+
+The table holds for both modes. Without `--json`, stdout holds the text output in place of the envelope on the rows that print one. A usage error prints nothing on stdout in either mode.
+
+The text output has one line for each finding: `<severity> <code> <location>: <message>`. The line after it, `  fix: <action>`, gives the fix. The first actionable finding comes first. A refusal ends with `refused: <reason>`. A command adds the lines of an `ok` payload: `config list` one line for each limit, and `doctor` its check table. A path under the home folder is shown as `~` in every human-readable stream.
+
+`doctor` prints one block for each check: `<status> <id> (required|optional): <title>`, then its reason, its facts and its fix, each on a line of its own, and last a line for the report's status. That status covers the required checks only. While spec 008's finding for a check isn't built, the checks are in the payload and the envelope has no finding of its own for them.
+
+## `--json`
+
+- With `--json`, stdout holds exactly one result envelope, in the contract of [the envelope](contract/envelope.md), and nothing else. Progress and logs go to stderr.
+- The CLI prints the whole result. The size bound of spec 008 applies to MCP results only, so the CLI never cuts an envelope.
+- It never changes the envelope: the text equals what the MCP surface sends before its bound. A top-level field that is null is absent, as the contract has it.
+- A usage error prints nothing on stdout, with `--json` or without it.
+- An edge failure before dispatch prints the one `error` envelope whose first finding is `infra.edge_failed`, and exits 2.
+- Text output and JSON show the same checks, statuses and fixes. `doctor --json` and the `env.doctor` tool give one report from one service.
+
+## Configuration: `benchhand.toml`
+
+`benchhand.toml` is one file format with two places.
+
+| File | Location |
+| --- | --- |
+| The user's | The user configuration directory of the platform: `~/.config/benchhand/` on Linux, `~/Library/Application Support/benchhand/` on macOS, `%LOCALAPPDATA%\benchhand` on Windows. |
+| The project's | The project root, beside the record folder `design/`. |
+
+A missing file gives every setting its default. Each file is validated on its own against its contract before the two are merged, so a valid project value can't hide a broken user value. A file that doesn't parse or fails its contract gives a finding with the file, the line, the key and the expected type. A finding names the file and the key and leaves the value out. The CLI is configured only through this file and `--limit`: no setting has an environment variable. The edge reads each file once per run, and the stamp of a tool result names the bytes that the run used.
+
+The shape of the file is one contract, [`config/benchhand`](contract/generated/config/benchhand.md), generated from `contracts/config/benchhand.tsp`. It composes the settings of other specs, each in its own table. Every table is optional, and an unknown table or key is an error.
+
+| Table | Owner | Holds |
+| --- | --- | --- |
+| `providers` | spec 010 | The provider manifests that the user's file adds, `select`, the deadline overrides, `env_passthrough` and the host's timers and bounds. |
+| `audit` | spec 011 | `retention_days` and `rotate_bytes` of the audit log. |
+| `chain` | spec 011 | The bounds on a call's arguments. |
+| `jobs` | spec 004 | The job journal's retention and the job limits. |
+| `envelope` | spec 008 | The result bound and the limits of the saved results behind a handle. |
+| `flow` | spec 001 | The flow engine's bounds. |
+| `assembly` | spec 006 | The depth of an assembly. |
+| `record` | spec 007 | The length of a quote and the largest record YAML file that the host parses. |
+
+A key that became a fixed constant or was removed is a retired key. Each file that has one gives the warning `settings.retired_key` with the file and the key, and the value is ignored. The warning is never an unknown-key error.
+
+### Precedence
+
+A setting comes from these layers, each overriding the ones before it:
+
+1. its default;
+2. the user's file;
+3. the project's file;
+4. a `--limit` option, for a registered limit only.
+
+The rule is plain. A project's file may raise or lower any limit within the limit's range.
+
+### Who may name a provider
+
+Runnable providers come only from installed plugins and from `providers.manifests` in the user's file. A project's file can't add one.
+
+- A `providers.manifests` entry in a project's file gives the warning `settings.provider_unauthorized` and adds nothing. The fix names the user's `providers.manifests`.
+- `providers.select`, a list of provider names, narrows the set, and a project's value overrides the user's. When the merged configuration sets the key, only the providers it lists are used, and every other provider stays unstarted. When no file sets the key, every runnable provider is used. An empty list selects none. A name that no runnable provider has grants nothing and gives the warning `settings.provider_not_selectable`. A refused item of the list is dropped and the key still counts as set, so a refusal never widens the selection.
+- A project's file may also override a provider's deadlines.
+- A manifest entry in the old form `{ path, sha256 }` is read as its path. The hash is ignored, with the info finding `settings.provider_pin_ignored` once per process.
+
+The command `provider trust` and the tool `provider.trust` don't exist. ADR-0026 removed both, and FR-078 of the spec replaced them with the rule above.
+
+### How a file problem is reported
+
+A file that exists and can't be read, parsed or checked leaves every setting in it unknown. Every command except `doctor` refuses to run then, with the loader's finding on stderr, and exits 2. `doctor` reports the finding as a failed `config` check and goes on. The same holds for a limit set to a value that can't be applied.
+
+## Limits
+
+A limit is a named number that bounds some work, written `<table>.<field>` as in `benchhand.toml`. One registry, in `benchhand_core.config.limits`, holds each limit with its owner, its default, its minimum, its ceiling and its unit. A value that a published contract, a protocol or a computed budget fixes isn't registered.
+
+A limit's value comes from the layers of [Precedence](#precedence), and its source is `default`, `user`, `project` or `cli`. The source of a value from a file also names the file.
+
+- A value outside the minimum and the ceiling is refused with `settings.limit_out_of_range`, naming the source, the key and the allowed range. The same holds for a value of the wrong type. Every command that reads the limit refuses with the finding, and `doctor` reports it as a failed `config` check and goes on.
+- `--limit NAME=VALUE` takes a whole number, applies to the one run it is given on, and is never written. Give it once for each limit. A name that no entry has gives `settings.limit_unknown`. Both that and a value out of range are usage errors: exit 2, nothing on stdout. No tool input carries a limit, so an MCP caller can't pass one.
+- `config list` shows every limit with its value, default, minimum, ceiling and source. `config get NAME` shows one. `--project DIR` names the project whose file joins the merge. Outside a project the merge has no project layer, and a `--project` that isn't a project is refused with `settings.no_project`.
+- `config set NAME VALUE` writes the user's file, or with `--project DIR` that project's file. It keeps the file's comments, order and layout, changes no other key and creates a missing file. Before it writes, it refuses a name that no entry has and a value out of range, with the same codes. A retired key is refused as a name that no entry has.
+- `doctor`'s `config` check lists, as a fact, each limit whose value isn't its default, with the value and its source.
+
+`benchhand_core.config.limits` holds these entries:
+
+| Limit | Owner spec | Default | Minimum | Ceiling | Unit |
+| --- | --- | --- | --- | --- | --- |
+| `assembly.max_depth` | 006 | 32 | 1 | 256 | levels |
+| `audit.retention_days` | 011 | 30 | 1 | 480 | days |
+| `audit.rotate_bytes` | 011 | 8,388,608 | 1 | 134,217,728 | bytes |
+| `chain.max_arguments_bytes` | 011 | 1,048,576 | 1 | 16,777,216 | bytes |
+| `chain.max_arguments_depth` | 011 | 64 | 1 | 256 | levels |
+| `envelope.handle_max_rows` | 008 | 1,000 | 1 | 16,000 | entries |
+| `envelope.handle_retention_days` | 008 | 14 | 1 | 224 | days |
+| `envelope.result_bound_bytes` | 008 | 20,000 | 16,384 | 320,000 | bytes |
+| `envelope.store_max_result_bytes` | 008 | 16,777,216 | 1 | 268,435,456 | bytes |
+| `envelope.store_max_session_bytes` | 008 | 67,108,864 | 1 | 1,073,741,824 | bytes |
+| `envelope.store_max_session_results` | 008 | 256 | 1 | 4,096 | entries |
+| `evidence.job_threshold_bytes` | 007 | 268,435,456 | 1 | 4,294,967,296 | bytes |
+| `evidence.job_threshold_packets` | 007 | 200 | 1 | 3,200 | entries |
+| `flow.escalate_after_attempts` | 001 | 3 | 1 | 48 | attempts |
+| `flow.excerpt_max_chars` | 001 | 200 | 1 | 3,200 | chars |
+| `flow.max_issues` | 001 | 100 | 1 | 1,600 | entries |
+| `flow.max_view_packets` | 001 | 200 | 1 | 3,200 | entries |
+| `freecad.addon_fetch_timeout_s` | 015 | 600 | 1 | 9,600 | seconds |
+| `freecad.probe_timeout_s` | 015 | 120 | 1 | 1,920 | seconds |
+| `freecad.version_read_timeout_s` | 015 | 15 | 1 | 240 | seconds |
+| `jobs.journal_max_rows` | 004 | 20,000 | 1 | 320,000 | entries |
+| `jobs.journal_retention_days` | 004 | 30 | 1 | 480 | days |
+| `jobs.log_max_bytes` | 004 | 16,777,216 | 1 | 268,435,456 | bytes |
+| `jobs.max_running_jobs` | 004 | 8 | 1 | 128 | entries |
+| `jobs.writer_hold_ms` | 004 | 2,000 | 1 | 32,000 | milliseconds |
+| `jobs.writer_wait_ms` | 004 | 5,000 | 1 | 80,000 | milliseconds |
+| `kernel.build_workers` | 016 | 4 | 1 | 64 | entries |
+| `kernel.diff_reply_headroom_s` | 016 | 5 | 1 | 80 | seconds |
+| `kernel.diff_time_budget_s` | 016 | 30 | 1 | 480 | seconds |
+| `providers.build_lock_wait_s` | 010 | 900 | 1 | 14,400 | seconds |
+| `providers.build_queue_keys` | 010 | 16 | 1 | 256 | entries |
+| `providers.build_timeout_s` | 010 | 900 | 1 | 14,400 | seconds |
+| `providers.download_max_bytes` | 010 | 2,147,483,648 | 1 | 34,359,738,368 | bytes |
+| `providers.download_timeout_s` | 010 | 600 | 1 | 9,600 | seconds |
+| `providers.hook_timeout_s` | 010 | 300 | 1 | 4,800 | seconds |
+| `providers.initialize_timeout_s` | 010 | 60 | 1 | 960 | seconds |
+| `providers.long_hook_timeout_s` | 010 | 3,600 | 1 | 57,600 | seconds |
+| `providers.request_queue_length` | 010 | 64 | 1 | 1,024 | entries |
+| `providers.shutdown_timeout_s` | 010 | 5 | 1 | 80 | seconds |
+| `providers.stderr_ring_bytes` | 010 | 65,536 | 65,536 | 1,048,576 | bytes |
+| `providers.stderr_tail_bytes` | 010 | 4,096 | 1 | 65,536 | bytes |
+| `providers.warm_pool_size` | 010 | 4 | 1 | 64 | entries |
+| `record.quote_max_chars` | 007 | 120 | 1 | 1,920 | chars |
+| `record.yaml_max_bytes` | 007 | 1,048,576 | 1,024 | 4,194,304 | bytes |
+| `server.max_in_flight_calls` | 014 | 8 | 1 | 64 | entries |
+| `server.max_request_bytes` | 014 | 2,097,152 | 1,048,576 | 33,554,432 | bytes |
+| `server.max_waiting_calls` | 014 | 64 | 0 | 1,024 | entries |
+| `server.roots_discovery_timeout_s` | 014 | 2 | 1 | 32 | seconds |
+| `server.shutdown_grace_s` | 014 | 10 | 1 | 160 | seconds |
+
+Spec 009's own bounds are not registry entries. The `doctor` probe's time and output cap, and the download and extraction bounds of `setup`, are fixed constants in `benchhand_core.env.limits`, and the walk of `rules compile` has no bound. The old keys for them are retired.

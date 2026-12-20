@@ -925,11 +925,19 @@ def _sub_base(mine: _Owned, members: frozenset[str], group: Sequence[str]) -> st
     return next((ref for ref in (*mine.named, *group, *sorted(members)) if ref in starting), None)
 
 
+MAX_STEP_STATE = 1_000_000
+"""The occurrence and closure references the per-step snapshots of one order walk may hold in total (CWE-400). A
+step that changes nothing shares the snapshot before it, so only a step after a change adds one. The caps on
+occurrences and steps alone still let a walk keep millions; past this bound the walk stops with
+`assembly.too_large` before it makes the snapshot that would pass it."""
+
+
 @dataclass
 class _Run:
     """The walk's state of every build: its own occurrences in place and the existing ones it removed, beside the
     one shared view of the existing ones (`Present`); what is enclosed; each unit's installing steps; and what each
-    unit's first install moved into its receiving build."""
+    unit's first install moved into its receiving build. `taken` holds each build's last snapshot until the build
+    changes, and `retained` the references every snapshot taken holds."""
 
     own: dict[str | None, set[str]]
     removed: dict[str | None, set[str]]
@@ -937,13 +945,38 @@ class _Run:
     existing: frozenset[str]
     units: dict[str, list[str]] = field(default_factory=dict)
     moved: dict[str, frozenset[str]] = field(default_factory=dict)
+    taken: dict[str | None, tuple[Present, Mapping[str, str]]] = field(default_factory=dict)
+    retained: int = 0
 
     def present(self, key: str | None) -> Present:
         """A snapshot of the build's occurrences in place: its own and its removals are copied, never the existing."""
         return Present(self.own[key], self.existing, frozenset(self.removed[key]))
 
+    def snapshot(self, key: str | None) -> tuple[Present, Mapping[str, str]]:
+        """The build's occurrences in place and its closures, shared with the last snapshot while the build hasn't
+        changed since. OperationsError `assembly.too_large` when a new one would take the walk's snapshots past
+        `MAX_STEP_STATE`, before it is made."""
+        kept = self.taken.get(key)
+        if kept is not None:
+            return kept
+        self.retained += len(self.own[key]) + len(self.removed[key]) + len(self.closed[key])
+        if self.retained > MAX_STEP_STATE:
+            message = (
+                f"{ASSEMBLY} needs more than {MAX_STEP_STATE:,} occurrence references in its per-step build "
+                "states, past the fixed bound"
+            )
+            raise OperationsError(message, TOO_LARGE)
+        kept = (self.present(key), types.MappingProxyType(dict(self.closed[key])))
+        self.taken[key] = kept
+        return kept
+
+    def changed(self, key: str | None) -> None:
+        """The build `key` changed: its next step takes a new snapshot."""
+        self.taken.pop(key, None)
+
     def put(self, key: str | None, ref: str) -> None:
         """Put `ref` in place in the build: an existing occurrence is no longer removed."""
+        self.changed(key)
         if ref in self.existing:
             self.removed[key].discard(ref)
         else:
@@ -951,6 +984,7 @@ class _Run:
 
     def take(self, key: str | None, ref: str) -> None:
         """Take `ref` out of the build: an existing occurrence is recorded as removed."""
+        self.changed(key)
         if ref in self.existing:
             self.removed[key].add(ref)
         else:
@@ -969,6 +1003,7 @@ def _install_unit(op: AssemblyOperation, unit: str, run: _Run) -> None:
         return
     moved = frozenset(run.own[unit])
     run.moved[unit] = moved
+    run.changed(op.sub_build)
     run.own[op.sub_build] |= moved
     for ref, closer in run.closed[unit].items():
         run.closed[op.sub_build].setdefault(ref, closer)
@@ -986,6 +1021,7 @@ def _advance(resolved: Resolved, run: _Run) -> None:
     if op.removes:
         run.take(op.sub_build, part)
     if op.kind == "close":
+        run.changed(op.sub_build)
         closed = run.closed[op.sub_build]
         for ref in closes:
             closed.setdefault(ref, op.id)
@@ -1001,7 +1037,9 @@ def _walk(
     resolved: list[Resolved], starting: Mapping[str | None, Present], existing: frozenset[str]
 ) -> _Walked:
     """Each step with its own build's state just before it, in record order, and each build's final state. Each
-    build starts from its own occurrences; the existing ones stay the one shared view."""
+    build starts from its own occurrences; the existing ones stay the one shared view, and a step shares the state of
+    the step before it in its build while that build hasn't changed. OperationsError `assembly.too_large` past
+    `MAX_STEP_STATE`."""
     run = _Run(
         {key: set(parts.own) for key, parts in starting.items()},
         {key: set(parts.removed) for key, parts in starting.items()},
@@ -1012,8 +1050,8 @@ def _walk(
     for item in resolved:
         op, part, into, closes = item
         key = op.sub_build
-        closed = types.MappingProxyType(dict(run.closed[key]))
-        steps.append(StepState(op, part, into, closes, run.present(key), closed, key))
+        present, closed = run.snapshot(key)
+        steps.append(StepState(op, part, into, closes, present, closed, key))
         _advance(item, run)
     return _Walked(tuple(steps), run)
 
@@ -1055,7 +1093,8 @@ def sequence(
     the raw references stand for themselves and a build's starting set is every reference it owns that none of its
     steps installs. `existing` names the existing occurrences, in place from the start of every build and no build's
     base or member (FR-007, #334's `existing`). A record without sub-builds is the pin's one build. OperationsError
-    `assembly.too_large` for an inventory past the size budget, before any step state is made."""
+    `assembly.too_large` for an inventory past the size budget, before any step state is made, and for steps whose
+    states would pass `MAX_STEP_STATE`, before the state that would pass it is made."""
     _inventory_within_budget(inventory)
     unresolved: dict[str, str] = {}
     resolved = _resolved(operations, inventory, unresolved)
@@ -2076,7 +2115,7 @@ def _interface_end(step: StepState, context: _Context) -> Literal["absent", "unk
     if facts is None or facts.interface_ends is None:
         return "unread"
     ends = facts.interface_ends.get(op.interface)
-    placed = _unit_base(context.state, step.part) if op.names_unit else step.part
+    placed = unit_base(context.state, step.part) if op.names_unit else step.part
     if ends is None or placed is None or placed in ends.occurrences:
         return None
     return "absent" if ends.resolved else "unknown"
@@ -2251,7 +2290,8 @@ def check_order(
     `intent.assembly_operations@product` unknown when the steps are unknown): pass when the declared sequence
     is possible, else fail with its findings (assembly_operations.py:460), each step judged in its own build.
     `facts` decides a bench step's role and subassembly rules; without it a bench step with no other finding is
-    unknown. OperationsError `assembly.too_large` for an inventory past the size budget (FR-055)."""
+    unknown. OperationsError `assembly.too_large` for an inventory past the size budget (FR-055), or for steps whose
+    states pass `MAX_STEP_STATE`."""
     _inventory_within_budget(inventory)
     if operations.unknown is not None:
         row = {
@@ -2525,7 +2565,10 @@ def validator_findings(
     except OperationsError as problem:
         return [error(problem.code, ASSEMBLY, str(problem), subject=problem.subject)]
     position = {op.id: op.index for op in operations.items}
-    report = check_order(operations, inventory, facts)
+    try:
+        report = check_order(operations, inventory, facts)
+    except OperationsError as problem:  # the walk's states past MAX_STEP_STATE
+        return [error(problem.code, ASSEMBLY, str(problem))]
     steps = [
         _step_finding(step, item["code"], _validate_text(item), position)
         for item in report.findings
@@ -2556,7 +2599,7 @@ class DeclaredInterference:
     into: str
 
 
-def _unit_base(state: AssemblyState, unit: str) -> str | None:
+def unit_base(state: AssemblyState, unit: str) -> str | None:
     """The base occurrence of the sub-build `unit`, as the build state resolves it (FR-021), else None. A base its
     bench step names comes only from a resolved occurrence reference: a bench part that is a bare id such as `mag-a`
     is never resolved, so it gives no base, even when an occurrence has that id."""
@@ -2573,7 +2616,7 @@ def _interference_pair(
     op = step.operation
     if op.kind != "heat_set" or step.into is None or op.id in state.unresolved:
         return None
-    part = _unit_base(state, step.part) if op.names_unit else step.part
+    part = unit_base(state, step.part) if op.names_unit else step.part
     if part is None or part not in inventory.occurrences or step.into not in inventory.occurrences:
         return None
     if op.names_unit and part not in state.builds[step.part].moved:
@@ -2639,7 +2682,7 @@ def _placement(step: StepState, context: _Context, state: AssemblyState) -> Plac
         for ident in ids
         if (retainer := context.steps_by_id.get(ident)) is not None and _retains(step, retainer, context)
     )
-    held = _unit_base(state, step.part) if op.names_unit else step.part
+    held = unit_base(state, step.part) if op.names_unit else step.part
     facts = context.facts
     role = None if facts is None or op.names_unit else facts.roles.get(step.part)
     return Placement(op.retained_by, accepted, held, role)
@@ -2674,7 +2717,7 @@ def _holds_something(step: StepState, state: AssemblyState, inventory: Inventory
     op = step.operation
     if op.id in state.unresolved:
         return False
-    return not op.names_unit or _unit_base(state, step.part) in inventory.occurrences
+    return not op.names_unit or unit_base(state, step.part) in inventory.occurrences
 
 
 # --------------------------------------------------------------------------- tool envelopes (FR-053, FR-054)
@@ -2743,7 +2786,7 @@ def _operated(op: AssemblyOperation, state: AssemblyState, inventory: Inventory)
     if op.installs_unit:
         if op.part not in state.builds:
             return "unknown_unit"
-        base_id = _unit_base(state, op.part)
+        base_id = unit_base(state, op.part)
         base = None if base_id is None else inventory.occurrences.get(base_id)
         return "unresolved_part" if base is None else base
     found = inventory.resolve(op.part)
@@ -2788,9 +2831,9 @@ def envelope_placements(assembly: Mapping[str, Any], inventory: Inventory) -> tu
         return ()
     try:
         operations = normalize(assembly)
+        state = sequence(operations, inventory)
     except OperationsError:
         return ()
-    state = sequence(operations, inventory)
     found: list[EnvelopePlacement] = []
     for op in operations.items:
         declared = [tool for tool in op.tools if tool.declared]
@@ -2859,11 +2902,15 @@ def _access_unknowns(op: AssemblyOperation, state: AssemblyState) -> tuple[str, 
     return tuple(unknown)
 
 
-def access_plan(operations: Operations, inventory: Inventory | None = None) -> tuple[AccessRequest, ...]:
-    """One AccessRequest per step, from the declared sequence (assembly_operations.py:589). OperationsError
-    `assembly.too_large` for an inventory past the size budget (FR-055)."""
+def access_plan(
+    operations: Operations, inventory: Inventory | None = None, existing: frozenset[str] = frozenset()
+) -> tuple[AccessRequest, ...]:
+    """One AccessRequest per step, from the declared sequence (assembly_operations.py:589). `existing` names the
+    existing occurrences, as validate gives them to `sequence` (`BuildFacts.existing`): each is in place from the start
+    of every build, a sub-build's included, so it is an obstacle of every step it isn't removed before (FR-007).
+    OperationsError `assembly.too_large` for an inventory past the size budget (FR-055)."""
     _inventory_within_budget(inventory)
-    state = sequence(operations, inventory)
+    state = sequence(operations, inventory, existing)
     requests = []
     for step in state.steps:
         op = step.operation
@@ -2889,12 +2936,16 @@ def access_plan(operations: Operations, inventory: Inventory | None = None) -> t
 
 def _tool_row(tool: Tool) -> JsonDict:
     artifact = tool.envelope_artifact
-    return {
+    row: JsonDict = {
         "name": tool.name,
         "declared": tool.declared,
         "reach_known": tool.reach_known,
         "envelope": None if artifact is None else artifact[0],
     }
+    if tool.envelope_part is not None:
+        # A project part's built geometry (FR-053): `envelope` is null for it.
+        row["envelope_part"] = tool.envelope_part
+    return row
 
 
 def _plain(value: Any) -> Any:
@@ -2919,9 +2970,22 @@ def _hold_row(op: AssemblyOperation) -> JsonDict:
     return row
 
 
+def _membership_row(op: AssemblyOperation) -> JsonDict:
+    """The step's sub-build, its retaining steps (their ids, or the record's open fact with its reason) and its written
+    instructions, each only when the record states it (FR-017, FR-021, FR-024)."""
+    row: JsonDict = {}
+    if op.sub_build is not None:
+        row["sub_build"] = op.sub_build
+    if op.retained_by is not None:
+        row["retained_by"] = _plain(op.retained_by)
+    if "instructions" in op.raw:
+        row["instructions"] = _plain(op.raw["instructions"])
+    return row
+
+
 def _summary_row(op: AssemblyOperation) -> JsonDict:
     """One step's row: its set text fields, then its direction and path, then a hold's orientation, duration and
-    cure, then its non-empty lists, then its tools, in the pin's key order (assembly_operations.py:825)."""
+    cure, then its non-empty lists, then its sub_build, retained_by and instructions, then its tools, in the pin's key order (assembly_operations.py:825)."""
     row: JsonDict = {"id": op.id, "kind": op.kind, "part": op.part}
     texts = {
         "into": op.into,
@@ -2944,6 +3008,7 @@ def _summary_row(op: AssemblyOperation) -> JsonDict:
         "consumables": op.consumables,
     }
     row.update({key: list(value) for key, value in lists.items() if value})
+    row.update(_membership_row(op))
     if op.tools:
         row["tools"] = [_tool_row(tool) for tool in op.tools]
     return row

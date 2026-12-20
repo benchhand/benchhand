@@ -40,13 +40,14 @@ PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasu
 def test_the_registry_table_names_each_entry_with_its_default_minimum_and_ceiling() -> None:
     rows = registry_table().splitlines()
 
-    assert len(rows) - 2 == 36
+    assert len(rows) - 2 == 49
     assert "| jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |" in rows
     assert "| flow.max_issues | 001 | 100 | 1 | 1,600 | entries |" in rows
     assert "| flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |" in rows
     assert "| chain.max_arguments_bytes | 011 | 1,048,576 | 1 | 16,777,216 | bytes |" in rows
     assert "| providers.long_hook_timeout_s | 010 | 3,600 | 1 | 57,600 | seconds |" in rows
     assert "| providers.stderr_ring_bytes | 010 | 65,536 | 65,536 | 1,048,576 | bytes |" in rows
+    assert "| server.max_in_flight_calls | 014 | 8 | 1 | 64 | entries |" in rows
 
 
 def test_the_fixed_table_holds_the_bounds_that_are_constants_with_their_values() -> None:
@@ -216,6 +217,7 @@ def test_the_fixed_table_has_the_bounds_adr_0024_names() -> None:
         ("cel.limits", r"[A-Z_]+"),
         ("env.limits", r"[A-Z_]+"),
         ("envelope.builder", r"QUOTE_MAX_CHARS"),
+        ("freecad.limits", r"[A-Z_]+_MAX_BYTES"),
     ],
 )
 def test_every_numeric_limit_constant_of_a_limits_module_is_in_the_fixed_table(

@@ -103,3 +103,98 @@ def test_the_audit_table_is_a_reference_to_spec_011s_audit_settings_with_no_copi
 
     assert property_schema["$ref"] == "../tool/audit.schema.json#/$defs/AuditSettings"
     assert {"properties", "type", "additionalProperties"}.isdisjoint(property_schema)
+
+
+def test_the_versioning_entry_leads_with_the_published_config_version() -> None:
+    """docs/contract/versioning.md's config/benchhand entry opens with the version the schema publishes."""
+    version = json.loads(CONFIG_SCHEMA.read_text(encoding="utf-8"))["x-version"]
+    entries = [
+        line
+        for line in (REPO_ROOT / "docs" / "contract" / "versioning.md")
+        .read_text(encoding="utf-8")
+        .splitlines()
+        if line.startswith("`config/benchhand.schema.json` (version ")
+    ]
+
+    assert [entry.split("`")[3] for entry in entries] == [version]
+
+
+def test_the_freecad_table_accepts_its_three_waits() -> None:
+    instance = tomllib.loads(
+        "[freecad]\nversion_read_timeout_s = 30\nprobe_timeout_s = 240\naddon_fetch_timeout_s = 900\n"
+    )
+
+    assert violations(CONFIG_ID, instance) == []
+    freecad = BenchhandConfig.model_validate(instance).freecad
+    assert freecad is not None
+    assert (freecad.version_read_timeout_s, freecad.probe_timeout_s, freecad.addon_fetch_timeout_s) == (
+        30,
+        240,
+        900,
+    )
+    defaults = BenchhandConfig.model_validate(tomllib.loads("[freecad]\n")).freecad
+    assert defaults is not None
+    assert (defaults.version_read_timeout_s, defaults.probe_timeout_s, defaults.addon_fetch_timeout_s) == (
+        15,
+        120,
+        600,
+    )
+
+
+def test_the_freecad_table_has_no_addon_byte_cap() -> None:
+    """The addon fetch's byte cap is the fixed constant ``ADDON_FETCH_MAX_BYTES`` (ADR-0026), not a key."""
+    instance = tomllib.loads("[freecad]\naddon_fetch_max_bytes = 1024\n")
+
+    found = violations(CONFIG_ID, instance)
+    assert [violation.pointer for violation in found] == ["/freecad"]
+    assert "addon_fetch_max_bytes" in str(found[0])
+    with pytest.raises(ValidationError, match="addon_fetch_max_bytes"):
+        BenchhandConfig.model_validate(instance)
+
+
+def test_a_freecad_wait_below_one_second_is_refused() -> None:
+    found = violations(CONFIG_ID, tomllib.loads("[freecad]\nprobe_timeout_s = 0\n"))
+
+    assert [violation.pointer for violation in found] == ["/freecad/probe_timeout_s"]
+
+
+def test_the_kernel_table_accepts_its_three_limits_and_defaults_the_rest() -> None:
+    instance = tomllib.loads(
+        "[kernel]\nbuild_workers = 8\ndiff_time_budget_s = 60\ndiff_reply_headroom_s = 10\n"
+    )
+
+    assert violations(CONFIG_ID, instance) == []
+    kernel = BenchhandConfig.model_validate(instance).kernel
+    assert kernel is not None
+    assert (kernel.build_workers, kernel.diff_time_budget_s, kernel.diff_reply_headroom_s) == (8, 60, 10)
+    defaults = BenchhandConfig.model_validate(tomllib.loads("[kernel]\n")).kernel
+    assert defaults is not None
+    assert (defaults.build_workers, defaults.diff_time_budget_s, defaults.diff_reply_headroom_s) == (4, 30, 5)
+
+
+def test_the_kernel_table_refuses_an_unknown_key_and_a_value_below_one() -> None:
+    unknown = violations(CONFIG_ID, tomllib.loads("[kernel]\nmax_artifact_bytes = 1024\n"))
+    below = violations(CONFIG_ID, tomllib.loads("[kernel]\nbuild_workers = 0\n"))
+
+    assert [violation.pointer for violation in unknown] == ["/kernel"]
+    assert [violation.pointer for violation in below] == ["/kernel/build_workers"]
+
+
+def test_the_evidence_table_accepts_its_two_job_thresholds_and_defaults_the_rest() -> None:
+    instance = tomllib.loads("[evidence]\njob_threshold_packets = 50\njob_threshold_bytes = 1024\n")
+
+    assert violations(CONFIG_ID, instance) == []
+    evidence = BenchhandConfig.model_validate(instance).evidence
+    assert evidence is not None
+    assert (evidence.job_threshold_packets, evidence.job_threshold_bytes) == (50, 1024)
+    defaults = BenchhandConfig.model_validate(tomllib.loads("[evidence]\n")).evidence
+    assert defaults is not None
+    assert (defaults.job_threshold_packets, defaults.job_threshold_bytes) == (200, 268_435_456)
+
+
+def test_the_evidence_table_refuses_an_unknown_key_and_a_threshold_below_one() -> None:
+    unknown = violations(CONFIG_ID, tomllib.loads("[evidence]\nyaml_aliases = 10\n"))
+    below = violations(CONFIG_ID, tomllib.loads("[evidence]\njob_threshold_packets = 0\n"))
+
+    assert [violation.pointer for violation in unknown] == ["/evidence"]
+    assert [violation.pointer for violation in below] == ["/evidence/job_threshold_packets"]

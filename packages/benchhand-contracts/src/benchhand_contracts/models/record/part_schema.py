@@ -123,6 +123,36 @@ class Manufacture(ContractModel):
     """
 
 
+class ParameterRule(ContractModel):
+    """
+    One rule across a part's design parameters: a condition that must hold, and the message a false condition reports. The condition sees the part's parameters with each default, min and max in its dimension's canonical unit, and may not compare, add or subtract two parameters of different dimensions (spec 002, FR-044). The message is design text: the host bounds it and escapes its control characters, and the finding names the parameters, never their values (FR-049)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    condition: Annotated[
+        str, Field(examples=['version.fast_checks.all(c, c.status == "pass")'], min_length=1)
+    ]
+    """
+    a bool expression over part.parameters, such as part.parameters.boss_diameter.default.value - part.parameters.hole_diameter.default.value >= 4.0 behind its has() guards
+    """
+    message: Annotated[str, Field(min_length=1)]
+    """
+    what a false condition reports
+    """
+
+
+class ParameterRole(Enum):
+    """
+    editable: the user may change the parameter; derived: the part's script computes it
+    """
+
+    editable = "editable"
+    derived = "derived"
+
+
 class Basis(StrEnum):
     """
     What kind of value a known fact holds. supplier_typical and estimate are never allowables; allowable needs its conditions and derivation; assumed names the bounded assumption it rests on
@@ -258,6 +288,10 @@ class Component2(ContractModel):
 
 
 class Role(Enum):
+    """
+    cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075)
+    """
+
     datum = "datum"
     bore = "bore"
     seat = "seat"
@@ -270,12 +304,88 @@ class Role(Enum):
     fastener = "fastener"
     locating = "locating"
     optical = "optical"
+    cosmetic = "cosmetic"
     other = "other"
+
+
+class MarkedBy(Enum):
+    """
+    who marked a cosmetic surface: the user, or a tool that derived it
+    """
+
+    user = "user"
+    derived = "derived"
 
 
 class Provider(Enum):
     local = "local"
     outsourced = "outsourced"
+
+
+class Basis2(Enum):
+    """
+    recommended: the settings the tools recommend; override: the user's own, with the reason
+    """
+
+    recommended = "recommended"
+    override = "override"
+
+
+class InfillPattern(Enum):
+    gyroid = "gyroid"
+    cubic = "cubic"
+    grid = "grid"
+    honeycomb = "honeycomb"
+    lines = "lines"
+    triangles = "triangles"
+    concentric = "concentric"
+
+
+class Ironing(ContractModel):
+    """
+    Ironing: whether it is on and, when it is, the faces it smooths (FR-072)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    enabled: bool
+    targets: Annotated[list[common_schema.Target] | None, Field(min_length=1)] = None
+
+
+class PrintRationale1(ContractModel):
+    """
+    Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    requirements: Annotated[list[common_schema.RequirementId], Field(min_length=1)]
+    loads: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
+    """
+    product.yaml use_case.loads ids
+    """
+    text: Annotated[str, Field(min_length=1)]
+
+
+class PrintRationale2(ContractModel):
+    """
+    Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    requirements: Annotated[list[common_schema.RequirementId] | None, Field(min_length=1)] = None
+    loads: Annotated[list[common_schema.SemanticId], Field(min_length=1)]
+    """
+    product.yaml use_case.loads ids
+    """
+    text: Annotated[str, Field(min_length=1)]
 
 
 class ReferenceCatalogueItem(ContractModel):
@@ -390,6 +500,30 @@ class Removal(ContractModel):
     path: Annotated[str | None, Field(min_length=1)] = None
 
 
+class SupportTradeoff(ContractModel):
+    """
+    Why an approved pose keeps supports on one contact region of a cosmetic surface (FR-075)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    surface: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    """
+    the critical_surfaces id of the cosmetic surface
+    """
+    region: common_schema.Target
+    """
+    the contact region the trade-off accepts
+    """
+    reason: Annotated[str, Field(min_length=1)]
+    decision: Annotated[str | None, Field(pattern="^DR-[0-9]{3}$")] = None
+    """
+    A decision record id; design/decisions/DR-###-<slug>.md holds it
+    """
+
+
 class Purpose(Enum):
     stock = "stock"
     finish = "finish"
@@ -397,6 +531,38 @@ class Purpose(Enum):
     support_removal = "support_removal"
     shrinkage = "shrinkage"
     other = "other"
+
+
+class ParameterSpec(ContractModel):
+    """
+    One design parameter of a part's script: what it sets, the value the part is built with, the range a user may set, whether it must be whole, and whether the user may change it (editable) or the script computes it (derived). default, min and max are single values, never intervals. The record holds the default (lead decision 005-Q4); the record service checks that the three share a dimension and that the default lies in the range (FR-064, FR-065)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    description: Annotated[str, Field(min_length=1)]
+    """
+    what the parameter sets
+    """
+    default: common_schema.Quantity
+    """
+    the value the part is built with
+    """
+    min: common_schema.Quantity
+    """
+    the smallest value a user may set
+    """
+    max: common_schema.Quantity
+    """
+    the largest value a user may set
+    """
+    integer: bool = False
+    """
+    whether the value must be whole in its stated unit
+    """
+    role: ParameterRole
 
 
 class Dimensions2(FactKnown):
@@ -566,6 +732,10 @@ class Service(ContractModel):
 
 
 class CriticalSurface(ContractModel):
+    """
+    A surface of the part that matters to its function or, as role cosmetic, to how it looks in use. A cosmetic surface states whether the user marked it or a tool derived it (spec 005, FR-074)
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
@@ -575,6 +745,13 @@ class CriticalSurface(ContractModel):
     region: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     component: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     role: Role
+    """
+    cosmetic: the face is visible in use, so supports may not touch it without a trade-off (FR-074, FR-075)
+    """
+    marked_by: MarkedBy | None = None
+    """
+    who marked a cosmetic surface: the user, or a tool that derived it
+    """
     interfaces: Annotated[
         list[Annotated[str, StringConstraints(pattern=r"^IF-[0-9]{3}$")]] | None, Field(min_length=1)
     ] = None
@@ -586,6 +763,130 @@ class CriticalSurface(ContractModel):
     the route inspection id that verifies it
     """
     dimension_state: common_schema.DimensionState
+
+
+class Infill(ContractModel):
+    """
+    The infill: its pattern and how full it is. A new pattern is a minor bump
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pattern: InfillPattern
+    percentage: common_schema.Quantity
+    """
+    how full the infill is, a ratio such as 20 percent; the record service checks it lies in 0 to 100 percent (FR-073)
+    """
+
+
+class PrintModifier1(ContractModel):
+    """
+    A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    target: common_schema.Target
+    reason: Annotated[str, Field(min_length=1)]
+    infill: Infill
+    walls: Annotated[int | None, Field(ge=1)] = None
+    """
+    the wall (perimeter) count
+    """
+    top_layers: Annotated[int | None, Field(ge=0)] = None
+    """
+    a solid layer count
+    """
+    bottom_layers: Annotated[int | None, Field(ge=0)] = None
+    """
+    a solid layer count
+    """
+
+
+class PrintModifier2(ContractModel):
+    """
+    A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    target: common_schema.Target
+    reason: Annotated[str, Field(min_length=1)]
+    infill: Infill | None = None
+    walls: Annotated[int, Field(ge=1)]
+    """
+    the wall (perimeter) count
+    """
+    top_layers: Annotated[int | None, Field(ge=0)] = None
+    """
+    a solid layer count
+    """
+    bottom_layers: Annotated[int | None, Field(ge=0)] = None
+    """
+    a solid layer count
+    """
+
+
+class PrintModifier3(ContractModel):
+    """
+    A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    target: common_schema.Target
+    reason: Annotated[str, Field(min_length=1)]
+    infill: Infill | None = None
+    walls: Annotated[int | None, Field(ge=1)] = None
+    """
+    the wall (perimeter) count
+    """
+    top_layers: Annotated[int, Field(ge=0)]
+    """
+    a solid layer count
+    """
+    bottom_layers: Annotated[int | None, Field(ge=0)] = None
+    """
+    a solid layer count
+    """
+
+
+class PrintModifier4(ContractModel):
+    """
+    A modifier region: a feature-tied part of the print that overrides at least one of the operation's settings (FR-071)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(pattern="^[a-z][a-z0-9_]*$")]
+    target: common_schema.Target
+    reason: Annotated[str, Field(min_length=1)]
+    infill: Infill | None = None
+    walls: Annotated[int | None, Field(ge=1)] = None
+    """
+    the wall (perimeter) count
+    """
+    top_layers: Annotated[int | None, Field(ge=0)] = None
+    """
+    a solid layer count
+    """
+    bottom_layers: Annotated[int, Field(ge=0)]
+    """
+    a solid layer count
+    """
 
 
 class Purchase1(ContractModel):
@@ -835,6 +1136,10 @@ class Supports(ContractModel):
     allowance: common_schema.Quantity | None = None
     finish: Annotated[str | None, Field(min_length=1)] = None
     inspection: Annotated[list[common_schema.SemanticId] | None, Field(min_length=1)] = None
+    tradeoffs: Annotated[list[SupportTradeoff] | None, Field(min_length=1)] = None
+    """
+    The appearance trade-offs: each accepts supports on one contact region of a cosmetic surface, one entry per region (FR-075). The record service refuses two entries with one surface and one region, which the schema can't
+    """
 
 
 class Allowance(ContractModel):
@@ -897,6 +1202,46 @@ class CriticalSurfaces(RootModel[list[CriticalSurface]]):
     root: Annotated[list[CriticalSurface], Field(min_length=1)]
 
 
+class PrintSettings(ContractModel):
+    """
+    An FDM operation's print settings: infill, walls, top and bottom layers and ironing, whether they are the recommendation or the user's override, the requirements or loads they serve, and the modifier regions that override them (spec 005, FR-069 to FR-072). Each modifier id is unique in its list; the record service refuses a repeated id, which the schema can't. The settings are never written into a 3MF (FR-076)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    infill: Infill
+    walls: Annotated[int, Field(ge=1)]
+    """
+    the wall (perimeter) count
+    """
+    top_layers: Annotated[int, Field(ge=0)]
+    """
+    a solid layer count
+    """
+    bottom_layers: Annotated[int, Field(ge=0)]
+    """
+    a solid layer count
+    """
+    ironing: Ironing | None = None
+    basis: Basis2
+    """
+    recommended: the settings the tools recommend; override: the user's own, with the reason
+    """
+    rationale: PrintRationale1 | PrintRationale2
+    """
+    Why the settings are what they are: at least one requirement or load they serve, and the reasoning (FR-070)
+    """
+    reason: Annotated[str | None, Field(min_length=1)] = None
+    """
+    why the user overrode the recommendation
+    """
+    modifiers: Annotated[
+        list[PrintModifier1 | PrintModifier2 | PrintModifier3 | PrintModifier4] | None, Field(min_length=1)
+    ] = None
+
+
 class Operation(ContractModel):
     """
     One route operation, in route order: the previous operation is its predecessor unless depends_on names the true dependencies. A made operation names its capability profile or why it is unknown; a purchase names its identity or designation, specification and ratings
@@ -941,6 +1286,10 @@ class Operation(ContractModel):
     purchase: Purchase1 | Purchase2 | None = None
     """
     Traceable purchase criteria: the identity, specification and ratings that make a bought item the right one, never an unidentified description. A commodity item names a designation instead of, or beside, an identity
+    """
+    print_settings: PrintSettings | None = None
+    """
+    an FDM operation's print settings; any other kind, a purchase among them, carries none (spec 005, FR-069)
     """
 
 
@@ -1048,3 +1397,15 @@ class Part(ContractModel):
     """
     purchased_class: PurchasedClass | None = None
     bought_geometry: BoughtGeometry | None = None
+    parameters: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], ParameterSpec] | None
+    ) = None
+    """
+    The design parameters of the part's script, by name (decision bhn-hdy4; spec 005, FR-062, FR-063). Absent means the part states none, which is valid (FR-066). Each name is a semantic_id
+    """
+    parameter_rules: (
+        dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], ParameterRule] | None
+    ) = None
+    """
+    The rules across the part's design parameters, by name (spec 002, FR-044; lead decision 002-Q2), such as a hole that must stay clear of a boss. The flow's load checks each condition in spec 002's design_parameters scope and evaluates it: a false condition is an error finding with the rule's message, and the load goes on. Each name is a semantic_id
+    """

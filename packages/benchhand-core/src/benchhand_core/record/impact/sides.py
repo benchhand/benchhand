@@ -47,6 +47,7 @@ from benchhand_core.record.evidence.reader import (
     BuiltVersionChangedError,
     FileState,
     SealedFolder,
+    SnapshotUpgradeError,
     VersionRef,
     checked_folder,
     confirm_version_folder,
@@ -149,13 +150,16 @@ class NoSide:
     the findings (FR-031, FR-070). `since` names the sealed version when its manifest read and its snapshot did
     not, so the comparison still names the version and its carry-forward candidates. `parts` holds the part
     numbers the current record read before its side failed to form, which an unread input may affect (FR-070);
-    `parts_complete` is False when a part folder did not read, so those are not all the parts it may affect."""
+    `parts_complete` is False when a part folder did not read, so those are not all the parts it may affect.
+    `upgrade_gaps` names why a prototype snapshot doesn't upgrade to the current record version, when that is why
+    it didn't read (`SnapshotUpgradeError.upgrade_gaps`), with each path under the snapshot folder."""
 
     findings: tuple[Finding, ...]
     refused: bool = False
     since: Since | None = None
     parts: tuple[str, ...] = ()
     parts_complete: bool = True
+    upgrade_gaps: tuple[Finding, ...] = ()
 
 
 def _inventory_problems(record: Record, placed: Inventory, findings: list[Finding]) -> tuple[Finding, ...]:
@@ -412,6 +416,9 @@ def _snapshot_side(
         return NoSide((error("record.missing", snapshot, f"{version} has no record snapshot"),), since=since)
     try:
         record = read_snapshot(tree, snapshot, current)
+    except SnapshotUpgradeError as failure:
+        gaps = tuple(_rebased(snapshot, found) for found in failure.upgrade_gaps)
+        return replace(_in_snapshot(snapshot, failure.findings(), since), upgrade_gaps=gaps)
     except RecordError as failure:
         return _in_snapshot(snapshot, failure.findings(), since)
     unloaded = _unloaded(snapshot, data, record)
@@ -478,13 +485,25 @@ def _published_manifest(root: Path, baseline: Baseline) -> tuple[str, Mapping[st
     return baseline.manifest_sha256, data
 
 
-def _published_side(root: Path, current: Record, baseline: Baseline) -> Side | NoSide:
+def _published_side(
+    root: Path, current: Record, baseline: Baseline, checked: SealedFolder | None = None
+) -> Side | NoSide:
+    """The side of the published `baseline`. When `checked`, the folder another read of the same call already
+    hashed, is that version, its snapshot is the side's and the folder is not hashed again."""
+
     def read() -> Side | NoSide:
+        if checked is not None and _is_baseline(checked, baseline):
+            return _checked_side(checked, current)
         digest, data = _published_manifest(root, baseline)
         snapshot = confirm_version_folder(WorkingTree(root), baseline.path, data, digest).snapshot
         return _snapshot_side(snapshot, baseline.path, (digest, data), current)
 
     return _guarded(baseline.path, read)
+
+
+def _is_baseline(checked: SealedFolder, baseline: Baseline) -> bool:
+    folder = f"{checked.root}/versions/{checked.version}"
+    return folder == str(baseline.path) and checked.manifest.sha256 == baseline.manifest_sha256
 
 
 def _checked_side(sealed: SealedFolder, current: Record) -> Side | NoSide:
@@ -537,5 +556,7 @@ def version_side(
     if isinstance(published, NoSide):
         return published
     if published is not None:
-        return _published_side(root, current, published)
+        return _published_side(
+            root, current, published, version if isinstance(version, SealedFolder) else None
+        )
     return _legacy_side(root, current, version) if legacy_record else _version_unknown(label)

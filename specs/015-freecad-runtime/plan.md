@@ -23,9 +23,9 @@ The plan builds it in this order:
 2. The lookup. Specs 009 and 010 swap their stubs to it.
 3. The managed download. Spec 009's setup swap runs it.
 4. The `freecad` environment build: the addons, the lock and the provider's own packages. It waits on spec 010's environment builder.
-5. The provider and its job runner. The hook specs build on it, with list item 34 (sheet metal) first.
+5. The provider and its job runner. The hook specs build on it: drawings, and assembly solve and motion. Sheet-metal unfold runs flatmat outside FreeCAD (CAD-libraries D-44, amended 2026-12-16).
 6. The probe subcommand.
-7. The compatibility suite and its CI workflow.
+7. The compatibility suite and its CI workflow, then the promotion of 1.1.4 from `candidate` to `supported` (FR-054).
 
 The prior branch at `aa7591cd` already holds most of the first three blocks, with tests (research R2). It is rebased and cut to this spec.
 
@@ -72,7 +72,7 @@ The prior branch at `aa7591cd` already holds most of the first three blocks, wit
 | VII. STEP AP242 | Not applicable | This spec's outputs are installs, environments and reports. The hooks that read STEP from spec 016 belong to their own specs (FR-032). |
 | VIII. Rewrite to the prototype's behaviour | Pass | No prototype code is copied. Its lookup and runner tests are ported as named cases (research R11). |
 | IX. Tests test real behaviour | Pass | Stand-in executables drive the real lookup, download and runner. Only the compatibility suite needs FreeCAD, and it runs in its own workflow. |
-| X. Public by default | Pass | No test-project data. The fixtures are synthetic archives and scripts. FreeCAD and addon output pass spec 010's disclosure filter (FR-035). |
+| X. Public by default | Pass | No test-project data. The fixtures are synthetic archives and scripts. FreeCAD and addon output are capped at each sink as spec 010 FR-073 says, and shown as written (FR-035, superseded by FR-067). |
 | Constraints | Pass | Python only. No new dependency. |
 
 No principle fails.
@@ -118,22 +118,24 @@ packages/benchhand-core/tests/freecad/        # unit and API tests with stand-in
 
 providers/freecad/
 ├── pyproject.toml                            # requires-python >=3.11; depends on benchhand-provider
-├── benchhand-provider.toml                   # kind cad-app, environment freecad, cli probe, needs.freecad
-├── requirements.lock                         # hash-pinned cp311 wheels and addon archives for FreeCAD's Python (ruling D1)
+├── requirements.lock                         # hash-pinned distributions and addon archives for FreeCAD's Python (ruling D1, FR-061)
 ├── src/benchhand_cad_app_freecad/
 │   ├── __main__.py                           # the provider entry point on benchhand-provider
-│   ├── runner.py                             # the job runner: own process group per job, the provider pipe (FR-027 to FR-031, FR-043, FR-047)
-│   ├── job_guard.py                          # the watchdog outside FreeCAD that leads the job group (FR-051)
+│   ├── runner.py                             # the job runner: own process group per job, the provider pipe, the call's scratch folder (FR-027 to FR-031, FR-043, FR-047, FR-062, FR-068)
+│   ├── job_guard.py                          # the watchdog outside FreeCAD that leads the job group (FR-051, FR-066)
 │   ├── job_main.py                           # the in-FreeCAD side of a job: read the spec, write the result atomically
-│   ├── probe.py                              # the cli/run probe (FR-036 to FR-038)
-│   └── hooks/                                # empty: the hook specs add drawing, assembly and unfold
-└── tests/                                    # runner and probe tests with a stand-in freecadcmd
+│   ├── probe.py                              # the cli/run probe (FR-036 to FR-038, FR-057)
+│   └── hooks/                                # empty: the hook specs add drawing and assembly
+└── tests/                                    # runner and probe tests with a stand-in freecadcmd, and a test manifest with a test-only cad-app hook (FR-056)
+
+packages/benchhand-core/src/benchhand_core/providers/builtin/freecad/
+└── benchhand-provider.toml                   # the one manifest source: kind cli, environment freecad, cli probe, needs.freecad (FR-056, FR-060)
 
 tests/freecad_compat/                         # the compatibility suite (FR-039, FR-045), real FreeCAD only
 .github/workflows/freecad-compat.yml          # its workflow (research R10)
 ```
 
-**Structure decision**: the host side is a subpackage of `benchhand-core`, as on the prior branch (lead ruling, 2026-12-03). `providers/freecad` is a uv workspace member, so the root `pyproject.toml` adds `providers/*` to its members (lead ruling, 2026-12-03; design plan §2). It is laid out like the other providers that spec 010 and spec 016 add. No provider is on main yet, so this one may be the first. Its runtime dependencies come from its lock (ruling D1), not from the workspace's environment, because they run under FreeCAD's Python. It ships as the PyPI package `benchhand-freecad`, MPL-2.0, published at every release by list item 42's release workflow (owner decision, 2026-12-03, one package per provider family; spec 016 plan D1).
+**Structure decision**: the host side is a subpackage of `benchhand-core`, as on the prior branch (lead ruling, 2026-12-03). `providers/freecad` is a uv workspace member. Amended at analyze (FR-060): the root `pyproject.toml` adds `providers/freecad` by name, not `providers/*`, because `providers/sheet-flatmat` is its own uv project by design. The manifest is package data of `benchhand_core.providers.builtin`, where spec 010's built-in discovery reads it, and it pins `benchhand-freecad` at benchhand's exact version (spec 016 D1). The earlier text put the manifest in `providers/freecad` and added `providers/*` (lead ruling, 2026-12-03; design plan §2). It is laid out like the other providers that spec 010 and spec 016 add. No provider is on main yet, so this one may be the first. Its runtime dependencies come from its lock (ruling D1), not from the workspace's environment, because they run under FreeCAD's Python. It ships as the PyPI package `benchhand-freecad`, MPL-2.0, published at every release by list item 42's release workflow (owner decision, 2026-12-03, one package per provider family; spec 016 plan D1).
 
 ## Contracts (TypeSpec under `contracts/`)
 
@@ -141,16 +143,16 @@ The fields are in [data-model.md](data-model.md).
 
 | File | Change | Bump | Owning spec |
 | --- | --- | --- | --- |
-| `contracts/env/freecad-versions.tsp` | New `Env.FreecadVersions`: versions with status, release page and platforms. The platform union is `macos-arm64`, `linux-x86_64` and `linux-aarch64`, and the archive kinds are `dmg` and `appimage` (FR-004, research R5). | new, 0.1.0 provisional | spec 015 |
+| `contracts/env/freecad-versions.tsp` | New `Env.FreecadVersions`: versions with status (`candidate`, `supported`, `deprecated`, `removed`; FR-054), release page, published checksum asset (`checksums_url`; FR-063) and platforms. The platform union is `macos-arm64`, `linux-x86_64` and `linux-aarch64`, and the archive kinds are `dmg` and `appimage` (FR-004, research R5). | new, 0.1.0 provisional | spec 015 |
 | `contracts/env/freecad-install.tsp` | New `Env.FreecadInstall`: the install record, with the executable's path relative to the install. | new, 0.1.0 provisional | spec 015 |
 | `contracts/env/freecad-probe.tsp` | New `Env.FreecadProbe`: the verdict, executable, place, version, listed status and module results. Its findings reuse `env/doctor`'s `DoctorCheck` facts and fix fields instead of the prior branch's own finding model. | new, 0.1.0 provisional | spec 015 |
 | `contracts/config/benchhand.tsp` | A `freecad` table with the four limits of FR-040, and the managed-root override is not in it: that is an environment variable (research R4). | minor | spec 009 owns the file. This spec adds the table, as ADR-0024 decision 2 allows. |
 | `contracts/env/setup.tsp` | The `freecad.addons` example step goes, because addons build with the environment (clarify Q1). | patch, examples only | spec 009. The lead files it (spec A-11). |
 | `contracts/provider/manifest.tsp` | The description of the `freecad` branch's `lock` changes from "the pure-Python dependencies the addons need" to cover the provider's own packages with compiled wheels too. | patch, description only | spec 005. Ruling D1, accepted. |
-| `contracts/provider/freecad-job.tsp` | New `Provider.FreecadJob`: `JobSpec` (the run id, the hook, its params, the result path inside `outDir`, the deadline) and `JobResult` (the run id, a status, the hook's result or a finding). `params` and `result` reference the params and result models that each hook's own spec adds to `provider/protocol`; this contract adds no hook payload (FR-048). | new, 0.1.0 provisional | spec 015 |
+| `contracts/provider/freecad-job.tsp` | New `Provider.FreecadJob`: `JobSpec` (the run id, the hook, its params, the result path inside the call's scratch folder) and `JobResult` (the run id, a status, the hook's result or a finding). No deadline: the host owns it (FR-062). The result path is outside `outDir` (FR-068). `params` and `result` reference the params and result models that each hook's own spec adds to `provider/protocol`; this contract adds no hook payload (FR-048). | new, 0.1.0 provisional | spec 015 |
 | `contracts/common/runtime.tsp` | New `Common.Runtime.RuntimeReport`: the runtime's name and version, and each addon's url and commit. The one shape of the report; both rows below reference it (lead ruling, round 2). | new, 0.1.0 provisional | spec 015 |
 | `contracts/tool/provenance.tsp` | `ProvenanceProvider` gains an optional `runtime: Common.Runtime.RuntimeReport` (FR-050, research R13). The determinism rule covers it (FR-053). | minor, 0.1.0 to 0.2.0 | spec 011, bead `bhn-jo67` |
-| `contracts/provider/protocol.tsp` | An optional `runtime: Common.Runtime.RuntimeReport` in the `initialize` result, held per process like `codeDigest`. Until spec 010's PR lands, F5 sends it in a `STUB(<swap bead>)` field of its own, which the host ignores. | minor | spec 010. Ruling D2, accepted. |
+| `contracts/provider/protocol.tsp` | An optional `runtime: Common.Runtime.RuntimeReport` in the `initialize` result, held per process like `codeDigest`. Until it lands, F5 keeps the report in the provider's process and sends nothing (FR-058). | minor | spec 010, bead `bhn-mol-psm3.12`. Ruling D2, accepted. |
 
 No breaking change. `docs/contract/versioning.md` gains the five new provisional entries. The generated pydantic models of `provider/freecad-job` are in `benchhand-contracts`, which the job imports under FreeCAD's Python from the provider's lock (ruling D1). That needs `benchhand-contracts` to install and import under Python 3.11, which spec 010's task `bhn-vmsq` provides (X10).
 
@@ -167,10 +169,10 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 | **F1. Contracts, the shipped list and the limits** | spec 009's registry on main (`benchhand_core.config.limits`) | spec 009's stamps of the list (`bhn-mfw8`, `bhn-unr7`); F2 to F7 | none |
 | **F2. Lookup and locator** | F1; spec 010's seam contract task `bhn-1jr5`; `bhn-dfpt` | `bhn-k9ib`, `bhn-mfw8` | none |
 | **F3. Managed download step** | F1, F2; spec 009's fixed download bounds (`bhn-9ljy`, related) | `bhn-unr7` | the download and extraction bounds, fixed constants in `benchhand_core.env.limits` (`DOWNLOAD_TIMEOUT_S`, `DOWNLOAD_MAX_BYTES`, `EXTRACT_MAX_BYTES`, `EXTRACT_MAX_ENTRIES`; 009 FR-068; security cut S24). The keys `setup.download_*` are retired, so no registry entry holds them |
-| **F4. The `freecad` environment build** | F2; spec 010's freecad kind `bhn-5lyd`, the key `bhn-utti` and the builder policy (FR-076); spec 009 FR-068's extraction rules (the earlier bead `bhn-kumu` rules are superseded by ADR-0026); `bhn-vmsq` | F5; list item 34 | none |
-| **F5. The provider and its job runner** | F4, spec 010 B4 (the runtime package), `bhn-arv0`, `bhn-jo67`, `bhn-dfpt` and `bhn-vmsq` | the hook specs: drawings, assembly solve and motion, list item 34 | the runtime report (FR-033) as a provider-side `STUB(<swap bead>)` until spec 010's protocol minor and `bhn-jo67` land. The swap moves it into `initialize`. Then `test_runtime_report_reaches_the_stamp` and `test_stamp_follows_the_runtime_report` pass. The package is `benchhand-freecad`, MPL-2.0. Its publishing at every release is list item 42's, and its first PyPI publish is an owner action (owner decision, 2026-12-03) |
+| **F4. The `freecad` environment build** | F2; spec 010's freecad kind `bhn-5lyd`, the key `bhn-utti` and the builder policy (FR-076); spec 009 FR-068's extraction rules (the earlier bead `bhn-kumu` rules are superseded by ADR-0026); `bhn-vmsq` | F5 | none |
+| **F5. The provider and its job runner** | F4, spec 010 B4 (the runtime package), `bhn-arv0`, `bhn-jo67`, `bhn-dfpt` and `bhn-vmsq` (at analyze all but `bhn-dfpt` are closed) | the hook specs: drawings, and assembly solve and motion | the runtime report (FR-033), kept in the provider's process until `bhn-mol-psm3.12` lands the protocol field, the host's copy and the stamp step (FR-058). The swap moves it into `initialize`. Then `test_runtime_report_reaches_the_stamp` and `test_stamp_follows_the_runtime_report` pass. The package is `benchhand-freecad`, MPL-2.0. Its publishing at every release is list item 42's, and its first PyPI publish is an owner action (owner decision, 2026-12-03) |
 | **F6. The probe subcommand** | F5; spec 010's CLI mount (010 B11) | doctor's fix text can name `benchhand freecad probe` | none |
-| **F7. Compatibility suite and its workflow** | F5, F6; spec 010's code digest (010 FR-029) for the evidence key | the `supported` status of every new version | none |
+| **F7. Compatibility suite, its workflow and the promotion of 1.1.4** | F5, F6 | the `supported` status of every new version, 1.1.4 first (FR-054) | none |
 | **F8. Review gate** | F1 to F7 and the swaps | the epic's close | none |
 
 **What lands first for other specs**:
@@ -179,7 +181,7 @@ Each block is one feature bead at the tasks step. A block that needs another spe
 - F3 lands next for spec 009's setup swap.
 - Spec 016's kernel interface needs nothing from this spec, and this spec needs nothing from it. Its STEP files are the input of hooks that other specs write (spec 016 A-3).
 - F4 needs spec 010's environment builder. It is the only block of this spec that waits on spec 010's host code.
-- List item 34 waits on F4 and F5: the SheetMetal addon with its lock, and the runner that its `cad-app/unfold` hook uses.
+- Sheet-metal unfold (list item 34) no longer waits on this spec: it runs flatmat outside FreeCAD (CAD-libraries D-44, amended 2026-12-16). The earlier text had it wait on F4 and F5 for the SheetMetal addon and the runner.
 
 ### The existing beads, by block
 
@@ -210,6 +212,8 @@ No bead moves. Each stays in its own spec. The FreeCAD-specific tasks are F-bloc
 
 The prior branch's install tests cover most of them under longer names (research R2). F3 renames them, keeping their bodies where they still match.
 
+Analyze adds these F3 tests beyond the eleven (FR-064, FR-065): `test_dmg_copy_stops_at_caps`, `test_dmg_link_out_of_bundle_refused`, `test_dmg_detach_on_every_path`, `test_appimage_extract_stops_at_caps`, `test_appimage_extract_deadline`, `test_same_version_install_is_a_noop`, `test_unrecorded_version_folder_refused`, `test_two_installers_one_version` and `test_kill_before_and_after_publish`.
+
 ### What each block holds
 
 - **F1**:
@@ -234,17 +238,27 @@ The prior branch's install tests cover most of them under longer names (research
   - `test_job_spec_and_result_validate`: the runner's job spec and a job's result validate against `provider/freecad-job`, and a result with an unknown field is refused.
 - **F6**: `probe.py` and its `cli` entry (FR-036 to FR-038), with the refusal route of ruling D3. Ported from the prior branch: `in_freecad.py`'s marker-line report and the module list.
 - **F7**: `tests/freecad_compat/` with the base cases of FR-039 and the harness that hook specs add golden cases to (FR-045). Also the workflow with its triggers, the evidence records and the gate job of FR-049 and research R10. Its tests: `test_gate_refuses_stale_evidence` feeds the gate a passing record for the same archive with an older lock SHA-256, and the gate fails; `test_shared_host_change_requires_qualification` changes one shared-host file only, and qualification runs with a new key (research R10).
-- **F8**: run the review gate against a mktemp copy of a real record, as spec 010's gate does, with every swap in place.
+- **F8**: the phase review gate of `docs/design-plan.md`, Steps, on the `rc/v0.3.0-rc.9` candidate. It installs the candidate's wheels from its GitHub prerelease, runs them against a mktemp copy of `benchhand-test-project` with every swap merged in the candidate, and runs `pytest -m rc9`. The runnable paths are the real `benchhand freecad probe` and a test-only job through the runner, because no CAD hook body ships in this spec (FR-056). It records the candidate, the commands and their output, and the owner's required-check setting (FR-055), and compares the record, sealed output, releases and flow state before and after.
+
+Analyze (2026-12-18) adds, by block:
+
+- F1: the `candidate` status and `checksums_url` (FR-054, FR-063), and three limits (FR-070);
+- F2: the place and version on the selection (FR-057);
+- F3: FR-064 and FR-065;
+- F4: the FreeCAD steps inside spec 010's builder, the wheel choice by tags and the per-job writable folders (FR-059, FR-061, FR-069);
+- F5: the cli-only shipped manifest, the packaging, the host's deadline, the watchdog's lifecycle, the child policy and the call's scratch folder (FR-056, FR-060, FR-062, FR-066 to FR-068);
+- F6: the probe's exit statuses (FR-057);
+- F7: the triggers, the CI digest and the promotion (FR-054, FR-055).
 
 ## Cross-spec interfaces
 
 | Id | Spec | Interface | State |
 | --- | --- | --- | --- |
-| X1 | 010 | `FreeCADPython.find()` returns an interpreter with its selection status, or a reason with a fix (010 M8, R10; FR-052) | F2 implements it. The interpreter is the FreeCAD executable; spec 010 sets `FREECADCMD` from it. The status field and the host's downgrade to UNKNOWN, which fails closed, are spec 010's task `bhn-dfpt`. |
+| X1 | 010 | `FreeCADPython.find()` returns an interpreter with its selection status, place and version, or a reason with a fix (010 M8, R10; FR-052, FR-057) | F2 implements it. The interpreter is the FreeCAD executable; spec 010 sets `FREECADCMD` from it. The status field and the host's downgrade to UNKNOWN, which fails closed, are spec 010's task `bhn-dfpt`. The place and the version, handed to the provider process, are a request on the same seam (FR-057; `analyze.md`, For other specs). |
 | X2 | 010 | the freecad environment build: spec 010's builder hands F4 the key's folder and its policy, and F4 fills it | Spec 010's FR-032 and `bhn-5lyd` change under clarify Q1; the lead files it (spec A-11). |
 | X3 | 009 | the lookup for the doctor check, and the download step for setup (009 M11, FR-028, FR-034, FR-068) | F2 and F3. Spec 009 drops `freecad.addons` (spec A-11). |
 | X4 | 005 | the manifest's `addons` and `lock` shapes (005 FR-031, FR-032) | Used unchanged, apart from the description patch of ruling D1. |
-| X5 | 011 | the provenance stamp carries FreeCAD's version and the addon commits (FR-033, FR-050) | Ruling D2 carries the report in `initialize`. Spec 011's `tool/provenance` minor gives the stamp a place for it, and the determinism rule covers it (research R13; FR-053; bead `bhn-jo67`). |
+| X5 | 011 | the provenance stamp carries FreeCAD's version and the addon commits (FR-033, FR-050) | Ruling D2 carries the report in `initialize`. Spec 011's `tool/provenance` minor gives the stamp a place for it, and the determinism rule covers it (research R13; FR-053; bead `bhn-jo67`, closed). The code route, spec 010's protocol field and host copy and spec 011's stamp step, is `bhn-mol-psm3.12` (FR-058). |
 | X9 | 010 | the reaping of FreeCAD jobs in their own process groups (FR-047, FR-051) | Bead `bhn-arv0`: spec 010's FR-024 covers descendants in their own group or session (spec A-12). |
 | X10 | 010 | `benchhand-contracts` installs and imports under Python 3.11, for the bindings the job loads under FreeCAD 1.1.4 | Bead `bhn-vmsq`, a prerequisite of F4 and F5. This spec adds no separate bindings package (spec A-12). |
 | X6 | 016 | the STEP files that cad-app hooks read (016 A-3) | No interface of this spec. |
@@ -260,14 +274,16 @@ The design changes no result of the first check. Two points are rechecked:
 
 ## Decisions (lead rulings and the owner's platform answer, 2026-12-03)
 
-- **D1, accepted.** Each built-in FreeCAD provider has one hash-pinned lock, in spec 005's manifest `lock`. It holds the addons' packages, the provider's own packages (`benchhand-provider`, `benchhand-contracts`, and through them compiled ones such as `pydantic-core`), and each addon's commit archive with its SHA-256. Its wheels are for FreeCAD's bundled Python ABI, `cp311` for the pinned 1.1.4. When the ABI of the FreeCAD in use differs, the environment build refuses with one finding, `freecad.lock_abi_mismatch`, that names both ABIs (FR-046). Spec 005's description of `lock` takes the patch in the contracts table.
-- **D2, accepted.** The runtime report goes in the `initialize` result, kept per process like `codeDigest`, as a minor change to spec 010's `provider/protocol` (FR-033). F5 carries a `STUB` until spec 010's PR lands.
+- **D1, accepted.** Each built-in FreeCAD provider has one hash-pinned lock, in spec 005's manifest `lock`. It holds the addons' packages, the provider's own packages (`benchhand-provider`, `benchhand-contracts`, and through them compiled ones such as `pydantic-core`), and each addon's commit archive with its SHA-256. Its wheels are for FreeCAD's bundled Python ABI, `cp311` for the pinned 1.1.4. When the ABI of the FreeCAD in use differs, the environment build refuses with one finding, `freecad.lock_abi_mismatch`, that names both ABIs (FR-046). Spec 005's description of `lock` takes the patch in the contracts table. Amended at analyze (FR-061): the lock records distributions with their hashes, and the installer picks for each a wheel whose tags FreeCAD accepts (`cp311`, `abi3` or `py3-none-any`). The finding names FreeCAD's tag and the distribution with no compatible wheel.
+- **D2, accepted.** The runtime report goes in the `initialize` result, kept per process like `codeDigest`, as a minor change to spec 010's `provider/protocol` (FR-033). Amended at analyze (FR-058): until `bhn-mol-psm3.12` lands, F5 keeps the report in its own process and sends no field, because spec 010 FR-009 drops unknown fields. The earlier text had F5 send it in a `STUB` field until spec 010's PR landed.
 - **D3, accepted.** FR-036 stays. For an absent or refused FreeCAD, `benchhand freecad probe` answers with the lookup's refusal, and FR-037's verdict list is amended in the spec. The probe report carries `supported`, `deprecated`, `unsupported` (a failed import or a non-zero exit) and `unknown`.
 - **The host side** stays in `benchhand_core.freecad`. The catalogue's owner field for `freecad-runtime` gains `packages/benchhand-core` when F1 publishes its contracts.
 - **Addon fetches use no git** (FR-020, FR-021, research R7). Each addon arrives as the HTTPS archive of its pinned commit, such as GitHub's codeload tarball, checked against the lock's SHA-256 and extracted with the standard library inside staging by spec 009 FR-068's rules (superseded by ADR-0026: bead `bhn-kumu`'s rules). An addon host with no archive endpoint is a stated limit.
 - **`providers/freecad`** is a uv workspace member, with its runtime packages from its lock.
 - **Platforms** (owner, Inbox `msg_01M8XRGYKAXW7Y7SAYNHHVGH3R`): `macos-arm64`, `linux-x86_64` and `linux-aarch64`. No Intel Mac: no download and no CI. Windows, with its `7z` and `zip` archives, Windows paths and a Windows CI runner, is the future-spec epic `bhn-7z0z` (FR-004, spec Out of scope).
 
+- **The monitor polls the AppImage extraction at a fixed interval** (ruling, bhn-twgwo, 2026-12-19). `--appimage-extract` is the AppImage's own runtime, and it creates entries before any monitor sees them. A check before each write would need an extractor benchhand trusts, and none ships: `squashfs-tools` and the type-2 runtime are not dependencies, and a bundled extractor would be a second parser of an untrusted format. FR-064 stands as written: the monitor polls at a fixed short interval and ends the group at a cap, a special file, a scan error or the deadline. ADR-0026 asks for protection against crashes, bad inputs and ordinary concurrent writers, and the staging folder is private and removed on every failure (FR-016, FR-065), so a few entries written between two polls do no harm. `test_appimage_extract_stops_at_caps` and `test_an_appimage_tree_the_monitor_cannot_read_is_refused` (writer kept alive, group asserted gone) cover the polling. A trusted extractor, if one is ever shipped, reopens this.
+- **The DMG and AppImage tests keep their stand-ins** (ruling, bhn-twgwo, 2026-12-19). A native DMG needs `hdiutil` and a native AppImage needs a type-2 runtime and `mksquashfs`. CI has no macOS runner (`macos-arm64` is a download platform, not a CI platform, and the owner's platform answer above has no Intel Mac and no CI for it), and a fixture that CI never builds or mounts is evidence of nothing. The stand-in `hdiutil` and the shell-script AppImage exercise benchhand's own walk, caps, links, detach and monitor, which are the code under test (FR-064). No suite mounts a real DMG or runs a real AppImage today; the first one that does belongs to the qualification work of FR-049, on a machine that has them. A macOS runner reopens this.
 - **The `unlisted` downgrade** (lead ruling, 2026-12-03): spec 010's host applies it, on the trusted side, and the provider only reports. The host keeps the status from `find()` per provider process, as it keeps `codeDigest`, and turns every hook result and probe verdict of an `unlisted` process into UNKNOWN. A missing or unknown status counts as `unlisted`. Spec 010's task `bhn-dfpt` (FR-052, spec A-12).
 
 ## ADR-0017 exception: the qualification evidence
@@ -287,6 +303,7 @@ The research decisions R1 to R12 settle the rest. The ones a reviewer would chec
 ## Review notes
 
 - The two round 3 P2s are in the lows bead `bhn-ro6f`: one evidence record per platform and key, and the FR-006 and FR-009 wording on an explicit unlisted `FREECADCMD` with `--allow-unsupported`.
+- The analyze pass of 2026-12-18 applies the critique, the resilience review and the task review as FR-054 to FR-070 and amends FR-045 for the D-44 amendment. [analyze.md](analyze.md) maps each finding to its fix and task.
 
 ## Extension hooks
 

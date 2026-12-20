@@ -17,6 +17,8 @@ members = [
     "benchhand",
     "benchhand-contracts",
     "benchhand-core",
+    "benchhand-freecad",
+    "benchhand-kernel",
     "benchhand-provider",
     "benchhand-sdk",
     "benchhand-workspace",
@@ -141,6 +143,7 @@ version = "0.0.0"
 source = { editable = "packages/benchhand" }
 dependencies = [
     { name = "benchhand-core" },
+    { name = "benchhand-sdk" },
     { name = "mcp" },
     { name = "openfeature-sdk" },
     { name = "platformdirs" },
@@ -151,6 +154,7 @@ dependencies = [
 [package.metadata]
 requires-dist = [
     { name = "benchhand-core", editable = "packages/benchhand-core" },
+    { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },
     { name = "mcp", specifier = "==2.3.0" },
     { name = "openfeature-sdk", specifier = "==0.10.0" },
     { name = "platformdirs", specifier = ">=4.14" },
@@ -189,6 +193,7 @@ dependencies = [
     { name = "benchhand-contracts" },
     { name = "benchhand-provider" },
     { name = "cel-expr-python" },
+    { name = "packaging" },
     { name = "platformdirs" },
     { name = "protobuf" },
     { name = "pydantic" },
@@ -202,12 +207,39 @@ requires-dist = [
     { name = "benchhand-contracts", editable = "packages/benchhand-contracts" },
     { name = "benchhand-provider", editable = "packages/benchhand-provider" },
     { name = "cel-expr-python", specifier = "==0.1.4" },
+    { name = "packaging", specifier = ">=24" },
     { name = "platformdirs", specifier = ">=4.14" },
     { name = "protobuf", specifier = "==7.36.2" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rfc8785", specifier = ">=0.1.4" },
     { name = "tomlkit", specifier = ">=0.15.3,<0.16" },
+]
+
+[[package]]
+name = "benchhand-freecad"
+version = "0.0.0"
+source = { editable = "providers/freecad" }
+dependencies = [
+    { name = "benchhand-provider" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "benchhand-provider", editable = "packages/benchhand-provider" }]
+
+[[package]]
+name = "benchhand-kernel"
+version = "0.0.0"
+source = { editable = "providers/kernel" }
+dependencies = [
+    { name = "benchhand-provider" },
+    { name = "benchhand-sdk" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "benchhand-provider", editable = "packages/benchhand-provider" },
+    { name = "benchhand-sdk", editable = "packages/benchhand-sdk" },
 ]
 
 [[package]]

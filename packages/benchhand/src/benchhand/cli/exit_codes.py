@@ -18,6 +18,11 @@ disagree. The envelope has no exit-code field: the status and the verdict carry 
 
 ``not_assessed`` on an ``ok`` envelope exits 1: nothing was checked, so it never passes (lead ruling, bhn-je3).
 
+A provider's subcommand (``benchhand <provider> <command>``, spec 010, FR-054) prints its envelope through the same
+printer and exits by this table: a start failure, a timeout and a protocol error are ``error`` envelopes with an
+``infra.`` finding first, exit 2; a failing result, and an UNKNOWN one that is no infrastructure failure, exit 1. It
+has no list of codes of its own.
+
 Two exits are not envelopes: a usage error exits 2 before any call (Click), and an edge failure outside the
 chain, such as an unreadable ``registry.json``, exits 2 in ``main()``. The CLI keeps no list of finding codes:
 the producer of an infrastructure failure puts an ``infra.`` finding first (FR-006).

@@ -594,6 +594,56 @@ def test_the_over_bound_finding_is_synthetic_counts_by_severity_and_names_the_re
     assert over_bound_finding(counts(warning=1).left_out.findings).severity is Severity.warning
 
 
+_OVER_OK = (
+    "The result is too large to send. The part left out holds 3 errors, 0 warnings and 1 information finding. "
+    "The whole result is saved."
+)
+_PART = "design/parts/LMP-0001/part.yaml"
+
+
+def left_findings() -> list[Finding]:
+    return [finding(0), finding(1), finding(2), finding(3, Severity.info)]
+
+
+def test_the_over_bound_finding_names_the_left_out_findings_by_code_with_counts_and_first_paths() -> None:
+    """bhn-s8kp4: a fallback still says why the result failed: each code, its count, its first paths."""
+    left = [*left_findings(), finding(4), finding(5)]
+    whole = saved_for(EnvelopeStatus.ok, verdict=Verdict.fail, findings=left)
+
+    sent = fallback(whole, counts(error=5, info=1), RESULT_BOUND_BYTES, left=left)
+
+    assert [(item.code, item.message) for item in sent.findings] == [
+        (
+            findings.RESULT_OVER_BOUND,
+            "The result is too large to send. The part left out holds 5 errors, 0 warnings and 1 information "
+            f"finding. The whole result is saved. By code: check.interference 6 ({_PART}, {_PART}, {_PART} and 3 "
+            "more).",
+        )
+    ]
+    assert sent.verdict is Verdict.fail
+
+
+def test_the_summary_by_code_gives_up_its_paths_before_the_fallback_goes_over_the_budget() -> None:
+    whole = saved_for(EnvelopeStatus.ok, verdict=Verdict.fail, findings=left_findings())
+    plain = fallback(whole, counts(error=3, info=1), RESULT_BOUND_BYTES)
+    sentence = " By code: check.interference 4."
+
+    sent = fallback(whole, counts(error=3, info=1), size(plain) + len(sentence), left=left_findings())
+
+    assert [item.message for item in sent.findings] == [_OVER_OK + sentence]
+    assert size(sent) == size(plain) + len(sentence)
+
+
+def test_a_summary_by_code_that_does_not_fit_is_left_out_and_the_fallback_is_as_without_it() -> None:
+    whole = saved_for(EnvelopeStatus.ok, verdict=Verdict.fail, findings=left_findings())
+    plain = fallback(whole, counts(error=3, info=1), RESULT_BOUND_BYTES)
+
+    sent = fallback(whole, counts(error=3, info=1), size(plain), left=left_findings())
+
+    assert [item.message for item in sent.findings] == [_OVER_OK]
+    assert size(sent) == size(plain)
+
+
 def test_a_fallback_that_cannot_fit_even_without_a_stamp_is_refused() -> None:
     whole = saved_for(EnvelopeStatus.ok)
 

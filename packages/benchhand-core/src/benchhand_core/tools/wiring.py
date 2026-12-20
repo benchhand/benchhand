@@ -20,16 +20,23 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 
 from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
-from benchhand_core.env.tools import env_setup_body
+from benchhand_core.env.setup_tool import env_setup_body
+from benchhand_core.env.tools import env_doctor_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
 from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
+from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.rules import run_limits
+from benchhand_core.tools.evidence_job import JobThresholds
+from benchhand_core.tools.evidence_tools import evidence_assess_body, evidence_digest_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
+from benchhand_core.tools.provider_cli import provider_cli_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
+from benchhand_core.tools.record_read import record_read_body
+from benchhand_core.tools.record_validate import record_validate_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
 from benchhand_core.tools.result_retrieve import result_retrieve_body
 from benchhand_core.tools.version_verify import version_verify_body
@@ -68,6 +75,20 @@ def _placeholder(tool: str) -> BodyFactory:
     return factory
 
 
+def _provider_cli(tool: str) -> BodyFactory:
+    """A factory of the body of ``tool``, ``provider.cli`` or ``provider.cli_admin``, over the run's provider host,
+    the ``providers`` of the edge's inputs. An edge with no host, such as a run outside a project, binds none, so the
+    tool is neither listed nor dispatched (FR-051, FR-053; spec 010 B11)."""
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        host = getattr(inputs, "providers", None)
+        if not isinstance(host, ProviderHost):
+            return PlaceholderBody(tool)
+        return provider_cli_body(host)
+
+    return factory
+
+
 def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
     """A factory of the body ``make`` builds, run with the record YAML bound the run resolved in force."""
 
@@ -101,8 +122,25 @@ source (``recheck.stamp.pinned_assessment``)."""
 _recheck_verify = built_factory(recheck_verify_body)
 """Spec 013's ``recheck.verify`` body."""
 
+_record_read = built_factory(record_read_body)
+"""The ``record.read`` body, the baseline tool of spec 014's record resources (bhn-1co8s)."""
+
 _record_write_decision = built_factory(record_write_decision_body)
 """Spec 012's ``record.write_decision`` body."""
+
+_record_validate = built_factory(record_validate_body)
+"""Spec 007's ``record.validate`` body, which reads the packaged flow the record pins."""
+
+
+def _evidence_assess(inputs: RunInputs) -> ToolBody:
+    """Spec 007's ``evidence.assess`` body, over the latest sealed version or the one the call names. A version over
+    the job thresholds the run resolved runs as a job of the run's job service."""
+    thresholds = JobThresholds.of(inputs.limits)
+    return built_factory(lambda: evidence_assess_body(jobs=inputs.jobs, thresholds=thresholds))(inputs)
+
+
+_evidence_digest = built_factory(evidence_digest_body)
+"""Spec 007's ``evidence.digest`` body, over the same version choice."""
 
 _rules_compile = built_factory(rules_compile_body)
 """Spec 009's ``rules.compile`` body, over spec 002's compile operation."""
@@ -121,10 +159,11 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.get": config_get_body,
         "config.list": config_list_body,
         "config.set": config_set_body,
-        "env.doctor": _not_built("env.doctor"),  # STUB(bhn-95yf)
+        "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
+        "env.doctor": env_doctor_body,
         "env.setup": _env_setup,
-        "evidence.assess": _not_built("evidence.assess"),  # STUB(bhn-f9nh)
-        "evidence.digest": _not_built("evidence.digest"),  # STUB(bhn-f9nh)
+        "evidence.assess": _evidence_assess,
+        "evidence.digest": _evidence_digest,
         "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)
         "flow.impact": _not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
@@ -132,14 +171,30 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.result": _not_built("jobs.result"),  # STUB(bhn-3ca0.1)
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
-        "provider.cli": _not_built("provider.cli"),  # STUB(bhn-mol-psm3.3)
-        "provider.cli_admin": _not_built("provider.cli_admin"),  # STUB(bhn-mol-psm3.3)
+        # Spec 016's kernel tools: each model.* tool is behind the flag kernel-tools. STUB(bhn-ktmb): each body
+        # lands with its K-block; sdk.describe's with K2.
+        "model.build": _not_built("model.build"),  # STUB(bhn-ktmb)
+        "model.diff": _not_built("model.diff"),  # STUB(bhn-ktmb)
+        "model.export": _not_built("model.export"),  # STUB(bhn-ktmb)
+        "model.inspect": _not_built("model.inspect"),  # STUB(bhn-ktmb)
+        "model.interference": _not_built("model.interference"),  # STUB(bhn-ktmb)
+        "model.mass_props": _not_built("model.mass_props"),  # STUB(bhn-ktmb)
+        "model.measure": _not_built("model.measure"),  # STUB(bhn-ktmb)
+        "model.section": _not_built("model.section"),  # STUB(bhn-ktmb)
+        "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
+        "project.check_profile": _placeholder("project.check_profile"),  # STUB(bhn-6bia)
+        "project.questions": _placeholder("project.questions"),  # STUB(bhn-6bia)
+        "project.record_profile": _placeholder("project.record_profile"),  # STUB(bhn-6bia)
+        "provider.cli": _provider_cli("provider.cli"),
+        "provider.cli_admin": _provider_cli("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,
         "recheck.verify": _recheck_verify,
-        "record.validate": _not_built("record.validate"),  # STUB(bhn-f9nh)
+        "record.read": _record_read,
+        "record.validate": _record_validate,
         "record.write_decision": _record_write_decision,
         "result.retrieve": _result_retrieve,
         "rules.compile": _rules_compile,
+        "sdk.describe": _not_built("sdk.describe"),  # STUB(bhn-ktmb)
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)

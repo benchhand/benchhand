@@ -52,6 +52,44 @@
               "release": 12
             }
           }
+        },
+        {
+          "part": {
+            "parameters": {
+              "grip_diameter": {
+                "description": "Outside diameter of the knob's grip",
+                "default": {
+                  "value": 32,
+                  "units": "mm"
+                },
+                "min": {
+                  "value": 24,
+                  "units": "mm"
+                },
+                "max": {
+                  "value": 45,
+                  "units": "mm"
+                },
+                "role": "editable"
+              },
+              "rib_pitch_angle": {
+                "description": "Angle between two neighbouring ribs",
+                "default": {
+                  "value": 30,
+                  "units": "deg"
+                },
+                "min": {
+                  "value": 15,
+                  "units": "deg"
+                },
+                "max": {
+                  "value": 60,
+                  "units": "deg"
+                },
+                "role": "derived"
+              }
+            }
+          }
         }
       ],
       "invalid": []
@@ -273,6 +311,111 @@
                 "release": 12
               }
             }
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json#/$defs/DesignParametersActivation",
+      "valid": [
+        {
+          "part": {
+            "parameters": {
+              "grip_diameter": {
+                "description": "Outside diameter of the knob's grip",
+                "default": {
+                  "value": 32,
+                  "units": "mm"
+                },
+                "min": {
+                  "value": 24,
+                  "units": "mm"
+                },
+                "max": {
+                  "value": 45,
+                  "units": "mm"
+                },
+                "role": "editable"
+              },
+              "rib_pitch_angle": {
+                "description": "Angle between two neighbouring ribs",
+                "default": {
+                  "value": 30,
+                  "units": "deg"
+                },
+                "min": {
+                  "value": 15,
+                  "units": "deg"
+                },
+                "max": {
+                  "value": 60,
+                  "units": "deg"
+                },
+                "role": "derived"
+              }
+            }
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/part",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "part": {
+              "parameters": {
+                "grip_diameter": {
+                  "description": "Outside diameter of the knob's grip",
+                  "default": {
+                    "value": 32,
+                    "units": "mm"
+                  },
+                  "min": {
+                    "value": 24,
+                    "units": "mm"
+                  },
+                  "max": {
+                    "value": 45,
+                    "units": "mm"
+                  },
+                  "role": "editable"
+                },
+                "rib_pitch_angle": {
+                  "description": "Angle between two neighbouring ribs",
+                  "default": {
+                    "value": 30,
+                    "units": "deg"
+                  },
+                  "min": {
+                    "value": 15,
+                    "units": "deg"
+                  },
+                  "max": {
+                    "value": 60,
+                    "units": "deg"
+                  },
+                  "role": "derived"
+                }
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/part",
+          "instance": {
+            "part": [
+              "not-an-object"
+            ]
           }
         }
       ]

@@ -63,7 +63,7 @@ from benchhand_core.record.store import load_record
 from benchhand_core.record.validate import validate
 
 from .conftest import REFERENCE_ROOT
-from .evidence.conftest import build, seal
+from .evidence.conftest import build, seal_check
 
 COMMON = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json"
 ASSEMBLY_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
@@ -449,7 +449,7 @@ class TestNeverInstalledPacket:
             "operations": items,
         }
         write_yaml(root, "assembly.yaml", assembly)
-        version_sha = build(root)
+        version_sha = build(root, carried=("assembly-access",))
         record = load_record(root)
         placed, _ = inventory(record.assembly, record.parts)
         report = ops.check_order(ops.normalize(as_json(record.assembly)), placed)
@@ -460,7 +460,7 @@ class TestNeverInstalledPacket:
         (bundle / "result.json").write_text(
             json.dumps(check_packet(expected, report), indent=1), encoding="utf-8"
         )
-        seal(bundle, version_manifest_sha256=version_sha)
+        seal_check(bundle, version_manifest_sha256=version_sha)
         built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
         result = assess(record, built, TODAY).model_dump(mode="json", by_alias=True, exclude_none=True)
         return expected, result
@@ -644,6 +644,48 @@ class TestOrder:
             "tool 'torque driver' is a name only: its reach and envelope are unknown"
             in plan["fasten-cover"].unknown
         )
+
+    def test_the_access_plan_has_existing_equipment_as_an_obstacle_in_every_build(self) -> None:
+        """FR-007, as validate walks it: existing equipment outside a sub-build's subassembly is in place from the
+        start of the sub-build too, so it is an obstacle of the sub-build's steps once the plan is given it."""
+        placed = tst_inventory(
+            {
+                "subassemblies": [
+                    {"id": "main", "title": "Main", "parts": ["TST-0101", "TST-0109"]},
+                    {
+                        "id": "bench_sub",
+                        "title": "Bench",
+                        "parent": "main",
+                        "parts": ["TST-0103", "TST-0104"],
+                    },
+                ]
+            }
+        )
+        seated = {"direction": [0, 0, -1], "acceptance": {"kind": "seated", "features": ["a", "b"]}}
+        items = [
+            {"id": "bench", "kind": "bench", "part": "TST-0103", "sub_build": "bench_sub"},
+            {
+                "id": "fit",
+                "kind": "place",
+                "part": "TST-0104",
+                "into": "TST-0103",
+                "sub_build": "bench_sub",
+                **seated,
+            },
+            {"id": "mount", "kind": "place", "part": "bench_sub", "into": "TST-0101", **seated},
+        ]
+        operations = ops.normalize({"operations": items})
+        plan = {
+            r.operation.id: r.tool_obstacles
+            for r in ops.access_plan(operations, placed, frozenset({"TST-0109"}))
+        }
+        assert plan == {
+            "bench": frozenset({"TST-0109"}),
+            "fit": frozenset({"TST-0103", "TST-0109"}),
+            "mount": frozenset({"TST-0101", "TST-0109"}),
+        }
+        without = {r.operation.id: r.tool_obstacles for r in ops.access_plan(operations, placed)}
+        assert without["fit"] == frozenset({"TST-0103"})
 
     def test_the_access_plan_names_the_moving_part_and_a_removal(self) -> None:
         """cad-motion access.py:360 and :370 at 412b5d9 read `moving` (whether a part path is planned) and

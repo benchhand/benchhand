@@ -5,11 +5,11 @@
 """Where environments live, and when a built one may be reused (spec 010, FR-039; research R9; security review S4).
 
 An environment is a folder named by its complete key, under ``<cache>/envs`` or under ``BENCHHAND_PREBUILT_ENVS``.
-A ready or prebuilt folder is used only when its marker records the same complete key, once, and each pinned file in
-its ``files`` folder resolves inside the folder and still hashes to the sha256 the manifest pins. A folder that fails
-either is not used: the caller rebuilds a cache folder and refuses a prebuilt one, which is read-only and never
-changed. The check runs right before each launch. The cache root is ``BENCHHAND_CACHE_DIR``, which must be an
-absolute path, else the platform's user cache folder (A-3).
+A ready or prebuilt folder is used only when its marker records the same complete key, once, it holds the folders its
+kind's build makes, and each pinned file in its ``files`` folder resolves inside the folder and still hashes to the
+sha256 the manifest pins. A folder that fails any of these is not used: the caller rebuilds a cache folder and refuses
+a prebuilt one, which is read-only and never changed. The check runs right before each launch. The cache root is
+``BENCHHAND_CACHE_DIR``, which must be an absolute path, else the platform's user cache folder (A-3).
 """
 
 from __future__ import annotations
@@ -42,6 +42,7 @@ MARKER_FILE = "benchhand-environment.json"
 """The marker, the last file a build writes: it records the complete key of the folder that holds it."""
 FILES_FOLDER = "files"
 PROVIDER_FILES_VARIABLE = "BENCHHAND_PROVIDER_FILES"
+ENV_KEY_VARIABLE = "BENCHHAND_ENV_KEY"
 MAX_MARKER_BYTES = 4096
 """A marker holds one 64-digit key; a larger file isn't one."""
 CACHE_DIR_NOT_ABSOLUTE = "cache.dir_not_absolute"
@@ -183,8 +184,23 @@ def _file_problem(folder: Path, pinned: PinnedFileRef) -> str | None:
     return None
 
 
-def _folder_problem(folder: Path, key: EnvironmentKey, files: Sequence[PinnedFileRef]) -> str | None:
-    problem = _marker_problem(folder, key)
+def _layout_problem(folder: Path, layout: Sequence[str]) -> str | None:
+    """Why the folder lacks a folder of ``layout``, each a path relative to it, or None. Each must be a folder
+    itself, not a link; what it holds isn't read."""
+    for relative in layout:
+        try:
+            mode = (folder / relative).lstat().st_mode
+        except OSError:
+            return f"the environment has no folder {relative}"
+        if not stat.S_ISDIR(mode):
+            return f"the environment's {relative} isn't a folder"
+    return None
+
+
+def _folder_problem(
+    folder: Path, key: EnvironmentKey, files: Sequence[PinnedFileRef], layout: Sequence[str]
+) -> str | None:
+    problem = _marker_problem(folder, key) or _layout_problem(folder, layout)
     for pinned in files:
         if problem:
             break
@@ -222,10 +238,13 @@ def locate_environment(
     *,
     cache: Path,
     prebuilt: Path | None = None,
+    layout: Sequence[str] = (),
 ) -> Lookup:
     """Look for the key's environment, the prebuilt folder first, then the cache's (research R9). A folder is used
-    only when its marker records ``key`` and each of ``files`` hashes again to its sha256 (FR-039). Nothing is
-    built, changed or removed here: a refused cache folder is the builder's to rebuild, a refused prebuilt one stays.
+    only when its marker records ``key``, it holds each folder of ``layout``, the folders its kind's build makes
+    (a ``freecad`` environment's ``site/``, ``user/``, ``Mod/`` and ``Mod/<addon>`` of each addon, spec 015), and
+    each of ``files`` hashes again to its sha256 (FR-039). Nothing is built, changed or removed here: a refused
+    cache folder is the builder's to rebuild, a refused prebuilt one stays.
 
     The answer holds only for the moment it is given: the launcher calls this right before it starts the provider,
     on every launch, and never reuses an earlier lookup."""
@@ -237,7 +256,7 @@ def locate_environment(
     for folder, availability in candidates:
         if not folder.is_dir():
             continue
-        problem = _folder_problem(folder, key, files)
+        problem = _folder_problem(folder, key, files, layout)
         if problem is None:
             return Lookup(ReadyEnvironment(folder, availability), tuple(refused))
         refused.append(RefusedEnvironment(folder, problem))

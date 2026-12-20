@@ -108,6 +108,7 @@ POLICY_UNDECLARED_GATE = "flow.policy.undeclared_gate"
 OVERRIDE_UNDECLARED_GATE = "flow.policy.override_undeclared_gate"
 KEY_GATE_AUTO = "flow.policy.key_gate_auto"
 RELAXATION_UNCITED = "flow.policy.relaxation_uncited"
+RELAXATION_NOT_APPROVING = "flow.policy.relaxation_not_approving"
 POLICY_UNREADABLE = "flow.policy.unreadable"
 
 # flow/invariant.py
@@ -131,9 +132,6 @@ OBLIGATION_OUT_OF_SCOPE = "flow.obligation.out_of_scope"
 OBLIGATION_NOT_DUE = "flow.obligation.not_due"
 OBLIGATION_CONCEPT_OVERLAY = "flow.obligation.concept_overlay"
 OBLIGATION_ACCEPTANCE_REFUSED = "flow.obligation.acceptance_refused"
-
-# flow/activation.py
-PROFILE_CHECK_UNAVAILABLE = "flow.profile.unavailable"
 
 # Every value is a plain string literal, never an f-string, a concatenation or a call.
 SUMMARIES: Mapping[str, str] = {
@@ -204,6 +202,7 @@ SUMMARIES: Mapping[str, str] = {
     OVERRIDE_UNDECLARED_GATE: "the test-only mode override names a gate the flow doesn't declare",
     KEY_GATE_AUTO: "a commitment gate always needs the user, so its mode can't be auto",
     RELAXATION_UNCITED: "a mode other than ask needs the decision that records the relaxation",
+    RELAXATION_NOT_APPROVING: "a relaxation cites a decision that doesn't approve, so the gate's mode stays as without it",
     POLICY_UNREADABLE: "the policy file can't be read, so no policy is taken in its place",
     FACTS_ABSENT: "the expected checks of the version weren't derived",
     VERSION_UNSEALED: "the version isn't sealed",
@@ -223,7 +222,6 @@ SUMMARIES: Mapping[str, str] = {
     OBLIGATION_NOT_DUE: "an obligation isn't due at this gate's stage, so this gate doesn't judge it",
     OBLIGATION_CONCEPT_OVERLAY: "an obligation rests on a concept overlay, which is no record geometry",
     OBLIGATION_ACCEPTANCE_REFUSED: "an accepted-not-verified row covers an obligation that doesn't read unknown",
-    PROFILE_CHECK_UNAVAILABLE: "the profile check isn't available yet, so its findings are unknown",
 }
 
 

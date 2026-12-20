@@ -25,8 +25,8 @@ from benchhand.cli import setup as setup_cli
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge
 from benchhand_contracts.models.env.setup_schema import SetupStep
+from benchhand_core.env import setup_tool as env_tools
 from benchhand_core.env import steps as env_steps
-from benchhand_core.env import tools as env_tools
 from benchhand_core.env.setup import FREECAD_DOWNLOAD_STEP, SetupContext, StepDone, StepOutcome
 from benchhand_core.env.steps import MANAGED_FILES_STEP, StorageSource
 from benchhand_core.middleware import Chain, Surface

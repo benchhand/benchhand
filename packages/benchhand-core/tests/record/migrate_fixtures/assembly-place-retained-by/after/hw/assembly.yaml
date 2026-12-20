@@ -1,0 +1,30 @@
+operations:
+  - id: place-pin
+    kind: place
+    part: LMP-0005
+    into: LMP-0002
+    direction: [0, 0, -1]
+    acceptance: {kind: seated, features: [head_underside]}
+    retained_by: ring-base
+  - id: place-ring
+    kind: place
+    part: LMP-0011
+    into: LMP-0005
+    direction: [0, 0, 1]
+    acceptance: {kind: seated, features: [ring_groove]}
+    retained_by: [ring-base]
+  - id: place-loose-tool
+    kind: place
+    part: LMP-0012
+    into: LMP-0001
+    direction: [0, 0, 1]
+    acceptance: {kind: seated, features: [stow_face]}
+    retained_by: {status: unknown, reason: "stowed loose"}
+  - id: ring-base
+    kind: retaining_ring
+    part: "@ring-base"
+    into: LMP-0005
+    interface: IF-001
+    direction: [0, 0, 1]
+    acceptance: {kind: engaged, features: [ring_groove]}
+    instructions: ["Seat the ring in its groove."]

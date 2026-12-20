@@ -77,3 +77,5 @@ export declare const validateDispatchOperation: ValidateFunction;
 export declare const validateFidelityActivation: ValidateFunction;
 export declare const validateRigorActivation: ValidateFunction;
 export declare const validateRigorPolicy: ValidateFunction;
+export declare const validateDesignParametersActivation: ValidateFunction;
+export declare const validateDesignParameterFacts: ValidateFunction;

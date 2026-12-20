@@ -850,11 +850,27 @@ _JOB_CASES: list[tuple[str, str, Any, bool]] = [
     ("jobs/job", "IdempotencyKey", "k" * 129, False),
     ("jobs/job", "IdempotencyKey", ".seal", False),
     ("jobs/job", "IdempotencyKey", "seal key", False),
-    # Spec 004 FR-048: only version.seal and release.package start their own kinds.
+    # Spec 004 FR-048: only version.seal and release.package start their own kinds, and spec 016 FR-061 adds a
+    # build's parent and child kinds.
     ("jobs/job", "OwnToolJobKind", "version/seal", True),
     ("jobs/job", "OwnToolJobKind", "release/package", True),
+    ("jobs/job", "OwnToolJobKind", "model/build", True),
+    ("jobs/job", "OwnToolJobKind", "kernel/build_parts", True),
+    ("jobs/job", "OwnToolJobKind", "kernel/build_assemble", True),
+    ("jobs/job", "OwnToolJobKind", "kernel/build-parts", False),
     ("jobs/job", "OwnToolJobKind", "collision/sweep", False),
     ("jobs/job", "OwnToolJobKind", "version.seal", False),
+    # The two child kinds hold an underscore, so JobKind admits one (spec 016 FR-061; #716 r1 P2 1).
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "kernel/build_parts"}, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "kernel/build_assemble"}, True),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "_kernel/build"}, False),
+    ("jobs/job", "JobHandle", {**_JOB_HANDLE, "kind": "Kernel/build_parts"}, False),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "kind": "kernel/build_parts"}, True),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "kind": "kernel/build_assemble"}, True),
+    ("jobs/job", "JobJournalEntry", {**_JOB_ENTRY, "kind": "kernel/build parts"}, False),
+    ("jobs/tools", "JobStartInput", {"kind": "kernel/build_parts", "arguments": {}}, True),
+    ("jobs/tools", "JobStartInput", {"kind": "kernel/build_assemble", "arguments": {}}, True),
+    ("jobs/tools", "JobStartInput", {"kind": "kernel/build parts", "arguments": {}}, False),
     ("jobs/job", "ReRunCall", {"tool": "version.parts", "arguments": {"version": "v3"}}, True),
     ("jobs/job", "ReRunCall", {"tool": "Version.Parts", "arguments": {}}, False),
     ("jobs/job", "ReRunCall", {"tool": "version.parts", "arguments": []}, False),
@@ -1076,10 +1092,10 @@ console.log(JSON.stringify(out));
 def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> None:
     """jobs/job 1.1.0 (spec 004 B1) added the journal entry, 2.0.0 bounds the fields (FR-058) and 3.0.0 drops the
     two retired settings. 4.0.0 removes JobRecord, puts the entry in the root union and requires the handle's key
-    and digest (bhn-5qa)."""
+    and digest (bhn-5qa). 4.1.0 adds spec 016's three build kinds to OwnToolJobKind and changes none of this."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "4.0.0"
+    assert schema["x-version"] == "4.1.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
     assert "JobRecord" not in defs
     assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])

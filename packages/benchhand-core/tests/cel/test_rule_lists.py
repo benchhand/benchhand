@@ -57,6 +57,7 @@ from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.formats import MAX_TEXT_BYTES
+from job_support import wait_until
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
 FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel" / "stale"
@@ -746,6 +747,7 @@ MANIFEST = (
     REPO_ROOT / "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.dispatch.profile.json"
 )
 VARIABLE = celcompile.ENVIRONMENT_VARIABLE
+WAIT_SECONDS = 15.0
 
 
 @pytest.fixture(scope="session")
@@ -868,6 +870,22 @@ def refused_load(host: CelHost, project: Project, compiler: CountingCompiler | N
     return raised.value
 
 
+def bound_the_compile_after(monkeypatch: pytest.MonkeyPatch, started: Path) -> None:
+    """Bound the compile run to a short time that begins once the tool has made ``started``, not when the tool is
+    spawned. The ``version`` run keeps its bound of ``COMPILE_TIMEOUT_SECONDS``, and a slow start of the stand-in
+    interpreter, which a fixed short bound from the spawn would count, can't end either run early. The wait, the
+    kill and the refusal are the production ones."""
+    real_wait = celcompile._wait  # noqa: SLF001
+
+    def wait(process: subprocess.Popen[bytes], deadline: float) -> Any:
+        if cast("list[str]", process.args)[1] == "compile":
+            assert wait_until(started.exists, WAIT_SECONDS), "the tool never reached its stall"
+            deadline = time.monotonic() + 0.2
+        return real_wait(process, deadline)
+
+    monkeypatch.setattr(celcompile, "_wait", wait)
+
+
 class TestCompile:
     @pytest.mark.parametrize("name", [*RESULTS, "missing"])
     def test_project_compile_reasons(
@@ -947,9 +965,13 @@ class TestCompile:
             project.publish(_set(("profile_sha256",), "a" * 64))
         before = project.bundle.read_bytes() if old else None
         out = "sys.argv[sys.argv.index('--out') + 1]"
-        stall = f"open({out} + '.partial.tmp', 'w').write('{{\"profile')\ntime.sleep(60)"
+        stalled = tmp_path / "stalled"
+        stall = (
+            f"open({out} + '.partial.tmp', 'w').write('{{\"profile')\n"
+            f"open({str(stalled)!r}, 'w').close()\ntime.sleep(60)"
+        )
         select(monkeypatch, fake_tool(tmp_path / "tool", stall))
-        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 0.5)
+        bound_the_compile_after(monkeypatch, stalled)
 
         found = only(refused_load(host, project))
 

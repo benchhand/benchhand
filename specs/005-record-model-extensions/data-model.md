@@ -176,9 +176,14 @@ Source: `contracts/record/decision.tsp`, model `approval`, new optional property
 | Rule | Finding | FR |
 | --- | --- | --- |
 | a gate decision whose approval carries `manifest_sha256` has `version` | `record.schema` | FR-028 |
-| the hash differs from the sealed manifest of that version | `decision.manifest_mismatch`, error, both hashes | FR-029 |
-| no sealed manifest of that version exists | `decision.manifest_unverified`, warning | FR-030 |
-| the sealed manifest's verification failed | `decision.manifest_integrity`, error, naming the version | FR-030, FR-079 |
+| the hash differs from the sealed manifest of that version | `decision.manifest_mismatch`, error, both hashes (deferred) | FR-029 |
+| no sealed manifest of that version exists | `decision.manifest_unverified`, warning (deferred) | FR-030 |
+| the sealed manifest's verification failed (deferred, FR-079) | `decision.manifest_integrity`, error, naming the version | FR-030, FR-079 |
+
+**Deferred (the security cut of 2026-12-06).** FR-029, FR-030, FR-079 and SC-006 are not built: `bhn-sqtk` (the `SealedManifests`
+protocol, its stub and the comparison) and `bhn-xwfx` (the real reader) are closed as will not do. The
+`decision.manifest_integrity` finding, `SealedManifests` and `approval_evidence` below describe the deferred design,
+and no code provides them.
 
 `SealedManifests.read(version)` returns one of `verified(sha256)`, `absent` or `verification_failed`. The stub
 returns `absent`. `approval_evidence(decision)` returns `verified` only when the hash equals a `verified` sha256,
@@ -265,7 +270,9 @@ The `key` per entry kind is the `group`'s `id`, the `callout`'s `target`, the `m
 record entity gives `annotations.dangling_reference`. When an `AnnotationSet` is passed (the Phase 4 entry), one whose
 key matches no derived entry gives `annotations.orphan_edit` (warning). Either way the edit stays in the file.
 
-**Work bound** (FR-083): the rules resolve at most `ANNOTATION_REFERENCE_LIMIT` (10 000) references per document.
+**Work bound** (FR-083): the rules do at most `ANNOTATION_REFERENCE_LIMIT` (10 000) units of work per document,
+counted from its shape before any lookup: one per set's subject, and per edit the references it names or one for an
+edit that names none.
 Past it they give one `record.work_limit` and no other finding from that document.
 
 ### FDM print settings
@@ -391,10 +398,11 @@ writes it through a temporary file and a rename.
 - **Work bounds** (FR-083): the bytes, depth and alias limits of each file read are the shared reader's, from
   spec 003 (`bhn-fn9s`) or spec 007 (`bhn-zbq2`). Whichever of them and this spec lands first adds them as named
   constants: 4 MiB per file, nesting depth 64, 1,000 alias expansions (FR-083, ADR-0024 amendment). `check_profile` reads at most `PROFILE_PART_FILE_LIMIT`
-  (2 000) part files. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
+  (2 000) part files, counted once per read pass from the one set of part files that pass reads. Past a bound: one `record.work_limit` (error), naming the document and the bound, and no pass.
 - **Finding count** (FR-083): bounded by the work bounds, with no limit of its own. No check gives two findings of
-  one code at one location. Each annotation finding sits at one edit or one resolved reference, so there are at most
-  `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
+  one code at one location. Each annotation finding sits at one set, one edit or one reference an edit names, and the
+  reference bound counts each of them (a set's subject, and each edit's references or one for an edit with none, by
+  the document's shape before any lookup), so there are at most `ANNOTATION_REFERENCE_LIMIT` of each code. Each profile finding sits at the product, at one question or at one part
   file read, so there are at most `PROFILE_PART_FILE_LIMIT` of each per-part code.
 - **Journal size** (FR-081): a transaction's journal has one fixed cap, `MAX_JOURNAL_BYTES` (64 MiB), the size a
   recovery reads. A save whose serialized journal would pass it is refused with `record.transaction_too_large`

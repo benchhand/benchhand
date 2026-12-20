@@ -53,7 +53,15 @@ JOBS_START = BooleanFlag(
 """The `jobs.start` tool (spec 004, FR-046; spec 014, FR-035). Off until Phase 4 registers the first job kind;
 the other three jobs.* tools aren't gated."""
 
-FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION, JOBS_START)
+# remove_by is the Phase 4 review gate, provisional as the other Phase 4 dates are (spec 016, research R12).
+KERNEL_TOOLS = BooleanFlag(
+    key="kernel-tools", default=False, kind="release", owner="spec 016", remove_by=date(2027, 6, 30)
+)
+"""The eight model.* tools of spec 016: model.build, model.export, the five inspect tools and model.diff. Off until
+the end-to-end build of lamp-arm through MCP passes, then removed (spec 016, plan.md, Closing). sdk.describe isn't
+gated."""
+
+FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS)
 
 
 @dataclass(frozen=True)

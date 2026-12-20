@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 
+import benchhand_core
 import pytest
 import typer
 from benchhand.cli import edge as edge_module
@@ -91,7 +92,7 @@ def make_edge(
 ) -> MakeEdge:
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
     given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060).
-    ``package_dir`` is the folder of the ``package`` root, the ``benchhand`` package by default."""
+    ``package_dir`` is the folder of the ``package`` root, the ``benchhand_core`` package by default."""
 
     def make(  # noqa: PLR0913  (each knob of the edge a test may set)
         argv: Sequence[str] = (),
@@ -106,7 +107,7 @@ def make_edge(
             cwd=Path.cwd(),
             user_config_dir=user_config_dir,
             home=tmp_path,
-            package_dir=Path(edge_module.__file__).parent.parent if package_dir is None else package_dir,
+            package_dir=Path(benchhand_core.__file__).parent if package_dir is None else package_dir,
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,

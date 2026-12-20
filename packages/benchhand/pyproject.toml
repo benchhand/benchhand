@@ -7,6 +7,7 @@ description = "Agent-guided mechanical CAD: the benchhand MCP server, preview ho
 requires-python = ">=3.12"
 dependencies = [
   "benchhand-core",
+  "benchhand-sdk",
   "mcp==2.3.0",
   "openfeature-sdk==0.10.0",
   "platformdirs>=4.14",
@@ -19,6 +20,7 @@ benchhand = "benchhand.cli:main"
 
 [tool.uv.sources]
 benchhand-core = { workspace = true }
+benchhand-sdk = { workspace = true }
 
 [build-system]
 requires = ["hatchling>=1.27"]

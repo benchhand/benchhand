@@ -17,7 +17,8 @@ FR-037, FR-074, FR-075; research R12; critique C5; security review S1 and S6).
   whose last caller leaves leaves the queue; a running job runs on to its end or its own bounds.
 - ``start`` warms the runnable providers of a discovery, the authorized and selected ones (FR-074), and returns at
   once. Its thread feeds one job per provider into the build queue as space opens; its end is signalled once every
-  job has ended. A start while a warm-up runs reuses that one (``WarmStart``). ``state`` starts nothing.
+  job has ended. A start while a warm-up runs reuses that one, and says which providers it covers (``WarmStart``).
+  ``state`` starts nothing.
 - ``close`` refuses later callers, wakes every lease's wait with the closed failure, fails the queued jobs, cancels
   the running ones, and gives and logs the threads still running at its deadline. A job that ends after the close
   reads ``stopped``, even on a found folder. A stopped build removes its partial folder.
@@ -91,10 +92,12 @@ class EnvironmentState:
 
 @dataclass(frozen=True)
 class WarmStart:
-    """A warm-up start: whether it reused the warm-up that was running, and the event set when that one ends."""
+    """A warm-up start: whether it reused the warm-up that was running, the event set when that one ends, and the
+    providers that warm-up covers, which for a reused one may not be the ones this start asked for."""
 
     reused: bool
     ended: threading.Event
+    providers: frozenset[str] = frozenset()
 
 
 @dataclass(eq=False)
@@ -126,12 +129,14 @@ class _Lease:
 
 @dataclass(frozen=True)
 class _Outcome:
-    """How a provider's last job ended: its key and pinned files when known, and its failure."""
+    """How a provider's last job ended: its key, pinned files and the folders its build makes when known, and its
+    failure."""
 
     warm_up: WarmState
     key: EnvironmentKey | None
     failure: ProviderFailure | None = None
     files: tuple[PinnedFileRef, ...] = ()
+    layout: tuple[str, ...] = ()
 
 
 def _closed_failure() -> EnvironmentBuildFailure:
@@ -183,6 +188,7 @@ class EnvironmentWarmer:
         self._waiting: dict[str, int] = {}
         self._leases: set[_Lease] = set()
         self._warming: set[str] = set()
+        self._warm_names: frozenset[str] = frozenset()
         self._warm_up: threading.Event | None = None
         self._threads: list[threading.Thread] = []
         self._workers = 0
@@ -196,15 +202,16 @@ class EnvironmentWarmer:
         runs is reused, and nothing more starts."""
         with self._lock:
             if self._warm_up is not None:
-                return WarmStart(True, self._warm_up)
+                return WarmStart(True, self._warm_up, self._warm_names)
             ended = threading.Event()
             if self._closed:
                 ended.set()
                 return WarmStart(False, ended)
             self._warm_up = ended
-            self._warming = {provider.name for provider in discovery.providers}
+            self._warm_names = frozenset(provider.name for provider in discovery.providers)
+            self._warming = set(self._warm_names)
             self._spawn(self._warm, (discovery.providers, ended), "environment-warm-up")
-        return WarmStart(False, ended)
+        return WarmStart(False, ended, self._warm_names)
 
     def _warm(self, providers: tuple[DiscoveredProvider, ...], ended: threading.Event) -> None:
         held: list[_Job] = []
@@ -224,6 +231,7 @@ class EnvironmentWarmer:
                 for job in held:
                     self._let_go(job)
                 self._warming.clear()
+                self._warm_names = frozenset()
                 self._warm_up = None
             ended.set()
 
@@ -242,6 +250,29 @@ class EnvironmentWarmer:
             return None
         finally:
             self._warming.discard(name)
+
+    # ---- the preflight
+
+    def resolve(
+        self, provider: DiscoveredProvider, *, cancel: threading.Event | None = None
+    ) -> ResolvedBuild | None:
+        """The resolved build of ``provider``'s environment, or None for a provider whose kind builds none here.
+        It resolves a locked request on the caller's thread, under the builder's time limit, and builds, installs,
+        downloads and compiles nothing, so the key is known before the environment exists. A request with no lock
+        is refused: only the pool, under its bound, runs the resolution that would give its key. Raises
+        ``ProviderFailure``: the job's ``provider-environment-failed``, which a close also gives."""
+        with self._lock:
+            if self._closed:
+                raise _closed_failure()
+        request = self._request_of(provider)
+        if request is None:
+            return None
+        if request.lock is None:
+            raise EnvironmentBuildFailure(
+                f"{provider.name} has no lock, so its environment key is known only once its build resolves it",
+                state="finished",
+            )
+        return self._builder.resolve(request, cancel=cancel)
 
     # ---- a lease's wait
 
@@ -434,10 +465,11 @@ class EnvironmentWarmer:
             del self._builds[resolved.key]
         key = None if resolved is None else resolved.key
         files = () if resolved is None else resolved.file_refs()
+        layout = () if resolved is None else resolved.layout
         for name in job.providers:
             if self._by_provider.get(name) is job:
                 del self._by_provider[name]
-            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files)
+            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files, layout)
         self._changed.notify_all()
 
     def _spawn(self, target: Callable[..., None], args: tuple[object, ...], name: str) -> None:
@@ -472,7 +504,9 @@ class EnvironmentWarmer:
     def _availability(self, outcome: _Outcome) -> Availability | Literal["unavailable"]:
         if outcome.key is None:
             return "unavailable"
-        ready = locate_environment(outcome.key, outcome.files, cache=self._builder.cache).found
+        ready = locate_environment(
+            outcome.key, outcome.files, cache=self._builder.cache, layout=outcome.layout
+        ).found
         return "unavailable" if ready is None else ready.availability
 
     def queued(self) -> tuple[str, ...]:

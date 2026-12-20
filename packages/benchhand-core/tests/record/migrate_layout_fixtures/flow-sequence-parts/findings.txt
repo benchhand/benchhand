@@ -1,0 +1,1 @@
+error migrate.unsupported_layout hw/assembly.yaml /subassemblies/0/parts

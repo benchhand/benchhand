@@ -54,7 +54,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 )
 
 from benchhand_core.middleware.digest import canonical_json
-from benchhand_core.storage.atomic import make_dirs, sync_file, sync_folder, write_new
+from benchhand_core.storage.atomic import create_synced_files, make_dirs, sync_file, sync_folder, write_new
 from benchhand_core.storage.inside import PathOutsideRootError, inside, read_regular
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import ObjectStore
@@ -70,6 +70,9 @@ BUDGET_EXCEEDED = "storage.budget_exceeded"
 
 MANIFEST = "manifest.json"
 ASSEMBLY_PREFIX = ".bundle-"  # a bundle assembly folder under staging/ is ASSEMBLY_PREFIX and 16 hex digits
+# The seal's own assemblies, made under the project lock, take this prefix instead, so that the next seal's
+# recovery removes a dead seal's assembly by its name, with or without its manifest (FR-060, research R6).
+SEAL_ASSEMBLY_PREFIX = ".seal-assembly-"
 MANIFEST_CAP = 16 << 20  # bytes; a manifest larger than this names no object for `bundles_naming`
 
 _RENAME_NOREPLACE = 1  # linux/fs.h
@@ -218,13 +221,22 @@ def _check_cancelled(cancelled: Callable[[], bool], path: str) -> None:
 def _write_files(
     folder: Path, files: Mapping[str, bytes], cancelled: Callable[[], bool], path: str
 ) -> dict[str, str]:
+    """Write and sync each file into the assembly `folder`, several at once, each on the descriptor that wrote it,
+    then sync each folder that holds one: nothing reads the assembly before its manifest, written after these
+    syncs. `cancelled` is asked before each file is started."""
     hashes: dict[str, str] = {}
-    for name, data in files.items():
-        _check_cancelled(cancelled, path)
-        member = _member(folder, name)
-        make_dirs(member.parent)
-        write_new(member, data)
-        hashes[name] = hashlib.sha256(data).hexdigest()
+
+    def planned() -> Iterator[tuple[Path, bytes]]:
+        for name, data in files.items():
+            _check_cancelled(cancelled, path)
+            member = _member(folder, name)
+            make_dirs(member.parent)
+            hashes[name] = hashlib.sha256(data).hexdigest()
+            yield member, data
+
+    create_synced_files(planned())
+    for parent in sorted({(folder / name).parent for name in files}):
+        sync_folder(parent)
     return hashes
 
 
@@ -289,6 +301,7 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     binaries: Mapping[str, str] | None = None,
     fields: Mapping[str, Any] | None = None,
     cancelled: Callable[[], bool] = lambda: False,
+    prefix: str = ASSEMBLY_PREFIX,
 ) -> StagedBundle:
     """Assemble a bundle in a new folder under `.benchhand/staging/`, ready for `publish_bundle`.
 
@@ -298,10 +311,11 @@ def assemble_bundle(  # noqa: PLR0913 - the manifest's own fields, each its own 
     `version_manifest_sha256` and so on); `files`, `path`, `kind` and `binaries` are written by this call. Every file
     and folder is synced, then `manifest.json` is written last. `cancelled` is asked before each file and after the manifest, and a True
     removes the folder and raises `storage.cancelled`. A full disk raises `storage.disk_full`, and a manifest over
-    `MANIFEST_CAP` bytes `storage.budget_exceeded`. Any failure removes the staging folder."""
+    `MANIFEST_CAP` bytes `storage.budget_exceeded`. Any failure removes the staging folder. The folder's name is
+    `prefix` and 16 hex digits: the seal passes `SEAL_ASSEMBLY_PREFIX`."""
     _destination(layout, path, kind)
     kind = BundleKind(kind)
-    folder = _assemble(layout, objects, path, kind, files, binaries or {}, fields or {}, cancelled)
+    folder = _assemble(layout, objects, path, kind, files, binaries or {}, fields or {}, cancelled, prefix)
     return StagedBundle(folder, path, kind)
 
 
@@ -331,12 +345,13 @@ def _assemble(  # noqa: PLR0913 - one assembly, each argument its own input
     binaries: Mapping[str, str],
     fields: Mapping[str, Any],
     cancelled: Callable[[], bool],
+    prefix: str = ASSEMBLY_PREFIX,
 ) -> Path:
     """The folder of a bundle assembled under `.benchhand/staging/`; `path` is None for a bundle that names none."""
     where = path or f"a staged {kind.value} result"
     if overlap := sorted(files.keys() & binaries.keys()):
         raise _path_refused(overlap[0], "is both a file and a binary")
-    folder = layout.staging / f"{ASSEMBLY_PREFIX}{secrets.token_hex(8)}"
+    folder = layout.staging / f"{prefix}{secrets.token_hex(8)}"
     with _disk_full_refused(where):
         make_dirs(layout.staging)
         folder.mkdir()

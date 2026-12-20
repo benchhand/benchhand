@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import logging
 import threading
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from concurrent.futures import CancelledError, Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from contextlib import suppress
@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any
 from benchhand_contracts.provider_manifest import ProviderManifest
 
 from benchhand_core.jobs.identity import Unsupported, require_posix
-from benchhand_core.providers import sinks, unfold
+from benchhand_core.providers import kernel_reply, sinks, unfold
 from benchhand_core.providers.artifacts import VerifiedArtifact, verify_artifacts
 from benchhand_core.providers.connection import (
     Connection,
@@ -110,12 +110,15 @@ def platform_refusal() -> ProviderFailure | None:
 def outcome_of(result: dict[str, Any], request: HookRequest) -> HookOutcome:
     """The outcome of a validated result: its coverage, and its artifacts verified. An artifact that fails the
     host's checks fails the whole call (FR-014); a `pass` that isn't verified isn't one. A hook whose bodies the
-    host checks (`unfold.py`) has its output checked too. `request` is the one sent: its params are the snapshot
-    `send_hook` took, so a change the caller makes after the call changes nothing that is verified."""
+    host checks (`unfold.py`) has its output checked too, and a `kernel` reply whose advertised sizes pass FR-069's
+    caps is refused before any of it is copied (`kernel_reply.py`). `request` is the one sent: its params are the
+    snapshot `send_hook` took, so a change the caller makes after the call changes nothing that is verified."""
     out_dir = request.params.get("outDir")
     try:
         if not isinstance(out_dir, str):
             raise host_failure(PROVIDER_OUTPUT_INVALID, "the request has no outDir to verify artifacts under")
+        if (refusal := kernel_reply.size_refusal(request, result["artifacts"])) is not None:
+            raise refusal  # FR-069: before a byte is copied
         artifacts = verify_artifacts(out_dir, result["artifacts"])
         result = unfold.checked_result(request, result, artifacts)
     except ProviderFailure as failure:
@@ -266,11 +269,17 @@ def call_hook(
 
 
 def send_hook(
-    connection: Connection, request: HookRequest, progress: ProgressCallback | None
+    connection: Connection,
+    request: HookRequest,
+    progress: ProgressCallback | None,
+    *,
+    reply_headroom: float | None = None,
+    budget_cap: float | None = None,
 ) -> Future[HookOutcome]:
     """`connection.call` with the host's outcome as the future's value. Raises a `ProviderFailure`, with nothing
     sent, for a request the connection refuses or whose body the host's check refuses (`unfold.py`). One snapshot
-    of the params is what is checked, what is sent and what the result's artifacts are verified against."""
+    of the params is what is checked, what is sent and what the result's artifacts are verified against; with
+    `reply_headroom`, the host adds the send budget as it sends (`Connection.call`), which names no artifact."""
     sent = replace(request, params=snapshot_params(request.params))
     refusal = unfold.input_refusal(sent)
     if refusal is not None:
@@ -281,6 +290,8 @@ def send_hook(
         on_result=lambda result: under_selection(
             outcome_of(result, sent), sent, connection.environment_kind, connection.selection
         ),
+        reply_headroom=reply_headroom,
+        budget_cap=budget_cap,
     )
 
 
@@ -302,6 +313,7 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     deadlines: Deadlines | None = None,
     on_spawn: Callable[[Cancellation], None] | None = None,
     discovered: DiscoveredProvider | None = None,
+    host_variables: Mapping[str, str] | None = None,
     selection: FreeCADInterpreter | None = None,
 ) -> Connection | ProviderFailure:
     """Start the provider's process and negotiate. The ready connection, or the start failure as a value:
@@ -312,7 +324,8 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
     so a host that closes meanwhile can kill it. On a
     platform that can't run providers nothing is started and the failure is `infra.provider.platform_unsupported`.
     A provider found by discovery is passed as `discovered`: its launch check runs next, and a refusal is the
-    value returned with nothing built, hashed or spawned (FR-074). A `freecad` provider is started with the
+    value returned with nothing built, hashed or spawned (FR-074). `host_variables` are the runtime variables the
+    host sets for this provider, which win over an inherited one (FR-002). A `freecad` provider is started with the
     `selection` the locator made: its status is kept with the process, and every verdict of an unlisted one, or
     one with no known status, is UNKNOWN (FR-077). One started without a selection is refused with
     `infra.provider.environment_failed`, with nothing spawned. The manifest's environment kind, not the selection,
@@ -330,7 +343,9 @@ def start_provider(  # noqa: PLR0913 - the host's own inputs to one provider, ea
         if (refusal := check_launch(discovered)) is not None:
             return refusal
     try:
-        process = ProviderProcess(command, project_root=project_root, on_spawn=on_spawn)
+        process = ProviderProcess(
+            command, project_root=project_root, on_spawn=on_spawn, host_variables=host_variables
+        )
     except (OSError, TimeoutError, ValueError) as exc:
         return host_failure(PROVIDER_SPAWN_FAILED, f"can't start the provider {command[0]!r}: {exc}")
     connection: Connection | None = None

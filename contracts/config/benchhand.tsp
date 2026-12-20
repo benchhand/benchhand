@@ -8,6 +8,7 @@
 import "@typespec/json-schema";
 import "../envelope/envelope.tsp";
 import "../jobs/job.tsp";
+import "../kernel/settings.tsp";
 import "../provider/settings.tsp";
 import "../tool/audit.tsp";
 
@@ -20,7 +21,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.17.0")
+@extension("x-version", "0.21.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -38,6 +39,9 @@ model BenchhandConfig {
   /** The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026) */
   record?: RecordSettings;
 
+  /** The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16) */
+  evidence?: EvidenceSettings;
+
   /** The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) */
   chain?: ChainSettings;
 
@@ -46,6 +50,15 @@ model BenchhandConfig {
 
   /** The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) */
   envelope?: Envelope.Envelope.EnvelopeSettings;
+
+  /** The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) */
+  server?: ServerSettings;
+
+  /** The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) */
+  freecad?: FreecadSettings;
+
+  /** The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) */
+  kernel?: Kernel.Settings.KernelSettings;
 }
 
 /** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
@@ -85,6 +98,17 @@ model RecordSettings {
   yaml_max_bytes?: integer = 1048576;
 }
 
+/** The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16) */
+model EvidenceSettings {
+  /** The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044) */
+  @minValue(1)
+  job_threshold_packets?: integer = 200;
+
+  /** The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044) */
+  @minValue(1)
+  job_threshold_bytes?: integer = 268435456;
+}
+
 /** The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21) */
 model ChainSettings {
   /** The largest arguments of one call, in bytes (spec 011, FR-069) */
@@ -94,6 +118,44 @@ model ChainSettings {
   /** How many levels the arguments of one call may nest (spec 011, FR-069) */
   @minValue(1)
   max_arguments_depth?: integer = 64;
+}
+
+/** The server table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 014, FR-040) */
+model ServerSettings {
+  /** The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038) */
+  @minValue(1048576)
+  max_request_bytes?: integer = 2097152;
+
+  /** The most calls that run at once (spec 014, FR-039) */
+  @minValue(1)
+  max_in_flight_calls?: integer = 8;
+
+  /** The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039) */
+  @minValue(0)
+  max_waiting_calls?: integer = 64;
+
+  /** How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006) */
+  @minValue(1)
+  shutdown_grace_s?: integer = 10;
+
+  /** How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026) */
+  @minValue(1)
+  roots_discovery_timeout_s?: integer = 2;
+}
+
+/** The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12) */
+model FreecadSettings {
+  /** How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007) */
+  @minValue(1)
+  version_read_timeout_s?: integer = 15;
+
+  /** How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038) */
+  @minValue(1)
+  probe_timeout_s?: integer = 120;
+
+  /** How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021) */
+  @minValue(1)
+  addon_fetch_timeout_s?: integer = 600;
 }
 
 @@example(BenchhandConfig, #{});
@@ -113,5 +175,8 @@ model ChainSettings {
     flow: #{ max_issues: 50, excerpt_max_chars: 400 },
     record: #{ quote_max_chars: 200 },
     audit: #{ retention_days: 60 },
+    server: #{ max_in_flight_calls: 4, shutdown_grace_s: 30 },
+    freecad: #{ probe_timeout_s: 300 },
+    kernel: #{ build_workers: 8, diff_time_budget_s: 60 },
   }
 );

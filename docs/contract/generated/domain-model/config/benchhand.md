@@ -6,7 +6,7 @@ Provisional: one benchhand.toml, the user's or the project's, and their merge. E
 
 ## Diagrams
 
-5 types in 1 diagrams.
+8 types in 1 diagrams.
 
 ### 1. `benchhand`
 
@@ -21,11 +21,15 @@ Relationships in diagram 1:
 | benchhand | association via `jobs` | JobSettings (jobs/job) | 0..1 |
 | benchhand | composition via `assembly` | AssemblySettings | 0..1 |
 | benchhand | composition via `record` | RecordSettings | 0..1 |
+| benchhand | composition via `evidence` | EvidenceSettings | 0..1 |
 | benchhand | composition via `chain` | ChainSettings | 0..1 |
 | benchhand | association via `audit` | AuditSettings (tool/audit) | 0..1 |
 | benchhand | association via `envelope` | EnvelopeSettings (envelope/envelope) | 0..1 |
+| benchhand | composition via `server` | ServerSettings | 0..1 |
+| benchhand | composition via `freecad` | FreecadSettings | 0..1 |
+| benchhand | association via `kernel` | settings (kernel/settings) | 0..1 |
 
-Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
+Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/envelope.md), [`jobs/job`](../jobs/job.md), [`kernel/settings`](../kernel/settings.md), [`provider/settings`](../provider/settings.md), [`tool/audit`](../tool/audit.md).
 
 ## Types
 
@@ -38,9 +42,13 @@ Types of other contracts, drawn as stubs: [`envelope/envelope`](../envelope/enve
 | `jobs` | `JobSettings` | no | The jobs table, spec 004's job settings (spec 004, research R21) |
 | `assembly` | `AssemblySettings` | no | The assembly table, the bounds of the assembly rules (spec 006, FR-055; research R21) |
 | `record` | `RecordSettings` | no | The record table, the length of a quote a finding shows (spec 007, FR-040; research R16) and the largest record YAML file the host parses (owner decision 2026-12-14; bead bhn-kbhak). The other read bounds of a record file are fixed (ADR-0026) |
+| `evidence` | `EvidenceSettings` | no | The evidence table, the job threshold of evidence.assess: over either bound the assessment runs as a job and the call answers pending (spec 007, FR-044; research R16) |
 | `chain` | `ChainSettings` | no | The chain table, the bounds on a call's arguments (spec 011, FR-069; research R21) |
 | `audit` | `AuditSettings` | no | The audit table, spec 011's audit settings (spec 011, FR-047 and FR-071; research R21) |
 | `envelope` | `EnvelopeSettings` | no | The envelope table, the result bound and the limits of the saved results behind a retrieve handle (spec 008, FR-037 and FR-048; research R19) |
+| `server` | `ServerSettings` | no | The server table, the MCP server's request, concurrency, shutdown and root-discovery bounds (spec 014, FR-006, FR-026, FR-038 to FR-040) |
+| `freecad` | `FreecadSettings` | no | The freecad table, the waits of the FreeCAD runtime: the version read, the probe and an addon's fetch (spec 015, FR-040; research R12). The addon fetch's byte cap is fixed (ADR-0026) |
+| `kernel` | `settings` | no | The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) |
 
 ### `FlowSettings`
 
@@ -70,6 +78,15 @@ The record table of benchhand.toml. Each field is a limit in spec 009's limit re
 | `quote_max_chars` | `integer` | no | The most characters of a quote a finding shows (spec 007, FR-040) |
 | `yaml_max_bytes` | `integer` | no | The most bytes of one record YAML file the host parses. A larger file is refused with record.too_large before it is read whole. The floor is 1 KiB, and the ceiling is the fixed 4 MiB text-read cap (ADR-0026; owner decision 2026-12-14) |
 
+### `EvidenceSettings`
+
+The evidence table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 007, research R16)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `job_threshold_packets` | `integer` | no | The most packets a version manifest may list as carried before evidence.assess runs as a job (spec 007, FR-044) |
+| `job_threshold_bytes` | `integer` | no | The most bytes of the files a version manifest and its carried check bundles' manifests list before evidence.assess runs as a job (spec 007, FR-044) |
+
 ### `ChainSettings`
 
 The chain table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 011, research R21)
@@ -78,3 +95,25 @@ The chain table of benchhand.toml. Each field is a limit in spec 009's limit reg
 |---|---|---|---|
 | `max_arguments_bytes` | `integer` | no | The largest arguments of one call, in bytes (spec 011, FR-069) |
 | `max_arguments_depth` | `integer` | no | How many levels the arguments of one call may nest (spec 011, FR-069) |
+
+### `ServerSettings`
+
+The server table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 014, FR-040)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `max_request_bytes` | `integer` | no | The largest request the server reads, in bytes. At start it must be at least the argument bound the chain enforces plus 64 KiB (spec 014, FR-038) |
+| `max_in_flight_calls` | `integer` | no | The most calls that run at once (spec 014, FR-039) |
+| `max_waiting_calls` | `integer` | no | The most calls that wait for a free slot; a call past it is refused (spec 014, FR-039) |
+| `shutdown_grace_s` | `integer` | no | How many seconds the server lets running calls finish after the first end signal (spec 014, FR-006) |
+| `roots_discovery_timeout_s` | `integer` | no | How many seconds the server waits for the client's roots before it binds the working directory (spec 014, FR-026) |
+
+### `FreecadSettings`
+
+The freecad table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 015, FR-040; research R12)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `version_read_timeout_s` | `integer` | no | How long reading a FreeCAD candidate's version may take, in seconds (spec 015, FR-007) |
+| `probe_timeout_s` | `integer` | no | How long the FreeCAD probe may take, in seconds (spec 015, FR-036 to FR-038) |
+| `addon_fetch_timeout_s` | `integer` | no | How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021) |

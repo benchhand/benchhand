@@ -11,6 +11,7 @@ coverage.xml
 node_modules/
 dist/
 build/
+!docs/contract/generated/domain-model/**/build/
 .cad-work/
 .review/
 contracts/tsp-output/

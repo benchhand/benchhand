@@ -15,8 +15,8 @@ SPDX-License-Identifier: MPL-2.0
 
 **Input**: User description: "Phase 2 record model extensions. They cover the capabilities `project-profile`,
 `product-identity`, `annotation-set`, `purchased-part-fidelity`, `supplier-calibration`,
-`freecad-environment-pins` and `decision-manifest-hash`, with their contracts. The owner added the units model on
-2026-11-28, so this spec also owns the one quantity type."
+`freecad-environment-pins`, `decision-manifest-hash` and `design-parameters`, with their contracts. The owner added
+the units model on 2026-11-28, so this spec also owns the one quantity type."
 
 The record describes a product, but several things the CAD-libraries study and the prototype's profile need have
 no place in it yet. A bought part cannot say how well its geometry is known. A supplier's published figure cannot
@@ -545,10 +545,14 @@ History: a `model.py` or a STEP artifact that resolved outside the record root, 
 - **FR-028**: `manifest_sha256` MUST be the sha256 of the sealed version manifest the approver saw, in the form of the
   record's other sha256 values. It MUST need the decision's `version`. (Source: D-31;
   `contracts/record/product.tsp:326`.)
-- **FR-029**: When the sealed manifest of the decision's version is available, a hash that differs from it MUST give a
+- **FR-029** (deferred with FR-079): The owner cut this on 2026-12-06 (security cut). Bead `bhn-sqtk` (the rule and its
+  stub reader) is closed as will not do, so no comparison code exists. When the sealed manifest of the decision's
+  version is available, a hash that differs from it MUST give a
   finding of severity error that names both hashes. (Source: D-31; constitution V; Assumption A-7.)
-- **FR-030**: When no sealed manifest is available, the hash MUST be reported as unverified, never as matching. A
-  sealed manifest whose verification fails MUST give its own integrity finding (FR-079) in place of the unverified one.
+- **FR-030** (deferred with FR-079): The owner cut this on 2026-12-06 (security cut). Bead `bhn-sqtk` is closed as will
+  not do, so no code reports the hash as unverified. When no sealed manifest is available, the hash MUST be reported
+  as unverified, never as matching. A sealed manifest whose verification fails MUST give its own integrity finding
+  (FR-079, also deferred) in place of the unverified one.
   (Source: RULE-05; Assumption A-7; security review S1.)
 
 **FreeCAD environment pins (User Story 6)**
@@ -594,8 +598,10 @@ History: a `model.py` or a STEP artifact that resolved outside the record root, 
   docs regenerated and the tests added in one change. Nobody MUST hand-write a copy of a shape. (Source: ADR-0017;
   constitution II.)
 - **FR-044**: Each changed contract MUST raise its minor version, and the breaking-change check MUST report nothing.
-  The exceptions are `record/manufacturing-capabilities` and `record/decision`, which take 2.0.0. Each major announces
-  a reviewed change the check can't prove widening, and every committed and known record still validates.
+  The exceptions are `record/manufacturing-capabilities`, `record/decision` and `record/part`, which take 2.0.0. Each
+  major announces a reviewed change the check can't prove widening, and every committed and known record still
+  validates. `record/part` is the third: its objects are closed, so the check reports each new conditional and open
+  `oneOf` as unproven, though no 1.6.0 part can hold a new field (`docs/contract/versioning.md`).
   `record_version` stays 3, so no migrate step is involved. A contract that gains `x-dimension` takes a minor bump,
   and its versioning entry MUST state the one exception of FR-060. (Source: `docs/contract/versioning.md`; critique
   C1.)
@@ -720,8 +726,8 @@ so a release can ship the part's build123d script with a parameters file that a 
 - **FR-065**: When a spec's default, min and max do not share one dimension, validation MUST give the finding of
   FR-053, and the range check of FR-064 MUST report UNKNOWN, never pass. (Source: FR-056; RULE-05.)
 - **FR-066**: A part with no `parameters`, and a parameter of the script that has no spec, MUST stay valid. The change
-  is a minor bump with no migration. Whether a release needs a spec for every parameter is spec 36's. (Source:
-  FR-044; FR-046; `bhn-hdy4`.)
+  adds no required field and needs no migration; the `record/part` version is the 2.0.0 exception of FR-044.
+  Whether a release needs a spec for every parameter is spec 36's. (Source: FR-044; FR-046; `bhn-hdy4`.)
 - **FR-067**: Validation MUST check each parameter spec by itself. A rule across parameters, such as a hole that must
   stay clear of a boss, belongs to spec 002's CEL rules. (Source: `bhn-hdy4`.)
 - **FR-068**: The record service MUST return a part's parameter specs as one list of name and spec, with each value
@@ -760,10 +766,10 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   face, MUST give a finding of severity error. A region lies on a face when both name the same feature and, where
   both name a region, the same region. A proposed orientation gets no such finding. (Source: `bhn-mntz.2`;
   constitution V.)
-- **FR-076**: A part with no print settings and no cosmetic face MUST stay valid, and the change is a minor bump. The
-  record service MUST return a part's print settings per operation as one list, for the mass and analysis of spec 9
-  and the print sheet of spec 36. The settings MUST NOT be written into a 3MF. (Source: FR-044; FR-046;
-  `bhn-mntz.1`; `bhn-b4an.1`.)
+- **FR-076**: A part with no print settings and no cosmetic face MUST stay valid, and needs no migration; the
+  `record/part` version is the 2.0.0 exception of FR-044. The record service MUST return a part's print settings per
+  operation as one list, for the mass and analysis of spec 9 and the print sheet of spec 36. The settings MUST NOT be
+  written into a 3MF. (Source: FR-044; FR-046; `bhn-mntz.1`; `bhn-b4an.1`.)
 
 **Profile tools (Phase 3, block B11)**
 
@@ -787,7 +793,9 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 
 **Integrity, containment and bounds**
 
-- **FR-079**: The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of
+- **FR-079** (deferred): The owner cut this on 2026-12-06 (security cut). Beads `bhn-sqtk` (the rule and its stub
+  reader) and `bhn-xwfx` (the real reader) are closed as will not do, so no code builds it. A later spec can take it
+  up. The sealed-manifest reader MUST give one of three states for a version: verified, with the sha256 of
   the bytes it verified; absent; or verification failed. A failed verification MUST give `decision.manifest_integrity`,
   of severity error. The record service MUST report each approval's evidence as verified only when its hash matches
   verified bytes. A freeze, a release or a gate packet MUST NOT count an unverified or failed hash as verified
@@ -846,12 +854,14 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   spec 011, FR-066; ADR-0026 cut 10.)
 - **FR-083**: The profile check and the annotation rules MUST bound their work with fixed constants, not
   settings. Each file is read as a regular file up to the fixed text cap of 4 MiB and parsed by the bounded YAML
-  loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The number of references
-  resolved (`ANNOTATION_REFERENCE_LIMIT`, 10,000) and of part files read (`PROFILE_PART_FILE_LIMIT`, 2,000) are
+  loader, at depth 64 and 1,000 alias expansions (FR-080; 007 FR-041; ADR-0026 cut 8). The annotation work
+  (`ANNOTATION_REFERENCE_LIMIT`, 10,000), counted from a document's shape before any lookup as one per set's subject
+  and, per edit, the references it names or one for an edit that names none, and the part files read
+  (`PROFILE_PART_FILE_LIMIT`, 2,000), counted once per read pass from the one set of part files that pass reads, are
   constants in the code. Exhausting a bound MUST give one named refusal finding, of severity error. It names the
   document and the bound, and the check gives no partial pass. Within the bounds, the number of findings MUST
-  follow from them. No check gives two findings of one code at one location, and each location is a resolved
-  reference, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of
+  follow from them. No check gives two findings of one code at one location, and each location is a set, an
+  edit or a reference an edit names, a question, or a part file read. None of these bounds is an entry in a limit registry, a field of
   `benchhand.toml` or a `--limit` value. (Source: security review S6; specs 003 and 007, work bounds; ADR-0026.)
 
 **Annotation edits, envelope evidence, validators and storage**
@@ -926,7 +936,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   its result names supplier data in 100% of such cases.
 - **SC-005**: A product with identity fields and one without both validate, and a reader returns 4 values for the
   first and 4 unknowns for the second.
-- **SC-006**: A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding.
+- **SC-006** (deferred with FR-079): The owner cut it on 2026-12-06 (security cut). Beads `bhn-sqtk` and `bhn-xwfx`
+  are closed as will not do, so no comparison code exists. A decision whose manifest hash differs from the sealed one in a single hex digit gives 1 blocking finding.
   A matching hash gives 0.
 - **SC-007**: A FreeCAD manifest with 2 addons and a lock validates. The same manifest with 1 commit replaced by a branch
   name is refused with that addon located.
@@ -936,8 +947,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
   migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
   `record.unit_dimension_mismatch` (FR-060).
 - **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that
-  the 2.0.0 majors of `record/manufacturing-capabilities` and `record/decision` announce (FR-044). Every other changed
-  contract shows one minor version bump.
+  the 2.0.0 majors of `record/manufacturing-capabilities`, `record/decision` and `record/part` announce (FR-044).
+  Every other changed contract shows one minor version bump.
 - **SC-011**: All 40 listed units have a dimension and a conversion in the table, and the contract's unit list and the
   table differ in 0 units. For a fixed vector of finite values per unit, including 0 and a near-zero `deg_C` value,
   converting to the canonical unit and back gives the value within `1e-12 + 1e-12 × |value|`, in the unit stated.

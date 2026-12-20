@@ -15,14 +15,19 @@ any other command. A
 built-in provider that needs its own environment is a Phase 4 concern; until then this run starts a provider's
 command in the environment it is run in.
 
+With ``--manifest`` it runs the kit against that one manifest instead, with the ``conformance-inputs.json`` beside
+it, and with each ``--case`` only the cases named: ``just kernel-conformance`` runs it so inside a kernel provider's
+environment, whose interpreter then starts the provider.
+
 Exit 0 when every provider passes, 1 when a case fails, 2 when a case is incomplete or a provider can't be run.
 """
 
 from __future__ import annotations
 
+import argparse
 import importlib.util
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from benchhand_provider.conformance import (
@@ -39,6 +44,8 @@ MANIFEST_NAME = "benchhand-provider.toml"
 INPUTS_NAME = "conformance-inputs.json"
 LONG_OPERAND_OPTIONS = frozenset({"--check-hash-based-pycs"})
 """The long options of ``python`` whose operand is the next argument."""
+SKIPPED = -1
+"""The status of a provider the run didn't start; it counts as no failure and no pass."""
 REFERENCE = Path(__file__).resolve().parents[3] / "packages" / "benchhand-provider" / "examples" / "echo"
 
 
@@ -123,6 +130,24 @@ def run_provider(manifest_path: Path, timers: Timers | None, only: list[str] | N
     return manifest["name"], report.exit_code, report.to_text()
 
 
+def _skipped_for_freecad(manifest_path: Path) -> str | None:
+    """The name of a built-in provider of environment kind ``freecad``, which this run can't start: it needs
+    FreeCAD's Python. Spec 015's tests run the kit against it with a stand-in ``freecadcmd``. A manifest that can't be
+    read isn't skipped, so ``run_provider`` reports it."""
+    try:
+        manifest = load_manifest(manifest_path)
+    except (SuiteError, OSError, ValueError):
+        return None
+    environment = manifest.get("environment")
+    if isinstance(environment, dict) and environment.get("kind") == "freecad":
+        return str(manifest["name"])
+    return None
+
+
+def _exit_line(name: str, status: int) -> str:
+    return f"{name}: skipped" if status == SKIPPED else f"{name}: exit {status}"
+
+
 def run_all(
     builtin: Path,
     reference: Path = REFERENCE,
@@ -137,14 +162,37 @@ def run_all(
     statuses: list[tuple[str, int]] = []
     for manifest in manifests:
         label = "reference provider" if manifest.parent == reference else "built-in provider"
+        if (skipped := _skipped_for_freecad(manifest)) is not None:
+            out(
+                f"\n== {skipped} ({label}, {manifest})\nskipped: it runs under FreeCAD's Python, which this run lacks"
+            )
+            statuses.append((skipped, SKIPPED))
+            continue
         name, status, text = run_provider(manifest, timers, only)
         out(f"\n== {name} ({label}, {manifest})\n{text}")
         statuses.append((name, status))
-    out("\n" + "\n".join(f"{name}: exit {status}" for name, status in statuses))
+    out("\n" + "\n".join(_exit_line(name, status) for name, status in statuses))
     return max(status for _, status in statuses)
 
 
-def main() -> int:
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="provider_conformance", description="Run the conformance kit against providers."
+    )
+    parser.add_argument("--manifest", type=Path, help="run the kit against this manifest only")
+    parser.add_argument("--case", action="append", help="with --manifest: run only this case; repeatable")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    arguments = _parser().parse_args(argv)
+    if arguments.manifest is not None:
+        name, status, text = run_provider(arguments.manifest.resolve(), None, arguments.case)
+        print(f"== {name} ({arguments.manifest})\n{text}\n{name}: exit {status}")
+        return status
+    if arguments.case:
+        print("conformance incomplete: --case needs --manifest", file=sys.stderr)
+        return EXIT_INCOMPLETE
     try:
         return run_all(builtin_root())
     except SuiteError as exc:

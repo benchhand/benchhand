@@ -7,20 +7,26 @@
 
 The edge gives ``build_chain`` the run's inputs and its flag decisions. ``build_chain`` binds each body factory of
 ``benchhand_core.tools.wiring.BODIES`` to those inputs and loads the registry over the bodies. The edge gets the
-registry, which hands a body only to the chain, and the chain."""
+registry, which hands a body only to the chain, and the chain.
+
+The inputs also carry the ports a body may need from its edge, ``benchhand_core.tools.ports``: the session's
+project and the job service (spec 014, research R3). This package re-exports the ports, so an edge reaches them
+through the gate and never imports a tool module."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from typing import TYPE_CHECKING, Protocol
 
 from benchhand_core.middleware.chain import Chain, ChainSlots, ToolBody
 from benchhand_core.middleware.registry import REGISTRY_FOLDER, ToolRegistry
+from benchhand_core.tools.ports import JobServicePort, ProjectSession
 
 if TYPE_CHECKING:
     from importlib.resources.abc import Traversable
     from pathlib import Path
 
+    from benchhand_contracts import Finding
     from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 
     from benchhand_core.config.limits import ResolvedLimits
@@ -49,6 +55,16 @@ class RunInputs(Protocol):
         ...
 
     @property
+    def session(self) -> ProjectSession:
+        """The session's project binding, which ``project.open`` reads and sets (spec 014, FR-027)."""
+        ...
+
+    @property
+    def jobs(self) -> JobServicePort:
+        """The process's job service, each operation run on the job thread that owns it (spec 014, research R4)."""
+        ...
+
+    @property
     def limits(self) -> ResolvedLimits:
         """Each registered limit's value in force for this run and the source that set it, ``--limit`` values
         included (spec 009, FR-072)."""
@@ -57,6 +73,18 @@ class RunInputs(Protocol):
     @property
     def home(self) -> Path | None:
         """The home folder, which a report shows the user's configuration file below as ``~`` (FR-065)."""
+        ...
+
+    @property
+    def config_findings(self) -> tuple[Finding, ...]:
+        """Each finding the loader made about a configuration file, which ``doctor`` reports as its ``config``
+        check (spec 009, FR-063)."""
+        ...
+
+    @property
+    def environ(self) -> Mapping[str, str]:
+        """The process environment the edge read, which ``doctor`` looks up programs in. A body reads no other
+        variable."""
         ...
 
     def config(self) -> BenchhandConfig:

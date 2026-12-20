@@ -21,6 +21,7 @@ import sqlite3
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -288,6 +289,46 @@ def test_a_second_start_under_the_same_job_id_is_refused_and_changes_nothing(lay
 
     assert caught.value.code == "staging.build_exists"
     assert (layout.staging / "job-1" / "build.json").read_bytes() == before
+
+
+@pytest.mark.parametrize("target", ["outside", "inside"])
+def test_a_staging_folder_that_is_a_link_is_refused_and_nothing_is_written_through_it(
+    layout: ProjectLayout, tmp_path_factory: pytest.TempPathFactory, target: str
+) -> None:
+    """FR-063: `.benchhand/staging/` is a real folder. A link there, to a scratch folder outside the project or to
+    one inside it, is refused before the job folder is made, and nothing is written where it points."""
+    elsewhere = (
+        tmp_path_factory.mktemp("scratch") if target == "outside" else layout.root / "design" / "scratch"
+    )
+    elsewhere.mkdir(exist_ok=True)
+    layout.machine.mkdir()
+    layout.staging.symlink_to(elsewhere, target_is_directory=True)
+
+    with pytest.raises(StagingError) as caught:
+        BuildWriter.start(layout, "job-1")
+
+    assert caught.value.code == "storage.path_refused"
+    assert list(elsewhere.iterdir()) == []
+    assert layout.staging.is_symlink()
+
+
+def test_a_start_that_fails_after_making_its_folder_removes_it(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A start that made the job folder and then failed, here the sync of `staging/`, leaves no folder."""
+    real = staging.sync_folder
+
+    def failing(folder: Path) -> None:
+        if folder == layout.staging:
+            raise OSError(errno.EIO, "input/output error")
+        real(folder)
+
+    monkeypatch.setattr(staging, "sync_folder", failing)
+
+    with pytest.raises(OSError, match="input/output error"):
+        BuildWriter.start(layout, "job-1")
+
+    assert listing(layout.staging) == []
 
 
 @pytest.mark.parametrize("job_id", [".seal-1-x", ".removing-job-1", "../x", "a/b", ""])
@@ -614,6 +655,52 @@ def test_a_copy_and_the_results_folder_are_synced_before_build_json_is_published
     assert events.index("folder:job-1") < events.index("replace:build.json")
 
 
+def test_each_folder_made_below_build_is_synced_in_its_parent_before_build_json_is_published(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash after `build.json` reached the disk finds every folder it vouches for: each folder an output or a
+    binary made below `build/` is synced in its parent, after it was made, before `build.json` is renamed in."""
+    sha256 = put_object(layout, STL)
+    synced: list[tuple[Path, frozenset[str]]] = []  # each folder synced, with the folders it held then
+    published: list[int] = []
+    real_staging, real_atomic, real_replace = staging.sync_folder, atomic.sync_folder, os.replace
+
+    def spy(real: Callable[[Path], None]) -> Callable[[Path], None]:
+        def sync(folder: Path) -> None:
+            synced.append((Path(folder), frozenset(e.name for e in Path(folder).iterdir() if e.is_dir())))
+            real(folder)
+
+        return sync
+
+    def replace_spy(source: Path, destination: Path) -> None:
+        if Path(destination).name == "build.json" and Path(destination).parent.name == "job-1":
+            published.append(len(synced))
+        real_replace(source, destination)
+
+    monkeypatch.setattr(staging, "sync_folder", spy(real_staging))
+    monkeypatch.setattr(atomic, "sync_folder", spy(real_atomic))
+    monkeypatch.setattr(os, "replace", replace_spy)
+    writer = BuildWriter.start(layout, "job-1")
+    writer.write_output("parts/arm/report.json", REPORT)
+    writer.link_binary(sha256, "models/lamp/meshes/arm.stl")
+    writer.complete({"product.yaml": INPUT}, completed_at=FIXED)
+
+    build = layout.staging / "job-1" / "build"
+    made = sorted(path for path in build.rglob("*") if path.is_dir())
+    assert [path.relative_to(build).as_posix() for path in made] == [
+        "models",
+        "models/lamp",
+        "models/lamp/meshes",
+        "parts",
+        "parts/arm",
+    ]
+    [before] = published
+    for folder in made:
+        assert any(parent == folder.parent and folder.name in held for parent, held in synced[:before]), (
+            f"{folder.relative_to(build)} was not synced in its parent before build.json"
+        )
+
+
 def test_an_output_written_to_a_path_linked_as_a_binary_is_refused(layout: ProjectLayout) -> None:
     writer = finished(layout)
 
@@ -819,7 +906,8 @@ def test_order_a_result_writer_is_refused_after_take_results(layout: ProjectLayo
     pending = layout.staged_results("job-1") / ".check.tmp"
     pending.write_bytes(b"late")
 
-    take_results(build)
+    with ProjectLock.hold(layout.root) as held:
+        take_results(build, held)
 
     assert not layout.staged_results("job-1").exists()
     with pytest.raises(FileNotFoundError):
@@ -833,9 +921,10 @@ def test_order_hand_back_restores_results_byte_for_byte(layout: ProjectLayout) -
     (layout.staged_results("job-1") / "lint" / "r.json").write_bytes(b'{"ok": true}')
     (layout.staged_results("job-1") / "top.bin").write_bytes(b"\x00\x01")
 
-    take_results(build)
-    assert layout.taken_results("job-1").is_dir()
-    hand_back(build)
+    with ProjectLock.hold(layout.root) as held:
+        take_results(build, held)
+        assert layout.taken_results("job-1").is_dir()
+        hand_back(build, held)
 
     assert not layout.taken_results("job-1").exists()
     assert (layout.staged_results("job-1") / "lint" / "r.json").read_bytes() == b'{"ok": true}'
@@ -983,8 +1072,8 @@ staged_results.write_staged_result(layout, FilesystemObjectStore(layout), job_id
     assert child.returncode == -signal.SIGKILL
     assert [row[:3] for row in rows(layout)] == [(digest, "checks", "LMP-0001")]
     assert not (layout.staged_results("job-1") / "checks" / "LMP-0001").exists()
-    with ProjectLock.hold(layout.root):  # the next seal's take lists nothing and raises nothing
-        take_results(completed_builds(layout)[0])
+    with ProjectLock.hold(layout.root) as held:  # the next seal's take lists nothing and raises nothing
+        take_results(completed_builds(layout)[0], held)
     assert list(layout.taken_results("job-1").rglob("manifest.json")) == []
 
 
@@ -1007,8 +1096,8 @@ def test_result_take_never_lists_a_result_whose_row_is_missing(
     listed: list[bool] = []
 
     def take() -> None:
-        with ProjectLock.hold(layout.root):
-            take_results(completed_builds(layout)[0])
+        with ProjectLock.hold(layout.root) as held:
+            take_results(completed_builds(layout)[0], held)
             listed.append((layout.taken_results("job-1") / "checks" / "LMP-0001").is_dir())
 
     writer.start()
@@ -1041,7 +1130,8 @@ def test_result_for_a_removed_build_is_build_gone_and_names_the_build(layout: Pr
 
 def test_result_after_a_take_is_build_taken_and_names_the_build(layout: ProjectLayout) -> None:
     digest = built(layout)
-    take_results(completed_builds(layout)[0])
+    with ProjectLock.hold(layout.root) as held:
+        take_results(completed_builds(layout)[0], held)
 
     with pytest.raises(StagingError) as error:
         write_result(layout, digest)
@@ -1226,3 +1316,31 @@ def test_result_a_second_payload_for_the_same_subject_is_refused_and_the_first_s
     assert (first.folder / "report.json").read_bytes() == CHECK_REPORT
     assert rows(layout) == [(FIXED_DIGEST, "checks", "LMP-0001", CHECK_MANIFEST_SHA, "job-1")]
     assert listing(layout.staging) == ["job-1"]
+
+
+def test_a_folder_whose_parent_sync_failed_is_made_and_synced_again_by_a_retried_write(
+    layout: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A folder made below `build/` whose parent then failed to sync is taken away again, so the retried write
+    makes it anew and syncs its parent before `build.json` can vouch for it."""
+    writer = BuildWriter.start(layout, "job-1")
+    real = staging.sync_folder
+    synced: list[str] = []
+    failed: list[bool] = []
+
+    def flaky(folder: Path) -> None:
+        if folder == writer.build_dir and not failed:
+            failed.append(True)
+            raise OSError(errno.EIO, "input/output error")
+        synced.append(folder.name)
+        real(folder)
+
+    monkeypatch.setattr(staging, "sync_folder", flaky)
+
+    with pytest.raises(OSError, match="input/output error"):
+        writer.write_output("models/lamp/product.step", b"step")
+    assert not (writer.build_dir / "models").exists()
+
+    writer.write_output("models/lamp/product.step", b"step")
+
+    assert synced[:2] == ["build", "models"]

@@ -172,11 +172,13 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
     assert [path for path, _ in leaves] == [
         "setup",
         "version",
+        "doctor",
         "record migrate",
         "config list",
         "config get",
         "config set",
         "rules compile",
+        "debug call",
     ]
     for path, command in leaves:
         options = [p for p in command.params if LIMIT_OPTION in p.opts]  # type: ignore[attr-defined]

@@ -13,11 +13,13 @@ import json
 import shutil
 import sys
 import textwrap
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
@@ -29,7 +31,18 @@ from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.rules_compile import run_rules_compile
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
-from benchhand_core.middleware import CallContext, CallState, Envelope, Surface, ToolReport, build_chain
+from benchhand_core.middleware import (
+    CallContext,
+    CallState,
+    Envelope,
+    JobServicePort,
+    NoJobService,
+    OneShotSession,
+    ProjectSession,
+    Surface,
+    ToolReport,
+    build_chain,
+)
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
@@ -50,7 +63,11 @@ class Inputs:
     project_root: Path | None = None
     config_files: tuple[ConfigRead, ...] = ()
     yaml_max_bytes: int | None = None
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    jobs: JobServicePort = field(default_factory=NoJobService)
     home: Path | None = None
+    config_findings: tuple[Finding, ...] = ()
+    environ: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def limits(self) -> ResolvedLimits:

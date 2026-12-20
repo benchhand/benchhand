@@ -19,6 +19,7 @@ from typing import Any
 
 import benchhand_core.providers.builtin as builtin_package
 import pytest
+import yaml
 from benchhand_contracts import violations
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from benchhand_provider.conformance import Timers, load_inputs, load_manifest, run_conformance
@@ -28,6 +29,7 @@ from provider_conformance.cli import (
     REFERENCE,
     builtin_manifests,
     builtin_root,
+    main,
     provider_command,
     run_all,
     run_provider,
@@ -215,7 +217,21 @@ def test_a_built_in_without_kit_inputs_is_refused_before_it_starts_and_exits_2(
 def test_the_built_in_folder_is_the_package_data_of_benchhand_core_providers_builtin() -> None:
     assert BUILTIN_PACKAGE == "benchhand_core.providers.builtin"
     assert builtin_root() == Path(builtin_package.__file__).resolve().parent
-    assert builtin_manifests(builtin_root()) == []
+    assert [path.parent.name for path in builtin_manifests(builtin_root())] == ["freecad"]
+
+
+def test_a_built_in_of_environment_kind_freecad_is_listed_as_skipped_and_neither_passes_nor_fails_the_recipe(
+    echo_run: tuple[int, str],
+) -> None:
+    """It can't start without FreeCAD's Python, and it has no kit inputs yet (spec 015, T013): the run says so."""
+    status, out = echo_run
+    assert status == 0, out
+    assert "1 built-in providers, and the reference provider" in out
+    assert re.search(
+        r"^== freecad \(built-in provider, .*benchhand-provider\.toml\)\nskipped: ", out, re.MULTILINE
+    )
+    assert "\nfreecad: skipped\n" in out
+    assert "freecad: exit" not in out
 
 
 def test_a_manifest_at_any_depth_under_the_built_in_folder_is_listed(tmp_path: Path) -> None:
@@ -248,13 +264,37 @@ def test_the_provider_command_runs_the_current_interpreter_on_the_script_beside_
     assert provider_command(["node", "provider.py"], tmp_path) == ["node", "provider.py"]
 
 
+def test_one_manifest_runs_alone_with_only_the_cases_named(capsys: pytest.CaptureFixture[str]) -> None:
+    """``--manifest`` with ``--case``: what ``just kernel-conformance`` runs inside a kernel environment."""
+    manifest = REFERENCE / "benchhand-provider.toml"
+    assert main(["--manifest", str(manifest), "--case", "initialize", "--case", "coverage"]) == 0
+    out = capsys.readouterr().out
+    assert out.startswith(f"== echo ({manifest})\n")
+    assert _statuses(out) == {"initialize": "PASS", "coverage": "PASS"}
+    assert out.endswith("\necho: exit 0\n")
+
+
+def test_one_manifest_without_inputs_beside_it_exits_2(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bare = _built_in(tmp_path, "bare", name="bare", script="raw_provider.py", inputs=False)
+    assert main(["--manifest", str(bare / "benchhand-provider.toml"), "--case", "initialize"]) == 2
+    assert "conformance incomplete: no conformance-inputs.json beside" in capsys.readouterr().out
+
+
+def test_a_case_without_a_manifest_runs_nothing_and_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["--case", "initialize"]) == 2
+    assert capsys.readouterr().err == "conformance incomplete: --case needs --manifest\n"
+
+
 # The recipe and CI -----------------------------------------------------------------------------
 
 
 def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
     justfile = (ROOT / "justfile").read_text(encoding="utf-8")
     assert re.search(
-        r"^provider-conformance:\n    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance$",
+        r"^\[positional-arguments\]\nprovider-conformance \*args:\n"
+        r'    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "\$@"$',
         justfile,
         re.MULTILINE,
     )
@@ -263,12 +303,13 @@ def test_the_justfile_recipe_runs_the_tool_and_just_check_includes_it() -> None:
     assert "provider-conformance" in checks.group(1).split()
 
 
-def test_the_ci_workflow_runs_the_recipe_and_the_check_job_needs_it() -> None:
+def test_the_ci_workflow_runs_the_recipe_and_the_gate_needs_it() -> None:
     workflow = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
     assert re.search(r"^        run: just provider-conformance$", workflow, re.MULTILINE)
-    needs = re.search(r"^    needs: \[([^\]]*)\]$", workflow, re.MULTILINE)
-    assert needs is not None
-    assert "provider-conformance" in [n.strip() for n in needs.group(1).split(",")]
+    jobs = yaml.safe_load(workflow)["jobs"]
+    assert "provider-conformance" in jobs["ci-gate"]["needs"]
+    # Hosted (#711), and in the heavy tier only: the plan leaves it out of a pull request and a merge group.
+    assert jobs["provider-conformance"]["runs-on"] == "ubuntu-latest"
 
 
 # The reference provider's files ----------------------------------------------------------------

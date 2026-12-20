@@ -234,3 +234,15 @@ scopes:
           flow/activation.schema.json"
         pointer: /$defs/RigorActivation/properties/record
     omit: []
+
+  # What a rule across one part's design parameters sees (FR-044): the
+  # part's parameters, each default, min and max in its dimension's
+  # canonical unit.
+  - name: part.design_parameters
+    slot: design_parameters
+    variables:
+      - name: part
+        schema: "https://benchhand.github.io/benchhand/contracts/\
+          flow/activation.schema.json"
+        pointer: /$defs/DesignParametersActivation/properties/part
+    omit: []

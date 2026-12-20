@@ -264,7 +264,10 @@ record-migration epic's notes hold the three conversions and the two splices.
 2. **Given** the record-migration epic, **When** its notes are read, **Then** they list `assembly-bench-sub-build`
    with its refusals `migrate.sub_build_nested` and `migrate.sub_build_id_taken`, `assembly-place-retained-by`,
    `assembly-install-place` and the two splices, each citing ADR-0021 §9.
-3. **Given** the package source, **When** it is searched for the three row ids, **Then** none is found.
+3. **Given** the package source, **When** it is searched for the three row ids, **Then** `record/migrate/rules.py`
+   registers `assembly-bench-sub-build` and `assembly-place-retained-by` as refusal rows only: each returns its file
+   unchanged and reports `migrate.bench_sub_build` or `migrate.retained_by_scalar`, one finding per step. The bench
+   conversion is the separate row `assembly-bench-unit`, and no row `assembly-install-place` exists.
 
 ---
 
@@ -393,7 +396,7 @@ finding.
 - **FR-016**: A `place` step MUST install its `part` without a joint. It requires `into`, `direction` and
   `acceptance`, and allows `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`,
   `predecessors` and `instructions`. It MUST NOT carry `edge_distance`, `engagement`, `torque`, `retention`,
-  `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. (Source: ADR-0021
+  `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. When the interface id repeats, the check reads the first entry of that id, and the sequence digest that every step's `assembly.order` row holds takes that entry's `from`, `to` and `pair` and nothing else of it. For that digest a description-only edit leaves it unchanged, and an edit of an end or the pair, or an earlier entry of the same id with other ends, changes it; an earlier entry identical in its ends changes nothing. The digest is not the only input: when an end of the cited interface names an occurrence a step operates, that occurrence's inputs hash the interface whole, so any edit of it stales the row. (Source: ADR-0021
   §2; the kinds design, "Per kind: place".)
 - **FR-017**: `retained_by` MUST be a list of at least one unique step id, or an open fact (`unknown` with a
   reason, or `not_applicable` with a reason and an optional decision). It MUST be allowed on `place` only.
@@ -438,9 +441,13 @@ finding.
 - **FR-025**: A `hold` step MUST carry `duration`, `fixture` and `orientation`, and MAY carry
   `cure: {time, temperature}`. It MUST NOT carry `into`, `direction`, `path`, `edge_distance` or
   `retained_by`. A cure figure MUST count only as a known fact with a datasheet source, or validate gives
-  `assembly.cure_unsourced`. Validate MUST give #334's `assembly.hold_short` in #334's cases. A hold time
-  that isn't a positive time MUST stay `unknown`, and a quantity interval with one bound MUST be refused.
-  (Source: ADR-0021 §5; prototype #334.)
+  `assembly.cure_unsourced`. Validate MUST give #334's `assembly.hold_short` in #334's cases. A known duration
+  in a unit that isn't a time unit MUST be refused, as spec 005 refuses a quantity of the wrong dimension, and
+  so MUST a known cure figure that isn't a quantity of its dimension, an unlisted unit, a value that isn't a
+  finite number and a quantity interval with one bound. A refused figure fails closed and never stays `unknown`.
+  A duration that is an open fact, or a time that isn't positive (zero, negative, or an interval from zero or
+  below), MUST leave the hold `unknown` and is not refused. (Source: ADR-0021 §5; prototype #334; lead ruling
+  on the verify of `bhn-mol-lrc`.)
 - **FR-026**: A `hold` step MUST have an `assembly.access` obligation. It MUST be `not_applicable` when the hold
   names no tool, and stays open for the access check when it names one. An uncited tool MUST give a
   `not_assessed` advisory row, and a cited tool envelope MUST be measured. (Source: prototype #334; the kinds
@@ -456,7 +463,12 @@ finding.
   IR-220, the Phase 4 access check, replaces it: it takes a fasten's direction into the assembly frame and tests it against the joint axis.
   (Source: bead `bhn-ghx`, prototype bead `benchhand-s9rx`; amended 2026-12-14.)
 - **FR-029**: The evidence generator MUST write `assembly.order` and `assembly.access` for every step and
-  `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026.
+  `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026. The order row's sequence digest selects
+  the first interface entry of each id a `place` step cites (FR-016) and takes its `from`, `to` and `pair`. The access row
+  of a unit install selects the unit's base as the access check resolves it (a bench `part` that is an
+  `@occurrence` reference or a part number placed exactly once; any other bare id gives no base), so a change in
+  how that base resolves stales the row, even
+  when the bench step and the build's `base` are unchanged.
   (Source: `evidence/obligations.py` at `bb817137`; plan Phase 2.)
 - **FR-030**: A step MUST declare interference only as a `heat_set` on exactly its occurrence pair. A
   `place`, `bench` or `hold` declares none, and a placed part's fit comes from the interface it cites. (Source:
@@ -470,6 +482,8 @@ finding.
   - `assembly-bench-sub-build` adds `sub_build` to each `bench` step and to every step of its unit, and sets a
     unit install's `part` to the sub-build id, by the membership rule of the kinds design. It refuses
     with `migrate.sub_build_nested` and `migrate.sub_build_id_taken`.
+    (the conversion row is `assembly-bench-unit`; `assembly-bench-sub-build` is the refusal row; see
+    docs/contract/record-migration.md)
   - `assembly-place-retained-by` turns `retained_by: <id>` into `[<id>]`.
   - `assembly-install-place` turns `kind: install` into `kind: place`.
 
@@ -479,10 +493,12 @@ finding.
   the same record as FR-031: a key added to a block mapping, and a flow sequence put where a scalar was. (Source:
   ADR-0021 §9; owner decision 003-Q4.)
 - **FR-033**: Each contract change MUST be an additive minor bump under `docs/contract/versioning.md`, and
-  every sealed snapshot of the fixtures MUST still read, with its bytes unchanged. The sealed read MUST stay a
-  transformation of supplied text, opening no path itself. Out-of-root and symlink refusal is spec 003's
-  storage path control (bead `bhn-kumu`), which every legacy read goes through. (Source: constitution II;
-  ADR-0021 Consequences; security S4.)
+  never a major bump. A patch bump for a change that accepts the same instances, such as B4's `flow/flow`
+  0.2.1, whose `NonblankText` became a bare `$ref` to `record/common`'s `nonblank_text`, meets this rule and
+  is in scope. Every sealed snapshot of the fixtures MUST still read, with its bytes unchanged. The sealed read
+  MUST stay a transformation of supplied text, opening no path itself. Out-of-root and symlink refusal is spec
+  003's storage path control (bead `bhn-kumu`), which every legacy read goes through. (Source: constitution II;
+  ADR-0021 Consequences; security S4; lead ruling on the verify of `bhn-mol-lrc`.)
 
 **The product and scene exports**
 
@@ -610,7 +626,8 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   MUST give each envelope's placement in the assembly frame as exactly the operated occurrence's composed
   placement (FR-012), at its installed pose. A step's `path` offsets and its `approach` don't change it. The
   access check (Phase 4, spec 31) MUST report each envelope's placed bounding box in the assembly frame. That box
-  is the placement applied to the envelope geometry, so an offset shows at once. (Source: tool issue #73,
+  is the placement applied to the envelope geometry, so an offset shows at once. The access check
+  reads a unit install's base as resolved, and its evidence row stales when that resolution changes (FR-029). (Source: tool issue #73,
   IR-242; `access.py` at `412b5d9` and its access fixture, "the tool envelope in the screw's frame at the
   engaged pose"; analyze check N1.)
 
@@ -699,7 +716,8 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   0 assembly errors after the documented hand edits, which include the three conversions FR-031 records. The
   original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still
   reads.
-- **SC-007**: The contracts check records only minor bumps for this spec's contract changes, and no major bump.
+- **SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's
+  contract changes, and no major bump.
 - **SC-008**: `just check` passes, with the ruff complexity limits unchanged.
 - **SC-009**: On the synthetic assembly of User Story 3, each occurrence maps to exactly one filter category,
   and two builds of the unchanged record give the same identity to 100% of the definitions, occurrences and

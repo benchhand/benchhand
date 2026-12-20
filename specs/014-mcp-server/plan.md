@@ -17,8 +17,8 @@ signed off by the owner on 2026-12-03 (Inbox msg_01M8XNWNK0KM2SY9QF6R3V9KPG).
 own. The plan builds it in this order:
 
 1. **B1, contracts and the binding seam.** The `project.open` and `contracts.describe` contracts, the `server`
-   settings table with its five limits, and one library call that returns the registry with every body bound.
-   Spec 009's `debug call` and read-only commands block on that call (009 plan M13), so B1 lands first and alone.
+   settings table with its five limits, and the ports a body needs from its edge, carried through `build_chain`'s
+   `RunInputs` (analyze amendment A1). `main` already has that binding seam, which spec 009's `debug call` uses.
 2. **B2, the stdio server.** Launch, a bounded stdio transport that keeps each request's original argument bytes,
    negotiation, the instructions, the tool list from the registry's `mcp` view, the call path into the chain with
    the in-flight budget, result delivery, and shutdown.
@@ -148,9 +148,9 @@ contracts/
 └── config/benchhand.tsp             # B1, minor: the `server` table
 
 packages/benchhand-core/src/benchhand_core/
-├── middleware/bound.py              # B1: bound_registry(), the one library call that binds every body (gate side)
+├── middleware/build.py              # on main: build_chain(RunInputs); B1 adds the ports to RunInputs
 └── tools/
-    ├── bindings.py                  # B1: the name-to-body table, the only caller of ToolRegistry.load
+    ├── wiring.py                    # on main: BODIES, the name-to-factory table; B1 adds the two new names
     ├── ports.py                     # B1: the ports a body may need from its edge (session, jobs)
     ├── project_open.py              # B3
     ├── contracts_describe.py        # B3
@@ -184,7 +184,7 @@ Each delta is one bump of one file. The fields are in [data-model.md](data-model
 | C7 | `contracts/env/doctor.tsp`, `contracts/env/setup.tsp`, `contracts/rules/*.tsp` | No bump at registration: the contract stays at 0.x (the earlier promotion to stable is superseded; ADR-0026, cut 13) | none | spec 009 | B2 |
 | C8 | `contracts/flow/guide.tsp` | Adds optional `stage` to `GuideRequest` (ruling D1; cross-epic request on `bhn-rfso`) | minor (widens) | spec 008 | B4 |
 | C9 | `contracts/flow/guide.tsp`, `contracts/envelope/retrieve.tsp` | No bump at registration: the contract stays at 0.x (the earlier promotion to stable is superseded; ADR-0026, cut 13) | none | spec 008 | B4 |
-| C10 | `contracts/jobs/tools.tsp` (bead `bhn-1i5p`) | `jobs.start`'s descriptor gains flag `jobs-start`, off until Phase 4 (ruling D2; cross-epic request on `bhn-xh0h`) | minor | spec 004 | B5c |
+| C10 | `contracts/jobs/tools.tsp` (bead `bhn-1i5p`) | Landed: `jobs.start`'s descriptor carries flag `jobs-start`, off until Phase 4 (ruling D2), and `flags.yaml` defines it off | minor | spec 004 | B5c |
 | C11 | `contracts/jobs/tools.tsp` | No bump at registration: the contract stays at 0.x (the earlier promotion to stable is superseded; ADR-0026, cut 13) | none | spec 004 | B5 |
 
 Every other tool contract (spec 001's flow tools, spec 003's version tools, spec 005's profile tools, spec 007's
@@ -197,13 +197,13 @@ change, with its own review, and this spec edits neither file. Until each lands,
 
 | Block | Phase | Needs | Delivers, and what others block on |
 | --- | --- | --- | --- |
-| **B1. Contracts and the binding seam** (lands first) | 3 | spec 011's registry (`bhn-hrzx`, closed) and limit registry | C1 to C3, the five `server.*` limit entries, `bound_registry()` with its ports. **Spec 009's `debug call` (`bhn-li5a`) and read-only generator (`bhn-y6x2`) block on `bound_registry()`.** Every spec that binds a Phase 3 body adds it to `bindings.py` from here on. |
+| **B1. Contracts and the binding seam** (lands first) | 3 | spec 011's registry (`bhn-hrzx`, closed) and limit registry | C1 to C3, the five `server.*` limit entries, the ports through `build_chain`'s `RunInputs`, and the two new tools bound as hidden placeholders in `wiring.py` until their bodies land (FR-062). Every spec that binds a Phase 3 body adds it to `wiring.py`, as on `main`. |
 | **B2. The stdio server** | 3 | B1; spec 009's bodies for the three registered descriptors (`bhn-95yf` and its admin peers) for the shipped start. Spec 008's envelope at its final 0.x (`bhn-9l9`) is the version that fixture development and public registration both use. **Public registration, the shipped registry served to a real client, needs C6, the envelope's compatible 0.x version (not `1.0.0`; ADR-0026, cut 13).** | `serve()` that spec 009's launcher (`bhn-n48f`) hands over to; the transport, negotiation, instructions, listing, call path, budgets, result delivery, the telemetry boundary and shutdown. The tests of research R2 (both bounds apart, a whitespace-heavy `arguments` over the chain's bound, the byte-exact slice, a late `id` past the 64 KiB prefix followed by a valid request) and of R11 (exit and cleanup by the exit deadline with a worker still blocked at the end of the grace, the token file removed; a provider that answers nothing exits with the server, on the deadline and on a second signal, under spec 010 FR-024). The wire tests of the arguments placeholder over stdio: `[1]`, `"x"`, `3` and `null` as `arguments` each get the chain's audited envelope, never `INVALID_PARAMS` (research R2, 011 FR-036). Repeated `params` and `arguments` members dispatch the last occurrence's name and slice. **`bhn-n48f` and the parity swap `bhn-ne1a` block on `serve()`.** Runs on a fixture registry until every shipped descriptor has a body and C6 has landed. |
 | **B3. Session, `project.open`, `contracts.describe`** | 3 | B2; spec 003's `ProjectLayout` (on `main`) | Project resolution, root discovery outside tool calls with the working directory held back until it ends (research R8), the read-only state, both bodies, the schema and accepted-values resources, C4 and C5. Tests of a late root that outranks the working directory, of a client with no `roots`, and of the one discovery deadline. The budget swap of research R12: a project bound late by a root and by `project.open` applies its `server.*` values within their ceilings with the binding in one step (FR-040), so a raised `server.shutdown_grace_s` applies. The two exceptions are `server.max_request_bytes` and `server.max_in_flight_calls`, which never exceed their startup values, because the SDK's body cap and the worker pool are fixed at start (research R7, R4). A value under the FR-038 cross-check keeps the startup value with `settings.limit_out_of_range`. A project that lowers both `chain.max_arguments_bytes` and `server.max_request_bytes` keeps the startup request bound, because the check uses the bound the chain enforces until `bhn-ektj`, and a request under that enforced bound passes. |
 | **B4. Guide resources and prompts** | 3 | B3; spec 008's guide service (`bhn-gnok`) and instructions (`bhn-a6dy`). The named-stage reads need C8 (spec 008, `bhn-rfso`); until it lands they run behind `STUB(bhn-rfso)` | `guide://stage/<stage>`, `/benchhand:stage`, C9. The swap of `STUB(bhn-rfso)` for the `stage` argument once C8 lands. |
 | **B4b. Record resources** | 3 | B4; `record.read` registered by epic `bhn-32ac` | The record resources over `record.read` (FR-033, FR-052). |
 | **B5. The jobs tools, Phase 3 part** (bead `bhn-3ca0.1`) | 3 | B2. Spec 004's operations (`bhn-rgjg`, `bhn-mol-zg6.4`) and descriptors (`bhn-1i5p`). Spec 011's finaliser (`bhn-zjg6`). Spec 008's builder (`bhn-9l9`). Not C10. | The bodies of `jobs.status`, `jobs.result` and `jobs.cancel`, landed on their own, and the `JobServicePort` with its job thread (research R4). No `jobs.start` body. Tests of a dropped `jobs.result` call and a reconnect on a job started through spec 004's job service, of the outer `jobs.result` audit beside the inner digest, of the request budget at dispatch, of concurrent job operations from `server.max_in_flight_calls` worker threads, and of a busy job thread at shutdown: a `jobs.cancel` on a job that ignores TERM holds the thread, a queued `jobs.status` behind it gets `refused` and never runs, and the process exits by the exit deadline (research R11). C11. |
-| **B5c. `jobs.start` bound behind its flag** | 3 | B5; C10 landed on `bhn-xh0h`, so `jobs.start`'s descriptor carries `jobs-start` | `jobs.start`'s body in `bindings.py`, in the same change that first puts its entry in the shipped registry. A test that with `jobs-start` off, `jobs.start` is neither listed nor callable. |
+| **B5c. `jobs.start` bound behind its flag** | 3 | B5; C10 landed on `bhn-xh0h`, so `jobs.start`'s descriptor carries `jobs-start` | `jobs.start`'s real body in `wiring.py`, in place of the `_not_built` stub that ships behind the flag today. A test that with `jobs-start` off, `jobs.start` is neither listed nor callable, and a test with the flag on in a test fixture that starts a synthetic job kind. |
 | **B5b. `jobs.start` and its replays** | 4 | B5c; Phase 4 lifting `jobs-start`; the first registered job kind | `jobs.start` listed, the replay branches, and the dropped starting call. |
 | **B6. Loopback HTTP** | 3 | B2, B3, B5 | `--http` on loopback, the token file, the `Host`, `Origin` and bearer checks as ASGI middleware, the shared session, per-request client metadata on 2026-07-28 (FR-041, FR-042, FR-050, FR-008). The SDK's body cap set from the startup budget, with tests above its 4 MiB default, one of them with a body the SDK still sees above 4 MiB after the placeholder (research R7). benchhand's own `Host` and `Origin` check ahead of the SDK's, and nothing else on the SDK's log: the log filter and the seeded-secret test of FR-047 are superseded by ADR-0026. The second-connection test of FR-051 and SC-008 against a `--http` child process: client A, over HTTP, calls a fixture tool `fixture.jobs_seed` that exists only in the test registry folder and starts a job through the child's own `JobServicePort`; client B, also over HTTP, reads its status and cancels it. The arguments-placeholder and repeated-member tests over HTTP. A test that no bundled input schema carries `x-mcp-header` (research R7). |
 | **B7. Conformance and the Phase 3 gate** | 3 | B2 to B6 and B5c; every Phase 3 tool body registered; C6 at its compatible version; C8 landed and `STUB(bhn-rfso)` swapped | FR-044 to FR-046, FR-051, SC-001 to SC-006 and SC-008 to SC-010; spec 011's entry-surface check for MCP (011 FR-060); the Phase 3 checklist lines for the named gaps (below); each listed tool's contract is at the compatible version the server requires, not `1.0.0` (the check stated above). A check that `STUB(bhn-rfso)` is gone and `jobs.start` isn't listed. |
@@ -228,13 +228,14 @@ B7 writes each of these as one line in the Phase 3 phase doc, with the test that
 - FR-016: a transport with no original bytes can't detect a duplicate key. None in Phase 3.
 - FR-038: a request over the request bound gets no audit entry. Its id is answered only when it is in the first
   64 KiB (research R2).
-- FR-039: the `server.busy` refusal gets no audit entry.
+- FR-039: the `server.busy` refusal gets no audit entry, and neither does a waiting call its client cancels before it
+  is admitted.
 - FR-006: a call still running when the server exits at shutdown gets no audit entry (research R11). A job
   operation refused as `shutting-down` has one.
 
 ### What lands first for other specs
 
-- `bound_registry()` and its ports (B1): spec 009 `bhn-li5a` and `bhn-y6x2`, and every spec that binds a body.
+- The ports through `RunInputs` (B1): every spec whose body needs the session or the job service.
 - `serve()` (B2): spec 009 `bhn-n48f` (the `mcp` launcher) and `bhn-ne1a` (the parity swap).
 - The `server` table (B1): spec 009's limit registry tests (`bhn-ektj`) see the five new entries.
 
@@ -244,13 +245,13 @@ B7 writes each of these as one line in the Phase 3 phase doc, with the test that
 | --- | --- | --- | --- | --- |
 | M1 | 008 | `GuideRequest` has `role` and `unit` and no `stage` (008 data-model.md:161). FR-032 and User Story 5 read `guide://stage/<stage>` for any stage. | The per-stage resource needs a `stage` argument on `flow.guide`. | Lead ruling D1: spec 008 adds the argument (C8); `STUB(bhn-rfso)` until it lands. |
 | M2 | 004 | LD2 lists `jobs.start` in Phase 4, and FR-035 binds all four. The registry refuses an entry without a body (011 FR-070), so `jobs.start`'s descriptor in `bhn-1i5p` needs a body from Phase 2 on. | Without a flag, `jobs.start` is listed in Phase 3. | Lead ruling D2: spec 004 flags the descriptor `jobs-start` (C10). No `jobs.start` body is bound before C10, and its entry enters the shipped registry only with its body in B5c. The binding of FR-035 is split between B5, B5c and B5b. |
-| M3 | 009 | 009 plan M13 asks for a library call that binds every body in process, without the server. | `debug call` can't share the path otherwise. | `bound_registry()` in B1 (research R3). |
+| M3 | 009 | 009 plan M13 asks for a library call that binds every body in process, without the server. | `debug call` can't share the path otherwise. | Met on `main` by `build_chain` and spec 009's `build_edge` (amendment A1). |
 | M4 | 008 | 008 plan M12 asks for the instructions verbatim, at most one text copy of the envelope, and `result.retrieve` registered with the others. | | Met: FR-010, FR-023 (clarify Q4), and `result.retrieve` is bound in `bindings.py` by spec 008. |
 | M5 | 011 | 011 research R13: the SDK's own validation must stay off. | | Met: the low-level server validates no argument or output, and FastMCP isn't used (research R1). |
 | M6 | 009 | Every descriptor in `registry.json` needs a body, and `env.doctor`, `env.setup` and `rules.compile` have none on `main`. | The shipped server can't start before spec 009's bodies land. | B2 runs on a fixture registry; the shipped start test is in B7. |
 | M7 | spec | FR-008 first kept one client profile in the session, but with `--http` several clients share one session (FR-050), and the 2026-07-28 revision is stateless. | One profile per session, or per TCP connection, is wrong on HTTP. | FR-008 amended at plan review round 1: per-request metadata on 2026-07-28, and an initialisation profile only per legacy logical MCP session (data-model.md). |
 | M8 | 008 | *Superseded by ADR-0026, cut 13: C6 no longer moves the envelope to `1.0.0`.* The first listing gates on the envelope's compatible version. | Listing shipped tools on a 0.x envelope is accepted while benchhand is pre-release (the earlier risk is superseded). | B2's public registration waits on the envelope's compatible version (C6); fixture development runs on the final 0.x. |
-| M9 | 011, 009 | A project may lower `chain.max_arguments_bytes` too, and the chain reads that bound today as a constant marked `STUB(bhn-ektj)` (`packages/benchhand-core/src/benchhand_core/middleware/parse.py:22`). | The FR-038 cross-check at a late binding needs the project's value. | The cross-check reads the value that spec 009's `resolve_limits` gives for the project (research R12). Whether the chain applies it per call is spec 011's and spec 009's swap `bhn-ektj`; this spec changes neither. |
+| M9 | 011, 009 | A project may lower `chain.max_arguments_bytes` too, and the chain reads that bound today as a constant marked `STUB(bhn-ektj)` (`packages/benchhand-core/src/benchhand_core/middleware/parse.py:22`). | The FR-038 cross-check at a late binding needs the project's value. | Superseded by amendment A2: `bhn-ektj` is closed, and the cross-check uses the bound of the chain the binding snapshot installs. |
 
 ## Constitution Check (after design)
 
@@ -278,8 +279,9 @@ Both decisions are ruled. They are requirements, not open questions (comment on 
   `contracts/jobs/tools.tsp` behind the feature flag `jobs-start`, off by default until Phase 4 (C10, minor), with
   its own review. The cross-epic request is posted on spec 004's epic `bhn-xh0h`. This spec binds `jobs.start`'s body
   behind that flag (011 FR-013), so with the flag off the tool is neither listed nor callable.
-  - **No stub.** A refusing body would still be listed, which FR-035 forbids. So no `jobs.start` body is bound before
-    C10. `jobs.status`, `jobs.result` and `jobs.cancel` land in B5 on their own.
+  - **No stub.** A refusing body would still be listed, which FR-035 forbids. C10 has landed, so the `_not_built`
+    stub on `main` is hidden by the flag; B5c replaces it with the real body. `jobs.status`, `jobs.result` and
+    `jobs.cancel` land in B5 on their own.
   - **Registry order.** The registry refuses a descriptor without a body (011 FR-070). So `jobs.start`'s entry
     enters the shipped registry only once C10 has put the flag on its descriptor, in B5c with its body. This
     assumes spec 004's descriptor for `jobs.start` doesn't reach the shipped registry before C10.
@@ -288,6 +290,36 @@ Both decisions are ruled. They are requirements, not open questions (comment on 
 
 The `mcp==2.3.0` pin is not a plan decision. It is an implement-time owner item, bead
 `bhn-3ca0.speckit.implement.1` (Technical Context).
+
+## Analyze amendments (2026-12-18)
+
+The analyze pass applies the critique (C), the resilience review (S), the task review (T) and the checklists
+(`analyze.md`). Where the text above disagrees with these, these win.
+
+- **A1, the binding seam (C1).** `main` has the seam: `build_chain(RunInputs)` binds `wiring.BODIES`, and spec 009's
+  `build_edge` calls it with the resolved limits. B1 adds the ports to `RunInputs` and the two new names to
+  `wiring.py`. `bound_registry()`, `middleware/bound.py` and `tools/bindings.py` aren't built. Spec 009 owns the
+  `debug` entry (FR-019).
+- **A2, the binding snapshot (C2, T4).** A binding, at start or later, runs spec 009's edge builder for the bound
+  project and swaps one snapshot with the binding: configuration, limits with `--limit` on top, registry and chain,
+  provider host and request budget (FR-056). The FR-038 cross-check uses the argument bound of the chain that
+  snapshot installs, not the `MAX_ARGUMENTS_BYTES` constant of M9 (`bhn-ektj` is closed). A
+  project file that fails the loader's check refuses the binding (FR-040). This replaces the budget-only swap of research R12.
+- **A3, the Phase 3 surface (C3).** No later-phase or unbuilt tool is listed at the gate; an unbuilt body is a
+  `PlaceholderBody` (FR-062). `provider.cli` is spec 010's to hide. B7 checks the view against the expected
+  inventory (FR-044).
+- **A4, the stage check (C4).** The chain carries spec 001's check once spec 011's swap `bhn-ibwg` lands (FR-059).
+  B7 shows `version.seal` on both sides of it.
+- **A5, warm-up and provider authority (C8, S1).** The provider host comes from the binding snapshot, and spec 010's
+  warmer warms only the runnable selection (FR-003, FR-054).
+- **A6, resources and prompts (C5, C6).** Delivery and parity follow FR-060. The non-current-stage guide is spec
+  008's reference answer (FR-032), part of the C8 request on `bhn-rfso`.
+- **A7, the transports (S3, S4, S5).** The argument slice travels with its request (FR-057), request memory is
+  bounded and an HTTP body read takes a waiting slot (FR-058), and the token stays in the transport (FR-063).
+- **A8, shutdown (S6).** Normal and forced stop are separate guarantees (FR-006). Intake stops, and the token is
+  removed, at the first signal.
+- **A9, the session's client state (S7).** Sandbox hints stay on the requesting profile, legacy profiles end with
+  their SDK session, and the first binding has one atomic winner (FR-008, FR-026, FR-029).
 
 ## Existing beads mapped to plan blocks
 

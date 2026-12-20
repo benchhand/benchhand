@@ -42,10 +42,13 @@ from benchhand_contracts.models.tool.registry_schema import (
     ToolRegistryEntry,
 )
 from benchhand_core.middleware import (
+    BindRefused,
     BodyFactory,
     CallContext,
     CallState,
     Envelope,
+    JobServiceUnavailable,
+    ProjectBinding,
     RunInputs,
     Surface,
     ToolBody,
@@ -377,7 +380,7 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
-    assert context.package_root is not None and (context.package_root / "flags.yaml").is_file()
+    assert context.package_root is not None and (context.package_root / "providers" / "builtin").is_dir()
     return context, _inputs(envelope)
 
 
@@ -406,6 +409,74 @@ def test_a_body_factory_in_the_wiring_receives_the_run_s_inputs(
     assert inputs.flags is edge.flags
     assert (inputs.project_root, inputs.config_files) == (project.resolve(), edge.loaded.reads)
     assert CONFIG_TOOL in edge.registry.view(Surface.cli)
+
+
+def _inputs_of(make_edge: MakeEdge, argv: list[str], tmp_path: Path) -> RunInputs:
+    """The inputs ``build_chain`` hands the wiring's one factory for an edge built from ``argv``."""
+    given: list[RunInputs] = []
+
+    def factory(inputs: RunInputs) -> ToolBody:
+        given.append(inputs)
+        return _config_body([])(inputs)
+
+    make_edge(
+        argv,
+        app=project_app,
+        bodies={CONFIG_TOOL: factory},
+        registry_folder=_write_registry(tmp_path / "tools", CONFIG_TOOL),
+    )
+    [inputs] = given
+    return inputs
+
+
+@pytest.mark.parametrize(
+    ("argv", "source"),
+    [(["--project", "project"], "option"), ([], "working_directory")],
+    ids=["option", "cwd"],
+)
+def test_the_edge_gives_the_bodies_a_one_shot_session_bound_at_start(
+    argv: list[str], source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """Spec 014, B1 and FR-019: the run's session is bound at start to the project the edge resolved, from the
+    ``--project`` option or the working directory, and ``bind`` changes nothing after start."""
+    project = _project(tmp_path / "project").resolve()
+    other = _project(tmp_path / "other")
+    monkeypatch.chdir(project if not argv else tmp_path)
+
+    session = _inputs_of(make_edge, argv, tmp_path).session
+
+    assert session.binding() == ProjectBinding(project, source)
+    assert session.bind(project) == ProjectBinding(project, source)
+    with pytest.raises(BindRefused):
+        session.bind(other)
+    assert session.binding() == ProjectBinding(project, source)
+
+
+def test_outside_a_project_the_one_shot_session_stays_unbound(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    """A project.open with a folder can't bind a run of one command after start (FR-019)."""
+    (tmp_path / "elsewhere").mkdir()
+    monkeypatch.chdir(tmp_path / "elsewhere")
+    project = _project(tmp_path / "project")
+
+    session = _inputs_of(make_edge, [], tmp_path).session
+
+    assert session.binding() is None
+    with pytest.raises(BindRefused):
+        session.bind(project)
+    assert session.binding() is None
+
+
+def test_the_edge_gives_the_bodies_a_job_port_that_refuses_with_no_job_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, make_edge: MakeEdge
+) -> None:
+    monkeypatch.chdir(_project(tmp_path / "project"))
+
+    jobs = _inputs_of(make_edge, [], tmp_path).jobs
+
+    with pytest.raises(JobServiceUnavailable):
+        jobs.run(lambda service: service.list_jobs())
 
 
 @pytest.mark.parametrize("value", [2_097_152, 65_536], ids=["raised", "lowered"])

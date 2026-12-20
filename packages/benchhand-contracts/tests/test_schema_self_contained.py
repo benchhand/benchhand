@@ -28,7 +28,12 @@ from referencing._core import Resolver
 from referencing.exceptions import Unresolvable
 from referencing.jsonschema import DRAFT202012
 
-BUNDLES = Path(benchhand_contracts.__file__).parent / "tools"
+PACKAGE = Path(benchhand_contracts.__file__).parent
+BUNDLES = [
+    *sorted((PACKAGE / "tools").glob("*.schema.json")),
+    *sorted((PACKAGE / "internal_tools").glob("*.schema.json")),
+]
+"""The public registry's bundles and the internal registry's (spec 016, FR-060)."""
 DIALECT = "https://json-schema.org/draft/2020-12/schema"
 REF_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 METADATA_KEYWORDS = ("$schema", "$id", "$anchor", "$dynamicAnchor")
@@ -156,7 +161,7 @@ def _items(node: object) -> Iterable[tuple[str | int, object]]:
     return ()
 
 
-@pytest.mark.parametrize("bundle", sorted(BUNDLES.glob("*.schema.json")), ids=lambda path: path.name)
+@pytest.mark.parametrize("bundle", BUNDLES, ids=lambda path: f"{path.parent.name}/{path.name}")
 def test_a_bundled_tool_schema_reaches_no_reference_outside_itself(bundle: Path) -> None:
     schema = json.loads(bundle.read_text())
 

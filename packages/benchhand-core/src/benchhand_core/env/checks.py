@@ -4,11 +4,12 @@
 
 """``CheckSource``: one owner's doctor checks (spec 009, data-model.md; FR-030), the helpers a source uses to build
 a ``DoctorCheck``, and the Phase 3 sources of research R7: ``uv``, ``config``, the ``fea.solver`` gate and the
-placeholders of the owners that aren't installed yet. The check and report shapes are the generated
-``env/doctor`` models (ADR-0017).
+placeholders of the owners that aren't installed yet. The FreeCAD check is spec 28's, in ``freecad_check``. The
+check and report shapes are the generated ``env/doctor`` models (ADR-0017).
 
 Each source declares how it inspects (FR-066; security S6): ``probe`` is ``None`` for a passive check, which reads
-a file or looks up a path, or the one named local probe it runs. Only ``uv`` runs a probe, ``uv --version``; no
+a file or looks up a path, or the one named local probe it runs. Only ``uv`` (``uv --version``) and the FreeCAD
+check (``<freecad> --version``, run by spec 28's lookup) run a probe; no
 source uses the network or imports provider code. A check's reason and facts hold fixed text, finding codes and
 the values a check owns, never a host path, a record or configuration value or the system's own text. The
 reasons and fixes beyond the contract's examples are provisional (bhn-cegg)."""
@@ -323,15 +324,23 @@ class FeaSolverCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, project_root: Path | None) -> None:
+    def __init__(
+        self, project_root: Path | None, on_read: Callable[[str, bytes], None] | None = None
+    ) -> None:
         self._root = project_root
+        self._on_read = on_read
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if self._root is None:
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
         try:
-            product = store.read_document(self._root, documents.PRODUCT)
+            data = store.read_bytes(self._root, documents.PRODUCT.path)
+            if self._on_read is not None:
+                self._on_read(documents.PRODUCT.path, data)
+            product = store.document_from_text(
+                documents.PRODUCT, store.decoded_text(documents.PRODUCT.path, data)
+            )
         except RecordError as error:
             return [check_from_findings([_value_free(finding) for finding in error.findings()], **identity)]
         profile = product.flow.profile
@@ -383,60 +392,33 @@ def _owner_missing(id: str, title: str, owner: str, required: bool, what: str) -
     )
 
 
-def provider_placeholders(provider_names: Iterable[str]) -> tuple[OwnerMissingCheck, ...]:
-    """``provider.manifest.<name>`` for each name, then ``provider.environment.<name>`` (spec 010; swap bhn-grp9).
-    Names that break the id rule give none: the doctor service reports them on its own (``provider.names``)."""
-    names = tuple(provider_names)
-    try:
-        segments = provider_id_segments(names)
-    except ProviderNameError:
-        return ()
-    manifests = tuple(
-        _owner_missing(
-            f"provider.manifest.{segments[name]}",
-            f"{name} manifest",
-            "provider-runtime",
-            True,
-            "provider runtime",
-        )
-        for name in names
-    )
-    environments = tuple(
-        _owner_missing(
-            f"provider.environment.{segments[name]}",
-            f"{name} environment",
-            "provider-runtime",
-            True,
-            "provider runtime",
-        )
-        for name in names
-    )
-    return manifests + environments
-
-
 CHROMIUM_PLACEHOLDER = _owner_missing("chromium", "Chromium", "render-provider", True, "render provider")
 """Swap bhn-f2gy."""
 VIEWER_PLACEHOLDER = _owner_missing("viewer.threejs", "Viewer three.js cache", "viewer", False, "viewer")
 """Spec 39, Phase 5; not required."""
-FREECAD_PLACEHOLDER = _owner_missing("freecad", "FreeCAD", "freecad-runtime", False, "FreeCAD runtime")
-"""Spec 28, swap bhn-mfw8; not required (ledger 009-Q4), so its status never changes the report (FR-028 case 1)."""
 
 
-def phase3_sources(
+def phase3_sources(  # noqa: PLR0913 - the doctor's inputs, each keyword-only and named
     *,
     environ: Mapping[str, str],
     config: ConfigCheck,
     project_root: Path | None,
-    provider_names: Iterable[str] = (),
+    freecad: CheckSource,
+    providers: Sequence[CheckSource] = (),
     budget: ProbeLimits = DEFAULT_PROBE_LIMITS,
+    on_read: Callable[[str, bytes], None] | None = None,
 ) -> tuple[CheckSource, ...]:
-    """The doctor's sources in research R7's order. ``host.<harness>`` has no source until spec 41 (Phase 6)."""
+    """The doctor's sources in research R7's order. ``providers`` are the provider checks of the host
+    (``provider_checks``). ``freecad`` is the FreeCAD check (``FreeCADCheck``), which the edge builds with the
+    ``--allow-unsupported`` flag and the call's report. ``host.<harness>`` has no source until spec 41 (Phase 6).
+    ``on_read`` is given the project-relative path and the bytes of each project file a source read, so the
+    caller can report them to the call's provenance (FR-058)."""
     return (
         UvCheck(environ, budget=budget),
         config,
-        *provider_placeholders(provider_names),
+        *providers,
         CHROMIUM_PLACEHOLDER,
         VIEWER_PLACEHOLDER,
-        FREECAD_PLACEHOLDER,
-        FeaSolverCheck(project_root),
+        freecad,
+        FeaSolverCheck(project_root, on_read),
     )

@@ -1,0 +1,615 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The bounded stdio transport (spec 014, research R2; FR-015, FR-016, FR-038, FR-057, FR-058).
+
+benchhand owns the input side of stdio. ``bounded_stdio_server`` claims file descriptor 0 the way the SDK's
+``stdio_server`` does, through the SDK's own claim (a private duplicate serves the wire, ``/dev/null`` sits on 0),
+reads one line at a time up to ``server.max_request_bytes``, and hands the SDK each parsed ``SessionMessage``. The
+write side stays the SDK's: its ``stdio_server`` claims descriptor 1 and writes every message, and its own reader is
+given no lines.
+
+- **The argument slice.** For each ``tools/call`` the reader keeps the ``arguments`` member's bytes as sent, found
+  by a structural scan of the line that tracks string, escape and nesting state. Nothing is re-serialised. When the
+  line repeats ``params`` or ``arguments``, the slice is the last occurrence, the one a last-wins parse dispatches.
+- **The envelope.** Before anything else, the line is checked as strict JSON, last-wins, with every ``arguments``
+  value of every ``params`` object, the shadowed ones included, swapped for ``{}``: everything outside those values
+  must be JSON, ``NaN`` and the infinities refused and no number converted, or the line gets ``-32700``, whatever a
+  later duplicate holds. Only the argument values aren't judged here: their bytes go to the chain, which judges
+  them (FR-057). A line whose nested scan doesn't end where the top-level scan does is refused, never rewritten.
+- **The placeholder.** For every ``tools/call`` whose ``params.name`` is a string, the SDK gets that envelope with
+  each shadowed ``params`` value also set to ``{}``, so ``params.arguments`` is ``{}``, whatever was sent, and its
+  params check always passes and the chain judges the
+  slice (011 FR-036). No argument value is parsed here. A missing member keeps FR-015's empty object as its slice.
+- **Ownership.** The slice travels with its request as the SDK's ``request_context``, a ``KeptRequest``, and is
+  freed when the request ends: answered (the response passes the write side), unanswered (the SDK's
+  ``on_request_unanswered``), or with the connection; a client's cancel frees the bytes at once. A request whose ``id`` is still in flight is
+  refused (FR-057).
+- **Over the bound.** The reader holds at most the bound, keeps the first 64 KiB, discards to the end of the line
+  unkept, writes one stderr line with no request content, and answers ``-32600`` with ``data.code``
+  ``server.request_too_large`` only when that prefix shows a readable top-level ``id``, a whole string or number
+  token, even when the separator after it falls past the prefix (FR-038, FR-058). End of
+  input, during a discard or not, ends the read stream, which starts shutdown. The reader drops each raw line once
+  it is decoded, before it sends anything or reads again.
+- **Protocol errors.** A line whose envelope isn't JSON gets ``-32700``; then a ``tools/call`` whose ``name`` isn't
+  a string gets ``-32602``; JSON that isn't a JSON-RPC message gets ``-32600`` (FR-057).
+
+FR-016's re-serialised bytes apply only where a transport keeps none: none over stdio."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from typing import BinaryIO, TextIO, cast
+
+import anyio
+import anyio.to_thread
+from mcp.server.stdio import _claim_fd, _open_stdin_diversion, stdio_server
+from mcp.shared._context_streams import create_context_streams
+from mcp.shared._stream_protocols import ReadStream, WriteStream
+from mcp.shared.dispatcher import coerce_request_id
+from mcp.shared.jsonrpc_dispatcher import cancelled_request_id_from_params
+from mcp.shared.message import ServerMessageMetadata, SessionMessage
+from mcp_types import (
+    INVALID_PARAMS,
+    INVALID_REQUEST,
+    PARSE_ERROR,
+    ErrorData,
+    JSONRPCError,
+    JSONRPCNotification,
+    JSONRPCRequest,
+    JSONRPCResponse,
+    RequestId,
+    jsonrpc_message_adapter,
+)
+from pydantic import ValidationError
+
+REQUEST_PREFIX_BYTES = 64 * 1024
+"""How much of an over-bound line the reader keeps, to find its ``id`` (FR-038)."""
+TOOLS_CALL = "tools/call"
+CANCELLED = "notifications/cancelled"
+REQUEST_TOO_LARGE = "server.request_too_large"
+"""The ``data.code`` of the refusal of a request over the bound (FR-038)."""
+PLACEHOLDER = b"{}"
+"""What the SDK sees as a ``tools/call``'s ``arguments``, and the slice of a call that sent none (FR-015)."""
+
+_WHITESPACE = b" \t\r\n"
+_STRING_STOP = re.compile(rb'["\\]')
+_NESTING_STOP = re.compile(rb'["\[\]{}]')
+_SCALAR = re.compile(rb"[^ \t\r\n,\]}]+")
+_UNREADABLE = object()
+
+
+class ArgumentsGone(Exception):
+    """The request holds no arguments bytes: it isn't a ``tools/call``, it ended, or its bytes were taken."""
+
+
+class KeptRequest:
+    """A request's server-owned context (FR-057): its id and, for a ``tools/call``, the ``arguments`` bytes as sent.
+    It reaches the call handler as the SDK's ``request_context``. The bytes are handed over once, or freed when the
+    request ends."""
+
+    __slots__ = ("_arguments", "request_id")
+
+    def __init__(self, request_id: RequestId, arguments: bytes | None) -> None:
+        self.request_id = request_id
+        self._arguments = arguments
+
+    @property
+    def holds_arguments(self) -> bool:
+        """Whether the arguments bytes are still held: not taken and not freed."""
+        return self._arguments is not None
+
+    def take_arguments(self) -> bytes:
+        """Hand over the arguments bytes, once. Raises ``ArgumentsGone`` when none are held, so a call whose bytes
+        are gone is refused, never run on other bytes."""
+        arguments, self._arguments = self._arguments, None
+        if arguments is None:
+            raise ArgumentsGone("the request holds no arguments bytes")
+        return arguments
+
+    def free(self) -> None:
+        self._arguments = None
+
+
+class InFlightRequests:
+    """The requests of one connection, the stdio connection, that haven't ended, by id in the SDK's correlation
+    domain (``"7"`` and ``7`` are one id). Used on the event loop's thread only."""
+
+    def __init__(self) -> None:
+        self._requests: dict[RequestId, KeptRequest] = {}
+
+    def admit(self, request: KeptRequest) -> bool:
+        """Track ``request``, or answer False when a request with its id is still in flight."""
+        key = coerce_request_id(request.request_id)
+        if key in self._requests:
+            return False
+        self._requests[key] = request
+        return True
+
+    def end(self, request: KeptRequest) -> None:
+        """``request`` ended unanswered: free it, and its id unless a later request holds that id."""
+        request.free()
+        key = coerce_request_id(request.request_id)
+        if self._requests.get(key) is request:
+            del self._requests[key]
+
+    def cancelled(self, request_id: RequestId) -> None:
+        """The client cancelled ``request_id``: its bytes are freed now, whether or not its call was dispatched,
+        and its id stays in flight until the SDK settles the request."""
+        request = self._requests.get(coerce_request_id(request_id))
+        if request is not None:
+            request.free()
+
+    def answered(self, request_id: RequestId) -> None:
+        """A response to ``request_id`` is being written: that request ends."""
+        request = self._requests.pop(coerce_request_id(request_id), None)
+        if request is not None:
+            request.free()
+
+    def end_all(self) -> None:
+        for request in self._requests.values():
+            request.free()
+        self._requests.clear()
+
+
+# -- the structural scan ------------------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Member:
+    key: str
+    start: int
+    end: int
+
+
+def _skip(data: bytes, at: int) -> int:
+    while at < len(data) and data[at] in _WHITESPACE:
+        at += 1
+    return at
+
+
+def _string_end(data: bytes, at: int) -> int | None:
+    """The index after the string that opens at ``data[at]``, or None when the data ends first."""
+    at += 1
+    while (stop := _STRING_STOP.search(data, at)) is not None:
+        if stop.group() == b'"':
+            return stop.end()
+        at = stop.end() + 1  # the escaped byte
+    return None
+
+
+def _nested_end(data: bytes, at: int) -> int | None:
+    """The index after the object or array that opens at ``data[at]``, by nesting depth, or None when the data ends
+    first. The content isn't judged: the chain's parser does that for an argument value."""
+    depth = 0
+    while (stop := _NESTING_STOP.search(data, at)) is not None:
+        if stop.group() == b'"':
+            end = _string_end(data, stop.start())
+            if end is None:
+                return None
+            at = end
+            continue
+        depth += 1 if stop.group() in b"[{" else -1
+        at = stop.end()
+        if depth == 0:
+            return at
+    return None
+
+
+def _value_end(data: bytes, at: int) -> int | None:
+    if at >= len(data):
+        return None
+    if data[at] == ord('"'):
+        return _string_end(data, at)
+    if data[at] in b"[{":
+        return _nested_end(data, at)
+    scalar = _SCALAR.match(data, at)
+    return None if scalar is None else scalar.end()
+
+
+def _key(raw: bytes) -> str | None:
+    try:
+        key = json.loads(raw)
+    except (ValueError, RecursionError):
+        return None
+    return key if isinstance(key, str) else None
+
+
+def _member(data: bytes, at: int) -> _Member | None:
+    if data[at : at + 1] != b'"':
+        return None
+    key_end = _string_end(data, at)
+    key = None if key_end is None else _key(data[at:key_end])
+    if key_end is None or key is None:
+        return None
+    colon = _skip(data, key_end)
+    if data[colon : colon + 1] != b":":
+        return None
+    start = _skip(data, colon + 1)
+    end = _value_end(data, start)
+    return None if end is None else _Member(key, start, end)
+
+
+def _complete(data: bytes, member: _Member) -> bool:
+    """Whether the member's value is a whole token: a closed string, object or array, or a scalar that something
+    follows, so no byte past the data could extend it."""
+    return member.end < len(data) or data[member.start] in b'"[{'
+
+
+def _members(data: bytes, at: int) -> tuple[list[_Member], int | None]:
+    """The members of the object that opens at ``data[at]``, each one counted once its ``,`` or ``}`` follows, or,
+    in data cut off after it, once its value is whole, and the index after the object, or None when the object is
+    cut off or malformed before it closes."""
+    members: list[_Member] = []
+    at = _skip(data, at + 1)
+    if data[at : at + 1] == b"}":
+        return members, at + 1
+    while (member := _member(data, at)) is not None:
+        at = _skip(data, member.end)
+        separator = data[at : at + 1]
+        if not separator and _complete(data, member):
+            members.append(member)  # its separator is past the data, as in an over-bound line's prefix
+        if separator not in (b",", b"}"):
+            break
+        members.append(member)
+        if separator == b"}":
+            return members, at + 1
+        at = _skip(data, at + 1)
+    return members, None
+
+
+def _last(members: list[_Member], key: str) -> _Member | None:
+    return next((member for member in reversed(members) if member.key == key), None)
+
+
+def _decoded(data: bytes, member: _Member | None) -> object:
+    if member is None:
+        return _UNREADABLE
+    try:
+        return json.loads(data[member.start : member.end])
+    except (ValueError, RecursionError):
+        return _UNREADABLE
+
+
+def _readable_id(data: bytes, member: _Member | None) -> RequestId | None:
+    """The value of an ``id`` member when it is a JSON-RPC id, an integer or a string, else None."""
+    value = _decoded(data, member)
+    if isinstance(value, str) or (isinstance(value, int) and not isinstance(value, bool)):
+        return value
+    return None
+
+
+@dataclass(frozen=True)
+class _Frame:
+    """What the scan found in one line: its top-level members, the members of the last ``params`` when that is an
+    object, the ``arguments`` members of every ``params`` object, shadowed or not, and the shadowed ``params``
+    members."""
+
+    line: bytes
+    top: list[_Member]
+    params: list[_Member]
+    every_arguments: list[_Member]
+    shadowed_params: list[_Member]
+
+    @property
+    def has_id(self) -> bool:
+        return _last(self.top, "id") is not None
+
+    @property
+    def request_id(self) -> RequestId | None:
+        return _readable_id(self.line, _last(self.top, "id"))
+
+    @property
+    def method(self) -> object:
+        return _decoded(self.line, _last(self.top, "method"))
+
+    @property
+    def name(self) -> object:
+        return _decoded(self.line, _last(self.params, "name"))
+
+    def arguments(self) -> bytes:
+        """The last ``arguments`` member's bytes as sent, or the empty object when there is none (FR-015)."""
+        member = _last(self.params, "arguments")
+        return PLACEHOLDER if member is None else self.line[member.start : member.end]
+
+    def envelope(self) -> bytes:
+        """The line with every ``arguments`` value of every ``params`` object set to ``{}``: the strict parse of it
+        judges everything but the argument values, and never reads one."""
+        return _placed(self.line, self.every_arguments)
+
+    def dispatched(self) -> bytes:
+        """The line the SDK parses for a ``tools/call``: the envelope with each shadowed ``params`` value, already
+        judged, set to ``{}`` too, so a value the strict parse kept unconverted never reaches the SDK's parser."""
+        last = [member for member in self.params if member.key == "arguments"]
+        return _placed(self.line, sorted(self.shadowed_params + last, key=lambda member: member.start))
+
+
+def _placed(line: bytes, members: list[_Member]) -> bytes:
+    """``line`` with the value of each of ``members``, in order and disjoint, set to ``{}``."""
+    pieces: list[bytes] = []
+    at = 0
+    for member in members:
+        pieces += (line[at : member.start], PLACEHOLDER)
+        at = member.end
+    pieces.append(line[at:])
+    return b"".join(pieces)
+
+
+def _object_members(line: bytes, member: _Member) -> list[_Member] | None:
+    """The members of ``member``'s value when it is an object, none when it isn't one, or None when it is an object
+    that doesn't close exactly where the outer scan ended the member: the two scans disagree, so the line is
+    refused unscanned, never rewritten."""
+    if line[member.start : member.start + 1] != b"{":
+        return []
+    inner, closed = _members(line, member.start)
+    return inner if closed == member.end else None
+
+
+def _scan(line: bytes) -> _Frame | None:
+    """The frame of a whole line, or None when the line isn't one delimitable JSON object."""
+    start = _skip(line, 0)
+    if line[start : start + 1] != b"{":
+        return None
+    top, end = _members(line, start)
+    if end is None or _skip(line, end) != len(line):
+        return None
+    params = [member for member in top if member.key == "params"]
+    inner: list[_Member] = []
+    every_arguments: list[_Member] = []
+    for member in params:
+        found = _object_members(line, member)
+        if found is None:
+            return None
+        inner = found
+        every_arguments += [member for member in inner if member.key == "arguments"]
+    return _Frame(line, top, inner, every_arguments, params[:-1])
+
+
+def _no_constant(constant: str) -> object:
+    raise ValueError(f"{constant} isn't JSON")
+
+
+def _is_json(data: bytes) -> bool:
+    """Whether ``data`` is strict JSON, duplicate keys last-wins: ``NaN`` and the infinities are refused, and no
+    number is converted, so no digit limit applies."""
+    try:
+        json.loads(data, parse_constant=_no_constant, parse_int=str, parse_float=str, object_pairs_hook=dict)
+    except (ValueError, RecursionError):
+        return False
+    return True
+
+
+def prefix_id(prefix: bytes) -> RequestId | None:
+    """The top-level ``id`` that the kept prefix of an over-bound line shows whole, or None (FR-038)."""
+    start = _skip(prefix, 0)
+    if prefix[start : start + 1] != b"{":
+        return None
+    top, _ = _members(prefix, start)
+    return _readable_id(prefix, _last(top, "id"))
+
+
+# -- the reader ---------------------------------------------------------------------------------------------------
+
+
+def _error(
+    request_id: RequestId | None, code: int, message: str, data: dict[str, str] | None = None
+) -> JSONRPCError:
+    error = (
+        ErrorData(code=code, message=message)
+        if data is None
+        else ErrorData(code=code, message=message, data=data)
+    )
+    return JSONRPCError(jsonrpc="2.0", id=request_id, error=error)
+
+
+def _not_a_message(error: ValidationError | None, request_id: RequestId | None) -> JSONRPCError:
+    if error is not None and any(detail["type"] == "json_invalid" for detail in error.errors()):
+        return _error(None, PARSE_ERROR, "Parse error")
+    return _error(request_id, INVALID_REQUEST, "Invalid request")
+
+
+def _unscanned(line: bytes) -> JSONRPCError:
+    """The refusal of a line the scan couldn't delimit: ``-32700`` when it isn't JSON, else ``-32600``."""
+    try:
+        jsonrpc_message_adapter.validate_json(line, by_name=False)
+    except ValidationError as error:
+        return _not_a_message(error, None)
+    return _not_a_message(None, None)  # the scan and the parser disagree: refused, never dispatched unsliced
+
+
+@dataclass(frozen=True)
+class _OverBound:
+    prefix: bytes
+    ended: bool
+    """Whether input ended during the discard."""
+
+
+class _Reader:
+    """Reads ``source`` one bounded line at a time and hands each message to ``incoming``."""
+
+    def __init__(
+        self,
+        source: BinaryIO,
+        max_request_bytes: int,
+        replies: WriteStream[SessionMessage],
+        in_flight: InFlightRequests,
+        diagnostics: TextIO,
+    ) -> None:
+        self._source = source
+        self._bound = max_request_bytes
+        self._replies = replies
+        self._in_flight = in_flight
+        self._diagnostics = diagnostics
+
+    def _read_line(self) -> bytes | _OverBound | None:
+        """The next line without its newline, holding at most the bound; ``_OverBound`` for a longer one, discarded
+        to its newline; None at end of input."""
+        line = self._source.readline(self._bound)
+        if not line:
+            return None
+        if line.endswith(b"\n"):
+            return line[:-1]
+        if len(line) < self._bound:
+            return line  # the last line, ended by end of input
+        after = self._source.read(1)
+        if after in (b"\n", b""):
+            return line  # a line of exactly the bound
+        prefix = line[:REQUEST_PREFIX_BYTES]
+        del line
+        return _OverBound(prefix, ended=self._discard())
+
+    def _discard(self) -> bool:
+        """Read to the end of the line, keeping nothing; True when input ends first."""
+        while chunk := self._source.readline(REQUEST_PREFIX_BYTES):
+            if chunk.endswith(b"\n"):
+                return False
+        return True
+
+    async def run(self, incoming: WriteStream[SessionMessage | Exception]) -> None:
+        async with incoming:
+            while (
+                read := await anyio.to_thread.run_sync(self._read_line, abandon_on_cancel=True)
+            ) is not None:
+                ended = isinstance(read, _OverBound) and read.ended
+                message = (
+                    self._over_bound(read.prefix) if isinstance(read, _OverBound) else self._message_of(read)
+                )
+                del read  # nothing of the raw line, arguments and all, is held past its decoding
+                if isinstance(message, SessionMessage):
+                    await incoming.send(message)
+                elif message is not None:
+                    await self._replies.send(SessionMessage(message))
+                del message
+                if ended:
+                    return
+
+    def _over_bound(self, prefix: bytes) -> JSONRPCError | None:
+        """The refusal of an over-bound line, when its prefix shows its id."""
+        print(
+            f"benchhand: refused a request over server.max_request_bytes ({self._bound} bytes)",
+            file=self._diagnostics,
+            flush=True,
+        )
+        request_id = prefix_id(prefix)
+        if request_id is None:
+            return None
+        return _error(request_id, INVALID_REQUEST, "Request too large", {"code": REQUEST_TOO_LARGE})
+
+    def _message_of(self, line: bytes) -> SessionMessage | JSONRPCError | None:
+        """The message for the SDK, or the reply that refuses the line, or None for a refused notification."""
+        frame = _scan(line)
+        if frame is None:
+            return _unscanned(line)
+        envelope = frame.envelope()
+        if not _is_json(envelope):
+            return _error(None, PARSE_ERROR, "Parse error")  # a later duplicate never repairs the envelope
+        arguments: bytes | None = None
+        if frame.method == TOOLS_CALL:
+            if not isinstance(frame.name, str):
+                refusal = _error(frame.request_id, INVALID_PARAMS, "Invalid params: name must be a string")
+                return refusal if frame.has_id else None
+            line, arguments = frame.dispatched(), frame.arguments()
+        try:
+            message = jsonrpc_message_adapter.validate_json(line, by_name=False)
+        except ValidationError as error:
+            return _not_a_message(error, frame.request_id)
+        if isinstance(message, JSONRPCRequest):
+            return self._request(message, arguments)
+        if isinstance(message, JSONRPCNotification) and message.method == CANCELLED:
+            cancelled = cancelled_request_id_from_params(message.params)
+            if cancelled is not None:
+                self._in_flight.cancelled(cancelled)
+        return SessionMessage(message)
+
+    def _request(self, message: JSONRPCRequest, arguments: bytes | None) -> SessionMessage | JSONRPCError:
+        if (message.method == TOOLS_CALL) != (arguments is not None) or (
+            arguments is not None and message.params is None
+        ):
+            return _error(message.id, INVALID_REQUEST, "Invalid request")  # the scan and the parser disagree
+        if message.params is not None and arguments is not None:
+            message.params["arguments"] = {}
+        request = KeptRequest(message.id, arguments)
+        if not self._in_flight.admit(request):
+            return _error(message.id, INVALID_REQUEST, "Invalid request: the id is already in flight")
+        metadata = ServerMessageMetadata(
+            request_context=request, on_request_unanswered=self._unanswered(request)
+        )
+        return SessionMessage(message, metadata)
+
+    def _unanswered(self, request: KeptRequest) -> Callable[[], Awaitable[None]]:
+        async def ended() -> None:
+            self._in_flight.end(request)
+
+        return ended
+
+
+async def _relay(
+    outgoing: ReadStream[SessionMessage], wire: WriteStream[SessionMessage], in_flight: InFlightRequests
+) -> None:
+    """Hand each outgoing message to the SDK's writer. A response ends its request first, so its client may reuse
+    the id once it reads the response."""
+    async with outgoing:
+        async for item in outgoing:
+            message = item.message
+            if isinstance(message, JSONRPCResponse | JSONRPCError) and message.id is not None:
+                in_flight.answered(message.id)
+            await wire.send(item)
+
+
+class _NoLines:
+    """The SDK reader's input: no lines, because this module reads descriptor 0."""
+
+    def __aiter__(self) -> _NoLines:
+        return self
+
+    async def __anext__(self) -> str:
+        raise StopAsyncIteration
+
+
+@asynccontextmanager
+async def bounded_stdio_server(
+    max_request_bytes: int,
+    *,
+    stdin: BinaryIO | None = None,
+    stdout: anyio.AsyncFile[str] | None = None,
+    diagnostics: TextIO | None = None,
+) -> AsyncIterator[tuple[ReadStream[SessionMessage | Exception], WriteStream[SessionMessage]]]:
+    """Serve MCP over stdio, with requests read up to ``max_request_bytes`` each. Yields the read and write streams
+    ``Server.run`` takes. With no ``stdin``, descriptor 0 is claimed as the SDK's transport claims it; with no
+    ``stdout``, the SDK claims descriptor 1. Diagnostics go to ``diagnostics``, stderr by default. The read stream
+    ends at end of input."""
+    if max_request_bytes < 1:
+        raise ValueError(f"max_request_bytes must be at least 1, not {max_request_bytes}")
+    release: Callable[[], None] | None = None
+    if stdin is None:
+        stdin, release = _claim_fd(0, sys.stdin, "rb", _open_stdin_diversion)
+    requests = InFlightRequests()
+    try:
+        async with stdio_server(stdin=cast("anyio.AsyncFile[str]", _NoLines()), stdout=stdout) as (_, wire):
+            incoming_writer, incoming = create_context_streams[SessionMessage | Exception](0)
+            outgoing, outgoing_reader = create_context_streams[SessionMessage](0)
+            reader = _Reader(stdin, max_request_bytes, wire, requests, diagnostics or sys.stderr)
+            async with wire, anyio.create_task_group() as group:
+                reading = anyio.CancelScope()
+
+                async def read() -> None:
+                    with reading:
+                        await reader.run(incoming_writer)
+
+                group.start_soon(read)
+                group.start_soon(_relay, outgoing_reader, wire, requests)
+                try:
+                    yield incoming, outgoing
+                finally:
+                    reading.cancel()
+                    await outgoing.aclose()
+    finally:
+        requests.end_all()
+        if release is not None:
+            release()

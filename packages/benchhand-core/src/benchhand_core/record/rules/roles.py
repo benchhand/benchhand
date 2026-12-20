@@ -92,8 +92,9 @@ class ResolvedOccurrence:
     sourcing: MakeBuy | None
     # A bought part's class, `other` when it states none; None for any other part.
     purchased_class: PurchasedClass | None
-    # None only for a resolved product whose part is existing or has no record: R5 has no row for it, and
-    # `assembly.category_ambiguous` reports it. Any other role takes its R5 row, with or without a part record.
+    # None for a resolved product whose part is existing (R5 has no row for it, and `assembly.category_ambiguous`
+    # reports it), and for any occurrence whose part record is missing or unread: its sourcing is unknown, so it
+    # gets no category whatever its role (FR-051).
     category: FilterCategory | None
     # A kit occurrence that no joint names as its parent or child end: kept, not mounted (FR-010, research R18).
     stowed: bool
@@ -242,17 +243,22 @@ def _scene_path(role: Role, group: ContextGroup | None, product_path: TreePath |
     return (PRODUCT_GROUP, *(product_path or ()))
 
 
+def sourcing_of(part: Part | None) -> tuple[MakeBuy | None, PurchasedClass | None]:
+    """The sourcing of `part`: its make_buy and, for a bought part, its class, `other` when it states none (FR-037);
+    no sourcing for a PN with no part record."""
+    if part is None:
+        return None, None
+    if part.make_buy is MakeBuy.buy:
+        return part.make_buy, part.purchased_class or PurchasedClass.other
+    return part.make_buy, None
+
+
 def _resolve(
     occurrence: Occurrence, stated: _Stated, part: Part | None, named: set[str], container: TreePath | None
 ) -> ResolvedOccurrence:
-    sourcing = part.make_buy if part is not None else None
+    sourcing, purchased = sourcing_of(part)
     role = _role(stated, part)
     group = _context_group(stated.context_group, sourcing) if role is Role.context else None
-    purchased = (
-        (part.purchased_class or PurchasedClass.other)
-        if part is not None and sourcing is MakeBuy.buy
-        else None
-    )
     product_path = _product_path(role, sourcing, purchased, container)
     return ResolvedOccurrence(
         id=occurrence.id,
@@ -261,7 +267,7 @@ def _resolve(
         context_group=group,
         sourcing=sourcing,
         purchased_class=purchased,
-        category=_category(role, group, sourcing),
+        category=_category(role, group, sourcing) if part is not None else None,
         stowed=role is Role.kit and occurrence.id not in named,
         product_path=product_path,
         scene_path=_scene_path(role, group, product_path),

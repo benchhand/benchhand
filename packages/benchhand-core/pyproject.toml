@@ -16,6 +16,8 @@ dependencies = [
   "cel-expr-python==0.1.4",
   "protobuf==7.36.2",
   "tomlkit>=0.15.3,<0.16",
+  # A part's script header (spec 016, FR-008, FR-072): its specifiers, requirements and markers, read as pip reads them.
+  "packaging>=24",
 ]
 
 [tool.uv.sources]

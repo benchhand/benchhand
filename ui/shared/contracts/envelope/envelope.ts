@@ -299,7 +299,7 @@ export interface Artifact {
 export interface JobHandle {
   jobId: string;
   /**
-   * What the job does, named by whoever starts it, for example collision/sweep.
+   * What the job does, named by whoever starts it, for example collision/sweep. A kind may hold an underscore, as the build's child kinds kernel/build_parts and kernel/build_assemble do.
    */
   kind: string;
   /**
@@ -418,12 +418,12 @@ export interface RuntimeReport {
   /**
    * Each addon the runtime loaded, by its repository url and full commit id, sorted by url; empty when it loaded none
    */
-  addons: FreecadAddon[];
+  addons: RuntimeAddon[];
 }
 /**
- * A FreeCAD addon pinned to one commit of its repository
+ * A FreeCAD addon the runtime loaded, at one commit of its repository
  */
-export interface FreecadAddon {
+export interface RuntimeAddon {
   /**
    * The addon's git repository
    */

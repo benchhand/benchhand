@@ -180,14 +180,29 @@ cel-bundles-recompile dir=rule_lists_dir: (_need "go")
     done
     exit $status
 
+# The CEL rules pipeline's smoke (spec 002 Phase 2 review gate, bead bhn-b52q) in `dir`, a fresh folder: a copy of
+# the record under `dir/project/design/` with one project rule list, benchhand's four lists loaded by their bundles,
+# the project list compiled once and then a cache hit, the lists evaluated on the record migrated and on the example
+# record, and FR-048's sizes. It builds the compile tool into `dir/celcheck/` and selects it with
+# BENCHHAND_CELCHECK. `args` go to the tool (`--record`, `--example`). It exits 1 on any unexpected outcome.
+cel-smoke dir *args: (_need "go")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(cd "{{dir}}" && pwd)
+    "{{just_executable()}}" cel-tool "$dir/celcheck/benchhand-celcheck"
+    BENCHHAND_CELCHECK="$dir/celcheck/benchhand-celcheck" PYTHONPATH=tools/cel_smoke \
+        uv run --all-packages --locked python -m cel_smoke "$dir" {{args}}
+
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).
 lint-go: (_need "go") (_need "golangci-lint")
     cd {{celcheck}} && GOTOOLCHAIN=local golangci-lint run ./...
 
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
-reuse: (_need "reuse")
-    reuse lint
+# `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
+# not a mise tool: mise's pipx backend failed on the self-hosted pool. The extra is the encoding detector reuse needs.
+reuse:
+    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse lint
 
 # Spelling in source, docs and config (_typos.toml lists what is left out and why).
 spell: (_need "typos")
@@ -278,19 +293,19 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
-# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `tests` matrix job
+# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
 # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
 # tests/.test_durations. The shards together run exactly the tests `test` runs.
 test-shard group splits:
     uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `tests` matrix job.
+# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
 test-shard-no-cov group splits:
     uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
-# merge queue's eight shards and a pull request's six.
+# shard count `select-runner-tests` sets.
 test-shards-complete splits:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -344,14 +359,48 @@ test-wheel:
 # The conformance kit's provider half against every built-in provider (each manifest under
 # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
 # (spec 010 FR-060, SC-001). Prints every case of each provider. Exit 0 when each case passes or doesn't apply, 1
-# when one fails, 2 when one is incomplete or a provider can't be run.
-provider-conformance:
-    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance
+# when one fails, 2 when one is incomplete or a provider can't be run. With `--manifest <path>` it runs the kit against
+# that one manifest instead, such as the FreeCAD runner's test manifest (spec 015):
+# `just provider-conformance --manifest providers/freecad/tests/cad_app/freecad-test.toml`.
+[positional-arguments]
+provider-conformance *args:
+    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "$@"
 
 # The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
 # workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.
 provider-sheet-flatmat:
     uv run --project providers/sheet-flatmat --locked pytest providers/sheet-flatmat/tests -n 4
+
+# The FreeCAD provider's lock (spec 015, FR-046; providers/freecad/README.md): `uv lock` providers/freecad/lock/, export
+# requirements.lock beside the built-in manifest and set the manifest's lock sha256. With `--check` it writes nothing
+# and exits 1 on any drift.
+freecad-lock *args:
+    uv run python providers/freecad/lock/freecad_lock.py {{args}}
+
+# The kernel providers' locks (spec 016, FR-006; providers/kernel/README.md, Locks): `uv lock` each lock project
+# under providers/kernel/locks/, export its lock and test lock, and set each manifest's lock sha256. With `--check`
+# it writes nothing and exits 1 on any drift.
+[positional-arguments]
+kernel-lock *args:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env lock "$@"
+
+# Build kernel-cadquery's or kernel-build123d's environment from its manifest's lock through spec 010's environment
+# builder, with the workspace packages as wheels built from this checkout, and print its folder.
+kernel-env provider:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env env {{provider}}
+
+# Run a kernel suite (`cadquery`, `build123d` or `standalone`) in its environment, built from its test lock:
+# `just kernel-test build123d -- providers/kernel/tests/kernel`. Without paths it runs the suite's own tests. These
+# need a real kernel, so the pull request job never runs them; CI's `provider-conformance` job does (docs/testing.md).
+[positional-arguments]
+kernel-test suite *args:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env test "$@"
+
+# The conformance kit's registration smoke cases against kernel-cadquery or kernel-build123d (spec 016, FR-007):
+# the kit's per-manifest runner, inside the provider's environment built from its manifest's lock, starts the
+# provider from its manifest with the conformance-inputs.json beside it. `just kernel-conformance build123d`.
+kernel-conformance provider:
+    PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env conformance {{provider}}
 
 # The release gate's command items, as CI runs them (docs/release/readiness-gate.md): every pinned command is
 # configured as trusted, the tag names a configured candidate, and each candidate's acceptance passes. `tag` is
@@ -372,7 +421,7 @@ release-gate tag:
 # The published contract schemas, generated from contracts/*.tsp.
 schemas := "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 # Every directory `just contracts` writes.
-generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
+generated := schemas + " packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
 # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
 bin := "contracts/node_modules/.bin"
 

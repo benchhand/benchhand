@@ -1,0 +1,55 @@
+# benchhand-kernel
+
+The kernel providers of benchhand: `kernel-cadquery` and `kernel-build123d` (spec 016, FR-006, FR-063). One distribution holds the code of both, and two manifests make two providers from it. Each provider serves the hooks `kernel/build`, `kernel/export` and `kernel/inspect` over provider protocol 1, and runs in its own environment, so CadQuery (OCP 7.9) and build123d (OCP 8.0) never share a process.
+
+benchhand-kernel is MPL-2.0. List item 42's release workflow publishes it to PyPI at every benchhand release, at benchhand's exact version.
+
+## Layout
+
+- `pyproject.toml`: the distribution. It names no kernel, so `uv sync --all-packages` installs it into the workspace environment without one.
+- `src/benchhand_kernel/`: the provider code. `python -m benchhand_kernel`, each manifest's command, serves the three hooks as the provider of the one kernel installed beside it (`provider.py`). Only the `parts` stage of `kernel/build` is served so far (`build.py`): every other valid request answers coverage unknown, with a reason that names the provider, its kernel and that kernel's version, and a request that breaks its input contract gets `invalid-params`. `build.py` runs each part in the worker pool (`pool.py`), and each worker runs `part.py`, which loads the model, writes STEP AP242 through `step.py` (a fixed header, and the sha256 of the data section), reads it back and writes the part's `PartBuildRecord`. `quiet.py` silences OCCT's printers in each worker and collects its messages, and `capture.py` sends them, and what a part prints, to the job's log under the part's number as `$/log` lines. The GLB, its agreement and the manufacturing state follow (spec 016, T014 and T015), so a record has no `glb` yet. `model.py` loads a part's `model.py` and calls its `build(params)`, and `adapters/` holds the CadQuery and build123d adapters, which each import their own kernel and are imported only for a part that names it. `threemf.py` writes and reads a part's 3MF package and `mesh.py` checks a mesh (open, cracked, wound inward) and holds a 3MF against an STL, both on the standard library only. The header parser is on the host, in `benchhand_core.kernel.header`: the provider only checks that a part's kernel is its own.
+- `manifests/conformance-inputs.json`: the conformance kit's inputs for both manifests.
+- `manifests/kernel-cadquery.toml` and `manifests/kernel-build123d.toml`: the two manifests, each of kind `kernel` with the hooks `build`, `export` and `inspect`. Each pins `benchhand-kernel==<version>` beside its kernel pins. Neither is resident (FR-052).
+- `manifests/locks/`: one hash-pinned lock per provider. Each manifest names its lock relative to its own folder, as spec 010's loader reads it. The wheel ships `manifests/` as `benchhand_kernel/manifests/`, so the same paths hold in an install (FR-063), and the sdist ships it too.
+- `locks/`: the lock project and the test lock of each suite (below).
+- `tests/unit/`: the tests that need no kernel (the 3MF writer and the mesh checks). They run in the workspace environment with the rest of `uv run pytest`, and their `fixtures/3mf-schema/` holds the 3MF Consortium's schemas as test data.
+- `tests/kernel/`: the suite that runs in a kernel environment. `tests/standalone/`: the suite that runs with build123d and benchhand-sdk alone (FR-050).
+
+## Locks
+
+Each lock is exported from a small uv project under `locks/<suite>/`, whose `uv.lock` pins every distribution with the sha256 of each of its files, for CPython 3.12:
+
+| Suite | Project | Lock | Test lock |
+| --- | --- | --- | --- |
+| `cadquery` | `locks/cadquery/` | `manifests/locks/kernel-cadquery.txt`, the manifest's lock | `locks/kernel-cadquery.test.txt` |
+| `build123d` | `locks/build123d/` | `manifests/locks/kernel-build123d.txt`, the manifest's lock | `locks/kernel-build123d.test.txt` |
+| `standalone` | `locks/standalone/` | none | `locks/standalone.test.txt` |
+
+A test lock is its suite's lock plus pytest, from the same `uv.lock`.
+
+The workspace packages, `benchhand-kernel`, `benchhand-provider`, `benchhand-contracts` and `benchhand-sdk`, aren't published yet, so no lock names them. `just kernel-env` builds a wheel of each one the suite needs from this checkout, and adds each wheel to the lock as a direct `file:` pin with its sha256. Spec 010's environment builder then builds the environment from that text, so the environment key covers those wheels too. Once list item 42 publishes the packages, the locks pin them from the index instead.
+
+To change a pin, edit the project's `pyproject.toml`, then:
+
+```sh
+just kernel-lock            # uv lock, then export each lock and set each manifest's sha256
+just kernel-lock --check    # exits 1 when a lock, a test lock, or a manifest's lock sha256, requires-python or pins have drifted
+```
+
+## Environments and tests
+
+```sh
+just kernel-env build123d                                    # build kernel-build123d's environment, print its folder
+just kernel-test build123d                                   # its suite, tests/kernel
+just kernel-test cadquery -- providers/kernel/tests/kernel   # named paths
+just kernel-test standalone                                  # tests/standalone
+just kernel-conformance cadquery                             # the conformance kit's smoke cases, in its environment
+```
+
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest`), with the `conformance-inputs.json` beside the manifest: its registration smoke cases, `initialize` and `coverage`. The typed build, export and inspect cases follow the hooks that serve them. `tests/unit/` needs no kernel and runs in the workspace environment with the other unit tests. The pull request CI job stays kernel-free (`docs/testing.md`), and the `provider-conformance` job runs both kernel suites and the standalone suite.
+
+## Not built yet
+
+- Every stage and operation of the hooks (K4 to K7), the worker pool, the quiet OCCT logs and the stdout capture: the next K3 tasks.
+- The CI steps for `kernel-test` and `kernel-conformance`: `ci.yml` belongs to its owner, and the kernel-suite wiring is handed to runner-pool.
+- The host's launch of these manifests through spec 010's `ProviderHost` (`bhn-5lyd`). The host finds a manifest as `benchhand-provider.toml`, while these two are named after their providers.

@@ -10,7 +10,14 @@ evidence.py `build_assessment` (skills/cad-record/scripts/evidence.py at release
 (layout.py 942-957). It reads each manifest and cited file once, through the fixed read cap. Before a check
 bundle's packet counts, it re-hashes the result.json bytes it parsed, and streams every other file the bundle manifest
 lists but a binary the clone lacks, against that manifest, and refuses a mismatch as packet.invalid (ADR-0026,
-amendment of 2026-12-16).
+amendment of 2026-12-16). A check bundle is credited only when the version manifest's `carried` list names it, the
+list the host's seal wrote when it carried the check (audit G2, bhn-nshgn): a bundle sealed by hand, or one under
+the prototype's hw/, whose manifests list no carried check, is refused as packet.invalid. The list is the authority,
+and one rule decides each bundle it names: it is credited only when it is read, its manifest binds it to this build
+and names its path, kind, version and, when it records one, its check, its files re-hash, and its result.json
+parses and validates as a packet. Any other outcome, an error included, makes it stale, never absent, whatever
+finding explains it. A version manifest that is there but doesn't read or breaks its contract, such as a malformed
+`carried` list, is no absent version either (`BuiltVersionManifestError`).
 `sealed_folder` re-hashes the version folder against its manifest (`version_folder.verified_snapshot`), and the
 record snapshot is parsed from the bytes it hashed. A folder that doesn't match refuses the version as changed
 (`BuiltVersionChangedError`), which no consumer reads as not built (audit G3).
@@ -51,6 +58,7 @@ from benchhand_core.record.errors import (
     RecordError,
     RecordMissingError,
     RecordReadError,
+    RecordSchemaError,
     RecordTooLargeError,
     described,
 )
@@ -173,6 +181,38 @@ class BuiltVersionChangedError(BuiltVersionError):
         self.manifest_sha256 = manifest_sha256
 
 
+class BuiltVersionManifestError(BuiltVersionError):
+    """A built version whose manifest.json is there but does not read or breaks its contract, a malformed `carried`
+    list included. Nothing of the version is read, and it is never read as not built: the version exists, so each
+    of its check bundles is stale and an approval on it stays void (review delta1 of bhn-nshgn, P1)."""
+
+
+class SnapshotUpgradeError(RecordReadError):
+    """A document of a prototype snapshot that doesn't read once upgraded in memory (`migrate.sealed`): its read
+    failure (`read`), then each migrate rule finding that refused it (`gaps`), at its pointer in the document.
+    `upgrade_gaps` names the gap: the rules' findings, or the typed read failure when no rule refused it (a rule
+    that couldn't parse it, or an upgraded document that doesn't validate)."""
+
+    def __init__(
+        self, path: str, message: str, gaps: tuple[Finding, ...], read: tuple[Finding, ...] = ()
+    ) -> None:
+        super().__init__(path, message)
+        self.gaps = tuple(gap.model_copy(update={"path": path}) for gap in gaps)
+        self.read = read or tuple(super().findings())
+
+    @classmethod
+    def unvalidated(cls, failure: RecordReadError | RecordSchemaError) -> SnapshotUpgradeError:
+        """The upgrade gap of an upgraded document that doesn't read as its contract: its own findings."""
+        return cls(failure.path, failure.message, (), tuple(failure.findings()))
+
+    @property
+    def upgrade_gaps(self) -> tuple[Finding, ...]:
+        return self.gaps or self.read
+
+    def findings(self) -> list[Finding]:
+        return [*self.read, *self.gaps]
+
+
 def _path_refusal(refused: LegacyPathRefusedError, where: str) -> Finding:
     """The `storage.path_refused` finding of `refused`, naming `where` when the refusal named no path."""
     finding = refused.finding
@@ -227,9 +267,8 @@ def _refusal_recorded(
 def _staged(tree: FileReader, bundle: str) -> str | None:
     """Why the check bundle folder `bundle` is no sealed bundle, as the host's own write path leaves one: it holds no
     manifest.json, a check whose result is staged or still being written (lead 007-Q1). None when it holds one, which
-    seals it. A manifest deleted from a sealed bundle reads the same, as does a deleted bundle folder: an accepted gap
-    until the version manifest's `carried` list (G2, bhn-nshgn) names every bundle a seal carried. A refused path
-    raises its LegacyPathRefusedError."""
+    seals it. A manifest deleted from a bundle the version's `carried` list names reads the same here; the caller
+    makes that bundle stale (`_collect_bundle`). A refused path raises its LegacyPathRefusedError."""
     if tree.kind(f"{bundle}/{MANIFEST}") is not None:
         return None
     return (
@@ -237,12 +276,18 @@ def _staged(tree: FileReader, bundle: str) -> str | None:
     )
 
 
-def _bound(
-    tree: FileReader, bundle: str, version: str, version_sha: str, read: dict[str, FileState]
+def _bound(  # noqa: PLR0913 - the bundle, its binding and the read record, each its own argument
+    tree: FileReader,
+    bundle: str,
+    version: str,
+    version_sha: str,
+    read: dict[str, FileState],
+    carried: bool,
 ) -> tuple[_Manifest | None, str | None]:
     """A sealed check bundle's manifest, or why the bundle's sealed content can't be confirmed: its manifest does
-    not read, or it is bound to another build (evidence.py:1185-1204). The manifest read is recorded in `read`, its
-    sha256 or that it does not read, for the inventory and the ledger citations to use (FR-039)."""
+    not read, it is bound to another build (evidence.py:1185-1204) or, for a bundle the version lists as `carried`,
+    it isn't the bundle the list names (`_misplaced`). The manifest read is recorded in `read`, its sha256 or that
+    it does not read, for the inventory and the ledger citations to use (FR-039)."""
     manifest, problem = _refusal_recorded(tree, bundle, read)
     if manifest is not None:
         read[f"{bundle}/{MANIFEST}"] = FileState(sha256=manifest.sha256)
@@ -252,7 +297,30 @@ def _bound(
         read[f"{bundle}/{MANIFEST}"] = FileState(problem=UNREAD_MANIFEST)
     if manifest is not None and manifest.data.get("version_manifest_sha256") != version_sha:
         return None, f"stale: it is bound to another build of {version}"
+    if (
+        manifest is not None
+        and carried
+        and (misplaced := _misplaced(manifest.data, bundle, version)) is not None
+    ):
+        return None, misplaced
     return manifest, problem
+
+
+def _misplaced(data: Mapping[str, Any], bundle: str, version: str) -> str | None:
+    """Why the manifest `data` of the carried check bundle `bundle` isn't the bundle the version's `carried` list
+    names: the seal writes each carried bundle's own project-relative path, its kind and its version into its
+    manifest, so a bundle copied or moved to the folder of another carried check, every byte of which still
+    re-hashes, records another path (audit G2, bhn-nshgn; `storage.verify` refuses a moved bundle the same way). A
+    `check` the manifest records is the check id its run ran as (`flow.expected`), so one that isn't the carried
+    subject names another check (review delta1 of bhn-nshgn, P1); an absent one leaves the subject the identity.
+    None when all of them are the list's."""
+    expected = {"path": bundle, "kind": "checks", "version": version}
+    wrong = [key for key, value in expected.items() if data.get(key) != value]
+    if "check" in data and data["check"] != bundle.rsplit("/", 1)[-1]:
+        wrong.append("check")
+    if not wrong:
+        return None
+    return f"stale: its {MANIFEST} records another {' and '.join(wrong)} than the carried check it stands for"
 
 
 def _result_bytes(tree: FileReader, bundle: str) -> tuple[bytes | None, str | None]:
@@ -360,6 +428,7 @@ def _bundle_folders(tree: FileReader, checks: str) -> tuple[list[str], str | Non
 
 @dataclass
 class _Collection:
+    carried: frozenset[str] = frozenset()  # the subjects of the check bundles the version lists as carried
     packets: list[Packet] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     bound: list[str] = field(default_factory=list)
@@ -376,9 +445,46 @@ class _Collection:
         self.refusals.append(kind)
         self.unread += [unread] if unread is not None else []
 
+    def is_carried(self, bundle: str) -> bool:
+        return bundle.rsplit("/", 1)[-1] in self.carried
+
+    def credited(self, bundle: str) -> bool:
+        return any(packet.bundle == bundle for packet in self.packets)
+
     def refuse_stale(self, bundle: str, problem: str, kind: DigestRefusal, unread: str | None = None) -> None:
         self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
         self.refuse(_packet_invalid(bundle, problem), kind, unread)
+
+    def stale_if_carried(self, bundle: str) -> None:
+        """Make `bundle` stale, once, when the version lists it as carried: one that can't be inspected is never
+        read as absent."""
+        if self.is_carried(bundle) and all(stale.path != bundle for stale in self.stale):
+            self.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
+
+    def refuse_unsealed(self, bundle: str, problem: str) -> None:
+        """Refuse `bundle`, which holds no sealed bundle: stale when the version lists it as carried, as the seal
+        sealed every bundle it carried (audit G2, bhn-nshgn), else a staged or hand-written check."""
+        result = f"{bundle}/result.json"
+        if self.is_carried(bundle):
+            self.refuse_stale(bundle, f"stale: {CARRIED_GONE}, but {problem}", DigestRefusal.UNSEALED, result)
+        else:
+            self.refuse(_packet_invalid(bundle, problem), DigestRefusal.UNSEALED, result)
+
+
+def carried_checks(root: str, manifest: Mapping[str, Any]) -> frozenset[str]:
+    """The subjects of the check bundles the version manifest `manifest`, read from the sealed root `root`, lists
+    as carried: the only check bundles a gate or the evidence credits (audit G2). Empty under the prototype's hw/,
+    whose versions no host seal wrote, and for a manifest with no list."""
+    if root != SEALED_ROOT:
+        return frozenset()
+    listed = manifest.get("carried") or ()
+    return frozenset(item["subject"] for item in listed if item["kind"] == "checks")
+
+
+# Why a sealed check bundle under checks/<V>/ earns no credit: no seal carried it into the version.
+NOT_CARRIED = "the version's manifest doesn't list it as carried, so no seal carried it"
+# The start of why a check bundle the version lists as carried is stale, followed by what is missing.
+CARRIED_GONE = "the version's manifest lists it as carried"
 
 
 def _bundle_kind(bundle: str) -> BundleKind:
@@ -397,11 +503,11 @@ def _collect_bundle(
     source: FileSource, bundle: str, version: str, version_sha: str, found: _Collection
 ) -> None:
     """Collect the bundle folder `bundle`. Below a folder holding a manifest.json, a path refused or a file that does
-    not read makes the bundle stale before its refusal propagates."""
-    if source.kind(bundle) != "folder":
-        found.refuse(
-            _packet_invalid(bundle, "it has no result.json"), DigestRefusal.UNSEALED, f"{bundle}/result.json"
-        )
+    not read makes the bundle stale before its refusal propagates. A bundle the version lists as carried that is
+    gone, no folder or holds no manifest.json is stale too (`_Collection.refuse_unsealed`)."""
+    kind = source.kind(bundle)
+    if kind != "folder":
+        found.refuse_unsealed(bundle, "it is gone" if kind is None else "it has no result.json")
         return
     try:
         staged = _staged(source, bundle)
@@ -409,7 +515,7 @@ def _collect_bundle(
         found.stale.append(StaleBundle(bundle, _bundle_kind(bundle)))
         raise
     if staged is not None:
-        found.refuse(_packet_invalid(bundle, staged), DigestRefusal.UNSEALED, f"{bundle}/result.json")
+        found.refuse_unsealed(bundle, staged)
         return
     try:
         _collect_sealed(source, bundle, version, version_sha, found)
@@ -423,9 +529,12 @@ def _collect_sealed(
 ) -> None:
     """Collect the sealed bundle `bundle`, one holding a manifest.json: stale unless its manifest reads, binds it to
     this build and every file it lists matches, nothing in it is a link or named by another spelling, and its
-    result.json parses."""
+    result.json parses. A bundle whose content is confirmed but that the version doesn't list as `carried` is
+    refused, never credited (audit G2)."""
     result = f"{bundle}/result.json"
-    manifest, problem = _bound(source, bundle, version, version_sha, found.manifests)
+    manifest, problem = _bound(
+        source, bundle, version, version_sha, found.manifests, found.is_carried(bundle)
+    )
     if manifest is None:
         found.refuse_stale(bundle, str(problem), DigestRefusal.UNSEALED, result)
         return
@@ -447,6 +556,9 @@ def _collect_sealed(
     except ValueError as error:
         found.refuse_stale(bundle, f"stale: cannot read result.json: {error}", DigestRefusal.MALFORMED)
         return
+    if not found.is_carried(bundle):
+        found.refuse(_packet_invalid(bundle, NOT_CARRIED), DigestRefusal.UNSEALED, result)
+        return
     if problem is not None:
         found.refuse(_packet_invalid(bundle, problem), DigestRefusal.MALFORMED)
         return
@@ -458,27 +570,24 @@ def _collect_sealed(
     found.packets.append(Packet(bundle, manifest.sha256, data))
 
 
-def _collect(source: FileSource, root: str, version: str, version_sha: str) -> _Collection:
+def _collect(
+    source: FileSource, root: str, version: str, version_sha: str, carried: frozenset[str]
+) -> _Collection:
     """collect_packets, with one typed refusal per packet finding: UNSEALED for a checks folder that is refused,
     a bundle with no result.json or manifest, a manifest that does not read, a bundle bound to another build, a
-    bundle whose files no longer match its manifest or a path the walk refuses (storage.path_refused); MALFORMED
-    for a result.json that does not read or parse, is no packet, or breaks its contract. Each refused bundle that
-    holds a manifest.json is stale (`_Collection.stale`), but one whose sealed packet is no packet or breaks its
-    contract: the seal confirms what it holds."""
+    bundle whose files no longer match its manifest, a bundle `carried` doesn't name or a path the walk refuses
+    (storage.path_refused); MALFORMED for a result.json that does not read or parse, is no packet, or breaks its
+    contract. Each refused bundle that holds a manifest.json is stale (`_Collection.stale`), but a sealed one no seal
+    carried, which no gate reads. One rule decides a carried bundle, the only kind a gate credits: it is credited
+    only when its packet is collected, and stale on any other outcome, an error included, whatever finding explains
+    it (review delta1 of bhn-nshgn). Every bundle `carried` names is visited, listed or not, so one that is gone is
+    stale; when the checks folder is refused, each of them is stale unread."""
     checks = f"{root}/checks/{version}"
-    found = _Collection()
-    try:
-        names, refused = _bundle_folders(source, checks)
-    except LegacyPathRefusedError as error:
-        names, refused = [], None
-        finding = _path_refusal(error, checks)
-        found.refuse(finding, DigestRefusal.UNSEALED, finding.path)  # the refused path, so acceptance sees it
-    except OSError as error:
-        names, refused = [], f"cannot be listed: {error}"
-    if refused is not None:
-        message = f"{checks}: {refused}; no packet is read from it"
-        packet = {"code": "packet.invalid", "severity": "error", "path": checks, "message": message}
-        found.refuse(Finding.model_validate(packet), DigestRefusal.UNSEALED, checks)
+    found = _Collection(carried)
+    names, listed = _listed_bundles(source, checks, found)
+    if not listed:
+        found.stale += [StaleBundle(f"{checks}/{name}", _bundle_kind(name)) for name in sorted(carried)]
+    names += [name for name in sorted(carried) if listed and name not in names]
     for name in names:
         bundle = f"{checks}/{name}"
         try:
@@ -486,14 +595,35 @@ def _collect(source: FileSource, root: str, version: str, version_sha: str) -> _
         except LegacyPathRefusedError as error:
             finding = _path_refusal(error, bundle)
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
-        except OSError as error:
+        except (OSError, PathOutsideRootError) as error:
             finding = _packet_invalid(bundle, f"cannot be read: {error}")
             found.refuse(finding, DigestRefusal.UNSEALED, finding.path)
+        if not found.credited(bundle):
+            found.stale_if_carried(bundle)  # a carried check earns credit only as a collected packet
     return found
 
 
+def _listed_bundles(source: FileSource, checks: str, found: _Collection) -> tuple[list[str], bool]:
+    """The entry names below the checks folder `checks`, and whether it was listed: an absent folder lists none. A
+    folder that is refused is refused in `found` and lists none."""
+    try:
+        names, refused = _bundle_folders(source, checks)
+    except LegacyPathRefusedError as error:
+        finding = _path_refusal(error, checks)
+        found.refuse(finding, DigestRefusal.UNSEALED, finding.path)  # the refused path, so acceptance sees it
+        return [], False
+    except (OSError, PathOutsideRootError) as error:  # a checks folder linked out of the project included
+        names, refused = [], f"cannot be listed: {error}"
+    if refused is None:
+        return list(names), True
+    message = f"{checks}: {refused}; no packet is read from it"
+    packet = {"code": "packet.invalid", "severity": "error", "path": checks, "message": message}
+    found.refuse(Finding.model_validate(packet), DigestRefusal.UNSEALED, checks)
+    return [], False
+
+
 def collect_packets(
-    source: FileSource, root: str, version: str, version_sha: str
+    source: FileSource, root: str, version: str, version_sha: str, carried: frozenset[str]
 ) -> tuple[tuple[Packet, ...], tuple[Finding, ...], tuple[str, ...], tuple[str, ...]]:
     """The packets sealed for `version` under <root>/checks/<V>/<S>/result.json, and a packet.invalid finding for
     each bundle that has no result.json or manifest, is unreadable, no packet, bound to another build or holds a
@@ -501,8 +631,9 @@ def collect_packets(
     the walk refuses. The prototype skips a
     bundle without result.json; here a damaged packet cannot disappear that way. Also returns every sealed, bound
     bundle holding a collected packet, which the inventory holds whether or not the packet meets its contract, and
-    the paths of the findings for the bundles it did not bind or whose result.json does not read."""
-    found = _collect(source, root, version, version_sha)
+    the paths of the findings for the bundles it did not bind or whose result.json does not read. Only a bundle
+    `carried` names, a subject the version's manifest lists as carried (`carried_checks`), is credited."""
+    found = _collect(source, root, version, version_sha, carried)
     return tuple(found.packets), tuple(found.findings), tuple(found.bound), tuple(found.unread)
 
 
@@ -562,14 +693,20 @@ def _snapshot_document(
     snapshot: _Snapshot, rel: str, contract: str, model: type[ContractModel], *, upgrade: bool = False
 ) -> Any:
     """One document of a sealed snapshot, upgraded in memory by migrate's rules when the snapshot was built
-    at the prototype's record version. RecordReadError when the rules cannot upgrade it."""
+    at the prototype's record version. SnapshotUpgradeError when the rules cannot upgrade it, or what they give
+    doesn't read as its contract."""
+    spec = documents.DocumentSpec(rel, contract, "yaml", model)
     text = snapshot.text(rel)
-    if upgrade:
-        try:
-            text = upgrade_snapshot_document(rel, text)
-        except UpgradeError as failure:
-            raise RecordReadError(rel, str(failure)) from failure
-    return document_from_text(documents.DocumentSpec(rel, contract, "yaml", model), text)
+    if not upgrade:
+        return document_from_text(spec, text)
+    try:
+        text = upgrade_snapshot_document(rel, text)
+    except UpgradeError as failure:
+        raise SnapshotUpgradeError(rel, str(failure), failure.gaps) from failure
+    try:
+        return document_from_text(spec, text)
+    except (RecordReadError, RecordSchemaError) as failure:
+        raise SnapshotUpgradeError.unvalidated(failure) from failure
 
 
 def read_snapshot(tree: FileReader, snapshot: str, current: Record) -> Record:
@@ -719,16 +856,21 @@ def _staleness(
     placed_before = inventory(built.assembly, built.parts)[0]
     if catalog_missing:
         affected |= fp.guideline_subjects(built_view, placed_before, sides.built_geometry)
-    before = fp.subject_fingerprints(built_view, placed_before, sides.built_geometry)
-    after = fp.subject_fingerprints(current_view, placed_now, sides.geometry)
+    built_values = fp.FingerprintView(built_view, placed_before, sides.built_geometry)
+    current_values = fp.FingerprintView(current_view, placed_now, sides.geometry)
+    before = fp.subject_fingerprints(built_view, placed_before, sides.built_geometry, built_values)
+    after = fp.subject_fingerprints(current_view, placed_now, sides.geometry, current_values)
     changed = fp.changed_domains(before, after)
     access = fp.changed_domains(
-        fp.access_fingerprints(built_view, placed_before, sides.built_geometry),
-        fp.access_fingerprints(current_view, placed_now, sides.geometry),
+        fp.access_fingerprints(built_view, placed_before, sides.built_geometry, built_values),
+        fp.access_fingerprints(current_view, placed_now, sides.geometry, current_values),
     )
     for key in affected:
-        shown = {*changed.get(key, ()), "source"}
-        changed[key] = tuple(domain for domain in fp.DOMAINS if domain in shown)
+        # a subject a guideline set may reach, whose sets aren't read now: its `source` is unproved, in its family
+        # projection too
+        for found in (changed, access):
+            shown = {*found.get(key, ()), "source"}
+            found[key] = tuple(domain for domain in fp.DOMAINS if domain in shown)
     return ChangedSinceBuild(changed, access), affected
 
 
@@ -874,8 +1016,9 @@ def is_version_label(version: str) -> bool:
 def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
     """The manifest.json of built `version`, read once from the sealed root that holds it (`version_root`), with the
     version folder re-hashed against it (`verified_snapshot`). BuiltVersionError when `version` is no version label,
-    checked before any path is built from it, when it is not built or its manifest does not read;
-    BuiltVersionRefusedError when the walk refuses its path; BuiltVersionChangedError when the folder or its manifest
+    checked before any path is built from it, or when it is not built; BuiltVersionManifestError when its manifest is
+    there but does not read or breaks its contract; BuiltVersionRefusedError when the walk refuses its path;
+    BuiltVersionChangedError when the folder or its manifest
     is a link (`refuse_linked_version`, before the manifest is probed) or the folder doesn't match it."""
     if not is_version_label(version):
         raise BuiltVersionError(f"{SEALED_ROOT}/versions", f"{version!r} is not a version label")
@@ -890,11 +1033,11 @@ def sealed_folder(tree: FileSource, version: str) -> SealedFolder:
     except LegacyPathRefusedError as refused:
         raise BuiltVersionRefusedError(where, refused) from None
     except OSError as error:
-        raise BuiltVersionError(
+        raise BuiltVersionManifestError(
             where, f"{version}: cannot read {MANIFEST}: {error}; build it again"
         ) from None
     if manifest is None:
-        raise BuiltVersionError(where, f"{version}: {problem}; build a new version")
+        raise BuiltVersionManifestError(where, f"{version}: {problem}; build a new version")
     verified = confirm_version_folder(tree, rel, manifest.data, manifest.sha256)
     return SealedFolder(version, manifest, verified.snapshot, verified.hashes, root)
 
@@ -1008,9 +1151,9 @@ def _version_digest(
     manifest, version, root = checked.manifest, checked.version, checked.root
     if _checks_refused(source, root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
-    collected = _collect(source, root, version, manifest.sha256)
+    collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
     files = _acceptance_files(source, record, collected, strict=True, sealed=checked, from_legacy=from_legacy)
-    found, _ = acceptance_inventory(record, collected.bound, files, from_legacy=from_legacy)
+    found, _ = acceptance_inventory(record, collected.bound, files, label=version, from_legacy=from_legacy)
     place = documents.legacy if from_legacy else str
     missing = tuple(sorted(place(path) for path, state in files.items() if state.problem == MISSING))
     if collected.refusals:
@@ -1091,7 +1234,7 @@ def _built_version(
     checked = checked_folder(source, version)
     manifest, version, root = checked.manifest, checked.version, checked.root
     geometry, unread_models = _geometry(source)
-    collected = _collect(source, root, version, manifest.sha256)
+    collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
     files = _acceptance_files(source, view(record), collected, sealed=checked, from_legacy=from_legacy)
     verdicts = source.verdicts(ledger_queries(view(record)))
     layers: list[Layer | ShippedGuidelines] = [
@@ -1113,7 +1256,6 @@ def _built_version(
         staleness=staleness,
         packets=tuple(collected.packets),
         packet_findings=tuple(collected.findings),
-        unread_packets=tuple(collected.unread),
         bound_bundles=tuple(collected.bound),
         stale_bundles=tuple(collected.stale),
         current_geometry=geometry,

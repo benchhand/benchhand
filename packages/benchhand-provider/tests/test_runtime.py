@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import logging
 import os
 import queue
 import subprocess
@@ -22,11 +23,14 @@ import time
 import tomllib
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import IO, Any, ClassVar, cast
 
 import pytest
+from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 from benchhand_contracts.models.provider.protocol_schema import Notification, SuccessResponse
 from benchhand_provider import (
+    AT_EXIT_SECONDS,
     Artifact,
     Context,
     Coverage,
@@ -43,6 +47,8 @@ from benchhand_provider import (
 from benchhand_provider.context import Request
 
 WAIT = 10.0
+EXIT_MARGIN_SECONDS = 1.0
+"""How long past ``AT_EXIT_SECONDS`` a provider may take to exit: it still ends within the host's 2 s exit timer."""
 PACKAGE = Path(__file__).resolve().parents[1]
 REPO = PACKAGE.parents[1]
 FIXTURE = Path(__file__).parent / "fixtures" / "runtime_provider.py"
@@ -966,6 +972,122 @@ def test_end_of_input_exits_within_a_second_while_a_hook_is_blocked(tmp_path: Pa
         process.popen.kill()
 
 
+@pytest.mark.parametrize("raises", ["RuntimeError", "SystemExit", "KeyboardInterrupt"])
+@pytest.mark.parametrize("ending", ["end of input", "exit"])
+def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(
+    tmp_path: Path, ending: str, raises: str
+) -> None:
+    """Whatever an at-exit function raises, ``SystemExit`` included, the next one runs and the exit status is the
+    protocol's."""
+    mark = tmp_path / "at-exit"
+    process = Process("at-exit", env={**os.environ, "AT_EXIT_FILE": str(mark), "AT_EXIT_RAISES": raises})
+    try:
+        process.send(_initialize())
+        assert process.reply()["id"] == 1
+        if ending == "exit":
+            process.send({"jsonrpc": "2.0", "method": "exit"})
+        else:
+            process.stdin.close()
+        assert process.popen.wait(timeout=1.0) == 1
+    finally:
+        process.popen.kill()
+        _, stderr = process.finish()
+    assert mark.read_text() == "exited"
+    assert b"an at-exit function failed" in stderr
+
+
+@pytest.mark.parametrize("ending", ["end of input", "exit"])
+def test_an_at_exit_function_that_blocks_holds_up_the_exit_only_until_the_deadline(
+    tmp_path: Path, ending: str
+) -> None:
+    """The at-exit functions together have ``AT_EXIT_SECONDS``: one that sleeps far past it doesn't hold up the exit,
+    whose status stays the protocol's, and the functions after it don't run. The line that says so is proved with a
+    controlled clock below: under load its thread may not get its turn before the exit."""
+    mark = tmp_path / "at-exit"
+    process = Process("at-exit-late", env={**os.environ, "AT_EXIT_FILE": str(mark)})
+    try:
+        process.send(_initialize())
+        assert process.reply()["id"] == 1
+        if ending == "exit":
+            process.send({"jsonrpc": "2.0", "method": "exit"})
+        else:
+            process.stdin.close()
+        assert process.popen.wait(timeout=AT_EXIT_SECONDS + EXIT_MARGIN_SECONDS) == 1
+    finally:
+        process.popen.kill()
+        process.finish()
+    assert not mark.exists()
+
+
+def _at_exit_clock(monkeypatch: pytest.MonkeyPatch, caller_after: float) -> list[float]:
+    """Give the provider runtime a clock of its own. The calling thread reads 0.0 once, when the at-exit deadline
+    is set, then ``caller_after``; every other thread reads the returned list's one value, which the test moves."""
+    import benchhand_provider.provider as runtime
+
+    caller, unread, others = threading.current_thread(), [0.0], [0.0]
+
+    def monotonic() -> float:
+        if threading.current_thread() is not caller:
+            return others[0]
+        return unread.pop() if unread else caller_after
+
+    monkeypatch.setattr(runtime, "time", SimpleNamespace(monotonic=monotonic))
+    return others
+
+
+def _join_at_exit_threads() -> None:
+    deadline = time.monotonic() + WAIT
+    for thread in threading.enumerate():
+        if thread.name == "at-exit":
+            _join(thread, deadline, "an at-exit thread didn't end")
+
+
+def test_no_at_exit_function_starts_once_the_cutoff_has_passed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A function that returns just after the at-exit functions' cutoff, ``AT_EXIT_SECONDS`` less the time kept
+    for the overdue line, is the last to run: the next would run while the provider no longer waits for it."""
+    provider, ran = Provider("at-exit", "0"), list[str]()
+    others = _at_exit_clock(monkeypatch, caller_after=0.0)
+
+    @provider.at_exit
+    def first() -> None:
+        ran.append("first")
+        others[0] = AT_EXIT_SECONDS - 0.05  # it returns past the cutoff
+
+    @provider.at_exit
+    def second() -> None:
+        ran.append("second")
+
+    provider._run_at_exit()
+    _join_at_exit_threads()
+    assert ran == ["first"]
+
+
+def test_at_exit_functions_that_run_out_of_time_get_one_line_on_stderr(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Once the cutoff passes with a function still running, the provider says so, and runs no further function."""
+    provider, ran, release = Provider("at-exit", "0"), list[str](), threading.Event()
+    others = _at_exit_clock(monkeypatch, caller_after=AT_EXIT_SECONDS - 0.05)
+
+    @provider.at_exit
+    def blocks() -> None:
+        release.wait(WAIT)
+        others[0] = AT_EXIT_SECONDS - 0.05
+
+    @provider.at_exit
+    def after() -> None:
+        ran.append("after")
+
+    with caplog.at_level(logging.ERROR, logger="benchhand_provider"):
+        provider._run_at_exit()
+        release.set()
+        _join_at_exit_threads()
+    assert [r.getMessage() for r in caplog.records] == [
+        f"the at-exit functions ran out of time after {AT_EXIT_SECONDS} s; the provider exits without the rest"
+    ]
+    assert ran == []
+
+
 def test_end_of_input_exits_although_the_writer_is_blocked_on_a_host_that_stopped_reading(
     tmp_path: Path,
 ) -> None:
@@ -1130,6 +1252,57 @@ def test_the_initialize_reply_omits_the_code_digest_when_the_code_cannot_be_cove
     reply = wire.until_reply(1)[-1]
     assert reply["result"]["provider"] == {"name": "undigested", "version": "0"}
     assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def _freecad_report() -> RuntimeReport:
+    return RuntimeReport.model_validate(
+        {
+            "name": "freecad",
+            "version": "1.0.2",
+            "addons": [
+                {
+                    "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                    "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+                }
+            ],
+        }
+    )
+
+
+def test_the_initialize_reply_carries_the_runtime_report_and_validates(tmp_path: Path) -> None:
+    provider = Provider("freecad-like", "0", code_roots=[tmp_path], runtime=_freecad_report())
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert reply["result"]["runtime"] == {
+        "name": "freecad",
+        "version": "1.0.2",
+        "addons": [
+            {
+                "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+                "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c",
+            }
+        ],
+    }
+    assert contract.check("InitializeResult", reply["result"]) == []
+
+
+def test_the_initialize_reply_has_no_runtime_report_when_the_provider_has_none(tmp_path: Path) -> None:
+    provider = Provider("plain", "0", code_roots=[tmp_path])
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    wire = Wire(provider)
+    wire.send(_initialize())
+    reply = wire.until_reply(1)[-1]
+    assert "runtime" not in reply["result"]
 
 
 def test_a_provider_process_digests_the_folder_of_its_script_and_the_host_env_key() -> None:
