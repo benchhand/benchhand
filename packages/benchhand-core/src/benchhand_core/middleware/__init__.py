@@ -28,6 +28,7 @@ from benchhand_core.middleware.step import (
     Envelope,
     InputDigestMismatch,
     InputHandle,
+    InputNotReserved,
     JsonObject,
     RefusedArgument,
     ReportedInput,
@@ -35,12 +36,14 @@ from benchhand_core.middleware.step import (
     Surface,
     ToolReport,
     ValidationStep,
+    stampable,
 )
 from benchhand_core.middleware.telemetry import TELEMETRY_FIELDS, Telemetry, TelemetryRecord
 from benchhand_core.middleware.validation import ContractValidation, InputModelMissing, ToolContractsMissing
 from benchhand_core.tools.ports import (
     BindRefused,
     JobServicePort,
+    JobServiceShuttingDown,
     JobServiceUnavailable,
     NoJobService,
     OneShotSession,
@@ -67,8 +70,10 @@ __all__ = [
     "InputDigestMismatch",
     "InputHandle",
     "InputModelMissing",
+    "InputNotReserved",
     "InputOutsideRoots",
     "JobServicePort",
+    "JobServiceShuttingDown",
     "JobServiceUnavailable",
     "JsonObject",
     "NamedRoot",
@@ -102,4 +107,5 @@ __all__ = [
     "ValidationStep",
     "build_chain",
     "parse_arguments",
+    "stampable",
 ]

@@ -147,6 +147,14 @@ PRODUCT = "product"
 EXPORT_FIELDS = ("make_buy", "purchased_class", "title", "rev", "model_frame")
 # The roles whose occurrences a product export ships: context and tooling stay in the scene (FR-041).
 SHIPPED = frozenset({Role.product, Role.kit})
+# The step fields no product export reads, left out of the product's export projection. A shipped occurrence's
+# placement comes from its occurrence and subassembly entries (`rules.assembly.inventory`), its group and label from
+# `roles.resolve_occurrences` and the parts, and an exploded view's offsets from the drawing's `explode`. A step's
+# travel direction (FR-028) and its retaining steps (FR-018) are read by the order, closure and access checks. The
+# export tree's inventory also counts the `retained_by` ids against the assembly size limit, but assessment enforces
+# that limit before it judges a ledger entry, so neither field changes the contents of an export that passes it.
+# Every other step field stays in the projection: over-stale is the safe side.
+EXPORT_UNREAD_STEP_FIELDS = ("direction", "retained_by")
 
 
 def family_domains(family: str) -> frozenset[str]:
@@ -324,6 +332,13 @@ def assembly_without_instructions(assembly: Any) -> Any:
     if isinstance(assembly, Mapping) and "operations" in assembly:
         return {**assembly, "operations": without_instructions(assembly["operations"])}
     return assembly
+
+
+def _with_export_steps(value: Any, key: str) -> Any:
+    """`value` with each step of its list at `key` without `EXPORT_UNREAD_STEP_FIELDS`; any other value as it is."""
+    if not isinstance(value, Mapping) or not isinstance(value.get(key), list):
+        return value
+    return {**value, key: [_without(step, *EXPORT_UNREAD_STEP_FIELDS) for step in value[key]]}
 
 
 def _get(data: Any, *path: str) -> Any:
@@ -840,17 +855,35 @@ class _Values:
             combined["geometry"] = {"parts": combined["geometry"], "access": self._access_inputs(key[3:])}
         return combined
 
-    def projection(self, key: str) -> dict[str, Any]:
+    def projection(self, key: str, *, export: bool = True) -> dict[str, Any]:
         """The family projection of subject `key`: a step's access projection, or the product's export projection,
         where each shipped part's geometry holds its bought STEP as read (`_export_geometry`), since an export writes a
         bought part as its STEP, and the occurrences add what the export groups, labels and places each shipped
-        occurrence by (`_export_inputs`)."""
+        occurrence by (`_export_inputs`). With `export`, the product's steps leave out the fields no export reads
+        (`_export_steps`); without it, they stay, for evidence that names no family (`viewed_fingerprints`)."""
         if key != PRODUCT:
             return self.values(key, access=True)
         combined = self.values(key)
         combined["geometry"] = self._export_geometry()
         combined["occurrences"] = {**combined["occurrences"], "export": self._export_inputs()}
+        if export:
+            self._export_steps(combined)
         return combined
+
+    def _export_steps(self, combined: dict[str, Any]) -> None:
+        """The product's steps in `combined`, as its sequence, its member parts and its assembly hold them, without
+        `EXPORT_UNREAD_STEP_FIELDS`. Every other step field stays, so a step edit that could change what ships still
+        stales the export."""
+        interface = combined["interface"]
+        parts = {pn: _with_export_steps(value, "operations") for pn, value in interface["parts"].items()}
+        narrowed = {**_with_export_steps(interface, "assembly_sequence"), "parts": parts}
+        combined["interface"] = narrowed
+        combined["occurrences"]["assembly"] = self._export_assembly
+
+    @cached_property
+    def _export_assembly(self) -> Canonical:
+        """The projected assembly (`canonical_assembly`) with each step's `EXPORT_UNREAD_STEP_FIELDS` left out."""
+        return Canonical(_with_export_steps(self.assembly, "operations"))
 
     def _export_geometry(self) -> dict[str, Any]:
         """Each part's geometry domain, with its bought STEP beside it (`_envelope_geometry`) when a product or kit
@@ -1368,8 +1401,9 @@ def fingerprints(
     """sha256 per dependency domain of `subject` (impact.py:463). `geometry` maps a PN to the sha256 of
     its model source; the lot is a property of physical evidence, never fingerprinted here. For evidence of the
     family `assembly.access` on a step, or `cad.product_exports` on the product, the fingerprints are those of the
-    subject's family projection (`access_fingerprints`). With no family, the product's are its export projection: it
-    adds to the product's values only, so evidence that names no family is judged against the widest of them."""
+    subject's family projection (`access_fingerprints`). With no family, the product's are its export projection with
+    every step field kept: it adds to the product's values only, so evidence that names no family is judged against
+    the widest of them."""
     return viewed_fingerprints(_Values(record, inventory, geometry), subject, family)
 
 
@@ -1378,8 +1412,12 @@ def viewed_fingerprints(
 ) -> dict[str, str]:
     """`fingerprints` of one subject through a view shared with the other subjects of the same record."""
     key = subject_key(subject)
-    projected = reads_projection(family, key) or (family is None and key == PRODUCT)
-    values = view.projection(key) if projected else view.values(key)
+    if reads_projection(family, key):
+        values = view.projection(key)
+    elif family is None and key == PRODUCT:
+        values = view.projection(key, export=False)
+    else:
+        values = view.values(key)
     return {domain: digest(values[domain]) for domain in DOMAINS if domain in values}
 
 
