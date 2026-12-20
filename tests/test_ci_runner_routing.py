@@ -465,6 +465,11 @@ def shard_job(
             step("Shard 1 of 6", "in_progress", None),
             step("Complete job", "pending", None),
         ],
+        # A test step whose record names no status proves nothing.
+        "test-unknown": [
+            step("Set up", "completed", "cancelled"),
+            {"name": "Shard 1 of 6", "conclusion": None},
+        ],
         "none": [],
     }
     return {
@@ -556,6 +561,8 @@ def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
         # A failure that matches no infrastructure signature counts as a failed step.
         (first_run(g2={"conclusion": "failure", "steps": "ok"}), "failed a step"),
         (first_run(g2={"conclusion": "timed_out", "steps": "none"}), "failed a step"),
+        (first_run(g2={"conclusion": "timed_out", "steps": "test-unknown"}), "failed a step"),
+        (first_run(g2={"conclusion": "cancelled", "steps": "test-unknown"}), "failed a step"),
         (first_run(g2={"conclusion": "failure", "steps": "none"}), "failed a step"),
         (first_run(g2={"conclusion": "cancelled", "steps": "ok"}), "failed a step"),
         # A record that never completed, or a skipped one, is no evidence of a runner wait.

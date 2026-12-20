@@ -376,8 +376,8 @@ jobs:
               | (.steps // []) as $s | (.runner_name // "") as $runner
               # The test step never started: it is still pending or queued, or it was skipped.
               | ([$s[] | select(.name | startswith("Shard "))] | first) as $t
-              | ($t != null and ($t.status != "completed" and $t.status != "in_progress" or $t.conclusion == "skipped"))
-                as $before
+              | ($t != null and ($t.status == "pending" or $t.status == "queued"
+                  or ($t.status == "completed" and $t.conclusion == "skipped"))) as $before
               | {group: ($m.g | tonumber), class: (
                   if .status == "completed" and .conclusion == "success" then "pass"
                   elif .status != "completed" or any($s[]; .conclusion == "failure") then "hard"
