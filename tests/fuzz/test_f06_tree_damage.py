@@ -77,13 +77,12 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
     "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
     # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
-    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
+    # fail.
     "record.validate": ExpectedOutcome(
         "ok",
         (
             "decision.transition_undeclared",
             "decision.approval_missing",
-            "chain.provenance.input_outside_roots",
         ),
         verdict="fail",
         path="design/decisions/DR-099-ground-gate.md",
