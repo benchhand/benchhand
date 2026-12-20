@@ -293,13 +293,13 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
-# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `tests` matrix job
+# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
 # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
 # tests/.test_durations. The shards together run exactly the tests `test` runs.
 test-shard group splits:
     uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `tests` matrix job.
+# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
 test-shard-no-cov group splits:
     uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
@@ -359,9 +359,12 @@ test-wheel:
 # The conformance kit's provider half against every built-in provider (each manifest under
 # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo
 # (spec 010 FR-060, SC-001). Prints every case of each provider. Exit 0 when each case passes or doesn't apply, 1
-# when one fails, 2 when one is incomplete or a provider can't be run.
-provider-conformance:
-    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance
+# when one fails, 2 when one is incomplete or a provider can't be run. With `--manifest <path>` it runs the kit against
+# that one manifest instead, such as the FreeCAD runner's test manifest (spec 015):
+# `just provider-conformance --manifest providers/freecad/tests/cad_app/freecad-test.toml`.
+[positional-arguments]
+provider-conformance *args:
+    PYTHONPATH=tools/provider_conformance uv run python -m provider_conformance "$@"
 
 # The sheet-flatmat provider's tests, in its own uv project: flatmat brings OCP, which stays out of the root
 # workspace (providers/sheet-flatmat/README.md). They start the provider and drive it with the conformance kit.

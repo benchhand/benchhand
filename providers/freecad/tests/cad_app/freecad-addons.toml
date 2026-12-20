@@ -1,0 +1,38 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# A test-only manifest of the FreeCAD provider itself (spec 015, FR-033, FR-053, FR-058): the shipped manifest's
+# entry, `probe`, and environment, with a command whose entry hands main() the addons that the stand-in FreeCAD's
+# environment holds (the module freecad_test_addons, which each test writes beside the stand-in's FreeCAD). The
+# shipped manifest is benchhand_core/providers/builtin/freecad/benchhand-provider.toml; this one never ships.
+name = "freecad"
+version = "0.0.0"
+summary = "The FreeCAD provider, with the addons of a stand-in FreeCAD environment."
+kinds = ["cli"]
+command = [
+  "freecadcmd",
+  "-c",
+  "import benchhand_cad_app_freecad, freecad_test_addons; benchhand_cad_app_freecad.main(freecad_test_addons.ADDONS)",
+]
+resident = false
+
+[protocol]
+min = 1
+max = 1
+
+[[hooks]]
+kind = "cli"
+id = "run"
+
+[environment]
+kind = "freecad"
+
+[needs]
+freecad = true
+chromium = false
+network = false
+
+[[cli]]
+name = "probe"
+summary = "Check the FreeCAD in use: its version, its Python and its modules."

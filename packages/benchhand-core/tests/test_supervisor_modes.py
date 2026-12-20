@@ -32,6 +32,14 @@ PRINTER = (
     "import os, sys; "
     "open(sys.argv[1], 'w').write('\\n'.join(sorted(n for n in os.environ if n != '__CF_USER_TEXT_ENCODING')))"
 )
+# A command that publishes its pid to a file a test reads once the file exists: it writes a temp file and renames it,
+# so the reader sees the whole pid or no file (an `open(..., 'w')` shows an empty file before the write).
+PUBLISH_PID = (
+    "def publish(path):\n"
+    "    with open(path + '.tmp', 'w') as out:\n"
+    "        out.write(str(os.getpid()))\n"
+    "    os.replace(path + '.tmp', path)\n"
+)
 PATH_ONLY = {"PATH": os.environ.get("PATH", "/usr/bin:/bin")}
 
 
@@ -142,15 +150,13 @@ OWNER = textwrap.dedent("""
     print("running", flush=True)
     sys.stdin.read()
 """)
-# Writes its pid to the file argv[2] whole: a reader that sees the file sees all of it.
-WRITE_PID = (
-    "open(sys.argv[2] + '.tmp', 'w').write(str(os.getpid())); os.replace(sys.argv[2] + '.tmp', sys.argv[2])"
-)
 # The command: records that it runs, and on TERM records that it cleaned up and exits.
 COMMAND = (
-    "import os, signal, sys, time; "
-    "signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[1], 'w').write('cleaned'), os._exit(0))); "
-    f"{WRITE_PID}; time.sleep(600)"
+    "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
+    "signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[1], 'w').write('cleaned'), os._exit(0)))\n"
+    "publish(sys.argv[2])\n"
+    "time.sleep(600)"
 )
 
 
@@ -196,21 +202,22 @@ PROVIDER_WITH_HELPER = textwrap.dedent("""
     if sys.argv[4] == "exit":
         sys.exit(0)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    Path(sys.argv[5] + ".tmp").write_text(str(os.getpid()))
-    os.replace(sys.argv[5] + ".tmp", sys.argv[5])
+    Path(sys.argv[5]).write_text(str(os.getpid()))
     time.sleep(600)
 """)
 # A helper whose TERM handler needs part of the grace: 0.5 s, then it records that it finished.
 SLOW_CLEANER = (
     "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
     "def term(*_):\n    time.sleep(0.5)\n    open(sys.argv[1], 'w').write('cleaned')\n    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, term)\n"
-    f"{WRITE_PID}\n"
+    "publish(sys.argv[2])\n"
     "time.sleep(600)"
 )
 # A helper that cleans up on its first TERM and gives up on a second one, as many programs do.
 ABORTS_ON_SECOND_TERM = (
     "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
     "terms = []\n"
     "def term(*_):\n"
     "    terms.append(1)\n"
@@ -220,14 +227,15 @@ ABORTS_ON_SECOND_TERM = (
     "    open(sys.argv[1], 'w').write('cleaned')\n"
     "    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, term)\n"
-    f"{WRITE_PID}\n"
+    "publish(sys.argv[2])\n"
     "time.sleep(600)"
 )
 # A helper that ignores TERM.
 DEAF_HELPER = (
     "import os, signal, sys, time\n"
+    f"{PUBLISH_PID}"
     "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-    f"{WRITE_PID}\n"
+    "publish(sys.argv[2])\n"
     "time.sleep(600)"
 )
 

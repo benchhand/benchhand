@@ -45,6 +45,9 @@ CACHE_FAILED = "chain.cache.failed"
 TELEMETRY_FAILED = "chain.telemetry.failed"
 TOOL_FAILED = "chain.tool.failed"
 """A tool body raised (bhn-43ib, lead decision): the call ends with status ``error``."""
+RESULT_ALREADY_CUT = "chain.result.already_cut"
+"""A tool body returned a result that already carries the cut's marks, ``truncated`` or a ``synthetic`` finding, which
+only the chain's own cut and fallback set. The call ends with status ``error``, and none of the result is kept."""
 ARGUMENTS_CHANGED = "chain.arguments_changed"
 """An inbound step changed the validated arguments or input in place, which FR-067 forbids (bhn-gs4g4, lead
 ruling): the call ends with status ``error`` and the body doesn't run."""
