@@ -295,14 +295,13 @@ test-coverage:
 
 # One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
 # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
-# tests/.test_durations. The shards together run exactly the tests `test` runs. Extra arguments go to pytest: the
-# merge queue passes `--maxfail=1`.
-test-shard group splits *pytest-args:
-    uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations {{pytest-args}}
+# tests/.test_durations. The shards together run exactly the tests `test` runs.
+test-shard group splits:
+    uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
-test-shard-no-cov group splits *pytest-args:
-    uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations {{pytest-args}}
+test-shard-no-cov group splits:
+    uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the

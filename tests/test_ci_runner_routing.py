@@ -176,17 +176,11 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
 
 
 @pytest.mark.parametrize(
-    ("heavy", "stops", "recipes"),
-    [
-        ("true", "false", ["test-shard 3 6", "test-fuzz"]),
-        ("false", "false", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
-        # The merge queue stops a shard at its first failed test (bead grp-tmu.7).
-        ("false", "true", ["test-shard-no-cov 3 6 --maxfail=1", "test-fuzz-matrix"]),
-        ("true", "true", ["test-shard 3 6 --maxfail=1", "test-fuzz"]),
-    ],
+    ("heavy", "recipes"),
+    [("true", ["test-shard 3 6", "test-fuzz"]), ("false", ["test-shard-no-cov 3 6", "test-fuzz-matrix"])],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
-    tmp_path: Path, heavy: str, stops: str, recipes: list[str]
+    tmp_path: Path, heavy: str, recipes: list[str]
 ) -> None:
     shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
@@ -203,9 +197,7 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         "HEAVY": heavy,
         "GROUP": "3",
         "SPLITS": "6",
-        "FIRST_FAILURE_STOPS": stops,
     }
-    assert shard["env"]["FIRST_FAILURE_STOPS"] == "${{ github.event_name == 'merge_group' }}"
     for step in (shard, fuzz):
         subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
 
@@ -435,10 +427,11 @@ def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() 
     assert "pipx:reuse" not in mise_toml["tools"]
 
 
-# The merge queue's one retry of a shard an infrastructure failure stopped (bead grp-tmu.7). The job records below
-# have the shape of the Actions jobs API, with the signatures seen in this repository's runs: a shard at its time
-# limit is `cancelled` with its test step `cancelled` (run 50582595564), a lost runner leaves a `failure` with steps
-# never completed (run 50577916650), and a failed test fails its step.
+# The merge queue's one retry of a shard an infrastructure failure stopped before its tests started (bead grp-tmu.7).
+# The job records below have the shape of the Actions jobs API, with the signatures seen in this repository's runs:
+# a shard at its time limit is `cancelled` with the running step `cancelled` (run 50582595564), a lost runner
+# leaves a `failure` with steps never completed (run 50577916650), and a failed test fails its step. `Shard` is the
+# test step; once it has started, a stop can hide a failed test, so it is never retried.
 def shard_job(
     group: int,
     conclusion: str | None = "success",
@@ -446,17 +439,31 @@ def shard_job(
     runner: str = "pool-1",
     status: str = "completed",
 ) -> dict[str, Any]:
+    def step(name: str, status: str, conclusion: str | None) -> dict[str, Any]:
+        return {"name": name, "status": status, "conclusion": conclusion}
+
+    done, skipped = ("completed", "success"), ("completed", "skipped")
     step_sets: dict[str, list[dict[str, Any]]] = {
-        "ok": [{"name": "Shard", "status": "completed", "conclusion": "success"}],
-        "failed": [{"name": "Shard", "status": "completed", "conclusion": "failure"}],
-        "cancelled": [
-            {"name": "Set up", "status": "completed", "conclusion": "success"},
-            {"name": "Shard", "status": "completed", "conclusion": "cancelled"},
+        "ok": [step("Set up", *done), step("Shard 1 of 6", *done)],
+        "failed": [step("Set up", *done), step("Shard 1 of 6", "completed", "failure")],
+        "setup-failed": [step("Set up", "completed", "failure"), step("Shard 1 of 6", *skipped)],
+        # Stopped before the test step.
+        "setup-cancelled": [step("Set up", "completed", "cancelled"), step("Shard 1 of 6", *skipped)],
+        "setup-unfinished": [
+            step("Set up", "in_progress", None),
+            step("Shard 1 of 6", "pending", None),
+            step("Complete job", "pending", None),
         ],
-        "unfinished": [
-            {"name": "Set up", "status": "completed", "conclusion": "success"},
-            {"name": "Shard", "status": "in_progress", "conclusion": None},
-            {"name": "Complete job", "status": "pending", "conclusion": None},
+        # Stopped during or after the test step.
+        "test-cancelled": [step("Set up", *done), step("Shard 1 of 6", "completed", "cancelled")],
+        "cleanup-cancelled": [
+            step("Shard 1 of 6", *done),
+            step("Coverage data of this shard", "completed", "cancelled"),
+        ],
+        "test-unfinished": [
+            step("Set up", *done),
+            step("Shard 1 of 6", "in_progress", None),
+            step("Complete job", "pending", None),
         ],
         "none": [],
     }
@@ -469,9 +476,9 @@ def shard_job(
     }
 
 
-TIMEOUT = {"conclusion": "cancelled", "steps": "cancelled"}
-TIMED_OUT = {"conclusion": "timed_out", "steps": "cancelled"}
-LOST = {"conclusion": "failure", "steps": "unfinished"}
+TIMEOUT = {"conclusion": "cancelled", "steps": "setup-cancelled"}
+TIMED_OUT = {"conclusion": "timed_out", "steps": "setup-cancelled"}
+LOST = {"conclusion": "failure", "steps": "setup-unfinished"}
 NO_RUNNER = {"conclusion": "failure", "steps": "none", "runner": ""}
 FAILED_TEST = {"conclusion": "failure", "steps": "failed"}
 
@@ -515,9 +522,7 @@ def first_run(**stopped: dict[str, Any]) -> list[dict[str, Any]]:
         (first_run(g6=NO_RUNNER), [6]),
         (first_run(g6={**NO_RUNNER, "conclusion": "cancelled"}), [6]),
         (first_run(g1=TIMEOUT, g3=LOST, g5=NO_RUNNER), [1, 3, 5]),
-        # An explicit `timed_out`, also when it hit the limit before the test step started.
         (first_run(g5=TIMED_OUT), [5]),
-        (first_run(g5={"conclusion": "timed_out", "steps": "none"}), [5]),
         (first_run(g5={"conclusion": "timed_out", "steps": "none", "runner": ""}), [5]),
     ],
 )
@@ -537,8 +542,20 @@ def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
         # A failed test is never retried, and it fails the group whatever the other shards did.
         (first_run(g3=FAILED_TEST), "failed a step"),
         (first_run(g3=FAILED_TEST, g4=TIMEOUT), "failed a step"),
+        (first_run(g3={"conclusion": "failure", "steps": "setup-failed"}), "failed a step"),
+        # Once the test step started, a stop can hide a failed test: a time limit during or after the tests, and a
+        # runner lost during them, are never retried. A sibling cancelled beside a failed shard isn't either.
+        (first_run(g4={"conclusion": "cancelled", "steps": "test-cancelled"}), "failed a step"),
+        (first_run(g4={"conclusion": "timed_out", "steps": "test-cancelled"}), "failed a step"),
+        (first_run(g4={"conclusion": "cancelled", "steps": "cleanup-cancelled"}), "failed a step"),
+        (first_run(g4={"conclusion": "failure", "steps": "test-unfinished"}), "failed a step"),
+        (
+            first_run(g3=FAILED_TEST, g4={"conclusion": "cancelled", "steps": "test-cancelled"}),
+            "failed a step",
+        ),
         # A failure that matches no infrastructure signature counts as a failed step.
         (first_run(g2={"conclusion": "failure", "steps": "ok"}), "failed a step"),
+        (first_run(g2={"conclusion": "timed_out", "steps": "none"}), "failed a step"),
         (first_run(g2={"conclusion": "failure", "steps": "none"}), "failed a step"),
         (first_run(g2={"conclusion": "cancelled", "steps": "ok"}), "failed a step"),
         # A record that never completed, or a skipped one, is no evidence of a runner wait.

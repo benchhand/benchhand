@@ -313,18 +313,11 @@ jobs:
           HEAVY: ${{ needs.changes.outputs.heavy }}
           GROUP: ${{ matrix.group }}
           SPLITS: ${{ matrix.splits }}
-          # In the merge queue the shard stops at its first failed test, so a failed test fails this step before a
-          # lost runner or the time limit can stop it, and `test-retry-plan` never retries a failed step.
-          FIRST_FAILURE_STOPS: ${{ github.event_name == 'merge_group' }}
         run: |
-          stop=()
-          if [ "$FIRST_FAILURE_STOPS" = true ]; then
-            stop=(--maxfail=1)
-          fi
           if [ "$HEAVY" = true ]; then
-            just test-shard "$GROUP" "$SPLITS" "${stop[@]}"
+            just test-shard "$GROUP" "$SPLITS"
           else
-            just test-shard-no-cov "$GROUP" "$SPLITS" "${stop[@]}"
+            just test-shard-no-cov "$GROUP" "$SPLITS"
           fi
       - name: Coverage data of this shard
         if: needs.changes.outputs.heavy == 'true'
@@ -336,20 +329,22 @@ jobs:
           # The window GitHub allows for re-running failed jobs: a rerun of `check` alone needs these files.
           retention-days: 30
 
-  # One retry, in the merge queue only, of the shards an infrastructure failure stopped (owner, bead grp-tmu.7). The
-  # queue ejects a group as soon as its required `check` fails, and a shard that lost its runner or hit its time
-  # limit can't rerun itself, so this job looks at the shards once they have all finished, before `check` reports.
-  # It reads this run's jobs (the latest attempt of each) and sorts every shard that did not pass into one class:
-  # - `hard`: a step failed, which covers a failed test and a failed setup step. Never retried. In the merge queue
-  #   a shard stops at its first failed test (`--maxfail=1`), so a failed test fails the step and can't be hidden
-  #   by a later time limit or runner loss.
-  # - `timeout`: the job hit its time limit: `timed_out` with a runner, or `cancelled` with a step `cancelled` in a
-  #   run that is not itself cancelled.
-  # - `lost`: the runner stopped reporting ("The self-hosted runner ... lost communication"): the job failed with
-  #   a runner name and with steps left unfinished.
+  # One retry, in the merge queue only, of the shards an infrastructure failure stopped before their tests started
+  # (owner, bead grp-tmu.7). The queue ejects a group as soon as its required `check` fails, and a shard that lost
+  # its runner or hit its time limit can't rerun itself, so this job looks at the shards once they have all
+  # finished, before `check` reports. It reads this run's jobs (the latest attempt of each) and sorts every shard
+  # that did not pass into one class:
+  # - `timeout`: the job hit its time limit (`timed_out`, or `cancelled` with a step `cancelled` in a run that is
+  #   not itself cancelled) before the test step started.
+  # - `lost`: the runner stopped reporting ("The self-hosted runner ... lost communication") before the test step
+  #   started: the job failed with a runner name and with steps left unfinished.
   # - `no-runner`: the job ended waiting for a runner, with no runner name and no steps.
-  # A job that is not `completed`, or fits none of these, counts as `hard`. The retry runs only when every shard that did not pass is
-  # `timeout`, `lost` or `no-runner`: one `hard` shard fails the group anyway, so a retry would only spend runners.
+  # - `hard`: everything else. A step failed, the test step started, or the record is not `completed` or fits no
+  #   class above. Never retried.
+  # Once pytest has started, a failed test can hide behind a hung test, a time limit or a runner loss (xdist waits
+  # for its busy workers, and an interrupted run writes no report), so a stop during or after the test step is
+  # `hard`: a runner lost mid-tests fails the group rather than risk retrying a failed test. The retry runs only
+  # when every shard that did not pass is `timeout`, `lost` or `no-runner`.
   # `actions: read` is the only grant, to list the jobs; the selectors' App can read the pool's runners only.
   test-retry-plan:
     needs: [changes, test-shard]
@@ -369,7 +364,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
         run: gh api --paginate "repos/$REPO/actions/runs/$RUN_ID/jobs?filter=latest&per_page=100" --jq '.jobs[]' > "$RUNNER_TEMP/jobs.jsonl"
       - id: classify
-        name: Retry the shards only when every one that did not pass stopped on its runner or its time limit
+        name: Retry the shards only when every one that did not pass stopped before its tests started
         env:
           JOBS_FILE: ${{ runner.temp }}/jobs.jsonl
           SPLITS: ${{ needs.changes.outputs.splits }}
@@ -379,12 +374,17 @@ jobs:
           classes=$(jq -rs --arg n "$SPLITS" '
             [.[] | (.name | capture("^tests \\((?<g>[0-9]+)/(?<n>[0-9]+)\\)$")? ) as $m | select($m and $m.n == $n)
               | (.steps // []) as $s | (.runner_name // "") as $runner
+              # The test step never started: it is still pending or queued, or it was skipped.
+              | ([$s[] | select(.name | startswith("Shard "))] | first) as $t
+              | ($t != null and ($t.status != "completed" and $t.status != "in_progress" or $t.conclusion == "skipped"))
+                as $before
               | {group: ($m.g | tonumber), class: (
                   if .status == "completed" and .conclusion == "success" then "pass"
                   elif .status != "completed" or any($s[]; .conclusion == "failure") then "hard"
-                  elif .conclusion == "timed_out" and $runner != "" then "timeout"
-                  elif .conclusion == "cancelled" and any($s[]; .conclusion == "cancelled") then "timeout"
-                  elif .conclusion == "failure" and $runner != "" and any($s[]; .status != "completed") then "lost"
+                  elif .conclusion == "timed_out" and $runner != "" and $before then "timeout"
+                  elif .conclusion == "cancelled" and any($s[]; .conclusion == "cancelled") and $before then "timeout"
+                  elif .conclusion == "failure" and $runner != "" and any($s[]; .status != "completed") and $before
+                  then "lost"
                   elif (.conclusion | IN("failure", "cancelled", "timed_out")) and $runner == "" and ($s | length) == 0
                   then "no-runner"
                   else "hard" end)}]
@@ -395,7 +395,7 @@ jobs:
           if [ "$(awk '{print $1}' <<<"$classes" | paste -sd, -)" != "$(seq -s, 1 "$SPLITS")" ]; then
             echo "::error::expected one job for each of the $SPLITS shards; no retry"
           elif grep -q ' hard$' <<<"$classes"; then
-            echo "::error::a shard failed a step; no retry"
+            echo "::error::a shard failed a step or stopped after its tests started; no retry"
           elif [ -z "$groups" ]; then
             echo "::error::every shard passed, yet the matrix did not; no retry"
           else
