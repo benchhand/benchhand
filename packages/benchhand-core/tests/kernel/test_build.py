@@ -23,6 +23,8 @@ from benchhand_core.kernel import build
 from benchhand_core.kernel.build import ChosenEnvironment, Plan, Refused
 from benchhand_core.kernel.header import TargetEnvironment
 from benchhand_core.providers.environments.lock import parse_resolved_set
+from benchhand_core.record import store
+from benchhand_core.storage.hashing import snapshot
 from record_support import convert
 
 REPOSITORY = Path(__file__).resolve().parents[4]
@@ -284,3 +286,30 @@ def test_the_checks_run_on_every_build_of_an_unchanged_record_so_a_key_hit_never
 
     assert _codes(result) == ["kernel.header_incompatible"]
     assert len(dispatch.plans) == 1
+
+
+def test_a_part_saved_as_bought_and_restored_during_the_preflight_is_planned_from_the_bytes_hashed(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review P0, ADR-0026: an editor saves ``LMP-0003`` as bought while the preflight reads the record, and undoes
+    the save before the read ends. The plan is made of the bytes its inputs name: every made part of the record
+    those hashes describe is planned, so a build-all order can't publish fewer parts than the record it seals."""
+    part = project / "design" / "parts" / "LMP-0003" / "part.yaml"
+    saved = part.read_bytes()
+    assert b"make_buy: make" in saved
+    read_parts = store._Reader.parts
+
+    def edited_while_read(reader: Any) -> None:
+        part.write_bytes(saved.replace(b"make_buy: make", b"make_buy: buy"))
+        try:
+            read_parts(reader)
+        finally:
+            part.write_bytes(saved)
+
+    monkeypatch.setattr(store._Reader, "parts", edited_while_read)
+
+    plan = build.prepare(project, LockEnvironments())
+
+    assert isinstance(plan, Plan)
+    assert dict(plan.inputs) == snapshot(project)
+    assert [each.pn for each in plan.parts] == MADE

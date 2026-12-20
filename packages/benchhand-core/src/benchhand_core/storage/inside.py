@@ -7,7 +7,8 @@ ADR-0026 decision 2).
 
 `inside` resolves a path below an allowed root and refuses one that resolves outside it. `read_regular` reads a
 regular file up to a cap and refuses anything else, so a FIFO can't hang a read and a huge file can't exhaust
-memory. `sha256_regular` digests a regular file by streaming it, for cited files with no size limit. Each caller
+memory. `sha256_regular` digests a regular file by streaming it, for cited files with no size limit, and
+`copy_regular` copies one while it digests it, so the copy holds exactly the bytes hashed. Each caller
 passes its own root and cap. Neither makes a link, owner, mode or identity check: a link that
 resolves inside the root is followed (ADR-0026). `read_regular_below` reads a path already resolved below a real
 folder, opening each component from the one before it with no link followed, so a component swapped for a link
@@ -23,7 +24,9 @@ import errno
 import hashlib
 import os
 import stat
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from io import BufferedIOBase
 from pathlib import Path
 
 from benchhand_core.storage.observed import note_bytes, note_digest
@@ -220,3 +223,35 @@ def sha256_regular(path: Path) -> str:
         return digest
     finally:
         os.close(fd)
+
+
+@contextmanager
+def _regular_source(path: Path) -> Iterator[BufferedIOBase]:
+    """A handle on the regular file `path`, as `sha256_regular` opens it: through the served opener when one is
+    installed, else opened here with the leaf's type checked again once it is open."""
+    _refuse_special(os.stat(path).st_mode, path)
+    opener = served_opener()
+    if opener is not None:
+        with opener(path) as handle:
+            yield handle
+        return
+    fd = os.open(path, _READ)
+    try:
+        _refuse_special(os.fstat(fd).st_mode, path)
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            yield stream
+    finally:
+        os.close(fd)
+
+
+def copy_regular(path: Path, target: Path) -> str:
+    """Copy the regular file `path` to the new file `target`, streamed so memory stays bounded, and give the sha256
+    of the bytes copied: the file is read once, so the copy holds exactly the bytes the digest names. Refusals as
+    `sha256_regular`'s; a `target` that exists gives `FileExistsError`."""
+    digest = hashlib.sha256()
+    with _regular_source(path) as source, target.open("xb") as copy:
+        while chunk := source.read(_CHUNK):
+            digest.update(chunk)
+            copy.write(chunk)
+    note_digest(path, digest.hexdigest())
+    return digest.hexdigest()

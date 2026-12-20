@@ -33,6 +33,7 @@ the plan's findings.
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -52,9 +53,9 @@ from benchhand_core.record.finding import error
 from benchhand_core.record.model import Assembly, as_json
 from benchhand_core.record.rules import assembly as assembly_rules
 from benchhand_core.record.rules import completeness, nesting
-from benchhand_core.record.store import RecordRead, read_record
-from benchhand_core.storage.hashing import PATH_REFUSED, TreeRefusedError, snapshot
-from benchhand_core.storage.record_changes import RecordChangedError, compare_record
+from benchhand_core.record.store import RecordRead, read_consistent, read_pass
+from benchhand_core.storage.hashing import PATH_REFUSED, TreeRefusedError, copy_snapshot
+from benchhand_core.storage.observed import observing
 
 MODEL_FILE = "model.py"
 RECORD_TOO_LARGE = "record.too_large"
@@ -219,52 +220,65 @@ def _header_findings(
     return parts, found
 
 
-def _hashes(root: Path) -> dict[str, str] | Finding:
-    """The sha256 of each record file below ``design/``, or the finding of why the tree couldn't be hashed."""
+@dataclass(frozen=True)
+class _Taken:
+    """One pass of the preflight's read: the private copy of ``design/`` it made, the sha256 of each file it
+    copied, and the record read from that copy."""
+
+    copy: Path
+    inputs: dict[str, str]
+    read: RecordRead
+
+
+def _unobserved(path: Path, sha256: str) -> None:
+    """The observer of the copy's reads: the copy is private, and the record files it holds were noted, with the
+    digests of the bytes copied, as they were copied."""
+    del path, sha256
+
+
+def _take(root: Path, scratch: Path) -> _Taken | Finding:
+    """Copy ``design/`` into a fresh folder below ``scratch``, each file read once and hashed from the bytes
+    copied, and read the record from that copy; or the finding of why the tree couldn't be copied. The record the
+    plan is made of is then exactly the bytes its inputs name, an edit undone during the read included."""
+    copy = Path(tempfile.mkdtemp(dir=scratch))
     try:
-        return snapshot(root)
+        inputs = copy_snapshot(root, copy)
     except TreeRefusedError as refused:
         return refused.finding
     except OSError as failure:
         return error(
             PATH_REFUSED, documents.DESIGN, f"{documents.DESIGN} couldn't be hashed: {failure.strerror}"
         )
+    with observing(_unobserved):
+        return _Taken(copy, inputs, read_pass(copy))
 
 
-def _coherent(root: Path, before: dict[str, str] | Finding) -> dict[str, str] | Refused:
-    """The record's hashes when ``design/`` hashes the same after the read as before it, so the plan and its
-    inputs are of one state of the record; else the refusal (ADR-0026: a concurrent edit refuses, nothing locks)."""
-    after = _hashes(root)
-    if isinstance(after, Finding):
-        return Refused((after,))
-    if isinstance(before, Finding):
-        return Refused((before,))
-    if before != after:
-        return Refused((RecordChangedError(compare_record(before, after)).finding(),))
-    return after
+def _checked(taken: _Taken, environments: Environments, kernel: KernelName | None) -> Plan | Refused:
+    read = taken.read
+    if budget := _budget(read):
+        return Refused(tuple(budget))
+    blocked = _completeness(read)
+    with observing(_unobserved):
+        parts, headers = _header_findings(taken.copy, read, environments, kernel)
+    refused = [*blocked, *headers]
+    if any(_is_blocking(each) for each in refused):
+        return Refused(tuple(refused))
+    return Plan(tuple(parts), header.group_by_kernel(parts), taken.inputs, tuple(refused))
 
 
 def prepare(root: Path, environments: Environments, *, kernel: KernelName | None = None) -> Plan | Refused:
     """The checks before dispatch, on the record of the project at ``root``. ``kernel``, when the call names one,
-    must be the kernel of every part's header. Reads the record once, hashing ``design/`` before and after the
-    read: the plan's ``inputs`` are those hashes, and a record that changed during the read is refused with
-    ``version.record_changed``. Starts nothing."""
-    before = _hashes(root)
-    read = read_record(root)
-    transaction = [each for each in read.errors if isinstance(each, RecordTransactionError)]
-    if transaction:
-        return Refused(tuple(finding for each in transaction for finding in each.findings()))
-    if budget := _budget(read):
-        return Refused(tuple(budget))
-    blocked = _completeness(read)
-    parts, headers = _header_findings(root, read, environments, kernel)
-    refused = [*blocked, *headers]
-    if any(_is_blocking(each) for each in refused):
-        return Refused(tuple(refused))
-    inputs = _coherent(root, before)
-    if isinstance(inputs, Refused):
-        return inputs
-    return Plan(tuple(parts), header.group_by_kernel(parts), inputs, tuple(refused))
+    must be the kernel of every part's header. Copies ``design/`` once into a private folder, hashing each file
+    from the bytes copied, and reads the record and the headers from that copy alone, all of one committed state
+    of the transaction (FR-081): the plan's ``inputs`` are the digests of exactly the bytes the checks parsed. A
+    tree that can't be hashed is refused with ``storage.path_refused``. Starts nothing."""
+    with tempfile.TemporaryDirectory(prefix="benchhand-preflight-") as scratch:
+        taken = read_consistent(root, lambda: _take(root, Path(scratch)))
+        if isinstance(taken, RecordTransactionError):
+            return Refused(tuple(taken.findings()))
+        if isinstance(taken, Finding):
+            return Refused((taken,))
+        return _checked(taken, environments, kernel)
 
 
 def build[T](

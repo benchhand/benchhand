@@ -8,7 +8,9 @@ FR-018, FR-063).
 `snapshot` walks a record tree such as `design/` with plain pathlib and maps every file's path below the tree to
 its sha256. Each file is read and hashed in full through `hashlib.file_digest` (`storage.inside.sha256_regular`):
 no size, mtime or inode memo stands in for its bytes. `tree_sha256` is the sha256 of that map's canonical JSON,
-so the same files give the same hash wherever the tree lies.
+so the same files give the same hash wherever the tree lies. `copy_snapshot` is `snapshot` of a private copy it
+makes as it walks: each file is read once, copied and hashed from the same bytes, so a reader of the copy parses
+exactly the bytes its digests name.
 
 Junk is skipped by `record.ignore.JUNK_PATTERNS` alone, never by git, a `.gitignore` or the user's global
 excludes, so the same record gives the same snapshot in and outside git (FR-017). A junk folder hides everything
@@ -29,14 +31,20 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.record.ignore import is_junk
-from benchhand_core.storage.inside import NotRegularFileError, PathOutsideRootError, inside, sha256_regular
+from benchhand_core.storage.inside import (
+    NotRegularFileError,
+    PathOutsideRootError,
+    copy_regular,
+    inside,
+    sha256_regular,
+)
 
 PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
 
@@ -106,10 +114,14 @@ def _digest(top: Path, tree: str, relative: Path) -> str:
         raise _refused(f"{tree}/{relative.as_posix()}", "is not a regular file or folder") from None
 
 
-def _walk(top: Path, tree: str) -> Iterator[Path]:
-    """Each record file's path below the tree root `top`, folder by folder in sorted order; junk skipped."""
+def _walk(top: Path, tree: str, on_folder: Callable[[Path], None] | None = None) -> Iterator[Path]:
+    """Each record file's path below the tree root `top`, folder by folder in sorted order; junk skipped.
+    `on_folder`, when given, is called with each kept folder's path below `top`, the root's included, before the
+    files in it."""
     for folder, folders, names in top.walk(on_error=_raise):
         below = folder.relative_to(top)
+        if on_folder is not None:
+            on_folder(below)
         folders[:] = sorted(name for name in folders if _kept(top, tree, below / name))
         for name in names:
             if _kept(top, tree, below / name):
@@ -121,6 +133,28 @@ def snapshot(project: Path, tree: str = "design") -> dict[str, str]:
     junk skipped. Raises `TreeRefusedError` for a link or a non-regular file."""
     top = _root(project, tree)
     files = {relative.as_posix(): _digest(top, tree, relative) for relative in _walk(top, tree)}
+    return dict(sorted(files.items()))
+
+
+def _copied(top: Path, tree: str, relative: Path, copy: Path) -> str:
+    try:
+        return copy_regular(top / relative, copy / relative)
+    except NotRegularFileError:
+        raise _refused(f"{tree}/{relative.as_posix()}", "is not a regular file or folder") from None
+
+
+def copy_snapshot(project: Path, target: Path, tree: str = "design") -> dict[str, str]:
+    """`snapshot(project, tree)` of the bytes copied to `target`/`tree`: every kept folder and record file below
+    `project`/`tree` is copied there, each file read once and hashed from the bytes copied, so the copy holds
+    exactly the bytes its digests name. Junk is neither copied nor hashed; the refusals are `snapshot`'s. `target`
+    is a folder that holds no `tree` yet."""
+    top = _root(project, tree)
+    copy = target.joinpath(*PurePosixPath(tree).parts)
+
+    def made(below: Path) -> None:
+        (copy / below).mkdir(parents=True, exist_ok=below == Path())
+
+    files = {relative.as_posix(): _copied(top, tree, relative, copy) for relative in _walk(top, tree, made)}
     return dict(sorted(files.items()))
 
 
