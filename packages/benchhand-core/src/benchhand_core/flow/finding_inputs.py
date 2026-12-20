@@ -8,10 +8,12 @@
 `Replay.fingerprint` (`tools/replay/phase_replay/replay.py`, the oracle): the sha256 of the sealed version's view of
 the finding's subject and of its run's own inputs. A finding on a part reads that part's `source_sha256` from the
 sealed manifest. A finding on an assembly operation reads the operation as the version's sealed record holds it,
-with the sealed `source_sha256` of each part it names, `part` and `into`, each resolved to one occurrence as the
-assembly checker resolves it (`Inventory.resolve`): an `@` name an explicit occurrence, a bare PN its one
-occurrence. An operation that names a sub-build, or a part that doesn't resolve, has no digest: the sealed record
-states no inputs it could be checked against, so its count is absent.
+with the sealed `source_sha256` of each part it names, `part`, `into` and each entry of `closes`, as the assembly
+checker resolves them, each resolved to one occurrence (`Inventory.resolve`): an `@` name an explicit occurrence, a
+bare PN its one occurrence. An operation that names a sub-build, or a part that doesn't resolve, has no digest: the
+sealed record states no inputs it could be checked against, so its count is absent. A subject that names both a PN
+and an operation is judged on the operation, and has no digest unless the operation names that PN, never on the PN
+alone (lead ruling 3 on review fix7 of PR #782).
 
 Any other subject, or an operation the sealed record's operation list doesn't hold, depends on the whole design,
 and nothing sealed states which of its files the run read: the staged build's `inputs` are every record file,
@@ -33,7 +35,9 @@ unchanged rerun nor as another attempt.
 run: the version's verified packets still count, a pass among them ending its run's attempts, and a finding whose
 attempts rest on the stale run has no count until that run ends them on a version that reads. A stale version gets
 no counts of its own, as `version_findings` gives it no findings. `read_history` gives no history when the
-project's labels can't all be listed, so no count spans a version it can't see.
+project's labels can't all be listed, so no count spans a version it can't see, and a listed label whose version
+doesn't read, such as a claim whose manifest is gone, stays in the history with no run read, so no count spans it
+either (lead ruling 2 on review fix7 of PR #782).
 """
 
 from __future__ import annotations
@@ -48,7 +52,7 @@ from typing import Any
 
 from benchhand_contracts.models.record.common_schema import Outcome
 
-from benchhand_core.flow.activation import SealedVersion, read_sealed_version
+from benchhand_core.flow.activation import SealedVersion, read_sealed_version, sealed_refusal, sealed_version
 from benchhand_core.flow.routing import (
     AttemptCounter,
     FindingKey,
@@ -56,12 +60,13 @@ from benchhand_core.flow.routing import (
     FindingRef,
     VersionObservation,
 )
-from benchhand_core.record.evidence.built import Packet
+from benchhand_core.record.evidence.built import BundleKind, Packet
 from benchhand_core.record.impact.sides import NoSide, Side, version_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.record.rules.assembly import Occurrence
 from benchhand_core.storage.labels import taken_labels
 from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.parts import NOT_SEALED
 
 __all__ = [
     "Assembly",
@@ -81,7 +86,7 @@ inputs instead; a finding on the whole design reads none of them."""
 @dataclass(frozen=True)
 class Assembly:
     """A sealed record's assembly operations by id, as its file states them, and `resolve`, which gives the PN of
-    the one occurrence a name of an operation's `part` or `into` resolves to, as the assembly checker resolves it
+    the one occurrence a name of an operation's `part`, `into` or `closes` resolves to, as the assembly checker resolves it
     (`Inventory.resolve`); None for a name that resolves to none, a sub-build's id among them."""
 
     operations: Mapping[str, Mapping[str, Any]]
@@ -124,17 +129,30 @@ def _part_inputs(seal: Seal, pn: str) -> Any:
     return _UNKNOWN if sha is None else {"part": sha}
 
 
+def _operation_names(operation: Mapping[str, Any]) -> list[str] | None:
+    """Every part reference `operation` names, as the assembly checker resolves them (`assembly_steps._resolved`):
+    `part`, `into` and each entry of `closes`; None when `closes` isn't a list of names."""
+    names = [str(operation[key]) for key in ("part", "into") if operation.get(key) is not None]
+    closes = operation.get("closes") or []
+    if not isinstance(closes, list):
+        return None
+    return names + [str(name) for name in closes]
+
+
 def _operation_inputs(seal: Seal, operation: str) -> Any:
     """The operation as the sealed record states it and the sha256 of the parts it names, None when the sealed
     record's operation list holds no such operation, and `_UNKNOWN` when the parts or the record don't read, its
-    operations are unknown, or a name it holds doesn't resolve to a part with a sealed source sha256."""
+    operations are unknown, or a name it holds, `closes` among them, doesn't resolve to a part with a sealed source
+    sha256."""
     assembly = seal.assembly()
     if assembly is None or seal.parts is None:
         return _UNKNOWN
     found = assembly.operations.get(operation)
     if found is None:
         return None
-    names = [str(found[key]) for key in ("part", "into") if found.get(key) is not None]
+    names = _operation_names(found)
+    if names is None:
+        return _UNKNOWN
     pns = [assembly.resolve(name) for name in names]
     shas = {pn: seal.parts.get(pn) for pn in pns if pn is not None}
     if None in pns or None in shas.values():
@@ -143,12 +161,18 @@ def _operation_inputs(seal: Seal, operation: str) -> Any:
 
 
 def _subject_inputs(seal: Seal, subject: Mapping[str, Any]) -> Any:
-    """What the subject depends on in the seal: its part's or its operation's sealed inputs, None for the whole
-    design, of which nothing sealed states what the run read, and `_UNKNOWN` when they can't be read."""
-    if subject.get("PN") is not None:
-        return _part_inputs(seal, str(subject["PN"]))
+    """What the subject depends on in the seal: its operation's or its part's sealed inputs, None for the whole
+    design, of which nothing sealed states what the run read, and `_UNKNOWN` when they can't be read. A subject that
+    names an operation and a PN is judged on the operation, and has no digest unless the operation names that PN
+    and its inputs read, never on the PN alone."""
+    pn = subject.get("PN")
     if subject.get("assembly_operation") is not None:
-        return _operation_inputs(seal, str(subject["assembly_operation"]))
+        inputs = _operation_inputs(seal, str(subject["assembly_operation"]))
+        if pn is None or (isinstance(inputs, dict) and str(pn) in inputs["parts"]):
+            return inputs
+        return _UNKNOWN
+    if pn is not None:
+        return _part_inputs(seal, str(pn))
     return None
 
 
@@ -280,12 +304,24 @@ def _sealed_assembly(side: Side) -> Assembly | None:
     return Assembly({op.id: as_json(op) for op in listed}, resolve)
 
 
+def _unread_version(root: Path, record: Record, label: str, *, legacy_record: bool) -> SealedVersion | None:
+    """What the history holds for `label`, which the project lists but whose version doesn't read as the gates read
+    one: None only when spec 003's reader confirms no version is sealed under it (`version.not_sealed`); else, as
+    for a claim whose manifest is gone, a version none of whose runs read, so no count spans it."""
+    refused = sealed_refusal(root, record, label, legacy_record=legacy_record)
+    if refused and all(found.code == NOT_SEALED for found in refused):
+        return None
+    return sealed_version(label, None, (), frozenset(BundleKind))
+
+
 def read_history(
     root: Path, record: Record, sealed: Mapping[str, SealedVersion], *, legacy_record: bool = False
 ) -> dict[str, SealedVersion] | None:
     """Every sealed version of the project at `root`, by label: `sealed` as given, and each other label the project
-    holds read as the gates read one. A label that holds no sealed version is left out. None when the labels can't
-    all be listed, even after some were, so no count spans a version that can't be seen."""
+    holds read as the gates read one. Only a label that spec 003's reader confirms holds no sealed version is left
+    out; one that is listed but doesn't read, such as a claim whose manifest is gone, stays in with no run read
+    (`_unread_version`), so no count spans it. None when the labels can't all be listed, even after some were, so
+    no count spans a version that can't be seen."""
     try:
         labels = set(taken_labels(ProjectLayout(root, legacy_record=legacy_record)))
     except OSError:
@@ -293,6 +329,8 @@ def read_history(
     history = dict(sealed)
     for label in sorted(labels - sealed.keys()):
         found = read_sealed_version(root, record, label, legacy_record=legacy_record)
+        if found is None:
+            found = _unread_version(root, record, label, legacy_record=legacy_record)
         if found is not None:
             history[label] = found
     return history

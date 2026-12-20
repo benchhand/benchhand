@@ -22,7 +22,8 @@ the attempts of later versions (`finding_inputs`). A version whose bundles all r
 
 `attempts` is given by the caller, who counts the runs on changed inputs over every sealed version
 (`finding_inputs.attempts_by_version`, FR-070); a finding it has no count for, such as one whose count rests on a
-stale bundle of its run, keeps `attempts` absent and never escalates.
+stale bundle of its run, keeps `attempts` absent, and goes to chat for the owner when it is open and failing or
+unknown, as one at K attempts does. The caller carries `RoutedFindings.escalated` into the next actions.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from benchhand_contracts.models.record.manufacturing_findings_schema import (
 )
 
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.routing import FindingRef, route_findings
+from benchhand_core.flow.routing import FindingRef, RoutedFindings, route_findings
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.model import Decision, Record, cites_approval
 
@@ -116,17 +117,18 @@ def version_findings(
     packets: Mapping[str, Sequence[Packet]],
     replacements: Mapping[str, Set[str]],
     attempts: Mapping[str, Mapping[FindingRef, int]],
-) -> dict[str, VersionFindings]:
-    """The routed findings of each version in `packets`, by label: the packets of each version whose check
-    bundles all read. `replacements` holds, by label, the ledger entry ids the evidence assessor takes as
-    replacement evidence on that version; a label it lacks has none. `attempts` holds, by label, each finding's
-    attempts by `finding_ref`; a label or a finding it lacks has none."""
+) -> dict[str, RoutedFindings]:
+    """The routed findings of each version in `packets`, by label, with the ones that go to chat for the owner
+    (`RoutedFindings.escalated`): the packets of each version whose check bundles all read. `replacements` holds,
+    by label, the ledger entry ids the evidence assessor takes as replacement evidence on that version; a label it
+    lacks has none. `attempts` holds, by label, each finding's attempts by `finding_ref`; a label or a finding it
+    lacks has none, and an open failing or unknown one goes to chat (`routing.route_findings`)."""
     found = _dispositions(record)
     return {
         label: route_findings(
             flow,
             _read(found, (record.decisions, replacements.get(label, frozenset())), given),
             attempts.get(label, {}),
-        ).findings
+        )
         for label, given in packets.items()
     }

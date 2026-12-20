@@ -342,13 +342,16 @@ def test_only_an_open_failing_or_unknown_finding_escalates(
     assert routed.findings.items[0].attempts == 5
 
 
-def test_a_finding_without_counted_attempts_keeps_them_absent_and_stays_routed(hybrid: Flow) -> None:
+def test_a_finding_without_counted_attempts_keeps_them_absent_stays_routed_and_goes_to_chat(
+    hybrid: Flow,
+) -> None:
+    # Lead ruling 1 on review fix7 of PR #782: a count that can't be established escalates, as one at K does.
     found = _facts("process.fdm.overhang", outcome=Outcome.fail)
     other = _facts(bundle=".benchhand/sealed/checks/v3/assembly-access")
     routed = route_findings(hybrid, VersionFindings(items=[found, other]), {finding_ref(other): 9})
     first, second = routed.findings.items
     assert (first.activity, first.attempts) == ("parts/cad-dfm-reviewer", None)
-    assert routed.escalated == (second,)
+    assert routed.escalated == (first, second)
 
 
 def test_the_routed_findings_meet_the_published_activation_schema(hybrid: Flow) -> None:

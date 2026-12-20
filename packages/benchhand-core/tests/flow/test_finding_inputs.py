@@ -35,6 +35,7 @@ _GEOMETRY, _OTHER_GEOMETRY = "c" * 64, "d" * 64
 _OPERATION = {"id": "fit-arm", "kind": "press_fit", "part": "@arm", "into": _OTHER}
 _RESOLVED = {"@arm": _PART, _OTHER: _OTHER}
 _DEPENDENCIES = {"geometry": _GEOMETRY, "assembly_yaml": "e" * 64}
+_INSTALL = {"id": "arm_install", "kind": "place", "part": "arm_sub", "into": _OTHER}
 
 
 def _folder(root: Path) -> str:
@@ -188,6 +189,24 @@ def test_a_change_of_the_runs_own_inputs_changes_the_digest_and_a_whole_record_o
             {"assembly_operation": "fit-arm"},
             id="operation-receiver-not-resolved",
         ),
+        pytest.param(
+            _assembly({"fit-arm": {**_OPERATION, "closes": ["@missing"]}}, _RESOLVED),
+            {"assembly_operation": "fit-arm"},
+            id="operation-closed-part-not-resolved",
+        ),
+        pytest.param(
+            _assembly({"arm_install": _INSTALL}, _RESOLVED),
+            {"PN": _PART, "assembly_operation": "arm_install"},
+            id="part-with-an-unresolved-operation",
+        ),
+        pytest.param(
+            _assembly({"place-arm": {"id": "place-arm", "kind": "place", "part": "@arm"}}, _RESOLVED),
+            {"PN": _OTHER, "assembly_operation": "place-arm"},
+            id="part-the-operation-lacks",
+        ),
+        pytest.param(
+            _seal(), {"PN": _PART, "assembly_operation": "gone"}, id="part-with-a-missing-operation"
+        ),
     ],
 )
 def test_a_digest_that_cannot_be_derived_is_none(seal: Seal, subject: dict[str, Any]) -> None:
@@ -205,7 +224,27 @@ def test_an_operation_that_names_one_part_reads_that_part() -> None:
     assert finding_inputs_sha256(moved, _DEPENDENCIES, {"assembly_operation": "place-arm"}) != before
 
 
-_INSTALL = {"id": "arm_install", "kind": "place", "part": "arm_sub", "into": _OTHER}
+def test_a_part_and_an_operation_that_names_it_read_the_operation() -> None:
+    seal = _seal()
+    operation = finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "fit-arm"})
+
+    assert (
+        finding_inputs_sha256(seal, _DEPENDENCIES, {"PN": _PART, "assembly_operation": "fit-arm"})
+        == operation
+    )
+
+
+def test_a_part_an_operation_closes_is_one_of_its_inputs() -> None:
+    closing = {**_OPERATION, "closes": ["LMP-0003"]}
+    seal = Seal(
+        {_PART: _SHA, _OTHER: _OTHER_SHA, "LMP-0003": "8" * 64},
+        _assembly({"fit-arm": closing}, {**_RESOLVED, "LMP-0003": "LMP-0003"}).assembly,
+    )
+    before = finding_inputs_sha256(seal, _DEPENDENCIES, {"assembly_operation": "fit-arm"})
+    moved = Seal({_PART: _SHA, _OTHER: _OTHER_SHA, "LMP-0003": "9" * 64}, seal.assembly)
+
+    assert before is not None
+    assert finding_inputs_sha256(moved, _DEPENDENCIES, {"assembly_operation": "fit-arm"}) != before
 
 
 def test_an_operation_that_installs_a_sub_build_has_no_digest() -> None:

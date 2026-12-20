@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
@@ -20,6 +21,7 @@ import pytest
 import yaml
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.record.decision_schema import CommitmentKind, GateDecision
 from benchhand_contracts.models.record.product_schema import BasisItem
 from benchhand_core.cel import CelHost, CheckIssue, Evaluation
@@ -47,10 +49,11 @@ from benchhand_core.flow.finding_inputs import attempts_by_version, read_history
 from benchhand_core.flow.item_states import current_item_states
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
-from benchhand_core.flow.routing import finding_ref, route_findings
 from benchhand_core.record.model import Decision
 from benchhand_core.record.selection.refresh import RefreshKind, SelectionRefresh
 from benchhand_core.record.store import render_new_decision
+from benchhand_core.storage.labels import taken_labels, write_label_claim
+from benchhand_core.storage.layout import ProjectLayout
 from record.evidence import conftest as evidence_conftest
 from record.evidence.conftest import build, seal_check, sha256
 from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
@@ -696,23 +699,46 @@ def test_the_attempts_count_every_version_not_only_the_ones_the_call_names(
     assert _attempts(lamp_arm, hybrid_flow, "v3") == 3
 
 
+def _owner_questions(root: Path, flow: LoadedFlow, version: str) -> list[EnvelopeNextAction]:
+    """The next actions the production path gives for a result on `version` that ask the owner about the route
+    finding (`transition.next_actions_for`)."""
+    actions = transition_module.next_actions_for(_state(root, flow), version)
+    return [
+        action
+        for action in actions
+        if action.reason.startswith("Ask the owner in chat about finding route_open")
+    ]
+
+
 def test_a_finding_goes_to_chat_after_k_attempts_on_changed_inputs(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
+    # Lead ruling 1 on review fix7 of PR #782: the owner's question is in the next actions the production path
+    # gives, not only in the routing helper's result.
     _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
     for label in ("v2", "v3"):
         _edit_model(lamp_arm)
         _rerun(lamp_arm, label)
-    _, sealed = _context(lamp_arm, hybrid_flow, "v1", "v2", "v3")
 
-    def routed(label: str) -> tuple[int | None, tuple[str, ...]]:
-        findings = sealed[label].version.findings
-        assert findings is not None
-        counted = {finding_ref(f): f.attempts for f in findings.items if f.attempts is not None}
-        escalated = route_findings(hybrid_flow.flow, findings, counted).escalated
-        return findings.items[0].attempts, tuple(f.id for f in escalated)
+    assert [_attempts(lamp_arm, hybrid_flow, label) for label in ("v1", "v2", "v3")] == [1, 2, 3]
+    assert _owner_questions(lamp_arm, hybrid_flow, "v2") == []
+    (asked,) = _owner_questions(lamp_arm, hybrid_flow, "v3")
+    assert asked.tool == "flow.guide" and asked.needs_user is True
+    assert "on v3: it is still fail after 3 attempts in a row on changed inputs" in asked.reason
 
-    assert [routed(label) for label in ("v1", "v2", "v3")] == [(1, ()), (2, ()), (3, ("route_open",))]
+
+def test_a_finding_whose_count_cannot_be_established_goes_to_chat(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # Lead ruling 1 on review fix7 of PR #782: a sub-build install has no digest, so its count stays absent, and an
+    # absent count asks the owner as one at K does, from the first version on.
+    _install_arm_sub(lamp_arm)
+    _rerun(lamp_arm, "v1", subject={"assembly_operation": "arm_install"})
+
+    assert _attempts(lamp_arm, hybrid_flow, "v1") is None
+    (asked,) = _owner_questions(lamp_arm, hybrid_flow, "v1")
+    assert asked.tool == "flow.guide" and asked.needs_user is True
+    assert "on v1: its attempts in a row can't be counted" in asked.reason
 
 
 def test_a_run_that_passes_ends_the_attempts(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
@@ -1101,6 +1127,68 @@ def test_a_sub_build_install_whose_base_does_not_resolve_is_never_counted(
     assert _attempts(lamp_arm, hybrid_flow, "v3") is None
 
 
+def _close_a_missing_part(root: Path) -> None:
+    """heat_set_base_bushing, which sets LMP-0008 into LMP-0001, also closing `@missing`, which names no
+    occurrence."""
+    path = root / "design/assembly.yaml"
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (operation,) = (op for op in data["operations"] if op["id"] == "heat_set_base_bushing")
+    operation["closes"] = ["@missing"]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+
+def test_an_operation_with_a_part_it_closes_that_does_not_resolve_is_never_counted(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # Lead ruling 3 on review fix7 of PR #782: every part an operation names resolves, each one it closes too. With
+    # `closes: ["@missing"]` a changed source of the part it installs into earns no attempt.
+    subject = {"assembly_operation": "heat_set_base_bushing"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2", subject=subject)
+    assert _attempts(lamp_arm, hybrid_flow, "v2") == 2
+
+    _close_a_missing_part(lamp_arm)
+    _rerun(lamp_arm, "v3", subject=subject)
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v4", subject=subject)
+
+    assert _attempts(lamp_arm, hybrid_flow, "v3") is None
+    assert _attempts(lamp_arm, hybrid_flow, "v4") is None
+
+
+def test_a_finding_on_a_part_and_an_operation_is_judged_on_the_operation(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # Lead ruling 3 on review fix7 of PR #782: a subject that names a known PN and an install that doesn't resolve
+    # has no digest, never the PN's alone; a PN the resolved operation doesn't name has none either.
+    _install_arm_sub(lamp_arm)
+    for label in ("v1", "v2"):
+        _rerun(lamp_arm, label, subject={"PN": "LMP-0001", "assembly_operation": "arm_install"})
+        _edit_model(lamp_arm)
+    for label in ("v3", "v4"):
+        _rerun(lamp_arm, label, subject={"PN": "LMP-0003", "assembly_operation": "heat_set_base_bushing"})
+        _edit_model(lamp_arm)
+
+    assert [_attempts(lamp_arm, hybrid_flow, label) for label in ("v1", "v2", "v3", "v4")] == [None] * 4
+
+
+def test_a_finding_on_a_part_and_an_operation_that_names_it_counts_on_the_operation(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # The bushing LMP-0008 that the operation sets into LMP-0001 is an input too, which the PN alone misses.
+    subject = {"PN": "LMP-0001", "assembly_operation": "heat_set_base_bushing"}
+    _rerun(lamp_arm, "v1", subject=subject)
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2", subject=subject)
+    bushing = lamp_arm / "design/parts/LMP-0008/model.py"
+    bushing.write_text(bushing.read_text(encoding="utf-8") + "\n# changed\n", encoding="utf-8")
+    _rerun(lamp_arm, "v3", subject=subject)
+    _rerun(lamp_arm, "v4", subject=subject)
+
+    assert [_attempts(lamp_arm, hybrid_flow, label) for label in ("v1", "v2", "v3", "v4")] == [1, 2, 3, 3]
+
+
 def _unknown_operations(root: Path) -> None:
     """The design's assembly operations stated as unknown, as the record allows until they are recorded."""
     path = root / "design/assembly.yaml"
@@ -1140,6 +1228,39 @@ def test_a_history_whose_labels_cannot_all_be_listed_gives_no_count(
         assert _attempts(lamp_arm, hybrid_flow, "v3") is None
     finally:
         legacy.chmod(0o755)
+
+
+def _drop_manifest(root: Path, label: str) -> None:
+    """`label`'s version manifest gone, as an ordinary merge or an incomplete restore leaves it: its label claim
+    stays, so the labels still list it."""
+    (root / ".benchhand/sealed/versions" / label / "manifest.json").unlink()
+
+
+def _drop_folder(root: Path, label: str) -> None:
+    """`label`'s version folder gone, its label claim left."""
+    shutil.rmtree(root / ".benchhand/sealed/versions" / label)
+
+
+@pytest.mark.parametrize("drop", [_drop_manifest, _drop_folder], ids=["manifest-missing", "folder-missing"])
+def test_a_listed_version_that_does_not_read_gives_no_count_across_it(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, drop: Any
+) -> None:
+    # Lead ruling 2 on review fix7 of PR #782: v2's claim still lists it, but its version doesn't read. Its run may
+    # have passed there, so v3's changed-input fail has no count rather than 2, and goes to chat.
+    _failed_route(lamp_arm, build(lamp_arm, carried=("route",)))
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v2")
+    _edit_model(lamp_arm)
+    _rerun(lamp_arm, "v3")
+    assert _attempts(lamp_arm, hybrid_flow, "v3") == 3
+    write_label_claim(ProjectLayout(lamp_arm), "v2")
+    drop(lamp_arm, "v2")
+    assert "v2" in set(taken_labels(ProjectLayout(lamp_arm)))
+
+    assert _attempts(lamp_arm, hybrid_flow, "v1") == 1
+    assert _attempts(lamp_arm, hybrid_flow, "v3") is None
+    (asked,) = _owner_questions(lamp_arm, hybrid_flow, "v3")
+    assert "can't be counted" in asked.reason
 
 
 def test_a_stale_bundle_of_another_run_keeps_the_verified_pass_that_ends_the_attempts(

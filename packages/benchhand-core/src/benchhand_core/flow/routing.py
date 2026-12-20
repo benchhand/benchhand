@@ -8,7 +8,9 @@ Each finding on a version goes to the activity that the profile's route table na
 for the owner once it has K attempts in a row, K being `flow.escalate_after_attempts` (`FlowLimits`). An attempt is
 a version whose run gave the finding when the inputs the finding depends on had changed since the last attempt. A
 rerun on unchanged inputs isn't an attempt. A digest of the inputs that is unknown makes the finding's count
-absent, never an attempt, until a run that reads ends its attempts (the amendment of FR-070 of 2026-12-20).
+absent, never an attempt, until a run that reads ends its attempts (the amendment of FR-070 of 2026-12-20). An open
+finding whose count is absent goes to chat for the owner too, as one at K does: a count that can't be established
+never keeps a finding from the owner.
 `finding_inputs` gives this module each
 version's findings with a cross-version key and the sha256 of their inputs. The view groups findings by the
 `activity` filled here and does no routing of its own. Nothing here is written, and no value of a finding is
@@ -96,8 +98,8 @@ class RoutedFindings:
 
     findings: VersionFindings
     escalated: tuple[FindingFacts, ...]
-    """The open findings, failing or unknown, with at least K attempts, in the order of `findings`. Each keeps its
-    activity, so the view still groups it under its route."""
+    """The open findings, failing or unknown, with at least K attempts or a count that can't be established, in the
+    order of `findings`. Each keeps its activity, so the view still groups it under its route."""
 
 
 def finding_ref(finding: FindingFacts) -> FindingRef:
@@ -198,11 +200,12 @@ class AttemptCounter:
 
 
 def _escalates(finding: FindingFacts, limit: int) -> bool:
+    """Whether `finding` goes to chat for the owner: it is open, failing or unknown, and its attempts reach `limit`
+    or can't be established (absent), so a count that can't be read never keeps it from the owner."""
     return (
         finding.status is FindingStatus.open
         and finding.outcome in _UNRESOLVED
-        and finding.attempts is not None
-        and finding.attempts >= limit
+        and (finding.attempts is None or finding.attempts >= limit)
     )
 
 
@@ -213,10 +216,11 @@ def route_findings(
     limits: FlowLimits = DEFAULT_LIMITS,
 ) -> RoutedFindings:
     """Copies of `findings`, each with the activity the route table gives it and its attempts from `attempts`, by
-    `finding_ref`. A finding with no entry in `attempts` keeps `attempts` absent and never escalates. An open
-    finding, failing or unknown, goes to chat for the owner once its attempts reach `limits.escalate_after_attempts`
-    (FR-070). Each copy is checked against its contract and holds only the fields that are set, so an absent
-    `activity` or `attempts` stays absent on the wire. `findings` is left as it is."""
+    `finding_ref`. A finding with no entry in `attempts` keeps `attempts` absent. An open finding, failing or
+    unknown, goes to chat for the owner once its attempts reach `limits.escalate_after_attempts`, or at once when
+    its count is absent, as it can't be established (FR-070, lead ruling 1 on review fix7 of PR #782). Each copy is
+    checked against its contract and holds only the fields that are set, so an absent `activity` or `attempts`
+    stays absent on the wire. `findings` is left as it is."""
     routed = [_routed(flow, finding, attempts.get(finding_ref(finding))) for finding in findings.items]
     limit = limits.escalate_after_attempts
     escalated = tuple(finding.model_copy(deep=True) for finding in routed if _escalates(finding, limit))

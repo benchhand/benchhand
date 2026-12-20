@@ -30,6 +30,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     DrawingFacts,
     EdgeActivation,
     FastCheckFacts,
+    FindingFacts,
     FullCheckFacts,
     GateActivation,
     GateFacts,
@@ -250,7 +251,8 @@ class SealedVersion:
     `stale_runs` are the folder names of the stale check bundles, so another run's attempts still count; None when
     they aren't known, as for a version whose folder didn't read. `record` is the sha256 of each file of the
     version's sealed record snapshot by its manifest key (`BuiltVersion.sealed_record`); none for a version not read
-    from its folder (`finding_inputs`)."""
+    from its folder (`finding_inputs`). `escalated` are the version's open findings that go to chat for the owner
+    (`routing.RoutedFindings.escalated`), which `routed_versions` fills and the next actions name (FR-070)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -263,6 +265,7 @@ class SealedVersion:
     geometry: Mapping[str, str | None] = field(default_factory=dict)
     stale_runs: frozenset[str] | None = None
     record: Mapping[str, str] = field(default_factory=dict)
+    escalated: tuple[FindingFacts, ...] = ()
 
     @property
     def checks(self) -> VersionChecks:
@@ -525,6 +528,9 @@ class GateContext:
     states: ItemStates | None = None
     history: BasisHistory = NO_HISTORY
     profile: tuple[Finding, ...] = field(kw_only=True)
+    escalated: Mapping[str, tuple[FindingFacts, ...]] = field(default_factory=dict, kw_only=True)
+    """By label, the open findings of each version the call read that go to chat for the owner
+    (`SealedVersion.escalated`; FR-070)."""
 
 
 def _commitment_states(context: GateContext) -> list[CommitmentFacts]:
@@ -614,13 +620,17 @@ def routed_versions(
     attempts: Mapping[str, Mapping[FindingRef, int]],
 ) -> dict[str, SealedVersion]:
     """`sealed` with the routed findings of each version whose check bundles all read (FR-070), each with its
-    `attempts` from `attempts` (`finding_inputs.attempts_by_version`). A version with a stale bundle keeps
-    `findings` absent."""
+    `attempts` from `attempts` (`finding_inputs.attempts_by_version`) and the ones that go to chat for the owner
+    (`SealedVersion.escalated`). A version with a stale bundle keeps `findings` absent."""
     readable = {label: version.packets for label, version in sealed.items() if not version.stale}
     replacements = {label: version.replacements for label, version in sealed.items()}
     routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements, attempts)
     return {
-        label: replace(version, version=version.version.model_copy(update={"findings": routed[label]}))
+        label: replace(
+            version,
+            version=version.version.model_copy(update={"findings": routed[label].findings}),
+            escalated=routed[label].escalated,
+        )
         if label in routed
         else version
         for label, version in sealed.items()
@@ -644,6 +654,7 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
         inputs.states,
         inputs.history,
         profile=inputs.profile,
+        escalated={label: version.escalated for label, version in sealed.items() if version.escalated},
     )
     derived = []
     for gate in decided:
