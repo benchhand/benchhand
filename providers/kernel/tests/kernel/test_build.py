@@ -395,20 +395,27 @@ TEXT_PARTS = {
         "    return body - extrude(Pos(0, 0, 3) * text, amount=-0.6)\n"
     ),
 }
-TEXT_VOLUME_MM3 = 1783.0234260559
-"""The volume of the text fixture's block after its lettering is cut. Both kernels give it, to a millionth: they
-lay the test font out the same way."""
+TEXT_VOLUME_MM3 = 1775.52
+"""The volume of the text fixture's block after its lettering is cut: 1,800 mm3 less the 40.8 mm2 of the test font's
+``LMP`` at 8 mm, 0.6 mm deep. Both kernels give it, to a millionth, and only from the test font: a system font's
+lettering cuts another volume."""
 
 
-def _text_run(tmp_path: Path, source: str, label: str, workers: int = 1) -> tuple[Path, Result]:
-    font = write_font(tmp_path / f"{label}.ttf")
+def _text_run(
+    tmp_path: Path, sources: str | dict[str, str], label: str, workers: int = 1
+) -> tuple[Path, Result]:
+    """Build the text part ``TXT-0001`` of ``sources``, or each part of it, with the test font pinned beneath the
+    project root."""
+    parts = {"TXT-0001": sources} if isinstance(sources, str) else sources
     base = tmp_path / label
     project, out, scratch = base / "project", base / "out", base / "tmp"
-    for folder in (project, scratch):
+    for folder in (project / "fonts", scratch):
         folder.mkdir(parents=True)
+    font = write_font(project / "fonts" / "font.ttf")
     pinned = {"path": str(font), "sha256": hashlib.sha256(font.read_bytes()).hexdigest()}
     with provider(project, scratch) as host:
-        built = host.build(out, [_part(project, out, "TXT-0001", source)], workers=workers, font=pinned)
+        requests = [_part(project, out, pn, text) for pn, text in parts.items()]
+        built = host.build(out, requests, workers=workers, font=pinned)
     return out, built
 
 
@@ -420,13 +427,38 @@ def test_text_fixtures_build_identically_in_both_kernels(tmp_path: Path) -> None
 
     assert built.parts[0]["status"] == "pass", built.parts[0]
     record = _record(first, "TXT-0001")
-    assert record["metrics"]["volume_mm3"] == pytest.approx(TEXT_VOLUME_MM3, rel=1e-9)
+    assert record["metrics"]["volume_mm3"] == pytest.approx(TEXT_VOLUME_MM3, abs=1e-6)
     assert record["metrics"]["solids"] == 1
     assert record["readback"] == {"valid": True, "solids_match": True, "agreement": "agree"}
     for name in ("part.step", "part.glb", "build.json"):
         assert (first / "parts/TXT-0001" / name).read_bytes() == (
             second / "parts/TXT-0001" / name
         ).read_bytes()
+
+
+def test_a_font_bearing_build_with_one_worker_and_one_with_four_give_byte_identical_records(
+    tmp_path: Path,
+) -> None:
+    """Each part reports the font path its ``params`` hold, which the record keeps: the path is relative to the part's
+    scratch folder, so two fresh output roots and two worker counts give the same bytes."""
+    reporting = TEXT_PARTS[SUITE].replace(
+        "def build(params):\n", "def build(params):\n    report(font=params['font_path'])\n", 1
+    )
+    reporting = "from benchhand_sdk.report import report\n" + reporting
+    sources = {f"TXT-000{index}": reporting for index in range(1, 5)}
+
+    one, _ = _text_run(tmp_path, sources, "one", workers=1)
+    four, built = _text_run(tmp_path, sources, "four", workers=4)
+
+    assert [each["status"] for each in built.parts] == ["pass"] * 4, built.parts
+    for pn in sources:
+        record = (one / "parts" / pn / "build.json").read_bytes()
+        assert json.loads(record)["report"] == {"font": "../request/font.ttf"}
+        for name in ("part.step", "part.glb", "build.json"):
+            assert (one / "parts" / pn / name).read_bytes() == (four / "parts" / pn / name).read_bytes(), (
+                pn,
+                name,
+            )
 
 
 TEXT_WITHOUT_A_FONT_PATH = {
@@ -465,7 +497,7 @@ def test_runner_accepts_explicit_cadquery_and_build123d_font_paths(tmp_path: Pat
     model = tmp_path / "model.py"
     model.write_text(f"PARAMS = {{}}\nSHAPE = {calls[kernel]}\n", encoding="utf-8")
 
-    fonts.refuse_without_font_path(model, {"path": "font.ttf", "sha256": "0" * 64})
+    fonts.refuse_without_font_path(model, pinned=True)
 
 
 def test_a_deliberate_fillet_failure_fails_that_part_alone_and_names_the_part_file_and_line(

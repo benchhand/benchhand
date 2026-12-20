@@ -11,8 +11,8 @@ only.
 ``unpack`` splits a binary glTF into its JSON document and its one binary chunk, and ``pack`` writes them back the
 same way every time: JSON with sorted keys and no spaces, padded with spaces to four bytes, and the binary chunk
 padded with zeros. ``check_nodes`` is the node check of IR-158: a node that names a mesh must name one that exists
-and holds at least one primitive, whose accessors lie inside the binary chunk, and a node with no mesh must have
-children or be marked as a group. A GLB that fails it is never written or read on."""
+and holds at least one primitive, whose accessors lie inside their own buffer views, which lie inside the binary
+chunk, and a node with no mesh must have children or be marked as a group. A GLB that fails it is never written or read on."""
 
 from __future__ import annotations
 
@@ -95,21 +95,42 @@ def _list(document: dict[str, Any], key: str) -> list[Any]:
     return found
 
 
+def _is_index(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _view_span(view: Any, length: int, where: str) -> tuple[int, int, int | None]:
+    """The offset, length and stride of a buffer view. ``GlbError`` unless it lies inside a binary chunk of
+    ``length`` bytes."""
+    if not isinstance(view, dict):
+        raise GlbError(f"{where}: its buffer view isn't an object")
+    offset, size, stride = view.get("byteOffset", 0), view.get("byteLength"), view.get("byteStride")
+    if not (_is_index(offset) and offset >= 0 and _is_index(size) and size >= 1):
+        raise GlbError(f"{where}: its buffer view has no byte offset or no length")
+    if stride is not None and not (_is_index(stride) and stride >= 1):
+        raise GlbError(f"{where}: its buffer view's byte stride isn't a positive integer")
+    if offset + size > length:
+        raise GlbError(f"{where}: its buffer view runs past the binary chunk")
+    return offset, size, stride
+
+
 def _check_accessor(document: dict[str, Any], index: Any, length: int, where: str) -> None:
+    """``GlbError`` unless accessor ``index`` exists and its elements lie inside its own buffer view, which lies
+    inside the binary chunk of ``length`` bytes."""
     accessors, views = _list(document, "accessors"), _list(document, "bufferViews")
-    if not isinstance(index, int) or isinstance(index, bool) or not 0 <= index < len(accessors):
+    if not _is_index(index) or not 0 <= index < len(accessors):
         raise GlbError(f"{where} names accessor {index!r}, which doesn't exist")
     accessor = accessors[index]
     view = accessor.get("bufferView")
-    if not isinstance(view, int) or isinstance(view, bool) or not 0 <= view < len(views):
+    if not _is_index(view) or not 0 <= view < len(views):
         raise GlbError(f"{where}: accessor {index} has no buffer view")
     unit = COMPONENT_BYTES.get(accessor.get("componentType"), 0) * TYPE_COUNT.get(accessor.get("type"), 0)
-    count = accessor.get("count")
-    if not unit or not isinstance(count, int) or count < 1:
-        raise GlbError(f"{where}: accessor {index} has no element type or no elements")
-    end = views[view].get("byteOffset", 0) + accessor.get("byteOffset", 0) + unit * count
-    if end > length:
-        raise GlbError(f"{where}: accessor {index} runs past the binary chunk")
+    count, start = accessor.get("count"), accessor.get("byteOffset", 0)
+    if not unit or not _is_index(count) or count < 1 or not _is_index(start) or start < 0:
+        raise GlbError(f"{where}: accessor {index} has no element type, no elements or no byte offset")
+    _, size, stride = _view_span(views[view], length, f"{where}: accessor {index}")
+    if start + (stride or unit) * (count - 1) + unit > size:
+        raise GlbError(f"{where}: accessor {index} runs past its buffer view")
 
 
 def _check_mesh(document: dict[str, Any], index: int, length: int, where: str) -> None:
@@ -128,7 +149,8 @@ def _check_mesh(document: dict[str, Any], index: int, length: int, where: str) -
 
 def check_nodes(document: dict[str, Any], binary_length: int) -> None:
     """``GlbError`` unless every node of ``document`` names an existing mesh with a primitive, or has children, or
-    is a group, and the meshes' accessors lie inside a binary chunk of ``binary_length`` bytes (IR-158)."""
+    is a group, and the meshes' accessors lie inside their buffer views, and those inside a binary chunk of
+    ``binary_length`` bytes (IR-158)."""
     nodes = _list(document, "nodes")
     for index, node in enumerate(nodes):
         where = f"node {index} ({node.get('name', '')})"

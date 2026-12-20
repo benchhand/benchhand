@@ -18,6 +18,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
 from pathlib import Path
 from typing import Any
@@ -379,7 +380,7 @@ def test_a_geometry_file_replaced_after_its_hash_is_not_read_again(
     monkeypatch.chdir(tmp_path)
     (tmp_path / "scratch").mkdir()
 
-    done = assemble.assemble_models({"file": str(file)})
+    done = assemble.assemble_models({"file": str(file), "result": str(tmp_path / "result.json")})
     monkeypatch.undo()
 
     assert done["ok"], done
@@ -492,3 +493,90 @@ def test_the_mixed_kernel_fixture_matches_its_expected_tree(tmp_path: Path) -> N
 
     assert assembly_step.read_tree(FIXTURE / "product.step") == expected["tree"]
     assert expected["kernels"] == {"BD-0001": "build123d", "CQ-0001": "cadquery"}
+
+
+def test_an_empty_product_root_beside_a_scene_with_geometry_gives_a_glb_with_no_buffer(
+    tmp_path: Path,
+) -> None:
+    """The contract asks for geometry across the request, not a leaf under each root, so a product tree can be empty.
+    Its GLB holds groups alone, and glTF 2.0 allows no buffer of zero bytes: it declares none, and has no binary
+    chunk."""
+    parts = lamp_parts(tmp_path / "parts")
+    tree = {
+        "model": "bare",
+        "product": node("product", "bare", []),
+        "scene": node("scene", "bare", [node("group-tooling", "[Tooling]", [leaf("jig", TOOL)])]),
+    }
+
+    out, result = run(tmp_path, [tree], geometry({TOOL: parts[TOOL]}, tmp_path / "parts"), ["bare"])
+
+    assert result.result["coverage"]["status"] == "pass", result.result
+    data = (out / "models" / "bare" / "product.glb").read_bytes()
+    document, binary = glb.unpack(data)
+    assert binary == b""
+    assert not {"buffers", "bufferViews", "accessors", "meshes"} & set(document)
+    assert len(data) == glb.HEADER.size + glb.CHUNK.size + glb.CHUNK.unpack_from(data, glb.HEADER.size)[0]
+    glb.check_nodes(document, 0)
+    scene, scene_binary = glb.unpack((out / "models" / "bare" / "scene.glb").read_bytes())
+    assert scene["buffers"] == [{"byteLength": len(scene_binary)}]
+
+
+def test_an_accessor_that_overruns_its_own_buffer_view_is_refused(tmp_path: Path) -> None:
+    """The accessor's three points need 36 bytes, its view declares 24 and the binary chunk holds 36: inside the
+    chunk, past its view."""
+    trees, entries = lamp_request(tmp_path)
+    document, binary = glb.unpack(Path(entry(entries, MADE)["glb"]["path"]).read_bytes())
+    document["bufferViews"][0]["byteLength"] = 24
+    short = tmp_path / "short.glb"
+    short.write_bytes(glb.pack(document, binary))
+    entry(entries, MADE)["glb"] = {
+        "path": str(short),
+        "sha256": hashlib.sha256(short.read_bytes()).hexdigest(),
+    }
+
+    out, result = run(tmp_path, trees, entries, ["lamp"])
+
+    coverage = result.result["coverage"]
+    assert (coverage["status"], coverage["reason"]) == (
+        "fail",
+        "kernel.glb_invalid: mesh 0 primitive 0: accessor 0 runs past its buffer view",
+    )
+    assert not (out / "models" / "lamp" / "product.glb").exists()
+
+
+def test_two_thousand_models_assemble_and_answer_every_file_with_its_sha256(tmp_path: Path) -> None:
+    """The contract allows 8,000 models. The worker's answer is bounded to half a frame, and 2,000 models' paths and
+    hashes alone are over it: the hashes come back in a file of the request's own scratch folder instead."""
+    parts = lamp_parts(tmp_path / "parts")
+    names = [f"m-{index:04d}" for index in range(2000)]
+    body = node("product", "one", [leaf("arm", MADE)])
+    trees = [{"model": name, "product": body, "scene": body} for name in names]
+
+    out, result = run(tmp_path, trees, geometry({MADE: parts[MADE]}, tmp_path / "parts"), names)
+
+    assert result.result["coverage"]["status"] == "pass", result.result["coverage"]
+    models = result.result["output"]["models"]
+    assert [each["model"] for each in models] == names
+    for model in models:
+        folder = out / "models" / model["model"]
+        assert [(each["path"], each["sha256"]) for each in model["files"]] == [
+            (str(folder / name), hashlib.sha256((folder / name).read_bytes()).hexdigest())
+            for name in ("product.step", "scene.step", "product.glb", "scene.glb")
+        ]
+    assert len(result.result["artifacts"]) == 4 * len(names)
+    assert not (out / "scratch").exists()
+
+
+def test_nothing_refers_to_the_presentation_entities_that_canonical_reorders(tmp_path: Path) -> None:
+    """``assembly_step.canonical`` gives the bodies of the presentation entities each other's ids. That keeps the
+    file's meaning only if no entity refers to one of those ids, which this checks in the scene file, whose hidden
+    kit and tooling give it several."""
+    trees, entries = lamp_request(tmp_path)
+    out, _ = run(tmp_path, trees, entries, ["lamp"])
+    data = (out / "models" / "lamp" / "scene.step").read_bytes()
+
+    swapped = {match.group(1) for match in assembly_step.PRESENTATION.finditer(data)}
+    referred = {match.group(0) for match in re.finditer(rb"#\d+(?!\d)(?! =)", data)}
+
+    assert len(swapped) >= 2
+    assert swapped.isdisjoint(referred)

@@ -6,7 +6,9 @@
 (spec 016, FR-027). It is no one's typeface: ``L`` is a bar with a foot, ``M`` an arch, ``P`` a flag with a hole in
 it, and ``space`` is empty. Every outline is one simple polygon with straight sides, so the solid a model cuts from
 it is valid in both kernels, which a stroke font's overlapping outlines are not. The file holds the seven tables
-FreeType needs to load a face and nothing else."""
+FreeType needs to load a face, and a ``name`` table with the family ``Benchhand Test``: OCCT's font manager, which
+both kernels ask before they draw, takes no face without a family name, and each kernel then draws with a system
+font instead."""
 
 from __future__ import annotations
 
@@ -29,6 +31,8 @@ GLYPHS: list[tuple[int, int, list[list[tuple[int, int]]]]] = [
     ),
 ]
 NOTDEF = (500, [[(50, 0), (50, 700), (450, 700), (450, 0)]])
+NAMES = {1: "Benchhand Test", 2: "Regular", 4: "Benchhand Test Regular", 6: "BenchhandTest-Regular"}
+"""The ``name`` records: family, subfamily, full name and PostScript name."""
 
 
 def _glyph(contours: list[list[tuple[int, int]]]) -> bytes:
@@ -78,8 +82,20 @@ def _cmap() -> bytes:
     return struct.pack(">HHHHI", 0, 1, 3, 1, 12) + subtable
 
 
-def font_bytes() -> bytes:
-    """The font as a ``.ttf`` file's bytes."""
+def _name() -> bytes:
+    """A format 0 ``name`` table of ``NAMES``, for Windows, Unicode BMP, US English, in UTF-16BE."""
+    strings = [(number, text.encode("utf-16-be")) for number, text in sorted(NAMES.items())]
+    header = struct.pack(">HHH", 0, len(strings), 6 + 12 * len(strings))
+    records, storage = b"", b""
+    for number, data in strings:
+        records += struct.pack(">HHHHHH", 3, 1, 0x409, number, len(data), len(storage))
+        storage += data
+    return header + records + storage
+
+
+def font_bytes(named: bool = True) -> bytes:
+    """The font as a ``.ttf`` file's bytes; with ``named`` false, without its ``name`` table, which FreeType loads and
+    OCCT's font manager refuses."""
     glyphs = [NOTDEF[1], *(contours for _, _, contours in GLYPHS)]
     advances = [NOTDEF[0], *(advance for _, advance, _ in GLYPHS)]
     outlines = [_glyph(contours) for contours in glyphs]
@@ -137,7 +153,10 @@ def font_bytes() -> bytes:
         b"maxp": struct.pack(
             ">IHHHHHHHHHHHHHH", 0x00010000, len(glyphs), 8, 2, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0
         ),
+        b"name": _name(),
     }
+    if not named:
+        del tables[b"name"]
     count = len(tables)
     search = 16 * 2 ** (count.bit_length() - 1)
     out = struct.pack(">IHHHH", 0x00010000, count, search, count.bit_length() - 1, 16 * count - search)
@@ -149,7 +168,7 @@ def font_bytes() -> bytes:
     return out + body
 
 
-def write_font(path: Path) -> Path:
+def write_font(path: Path, named: bool = True) -> Path:
     """Write the font to ``path`` and give the path."""
-    path.write_bytes(font_bytes())
+    path.write_bytes(font_bytes(named))
     return path

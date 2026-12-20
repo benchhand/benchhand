@@ -13,8 +13,11 @@ whichever kernel built the part and whether it was built now or reused. The prov
 those bytes and uses only them (``benchhand_kernel.inputs``); a STEP goes through the request's scratch for OCCT.
 
 The work runs in one pool worker, as a part does, so OCCT's output never reaches the protocol stream and a crash
-fails the request alone. The request is a file in the worker's scratch folder, because a tree can be larger than a
-frame (``benchhand_kernel.frames``). The worker checks each STEP it wrote by reading it back against its tree, and
+fails the request alone. The request and its result are files in the request's own scratch folder
+(``benchhand_kernel.pool.request_scratch``), because a tree can be larger than a frame (``benchhand_kernel.frames``)
+and the four sha256 of 8,000 models are larger than a worker's reply: the worker answers with a small acknowledgement,
+and the provider reads the result, at most ``MAX_RESULT_BYTES``, from the file, which outlives the pool's cleanup,
+and takes each file's path from the request. The worker checks each STEP it wrote by reading it back against its tree, and
 each GLB with ``benchhand_kernel.glb.check_nodes``. A request that fails answers coverage ``fail`` (``unknown`` when a geometry
 file is missing) with the finding's code first in the reason, and no artifact. Two runs of one request write the same bytes (FR-019)."""
 
@@ -22,6 +25,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import re
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -39,12 +44,17 @@ from benchhand_kernel.build import run_pool
 from benchhand_kernel.capture import Forwarder
 from benchhand_kernel.inputs import INPUT_MISSING, InputError, materialize, read_verified
 from benchhand_kernel.placement import PlacementError
-from benchhand_kernel.pool import PartJob, Pool
+from benchhand_kernel.pool import PartJob, Pool, request_scratch
 
 WORK = "benchhand_kernel.assemble:assemble_models"
 JOB = "ASSEMBLY"
 """The name the assemble worker's scratch folder and log lines go under: ``outDir/scratch/ASSEMBLY/``."""
 REQUEST_FILE = "request.json"
+RESULT_FILE = "result.json"
+MAX_RESULT_BYTES = 4 << 20
+"""The most the worker's result file may hold: 4 MiB. Each of the 8,000 models the contract allows takes four sha256
+and its name, about 360 bytes of JSON, so the largest request's result is under 3 MB."""
+SHA256 = re.compile(r"^[0-9a-f]{64}$")
 STEP_MEDIA_TYPE = "model/step"
 GLB_MEDIA_TYPE = "model/gltf-binary"
 CODE_FAILED = "kernel.assembly_failed"
@@ -113,9 +123,9 @@ def _write_model(
     output: Mapping[str, Any],
     steps: Mapping[str, Path],
     glbs: Mapping[str, tuple[dict[str, Any], bytes]],
-) -> list[dict[str, str]]:
-    """Write one model's four files and give each with its sha256, in the order of ``ROLES``."""
-    written: list[dict[str, str]] = []
+) -> list[str]:
+    """Write one model's four files and give the sha256 of each, in the order of ``ROLES``."""
+    written: list[Path] = []
     for side in ("product", "scene"):
         root = tree[side]
         path = Path(output[f"{side}Step"])
@@ -124,16 +134,14 @@ def _write_model(
             raise assembly_step.AssemblyError(
                 f"{path.name} doesn't read back as the {side} tree of {tree['model']}"
             )
-        written.append({"path": str(path)})
+        written.append(path)
     for side in ("product", "scene"):
         path = Path(output[f"{side}Glb"])
         path.write_bytes(
             assembly_glb.assemble_glb(tree[side], {pn: glbs[pn] for pn in _parts_of(tree[side])})
         )
-        written.append({"path": str(path)})
-    for each in written:
-        each["sha256"] = hashlib.sha256(Path(each["path"]).read_bytes()).hexdigest()
-    return written
+        written.append(path)
+    return [hashlib.sha256(path.read_bytes()).hexdigest() for path in written]
 
 
 def _assemble(job: Mapping[str, Any], scratch: Path) -> list[dict[str, Any]]:
@@ -144,7 +152,7 @@ def _assemble(job: Mapping[str, Any], scratch: Path) -> list[dict[str, Any]]:
     models = []
     for tree in job["trees"]:
         output = outputs[tree["model"]]
-        models.append({"model": tree["model"], "files": _write_model(tree, output, steps, glbs)})
+        models.append({"model": tree["model"], "sha256": _write_model(tree, output, steps, glbs)})
     return models
 
 
@@ -154,12 +162,13 @@ def _failure(code: str, message: str, logs: list[dict[str, str]]) -> dict[str, A
 
 def assemble_models(request: dict[str, Any]) -> dict[str, Any]:
     """The work function of the worker: write every model of the request in ``request['file']``, in the worker's
-    scratch folder. A JSON value, ``{"ok", "models" or "error", "logs"}``. A failure is a value, so the pool's own
-    error stays for a worker's own faults."""
+    scratch folder, and the sha256 of each model's files to ``request['result']``. A JSON value, ``{"ok", "error"
+    when it failed, "logs"}``. A failure is a value, so the pool's own error stays for a worker's own faults."""
     logs: list[dict[str, str]] = []
     try:
         job = json.loads(Path(request["file"]).read_bytes())
         models = _assemble(job, Path.cwd())
+        Path(request["result"]).write_text(json.dumps({"models": models}, sort_keys=True), encoding="utf-8")
     except InputError as error:
         return _failure(error.code, str(error), logs)
     except (TreeRefused, PlacementError) as error:
@@ -170,7 +179,47 @@ def assemble_models(request: dict[str, Any]) -> dict[str, Any]:
         return _failure(CODE_FAILED, f"{type(error).__name__}: {error}", logs)
     finally:
         logs += quiet.drain(("warning", "error"))
-    return {"ok": True, "models": models, "logs": logs}
+    return {"ok": True, "logs": logs}
+
+
+class ResultRefused(Exception):
+    """A result file of the worker that is missing, too large or doesn't give four sha256 for each model in order."""
+
+
+def _read_result(path: Path) -> Any:
+    """The JSON of the worker's result file, read once and at most ``MAX_RESULT_BYTES``."""
+    try:
+        with path.open("rb") as stream:
+            if os.fstat(stream.fileno()).st_size > MAX_RESULT_BYTES:
+                raise ResultRefused(f"the worker's result is over the {MAX_RESULT_BYTES:,}-byte bound")
+            data = stream.read(MAX_RESULT_BYTES + 1)
+        if len(data) > MAX_RESULT_BYTES:
+            raise ResultRefused(f"the worker's result is over the {MAX_RESULT_BYTES:,}-byte bound")
+        return json.loads(data)
+    except (OSError, ValueError) as error:
+        raise ResultRefused(f"the worker's result can't be read: {error}") from None
+
+
+def _models(job: Mapping[str, Any], path: Path) -> list[dict[str, Any]]:
+    """Each model of ``job`` with its four files: the request's own paths, in the order of ``ROLES``, and the sha256
+    the worker's result gives for each."""
+    found = _read_result(path)
+    models = found.get("models") if isinstance(found, dict) else None
+    names = [each["model"] for each in job["outputs"]]
+    if not isinstance(models, list):
+        models = []
+    if [each.get("model") if isinstance(each, dict) else None for each in models] != names:
+        raise ResultRefused("the worker's result doesn't name the request's models in its order")
+    answered = []
+    for output, model in zip(job["outputs"], models, strict=True):
+        hashes = model.get("sha256")
+        if not isinstance(hashes, list) or len(hashes) != len(ROLES):
+            raise ResultRefused(f"the worker's result gives no four sha256 for {output['model']}")
+        if not all(isinstance(each, str) and SHA256.match(each) for each in hashes):
+            raise ResultRefused(f"the worker's result gives a sha256 for {output['model']} that isn't one")
+        files = [{"path": output[key], "sha256": sha} for (key, _, _), sha in zip(ROLES, hashes, strict=True)]
+        answered.append({"model": output["model"], "files": files})
+    return answered
 
 
 def _fail(code: str, message: str) -> HookResultBase:
@@ -186,23 +235,27 @@ def serve_assemble(
     """Write the models of ``stage`` and answer the ``kernel/build`` request."""
     out_dir = Path(params.out_dir)
     job = stage.model_dump(mode="json", by_alias=True, exclude_none=True)
-    scratch = out_dir / "scratch" / JOB
-    scratch.mkdir(parents=True, exist_ok=True)
-    (scratch / REQUEST_FILE).write_text(json.dumps(job, sort_keys=True), encoding="utf-8")
-    pool = Pool(out_dir, WORK, workers=1, on_done=Forwarder(ctx).outcome)
-    (outcome,) = run_pool(pool, [PartJob(JOB, {"file": str(scratch / REQUEST_FILE)})], ctx)
-    value = outcome.value if isinstance(outcome.value, dict) else {}
-    if outcome.error is not None:
-        failure = outcome.error
-        return _fail(failure.code or CODE_FAILED, f"{failure.type}: {failure.message}")
-    if not value.get("ok"):
-        return _fail(value["error"]["code"], value["error"]["message"])
+    with request_scratch(out_dir) as scratch:
+        files = {"file": str(scratch / REQUEST_FILE), "result": str(scratch / RESULT_FILE)}
+        Path(files["file"]).write_text(json.dumps(job, sort_keys=True), encoding="utf-8")
+        pool = Pool(out_dir, WORK, workers=1, on_done=Forwarder(ctx).outcome)
+        (outcome,) = run_pool(pool, [PartJob(JOB, files)], ctx)
+        value = outcome.value if isinstance(outcome.value, dict) else {}
+        if outcome.error is not None:
+            failure = outcome.error
+            return _fail(failure.code or CODE_FAILED, f"{failure.type}: {failure.message}")
+        if not value.get("ok"):
+            return _fail(value["error"]["code"], value["error"]["message"])
+        try:
+            models = _models(job, Path(files["result"]))
+        except ResultRefused as error:
+            return _fail(CODE_FAILED, str(error))
     artifacts = [
         ctx.artifact(file["path"], media, role)
-        for model in value["models"]
+        for model in models
         for file, (_, role, media) in zip(model["files"], ROLES, strict=True)
     ]
-    output = KernelBuildAssembleOutput(stage="assemble", kernel=kernel, models=value["models"])
+    output = KernelBuildAssembleOutput(stage="assemble", kernel=kernel, models=models)
     return HookResultBase(
         coverage=Coverage(status=Status.pass_),
         artifacts=artifacts,

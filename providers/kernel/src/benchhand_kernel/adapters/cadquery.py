@@ -2,12 +2,14 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The CadQuery adapter (spec 016, FR-008): a model's ``build`` result as a CadQuery shape. Importing it imports
-CadQuery, so only a provider whose environment holds CadQuery does (``benchhand_kernel.adapters.adapter_for``)."""
+"""The CadQuery adapter (spec 016, FR-008, FR-027): a model's ``build`` result as a CadQuery shape, and the binding
+of CadQuery's text to the pinned font. Importing it imports CadQuery, so only a provider whose environment holds
+CadQuery does (``benchhand_kernel.adapters.adapter_for``)."""
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import inspect
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -35,3 +37,24 @@ def shape_of(result: Any, path: Path) -> cq.Shape:
 def load_shape(path: Path, overrides: Mapping[str, Any] | None = None) -> cq.Shape:
     """Load the model at ``path``, call its ``build`` and return the CadQuery shape."""
     return shape_of(build_result(path, overrides), path)
+
+
+def bind_font(check: Callable[[Any, str], None]) -> Callable[[], None]:
+    """Have ``Compound.makeText``, which ``Workplane.text`` calls, pass its ``fontPath`` to ``check`` before it draws,
+    and give the function that undoes it. CadQuery falls back to a system font when the path doesn't load, so the
+    check runs on the argument itself (``benchhand_kernel.fonts.bound``)."""
+    owner = cq.Compound
+    original = owner.__dict__["makeText"]
+    function = original.__func__
+    signature = inspect.signature(function)
+
+    def make_text(cls: Any, *args: Any, **kwargs: Any) -> Any:
+        check(signature.bind(cls, *args, **kwargs).arguments.get("fontPath"), "Compound.makeText")
+        return function(cls, *args, **kwargs)
+
+    owner.makeText = classmethod(make_text)
+
+    def undo() -> None:
+        owner.makeText = original
+
+    return undo

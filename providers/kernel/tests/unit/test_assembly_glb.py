@@ -60,7 +60,23 @@ def test_bytes_that_are_not_a_glb_are_refused(data: bytes) -> None:
         (lambda d: d["nodes"][0].pop("mesh"), "node 0 (faces) has no mesh"),
         (
             lambda d: d["accessors"][0].update(count=100),
-            "mesh 0 primitive 0: accessor 0 runs past the binary chunk",
+            "mesh 0 primitive 0: accessor 0 runs past its buffer view",
+        ),
+        (
+            lambda d: d["bufferViews"][0].update(byteLength=24),
+            "mesh 0 primitive 0: accessor 0 runs past its buffer view",
+        ),
+        (
+            lambda d: d["bufferViews"][0].update(byteStride=16),
+            "mesh 0 primitive 0: accessor 0 runs past its buffer view",
+        ),
+        (
+            lambda d: d["bufferViews"][0].update(byteOffset=4),
+            "mesh 0 primitive 0: accessor 0: its buffer view runs past the binary chunk",
+        ),
+        (
+            lambda d: d["bufferViews"][0].pop("byteLength"),
+            "mesh 0 primitive 0: accessor 0: its buffer view has no byte offset or no length",
         ),
     ],
 )
@@ -153,3 +169,18 @@ def test_a_tree_merges_its_parts_into_nodes_that_share_each_parts_mesh() -> None
     assert [each.get("mesh") for each in document["nodes"] if "mesh" in each] == [0, 0]
     assert "matrix" not in document["nodes"][1]
     assert document["nodes"][3]["matrix"][12] == 0.01
+
+
+def test_a_tree_with_no_leaf_gives_groups_and_declares_no_buffer() -> None:
+    """glTF 2.0 allows no buffer of zero bytes, so a GLB of groups alone declares none and has no binary chunk."""
+    root = {"key": "product", "label": "bare", "hidden": False, "children": []}
+
+    data = assembly_glb.assemble_glb(root, {})
+    document, binary = glb.unpack(data)
+
+    assert binary == b""
+    assert not {"buffers", "bufferViews", "accessors", "meshes"} & set(document)
+    assert document["nodes"] == [
+        {"name": "bare", "extras": {"benchhand": {"kind": "group", "key": "product", "hidden": False}}}
+    ]
+    glb.check_nodes(document, 0)

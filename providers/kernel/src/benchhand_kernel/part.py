@@ -8,8 +8,9 @@ runs inside a worker, in the part's scratch folder, and for one request:
 
 1. imports the kernel through its adapter and silences OCCT's printers (``benchhand_kernel.quiet``), before any model
    code runs;
-2. refuses text with no font path, prepares the pinned font (``benchhand_kernel.fonts``), loads the part's
-   ``model.py`` and calls its ``build``, with the font's path in ``params``;
+2. refuses text with no font path, checks the request's verified copy of the pinned font
+   (``benchhand_kernel.fonts``), loads the part's ``model.py`` and calls its ``build``, with the copy's path,
+   relative to the part's scratch folder, in ``params`` and the kernel's text calls bound to that copy;
 3. writes the shape as STEP AP242 to the request's ``step`` path (``benchhand_kernel.step``), and reads that file
    back: the product name must read back as the request names it, and the shape's validity and measurements are
    the record's. A shape that reads back invalid, or with another number of solids than the request expects,
@@ -156,22 +157,25 @@ def _depict(read: step.ReadBack, glb_path: Path) -> tuple[glb.Layout, readback.A
 def _shapes(request: dict[str, Any], adapter: Any, runner: dict[str, Any]) -> tuple[Any, Any]:
     """The installed shape and, when the record declares a different manufacturing state, the shape of that state,
     both from the model's own hooks with the same parameters (FR-026, FR-027). The model is loaded and the
-    declaration checked against its hooks before any of them runs."""
+    declaration checked against its hooks before any of them runs. Their text calls are bound to the pinned font's
+    verified copy (``benchhand_kernel.fonts.bound``)."""
     path = Path(request["model"])
-    module = model.load_model(path)
-    declared = request.get("manufacture")
-    hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))
-    installed = adapter.shape_of(model.call(module, "build", runner=runner), path)
-    made = adapter.shape_of(model.call(module, manufacture.HOOK, runner=runner), path) if hook else None
+    with fonts.bound(adapter, runner.get(fonts.FONT_PARAM)):
+        module = model.load_model(path)
+        declared = request.get("manufacture")
+        hook = manufacture.hook_for(module, declared, request.get("manufacture_step"))
+        installed = adapter.shape_of(model.call(module, "build", runner=runner), path)
+        made = adapter.shape_of(model.call(module, manufacture.HOOK, runner=runner), path) if hook else None
     return installed, made
 
 
 def _manufactured(
     request: dict[str, Any], installed: step.ReadBack, shape: Any
 ) -> tuple[Path, step.ReadBack]:
-    """Write the manufactured ``shape`` as its own STEP file, read it back and check it against the ``installed``
-    read-back (FR-026)."""
+    """Check the manufactured ``shape`` as the hook gave it, write it as its own STEP file, read it back and check that
+    against the ``installed`` read-back (FR-026)."""
     path = Path(request["manufacture_step"])
+    manufacture.check_made(request["manufacture"]["state"], shape)
     step.write_step(shape, request["name"], path)
     made = step.read_step(path)
     manufacture.check_state(
@@ -184,12 +188,13 @@ def _build(request: dict[str, Any], logs: list[dict[str, str]]) -> dict[str, Any
     """Build the part and write its files. ``logs`` takes the OCCT messages of the model's own run, and then those
     of a warning or an error level from the STEP write and read and the GLB: the writer's own banners are no news."""
     model_path = Path(request["model"])
-    fonts.refuse_without_font_path(model_path, request.get("font"))
+    refused = request.get("font_refused")
+    fonts.refuse_without_font_path(model_path, request.get("font") is not None or refused is not None)
     adapter = adapters.adapter_for(request["kernel"])  # imports the kernel, which may change OCCT's printers
     quiet.install()
     try:
-        font = fonts.prepare(request.get("font"), Path.cwd())
-        shape, made_shape = _shapes(request, adapter, {fonts.FONT_PARAM: str(font)} if font else {})
+        font = fonts.prepare(request.get("font"), refused, Path.cwd())
+        shape, made_shape = _shapes(request, adapter, {fonts.FONT_PARAM: font} if font else {})
     finally:
         logs += quiet.drain()
     step_path, name = Path(request["step"]), request["name"]

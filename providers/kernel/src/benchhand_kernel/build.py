@@ -16,7 +16,8 @@
 
 Each part's printed output and OCCT messages go to the job log under its part number as the part finishes
 (``benchhand_kernel.capture``). The provider writes only under the request's ``outDir`` (FR-055): the pool's scratch
-folders and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
+folders, the request's own scratch folder with the pinned font's one verified copy (``benchhand_kernel.fonts.stage``)
+and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
 
 The coverage is ``pass`` when every part passed and ``fail`` when one did not; the parts' own results carry the
 reasons. A part with a different manufacturing state also lists its state's STEP file under the role ``manufacture-step``."""
@@ -40,9 +41,9 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, Coverage, HookParamsBase, HookResultBase, RequestCancelled
 
-from benchhand_kernel import adapters
+from benchhand_kernel import adapters, fonts
 from benchhand_kernel.capture import Forwarder
-from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled
+from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled, request_scratch
 
 WORK = "benchhand_kernel.part:build_part"
 STEP_MEDIA_TYPE = "model/step"
@@ -51,11 +52,24 @@ RECORD_MEDIA_TYPE = "application/json"
 POLL_S = 0.1
 
 
+class _Font:
+    """The stage's pinned font for every part: the verified copy ``fonts.stage`` wrote, or the refusal it raised."""
+
+    def __init__(self, font: KernelFileRef | None, params: HookParamsBase, folder: Path) -> None:
+        self.copy: dict[str, str] | None = None
+        self.refused: dict[str, str] | None = None
+        pinned = font.model_dump(mode="json", by_alias=True) if font else None
+        try:
+            self.copy = fonts.stage(pinned, params.project_root, folder)
+        except fonts.FontError as error:
+            self.refused = {"code": error.code, "message": str(error)}
+
+
 def _request(
-    part: KernelPartRequest, params: HookParamsBase, kernel: KernelIdentity, font: KernelFileRef | None
+    part: KernelPartRequest, params: HookParamsBase, kernel: KernelIdentity, font: _Font
 ) -> dict[str, Any]:
     """The JSON request ``part.build_part`` takes for ``part``: its declared manufacturing state, with the state's
-    own file, and the stage's pinned font when it has one."""
+    own file, and the stage's pinned font: its one verified copy, or why it was refused."""
     declared = (
         part.manufacture.model_dump(mode="json", by_alias=True, exclude_none=True)
         if part.manufacture
@@ -74,7 +88,8 @@ def _request(
         "project_root": params.project_root,
         "manufacture": declared,
         "manufacture_step": part.outputs.manufacture_step,
-        "font": font.model_dump(mode="json", by_alias=True) if font else None,
+        "font": font.copy,
+        "font_refused": font.refused,
     }
 
 
@@ -160,9 +175,12 @@ def serve_parts(
     """Build the parts of ``stage`` and answer the ``kernel/build`` request."""
     out_dir = Path(params.out_dir)
     mine = [each for each in stage.parts if each.kernel == kernel.name]
-    jobs = [PartJob(each.pn, _request(each, params, kernel, stage.font)) for each in mine]
-    pool = Pool(out_dir, WORK, workers=stage.workers, on_done=Forwarder(ctx).outcome)
-    built = dict(zip((each.pn for each in mine), run_pool(pool, jobs, ctx) if jobs else [], strict=True))
+    with request_scratch(out_dir) as scratch:
+        font = _Font(stage.font if mine else None, params, scratch)
+        jobs = [PartJob(each.pn, _request(each, params, kernel, font)) for each in mine]
+        pool = Pool(out_dir, WORK, workers=stage.workers, on_done=Forwarder(ctx).outcome)
+        outcomes = run_pool(pool, jobs, ctx) if jobs else []
+    built = dict(zip((each.pn for each in mine), outcomes, strict=True))
     pairs: list[tuple[KernelPartRequest, KernelPartResult]] = []
     for part in stage.parts:
         outcome = built.get(part.pn)

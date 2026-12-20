@@ -14,8 +14,11 @@ volume tolerance, so:
   ``kernel.manufacture_refused`` before the hook or a kernel call runs;
 - a declaration with no tolerance never arrives: the contract requires one, and the provider refuses the request as
   ``invalid-params`` before any worker starts;
-- the manufactured shape is written as its own STEP file and read back, and the part fails with
-  ``kernel.manufacture_failed`` when the state's shape is invalid, holds no solid or another number of solids than
+- the hook's own shape is checked with OCCT's ``BRepCheck_Analyzer`` before it is written: OCCT's STEP reader can
+  heal an invalid solid, such as an extruded bow tie, so the read-back alone would pass it. The part fails with
+  ``kernel.manufacture_failed`` when that shape is invalid;
+- the manufactured shape is then written as its own STEP file and read back, and the part fails with
+  ``kernel.manufacture_failed`` when the read-back is invalid, holds no solid or another number of solids than
   the installed one, or when its volume differs from the installed volume by more than the tolerance allows:
   ``max(rel * installed, absMm3)``.
 
@@ -75,6 +78,15 @@ def allowed_mm3(tolerance: Mapping[str, Any], installed_mm3: float) -> float:
     """The most the manufactured volume may differ from the installed volume: the relative tolerance of the installed
     volume, or the absolute floor, whichever is larger."""
     return max(float(tolerance.get("rel", 0.0)) * abs(installed_mm3), float(tolerance.get("absMm3", 0.0)))
+
+
+def check_made(state: str, shape: Any) -> None:
+    """``ManufactureFailed`` when the hook's own ``shape`` of the manufactured ``state`` fails OCCT's
+    ``BRepCheck_Analyzer``, before its STEP export can heal it."""
+    if not step.is_valid(shape):
+        raise ManufactureFailed(
+            f"identity: the {state!r} state's own shape is invalid (BRepCheck), before its STEP export"
+        )
 
 
 def check_state(

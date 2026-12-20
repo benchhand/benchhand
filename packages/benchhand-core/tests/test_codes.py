@@ -80,10 +80,35 @@ def test_the_codes_the_review_named_are_registered_and_emitted(code: str) -> Non
     assert code in codes.used_codes(PACKAGE)
 
 
-@pytest.mark.parametrize("code", ["kernel.model_failed", "kernel.step_invalid"])
+KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "src" / "benchhand_kernel"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "kernel.agreement_unknown",
+        "kernel.assembly_failed",
+        "kernel.font_outside_project",
+        "kernel.font_refused",
+        "kernel.font_unusable",
+        "kernel.manufacture_failed",
+        "kernel.model_failed",
+        "kernel.step_invalid",
+        "kernel.worker_died",
+    ],
+)
 def test_the_part_error_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
     assert code in codes.CODES
     assert code in codes.UNEMITTED
+
+
+def test_every_code_the_kernel_provider_emits_is_registered() -> None:
+    """The kernel provider is outside this package's scan, and its codes reach the host in a part's result, a
+    warning or a coverage reason, so the scan runs on its source here. ``kernel.agreement_unknown`` is the prefix of
+    a warning's text, which is no code position, so it is named above."""
+    assert codes.used_codes(KERNEL_PROVIDER) >= {"kernel.assembly_failed", "kernel.font_unusable"}
+    assert codes.computed(KERNEL_PROVIDER) == []
+    assert codes.unregistered(KERNEL_PROVIDER) == []
 
 
 def test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted() -> None:

@@ -169,10 +169,16 @@ def write_step(shape: Any, name: str, path: Path) -> None:
         raise StepError(f"OCCT couldn't write {path.name}")
 
 
+def is_valid(shape: Any) -> bool:
+    """Whether ``shape``, a kernel shape or an OCCT ``TopoDS_Shape``, passes OCCT's ``BRepCheck_Analyzer``."""
+    from OCP.BRepCheck import BRepCheck_Analyzer  # noqa: PLC0415
+
+    return bool(BRepCheck_Analyzer(getattr(shape, "wrapped", shape)).IsValid())
+
+
 def _measure(shape: Any) -> tuple[bool, int, int, float, tuple[Any, Any]]:
     from OCP.Bnd import Bnd_Box  # noqa: PLC0415
     from OCP.BRepBndLib import BRepBndLib  # noqa: PLC0415
-    from OCP.BRepCheck import BRepCheck_Analyzer  # noqa: PLC0415
     from OCP.BRepGProp import BRepGProp  # noqa: PLC0415
     from OCP.GProp import GProp_GProps  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_FACE, TopAbs_SOLID  # noqa: PLC0415
@@ -189,7 +195,7 @@ def _measure(shape: Any) -> tuple[bool, int, int, float, tuple[Any, Any]]:
     BRepBndLib.AddOptimal_s(shape, box, True, False)
     low, high = box.CornerMin(), box.CornerMax()
     bounds = ((low.X(), low.Y(), low.Z()), (high.X(), high.Y(), high.Z()))
-    return BRepCheck_Analyzer(shape).IsValid(), counts[0], counts[1], float(properties.Mass()), bounds
+    return is_valid(shape), counts[0], counts[1], float(properties.Mass()), bounds
 
 
 def read_shape(path: Path) -> tuple[Any, str]:

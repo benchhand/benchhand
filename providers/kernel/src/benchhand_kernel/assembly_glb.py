@@ -148,7 +148,8 @@ def _leaf(merged: _Merged, leaf: Mapping[str, Any], templates: Mapping[str, _Tem
 
 def assemble_glb(root: Mapping[str, Any], parts: Mapping[str, tuple[dict[str, Any], bytes]]) -> bytes:
     """The GLB of the tree ``root``, a tree node as the message carries it, from ``parts``, each part number's GLB
-    document and binary chunk. ``GlbError`` when a part's GLB has nothing to place or the result fails
+    document and binary chunk. A tree with no leaf, such as an empty product root, gives groups alone: no buffer and
+    no binary chunk, since glTF 2.0 allows no buffer of zero bytes. ``GlbError`` when a part's GLB has nothing to place or the result fails
     ``glb.check_nodes``; ``PlacementError`` for a placement that isn't rigid."""
     merged = _Merged()
     templates = {pn: merged.add_part(document, binary, pn) for pn, (document, binary) in parts.items()}
@@ -161,7 +162,7 @@ def assemble_glb(root: Mapping[str, Any], parts: Mapping[str, tuple[dict[str, An
         "meshes": merged.meshes,
         "accessors": merged.accessors,
         "bufferViews": merged.views,
-        "buffers": [{"byteLength": len(merged.blob)}],
+        "buffers": [{"byteLength": len(merged.blob)}] if merged.blob else [],
     }
     glb.check_nodes(document, len(merged.blob))
     return glb.pack({key: value for key, value in document.items() if value != []}, bytes(merged.blob))
