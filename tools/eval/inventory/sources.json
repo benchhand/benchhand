@@ -12524,8 +12524,8 @@
         "file": "specs/007-record-validation-evidence/spec.md",
         "line": 333,
         "ref": "FR-040",
-        "text_sha256": "cc18947ff2c8a2516fb18dc89b9099c74d4422162ab66f50ce2285c347b2b689",
-        "text": "**FR-040**: A finding MUST name its subject by location, code and label: a requirement id, a part number, a column, a row number or a project-relative path. It MUST NOT carry a traceback. A finding quotes a rejected record scalar, and FR-004's criteria pair, cut at the quote bound, default 120 characters (registry entry `record.quote_max_chars`; ceiling 1,920), with control characters escaped. It is shown as written, not masked. It never quotes an object, an array or the value of a URL field, which refuses userinfo. Spec 005's FR-082 shares this rule. Source: ADR-0026, cut 10; security review S3, as history.",
+        "text_sha256": "08a9b4d817cdf8a72758c0a4e5760292a9b626248d9d0ca08d41fd75d191e17e",
+        "text": "**FR-040**: A finding MUST name its subject by location, code and label: a requirement id, a part number, a column, a row number or a project-relative path. It MUST NOT carry a traceback. A finding quotes a rejected record scalar, and FR-004's criteria pair, cut at the quote bound, default 120 characters (registry entry `record.quote_max_chars`; ceiling 1,920), with control characters escaped. It is shown as written, not masked. A spec may instead require a fixed message that quotes no record value (spec 006 FR-060, `evidence.unexpected_obligation`), and that message wins over the quote. It never quotes an object, an array or the value of a URL field, which refuses userinfo. Spec 005's FR-082 shares this rule. Source: ADR-0026, cut 10; security review S3, as history.",
         "spec": "007"
       },
       "report_only": false
@@ -12537,8 +12537,8 @@
         "file": "specs/007-record-validation-evidence/spec.md",
         "line": 334,
         "ref": "FR-041",
-        "text_sha256": "626c03ca064ee2a7f06c89bff4e804a15937c84ae0c393ea3a0aa4dc258bfc3e",
-        "text": "**FR-041**: Validate and the assessment MUST read text through the fixed text cap (4 MiB) and the bounded YAML loader (depth 64, 1,000 alias expansions). They have no other work bounds: the matrix, BOM, part-folder and evidence-count limits are retired (ADR-0024, amendment of 2026-12-06). A record document over the cap, or past the YAML depth or alias limit, MUST give one named finding, `record.too_large`, naming the document and the limit. A manifest or packet over the cap doesn't read, and its refusal gives no digest. A cited file has no size cap, since it is streamed into its digest. The result is not a pass, and the assessment forms no partial digest. A `bom.csv` over the cap is refused as a whole, never read as absent or empty. It gives its one `record.too_large`, each check that needs the BOM is named as skipped (FR-027, FR-043), and a save never replaces it. Source: ADR-0026, cut 8; ADR-0024, amendment.",
+        "text_sha256": "132e1cb9c514d08dec55b8861891d7c8410483b43d3aa8a6e987e8b166c49754",
+        "text": "**FR-041**: Validate and the assessment MUST read text through the fixed text cap (4 MiB) and the bounded YAML loader (depth 64, 1,000 alias expansions). They have no other work bounds of their own: the matrix, BOM, part-folder and evidence-count limits are retired (ADR-0024, amendment of 2026-12-06). This retires 007's own bounds only: the assembly bounds of spec 006 FR-055 (`assembly.too_large`: occurrences at most 5,000, and the other counts there) still apply to the assembly document, and FR-043 relies on them. A record document over the cap, or past the YAML depth or alias limit, MUST give one named finding, `record.too_large`, naming the document and the limit. A manifest or packet over the cap doesn't read, and its refusal gives no digest. A cited file has no size cap, since it is streamed into its digest. The result is not a pass, and the assessment forms no partial digest. A `bom.csv` over the cap is refused as a whole, never read as absent or empty. It gives its one `record.too_large`, each check that needs the BOM is named as skipped (FR-027, FR-043), and a save never replaces it. Source: ADR-0026, cut 8; ADR-0024, amendment.",
         "spec": "007"
       },
       "report_only": false
