@@ -682,14 +682,14 @@ def test_a_finding_goes_to_chat_after_k_attempts_on_changed_inputs(
         _rerun(lamp_arm, label)
     _, sealed = _context(lamp_arm, hybrid_flow, "v1", "v2", "v3")
 
-    def escalated(label: str) -> tuple[str, ...]:
+    def routed(label: str) -> tuple[int | None, tuple[str, ...]]:
         findings = sealed[label].version.findings
         assert findings is not None
         counted = {finding_ref(f): f.attempts for f in findings.items if f.attempts is not None}
-        return tuple(f.id for f in route_findings(hybrid_flow.flow, findings, counted).escalated)
+        escalated = route_findings(hybrid_flow.flow, findings, counted).escalated
+        return findings.items[0].attempts, tuple(f.id for f in escalated)
 
-    assert [sealed[label].version.findings.items[0].attempts for label in ("v1", "v2", "v3")] == [1, 2, 3]
-    assert [escalated(label) for label in ("v1", "v2", "v3")] == [(), (), ("route_open",)]
+    assert [routed(label) for label in ("v1", "v2", "v3")] == [(1, ()), (2, ()), (3, ("route_open",))]
 
 
 def test_a_run_that_passes_ends_the_attempts(lamp_arm: Path, hybrid_flow: LoadedFlow) -> None:
