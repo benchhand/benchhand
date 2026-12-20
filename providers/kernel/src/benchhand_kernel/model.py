@@ -55,7 +55,11 @@ def _params(module: ModuleType, overrides: Mapping[str, Any] | None) -> dict[str
 
 def build_result(path: Path, overrides: Mapping[str, Any] | None = None) -> Any:
     """What the model's ``build`` returns for its ``PARAMS`` with ``overrides`` applied. ``overrides`` may only name
-    a declared parameter."""
+    a declared parameter.
+
+    A kernel worker builds one part after another in one process, so every thread a model's ``build`` starts must
+    finish before ``build`` returns: a helper that outlives its part can print into the next part's log, or add an
+    OCCT message to the next part's warnings."""
     module = load_model(path)
     build: Callable[[dict[str, Any]], Any] | None = getattr(module, "build", None)
     if not callable(build):

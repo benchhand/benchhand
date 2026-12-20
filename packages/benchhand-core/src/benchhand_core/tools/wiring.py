@@ -28,6 +28,7 @@ from benchhand_core.middleware.step import NO_PROVIDER_RAN, CallState, Envelope
 from benchhand_core.providers import ProviderHost
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.rules import run_limits
+from benchhand_core.tools.evidence_job import JobThresholds
 from benchhand_core.tools.evidence_tools import evidence_assess_body, evidence_digest_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.provider_cli import provider_cli_body
@@ -124,8 +125,13 @@ _record_write_decision = built_factory(record_write_decision_body)
 _record_validate = built_factory(record_validate_body)
 """Spec 007's ``record.validate`` body, which reads the packaged flow the record pins."""
 
-_evidence_assess = built_factory(evidence_assess_body)
-"""Spec 007's ``evidence.assess`` body, over the latest sealed version or the one the call names."""
+
+def _evidence_assess(inputs: RunInputs) -> ToolBody:
+    """Spec 007's ``evidence.assess`` body, over the latest sealed version or the one the call names. A version over
+    the job thresholds the run resolved runs as a job of the run's job service."""
+    thresholds = JobThresholds.of(inputs.limits)
+    return built_factory(lambda: evidence_assess_body(jobs=inputs.jobs, thresholds=thresholds))(inputs)
+
 
 _evidence_digest = built_factory(evidence_digest_body)
 """Spec 007's ``evidence.digest`` body, over the same version choice."""
@@ -170,6 +176,9 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "model.measure": _not_built("model.measure"),  # STUB(bhn-ktmb)
         "model.section": _not_built("model.section"),  # STUB(bhn-ktmb)
         "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
+        "project.check_profile": _placeholder("project.check_profile"),  # STUB(bhn-6bia)
+        "project.questions": _placeholder("project.questions"),  # STUB(bhn-6bia)
+        "project.record_profile": _placeholder("project.record_profile"),  # STUB(bhn-6bia)
         "provider.cli": _provider_cli("provider.cli"),
         "provider.cli_admin": _provider_cli("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,

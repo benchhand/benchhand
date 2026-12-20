@@ -180,6 +180,19 @@ cel-bundles-recompile dir=rule_lists_dir: (_need "go")
     done
     exit $status
 
+# The CEL rules pipeline's smoke (spec 002 Phase 2 review gate, bead bhn-b52q) in `dir`, a fresh folder: a copy of
+# the record under `dir/project/design/` with one project rule list, benchhand's four lists loaded by their bundles,
+# the project list compiled once and then a cache hit, the lists evaluated on the record migrated and on the example
+# record, and FR-048's sizes. It builds the compile tool into `dir/celcheck/` and selects it with
+# BENCHHAND_CELCHECK. `args` go to the tool (`--record`, `--example`). It exits 1 on any unexpected outcome.
+cel-smoke dir *args: (_need "go")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dir=$(cd "{{dir}}" && pwd)
+    "{{just_executable()}}" cel-tool "$dir/celcheck/benchhand-celcheck"
+    BENCHHAND_CELCHECK="$dir/celcheck/benchhand-celcheck" PYTHONPATH=tools/cel_smoke \
+        uv run --all-packages --locked python -m cel_smoke "$dir" {{args}}
+
 # gofmt, go vet and a cyclomatic limit of 10 (gocyclo) on the compile tool, with golangci-lint
 # (tools/celcheck/.golangci.yml).
 lint-go: (_need "go") (_need "golangci-lint")
@@ -280,13 +293,13 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
-# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `tests` matrix job
+# One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
 # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
 # tests/.test_durations. The shards together run exactly the tests `test` runs.
 test-shard group splits:
     uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `tests` matrix job.
+# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
 test-shard-no-cov group splits:
     uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 

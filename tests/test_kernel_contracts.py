@@ -70,6 +70,7 @@ KERNEL_DEFINITIONS = (
     "ExportTreeLeaf",
     "KernelBuildOutput",
     "KernelBuildPartsOutput",
+    "KernelPartDiagnostics",
     "KernelPartResult",
     "KernelBuildAssembleOutput",
     "KernelExportInput",
@@ -1599,11 +1600,84 @@ def test_build_jobs_each_input_names_its_stage_params_by_reference_and_copies_no
     assert schema["properties"]["parent_job_id"] == {"$ref": "../jobs/job.schema.json#/$defs/JobId"}
 
 
-def test_build_jobs_the_result_names_the_providers_output_by_reference() -> None:
+def test_build_jobs_the_result_names_a_pathless_output_not_the_providers_raw_one() -> None:
     output = _build_jobs()["properties"]["output"]
     assert {key: value for key, value in output.items() if key != "description"} == {
-        "$ref": "../provider/protocol.schema.json#/$defs/KernelBuildOutput"
+        "$ref": "#/$defs/BuildJobOutput"
     }
+    assert "KernelBuildOutput" not in json.dumps(_build_jobs())
+
+
+def _property_names(node: Any) -> set[str]:
+    """Every property name written anywhere under ``node``, a schema or an example."""
+    if isinstance(node, dict):
+        names = set(node.get("properties", {})) if isinstance(node.get("properties"), dict) else set()
+        return names.union(*(_property_names(value) for value in node.values()))
+    if isinstance(node, list):
+        return set().union(*(_property_names(value) for value in node))
+    return set()
+
+
+def test_build_jobs_the_output_holds_no_path_or_file_field() -> None:
+    output = _build_jobs()["$defs"]
+    names = _property_names([output[name] for name in ("BuildJobOutput", "BuildJobPartsOutput")])
+    names |= _property_names([output["BuildJobPartResult"], output["BuildJobAssembleOutput"]])
+    assert names.isdisjoint({"path", "record", "files", "sha256"})
+    assert sorted(output["BuildJobPartResult"]["properties"]) == [
+        "error",
+        "pn",
+        "seconds",
+        "status",
+        "warnings",
+    ]
+    assert sorted(output["BuildJobAssembleOutput"]["properties"]["models"]["items"]["properties"]) == [
+        "model"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("where", "change"),
+    [
+        ("parts", {"record": "parts/LMP-0003/build.json"}),
+        ("parts", {"path": "/work/lamp/out/parts/LMP-0003/part.step"}),
+        (
+            "assemble",
+            {"files": [{"path": "/work/lamp/out/models/LMP-0003/product.step", "sha256": "4" * 64}]},
+        ),
+    ],
+)
+def test_build_jobs_a_provider_output_with_a_path_is_refused(where: str, change: dict[str, Any]) -> None:
+    result = copy.deepcopy(_build_jobs()["examples"][0 if where == "parts" else 1])
+    assert violations(BUILD_JOBS, result) == []
+    entry = result["output"]["parts" if where == "parts" else "models"][0]
+    entry.update(change)
+    assert violations(BUILD_JOBS, result)
+
+
+def test_build_jobs_a_part_result_keeps_the_providers_diagnostics_rules() -> None:
+    result = copy.deepcopy(_build_jobs()["examples"][0])
+    part = result["output"]["parts"][0]
+    failed = {**part, "status": "fail", "error": {"code": "kernel.model_raised", "message": "ValueError: x"}}
+    for accepted in (part, failed):
+        assert violations(BUILD_JOBS, {**result, "output": {**result["output"], "parts": [accepted]}}) == []
+    for refused in (
+        {**part, "status": "fail"},
+        {**part, "error": failed["error"]},
+        {**failed, "error": {"code": "kernel.agreement_unknown", "message": "m"}},
+        {**part, "warnings": ["w"] * 65},
+    ):
+        assert violations(BUILD_JOBS, {**result, "output": {**result["output"], "parts": [refused]}})
+
+
+def test_build_jobs_the_part_diagnostics_are_the_protocols_one_definition() -> None:
+    protocol = _protocol()["$defs"]
+    shared = protocol["KernelPartDiagnostics"]["properties"]
+    assert sorted(shared) == ["error", "pn", "seconds", "status", "warnings"]
+    assert sorted(protocol["KernelPartResult"]["properties"]) == sorted([*shared, "record"])
+    for name in sorted(shared):
+        assert protocol["KernelPartResult"]["properties"][name] == shared[name]
+        child = json.dumps(_build_jobs()["$defs"]["BuildJobPartResult"]["properties"][name])
+        assert json.loads(child.replace("../provider/protocol.schema.json#", "#")) == shared[name]
 
 
 @pytest.mark.parametrize("definition", ["PartsJobInput", "AssembleJobInput"])
@@ -1679,10 +1753,15 @@ def test_build_jobs_an_artifact_names_a_part_or_a_model_with_its_role_digest_and
     assert (violations(f"{BUILD_JOBS}#/$defs/BuildJobArtifact", instance) == []) is valid
 
 
-def test_build_jobs_model_name_is_the_protocols_kernel_model_name() -> None:
-    copy_of = {k: v for k, v in _build_jobs()["$defs"]["BuildJobModelName"].items() if k != "description"}
-    leaf = _protocol()["$defs"]["KernelBuildAssembleOutput"]["properties"]["models"]["items"]["properties"]
-    assert copy_of == {k: v for k, v in leaf["model"].items() if k != "description"}
+def test_build_jobs_model_name_is_a_reference_to_the_protocols_kernel_model_name() -> None:
+    reference = {"$ref": "../provider/protocol.schema.json#/$defs/KernelModelName"}
+    defs = _build_jobs()["$defs"]
+    assert "BuildJobModelName" not in defs
+    assert defs["BuildJobModelArtifact"]["properties"]["model"] == reference
+    assert defs["BuildJobAssembleOutput"]["properties"]["models"]["items"]["properties"]["model"] == reference
+    assert (
+        _protocol()["$defs"]["KernelModelName"]["pattern"] == "^([a-z][a-z0-9_-]*|[A-Z0-9][A-Z0-9-]{1,31})$"
+    )
 
 
 def test_build_jobs_each_descriptor_has_execution_mode_job_and_the_flag_kernel_tools() -> None:
