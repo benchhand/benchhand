@@ -26,7 +26,8 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 from benchhand_cad_app_freecad import job_main, runner
@@ -292,14 +293,22 @@ def scratch_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 @pytest.mark.parametrize("starting", [False, True], ids=["idle", "a start in progress"])
 def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_reaped(
-    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, starting: bool
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], starting: bool
 ) -> None:
     """Four running jobs whose watchdogs aren't reaped in time, while another call's start holds the lock or not:
-    every group is signalled, and the wait for the lock, the reaps and the removals share one deadline, so the exit
-    cleanup ends within the host's exit timer (spec 010 FR-022) and still removes every scratch folder."""
-    signalled: list[int] = []
-    kill = runner._kill_group
-    monkeypatch.setattr(runner, "_kill_group", signalled.append)
+    every group is signalled before the first reap, and the wait for the lock, the reaps and the removals share one
+    deadline, so the exit cleanup ends within the host's exit timer (spec 010 FR-022). Each scratch folder is removed
+    or named on stderr: under load the removals may not fit what is left of the deadline, which the test below proves
+    with a controlled clock."""
+    events: list[tuple[str, int]] = []
+    kill, reap = runner._kill_group, runner._Job.reap
+    monkeypatch.setattr(runner, "_kill_group", lambda pid: events.append(("signal", pid)))
+
+    def reaps(job: runner._Job, deadline: float) -> None:
+        events.append(("reap", job._process.pid))
+        reap(job, deadline)
+
+    monkeypatch.setattr(runner._Job, "reap", reaps)
     jobs = runner._Jobs()
     started = [jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))[1] for _ in range(4)]
     release = threading.Event()
@@ -318,8 +327,48 @@ def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_rea
             job.stop()
 
     assert took < KIT_EXIT_SECONDS
-    assert sorted(signalled) == sorted(job._process.pid for job in started)
-    assert list(scratch_in.iterdir()) == []
+    kinds = [kind for kind, _ in events]
+    assert "reap" in kinds and "signal" not in kinds[kinds.index("reap") :]
+    signalled = sorted(pid for kind, pid in events if kind == "signal")
+    assert signalled == sorted(job._process.pid for job in started)
+    named = capsys.readouterr().err
+    assert all(not job.folder.exists() or str(job.folder) in named for job in started)
+
+
+class _Ending:
+    """A running job for ``_Jobs.end_all`` that records its calls and, reaped, uses up the reaps' time."""
+
+    def __init__(self, folder: Path, events: list[tuple[str, str]], now: list[float]) -> None:
+        self.folder, self._events, self._now = folder, events, now
+
+    def kill(self) -> None:
+        self._events.append(("signal", self.folder.name))
+
+    def reap(self, deadline: float) -> None:
+        self._events.append(("reap", self.folder.name))
+        self._now[0] = deadline
+
+
+def test_end_jobs_keeps_the_last_part_of_its_deadline_for_the_removals(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With a controlled clock: every job is signalled, then reaped until the deadline less ``REMOVE_SECONDS``; the
+    removals still run after that, and the folder whose turn comes once the deadline has passed is left and named."""
+    now, events = [0.0], list[tuple[str, str]]()
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def removes(folder: Path) -> bool:
+        events.append(("remove", folder.name))
+        now[0] = runner.EXIT_SECONDS  # this removal uses up the rest of the deadline
+        return True
+
+    monkeypatch.setattr(runner, "remove_scratch", removes)
+    jobs = runner._Jobs()
+    jobs._running.extend(cast(runner._Job, _Ending(tmp_path / name, events, now)) for name in ("a", "b"))
+    jobs.end_all()
+
+    assert events == [("signal", "a"), ("signal", "b"), ("reap", "a"), ("reap", "b"), ("remove", "a")]
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'b'}\n"
 
 
 def _hold(jobs: runner._Jobs, held: threading.Event, release: threading.Event) -> None:

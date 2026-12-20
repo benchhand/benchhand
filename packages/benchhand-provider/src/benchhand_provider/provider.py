@@ -249,11 +249,16 @@ class Provider:
         if not self._at_exit:
             return
         deadline = time.monotonic() + AT_EXIT_SECONDS
-        if not _bounded(self._call_at_exit, deadline - _AT_EXIT_NOTE_SECONDS):
+        cutoff = deadline - _AT_EXIT_NOTE_SECONDS
+        if not _bounded(lambda: self._call_at_exit(cutoff), cutoff):
             _bounded(_note_at_exit_overdue, deadline)
 
-    def _call_at_exit(self) -> None:
+    def _call_at_exit(self, cutoff: float) -> None:
+        """Call the at-exit functions in order; none starts at or past ``cutoff`` (``time.monotonic``), when the
+        provider no longer waits for them."""
         for fn in self._at_exit:
+            if time.monotonic() >= cutoff:
+                return
             try:
                 fn()
             except BaseException:  # SystemExit and KeyboardInterrupt too: the rest still run

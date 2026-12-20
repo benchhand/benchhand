@@ -150,7 +150,9 @@ def end_jobs() -> None:
     """End every running job at once and remove its scratch folder; no job starts after it. The provider registers
     it with ``Provider.at_exit``, so a host that goes away mid-request leaves no job and no scratch folder behind
     (FR-047, FR-068). Bounded: ``SIGKILL`` to every job's group, without the watchdog's grace, which the provider's
-    exit can't wait out (spec 010 FR-022), then one deadline, ``EXIT_SECONDS``, for the reaps and removals."""
+    exit can't wait out (spec 010 FR-022), then one deadline, ``EXIT_SECONDS``, for the reaps and removals. A removal
+    that starts in time but outlasts the deadline is cut off by the exit, which ``Provider.at_exit`` bounds: only the
+    stderr line naming the folders left is lost."""
     _JOBS.end_all()
 
 
