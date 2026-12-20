@@ -58,7 +58,7 @@ from benchhand_core.providers import (
 from benchhand_provider import contract, framing
 from benchhand_provider.conformance import fake_provider, messages
 from deadline_support import load_policy
-from job_support import Pids, running, wait_until
+from job_support import STARTUP_SECONDS, Pids, running, wait_until
 from pydantic import BaseModel
 
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
@@ -102,13 +102,22 @@ class Session:
         self.log = tmp_path / "received.log"
         self.child = tmp_path / "child.pid"
         config = {"log": str(self.log), **config}
-        if config.pop("with_child", False):
+        with_child = config.pop("with_child", False)
+        if with_child:
             config["child"] = str(self.child)
         self.process = ProviderProcess(
             [sys.executable, str(SYNTHETIC), json.dumps(config)],
             project_root=tmp_path,
             stderr_sizes=stderr_sizes,
         )
+        if (
+            with_child
+        ):  # before a timer of the connection runs: the child is up however slowly the provider starts
+            try:
+                self.child_pid()
+            except BaseException:
+                self.process.kill()
+                raise
         self.connection = Connection(self.process, declared, project_root=tmp_path, **options)
 
     def bodies(self) -> list[dict[str, Any]]:
@@ -128,7 +137,7 @@ class Session:
         return self.methods()
 
     def child_pid(self) -> int:
-        assert wait_until(self.child.exists), "the provider started no child"
+        assert wait_until(self.child.exists, STARTUP_SECONDS), "the provider started no child"
         return int(self.child.read_text())
 
 

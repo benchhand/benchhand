@@ -833,12 +833,8 @@ def _limit_holds(session: Session, limit: int, method: str, code: str, what: str
 def message_limits(kit: Kit) -> str:
     with kit.session() as session:
         # The 1 MiB frame overfills the pipe, so its write waits for the provider to read. A provider still
-        # starting isn't reading yet: an answer first, within the startup timer, keeps that out of the
-        # write's deadline.
-        what = "shutdown before initialize"
-        expect_error(
-            session.require(session.request("shutdown"), kit.timers.initialize, what), "not-initialized", what
-        )
+        # starting isn't reading yet: an answer first keeps that out of the write's deadline.
+        _not_initialized_first(kit, session)
         _limit_holds(
             session, framing.PRE_INITIALIZE_LIMIT, "shutdown", "not-initialized", "request before initialize"
         )
@@ -857,11 +853,19 @@ def message_limits(kit: Kit) -> str:
 # Initialize ------------------------------------------------------------------------
 
 
+def _not_initialized_first(kit: Kit, session: Session) -> None:
+    """A fresh session's first request, `shutdown` before initialize, gets not-initialized. Its answer waits on the
+    provider's start as well, as initialize's does, so the startup timer bounds it, not the shutdown timer."""
+    what = "shutdown before initialize"
+    expect_error(
+        session.require(session.request("shutdown"), kit.timers.initialize, what), "not-initialized", what
+    )
+
+
 @case("before-initialize", "a request before initialize gets not-initialized, and initialize still works")
 def before_initialize(kit: Kit) -> None:
     with kit.session() as session:
-        reply = session.require(session.request("shutdown"), kit.timers.shutdown, "shutdown")
-        expect_error(reply, "not-initialized", "shutdown before initialize")
+        _not_initialized_first(kit, session)
         method = sorted(contract.HOOK_METHODS)[0]
         reply = session.require(
             session.request(method, kit.hook_params(session, method)), kit.timers.cancel_grace, method

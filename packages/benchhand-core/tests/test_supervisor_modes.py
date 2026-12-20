@@ -142,11 +142,15 @@ OWNER = textwrap.dedent("""
     print("running", flush=True)
     sys.stdin.read()
 """)
+# Writes its pid to the file argv[2] whole: a reader that sees the file sees all of it.
+WRITE_PID = (
+    "open(sys.argv[2] + '.tmp', 'w').write(str(os.getpid())); os.replace(sys.argv[2] + '.tmp', sys.argv[2])"
+)
 # The command: records that it runs, and on TERM records that it cleaned up and exits.
 COMMAND = (
     "import os, signal, sys, time; "
     "signal.signal(signal.SIGTERM, lambda *_: (open(sys.argv[1], 'w').write('cleaned'), os._exit(0))); "
-    "open(sys.argv[2], 'w').write(str(os.getpid())); time.sleep(600)"
+    f"{WRITE_PID}; time.sleep(600)"
 )
 
 
@@ -192,7 +196,8 @@ PROVIDER_WITH_HELPER = textwrap.dedent("""
     if sys.argv[4] == "exit":
         sys.exit(0)
     signal.signal(signal.SIGTERM, lambda *_: os._exit(0))
-    Path(sys.argv[5]).write_text(str(os.getpid()))
+    Path(sys.argv[5] + ".tmp").write_text(str(os.getpid()))
+    os.replace(sys.argv[5] + ".tmp", sys.argv[5])
     time.sleep(600)
 """)
 # A helper whose TERM handler needs part of the grace: 0.5 s, then it records that it finished.
@@ -200,7 +205,7 @@ SLOW_CLEANER = (
     "import os, signal, sys, time\n"
     "def term(*_):\n    time.sleep(0.5)\n    open(sys.argv[1], 'w').write('cleaned')\n    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, term)\n"
-    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    f"{WRITE_PID}\n"
     "time.sleep(600)"
 )
 # A helper that cleans up on its first TERM and gives up on a second one, as many programs do.
@@ -215,14 +220,14 @@ ABORTS_ON_SECOND_TERM = (
     "    open(sys.argv[1], 'w').write('cleaned')\n"
     "    os._exit(0)\n"
     "signal.signal(signal.SIGTERM, term)\n"
-    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    f"{WRITE_PID}\n"
     "time.sleep(600)"
 )
 # A helper that ignores TERM.
 DEAF_HELPER = (
     "import os, signal, sys, time\n"
     "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
-    "open(sys.argv[2], 'w').write(str(os.getpid()))\n"
+    f"{WRITE_PID}\n"
     "time.sleep(600)"
 )
 

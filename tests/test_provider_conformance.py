@@ -170,6 +170,25 @@ def test_an_echo_provider_starting_later_than_the_1_mib_write_deadline_passes_me
     assert result.detail == "pre-initialize 1048576, negotiated 65536", report.to_text()
 
 
+def test_an_echo_provider_starting_later_than_the_shutdown_timer_passes_before_initialize(
+    tmp_path: Path,
+) -> None:
+    """The case's first request is a shutdown before initialize. With FAST timers shutdown gets 2 s; this provider
+    reads its first byte after 2.5 s, and its first answer is bounded by the startup timer."""
+    script = tmp_path / "slow_start_echo.py"
+    script.write_text(SLOW_START_ECHO, encoding="utf-8")
+    report = run_conformance(
+        [sys.executable, str(script), str(REFERENCE), "2.5"],
+        manifest=_echo_manifest(),
+        inputs=load_inputs(REFERENCE / "conformance-inputs.json"),
+        timers=FAST,
+        only=["before-initialize"],
+    )
+    (result,) = [r for r in report.results if r.name == "before-initialize"]
+    assert result.status == "pass", report.to_text()
+    assert report.exit_code == 0, report.to_text()
+
+
 # The recipe enumerates the built-in manifests -------------------------------------------------------
 
 
