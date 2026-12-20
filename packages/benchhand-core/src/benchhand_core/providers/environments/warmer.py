@@ -251,6 +251,12 @@ class EnvironmentWarmer:
         finally:
             self._warming.discard(name)
 
+    def wait(self, timeout: float) -> bool:
+        """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does. Starts nothing."""
+        with self._lock:
+            running = self._warm_up
+        return True if running is None else running.wait(max(0.0, timeout))
+
     # ---- the preflight
 
     def resolve(

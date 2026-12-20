@@ -21,6 +21,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
 from benchhand_core.env.tools import env_doctor_body
+from benchhand_core.env.warm import env_warm_body
 from benchhand_core.kernel.tools import sdk_describe_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
@@ -92,6 +93,15 @@ def _provider_cli(tool: str) -> BodyFactory:
         return provider_cli_body(host)
 
     return factory
+
+
+def _env_warm(inputs: RunInputs) -> ToolBody:
+    """The body of ``env.warm`` over the run's provider host. An edge with no host, such as a run outside a project,
+    binds none, so the tool is neither listed nor dispatched, as the provider tools are (spec 009, FR-024)."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost):
+        return PlaceholderBody("env.warm")
+    return env_warm_body(host)
 
 
 def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
@@ -176,7 +186,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
         "env.doctor": env_doctor_body,
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
-        "env.warm": _not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
+        "env.warm": _env_warm,
         "evidence.assess": _evidence_assess,
         "evidence.digest": _evidence_digest,
         "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)

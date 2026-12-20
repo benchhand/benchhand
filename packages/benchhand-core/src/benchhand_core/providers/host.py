@@ -97,7 +97,7 @@ from benchhand_core.providers.environments.freecad import (
 )
 from benchhand_core.providers.environments.key import EnvironmentKey, ResolvedDistribution, pinned_files
 from benchhand_core.providers.environments.store import ENV_KEY_VARIABLE, provider_files_variables
-from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer
+from benchhand_core.providers.environments.warmer import EnvironmentState, EnvironmentWarmer, WarmStart
 from benchhand_core.providers.inputs import (
     MAX_INPUT_BYTES,
     InputFile,
@@ -188,6 +188,7 @@ class ProviderHost:
         self._loaded = loaded
         self._project_root = project_root
         self._warmer = warmer
+        self._warm_inputs: OpenedInputs | None = None
         self._builtin_root = builtin_root
         self._roots = roots
         self._policy = DeadlinePolicy.from_config(
@@ -210,6 +211,46 @@ class ProviderHost:
         """Every discovered provider, each unauthorized location and the findings. Starts no provider process,
         and installs, downloads and builds nothing (FR-045, SC-009)."""
         return inspect_discovery(self.discover(), self._state_of)
+
+    def warm(self, inputs: OpenedInputs) -> WarmStart:
+        """Start the warm-up of the runnable providers' environments, or reuse the one that runs, and return at
+        once: ``WarmStart`` says whether it reused one, which providers the warm-up covers, and carries the event
+        set when it ends (spec 010, FR-036). ``inputs`` are the bytes the call opened (``open_inputs`` over the
+        runnable providers), which hold each ``uv`` provider's lock as the warm-up builds from it. A host with no
+        builder and no warmer builds nothing, so it raises ``ProviderFailure``. After the close nothing starts: the
+        event is already set and no provider is covered."""
+        with self._lock:
+            if self._closed:
+                ended = threading.Event()
+                ended.set()
+                return WarmStart(False, ended)
+            if self._warmer is None:
+                if self._builder is None:
+                    raise host_failure(
+                        PROVIDER_ENVIRONMENT_FAILED,
+                        "this host has no environment builder, so no environment is warmed",
+                    )
+                self._warmer = EnvironmentWarmer(self._builder, self._warm_request)
+            self._warm_inputs = inputs
+            warmer = self._warmer
+        return warmer.start(self.discover())
+
+    def wait_warm(self, timeout: float) -> bool:
+        """True once no warm-up runs, waiting at most ``timeout`` seconds for the one that does."""
+        with self._lock:
+            warmer = self._warmer
+        return True if warmer is None else warmer.wait(timeout)
+
+    def _warm_request(self, provider: DiscoveredProvider) -> BuildRequest | None:
+        """What the warm-up builds ``provider``'s environment from: a ``uv`` provider's, from the lock the warming
+        call opened, or None for a kind the warm-up doesn't build here. Raises the lock's ``ProviderFailure``."""
+        inputs = self._warm_inputs
+        if inputs is None or provider.manifest.environment.kind != "uv":
+            return None
+        lock = _lock_text(provider, inputs)
+        if isinstance(lock, ProviderFailure):
+            raise lock
+        return _uv_request(provider, lock)
 
     def _state_of(self, name: str) -> EnvironmentState:
         if self._warmer is None:
