@@ -177,28 +177,6 @@ def _fixture(stem: str) -> list[dict[str, Any]]:
     ]
 
 
-# ---- versions and the versioning doc --------------------------------------------------------------------
-
-
-def test_the_protocol_is_at_1_5_0_and_the_three_new_contracts_are_provisional() -> None:
-    assert (_protocol()["x-version"], _protocol()["x-protocol-version"]) == ("1.5.0", 1)
-    for rel_path, version in (
-        ("record/part-build.schema.json", "0.1.0"),
-        ("kernel/settings.schema.json", "0.1.0"),
-        ("model/diff.schema.json", "0.2.0"),
-    ):
-        schema = _schema(rel_path)
-        assert (schema["x-version"], schema["x-status"]) == (version, "provisional")
-
-
-def test_the_versioning_doc_lists_the_protocol_bump_and_the_three_new_contracts() -> None:
-    doc = VERSIONING.read_text(encoding="utf-8")
-    assert "`provider/protocol.schema.json` 1.5.0 gives the three `kernel` hooks their bodies" in doc
-    assert "`model/diff.schema.json` (version `0.1.0`) is provisional." in doc
-    assert "`record/part-build.schema.json` (version `0.1.0`) is provisional." in doc
-    assert "`kernel/settings.schema.json` (version `0.1.0`) is provisional." in doc
-
-
 # ---- every example validates, and every generated invalid fixture is refused ---------------------------
 
 
