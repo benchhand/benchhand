@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import os
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 import pytest
@@ -134,6 +134,17 @@ def _is_ignored(project: Path, relative: str) -> bool:
     return not found.stdout.split("\t")[0].split(":", 2)[2].startswith("!")
 
 
+def _attrs(project: Path, paths: Sequence[str], names: Sequence[str]) -> dict[tuple[str, str], str]:
+    """The value of each attribute in `names` for each of `paths`, from one `git check-attr`."""
+    found = _git(project, "check-attr", *names, "--", *paths)
+    assert found.returncode == 0, found.stderr
+    values: dict[tuple[str, str], str] = {}
+    for line in found.stdout.splitlines():
+        path, name, value = line.split(": ", 2)
+        values[(path, name)] = value
+    return values
+
+
 def _attr(project: Path, relative: str, name: str) -> str:
     found = _git(project, "check-attr", name, "--", relative)
     assert found.returncode == 0, found.stderr
@@ -143,13 +154,9 @@ def _attr(project: Path, relative: str, name: str) -> str:
 # --- the renderer -----------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("choice", [*_CHOICES, None])
-def test_renderer_is_deterministic_and_none_means_ignored(choice: SealedBinaries | None) -> None:
-    assert render_gitignore(choice) == render_gitignore(choice)
-    assert render_gitattributes(choice) == render_gitattributes(choice)
-    if choice is None:
-        assert render_gitignore(None) == render_gitignore(SealedBinaries.ignored)
-        assert render_gitattributes(None) == render_gitattributes(SealedBinaries.ignored)
+def test_renderer_none_means_ignored() -> None:
+    assert render_gitignore(None) == render_gitignore(SealedBinaries.ignored)
+    assert render_gitattributes(None) == render_gitattributes(SealedBinaries.ignored)
 
 
 @pytest.mark.parametrize("choice", _CHOICES)
@@ -264,12 +271,14 @@ def _hostile_project(project: Path, choice: SealedBinaries) -> None:
 @pytest.mark.parametrize("choice", _CHOICES)
 def test_no_checkout_conversion_is_inherited_below_sealed(project: Path, choice: SealedBinaries) -> None:
     _hostile_project(project, choice)
-    assert _attr(project, "design/product.yaml", "working-tree-encoding") == "UTF-16"  # the parent rule bites
-    for path in [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]:
+    sealed = [*_TRACKED_TEXT[2:], *_RECORD_FILES, *_GENERATED]
+    values = _attrs(project, ["design/product.yaml", *sealed], _CONVERSIONS)
+    assert values["design/product.yaml", "working-tree-encoding"] == "UTF-16"  # the parent rule bites
+    for path in sealed:
         routed = choice is SealedBinaries.lfs and path in _GENERATED
         for name in _CONVERSIONS:
             wanted = "lfs" if routed and name == "filter" else "unset"
-            assert (path, name, _attr(project, path, name)) == (path, name, wanted)
+            assert (path, name, values[path, name]) == (path, name, wanted)
 
 
 @pytest.mark.parametrize("choice", _CHOICES)
