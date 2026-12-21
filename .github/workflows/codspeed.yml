@@ -26,9 +26,11 @@ on:
         type: boolean
         default: false
 
-# A pull request's run is replaced by its next push. A push to main is the baseline and runs to its end.
+# A pull request's run is replaced by its next push. A push to main is the baseline and runs to its end. A label
+# other than `bench:macro` gets its own group, so it cannot cancel the benchmark run (the shared workflow skips
+# simulation for that event).
 concurrency:
-  group: codspeed-${{ github.workflow }}-${{ github.ref }}
+  group: ${{ (github.event_name == 'pull_request' && !(github.event.action == 'labeled' && github.event.label.name != 'bench:macro')) && format('codspeed-pr-{0}', github.event.pull_request.number) || format('codspeed-run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions: {}
