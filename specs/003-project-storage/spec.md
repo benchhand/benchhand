@@ -921,7 +921,9 @@ seal the same label, merge them, and validate.
 - **SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061
   remain, and every staged build after it remains.
 - **SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the
-  next seal completes it in 100% of 20 runs, with the state database present and with it deleted.
+  next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20
+  (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3
+  carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.
 - **SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published
   build, and every eligible result admitted before the take is carried. Each admission either is admitted
   before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound),
