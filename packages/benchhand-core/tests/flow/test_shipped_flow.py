@@ -823,6 +823,29 @@ def test_an_absent_late_fact_fails_each_condition_that_reads_it(shipped: Shipped
 
 
 _HOST_SCOPES = {ScopeSlot.gate_requirement: "flow.gate", ScopeSlot.edge_guard: "flow.edge"}
+# The bool read of each late fact: the field a rule reads on it.
+LATE_FACT_READS = {
+    "light_review.mechanical": "light_review.mechanical.returned",
+    "light_review.dfm": "light_review.dfm.returned",
+    "light_review.findings": "light_review.findings.items.size() > 0",
+    "critique.mechanical": "critique.mechanical.verdict.present",
+    "critique.dfm": "critique.dfm.verdict.present",
+    "critique.findings": "critique.findings.items.size() > 0",
+    "record.concept.handoff": "record.concept.handoff.checked",
+}
+
+
+def _scope_of(fact: str) -> ScopeSlot:
+    """The slot whose activation holds `fact`: a gate activation has no critique and an edge activation no light
+    review."""
+    return ScopeSlot.edge_guard if fact.startswith("critique.") else ScopeSlot.gate_requirement
+
+
+@pytest.mark.parametrize("fact", LATE_FACT_READS)
+def test_the_presence_lint_refuses_a_bare_read_of_each_late_fact(fact: str) -> None:
+    bare = CelHost(_HOST_SCOPES).check(_scope_of(fact), LATE_FACT_READS[fact])
+
+    assert [(issue.code, issue.line, issue.column) for issue in bare.issues] == [(PRESENCE_UNGUARDED, 1, 1)]
 
 
 def test_every_shipped_read_of_a_late_fact_passes_the_presence_lint(shipped: Shipped) -> None:
