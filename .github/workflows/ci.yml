@@ -82,7 +82,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions:
       contents: read
       actions: read
@@ -93,7 +93,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions:
       contents: read
     with:
@@ -622,7 +622,7 @@ jobs:
   fast-gate:
     if: ${{ always() }}
     needs: [changes, lint, wheels, shards]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
@@ -636,7 +636,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
