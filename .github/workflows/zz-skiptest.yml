@@ -1,0 +1,22 @@
+name: zz-skiptest
+on:
+  push:
+    branches: [scratch/grp-bhn-ci-skiptest]
+permissions: {}
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: sleep 90
+  b:
+    needs: a
+    if: ${{ github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo b
+  c:
+    needs: [b]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: date -u
