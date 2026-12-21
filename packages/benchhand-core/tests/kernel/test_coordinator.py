@@ -88,6 +88,7 @@ from kernel.build_bench import BUILD_CALL as BENCH_CALL
 from kernel.build_bench import (
     INPUTS,
     RAW_OUTPUT,
+    RECORD,
     Bench,
     artifact,
     order,
@@ -1716,6 +1717,65 @@ def test_an_edit_to_a_shared_table_outside_the_part_folder_prevents_reuse_of_the
     assert output["payload"]["parts"] == [{"pn": pn, "state": "not_run"}]
 
 
+def test_an_empty_folder_in_the_live_tree_changes_neither_the_plan_nor_the_bytes_a_build_reads(
+    benches: Any, project: Path
+) -> None:
+    """Review P1 on PR #797, FR-020 (owner's decision, 2026-12-21): a model's inputs are the snapshot's files, read
+    relative to its own file, and a folder is no input. ``LMP-0001``'s model reads ``design/tables/alternate.json``
+    when a folder ``design/tables/alternate/`` is beside the tables, else ``dimensions.json``. Once an empty
+    ``alternate/`` is made in the live tree, the plan's inputs and the part key are the same, the snapshot holds no
+    such folder, a cold build still reads ``dimensions.json``, and the row the first build staged is reused."""
+    _lamp_arm(project)
+    tables = project / "design" / "tables"
+    tables.mkdir()
+    dimensions, alternate = b'{"width_mm": 20}\n', b'{"width_mm": 99}\n'
+    (tables / "dimensions.json").write_bytes(dimensions)
+    (tables / "alternate.json").write_bytes(alternate)
+    reads = {
+        **_reads("../../tables/dimensions.json"),
+        "when_folder": "../../tables/alternate",
+        "instead": "../../tables/alternate.json",
+    }
+    bench = benches(cadquery={"helper": reads})
+    pn = LAMP_ARM_MADE[0]
+    call = {**BENCH_CALL, "parts": [pn]}
+
+    def planned() -> tuple[Plan, PartOrder]:
+        plan = build.prepare(project, LockEnvironments())
+        assert isinstance(plan, Plan)
+        assert plan.snapshot is not None
+        assert not (plan.snapshot.root / "design" / "tables" / "alternate").exists()
+        return plan, _keyed(_lamp_arm_order(project, plan.inputs).parts[0], plan)
+
+    def cold(plan: Plan, made: PartOrder, key: str) -> Any:
+        order = BuildOrder(requested=(pn,), parts=(made,), inputs=plan.inputs)
+        built = bench.start(order, {**call, "idempotency_key": key}, Preflight(plan))
+        assert built.handle.status is JobStatus.succeeded
+        return built
+
+    first, made = planned()
+    built = cold(first, made, "build:first")
+    step = (bench.staging(built.handle.job_id) / "build" / "parts" / f"{pn}.step").read_bytes()
+    assert step.endswith(f" with helper {sha(dimensions)}".encode())
+    staged = _stored_from(bench.staging(built.handle.job_id), made)
+
+    (tables / "alternate").mkdir()
+    again, current = planned()
+    assert dict(again.inputs) == dict(first.inputs)
+    assert current.part_key == made.part_key
+    rebuilt = cold(again, current, "build:again")
+    step = (bench.staging(rebuilt.handle.job_id) / "build" / "parts" / f"{pn}.step").read_bytes()
+    assert step.endswith(f" with helper {sha(dimensions)}".encode())
+
+    warm, keyed = planned()
+    order = BuildOrder(
+        requested=(pn,), reused=(replace(staged, part_key=keyed.part_key),), inputs=warm.inputs
+    )
+    reused = bench.start(order, {**call, "idempotency_key": "build:warm"}, Preflight(warm))
+    assert reused.handle.status is JobStatus.succeeded
+    assert bench.output(reused.handle.job_id)["parts"] == [{"pn": pn, "state": "reused"}]
+
+
 def test_a_cached_row_of_another_model_than_the_plans_is_refused_at_admission(benches: Any) -> None:
     """Review P1, FR-020: plan A holds ``LMP-0001``'s ``model.py`` as the bench record has it. The order reuses a
     genuine stored build whose part key matches the current one, but which was built from model B, a temporary
@@ -1735,6 +1795,32 @@ def test_a_cached_row_of_another_model_than_the_plans_is_refused_at_admission(be
     reused = bench.start(control, {**BENCH_CALL, "parts": ["LMP-0001"], "idempotency_key": "build:control"})
     assert reused.handle.status is JobStatus.succeeded
     assert bench.output(reused.handle.job_id)["parts"] == [{"pn": "LMP-0001", "state": "reused"}]
+
+
+def test_admission_digests_the_plans_input_map_once_for_every_reused_part(
+    benches: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review P2 on PR #797, FR-020: a build-all order that reuses all eight made parts is admitted, twice, while
+    the plan's full input map is digested once: the plan holds the digest, and each reused row is compared with it,
+    not with a fresh digest of the whole map."""
+    bench = benches()
+    every = BuildOrder(requested=RECORD, reused=tuple(stored_part(pn) for pn in RECORD), inputs=INPUTS)
+    checked = with_snapshot(preflight(RECORD, build123d=()), bench.project, bench.folder)
+    digested: list[dict[str, str]] = []
+    digest_of = keys.inputs_digest
+
+    def counted(inputs: Mapping[str, str]) -> str:
+        digested.append(dict(inputs))
+        return digest_of(inputs)
+
+    monkeypatch.setattr(keys, "inputs_digest", counted)
+    try:
+        assert coordinator_module.order_refusal(ALL, every, checked, bench.project) is None
+        assert coordinator_module.order_refusal(ALL, every, checked, bench.project) is None
+    finally:
+        checked.plan.release()
+
+    assert digested == [INPUTS]
 
 
 def test_a_preflight_with_no_snapshot_or_one_another_build_runs_from_builds_nothing(benches: Any) -> None:

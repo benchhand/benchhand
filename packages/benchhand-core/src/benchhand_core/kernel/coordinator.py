@@ -395,7 +395,7 @@ def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: PartHeader | None, 
         return f"the stored build of {_named(part.pn)} was built with {built}, not {named}"
     if not keys.matches(record.part_key, part.part_key):
         return f"the stored build of {_named(part.pn)} has no part key equal to the current one, so it isn't reused"
-    if not keys.matches(record.inputs_digest, keys.inputs_digest(plan.inputs)):
+    if not keys.matches(record.inputs_digest, plan.inputs_digest):
         return (
             f"the stored build of {_named(part.pn)} was built from another input map of the record than its "
             "plan's, so it isn't reused"

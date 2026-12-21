@@ -114,11 +114,16 @@ def executed_source(part: dict[str, Any]) -> str | None:
 
 
 def helper_of(part: dict[str, Any]) -> str:
-    """What the `helper` config puts in a part's STEP: the sha256 of the helper beside its model, read now."""
+    """What the `helper` config puts in a part's STEP: the sha256 of the helper beside its model, read now. With
+    `when_folder`, a model that looks for that folder beside it and, when it is there, reads `instead`."""
     if "helper" not in CONFIG:
         return ""
     given, release = CONFIG["helper"], Path(CONFIG["release"])
-    data = (Path(part["model"]).parent / given["name"]).read_bytes()
+    beside = Path(part["model"]).parent
+    name = given["name"]
+    if "when_folder" in given and (beside / given["when_folder"]).is_dir():
+        name = given["instead"]
+    data = (beside / name).read_bytes()
     (release / given["read"]).touch()
     while not (release / given["hold"]).exists():
         time.sleep(0.01)

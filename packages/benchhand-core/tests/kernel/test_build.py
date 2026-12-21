@@ -11,10 +11,11 @@ manifest."""
 
 from __future__ import annotations
 
+import hashlib
 import shutil
 import tempfile
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 import pytest
@@ -348,3 +349,37 @@ def test_a_plans_snapshot_holds_every_file_of_a_part_folder_and_a_refusal_keeps_
     (project / "design" / "parts" / "LMP-0001" / "model.py").write_text("no header", encoding="utf-8")
     assert isinstance(build.prepare(project, LockEnvironments()), Refused)
     assert list(snapshots.iterdir()) == []
+
+
+def test_a_plans_snapshot_holds_only_the_folders_its_files_imply(project: Path, snapshots: Path) -> None:
+    """Review P1 on PR #797, FR-020 (owner's decision, 2026-12-21): a model's inputs are the snapshot's files, and
+    the input map can't name a folder, so the copy holds no folder its files don't imply. An empty folder, or one
+    that holds only junk, in the live tree isn't in the snapshot, and making one changes no input; a folder that
+    holds a file is copied with it."""
+    before = build.prepare(project, LockEnvironments())
+    assert isinstance(before, Plan)
+    before.release()
+    (project / "design" / "tables" / "alternate").mkdir(parents=True)
+    (project / "design" / "parts" / "LMP-0001" / "empty" / "deeper").mkdir(parents=True)
+    (project / "design" / "parts" / "LMP-0001" / "cached" / "__pycache__").mkdir(parents=True)
+    (project / "design" / "parts" / "LMP-0001" / "cached" / "__pycache__" / "m.pyc").write_bytes(b"junk")
+    (project / "design" / "parts" / "LMP-0001" / "sources" / "deep").mkdir(parents=True)
+    (project / "design" / "parts" / "LMP-0001" / "sources" / "deep" / "vendor.step").write_bytes(b"STEP")
+
+    plan = build.prepare(project, LockEnvironments())
+
+    assert isinstance(plan, Plan)
+    assert plan.snapshot is not None
+    copied = plan.snapshot.root / "design"
+    assert dict(plan.inputs) == {
+        **before.inputs,
+        "parts/LMP-0001/sources/deep/vendor.step": hashlib.sha256(b"STEP").hexdigest(),
+    }
+    folders = {each.relative_to(copied).as_posix() for each in copied.rglob("*") if each.is_dir()}
+    implied = {str(folder) for path in plan.inputs for folder in PurePosixPath(path).parents if folder.parts}
+    assert folders == implied
+    assert not (copied / "tables").exists()
+    assert not (copied / "parts" / "LMP-0001" / "empty").exists()
+    assert not (copied / "parts" / "LMP-0001" / "cached").exists()
+    assert (copied / "parts" / "LMP-0001" / "sources" / "deep" / "vendor.step").read_bytes() == b"STEP"
+    plan.release()

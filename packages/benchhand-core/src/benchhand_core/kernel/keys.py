@@ -244,16 +244,15 @@ def _lists_mandatory_outputs(stored: PartBuildRecord) -> bool:
     return primary_step_path(stored.pn) in paths and any(path.endswith(".glb") for path in paths)
 
 
-def stands_in(
-    stored: PartBuildRecord | None, key: str | None, inputs: Mapping[str, str], outputs_root: Path
-) -> bool:
+def stands_in(stored: PartBuildRecord | None, key: str | None, plan_digest: str, outputs_root: Path) -> bool:
     """Whether a stored part build stands in for building the part again: its key matches, it was built from a
-    build whose full input map is ``inputs``, the current plan's (``inputs_digest``), it read back valid with
+    build whose full input map has the digest ``plan_digest``, the current plan's (``inputs_digest``, computed once
+    per plan as ``build.Plan.inputs_digest``), it read back valid with
     the solids its record declared, it lists its primary STEP and a GLB output (FR-058), and every output it names is present
     under ``outputs_root`` and still hashes to its recorded sha256 (FR-020)."""
     if stored is None or not matches(stored.part_key, key):
         return False
-    if not matches(stored.inputs_digest, inputs_digest(inputs)):
+    if not matches(stored.inputs_digest, plan_digest):
         return False
     if not (stored.readback.valid and stored.readback.solids_match):
         return False
@@ -273,13 +272,13 @@ class ReuseDecision:
 def decide_reuse(
     stored: PartBuildRecord | None,
     key: str | None,
-    inputs: Mapping[str, str],
+    plan_digest: str,
     outputs_root: Path,
     preflight: Sequence[Finding],
 ) -> ReuseDecision:
-    """Whether the part is reused, for a plan whose full input map is ``inputs``, after the checks before dispatch ran on it: the budget, completeness, ``PARAMS``
+    """Whether the part is reused, for a plan whose full input map has the digest ``plan_digest``, after the checks before dispatch ran on it: the budget, completeness, ``PARAMS``
     and header checks (FR-017, FR-028, FR-072). A key hit never skips them: their findings are kept, and a part one
     of them refused with an error is never reused."""
     refused = any(finding.severity == Severity.error for finding in preflight)
-    reused = not refused and stands_in(stored, key, inputs, outputs_root)
+    reused = not refused and stands_in(stored, key, plan_digest, outputs_root)
     return ReuseDecision(reused, tuple(preflight))

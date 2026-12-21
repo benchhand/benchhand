@@ -39,6 +39,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 from typing import Protocol
 
@@ -47,7 +48,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.provider.protocol_schema import KernelName
 from benchhand_contracts.models.record.part_schema import MakeBuy
 
-from benchhand_core.kernel import header
+from benchhand_core.kernel import header, keys
 from benchhand_core.kernel.header import HeaderRefused, PartHeader, TargetEnvironment
 from benchhand_core.providers.environments.key import ResolvedDistribution
 from benchhand_core.record import documents
@@ -179,6 +180,12 @@ class Plan:
     inputs: Mapping[str, str]
     findings: tuple[Finding, ...] = ()
     snapshot: Snapshot | None = None
+
+    @cached_property
+    def inputs_digest(self) -> str:
+        """The digest of the plan's full input map (``keys.inputs_digest`` of ``inputs``), computed once per plan: a
+        reused part's record must carry it to stand in (FR-020)."""
+        return keys.inputs_digest(self.inputs)
 
     def release(self) -> None:
         """Release the plan's snapshot, for a holder that dispatches no build from it."""
