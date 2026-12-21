@@ -99,8 +99,6 @@ class Session:
     drop_database: bool
     steps: list[Step] = field(default_factory=list)
     seals: list[SealOutcome] = field(default_factory=list)
-    seal_seconds: list[float] = field(default_factory=list)
-    verify_seconds: list[float] = field(default_factory=list)
     # The top-level .gitignore after setup and after each seal.
     gitignores: list[bytes] = field(default_factory=list)
     decisions: dict[str, bytes] = field(default_factory=dict)  # design/decisions/ as converted
@@ -162,16 +160,6 @@ class Session:
         self.steps.append(Step(name, deleted, lost))
         assert ok(result), (name, result)
         return result
-
-    def timed[T](self, times: list[float], action: Callable[[], T]) -> Callable[[], T]:
-        def run() -> T:
-            start = time.perf_counter()
-            try:
-                return action()
-            finally:
-                times.append(time.perf_counter() - start)
-
-        return run
 
 
 def _grew(after: dict[str, bytes], path: str, data: bytes) -> bool:
@@ -237,20 +225,14 @@ def _check(session: Session, n: int, digest: str, subject: str) -> StagedResult:
 
 
 def _seal(session: Session, n: int) -> None:
-    outcome = session.step(
-        f"seal-{n}", session.timed(session.seal_seconds, lambda: seal(session.layout)), _sealed
-    )
+    outcome = session.step(f"seal-{n}", lambda: seal(session.layout), _sealed)
     assert isinstance(outcome, SealOutcome)
     session.seals.append(outcome)
     session.gitignores.append((session.root / ".gitignore").read_bytes())
 
 
 def _verify(session: Session, name: str, label: str) -> None:
-    shown = session.step(
-        name,
-        session.timed(session.verify_seconds, lambda: verify_call(session.root, {"version": label})),
-        _passed,
-    )
+    shown = session.step(name, lambda: verify_call(session.root, {"version": label}), _passed)
     session.verified.append(shown)
 
 
@@ -567,23 +549,3 @@ def test_deleting_the_logs_loses_only_their_history_and_the_next_call_succeeds(s
     assert session.other_after_deletion == session.other_before_deletion
     assert _passed(session.verified[-1])
     assert sum(len(data.splitlines()) for data in after.values()) == 1  # the call after
-
-
-# --- The timings for the phase doc ----------------------------------------------------------------------------------
-
-
-def test_the_seal_and_verify_timings_are_printed(
-    session: Session, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seals, verifies = session.seal_seconds, session.verify_seconds
-    lines = [
-        f"lamp-arm, {len(MADE)} STLs per build: {len(seals)} seals, "
-        f"min {min(seals):.3f} s, max {max(seals):.3f} s, mean {sum(seals) / len(seals):.3f} s",
-        f"version.verify of one version: {len(verifies)} calls, "
-        f"min {min(verifies):.3f} s, max {max(verifies):.3f} s, mean {sum(verifies) / len(verifies):.3f} s",
-    ]
-    with capsys.disabled():
-        print("\n" + "\n".join(lines))
-
-    assert (len(seals), len(verifies)) == (SEALS, SEALS + 3)
-    assert all(seconds > 0 for seconds in (*seals, *verifies))
