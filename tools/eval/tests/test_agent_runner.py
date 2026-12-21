@@ -468,6 +468,15 @@ def test_the_documented_relative_invocation_runs_from_the_caller_s_folder(
     assert [entry["kind"] for entry in log if entry["kind"] in ("call", "end")] == ["call", "end"]
 
 
+def test_the_eval_cli_has_no_inventory_command() -> None:
+    """The owner dropped the eval inventory on 2026-12-21 (ADR-0031), so ``release_eval inventory`` is an unknown
+    command and argparse refuses it with exit 2."""
+    with pytest.raises(SystemExit) as raised:
+        main(["inventory", "--check"])
+
+    assert raised.value.code == 2
+
+
 def test_a_zero_exit_host_that_prints_a_traceback_fails_o1(tmp_path: Path) -> None:
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
     setup = _setup(tmp_path, {"launch": ["inspect"], "resume": [], "traceback": True})

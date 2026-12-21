@@ -22,6 +22,14 @@ Standing owner direction, 2026-12-06: "we are not working for the DOD or NASA, w
 looks for crashes, hangs, data loss, wrong passes and broken contracts. It does not look for adversarial attacks
 ([ADR-0026](../../docs/adr/0026-threat-model.md)).
 
+**Amendment, owner, 2026-12-21: "drop the inventory mechanism entirely"**
+([ADR-0031](../../docs/adr/0031-release-question-without-inventory.md), bead `bhn-xobzi`). The release
+question is answered by the scripted journeys, the agent runs and fuzzing, with the findings-to-beads loop on each
+candidate. The eval inventory is gone: `sources.json` and its generator, `just eval-inventory`, the bindings and
+their digests, the drift checks and the per-source-kind coverage table. User Story 1, FR-006 to FR-014, FR-043
+item 4, the `cited` case kind, SC-001 and SC-002 are dropped; their text below stays as history. The journey cases
+are plain definitions in `tools/eval/journeys.yaml`.
+
 This spec says how the last 0.3.0 candidates are judged safe to release. Each round takes one cut candidate as a
 user installs it, and asks four questions of it:
 
@@ -83,8 +91,8 @@ the candidate lacks or ships disabled fails the round's prerequisites: its cases
 and the round can't be clean (FR-003, FR-014).
 
 The frozen list lives in `docs/phases/rc10-eval-fuzz.md` under `## Scope`, which the lead writes at the cut. A
-round classifies its cases from that section alone. Before the freeze, `just eval-inventory --check` reads only the
-bindings under `tools/eval/`, and accepts a `not-built` binding.
+round classifies its cases from that section alone. History, dropped 2026-12-21 (ADR-0031): before the freeze,
+`just eval-inventory --check` read only the bindings under `tools/eval/`, and accepted a `not-built` binding.
 
 A capability that 0.3.0 ships behind a flag that is off by default, such as `jobs-start` for `job-service`, is in
 scope and isn't disabled. The round runs its cases with the flag on, and reports each such flag. The lead may
@@ -93,6 +101,8 @@ trim this list before rc.10 is tagged. Each trim is recorded in the round plan.
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Every promised behaviour has a traceable eval case (Priority: P1)
+
+Dropped 2026-12-21 by the owner (ADR-0031). History follows.
 
 The lead regenerates the eval inventory from the specs and the other sources. Each source item gets a case id, its
 source location, an expected outcome, the oracles that judge it and the test that runs it. The coverage table says,
@@ -376,6 +386,9 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
 **The eval inventory (US1)**
 
+Dropped 2026-12-21 by the owner (ADR-0031): FR-006 to FR-014 no longer apply, and no case is `cited`. History
+follows.
+
 - **FR-006**: The inventory MUST hold one source item for each user story, acceptance scenario, edge case, FR and
   SC in `specs/001-*` to `specs/016-*`, each with its spec, kind, heading or id, file line and a digest of its
   text. (Source: owner, 2026-12-11.)
@@ -516,7 +529,7 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 
   | Case kind | Oracles that apply |
   | --- | --- |
-  | `cited` | FR-010 alone |
+  | `cited` | FR-010 alone (dropped 2026-12-21, ADR-0031) |
   | simple case, journey | O1 to O7, with O6 on every case and step |
   | agent run | O1 to O5 and O7, with the checks of FR-022 and FR-025 |
   | F1 to F7 | O1 to O5 and O7, with O6 on one example in ten |
@@ -598,7 +611,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
   3. every P2 finding is closed with its regression test, or accepted by the owner with no failed required case
      (FR-040);
   4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` as the
-     duplicate of a case that passed, and none is `fail`, `blocked`, `incomplete` or `unrun`;
+     duplicate of a case that passed, and none is `fail`, `blocked`, `incomplete` or `unrun`; dropped 2026-12-21
+     by the owner (ADR-0031);
   5. every fuzz target spent its full budget with no `incomplete` example, and the round found no new crash
      class;
   6. every agent task passed under FR-024.
@@ -677,10 +691,11 @@ a cap stops. Each cap is for the whole target, except F1's, which is per tool.
 
 ### Measurable Outcomes
 
-- **SC-001**: The inventory holds 100% of the user stories, acceptance scenarios, edge cases, FRs and SCs of specs
-  001 to 016, which number about 2,100 at the time of writing.
-- **SC-002**: The release round's coverage table has 0 items `unrun`, `incomplete`, `fail` or `blocked` in the
-  release scope.
+- **SC-001**: Dropped 2026-12-21 by the owner (ADR-0031). History: the inventory holds 100% of the user
+  stories, acceptance scenarios, edge cases, FRs and SCs of specs 001 to 016, which number about 2,100 at the time
+  of writing.
+- **SC-002**: Dropped 2026-12-21 by the owner (ADR-0031). History: the release round's coverage table has 0
+  items `unrun`, `incomplete`, `fail` or `blocked` in the release scope.
 - **SC-003**: Every registered tool has 2 or more simple cases on the installed build, and every CLI command 1 or
   more.
 - **SC-004**: The four journeys of FR-018 complete on the release candidate.

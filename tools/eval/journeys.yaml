@@ -1,0 +1,677 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+#
+# The design journeys of the release eval (spec 017, US3): one entry for each
+# user story of specs 001 to 016 and each design-plan verification item that a
+# scripted journey drives end to end. `outcome` is the result the record must
+# show, written from the source text, never from a run. `file` and `ref` name
+# that source.
+#
+# These were the `journey` bindings of the eval inventory, dropped by the owner
+# on 2026-12-21 (ADR-0031). They are plain definitions: nothing digests them or
+# checks them for drift against the specs.
+# yamllint disable rule:line-length
+---
+- id: S001-US1
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US1
+  surface: mcp
+  outcome: An out-of-order step is refused with the step that comes first
+- id: S001-US2
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A broken flow definition fails at load with every issue located
+- id: S001-US3
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US3
+  surface: mcp
+  outcome: A built version passes a staged gate in three steps, and a VOID reopens what it touched
+- id: S001-US4
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US4
+  surface: mcp
+  outcome: A gate judges each obligation on its assessed evidence
+- id: S001-US5
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US5
+  surface: mcp
+  outcome: The user chooses how each gate asks, and key gates always ask
+- id: S001-US6
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US6
+  surface: mcp
+  outcome: Every flow result names the next step
+- id: S001-US7
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US7
+  surface: mcp
+  outcome: Only a seal, a freeze or a release is checked against the stage
+- id: S001-US8
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US8
+  surface: mcp
+  outcome: Policy providers add rules without code
+- id: S001-US9
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US9
+  surface: mcp
+  outcome: A project reaches a frozen version with no hand edit
+- id: S001-US10
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US10
+  surface: mcp
+  story: 'The owner sees a phase, never a stage id (Priority: P2, added 2026-11-30, H-1)'
+  outcome: The owner sees a phase, never a stage id
+- id: S001-US11
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US11
+  surface: mcp
+  story: 'A stale approval shows as stale and is re-confirmed in chat (Priority: P2, added 2026-11-30, H-5)'
+  outcome: A stale approval shows as stale and is re-confirmed in chat
+- id: S001-US12
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US12
+  surface: mcp
+  story: 'Findings go to the activity that owns them, and unverified results can be accepted, never fails (Priority:
+    P2, added 2026-11-30, H-7 and H-8)'
+  outcome: Findings go to the activity that owns them, and unverified results can be accepted, never fails
+- id: S001-US13
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US13
+  surface: mcp
+  story: 'A release that claims trial evidence needs a trial (Priority: P3, added 2026-11-30, H-9)'
+  outcome: A release that claims trial evidence needs a trial
+- id: S001-US14
+  file: specs/001-flow-engine-gate-policy/spec.md
+  ref: US14
+  surface: mcp
+  story: 'A project opts into the hybrid profile after a preview (Priority: P3, added 2026-11-30, H-10)'
+  outcome: A project opts into the hybrid profile after a preview
+- id: S002-US1
+  file: specs/002-cel-rules-pipeline/spec.md
+  ref: US1
+  surface: mcp
+  outcome: A rule is typed from the contracts, so a typo fails before it runs
+- id: S002-US3
+  file: specs/002-cel-rules-pipeline/spec.md
+  ref: US3
+  surface: mcp
+  outcome: The host runs only a verified bundle, and a project's own list compiles itself
+- id: S002-US4
+  file: specs/002-cel-rules-pipeline/spec.md
+  ref: US4
+  surface: mcp
+  outcome: A rule that can't decide never passes
+- id: S002-US5
+  file: specs/002-cel-rules-pipeline/spec.md
+  ref: US5
+  surface: mcp
+  outcome: benchhand's rule lists reproduce the prototype's tables
+- id: S002-US6
+  file: specs/002-cel-rules-pipeline/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A read that can't tell a value from its absence is refused
+- id: S002-US8
+  file: specs/002-cel-rules-pipeline/spec.md
+  ref: US8
+  surface: mcp
+  outcome: A policy provider's rule lists load from its package
+- id: S003-US1
+  file: specs/003-project-storage/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The authored record holds only what people write
+- id: S003-US2
+  file: specs/003-project-storage/spec.md
+  ref: US2
+  surface: mcp
+  outcome: Seal a version and verify it later
+- id: S003-US3
+  file: specs/003-project-storage/spec.md
+  ref: US3
+  surface: mcp
+  outcome: Sealed text goes into git without touching the user's git rules
+- id: S003-US4
+  file: specs/003-project-storage/spec.md
+  ref: US4
+  surface: mcp
+  outcome: Evidence and the acceptance digest find sealed paths
+- id: S003-US5
+  file: specs/003-project-storage/spec.md
+  ref: US5
+  surface: mcp
+  outcome: Each binary is stored once and kept while anything cites it
+- id: S003-US6
+  file: specs/003-project-storage/spec.md
+  ref: US6
+  surface: mcp
+  outcome: Deleting the state database costs time, never correctness
+- id: S003-US7
+  file: specs/003-project-storage/spec.md
+  ref: US7
+  surface: mcp
+  outcome: One project lock, and recovery after a kill
+- id: S003-US8
+  file: specs/003-project-storage/spec.md
+  ref: US8
+  surface: mcp
+  outcome: Versions are sealed on the main line, and merges can't hide a collision
+- id: S004-US1
+  file: specs/004-jobs/spec.md
+  ref: US1
+  surface: mcp
+  outcome: A job leaves a journal entry, and no per-job files
+- id: S004-US2
+  file: specs/004-jobs/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A restart tells the agent what was interrupted
+- id: S004-US3
+  file: specs/004-jobs/spec.md
+  ref: US3
+  surface: mcp
+  outcome: A repeated start replays instead of running twice
+- id: S004-US4
+  file: specs/004-jobs/spec.md
+  ref: US4
+  surface: mcp
+  outcome: A dropped call or a disconnect does not lose the job
+- id: S004-US5
+  file: specs/004-jobs/spec.md
+  ref: US5
+  surface: mcp
+  outcome: A killed build leaves no staging folder behind
+- id: S004-US6
+  file: specs/004-jobs/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A long job resumes from its checkpoints
+- id: S005-US1
+  file: specs/005-record-model-extensions/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The project-start answers are asked, recorded and checked
+- id: S005-US2
+  file: specs/005-record-model-extensions/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A bought part clears the F3 level as an envelope or as bought
+- id: S005-US3
+  file: specs/005-record-model-extensions/spec.md
+  ref: US3
+  surface: mcp
+  outcome: A supplier's published figure counts as calibration
+- id: S005-US4
+  file: specs/005-record-model-extensions/spec.md
+  ref: US4
+  surface: mcp
+  outcome: The product has a title, a maker, a contact and a licensor
+- id: S005-US5
+  file: specs/005-record-model-extensions/spec.md
+  ref: US5
+  surface: mcp
+  outcome: An approval names the sealed manifest it saw
+- id: S005-US6
+  file: specs/005-record-model-extensions/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A provider manifest pins FreeCAD addons and their Python lock
+- id: S005-US7
+  file: specs/005-record-model-extensions/spec.md
+  ref: US7
+  surface: mcp
+  outcome: One annotation set per part and assembly
+- id: S005-US8
+  file: specs/005-record-model-extensions/spec.md
+  ref: US8
+  surface: mcp
+  outcome: A value states its unit, and a wrong unit is a named finding
+- id: S005-US9
+  file: specs/005-record-model-extensions/spec.md
+  ref: US9
+  surface: mcp
+  outcome: A part states the range and editability of each design parameter
+- id: S005-US10
+  file: specs/005-record-model-extensions/spec.md
+  ref: US10
+  surface: mcp
+  outcome: An FDM part records its print settings and the faces seen in use
+- id: S006-US1
+  file: specs/006-assembly-structure/spec.md
+  ref: US1
+  surface: mcp
+  outcome: Customer equipment and loose items get a role instead of a purchase
+- id: S006-US2
+  file: specs/006-assembly-structure/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A part placed without a joint names what holds it
+- id: S006-US3
+  file: specs/006-assembly-structure/spec.md
+  ref: US3
+  surface: mcp
+  outcome: The release ships only the product, in the owner's tree
+- id: S006-US4
+  file: specs/006-assembly-structure/spec.md
+  ref: US4
+  surface: mcp
+  outcome: A subassembly built on the bench is recorded as its own build
+- id: S006-US5
+  file: specs/006-assembly-structure/spec.md
+  ref: US5
+  surface: mcp
+  outcome: What is hidden opens hidden, and a failing check shows its cause
+- id: S006-US6
+  file: specs/006-assembly-structure/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A single part follows the same structure
+- id: S006-US7
+  file: specs/006-assembly-structure/spec.md
+  ref: US7
+  surface: mcp
+  outcome: The test project's assembly forms are covered for a future migrate
+  test: packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_the_test_project_of_46_steps_converts_and_its_assembly_validates_clean
+- id: S006-US8
+  file: specs/006-assembly-structure/spec.md
+  ref: US8
+  surface: mcp
+  outcome: Written step guidance is kept without becoming a fact
+- id: S007-US1
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The verification matrix is read as written and kept in step with its requirements
+- id: S007-US2
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US2
+  surface: mcp
+  outcome: An inapplicable requirement can be closed with a stated reason
+- id: S007-US3
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US3
+  surface: mcp
+  outcome: A verification row's evidence names a current file
+- id: S007-US4
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US4
+  surface: mcp
+  outcome: Validate and the build agree on whether the record is complete
+- id: S007-US5
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US5
+  surface: mcp
+  outcome: Drive trains and axial retention are checked
+- id: S007-US6
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US6
+  surface: mcp
+  outcome: Clearance margins and visibility bindings are checked
+- id: S007-US7
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US7
+  surface: mcp
+  outcome: Clearance margins can be read from a sealed version
+- id: S007-US8
+  file: specs/007-record-validation-evidence/spec.md
+  ref: US8
+  surface: mcp
+  outcome: New rules never break a record that migration produced
+- id: S008-US1
+  file: specs/008-result-envelope-guidance/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The first finding is the one to act on, with its subject and location
+- id: S008-US2
+  file: specs/008-result-envelope-guidance/spec.md
+  ref: US2
+  surface: mcp
+  outcome: Every result has the same honest shape
+- id: S008-US3
+  file: specs/008-result-envelope-guidance/spec.md
+  ref: US3
+  surface: mcp
+  outcome: A large result is cut short, with a handle to the rest
+- id: S008-US4
+  file: specs/008-result-envelope-guidance/spec.md
+  ref: US4
+  surface: mcp
+  outcome: '`flow.guide` tells the agent where it is and what to do next'
+- id: S008-US5
+  file: specs/008-result-envelope-guidance/spec.md
+  ref: US5
+  surface: mcp
+  outcome: The guide content is reviewed and tested like code
+- id: S008-US6
+  file: specs/008-result-envelope-guidance/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A new session finds benchhand from one short text
+- id: S009-US1
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US1
+  surface: cli
+  outcome: The user checks the machine, and every failed check names its fix
+- id: S009-US2
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US2
+  surface: cli
+  outcome: The user sets up the machine, and FreeCAD downloads only with consent
+- id: S009-US3
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US3
+  surface: cli
+  outcome: Every command behaves the same way, and none needs mise
+- id: S009-US4
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US4
+  surface: cli
+  outcome: The user changes the gate modes, and only through `policy set`
+- id: S009-US5
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US5
+  surface: cli
+  outcome: A developer calls a tool through the MCP code path with `debug call`
+- id: S009-US6
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US6
+  surface: cli
+  outcome: A policy-provider author recompiles rule lists with `rules compile`
+- id: S009-US7
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US7
+  surface: cli
+  outcome: A host without MCP tools can still read a project
+- id: S009-US8
+  file: specs/009-cli-setup-doctor/spec.md
+  ref: US8
+  surface: cli
+  outcome: A provider's own subcommands appear under its name
+- id: S010-US1
+  file: specs/010-provider-runtime/spec.md
+  ref: US1
+  surface: mcp
+  outcome: A tool call reaches a provider and gets an honest result
+- id: S010-US2
+  file: specs/010-provider-runtime/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A provider that misbehaves can't hang or corrupt the server
+- id: S010-US3
+  file: specs/010-provider-runtime/spec.md
+  ref: US3
+  surface: mcp
+  outcome: A provider author proves a provider with the conformance kit
+- id: S010-US4
+  file: specs/010-provider-runtime/spec.md
+  ref: US4
+  surface: mcp
+  outcome: Each provider runs in its own environment, built once and shared
+- id: S010-US5
+  file: specs/010-provider-runtime/spec.md
+  ref: US5
+  surface: mcp
+  outcome: A resident provider stays warm for the session
+- id: S010-US6
+  file: specs/010-provider-runtime/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A long provider call runs as a job
+- id: S010-US7
+  file: specs/010-provider-runtime/spec.md
+  ref: US7
+  surface: mcp
+  outcome: A third-party provider is found and checked without starting it
+- id: S010-US8
+  file: specs/010-provider-runtime/spec.md
+  ref: US8
+  surface: cli
+  outcome: A provider adds a CLI subcommand
+- id: S011-US1
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US1
+  surface: mcp
+  outcome: Every tool declares one descriptor, and the host sees what it says
+- id: S011-US2
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US2
+  surface: mcp
+  outcome: Bad input gives a named finding, never a crash
+- id: S011-US3
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US3
+  surface: mcp
+  outcome: No tool can skip the chain, and a failing step is named
+- id: S011-US4
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US4
+  surface: mcp
+  outcome: Seal, freeze and release calls meet the stage check
+- id: S011-US5
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US5
+  surface: mcp
+  outcome: Every result says where it came from
+- id: S011-US6
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US6
+  surface: mcp
+  outcome: Every call leaves an audit entry, and deleting the audit loses no work
+- id: S011-US7
+  file: specs/011-tool-contract-middleware/spec.md
+  ref: US7
+  surface: mcp
+  outcome: The cache and telemetry slots wait without changing results
+- id: S012-US1
+  file: specs/012-decisions-approvals/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The engine records every gate decision through one request
+- id: S012-US2
+  file: specs/012-decisions-approvals/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A provisional step is recorded only on passing, current fast checks
+- id: S012-US3
+  file: specs/012-decisions-approvals/spec.md
+  ref: US3
+  surface: mcp
+  outcome: An approval names what it covers, and a change reopens only that
+- id: S012-US4
+  file: specs/012-decisions-approvals/spec.md
+  ref: US4
+  surface: mcp
+  outcome: The next human gate confirms each changed item, and a freeze waits for it
+- id: S012-US5
+  file: specs/012-decisions-approvals/spec.md
+  ref: US5
+  surface: mcp
+  outcome: Migrated gate approvals are confirmed at the next human gate
+- id: S012-US6
+  file: specs/012-decisions-approvals/spec.md
+  ref: US6
+  surface: mcp
+  outcome: Decisions are retitled, superseded and rewritten without broken citations
+- id: S012-US7
+  file: specs/012-decisions-approvals/spec.md
+  ref: US7
+  surface: mcp
+  outcome: A design decision holds several chosen options and a carry-forward disposition
+- id: S013-US1
+  file: specs/013-selection-change-impact/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The flow refreshes the selection digest itself
+- id: S013-US2
+  file: specs/013-selection-change-impact/spec.md
+  ref: US2
+  surface: mcp
+  outcome: The agent gets an honest selection report
+- id: S013-US3
+  file: specs/013-selection-change-impact/spec.md
+  ref: US3
+  surface: mcp
+  outcome: The agent gets what a change affects
+- id: S013-US4
+  file: specs/013-selection-change-impact/spec.md
+  ref: US4
+  surface: mcp
+  outcome: A change reopens the right checks and approvals, not the stage
+- id: S013-US5
+  file: specs/013-selection-change-impact/spec.md
+  ref: US5
+  surface: mcp
+  outcome: A changed guideline set stales only the parts it applies to
+- id: S013-US6
+  file: specs/013-selection-change-impact/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A commit of design changes carries a current recheck stamp
+- id: S014-US1
+  file: specs/014-mcp-server/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The agent connects and is guided
+- id: S014-US2
+  file: specs/014-mcp-server/spec.md
+  ref: US2
+  surface: mcp
+  outcome: Every call takes the one path
+- id: S014-US3
+  file: specs/014-mcp-server/spec.md
+  ref: US3
+  surface: mcp
+  outcome: The server resolves its project
+- id: S014-US4
+  file: specs/014-mcp-server/spec.md
+  ref: US4
+  surface: mcp
+  outcome: Long work survives a dropped call
+- id: S014-US5
+  file: specs/014-mcp-server/spec.md
+  ref: US5
+  surface: mcp
+  outcome: Guides and the record as resources and prompts
+- id: S014-US6
+  file: specs/014-mcp-server/spec.md
+  ref: US6
+  surface: mcp
+  outcome: A clean end
+- id: S014-US7
+  file: specs/014-mcp-server/spec.md
+  ref: US7
+  surface: mcp
+  outcome: One shared server on loopback
+- id: S015-US1
+  file: specs/015-freecad-runtime/spec.md
+  ref: US1
+  surface: mcp
+  outcome: benchhand finds a supported FreeCAD, and refuses any other with a fix
+- id: S015-US2
+  file: specs/015-freecad-runtime/spec.md
+  ref: US2
+  surface: mcp
+  outcome: A FreeCAD job runs headless, ends cleanly and gives a result for this run only
+- id: S015-US3
+  file: specs/015-freecad-runtime/spec.md
+  ref: US3
+  surface: mcp
+  outcome: setup installs a supported FreeCAD, with consent, safely
+- id: S015-US4
+  file: specs/015-freecad-runtime/spec.md
+  ref: US4
+  surface: mcp
+  outcome: A FreeCAD provider runs with its addons and their Python dependencies pinned
+- id: S015-US5
+  file: specs/015-freecad-runtime/spec.md
+  ref: US5
+  surface: cli
+  outcome: A user probes FreeCAD from the CLI
+- id: S016-US1
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US1
+  surface: mcp
+  outcome: The agent builds a version from `model.py`
+- id: S016-US2
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US2
+  surface: mcp
+  outcome: Each export has a product file and a scene file
+- id: S016-US3
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US3
+  surface: mcp
+  outcome: The agent exports meshes for printing
+- id: S016-US4
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US4
+  surface: mcp
+  outcome: The agent measures geometry exactly
+- id: S016-US5
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US5
+  surface: mcp
+  outcome: The agent compares two versions
+- id: S016-US6
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US6
+  surface: mcp
+  outcome: The agent writes geometry with the part SDK
+- id: S016-US7
+  file: specs/016-build-kernel-interface/spec.md
+  ref: US7
+  surface: mcp
+  outcome: A user rebuilds a released part on build123d alone
+- id: D-VER-03
+  file: docs/design-plan.md
+  ref: bullet 3
+  surface: mcp
+  outcome: '**Golden end-to-end.** `examples/lamp-arm` goes from GROUND to RELEASE through MCP tools only, driven
+    by a scripted MCP client.'
+- id: D-VER-04
+  file: docs/design-plan.md
+  ref: bullet 4
+  surface: mcp
+  outcome: 'It is run once per capability profile: chat only (the release gate, ADR-0018), Apps, tasks.'
+- id: D-VER-05
+  file: docs/design-plan.md
+  ref: bullet 5
+  surface: mcp
+  outcome: The STEP, drawings, EBOM and verification must match the `cad-agent` baseline.
+- id: D-VER-26
+  file: docs/design-plan.md
+  ref: bullet 26
+  surface: cli
+  outcome: '**Install smoke**, on macOS arm64 and Linux x86_64 in CI, using each host''s config format and a scripted
+    MCP client:'
+- id: D-VER-27
+  file: docs/design-plan.md
+  ref: bullet 27
+  surface: cli
+  outcome: generate the config with `benchhand install`;
+- id: D-VER-28
+  file: docs/design-plan.md
+  ref: bullet 28
+  surface: cli
+  outcome: start it cold with `uvx`, which must stay within the configured startup timeout;
+- id: D-VER-29
+  file: docs/design-plan.md
+  ref: bullet 29
+  surface: mcp
+  outcome: '`env.doctor` reports green;'
+- id: D-VER-30
+  file: docs/design-plan.md
+  ref: bullet 30
+  surface: mcp
+  outcome: one `model.build`, one `preview.serve` and one gate;
+- id: D-VER-31
+  file: docs/design-plan.md
+  ref: bullet 31
+  surface: cli
+  outcome: 'one `benchhand rules compile` from the installed `benchhand-celcheck` wheel, whose bundle the host then
+    loads. The container launcher gets the same check: no runtime gives the error server, and with a runtime the
+    image is pulled and the paths round-trip through the mount. A manual pass in the real hosts happens before each
+    release.'
