@@ -13,6 +13,12 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 | Kernel | A kernel provider's own suite, with its real kernel: `providers/kernel/tests/kernel/` for CadQuery and build123d, `providers/kernel/tests/standalone/` for build123d and benchhand-sdk alone | `providers/kernel/tests/` | In CI's heavy tier (docs/tooling.md): the `provider-conformance` job, nightly, on demand, on PRs labelled `ci:heavy` and in every release candidate's run, each in its environment built from its lock (`just kernel-test cadquery\|build123d\|standalone`) |
 | End to end | The lamp-arm project from GROUND to RELEASE through MCP, with real kernels and FreeCAD | `tests/e2e/` | Planned, not yet built: nightly on `main`, and on PRs labelled `e2e` |
 
+## Benchmarks
+
+`benchmarks/` holds CodSpeed benchmarks of the hot paths: the flow engine, the record read, validation and assembly-order walk, the impact comparison, the record snapshot hash, the CEL host and the result envelope with the middleware chain. Each is pure Python and runs in process. It builds its inputs in a fixture, measures one call, and asserts no time. The folder is outside `testpaths`, so the default `pytest` run never collects it. It is also separate from the `bench` marker, which holds wall-time budgets (`just bench`).
+
+`just codspeed` runs them. It needs the opt-in `bench` dependency group, which holds `pytest-codspeed` and which a plain `uv sync` leaves out. Without the CodSpeed runner, each benchmark runs for a few seconds and prints its time. CodSpeed names a benchmark by its file and test name, so keep those stable.
+
 ## Rules
 
 - Port a prototype test case only if it guards behaviour benchhand still has. Don't port tests of prototype internals.

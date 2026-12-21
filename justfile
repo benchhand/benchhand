@@ -367,6 +367,12 @@ test-fuzz-matrix:
 bench:
     uv run pytest -p no:xdist --timeout=0 -m bench packages
 
+# The CodSpeed benchmarks in benchmarks/ (docs/testing.md): pure Python, in process, with no time asserted. They need
+# the opt-in `bench` dependency group (pytest-codspeed). Without the CodSpeed runner, `--codspeed` runs each one for a
+# few seconds and prints its time. Serial, without pytest-xdist and pytest-randomly, and with no timeout.
+codspeed:
+    uv run --all-packages --locked --group bench pytest benchmarks --codspeed -o addopts="" -p benchhand_pytest_env -p no:xdist -p no:randomly --timeout=0
+
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
     uv run pytest --timeout=0 -m wheel

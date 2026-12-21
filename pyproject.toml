@@ -13,6 +13,8 @@ package = false
 members = ["packages/*", "providers/kernel", "providers/freecad"]
 
 [dependency-groups]
+# `just codspeed` (benchmarks/): opt-in, so a default `uv sync` leaves it out.
+bench = ["pytest-codspeed==5.1.0"]
 dev = [
   "pytest>=8.3",
   "ruff>=0.15",
