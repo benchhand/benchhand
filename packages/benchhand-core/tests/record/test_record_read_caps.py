@@ -9,11 +9,12 @@ any value is built. The caps are constants, not settings."""
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from benchhand_core.record import documents, formats, store
-from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
+from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.evidence import guideline_files
 from benchhand_core.record.evidence.guideline_files import Layer, discover
 from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
@@ -93,8 +94,9 @@ ROW_CAP = 3
 @pytest.fixture
 def small_row_cap(monkeypatch: pytest.MonkeyPatch) -> int:
     """The row cap both readers apply, lowered to `ROW_CAP` (a header and 100_000 rows is a 30 s build)."""
+    assert store.CSV_ROWS.value == formats.MAX_CSV_ROWS, "the reported cap is the enforced one"
     monkeypatch.setattr(formats, "MAX_CSV_ROWS", ROW_CAP)
-    monkeypatch.setattr(store, "CSV_ROWS", WorkLimit("record.csv_rows", ROW_CAP, "rows"))
+    monkeypatch.setattr(store, "CSV_ROWS", replace(store.CSV_ROWS, value=ROW_CAP))
     return ROW_CAP
 
 
@@ -141,11 +143,15 @@ def test_an_alias_counts_the_depth_of_the_node_it_names() -> None:
     assert refusal.value.bound == "max_depth"
 
 
-def test_a_save_past_the_byte_cap_is_refused_and_keeps_the_existing_bytes(lamp_arm: Path) -> None:
+def test_a_save_past_both_byte_caps_is_refused_by_the_yaml_cap_and_keeps_the_existing_bytes(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     record = store.load_record(lamp_arm)
     before = (lamp_arm / PRODUCT.path).read_bytes()
     yaml_bound = len(before) + 512
-    product = record.product.model_copy(update={"general_tolerance": "t" * yaml_bound})
+    text_bound = yaml_bound + 512
+    monkeypatch.setattr(store, "MAX_DOCUMENT_BYTES", replace(store.MAX_DOCUMENT_BYTES, value=text_bound))
+    product = record.product.model_copy(update={"general_tolerance": "t" * (text_bound + 1)})
 
     with run_limits.in_force(yaml_bytes=yaml_bound), pytest.raises(RecordTooLargeError) as refused:
         store.save_document(lamp_arm, PRODUCT, product)
