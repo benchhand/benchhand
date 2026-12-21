@@ -1328,11 +1328,53 @@ def test_a_build_json_linked_inside_the_project_is_listed_by_the_path_it_was_rea
     assert staging.build_json_reads(layout, listed) == {
         "kept.json": hashlib.sha256(kept.read_bytes()).hexdigest()
     }
+
+
+def test_a_build_json_linked_outside_the_project_is_refused_by_name_never_listed_silently(
+    layout: ProjectLayout,
+) -> None:
+    """FR-063: a `build.json` that resolves outside the project isn't read, and a listing names it
+    (`storage.path_refused`) where it once skipped it; the seal that meets it is refused the same way."""
+    _build(layout, "job-1")
+    marker = layout.staged_build("job-1") / "build.json"
     outside = layout.root.parent / "outside.json"
-    kept.rename(outside)
-    marker.unlink()
+    marker.rename(outside)
     marker.symlink_to(outside)
-    assert staging.completed_builds(layout) == []
+
+    with pytest.raises(StagingError) as raised:
+        staging.completed_builds(layout)
+    refused = seal.seal(layout)
+
+    assert (raised.value.code, raised.value.path) == (
+        "storage.path_refused",
+        ".benchhand/staging/job-1/build.json",
+    )
+    assert isinstance(refused, SealRefused)
+    assert [(f.code, f.path) for f in refused.findings] == [
+        ("storage.path_refused", ".benchhand/staging/job-1/build.json")
+    ]
+    assert not staging.is_complete(layout, "job-1")
+
+
+def test_step_6_never_reads_the_build_json_of_the_build_it_judges(layout: ProjectLayout) -> None:
+    """FR-051: the sealed build's `build.json` was read by step 2, so step 6's listing of the other builds skips its
+    folder before it opens the file; only the other build's `build.json` is opened."""
+    _build(layout, "job-0", minute=0, result=False)
+    _build(layout, "job-1", minute=1, result=False)
+    chosen = staging.latest_staged_build(layout)
+    assert chosen is not None
+    opened: list[str] = []
+    real = os.open
+
+    def recording(path: Any, *args: Any, **kwargs: Any) -> int:
+        if os.fsdecode(path).endswith("/build.json"):
+            opened.append(Path(os.fsdecode(path)).parent.name)
+        return real(path, *args, **kwargs)
+
+    with ProjectLock.hold(layout.root) as lock, mock.patch.object(os, "open", recording):
+        carry.judge_results(layout, chosen, "v1", {}, lock)
+
+    assert opened == ["job-0"]
 
 
 def test_carry_seals_the_checks_of_the_latest_build_byte_for_byte_and_none_of_another(

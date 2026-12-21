@@ -336,7 +336,7 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
             if isinstance(verdict, _Read)
             else _not_carried(staged, *verdict)
         )
-    others = [other for other in staged_builds_in_order(layout) if other.job_id != build.job_id]
+    others = staged_builds_in_order(layout, excluding=build.job_id)
     for other in reversed(others):
         for staged in _staged_results(layout.staged_results(other.job_id)):
             reads[_manifest_path(layout, staged)] = staged.manifest_sha256

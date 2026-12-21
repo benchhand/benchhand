@@ -692,7 +692,8 @@ seal the same label, merge them, and validate.
     answer stamps it, a `pending` answer included.
 
   A managed file that is absent or not a regular file gives no bytes. A read of a managed file that exceeds the
-  length of its content gives no complete bytes. The seal stamps neither, and restores both.
+  cap set by the length of the rendered content gives no complete bytes to stamp. The seal stamps neither of these. It still
+  tries to restore each, and a replacement can fail.
 
   One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
   stamp isn't read as covering it, and a follow-up the lead files closes it:

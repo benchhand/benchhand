@@ -135,6 +135,7 @@ from benchhand_core.storage.recovery import (
 from benchhand_core.storage.staging import (
     BUILD_FOLDER,
     CompletedBuild,
+    StagingError,
     build_json_reads,
     hand_back,
     input_keys_refused,
@@ -270,6 +271,8 @@ def _refusals() -> Iterator[None]:
         raise _Refused(*refused.findings) from None
     except (TreeRefusedError, BundleRefusedError, ObjectStoreRefusedError) as refused:
         raise _Refused(refused.finding) from None
+    except StagingError as refused:
+        raise _Refused(refused.finding()) from None
     except OSError as error:
         raise _Refused(_disk_full() if error.errno in _FULL else _write_failed(error)) from None
 

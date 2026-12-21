@@ -543,13 +543,28 @@ def completed_build_from(layout: ProjectLayout, job_id: str, path: Path, raw: by
     )
 
 
+def build_json_refused(layout: ProjectLayout, job_id: str) -> StagingError:
+    """The refusal of a `build.json` of the job `job_id` that resolves outside the project (FR-063): it is named by
+    the path it stands at, and never read."""
+    path = _relative(layout, layout.staged_build_manifest(job_id))
+    return StagingError(
+        PATH_REFUSED,
+        path,
+        f"{path} resolves outside the project, so the build isn't read",
+        f"replace {path} with the file itself, or remove the folder of job {job_id}",
+    )
+
+
 def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
     """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json` inside the
-    project: a build that can't be read is never listed, so nothing that lists builds removes or seals it."""
+    project: a build that can't be read is never listed, so nothing that lists builds removes or seals it. A
+    `build.json` that resolves outside the project is refused by name: `StagingError` `storage.path_refused`."""
     try:
         path = build_json_path(layout, job_id)
         raw = read_regular(path, MANIFEST_CAP)
-    except (OSError, PathOutsideRootError):
+    except PathOutsideRootError:
+        raise build_json_refused(layout, job_id) from None
+    except OSError:
         return None
     return completed_build_from(layout, job_id, path, raw)
 
@@ -568,13 +583,17 @@ def build_digest(layout: ProjectLayout, job_id: str) -> str:
     return build.digest
 
 
-def completed_builds(layout: ProjectLayout) -> list[CompletedBuild]:
+def completed_builds(layout: ProjectLayout, excluding: str | None = None) -> list[CompletedBuild]:
     """The completed staged builds, by job id. Only a folder named by a `JobId` is judged, so `.seal-*` and
-    `.removing-*` folders are never builds; one without a readable `build.json` is incomplete and isn't listed."""
+    `.removing-*` folders are never builds; one without a readable `build.json` is incomplete and isn't listed.
+    The folder `excluding` is skipped before its `build.json` is read. A `build.json` that resolves outside the
+    project is refused by name (`_completed`)."""
     if not layout.staging.is_dir():
         return []
     found: list[CompletedBuild] = []
     for entry in sorted(layout.staging.iterdir()):
+        if entry.name == excluding:
+            continue
         try:
             layout.staged_build(entry.name)
         except ValueError:
@@ -585,14 +604,20 @@ def completed_builds(layout: ProjectLayout) -> list[CompletedBuild]:
 
 
 def is_complete(layout: ProjectLayout, job_id: str) -> bool:
-    """Whether the folder `job_id` holds a readable `build.json` of its own job."""
-    return _completed(layout, job_id) is not None
+    """Whether the folder `job_id` holds a readable `build.json` of its own job. One that resolves outside the
+    project isn't read, so it isn't complete."""
+    try:
+        return _completed(layout, job_id) is not None
+    except StagingError:
+        return False
 
 
-def staged_builds_in_order(layout: ProjectLayout) -> list[CompletedBuild]:
+def staged_builds_in_order(layout: ProjectLayout, excluding: str | None = None) -> list[CompletedBuild]:
     """The completed builds in the order `(completed_at, job_id)`, the one order the seal's choice and its
-    cleanup use."""
-    return sorted(completed_builds(layout), key=lambda build: (build.manifest.completed_at, build.job_id))
+    cleanup use, without the folder `excluding`, which is never read."""
+    return sorted(
+        completed_builds(layout, excluding), key=lambda build: (build.manifest.completed_at, build.job_id)
+    )
 
 
 def latest_staged_build(layout: ProjectLayout) -> CompletedBuild | None:

@@ -106,6 +106,7 @@ from benchhand_core.storage.staging import (
     CompletedBuild,
     build_json_path,
     build_json_reads,
+    build_json_refused,
     completed_build_from,
     hand_back,
 )
@@ -361,12 +362,15 @@ def _is(path: Path, kind: int) -> bool:
 
 def _read_build(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
     """The completed build `job_id`, its `build.json` read at the path it resolves to inside the project; None when
-    it is confirmed absent, resolves outside the project or isn't a valid `build.json` of its own job."""
+    it is confirmed absent or isn't a valid `build.json` of its own job. One that resolves outside the project refuses
+    the seal by name, `storage.path_refused` (FR-063), before anything is changed."""
     given = layout.staged_build_manifest(job_id)
     try:
         path = strictly("stat", given, functools.partial(build_json_path, layout, job_id))
-    except (Absent, PathOutsideRootError):
+    except Absent:
         return None
+    except PathOutsideRootError:
+        raise RecoveryRefusedError(build_json_refused(layout, job_id).finding()) from None
     raw = _read(path, MANIFEST_CAP)
     return None if raw is None else completed_build_from(layout, job_id, path, raw)
 
