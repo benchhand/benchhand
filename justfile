@@ -318,7 +318,7 @@ test-shard-no-cov group splits:
 pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy"
 
 # One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
-# coverage. The merge queue runs it too; the nightly run and a release candidate run `test-shard` instead.
+# coverage. The merge queue runs it too; the heavy tier (nightly run, release candidate) runs `test-shard` instead.
 test-shard-pr group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 

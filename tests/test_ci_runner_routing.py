@@ -399,9 +399,11 @@ def test_the_shards_job_checks_the_shards_against_the_marks_they_ran_with(tmp_pa
     bin_dir.mkdir()
     log = tmp_path / "just.log"
     just = bin_dir / "just"
-    # `--evaluate pr_marks` answers with a stand-in expression; any other call is logged with its arguments.
+    # Exactly `--evaluate pr_marks` answers with a stand-in expression; any other evaluation fails the step.
     just.write_text(
-        '#!/bin/sh\nif [ "$1" = --evaluate ]; then echo "not heavy and not wheel"; fi\n'
+        '#!/bin/sh\nif [ "$1" = --evaluate ]; then\n'
+        '  if [ "$#" = 2 ] && [ "$2" = pr_marks ]; then echo "not heavy and not wheel"; exit 0; fi\n'
+        "  exit 2\nfi\n"
         'printf \'%s|\' "$@" >> "$JUST_LOG"; echo >> "$JUST_LOG"\n',
         encoding="utf-8",
     )
@@ -510,48 +512,50 @@ def test_reuse_is_not_a_mise_tool_because_the_pipx_backend_failed_on_the_pool() 
 # a shard at its time limit is `cancelled` with the running step `cancelled` (run 50582595564), a lost runner
 # leaves a `failure` with steps never completed (run 50577916650), and a failed test fails its step. `Shard` is the
 # test step; once it has started, a stop can hide a failed test, so it is never retried.
-def shard_job(
+def shard_job(  # noqa: PLR0913 -- one fixture builder; every argument is a field of the job record
     group: int,
     conclusion: str | None = "success",
     steps: str = "ok",
     runner: str = "pool-1",
     status: str = "completed",
+    splits: int = 6,
 ) -> dict[str, Any]:
     def step(name: str, status: str, conclusion: str | None) -> dict[str, Any]:
         return {"name": name, "status": status, "conclusion": conclusion}
 
     done, skipped = ("completed", "success"), ("completed", "skipped")
+    test_step = f"Shard 1 of {splits}"
     step_sets: dict[str, list[dict[str, Any]]] = {
-        "ok": [step("Set up", *done), step("Shard 1 of 6", *done)],
-        "failed": [step("Set up", *done), step("Shard 1 of 6", "completed", "failure")],
-        "setup-failed": [step("Set up", "completed", "failure"), step("Shard 1 of 6", *skipped)],
+        "ok": [step("Set up", *done), step(test_step, *done)],
+        "failed": [step("Set up", *done), step(test_step, "completed", "failure")],
+        "setup-failed": [step("Set up", "completed", "failure"), step(test_step, *skipped)],
         # Stopped before the test step.
-        "setup-cancelled": [step("Set up", "completed", "cancelled"), step("Shard 1 of 6", *skipped)],
+        "setup-cancelled": [step("Set up", "completed", "cancelled"), step(test_step, *skipped)],
         "setup-unfinished": [
             step("Set up", "in_progress", None),
-            step("Shard 1 of 6", "pending", None),
+            step(test_step, "pending", None),
             step("Complete job", "pending", None),
         ],
         # Stopped during or after the test step.
-        "test-cancelled": [step("Set up", *done), step("Shard 1 of 6", "completed", "cancelled")],
+        "test-cancelled": [step("Set up", *done), step(test_step, "completed", "cancelled")],
         "cleanup-cancelled": [
-            step("Shard 1 of 6", *done),
+            step(test_step, *done),
             step("Coverage data of this shard", "completed", "cancelled"),
         ],
         "test-unfinished": [
             step("Set up", *done),
-            step("Shard 1 of 6", "in_progress", None),
+            step(test_step, "in_progress", None),
             step("Complete job", "pending", None),
         ],
         # A test step whose record names no status proves nothing.
         "test-unknown": [
             step("Set up", "completed", "cancelled"),
-            {"name": "Shard 1 of 6", "conclusion": None},
+            {"name": test_step, "conclusion": None},
         ],
         "none": [],
     }
     return {
-        "name": f"tests ({group}/6)",
+        "name": f"tests ({group}/{splits})",
         "status": status,
         "conclusion": conclusion,
         "runner_name": runner,
@@ -620,7 +624,7 @@ def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
 
 
 def test_a_three_shard_merge_group_retries_only_the_shard_its_runner_lost(tmp_path: Path) -> None:
-    jobs = [{**shard_job(g, **(LOST if g == 2 else {})), "name": f"tests ({g}/3)"} for g in (1, 2, 3)]
+    jobs = [shard_job(g, **(LOST if g == 2 else {}), splits=3) for g in (1, 2, 3)]
     completed, outputs = run_retry_plan(tmp_path, jobs, splits=3)
 
     assert completed.returncode == 0, completed.stdout + completed.stderr
