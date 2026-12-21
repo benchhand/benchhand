@@ -59,21 +59,21 @@ def _bead_section(register: Register) -> list[str]:
 
 def _rules_section(register: Register) -> list[str]:
     lines = ["## Design rules", "", "The owner's standing rules. They apply everywhere.", ""]
-    lines += ["| Id | Rule | Sources | benchhand-next |", "|---|---|---|---|"]
+    lines += ["| Id | Rule | Sources | benchhand |", "|---|---|---|---|"]
     for rule in register.design_rules:
         sources = "; ".join(rule["sources"])
         lines.append(
             f"| {rule['id']} | {_cell(rule['rule'])} | {sources} | {_cell(rule['benchhand_next'])} |"
         )
     conflicts = [rule for rule in register.design_rules if "conflict" in rule]
-    lines += ["", "### Conflicts with benchhand-next", ""]
+    lines += ["", "### Conflicts with benchhand", ""]
     if not conflicts:
         return [*lines, "None.", ""]
     lines += ["Both positions are recorded; the register picks no winner.", ""]
     for rule in conflicts:
         lines += [
             f"- **{rule['id']}.** Prototype: {_cell(rule['conflict']['prototype'])}",
-            f"  benchhand-next: {_cell(rule['conflict']['benchhand_next'])}",
+            f"  benchhand: {_cell(rule['conflict']['benchhand_next'])}",
         ]
     return [*lines, ""]
 
@@ -111,7 +111,7 @@ def render_register(register: Register) -> str:
     lines = ["# Migration issue register", "", GENERATED_NOTICE, ""]
     lines += [
         "Every issue found in the prototype, by the test project, by the prototype's lead sessions and by the "
-        "agentcad product test, and every bead in the prototype's ledger, with how benchhand-next addresses it. "
+        "agentcad product test, and every bead in the prototype's ledger, with how this repository addresses it. "
         "All of them are addressed in the new build. Each entry cites its source by name only, because the test "
         "project, the product test's report and the ledger are private.",
         "",
