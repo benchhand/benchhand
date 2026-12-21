@@ -437,6 +437,14 @@ def test_an_addon_archive_never_reaches_the_installer(tmp_path: Path, wheels: Pa
     assert sorted(path.name for path in site.iterdir()) == [".lock", "purepkg", "purepkg-2.0.dist-info"]
 
 
+def test_a_wheel_whose_hash_the_lock_does_not_pin_is_refused(tmp_path: Path, wheels: Path) -> None:
+    make_wheel(wheels, "purepkg", "2.0", "py3-none-any")
+    with pytest.raises(EnvironmentBuildFailure) as refused:
+        install(tmp_path, f"--find-links {wheels}\npurepkg==2.0 --hash=sha256:{'d' * 64}\n", LINUX)
+    assert not isinstance(refused.value, LockAbiMismatch)
+    assert refused.value.message.startswith("uv pip install ended with status 1 while it installed the lock")
+
+
 def test_tags_reported_by_a_stand_in_are_written_by_the_tag_script(tmp_path: Path) -> None:
     """The stand-in runs the real script: its platform comes from the script unless the test names one."""
     tags = freecad_tags(tmp_path, {})
