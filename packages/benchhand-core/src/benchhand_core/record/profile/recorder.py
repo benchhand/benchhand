@@ -51,10 +51,10 @@ import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 
 from benchhand_core.flow.decision_index import (
-    INDEX_LINKED,
     INDEX_PATH,
     IndexLinkedError,
     decision_index,
+    index_linked,
     refuse_unplain_index,
 )
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
@@ -164,7 +164,7 @@ def record_profile(root: Path, recording: Recording) -> Recorded:
     except _RefusedError as refusal:
         return Recorded(None, {}, refusal.findings)
     except IndexLinkedError:  # a link at the index: the write would reach the file it points to
-        return Recorded(None, {}, [error(CONFLICT, INDEX_PATH, INDEX_LINKED)])
+        return Recorded(None, {}, [index_linked()])
     except RecordError as failure:
         return Recorded(None, {}, failure.findings())
     except FlowFileError as failure:  # a decision file that isn't a plain file, found while making the index

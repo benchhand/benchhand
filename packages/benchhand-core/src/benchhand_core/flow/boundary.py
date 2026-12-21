@@ -48,11 +48,11 @@ from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 
 from benchhand_core.flow.decision_index import (
-    INDEX_LINKED,
     INDEX_PATH,
     DecisionIndex,
     IndexLinkedError,
     decision_index,
+    index_linked,
     refuse_unplain_index,
 )
 from benchhand_core.flow.decision_writer import check_update
@@ -351,7 +351,7 @@ class WriteSession:
         except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
         except IndexLinkedError:  # likewise
-            return WriteOutcome(None, (error(CONFLICT, INDEX_PATH, INDEX_LINKED),))
+            return WriteOutcome(None, (index_linked(),))
         except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
