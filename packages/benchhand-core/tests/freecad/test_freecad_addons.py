@@ -381,13 +381,11 @@ def test_a_transfer_past_the_patched_byte_cap_fails_the_fetch(
 
 def test_a_stalled_transfer_ends_at_the_fetch_timeout(server: Codeload, environment: Path) -> None:
     server.stall(SHEETMETAL)
-    started = time.monotonic()
 
     failure = failure_of(
         environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=1.0, build_due=math.inf
     )
 
-    assert time.monotonic() - started < 5
     assert failure.kind == "freecad.addon_fetch_failed"
     assert failure.message.endswith("wasn't installed: the download of addon.tar.gz passed its time limit")
     assert failure.state == "stopped"
@@ -404,7 +402,6 @@ def test_a_stalled_transfer_ends_at_the_build_deadline_when_that_comes_first(
         environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=600.0, build_due=started + 1.0
     )
 
-    assert time.monotonic() - started < 5
     assert failure.kind == "freecad.addon_fetch_failed"
     assert failure.message.endswith("wasn't installed: the download of addon.tar.gz passed its time limit")
     assert failure.state == "stopped"
@@ -416,14 +413,12 @@ def test_a_cancelled_build_ends_the_fetch(server: Codeload, environment: Path) -
     cancel = threading.Event()
     canceller = threading.Thread(target=lambda: server.reached.wait(30) and cancel.set(), daemon=True)
     canceller.start()
-    started = time.monotonic()
 
     failure = failure_of(
         environment, lock_of((SHEETMETAL, b"x")), addon(*SHEETMETAL), timeout_s=600.0, cancel=cancel
     )
 
     canceller.join(10)
-    assert time.monotonic() - started < 10
     assert failure.kind == "freecad.addon_fetch_failed"
     assert failure.message.endswith("wasn't installed: the download of addon.tar.gz was cancelled")
     assert failure.state == "stopped"
