@@ -586,7 +586,11 @@ FROM_PARTS = f"{documents.PARTS_DIR}/x.md"
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        pytest.param("see [a](DR-003-old.md)", "see [a](DR-003-new.md)", id="an-inline-link"),
+        pytest.param(
+            "see [a](DR-003-old.md) and [b](DR-003-old.md)",
+            "see [a](DR-003-new.md) and [b](DR-003-new.md)",
+            id="an-inline-link",
+        ),
         pytest.param(
             "see [a](../decisions/DR-003-old.md#why)",
             "see [a](../decisions/DR-003-new.md#why)",
