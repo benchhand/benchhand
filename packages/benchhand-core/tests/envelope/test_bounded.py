@@ -23,7 +23,7 @@ from benchhand_contracts.models.envelope.envelope_schema import (
     Verdict,
 )
 from benchhand_contracts.models.jobs.job_schema import JobHandle
-from benchhand_core.envelope import LeftOut, ResultParts, build
+from benchhand_core.envelope import LeftOut, ResultParts, bounded, build
 from benchhand_core.envelope.bounded import (
     PART_UNSHOWABLE,
     RESULT_BOUND_BYTES,
@@ -702,3 +702,46 @@ def test_a_check_that_abstained_still_says_so_when_cut() -> None:
     assert "declared_dimensions, glb_step_agreement" in cut.findings[0].message
     assert cut.guidance is not None
     assert 'The first warning: envelope.items_left_out on "checks"' in cut.guidance
+
+
+# --- performance --------------------------------------------------------------------------------------------
+
+
+def test_cut_serialises_only_what_it_shows_however_many_findings_there_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """test_cut_time: the cut is linear in the findings (spec 008 plan: 10,000 findings under 20 ms). A wall-clock
+    bound measures the host's load as much as the cut, so this counts the work: the findings the cut serialises, to
+    size the prefix it keeps. That count follows the findings shown, so doubling the findings adds none."""
+    serialised: list[Any] = []
+    real_size = bounded._json_size
+
+    def counted(value: Any) -> int:
+        serialised.append(value)
+        return real_size(value)
+
+    monkeypatch.setattr(bounded, "_json_size", counted)
+    counts: dict[int, int] = {}
+    for total in (10_000, 20_000):
+        findings = [
+            Finding.model_validate(
+                {
+                    "code": "check.overlap",
+                    "severity": Severity.error,
+                    "path": "design/p.yaml",
+                    "message": f"m{n}",
+                }
+            )
+            for n in range(total)
+        ]
+        whole = build(ResultParts(status=OK, check=[FAIL], findings=findings))
+        serialised.clear()
+
+        outcome = bound(whole, context(), 18_000, store=ResultStore())
+
+        assert outcome.fit is Fit.cut
+        assert len(outcome.envelope.findings) == 206
+        counts[total] = len(serialised)
+
+    assert counts[10_000] == counts[20_000]
+    assert counts[10_000] < 1_000
