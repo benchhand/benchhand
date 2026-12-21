@@ -288,8 +288,9 @@ STACK_UP_FIXTURE = Path(__file__).parents[5] / "reference/skills/cad-fits/tests/
         STACK_CASE,
         "intent_version: 2\nid: STK-001\ntitle: draft\nunits: mm\nrequirements: [REQ-001]\ncontributors: []\n",
         STACK_UP_FIXTURE.read_text(encoding="utf-8"),
+        "contributors: []\nstatistics: rss\nclearance: {min: 0.1}\n",
     ],
-    ids=["oracle draft", "empty-list draft", "oracle stack"],
+    ids=["oracle draft", "empty-list draft", "oracle stack", "statistics and clearance"],
 )
 def test_a_stack_up_case_with_a_contributor_list_empty_or_not_is_no_fea_case(
     printing: Path, text: str
