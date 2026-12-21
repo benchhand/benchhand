@@ -373,7 +373,8 @@ jobs:
   # - `no-runner`: the job ended waiting for a runner, with no runner name and no steps.
   # - `hard`: everything else. A step failed, the test step started, or the record is not `completed` or fits no
   #   class above. Never retried.
-  # The staged `test-shard` is skipped in the merge queue; its record, if it carries a shard's name, is left out.
+  # The staged `test-shard` is skipped in the merge queue, and a skipped matrix job keeps its unexpanded name
+  # (`tests (${{ matrix.group }}/...)`, as in run 50700360738), which no shard's name matches.
   # Once pytest has started, a failed test can hide behind a hung test, a time limit or a runner loss (xdist waits
   # for its busy workers, and an interrupted run writes no report), so a stop during or after the test step is
   # `hard`: a runner lost mid-tests fails the group rather than risk retrying a failed test. The retry runs only
@@ -405,7 +406,7 @@ jobs:
           set -euo pipefail
           # One line per shard: its group and its class.
           classes=$(jq -rs --arg n "$SPLITS" '
-            [.[] | select(.conclusion != "skipped") | (.name | capture("^tests \\((?<g>[0-9]+)/(?<n>[0-9]+)\\)$")? ) as $m | select($m and $m.n == $n)
+            [.[] | (.name | capture("^tests \\((?<g>[0-9]+)/(?<n>[0-9]+)\\)$")? ) as $m | select($m and $m.n == $n)
               | (.steps // []) as $s | (.runner_name // "") as $runner
               # The test step never started: it is still pending or queued, or it was skipped.
               | ([$s[] | select(.name | startswith("Shard "))] | first) as $t
