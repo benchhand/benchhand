@@ -19,7 +19,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from benchhand_contracts import Finding
+from benchhand_contracts import Finding, violations
+from benchhand_contracts.models.config.benchhand_schema import AssemblySettings
 from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
@@ -41,6 +42,7 @@ from benchhand_core.config import limits as limits_module
 from benchhand_core.record.finding import Severity
 
 SETTINGS_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
+CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
 USER_DISPLAY = "~/.config/benchhand/benchhand.toml"
 
 HOOK = LimitEntry(
@@ -50,6 +52,13 @@ HOOK = LimitEntry(
     unit=LimitUnit.seconds,
 )
 """Default 300 and minimum 1 from the generated field, so the derived ceiling is 4800."""
+ASSEMBLY_DEPTH = LimitEntry(
+    name="assembly.max_depth",
+    owner="006",
+    settings=AssemblySettings,
+    unit=LimitUnit.levels,
+)
+"""A depth entry: default 32 and minimum 1 from the generated field, so the derived ceiling is the depth ceiling."""
 
 
 def _registry(*entries: LimitEntry) -> LimitRegistry:
@@ -302,6 +311,18 @@ def test_a_cli_name_no_entry_has_is_unknown(tmp_path: Path) -> None:
 def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], problem: str) -> None:
     with pytest.raises(ValueError, match=problem):
         replace(HOOK, **changes)
+
+
+def test_the_derived_ceilings_move_with_the_constants(monkeypatch: pytest.MonkeyPatch) -> None:
+    stated = replace(HOOK, stated_ceiling=1000)
+    monkeypatch.setattr(limits_module, "DEFAULT_CEILING_FACTOR", 4)
+    monkeypatch.setattr(limits_module, "DEPTH_CEILING", 128)
+
+    assert (HOOK.ceiling, ASSEMBLY_DEPTH.ceiling, stated.ceiling) == (1200, 128, 1000)
+
+
+def test_the_published_config_contract_refuses_an_unknown_server_key() -> None:
+    assert violations(CONFIG_ID, {"server": {"max_calls": 4}}) != []
 
 
 def test_a_project_value_of_a_server_limit_applies_within_its_ceiling(tmp_path: Path) -> None:
