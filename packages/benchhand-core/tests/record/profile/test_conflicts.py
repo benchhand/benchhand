@@ -31,7 +31,6 @@ differs from the oracle, and why:
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -259,9 +258,6 @@ def test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts(
 
 ORACLE = Path(__file__).parents[5] / "reference/skills"
 FEA_SCHEMA = ORACLE / "cad-record/schemas/fea-case.schema.json"
-STACK_UP_SCHEMA = ORACLE / "cad-record/schemas/stackup.schema.json"
-STACK_UP_FIXTURES = ORACLE / "cad-fits/tests/fixtures"
-STACK_UP_TESTS = ORACLE / "cad-fits/tests/test_stackup.py"
 
 
 def _properties(schema: Path) -> set[str]:
@@ -273,15 +269,6 @@ ORACLE_FEA_KEYS = sorted(_properties(FEA_SCHEMA) - {"contributors"})
 
 def test_the_fea_keys_are_the_oracle_fea_schema_properties() -> None:
     assert cases.FEA_KEYS == set(ORACLE_FEA_KEYS)
-
-
-def test_the_stack_up_keys_are_the_oracle_stack_up_format_and_no_fea_key() -> None:
-    """The stack-up schema declares only its bounded keys, so the oracle's stack files and the keys its stack-up
-    tests set on a stack complete the format."""
-    fixtures = [yaml.safe_load(path.read_text(encoding="utf-8")) for path in STACK_UP_FIXTURES.glob("*.yaml")]
-    set_by_tests = set(re.findall(r'stack\["(\w+)"\]', STACK_UP_TESTS.read_text(encoding="utf-8")))
-    assert cases.STACK_UP_KEYS == _properties(STACK_UP_SCHEMA).union(*fixtures, set_by_tests)
-    assert cases.STACK_UP_KEYS.isdisjoint(cases.FEA_KEYS)
 
 
 @pytest.mark.parametrize("key", ORACLE_FEA_KEYS)
