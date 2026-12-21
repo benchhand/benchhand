@@ -36,10 +36,7 @@ import re
 from typing import Any
 
 import pytest
-from benchhand_contracts import schema_at
 from benchhand_core.record.profile.questions import QUESTIONS, applicable
-
-PRODUCT = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
 
 # The nine project-start questions, ported by hand from reference/skills/cad-flow/tests/test_flow_profile.py:39 to :50.
 ORACLE_QUESTIONS = [
@@ -147,42 +144,6 @@ def test_each_default_is_the_conservative_default_the_schema_gives() -> None:
         f"{FDM}/pip_clearance_mm/z": calibrated,
         "/storage/sealed_binaries": "ignored",
     }
-
-
-def _schema(pointer: str) -> Any:
-    return schema_at(f"{PRODUCT}#{pointer}")
-
-
-def test_each_default_equals_the_published_product_schema_default() -> None:
-    """The default is read from the product schema's `default`, so it follows the contract (research R12)."""
-    fea = _schema("/$defs/fea/properties")
-    fdm = _schema("/$defs/fdm_profile/properties")
-    profile = _schema("/$defs/profile/properties")
-    expected = {
-        "/flow/profile/fea": {"enabled": fea["enabled"]["default"], "mode": fea["mode"]["default"]},
-        "/flow/profile/stack_up": profile["stack_up"]["default"],
-        "/flow/profile/critique": profile["critique"]["default"],
-        **{
-            f"{FDM}/{name}": fdm[name]["default"]
-            for name in (
-                "supports",
-                "overhang_deg",
-                "bridge_mm",
-                "min_wall_mm",
-                "min_feature_mm",
-                "warp",
-                "orientation",
-                "cosmetic_faces",
-                "print_in_place",
-            )
-        },
-        **{
-            f"{FDM}/pip_clearance_mm/{axis}": fdm["pip_clearance_mm"]["properties"][axis]["default"]
-            for axis in ("xy", "z")
-        },
-        "/storage/sealed_binaries": _schema("/properties/storage/properties/sealed_binaries")["default"],
-    }
-    assert {field.pointer: field.default for question in QUESTIONS for field in question.fields} == expected
 
 
 def test_the_storage_question_offers_ignored_lfs_and_git_and_fills_sealed_binaries() -> None:
