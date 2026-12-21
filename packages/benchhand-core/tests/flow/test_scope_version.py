@@ -21,6 +21,7 @@ import shutil
 from dataclasses import replace
 from pathlib import Path
 
+import pytest
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
@@ -316,9 +317,9 @@ def _write_coupon(root: Path, name: str = COUPON) -> Path:
     return source
 
 
-def _write_guideline(root: Path, ident: str, *, cites: Path) -> Path:
-    """A valid project guideline file of id `ident` in the guidelines folder, whose first limit cites the source
-    `cites` by its bytes now; its path."""
+def _write_guideline(root: Path, ident: str, *, cites: Path, name: str | None = None) -> Path:
+    """A valid project guideline file of id `ident`, in the guidelines folder as `name` (default `<ident>.yaml`),
+    whose first limit cites the source `cites` by its bytes now; its path."""
     guideline = yaml.safe_load((SHIPPED / "fdm.nozzle.d0_4.yaml").read_text(encoding="utf-8"))
     guideline["id"] = ident
     guideline.pop("extends", None)
@@ -330,7 +331,7 @@ def _write_guideline(root: Path, ident: str, *, cites: Path) -> Path:
     guideline["limits"][0]["citations"] = [
         {**citation, "sha256": hashlib.sha256(cites.read_bytes()).hexdigest()}
     ]
-    path = root / GUIDELINE_DIR / f"{ident}.yaml"
+    path = root / GUIDELINE_DIR / (name or f"{ident}.yaml")
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(yaml.safe_dump(guideline, sort_keys=False), encoding="utf-8")
     return path
@@ -364,16 +365,28 @@ def test_a_sealed_guideline_deleted_and_its_cited_source_edited_names_both_paths
     assert _project(lamp_arm) == before
 
 
+def _seal_colliding_pair(root: Path, kind: str, source: Path) -> Path:
+    """Seal two valid guideline files that the catalog resolves to one set, the first citing another source and
+    the second, returned, citing `source`: `kind` "key" gives ids sharing a packet key (fdm.project.cp.one and
+    fdm.project.cp_one), "id" one id in two files of the folder."""
+    other = _write_coupon(root, OTHER_COUPON)
+    if kind == "key":
+        _write_guideline(root, "fdm.project.cp.one", cites=other)
+        return _write_guideline(root, "fdm.project.cp_one", cites=source)
+    _write_guideline(root, "fdm.project.cp", cites=other, name="a.yaml")
+    return _write_guideline(root, "fdm.project.cp", cites=source, name="b.yaml")
+
+
+@pytest.mark.parametrize("kind", ["key", "id"])
 def test_a_colliding_sealed_guideline_deleted_and_its_cited_source_edited_names_both_paths(
-    lamp_arm: Path, intent_flow: LoadedFlow
+    lamp_arm: Path, intent_flow: LoadedFlow, kind: str
 ) -> None:
-    """v1 seals fdm.project.cp.one and fdm.project.cp_one, which share the packet key fdm_project_cp_one, so
-    discovery resolves only the first. The first cites another source and the second a source no other file cites; it is deleted and the source
-    edited: the refusal still names the source, as the citations of a set that lost its key are kept."""
+    """v1 seals two guideline files discovery resolves to one set (a shared packet key, or one id in two files).
+    The first cites another source and the second a source no other file cites; it is deleted and the source
+    edited: the refusal still names the source, as the citations of a set that lost its key or id are kept."""
     _at(lamp_arm, "intent")
     source = _write_coupon(lamp_arm)
-    _write_guideline(lamp_arm, "fdm.project.cp.one", cites=_write_coupon(lamp_arm, OTHER_COUPON))
-    losing = _write_guideline(lamp_arm, "fdm.project.cp_one", cites=source)
+    losing = _seal_colliding_pair(lamp_arm, kind, source)
     host_seal(lamp_arm, {})
     losing_path = losing.relative_to(lamp_arm).as_posix()
     assert {
@@ -389,7 +402,7 @@ def test_a_colliding_sealed_guideline_deleted_and_its_cited_source_edited_names_
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
     assert _refusal(result) == [
         ("approval.scope_version_mismatch", DECISIONS),
-        ("approval.scope_version_mismatch", f"{GUIDELINE_DIR}/fdm.project.cp_one.yaml"),
+        ("approval.scope_version_mismatch", losing_path),
         ("approval.scope_version_mismatch", COUPON),
     ]
     assert _project(lamp_arm) == before
