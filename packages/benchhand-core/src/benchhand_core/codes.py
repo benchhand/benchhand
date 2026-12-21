@@ -456,7 +456,7 @@ _OWN: Mapping[str, str] = {
     "evidence.no_version": "the project has no sealed version for an evidence tool to read",
     "evidence.physical_claim": "a packet claims physical evidence that its check can't give",
     "evidence.physical_fields": "an entry is physical evidence without the fields of the test it reports",
-    "evidence.prototype_sealed": "a version was sealed at the prototype's record version, which is no longer read or upgraded, so it forms no evidence digest",
+    "evidence.prototype_sealed": "a version was sealed at the prototype's record version, which is no longer read or upgraded, so it forms no evidence digest and lists no parts",
     "evidence.record_decided": "an entry names an obligation that the record decides, so it credits nothing",
     "evidence.refused_dependency": "an entry relies on evidence that the record refuses, so it earns no credit",
     "evidence.result_mismatch": "an entry claims a pass that the packet of the check it cites doesn't show",

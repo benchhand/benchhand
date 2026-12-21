@@ -581,7 +581,7 @@
 - id: S009-FR-001
   kind: cited
   test: packages/benchhand/tests/test_cli_help.py::test_top_level_commands_are_fr001_commands_built_so_far
-  bound_sha256: 56b720461f8896435b275300810568f74d4aa1c4df8f57bb37ac979d44329bbd
+  bound_sha256: 134df04eccf8710084783e36d14817b292e187e087858cea6e34f8e4ed31985d
 
 - id: S009-FR-002
   kind: simple
@@ -594,7 +594,7 @@
       write only the main line of FR-039. `rules compile` MUST write
       only the bundle of each list it compiles, where spec 002 places
       it. `config set` MAY write only a `benchhand.toml`.
-  bound_sha256: d1eefaf6d2fea4774e1f48f20da2296c02965e378ade5865160d3e5dc3cc8cf7
+  bound_sha256: d600017cd48a40c65e3ae699913136d2171191fe82f6c42861652112209c7f6e
 
 - id: S009-FR-003
   kind: simple
@@ -716,7 +716,7 @@
 - id: S009-FR-018
   kind: cited
   test: packages/benchhand/tests/test_cli_record_migrate.py
-  bound_sha256: 87e7995c8e5aaed0688107c9896d7e55d3d67916be1a307b9f4eba9ccb0aeac3
+  bound_sha256: 148b52b6a580c3a38d920542b547149659f317b08e62fccc145b90f448d49c2c
 
 - id: S009-FR-019
   kind: cited

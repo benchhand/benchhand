@@ -30,7 +30,7 @@ The layers stack from the clients down to storage. The contracts sit beside them
 | Claude Code CLI, Claude Desktop, Codex CLI, OpenCode, Pi | Outside benchhand | Probe runs in `docs/client-support.md`; run records for Claude Code, Codex, OpenCode and Pi in `tools/probe/runs/` |
 | Codex / ChatGPT desktop | Open, Phase 0 | `docs/client-support.md`: "manual run needed". Phase 0 runs the probe in the 7 hosts |
 | Kiro CLI | Open, Phase 0 | `docs/client-support.md`: Kiro connects and lists the probe tools, and the model's tools lack them, under the default and a custom agent |
-| benchhand CLI | On `main` | `packages/benchhand/src/benchhand/cli/app.py` has `version` and `record migrate`, which the `record-migration` feature flag keeps off at the first release. The other subcommands, `rules compile` included, are in Phase 3 |
+| benchhand CLI | On `main` | `packages/benchhand/src/benchhand/cli/app.py` has `version`, `doctor`, `debug call` and `config`. `record migrate` and its `record-migration` feature flag were removed on 2026-12-21 (bhn-g4zs0). The other subcommands, `rules compile` included, are in Phase 3 |
 | Browser UI | Phase 5 | `ui/` holds only `shared/` on `main`. Phase 5 builds the viewer, concept, gallery, gate card and flow view |
 | benchhand server and its MCP surface, interaction layer and tools | Phase 3, Apps and tasks Phase 5 | No `benchhand mcp` on `main`. Phase 3 lists the tools; Phase 4 the output, drawing and release tools |
 | Preview host | Phase 5 | Not on `main` |
@@ -73,7 +73,7 @@ The rest of the diagram is for later phases. In Phase 3 the host talks MCP to `b
 | Job service | On `main` | `jobs/supervisor.py` and `jobs/process.py` start each job in its own session and process group |
 | Provider host to provider processes | Phase 4, the provider host open | [provider-protocol.md](../contract/provider-protocol.md#1-transport); no phase names the provider host |
 | freecad provider to the user cache, and to `freecadcmd` | Phase 4 | Plan section 8: the provider looks FreeCAD up (`FREECADCMD`, PATH, the macOS bundle, an AppImage, the managed directory), or installs a supported one, gates its version, and runs `freecadcmd` |
-| `benchhand record migrate` of a prototype `hw/` (dry run only) | On `main`, behind the `record-migration` flag, which is off | `cli.py` calls `benchhand_core.record.migrate` when the flag is on |
+| `benchhand record migrate` of a prototype `hw/` (dry run only) | Removed 2026-12-21 (bhn-g4zs0); historical | The command and its `record-migration` flag are gone. `benchhand_core.record.migrate` stays importable, and no command, tool or read path reaches it |
 | `benchhand rules compile` | Phase 3 | [ADR-0020](../adr/0020-cel-rule-pipeline.md): it runs the `benchhand-celcheck` binary on a user's rule lists. Where the bundle lives in a project is open there |
 | Capability probe over stdio | On `main` | `tools/probe/probe.py`, a stdio MCP server (ADR-0016), with runs in `tools/probe/runs/` |
 | Job service to `.benchhand/runs/` | On `main` | `jobs/store.py` |

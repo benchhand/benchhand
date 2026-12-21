@@ -323,10 +323,13 @@ name = "The packages keep their layers"
 type = "layers"
 layers = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
 
-# The record migrate code is kept and unexposed (owner, 2026-12-21, bead bhn-g4zs0): no user surface and no read path
-# imports it. record.profile still takes yaml_edit, a YAML text editor the migrate rules share, which no surface reaches.
+# The record migrate code is kept and unexposed (owner, 2026-12-21, bead bhn-g4zs0): a direct-import ban. No user
+# surface and no read path names a record.migrate module in an import. It is not a ban on reaching the package at run
+# time: `allow_indirect_imports` lets `project.record_profile` import record.profile.recorder, which imports
+# record.migrate.yaml_edit, a YAML text editor the migrate rules share, and Python then initializes the record.migrate
+# package. That import runs no migration and no upgrade-on-read.
 [[tool.importlinter.contracts]]
-name = "No surface or read path imports the record migrate code"
+name = "No surface or read path imports the record migrate code directly"
 type = "forbidden"
 source_modules = [
   "benchhand",

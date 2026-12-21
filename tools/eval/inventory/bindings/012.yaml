@@ -707,7 +707,7 @@
       owner 2026-12-03 (Q3), review r1 of PR #442 and review r1 of
       PR #783 (bead `bhn-3jiwa`), owner 2026-12-16 (legacy hw/ is
       not migrated).'
-  bound_sha256: 6263164e6a36a42e4c442905ef06280d06d8636cca9c05adb72d1b6a7d75c5f2
+  bound_sha256: e7b77c6ded4a26dc973c2bb38683711819069ed1e115e310ca66964a81ecab19
 
 - id: S012-FR-025
   kind: cited
@@ -1002,7 +1002,7 @@
 - id: S012-FR-053
   kind: cited
   test: packages/benchhand-core/tests/record/test_record_migrated_gate.py::test_a_save_without_a_trace_over_a_damaged_traced_file_is_refused_and_writes_nothing
-  bound_sha256: 82dba852adb2fed2524aeaa8816349aee94db8ef418253cf02b7d6f67c01555d
+  bound_sha256: 03c49aa01a317d5a970203ca087f9d0447efa27958011047e5219665a4375957
 
 - id: S012-FR-054
   kind: cited

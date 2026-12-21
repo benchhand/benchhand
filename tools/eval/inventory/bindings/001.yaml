@@ -1394,7 +1394,7 @@
 - id: S001-FR-067
   kind: cited
   test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
-  bound_sha256: 6d8aecb3c68fdcc6d5c3eb9e04279b2020b6eb87039c4f48da55dad1735a4752
+  bound_sha256: 6a8d290ad9d73799e401cf016410a32bf8d37c2c36b756afb5c50eaae646ec99
 
 - id: S001-FR-068
   kind: cited

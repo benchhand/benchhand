@@ -776,13 +776,84 @@ def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refus
 
     assert (unknown.status, collided.status) == (EnvelopeStatus.error, EnvelopeStatus.refused)
     product = {"design/product.yaml": sha((root / "design/product.yaml").read_bytes())}
+    snapshot = root / ".benchhand/sealed/versions/v4/record/product.yaml"  # read to check its record version
     of = {path.relative_to(root).as_posix(): sha(path.read_bytes()) for path in (claim, manifest)}
-    assert stamped_inputs(unknown.to_wire()) == {**product, **of}
+    read = {snapshot.relative_to(root).as_posix(): sha(snapshot.read_bytes())}
+    assert stamped_inputs(unknown.to_wire()) == {**product, **of, **read}
     assert stamped_inputs(collided.to_wire()) == {
         **product,
         **of,
         second.relative_to(root).as_posix(): sha(second.read_bytes()),
     }
+
+
+def _sealed_at_record_version(layout: ProjectLayout, version: int) -> None:
+    """Put v4's sealed product.yaml at `record_version`, list its new sha256 in the manifest and claim the new
+    manifest, as a seal of a record at that version would leave it."""
+    folder = layout.root / ".benchhand/sealed/versions/v4"
+    product = folder / "record/product.yaml"
+    product.write_text(f"id: lamp\nrecord_version: {version}\n", encoding="utf-8")
+    manifest = folder / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"]["record/product.yaml"] = sha(product.read_bytes())
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+    for claim in layout.sealed(BundleKind.versions).glob("v4.*.claim.json"):
+        claim.unlink()
+    write_label_claim(layout, "v4")
+
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_version_sealed_at_a_prototype_record_version_lists_no_parts(
+    versioned: ProjectLayout, version: int
+) -> None:
+    """A host-format seal under .benchhand/sealed/ whose snapshot is the prototype's: refused with no payload."""
+    _sealed_at_record_version(versioned, version)
+
+    shown = call(versioned.root, PARTS)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert [(f["code"], f["subject"]) for f in wire["findings"]] == [("evidence.prototype_sealed", "v4")]
+    assert wire["findings"][0]["path"] == ".benchhand/sealed/versions/v4/record/product.yaml"
+    assert "payload" not in wire
+    conforms(PARTS, wire)
+
+
+def test_a_version_sealed_at_the_current_record_version_still_lists_its_parts(
+    versioned: ProjectLayout,
+) -> None:
+    _sealed_at_record_version(versioned, 3)
+
+    assert call(versioned.root, PARTS).status is EnvelopeStatus.ok
+
+
+def test_a_snapshot_that_doesnt_match_its_manifest_lists_no_parts(versioned: ProjectLayout) -> None:
+    product = versioned.root / ".benchhand/sealed/versions/v4/record/product.yaml"
+    product.write_text(product.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+
+    shown = call(versioned.root, PARTS)
+
+    assert shown.status is EnvelopeStatus.error
+    assert [f["code"] for f in shown.to_wire()["findings"]] == ["version.file_changed"]
+    assert "payload" not in shown.to_wire()
+
+
+def test_a_manifest_that_lists_no_snapshot_still_lists_its_parts(versioned: ProjectLayout) -> None:
+    """A snapshot isn't mandatory: a manifest with no `record/` files reads as before."""
+    folder = versioned.root / ".benchhand/sealed/versions/v4"
+    manifest = folder / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"] = {key: value for key, value in fields["files"].items() if not key.startswith("record/")}
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+    shutil.rmtree(folder / "record")
+    for claim in versioned.sealed(BundleKind.versions).glob("v4.*.claim.json"):
+        claim.unlink()
+    write_label_claim(versioned, "v4")
+
+    shown = call(versioned.root, PARTS)
+
+    assert shown.status is EnvelopeStatus.ok
+    assert shown.to_wire()["payload"]["version"] == "v4"
 
 
 def test_a_prototype_only_project_reads_nothing_under_hw(tmp_path: Path) -> None:

@@ -354,7 +354,7 @@
       with a `place` step and no `retained_by`
     when: it is read through the in-memory upgrade
     then: it reads with no error and its bytes don't change.
-  bound_sha256: ca7283fb6140cdb8a54ec12f0264d170b6952fee19ea0d500cc35fb54ade895c
+  bound_sha256: 0ec76e4ca6b9d36d385c63a4521bfe7a3f837b6a36c0449f5606facc0e8a1c84
 
 # `migrate.sub_build_id_taken` is proved by the next test of that file,
 # `test_a_key_that_is_another_subassemblys_id_is_refused_as_taken`; a binding takes one test.

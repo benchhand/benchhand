@@ -26,6 +26,8 @@ The read refuses with `PartsRefusedError`, which carries the findings, and no pa
   a `files` key (`version.file_changed`);
 - a listed output is missing or changed, or a verification finding names the manifest or no path (the findings of
   `verify_bundle_hashing`), or the manifest verified isn't the one read (`version.file_changed`);
+- the version's sealed `record/product.yaml`, when its manifest lists one, doesn't match the manifest, or is at a
+  record version the prototype wrote (`evidence.prototype_sealed`); a manifest that lists no snapshot reads;
 - a named `pn` isn't a part of the version (`version.part_unknown`);
 - the manifest read for the payload isn't the one the collision check read for its label (`version.file_changed`),
   so a checkout between the two reads can't give parts the label's claim doesn't cover.
@@ -49,6 +51,8 @@ from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_contracts.models.version.parts_schema import PartOutput, SealedPart, VersionPartsPayload
 from pydantic import ValidationError
 
+from benchhand_core.record.errors import SOURCE_VERSIONS
+from benchhand_core.record.formats import FormatError, parse_yaml
 from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
 from benchhand_core.storage.labels import check_label_collisions_reading, taken_labels
@@ -59,8 +63,10 @@ from benchhand_core.storage.verify import BYTES_ABSENT, FILE_CHANGED, FILE_MISSI
 
 NOT_SEALED = "version.not_sealed"
 PART_UNKNOWN = "version.part_unknown"
+PROTOTYPE_SEALED = "evidence.prototype_sealed"
 
 _BUILD = "build/"
+_SNAPSHOT_PRODUCT = "record/product.yaml"
 _SEALED_VERSIONS = ".benchhand/sealed/versions"
 _LEGACY_VERSIONS = "hw/versions"
 
@@ -200,6 +206,60 @@ def _part_outputs(label: str, located: _Located, manifest: BundleManifest) -> di
             )
         listed[pn] = keys
     return listed
+
+
+def _snapshot_version(
+    layout: ProjectLayout, label: str, located: _Located, manifest: BundleManifest, reads: dict[str, str]
+) -> object:
+    """The `record_version` of the version's sealed product.yaml, None when the manifest lists no snapshot (a read of
+    the manifest alone stays valid), the document doesn't parse or it names no version. The file read must be the
+    one the manifest lists, by its sha256, so the version checked is the one the seal covers."""
+    listed = manifest.files.get(_SNAPSHOT_PRODUCT)
+    if listed is None:
+        return None
+    path = f"{located.path}/{_SNAPSHOT_PRODUCT}"
+    try:
+        raw = read_regular(layout.sealed_version(label) / _SNAPSHOT_PRODUCT, MANIFEST_CAP)
+    except FileNotFoundError:
+        return None  # a missing file is the verification's finding, where an output is read
+    except OSError:
+        raise _unreadable(label, located.path, f"lists {_SNAPSHOT_PRODUCT}, which can't be read") from None
+    digest = hashlib.sha256(raw).hexdigest()
+    reads[path] = digest
+    if digest != listed:
+        raise _refusal(
+            FILE_CHANGED,
+            label,
+            f"{path} doesn't match the manifest, so the parts of {label} can't be read.",
+            "Restore the version from a copy or a Git checkout.",
+            path,
+        )
+    try:
+        found = parse_yaml(raw.decode("utf-8"))
+    except (FormatError, UnicodeDecodeError):
+        return None
+    return found.get("record_version") if isinstance(found, dict) else None
+
+
+def _unprototype(
+    layout: ProjectLayout, label: str, located: _Located, manifest: BundleManifest, reads: dict[str, str]
+) -> None:
+    """Refuse a sealed version whose snapshot was sealed at a record version the prototype wrote
+    (`evidence.prototype_sealed`): its history is no longer read, so no parts of it are listed."""
+    if located.prototype:
+        return
+    version = _snapshot_version(layout, label, located, manifest, reads)
+    if isinstance(version, bool) or version not in SOURCE_VERSIONS:
+        return
+    path = f"{located.path}/{_SNAPSHOT_PRODUCT}"
+    raise _refusal(
+        PROTOTYPE_SEALED,
+        label,
+        f"The version {label} was sealed at the prototype's record_version {version}, and the prototype's sealed "
+        "history is no longer read.",
+        "Build a new version of the current record, then read its parts.",
+        path,
+    )
 
 
 @dataclass(frozen=True)
@@ -345,6 +405,7 @@ def _read(
     digest = hashlib.sha256(located.raw).hexdigest()
     _checked(label, located, digest, reads)
     manifest = _manifest(label, located)
+    _unprototype(layout, label, located, manifest, reads)
     read = _Version(label, located, manifest, digest)
     shown = _selected(label, _part_outputs(label, located, manifest), manifest, pn)
     keys = {key for kept in shown[0].values() for key in kept} | set(shown[1] or ())

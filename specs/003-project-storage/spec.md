@@ -379,7 +379,7 @@ seal the same label, merge them, and validate.
 - **FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or
   rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10;
   `docs/contract/record-migration.md:89`.)
-  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. `version.parts` refuses a version under `.benchhand/sealed/` whose sealed `record/product.yaml` is at record_version 1 or 2 with `evidence.prototype_sealed`, and no digest forms over one in `evidence.assess`, `evidence.digest` or the evidence anchor of `record.validate`. A manifest that lists no snapshot still reads. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.
 
 **Sealed bundles**
 

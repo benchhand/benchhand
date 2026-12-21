@@ -24,8 +24,13 @@ from typing import Any
 import pytest
 from benchhand_core.record.errors import RecordTooLargeError
 from benchhand_core.record.evidence.assess import assess
-from benchhand_core.record.evidence.built import BuiltVersion, NotComputed
-from benchhand_core.record.evidence.reader import SnapshotUpgradeError, read_built_version, read_snapshot
+from benchhand_core.record.evidence.built import BuiltVersion, DigestRefusal, NotComputed
+from benchhand_core.record.evidence.reader import (
+    SnapshotUpgradeError,
+    read_built_version,
+    read_snapshot,
+    version_digest,
+)
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.formats import parse_yaml
 from benchhand_core.record.migrate.sealed import (
@@ -41,7 +46,7 @@ from benchhand_core.storage.legacy import legacy_tree
 from record_support import convert
 
 from ..conftest import LAMP_ARM_HW
-from .conftest import seal, seal_check, sha256
+from .conftest import build, seal, seal_check, sha256
 from .digest_case import SEALED, build_version, write_case
 
 TODAY = date(2026, 6, 1)
@@ -178,7 +183,7 @@ def test_a_v2_built_version_with_a_packet_under_hw_forms_no_evidence_digest(migr
         "status": "refused",
         "reason": (
             f"{PACKET}/result.json: {PACKET}: the version's manifest doesn't list it as carried, so no seal "
-            "carried it"
+            f"carried it; {VERSION}/record/product.yaml: {PROTOTYPE_FINDING[3]}"
         ),
     }
     assert (
@@ -267,6 +272,38 @@ def test_a_replay_snapshot_is_refused_as_prototype_sealed(
     refused = _refusal(tmp_path, load_record(migrated_v2), f"hw/versions/{version}")
 
     assert [(f.code, f.path, f.pointer) for f in refused.upgrade_gaps] == [PROTOTYPE_FINDING[:3]]
+
+
+def _prototype_snapshot_of(root: Path) -> None:
+    """The sealed snapshot of v1 at record_version 2, the manifest listing its new hash and no more: a host-format
+    seal with no refused packet beside it."""
+    product = root / SEALED_VERSION / "record/product.yaml"
+    text = product.read_text(encoding="utf-8")
+    assert text.count("record_version: 3") == 1
+    product.write_text(text.replace("record_version: 3", "record_version: 2"), encoding="utf-8")
+    manifest = root / SEALED_VERSION / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"]["record/product.yaml"] = sha256(product)
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def test_a_v2_snapshot_under_the_sealed_root_forms_no_digest_at_either_level(lamp_arm: Path) -> None:
+    """Whatever else reads, no acceptance digest forms over a snapshot sealed at the prototype's record version:
+    the lower-level digest that record validation uses refuses it, and so does the assessment, which names it."""
+    build(lamp_arm)
+    assert version_digest(lamp_arm, load_record(lamp_arm), "v1").digest is not None  # at record_version 3
+    assert dumped(lamp_arm)["acceptance"]["status"] == "formed"
+    _prototype_snapshot_of(lamp_arm)
+
+    refused = version_digest(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert (refused.digest, refused.refusal) == (None, DigestRefusal.PROTOTYPE_SEALED)
+    result = dumped(lamp_arm)
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
+    [gap] = [f for f in result["findings"] if f["code"] == "evidence.prototype_sealed"]
+    assert (gap["path"], gap["pointer"]) == (f"{SEALED_VERSION}/record/product.yaml", "/record_version")
+    assert "evidence.staleness_not_computed" in codes(result)
 
 
 def test_a_carried_v2_packet_is_refused_as_packet_unupgradable(migrated_v2: Path, tmp_path: Path) -> None:

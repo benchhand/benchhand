@@ -4906,8 +4906,8 @@
         "file": "specs/003-project-storage/spec.md",
         "line": 379,
         "ref": "FR-005",
-        "text_sha256": "483328fc3731ed3f08a9a3f39d58588dc9f68ac674b45653bdd76e4b74a99fa9",
-        "text": "**FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10; `docs/contract/record-migration.md:89`.) *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.",
+        "text_sha256": "a94e16a1a9e514c964948b49dd9f5c1d2a697ab6f7c565e76664c2e874cd8c62",
+        "text": "**FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10; `docs/contract/record-migration.md:89`.) *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. `version.parts` refuses a version under `.benchhand/sealed/` whose sealed `record/product.yaml` is at record_version 1 or 2 with `evidence.prototype_sealed`, and no digest forms over one in `evidence.assess`, `evidence.digest` or the evidence anchor of `record.validate`. A manifest that lists no snapshot still reads. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.",
         "spec": "003"
       },
       "report_only": false
@@ -10197,8 +10197,8 @@
         "file": "specs/006-assembly-structure/spec.md",
         "line": 292,
         "ref": "US7 scenario 1",
-        "text_sha256": "2c50c317833a4a2d9234418fb3dff6483cb36a79b7af82aff5166cc76363b83e",
-        "text": "**Given** a sealed assembly written before `retained_by` existed, with a `place` step and no `retained_by`, **When** it is read through the in-memory upgrade, **Then** it reads with no error and its bytes don't change. *Amended 2026-12-21 (owner, bead `bhn-g4zs0`): the evidence reader no longer reads a prototype snapshot through the in-memory upgrade; it refuses one with `evidence.prototype_sealed`. This scenario holds for the kept rule (`migrate.sealed`) run directly, not for a read.*",
+        "text_sha256": "0ec76e4ca6b9d36d385c63a4521bfe7a3f837b6a36c0449f5606facc0e8a1c84",
+        "text": "**Given** a sealed assembly written before `retained_by` existed, with a `place` step and no `retained_by`, **When** it is read through the in-memory upgrade, **Then** it reads with no error and its bytes don't change. *Amended 2026-12-21 (owner, bead `bhn-g4zs0`): the evidence reader no longer reads a prototype snapshot through the in-memory upgrade; it refuses one with `evidence.prototype_sealed`, which refuses the acceptance too, so `evidence.assess`, `evidence.digest` and the evidence anchor form no digest over one. This scenario holds for the kept rule (`migrate.sealed`) run directly, not for a read.*",
         "spec": "006"
       },
       "report_only": false

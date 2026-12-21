@@ -665,7 +665,7 @@
 - id: S003-FR-002
   kind: cited
   test: packages/benchhand/tests/test_cli_project.py::test_help_is_what_main_printed_before_the_edge
-  bound_sha256: da5c6371beaf82c167757b54bf08e92c0eebf16a8a2ffc43075b7c148a92c55c
+  bound_sha256: a9c419a05200de751ec1bffe0688620a982b17a724d3effc18a8a2e7b7e6ef32
 
 - id: S003-FR-003
   kind: cited
@@ -685,7 +685,7 @@
 - id: S003-FR-005
   kind: cited
   test: packages/benchhand-core/tests/storage/test_layout.py::test_no_hw_path_unless_legacy_record
-  bound_sha256: 267b6cd95458a0c0e63443b6acd627f47fe9cafb246737fc887f5b3e92068143
+  bound_sha256: a94e16a1a9e514c964948b49dd9f5c1d2a697ab6f7c565e76664c2e874cd8c62
 
 - id: S003-FR-006
   kind: cited

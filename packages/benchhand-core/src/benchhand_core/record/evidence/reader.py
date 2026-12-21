@@ -713,6 +713,24 @@ def _refuse_prototype_snapshot(product_text: str) -> None:
     raise SnapshotUpgradeError("product.yaml", _PROTOTYPE_SEALED, (gap,))
 
 
+def _prototype_gaps(tree: FileReader, snapshot: str) -> tuple[Finding, ...]:
+    """The `PROTOTYPE_SEALED` gap, at its path under the snapshot folder `snapshot`, when the version's snapshot was
+    sealed at a record version the prototype wrote; none when it holds no snapshot or its product.yaml does not
+    read (the staleness read names that). The check every digest and assessment makes before it forms anything over
+    the version."""
+    try:
+        if tree.kind(snapshot) != "folder":
+            return ()
+        _refuse_prototype_snapshot(_Snapshot(tree, snapshot).text("product.yaml"))
+    except SnapshotUpgradeError as refused:
+        return tuple(
+            gap.model_copy(update={"path": f"{snapshot}/{gap.path}"}) for gap in refused.upgrade_gaps
+        )
+    except (RecordError, OSError):
+        return ()
+    return ()
+
+
 def read_snapshot(tree: FileReader, snapshot: str, current: Record) -> Record:
     """The record a version was built from, the project folder `snapshot` (<sealed root>/versions/<V>/record/), with the
     current ledgers and decisions, which a snapshot does not hold. A snapshot built at the prototype's
@@ -1153,6 +1171,8 @@ def _version_digest(
     check bundle's listed files, and `sealed_folder` the version folder, unless the caller passed it checked."""
     checked = checked_folder(source, version)
     manifest, version, root = checked.manifest, checked.version, checked.root
+    if _prototype_gaps(checked.snapshot, f"{root}/versions/{version}/record"):
+        return VersionDigest(refusal=DigestRefusal.PROTOTYPE_SEALED)
     if _checks_refused(source, root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
@@ -1263,7 +1283,12 @@ def _built_version(
         bound_bundles=tuple(collected.bound),
         stale_bundles=tuple(collected.stale),
         current_geometry=geometry,
-        unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
+        unread_inputs=(
+            *unread_models,
+            *_unlisted(guidelines),
+            *_unlisted(built_guidelines),
+            *_prototype_gaps(checked.snapshot, snapshot),
+        ),
         files=files,
         path_verdicts=verdicts,
         unstored_citations=_unstored_citations(source, view(record)),

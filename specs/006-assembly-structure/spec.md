@@ -291,7 +291,7 @@ and a future apply needs the conversions written down.
 
 1. **Given** a sealed assembly written before `retained_by` existed, with a `place` step and no `retained_by`,
    **When** it is read through the in-memory upgrade, **Then** it reads with no error and its bytes don't change.
-   *Amended 2026-12-21 (owner, bead `bhn-g4zs0`): the evidence reader no longer reads a prototype snapshot through the in-memory upgrade; it refuses one with `evidence.prototype_sealed`. This scenario holds for the kept rule (`migrate.sealed`) run directly, not for a read.*
+   *Amended 2026-12-21 (owner, bead `bhn-g4zs0`): the evidence reader no longer reads a prototype snapshot through the in-memory upgrade; it refuses one with `evidence.prototype_sealed`, which refuses the acceptance too, so `evidence.assess`, `evidence.digest` and the evidence anchor form no digest over one. This scenario holds for the kept rule (`migrate.sealed`) run directly, not for a read.*
 2. **Given** a copy of a record whose bench step opens a unit installed into another open unit, **When**
    `assembly-bench-unit` runs on it, **Then** it refuses with `migrate.sub_build_nested`, and a unit key that
    another subassembly or unit has gives `migrate.sub_build_id_taken`.
