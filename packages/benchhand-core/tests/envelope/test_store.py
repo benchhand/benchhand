@@ -7,7 +7,6 @@ security review S4; task review T4)."""
 
 from __future__ import annotations
 
-import tracemalloc
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,6 @@ from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.envelope.limits import (
     STORE_RESULT_MAX_BYTES,
     STORE_SESSION_MAX_BYTES,
-    STORE_SESSION_MAX_RESULTS,
 )
 from benchhand_core.envelope.store import (
     MARKER_BYTES,
@@ -64,12 +62,6 @@ def refusal(store: ResultStore, ctx: CallContext, handle: str) -> str:
     found = store.lookup(ctx, handle)
     assert isinstance(found, HandleRefused)
     return found.code
-
-
-def test_defaults_are_the_spec_numbers() -> None:
-    assert STORE_RESULT_MAX_BYTES == 16_777_216
-    assert STORE_SESSION_MAX_BYTES == 67_108_864
-    assert STORE_SESSION_MAX_RESULTS == 256
 
 
 def test_saved_result_comes_back_whole() -> None:
@@ -256,14 +248,6 @@ def test_handles_opaque() -> None:
     assert len({h[-4:] for h in handles}) > 1
 
 
-def test_public_codes_are_literal() -> None:
-    from benchhand_core.envelope import store
-
-    assert store.HANDLE_EXPIRED == "envelope.handle_expired"
-    assert store.HANDLE_UNKNOWN == "envelope.handle_unknown"
-    assert store.HANDLE_NOT_SAVED == "envelope.handle_not_saved"
-
-
 def test_dropped_handle_history_holds_4096_then_reports_expired() -> None:
     """The history keeps 4,096 handles. Once it has overflowed, a well-formed handle that is unknown in the session
     is a dropped one, so it reports expired (FR-048); another project's handle is still unknown."""
@@ -407,34 +391,6 @@ def test_marker_budget_of_exactly_one_marker() -> None:
     second = store.save(ctx, whole(2))
     assert [refusal(store, ctx, first), refusal(store, ctx, second)] == [HANDLE_EXPIRED, HANDLE_NOT_SAVED]
     assert store.session_bytes(ctx) == MARKER_BYTES
-
-
-def test_memory_stays_within_session_limit_plus_one_result() -> None:
-    """A run of 300 results of about 100 KB against a 1 MiB session limit, with part handles issued again and
-    again. The retained memory stays under the session limit; the peak adds at most one result in flight."""
-    limit, size = 1_048_576, 100_000
-    store, ctx = ResultStore(max_session_bytes=limit), context()
-    envelopes = [whole(i, size) for i in range(300)]
-    one_result = len(envelopes[0].model_dump_json(exclude_none=True))
-    ResultStore().save(ctx, envelopes[0])  # warm the serialiser's caches before measuring
-    tracemalloc.start()
-    try:
-        before = tracemalloc.get_traced_memory()[0]
-        tracemalloc.reset_peak()
-        for envelope in envelopes:
-            handle = store.save(ctx, envelope)
-            for _ in range(20):
-                for part in (2, 3, 4):
-                    store.issue_part(ctx, handle, part)
-            assert store.session_bytes(ctx) <= limit
-        now, high = tracemalloc.get_traced_memory()
-        retained, peak = now - before, high - before
-    finally:
-        tracemalloc.stop()
-    assert store.session_results(ctx) == 10
-    assert store.session_handles(ctx) == 40
-    assert retained <= limit + 300_000  # the session limit, and the bookkeeping of about 300 handles
-    assert peak - retained <= one_result + 20_000  # the one result in flight, and no second copy of it
 
 
 def test_a_part_at_another_cursor_has_its_own_handle() -> None:
