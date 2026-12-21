@@ -660,6 +660,34 @@ seal the same label, merge them, and validate.
   plan-review C3 and C6.)
 - **FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it
   called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.)
+  Scope note (lead decision, 2026-12-21, extending spec 009 FR-058; GPT delta review of #840): the stamp names
+  the files that can change the result, the published bundle and the envelope's summaries alike. Three reads are
+  left out of it, each either a consistency recheck that refuses before anything is produced or a read used solely
+  to refuse or pass a label:
+  - the final `snapshot()` read of `version.seal` (step 7), whose mismatch refuses the seal with
+    `version.record_changed`: the record files that decided the refusal were stamped at step 4;
+  - `version.parts` refuses a manifest read for the payload that isn't the one its collision check read for the
+    label (`version.file_changed`) before it records that second manifest, so the stamp names the first manifest
+    only;
+  - the label-claim files and version manifests that the seal's collision check reads, and the label-claim files
+    that mark a staged build as already sealed. They decide a refusal or the eligibility of a build and nothing
+    else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its
+    collision check read, as they decide its refusal.
+
+  Three inputs of `version.seal` are not left out by this note, and are not yet stamped. They are named here so
+  that the stamp isn't read as covering them, and a follow-up the lead files closes each:
+  - the `build.json` of each staged build other than the one sealed. Reading them selects the candidate, and
+    they decide which entry wins when two builds list the same kind and subject (`not_carried` itself is sorted
+    by key). They also give the cleanup fields `staging_removed` and `staging_retained_bytes` that the envelope
+    reports on success. They don't enter the published bundle, but they are inputs of those envelope summaries.
+    (The staged result manifests of those builds are stamped, as the listing read them.)
+  - the managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to
+    restore. They decide `managed_files_restored` in the success envelope. They aren't in the published bundle,
+    and no report names them.
+  - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's
+    writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
+    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it,
+    because the reports name files read and a row is not one.
 - **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
   `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
   constitution V; RULE-08.)
@@ -906,14 +934,17 @@ seal the same label, merge them, and validate.
 - **SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
   logs are lost, and the next call of an operation that doesn't need the job journal succeeds.
-- **SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every
-  time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry
-  point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the
-  folder separately.
-- **SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly
+- **SC-007**: In one run that kills a build while it stages, the killed build leaves no `build.json`, the latest
+  version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the
+  leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run, not 20. The kill is a real `SIGKILL`, and a
+  repeat adds no case.*
+- **SC-008**: In two seals started at once on one project with one eligible staged build, exactly
   one publishes, and the other is refused with `storage.busy` (it waited out the bound) or
   `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`.
-  0 versions are overwritten or corrupt.
+  0 versions are overwritten or corrupt. Each of the two outcomes runs once, with the state database present and
+  with it unavailable.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run of each named outcome, not 5 runs.*
 - **SC-009**: After a merge that brings two different seals of one label, validation reports the collision
   every time, and 0 versions are overwritten.
 - **SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest
@@ -926,10 +957,12 @@ seal the same label, merge them, and validate.
   next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20
   (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3
   carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.
-- **SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published
+- **SC-014**: In a seal racing a check result's admission, the seal never takes a half-published
   build, and every eligible result admitted before the take is carried. Each admission either is admitted
   before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound),
-  and no refused result appears in the version.
+  and no refused result appears in the version. The two lock orderings, the admission before the take and the
+  take before the admission, each run once.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): the two named lock orderings, not 20 runs.*
 
 ## Assumptions
 

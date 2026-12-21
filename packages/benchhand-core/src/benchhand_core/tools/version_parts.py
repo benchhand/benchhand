@@ -8,7 +8,9 @@ It runs ``storage.parts.read_version_parts`` in the call's project, for the vers
 one, and the one part ``pn`` when it names one, under the storage choice of ``design/product.yaml``. It holds no lock
 and changes nothing. Every file the read took in is reported through the call's ``ToolReport`` with the sha256 of the
 bytes read, so the stamp names it (FR-051): ``design/product.yaml`` and the service's ``files_read``, a refusal's
-included. It calls no provider.
+included. The stamp names the files that can change the result (spec 003, FR-051, scope note of 2026-12-21): a
+manifest refused as not the one the collision check read is not recorded, so the stamp names the first. It calls no
+provider.
 
 A read is ``ok`` with the ``VersionPartsPayload`` as the payload. Every refusal is an envelope with no payload
 (FR-052): a label collision, a precondition the user resolves, is ``refused`` with its finding's message as the reason

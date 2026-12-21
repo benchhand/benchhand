@@ -12,7 +12,8 @@ O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
 no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
 (``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.read`` and ``record.write_decision``),
-the ``result`` family (``result.retrieve``) and the ``version`` family (``version.verify``) run."""
+the ``result`` family (``result.retrieve``) and the ``version`` family (``version.parts``, ``version.seal`` and
+``version.verify``) run."""
 
 from __future__ import annotations
 
@@ -63,8 +64,11 @@ LIMITS = {tool: declared_limit(tool, None) for tool in TOOLS}
 STRAY_FILE = "recheck.stray_file"
 NOT_STAGED = "recheck.decision_not_staged"
 NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
-"""``version.verify`` on the seeded project, which has no sealed version; it reads no part file and no stamp and
-takes no lock, so no damage reaches it."""
+"""``version.verify`` and ``version.parts`` on the seeded project, which has no sealed version; they read no part file
+and no stamp and take no lock, so no damage reaches them."""
+STAGE_UNKNOWN = ExpectedOutcome("refused", ("chain.policy.stage_unknown",))
+"""``version.seal`` on the seeded project: the chain's policy step has no stage check yet, so it refuses the seal before
+its body reads a part file, a stamp or a lock, and no damage reaches it."""
 
 
 # The tools whose F6 result no damage changes, with that result.
@@ -98,8 +102,10 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     """The literal result of a recheck tool on an F6 example, from the damages it names. A content damage to the
     stamp is ``recheck.malformed`` for verify. A temporary file under ``design/`` is a stray file, which fails a
     verify and refuses a stamp. A stale lock is reclaimed, and no other damage reaches the tools."""
-    if tool == "version.verify":
+    if tool in ("version.verify", "version.parts"):
         return NOT_SEALED
+    if tool == "version.seal":
+        return STAGE_UNKNOWN
     damages = [(DamageKind(item["kind"]), item.get("file", "")) for item in value["damages"]]
     lost = any(file == STAMP_FILE and kind in CONTENT_DAMAGES for kind, file in damages)
     stray = any(
@@ -341,7 +347,7 @@ def test_only_the_recheck_record_result_sdk_and_version_families_run_on_debug_to
         "record": ("record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),
         "sdk": ("sdk.describe",),
-        "version": ("version.verify",),
+        "version": ("version.parts", "version.seal", "version.verify"),
     }
 
 
