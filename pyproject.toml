@@ -104,7 +104,6 @@ pythonpath = [
   "tools/pins",
   "tools/pytest_env",
   "tools/kernel_env",
-  "tools/ci",
 ]
 # Keep the tmp_path folders of failed tests only. pytest-timeout fails any test after 120 s. The fuzz, wheel and bench
 # recipes switch it off with `--timeout=0`: they run long by design. The few default-run tests that record over 90 s in
@@ -168,7 +167,6 @@ extraPaths = [
   "tools/eval",
   "tools/pins",
   "tools/kernel_env",
-  "tools/ci",
 ]
 
 [tool.vulture]

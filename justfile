@@ -308,7 +308,7 @@ shard_seed := "0"
 test-shard group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
+# One shard of the tests as `test-shard` deals them, without coverage: the merge queue's `test-shard` matrix job.
 test-shard-no-cov group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
@@ -316,15 +316,10 @@ test-shard-no-cov group splits:
 # the one in `addopts`, so the whole expression is repeated here.
 pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy"
 
-# One shard of a pull request's tests: the ones in `paths` (tools/ci/affected.py picks them from the files the pull
-# request changes; none means the whole suite), without the `heavy` tests (tests/heavy-tests.txt), without coverage.
-# The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
-test-shard-pr group splits *paths:
-    uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations {{paths}}
-
-# The tests and shard count a pull request would run, from the files that differ from `base`.
-affected base="origin/main":
-    git diff --name-only --no-renames -z {{base}}...HEAD | python3 tools/ci/affected.py --changed -
+# One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
+# coverage. The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
+test-shard-pr group splits:
+    uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the

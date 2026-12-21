@@ -119,9 +119,7 @@ jobs:
       # jobs read the count.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
-      # The test paths of a pull request that runs a selection, and `pr` for a pull request (it leaves out the `heavy`
-      # tests) or `full`. The shards read both.
-      paths: ${{ steps.plan.outputs.paths }}
+      # `pr` for a pull request (it leaves out the `heavy` tests) or `full`. The shards read it.
       mode: ${{ steps.plan.outputs.mode }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
@@ -148,13 +146,14 @@ jobs:
         run: |
           set -euo pipefail
           # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
-          # Which tests run. A pull request without the heavy tier runs the packages it changes and their consumers
-          # (tools/ci/affected.py), a shard count to match, and no `heavy` test (tests/heavy-tests.txt). A path that
-          # tool does not list, or a shared input, selects the whole suite, still without the heavy tests. The heavy
-          # tier, the merge queue, the nightly run and a release candidate run every test, the heavy ones included. The
-          # merge queue and the nightly run test everything on purpose: two pull requests that are each green alone
-          # can break one another, and only a full run on the combined tree sees it (#784 with #808, #794 with ADR-0028).
-          paths=""
+          # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
+          # (tests/heavy-tests.txt), in three shards: that is about 1,700 of the 9,900 recorded test-seconds, and
+          # most of a shard's wall time is setup. The heavy tier, the merge queue, the nightly run and a release
+          # candidate run every test, the heavy ones included. The merge queue and the nightly run test everything on
+          # purpose: two pull requests that are each green alone can break one another, and only a full run on the
+          # combined tree sees it (#784 with #808, #794 with ADR-0028). No selection by changed package: after the
+          # `heavy` tests are out it saved under 3% of the recorded seconds for a code change, and it risked skipping
+          # a test that reads a file outside its package (docs, specs, manifests).
           mode=full
           if [ "$EVENT" = pull_request ]; then
             full=false
@@ -165,13 +164,7 @@ jobs:
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             mode="pr"
-            python3 tools/ci/affected.py --changed "$RUNNER_TEMP/changed.txt" --format output | tee "$RUNNER_TEMP/affected.txt"
-            if [ "$HEAVY" = true ] || grep -q '^full=true$' "$RUNNER_TEMP/affected.txt"; then
-              echo "the whole suite runs on this pull request (heavy tier: $HEAVY)"
-            else
-              SPLITS=$(sed -n 's/^splits=//p' "$RUNNER_TEMP/affected.txt")
-              paths=$(sed -n 's/^paths=//p' "$RUNNER_TEMP/affected.txt")
-            fi
+            if [ "$HEAVY" != true ]; then SPLITS=3; fi
           else
             full=true
             wheels=true
@@ -189,7 +182,6 @@ jobs:
           {
             echo "plan=$plan"
             echo "splits=$SPLITS"
-            echo "paths=$paths"
             echo "mode=$mode"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
@@ -279,16 +271,13 @@ jobs:
           COVERAGE_FILE: coverage-shard-${{ matrix.group }}.data
           HEAVY: ${{ needs.changes.outputs.heavy }}
           MODE: ${{ needs.changes.outputs.mode }}
-          PATHS: ${{ needs.changes.outputs.paths }}
           GROUP: ${{ matrix.group }}
           SPLITS: ${{ matrix.splits }}
         run: |
           if [ "$HEAVY" = true ]; then
             just test-shard "$GROUP" "$SPLITS"
           elif [ "$MODE" = pr ]; then
-            # PATHS is a space-separated list of repository paths without shell characters (tools/ci/affected.py).
-            # shellcheck disable=SC2086 # one argument per path
-            just test-shard-pr "$GROUP" "$SPLITS" $PATHS
+            just test-shard-pr "$GROUP" "$SPLITS"
           else
             just test-shard-no-cov "$GROUP" "$SPLITS"
           fi

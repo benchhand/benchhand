@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -56,11 +55,6 @@ def merge_commit(tmp_path: Path, changed: tuple[str, ...], renamed: tuple[tuple[
     subprocess.run([*git, "config", "diff.renames", "true"], check=True)
     subprocess.run([*git, "config", "core.quotePath", "true"], check=True)
     (repo / "README.md").write_text("base\n", encoding="utf-8")
-    # The plan step runs the repository's own selector.
-    (repo / "tools" / "ci").mkdir(parents=True, exist_ok=True)
-    shutil.copy(ROOT / "tools" / "ci" / "affected.py", repo / "tools" / "ci" / "affected.py")
-    (repo / "tests").mkdir(exist_ok=True)
-    shutil.copy(ROOT / "tests" / ".test_durations", repo / "tests" / ".test_durations")
     for old, _ in renamed:
         (repo / old).parent.mkdir(parents=True, exist_ok=True)
         (repo / old).write_text("a file that a rename moves\n", encoding="utf-8")
@@ -225,7 +219,7 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
     ("heavy", "event", "mode", "recipes"),
     [
         ("true", "pull_request", "pr", ["test-shard 3 6", "test-fuzz"]),
-        ("false", "pull_request", "pr", ["test-shard-pr 3 6 tests tools/eval/tests", "test-fuzz-replay"]),
+        ("false", "pull_request", "pr", ["test-shard-pr 3 6", "test-fuzz-replay"]),
         ("false", "pull_request", "full", ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
         ("false", "merge_group", "full", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
     ],
@@ -247,7 +241,6 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         "JUST_LOG": str(log),
         "HEAVY": heavy,
         "MODE": mode,
-        "PATHS": "tests tools/eval/tests",
         "EVENT": event,
         "GROUP": "3",
         "SPLITS": "6",
@@ -259,34 +252,26 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
 
 
 @pytest.mark.parametrize(
-    ("event", "changed", "expected"),
+    ("event", "expected"),
     [
-        # The tests under tests/ always run; documentation selects no package.
-        ("pull_request", ("docs/a.md",), ("pr", "tests tools/eval/tests", "2")),
-        # A change to the top layer runs its own tests; the layers above a lower one run too.
-        (
-            "pull_request",
-            ("packages/benchhand/src/benchhand/cli.py",),
-            ("pr", "packages/benchhand/tests tests tools/eval/tests", "3"),
-        ),
-        # A shared input runs everything.
-        ("pull_request", ("uv.lock",), ("pr", "", "6")),
-        ("merge_group", ("docs/a.md",), ("full", "", "6")),
-        ("schedule", (), ("full", "", "6")),
+        # A pull request runs the default tests without the heavy ones, in three shards.
+        ("pull_request", ("pr", "3")),
+        ("merge_group", ("full", "6")),
+        ("schedule", ("full", "6")),
     ],
 )
-def test_a_pull_request_runs_the_tests_of_what_it_changes_and_every_other_event_runs_them_all(
-    tmp_path: Path, event: str, changed: tuple[str, ...], expected: tuple[str, str, str]
+def test_a_pull_request_leaves_out_the_heavy_tests_and_every_other_event_runs_them_all(
+    tmp_path: Path, event: str, expected: tuple[str, str]
 ) -> None:
-    outputs = run_plan(tmp_path, event, "false", changed)
+    outputs = run_plan(tmp_path, event, "false", ("docs/a.md",))
 
-    assert (outputs["mode"], outputs["paths"], outputs["splits"]) == expected
+    assert (outputs["mode"], outputs["splits"]) == expected
 
 
 def test_a_pull_request_with_the_heavy_label_runs_every_test(tmp_path: Path) -> None:
     outputs = run_plan(tmp_path, "pull_request", "true", ("docs/a.md",))
 
-    assert (outputs["paths"], outputs["splits"]) == ("", "6")
+    assert outputs["splits"] == "6"
 
 
 def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp_path: Path) -> None:
