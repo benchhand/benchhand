@@ -33,6 +33,7 @@ from __future__ import annotations
 import json
 import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -361,7 +362,7 @@ SMALL_ALIASES = 4
 SMALL_BYTES = 128
 
 
-SMALL_BYTE_LIMIT = WorkLimit("record.text_bytes", SMALL_BYTES, "bytes")
+SMALL_BYTE_LIMIT = replace(store.MAX_DOCUMENT_BYTES, value=SMALL_BYTES)
 
 
 def _nested(levels: int) -> str:
@@ -373,18 +374,25 @@ def _aliased(uses: int) -> str:
     return "a: &a [x]\nb: [" + ", ".join(["*a"] * uses) + "]\n"
 
 
+def test_the_shipped_parse_caps_are_the_threat_model_caps() -> None:
+    """The small bounds below stand for these (docs/adr/0026-threat-model.md), so raising one fails here."""
+    assert (formats.MAX_YAML_DEPTH, formats.MAX_YAML_ALIASES) == (64, 1000)
+    assert (store.MAX_DOCUMENT_DEPTH.value, store.YAML_ALIASES.value) == (64, 1000)
+
+
 @pytest.fixture
 def small_bounds_for_case_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
     """Lower the depth, alias and byte bounds for the read of a `case.yaml` only, so the valid record still reads."""
+    read_yaml = cases.read_yaml
 
     def read_case_yaml(root: Path, path: str) -> Any:
         with monkeypatch.context() as scope:
             scope.setattr(formats, "MAX_YAML_DEPTH", SMALL_DEPTH)
             scope.setattr(formats, "MAX_YAML_ALIASES", SMALL_ALIASES)
-            scope.setattr(store, "MAX_DOCUMENT_DEPTH", WorkLimit("record.yaml_depth", SMALL_DEPTH, "levels"))
-            scope.setattr(store, "YAML_ALIASES", WorkLimit("record.yaml_aliases", SMALL_ALIASES, "aliases"))
+            scope.setattr(store, "MAX_DOCUMENT_DEPTH", replace(store.MAX_DOCUMENT_DEPTH, value=SMALL_DEPTH))
+            scope.setattr(store, "YAML_ALIASES", replace(store.YAML_ALIASES, value=SMALL_ALIASES))
             scope.setattr(store, "MAX_DOCUMENT_BYTES", SMALL_BYTE_LIMIT)
-            return store.read_yaml(root, path)
+            return read_yaml(root, path)
 
     monkeypatch.setattr(cases, "read_yaml", read_case_yaml)
 
@@ -406,13 +414,14 @@ def test_a_case_yaml_past_a_parse_bound_is_its_one_work_limit_and_no_conflict(
 
 
 @pytest.mark.usefixtures("small_bounds_for_case_yaml")
-@pytest.mark.parametrize(
-    "within", [_nested(SMALL_DEPTH - 1), _aliased(SMALL_ALIASES)], ids=["depth", "aliases"]
-)
-def test_a_case_yaml_within_the_parse_bounds_is_read_as_a_case(printing: Path, within: str) -> None:
-    author_case(printing, "arm_stack", within)
+def test_a_case_yaml_within_the_parse_bounds_is_read_as_a_case(printing: Path) -> None:
+    within = {"aliases": _aliased(SMALL_ALIASES), "depth": _nested(SMALL_DEPTH - 1)}
+    for name, text in within.items():
+        author_case(printing, f"arm_{name}", text)
     answer(printing, fea={"enabled": False})
-    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+    assert found(printing) == [
+        ("fea_off", f"{CASES}/arm_{name}", None, f"arm_{name}", f"{PRODUCT} at {FEA}") for name in within
+    ]
 
 
 def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(printing: Path) -> None:
