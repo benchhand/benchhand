@@ -229,3 +229,66 @@ None of G1 to G5 is P0 or P1, and no code was changed.
 - [ ] On a sealed copy the evidence tools return a payload: shown only with a stand-in seal, because no shipped path seals (G1).
 - [x] Each copy is byte-identical after the run, `.benchhand/logs/audit/` aside (G3).
 - [x] This page holds no record content.
+
+## G1 rerun 2026-12-21
+
+Bead `bhn-79vg8`, the deferred item G1 of the Phase 3 gate above. Written 2026-12-21 against `main` at `a74191578`, which holds the `version.seal` tool body (PR #840, bead `bhn-mol-9jv.4`). The run called `record.validate`, `evidence.assess` and `evidence.digest` through spec 011's chain from the installed packages (`uv run benchhand debug call TOOL ARGS --project "$P" --json`) on a copy of a project sealed through `version.seal`. It holds no record content (constitution X): only the public lamp-arm fixture's counts and the finding codes appear here. The phase stays open for the owner's approval.
+
+### What the run used
+
+- **The sealed copy.** It is the project of the spec 003 Phase 3 gate run ([phase-3-version-tools.md](phase-3-version-tools.md)): the lamp-arm fixture, converted as in Phase 2 (`ready`, 10 changed files, 40 files under `design/`), then sealed twice through the chain's `version.seal`. `v1` was sealed in the call, with two check results carried. `v2` was sealed as a job, with none carried. Both seals ran under a labelled stand-in stage check, as `STUB(bhn-ibwg)` leaves no shipped stage check that allows a seal (G6 below). The project was copied again to `$P` before the calls.
+- **The staged build.** It came from the staged-build writer and not a kernel, with one placeholder binary for each of the record's 11 part folders. The two check results of `v1` are made up and are not required-check packets (G7 below).
+- **The envelope check.** `benchhand_contracts.violations` with the bundled `envelope/envelope.schema.json` for each envelope, and with the schema named in the envelope's own `provenance.contracts.payload.id` for each payload, as in Phase 3 above.
+- **The byte check.** `find . -path ./.git -prune -o -path ./.benchhand/logs -prune -o -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum` over `$P`, before and after the calls. The digest is `0cb721e2ad97ba26` both times. With `.benchhand/logs/` in, it changes: the chain appended one audit line for each call (G3 above). The digest of `design/` alone is `3b0777043300f9a9` before and after.
+
+### Commands and exit codes
+
+`debug call` exits by the envelope's status, as in Phase 3 above.
+
+| # | Command | Exit | Envelope |
+|---|---|---|---|
+| 1 | `cp -R <sealed project> "$P"` | 0 | none |
+| 2 | `benchhand debug call record.validate '{}' --project "$P" --json` | 0 | `ok`, verdict `pass` |
+| 3 | `benchhand debug call evidence.assess '{}' --project "$P" --json` | 0 | `ok` |
+| 4 | `benchhand debug call evidence.digest '{}' --project "$P" --json` | 0 | `ok` |
+| 5 | `benchhand debug call evidence.assess '{"version":"v1"}' --project "$P" --json` | 1 | `error` |
+| 6 | `benchhand debug call evidence.digest '{"version":"v1"}' --project "$P" --json` | 1 | `error` |
+| 7 | `benchhand debug call version.parts '{}' --project "$P" --json` | 0 | `ok` |
+| 8 | `benchhand debug call version.seal '{}' --project "$P" --json` | 1 | `refused` |
+
+Commands 3, 4 and 7 name no version, so each resolves the latest sealed version, `v2`, once before any other work.
+
+### Statuses and codes
+
+`Inputs` is the number of files in the envelope's `provenance.inputs`. Every envelope validates against the envelope contract and its payload contract.
+
+| Tool | Version | Status, verdict | Finding codes | Inputs | Payload |
+|---|---|---|---|---|---|
+| `record.validate` | none | `ok`, `pass` | none | 32 | `{}`, valid against `NoPayload` |
+| `evidence.assess` | `v2` | `ok` | none | 97 | valid against the evidence-assessment schema: version `v2`, `build_staleness` `computed`, 167 statuses (all `unknown`), 33 facets, 0 findings, `complete` true, acceptance `formed` |
+| `evidence.digest` | `v2` | `ok` | none | 97 | valid against the digest output: an `evidence_sha256` and an inventory of 2 entries |
+| `evidence.assess` | `v1` | `error` | `packet.invalid` 2, `evidence.digest_unavailable` 1 (errors) | 101 | none |
+| `evidence.digest` | `v1` | `error` | the same 3 | 101 | none |
+| `version.parts` | `v2` | `ok` | none | not counted | valid: 11 parts |
+| `version.seal` | none | `refused` | `chain.policy.stage_unknown` 1 | not counted | none; next action `flow.guide` |
+
+The `v2` payload counts equal those of the stand-in seal in Phase 3 above: 167 statuses, 33 facets and 2 digest entries. The seal wrote the sealed copy through a shipped body, so G1 is met for both evidence tools on a copy of lamp-arm.
+
+### Findings
+
+| # | Severity | Where | Finding |
+|---|---|---|---|
+| G6 | P2 | `middleware/policy.py:65`, `STUB(bhn-ibwg)` | The shipped stage check refuses every seal (command 8), so the sealed copy comes from a seal under a stand-in stage check. The seal body, its job and its finaliser are the shipped ones. The stage rules are not shown. G1 is met except for that. |
+| G7 | P3 | `version.seal` carry-forward, `evidence.assess` | `v1` carries two check results that the run made up, which are not required-check packets, so both evidence tools refuse `v1` with `packet.invalid` (commands 5 and 6). That is the evidence tools' correct answer to a bad packet, and not a seal defect. `v2` carries none and passes. A real kernel-built version with real check packets isn't run here. |
+| G8 | P3 | the real test project | The bead's acceptance also names a copy of the real test record. That record isn't on the host that ran this rerun, so only the lamp-arm copy ran. G1 stays open for the test record until it runs on a host that has it. |
+
+G2 of the first run, `debug call` waiting for a job, still holds (`STUB(bhn-mol-rk7c.2)`): the seal job ran from the storage run's own job service, not from `debug call`. G1 of the first run is resolved for lamp-arm by this rerun, apart from G6 to G8.
+
+### Checklist
+
+- [x] `record.validate`, `evidence.assess` and `evidence.digest` ran through the chain on a copy sealed by `version.seal`.
+- [x] `evidence.assess` and `evidence.digest` return `ok` for the latest version, and each envelope validates.
+- [x] The regular files of the copy are byte-identical after the calls, with `.benchhand/logs/` and `.git` left out of the check.
+- [ ] The same on the real test record: not run, the record isn't on this host (G8).
+- [ ] A seal under the shipped stage check: refused until `bhn-ibwg` lands (G6).
+- [x] This section holds no record content.
