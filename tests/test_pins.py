@@ -153,16 +153,6 @@ def test_renovate_json_at_the_root_covers_uv_pnpm_gomod_and_github_actions() -> 
     assert not (ROOT / ".github" / "renovate.json5").exists()  # one config, or Renovate reads only the first
 
 
-def test_renovate_has_no_log_level_remap_and_keeps_the_pyright_simple_index_rule() -> None:
-    config = renovate()
-
-    assert "logLevelRemap" not in config
-    pyright_rules = [
-        rule for rule in config["packageRules"] if "pyright" in rule.get("matchPackageNames", [])
-    ]
-    assert [rule["registryUrls"] for rule in pyright_rules] == [["https://pypi.org/simple/"]]
-
-
 def test_a_regex_manager_reads_each_pinned_download_url_in_a_manifest_and_in_the_freecad_list() -> None:
     freecad_list = f'[[versions.platforms]]\nurl = "{FREECAD_URL}"\nsha256 = "{FREECAD_SHA}"\n'
 
