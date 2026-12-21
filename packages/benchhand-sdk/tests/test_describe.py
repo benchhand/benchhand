@@ -40,18 +40,31 @@ def test_the_committed_listing_equals_a_regeneration() -> None:
 def test_the_committed_listing_lists_the_safe_edits_and_no_class() -> None:
     listed = json.loads(describe.LISTING.read_bytes())["functions"]
     assert [(entry["module"], entry["name"]) for entry in listed] == [
+        ("benchhand_sdk.components", "bind"),
+        ("benchhand_sdk.components", "check_points"),
+        ("benchhand_sdk.components", "overlaps"),
+        ("benchhand_sdk.components", "solids"),
+        ("benchhand_sdk.fillets", "fillet_edge"),
+        ("benchhand_sdk.fonts", "font_path"),
         ("benchhand_sdk.guards", "mm3"),
+        ("benchhand_sdk.holes", "bore_walls"),
+        ("benchhand_sdk.holes", "holes"),
         ("benchhand_sdk.report", "collected"),
         ("benchhand_sdk.report", "report"),
         ("benchhand_sdk.report", "reset"),
         ("benchhand_sdk.safe", "safe_cut"),
         ("benchhand_sdk.safe", "safe_fuse"),
         ("benchhand_sdk.safe", "safe_intersect"),
+        ("benchhand_sdk.threads", "printed_thread"),
+        ("benchhand_sdk.warnings", "carry_warnings"),
         ("benchhand_sdk.warnings", "clear"),
+        ("benchhand_sdk.warnings", "collect_warnings"),
         ("benchhand_sdk.warnings", "collecting"),
         ("benchhand_sdk.warnings", "record"),
         ("benchhand_sdk.warnings", "recorded"),
     ]
+    thread = next(entry for entry in listed if entry["name"] == "printed_thread")
+    assert thread["kernels"] == ["build123d"]
     assert listed[-1] == {
         "kernels": ["cadquery", "build123d"],
         "module": "benchhand_sdk.warnings",
@@ -84,7 +97,7 @@ def test_a_public_function_added_without_regenerating_fails_the_drift_check(extr
         "signature": "(diameter_mm: float, pitch_mm: float, *, profile: str) -> object",
         "summary": "A printed thread.",
     }
-    assert len(describe.listing()["functions"]) == 12
+    assert len(describe.listing()["functions"]) == 23
 
 
 def test_a_public_module_without_all_stops_the_listing(extra_module: Path) -> None:

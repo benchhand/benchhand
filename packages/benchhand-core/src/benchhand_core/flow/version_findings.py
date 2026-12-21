@@ -16,15 +16,14 @@ that doesn't pass, leaves the finding open. Any other needs its decision to appr
 `accepted_waiver` one its waiver's decision too. A recheck record, or any decision that approves nothing, leaves the
 finding open, so it clears no requirement that reads the findings (spec 013, FR-043).
 
-A version with a stale check bundle has no findings given: its packets are not read, so its findings are not known.
-It is left out of the attempts too, and `VersionFacts.findings` stays absent, so a requirement that reads it through
-`has()` fails closed. A version whose bundles all read and gave no finding has an empty list.
+The caller routes every version's verified packets. A version with a stale check bundle has no findings given in
+`VersionFacts`: its findings are not all known, so `VersionFacts.findings` stays absent, and a requirement that
+reads it through `has()` fails closed (`activation.routed_versions`). The findings of its verified packets still go
+to chat for the owner. A version whose bundles all read and gave no finding has an empty list.
 
-`attempts` stays absent, so a finding never escalates on its count yet. STUB(bhn-mol-g7o.23): an attempt is a run on
-changed inputs (`routing.count_attempts`), and counting one needs the sha256 of the inputs each finding depends on
-(the geometry and parameters of its subject and the run's own inputs) and every version's runs, resets included.
-No producer derives the digests from the sealed manifests, and the caller reads only the versions a decision or the
-call names, so a count would take an unchanged rerun for an attempt and miss the versions it didn't read.
+No finding has `attempts`: for 0.3.0 every open finding that fails or reads unknown goes to chat for the owner, and
+no attempt is counted across versions (FR-070, amended 2026-12-20; counting is bead `bhn-mol-g7o.25`). The caller
+carries `RoutedFindings.escalated` into the next actions.
 """
 
 from __future__ import annotations
@@ -41,7 +40,7 @@ from benchhand_contracts.models.record.manufacturing_findings_schema import (
 )
 
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.routing import route_findings
+from benchhand_core.flow.routing import RoutedFindings, route_findings
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.model import Decision, Record, cites_approval
 
@@ -117,15 +116,14 @@ def version_findings(
     record: Record,
     packets: Mapping[str, Sequence[Packet]],
     replacements: Mapping[str, Set[str]],
-) -> dict[str, VersionFindings]:
-    """The routed findings of each version in `packets`, by label: the packets of each version whose check
-    bundles all read. `replacements` holds, by label, the ledger entry ids the evidence assessor takes as
-    replacement evidence on that version; a label it lacks has none. No finding has `attempts` (see the module's
-    STUB)."""
+) -> dict[str, RoutedFindings]:
+    """The routed findings of each version in `packets`, by label, with the ones that go to chat for the owner
+    (`RoutedFindings.escalated`): the verified packets of each version. `replacements` holds, by label, the ledger
+    entry ids the evidence assessor takes as replacement evidence on that version; a label it lacks has none."""
     found = _dispositions(record)
     return {
         label: route_findings(
-            flow, _read(found, (record.decisions, replacements.get(label, frozenset())), given), {}
-        ).findings
+            flow, _read(found, (record.decisions, replacements.get(label, frozenset())), given)
+        )
         for label, given in packets.items()
     }

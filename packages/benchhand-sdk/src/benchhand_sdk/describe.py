@@ -21,10 +21,13 @@ distribution, so a release that sets the version doesn't change the listing.
 from __future__ import annotations
 
 import importlib
+import importlib.util
 import inspect
 import json
 import pkgutil
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -73,6 +76,38 @@ def _summary(function: Any) -> str:
     return doc.strip().splitlines()[0].strip() if doc.strip() else ""
 
 
+class _KernelStub(ModuleType):
+    """Stands for build123d while the listing is written in an environment that has none. Each name a module
+    imports from it is a plain class, which is enough to read the module's signatures: no kernel call runs."""
+
+    def __getattr__(self, name: str) -> Any:
+        if name.startswith("__"):
+            raise AttributeError(name)
+        return type(name, (), {})
+
+
+@contextmanager
+def _build123d_stubbed() -> Iterator[None]:
+    """Lets ``benchhand_sdk.threads``, build123d's only (FR-048), import where build123d is absent, so the
+    listing is the same under either kernel's environment. Whatever imported under the stub is forgotten
+    afterwards, so it can't be mistaken for a module that ran against a kernel."""
+    if importlib.util.find_spec("build123d") is not None:
+        yield
+        return
+    before = set(sys.modules)
+    sys.modules["build123d"] = _KernelStub("build123d")
+    try:
+        yield
+    finally:
+        del sys.modules["build123d"]
+        package = sys.modules["benchhand_sdk"]
+        for name in sorted(set(sys.modules) - before):
+            if name.startswith("benchhand_sdk."):
+                del sys.modules[name]
+                if hasattr(package, name.rpartition(".")[2]):
+                    delattr(package, name.rpartition(".")[2])
+
+
 def _public_modules() -> list[ModuleType]:
     """Each public module of the SDK, imported, by name."""
     package = importlib.import_module("benchhand_sdk")
@@ -110,7 +145,8 @@ def _functions(module: ModuleType) -> list[dict[str, Any]]:
 
 def listing() -> dict[str, Any]:
     """The listing: ``functions``, each public function by module and then name."""
-    return {"functions": [entry for module in _public_modules() for entry in _functions(module)]}
+    with _build123d_stubbed():
+        return {"functions": [entry for module in _public_modules() for entry in _functions(module)]}
 
 
 def render() -> bytes:

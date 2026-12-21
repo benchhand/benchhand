@@ -30,6 +30,7 @@ from benchhand_contracts.models.flow.activation_schema import (
     EdgeActivation,
     ExpectedCheckFacts,
     FastCheckFacts,
+    FindingFacts,
     FullCheckFacts,
     GateActivation,
     GateFacts,
@@ -79,6 +80,7 @@ from benchhand_core.flow.item_states import ItemStates
 from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
+from benchhand_core.flow.routing import RoutedFindings
 from benchhand_core.flow.sealed_bundles import version_bundles, version_outputs
 from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
@@ -310,7 +312,9 @@ class SealedVersion:
     `parts` are the version's parts as spec 003's sealed-version reader lists them (`read_version_parts`), whose
     outputs judge each made part's manufacturing outputs; None when they weren't read or the reader refused.
     `geometry` maps each part to the sha256 of its model source as it reads now, against which each sealed part's
-    `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete."""
+    `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete.
+    `escalated` are the version's open findings that go to chat for the owner (`routing.RoutedFindings.escalated`),
+    which `routed_versions` fills and the next actions name (FR-070)."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -321,6 +325,7 @@ class SealedVersion:
     replacements: frozenset[str] = frozenset()
     parts: tuple[SealedPart, ...] | None = None
     geometry: Mapping[str, str | None] = field(default_factory=dict)
+    escalated: tuple[FindingFacts, ...] = ()
 
     @property
     def checks(self) -> VersionChecks:
@@ -654,6 +659,9 @@ class GateContext:
     history: BasisHistory = field(kw_only=True)
     frozen: bool = field(kw_only=True)
     profile: tuple[Finding, ...] = field(kw_only=True)
+    escalated: Mapping[str, tuple[FindingFacts, ...]] = field(default_factory=dict, kw_only=True)
+    """By label, the open findings of each version the call read that go to chat for the owner
+    (`SealedVersion.escalated`; FR-070)."""
 
 
 def commitment_states(context: GateContext) -> list[CommitmentFacts]:
@@ -741,17 +749,22 @@ def _full_passed(context: GateContext, cel: FlowCel, gate: DerivedGate, sealed: 
 
 
 def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> dict[str, SealedVersion]:
-    """`sealed` with the routed findings of each version whose check bundles all read (FR-070). A version with a stale
-    bundle keeps `findings` absent."""
-    readable = {label: version.packets for label, version in sealed.items() if not version.stale}
+    """`sealed` with the routed findings of each version (FR-070) and the ones that go to chat for the owner
+    (`SealedVersion.escalated`): every open finding that fails or reads unknown. A version with a stale bundle keeps
+    `findings` absent, as its findings aren't all known, but the findings of its verified packets still go to chat,
+    so a stale bundle of another check never keeps one from the owner."""
+    packets = {label: version.packets for label, version in sealed.items()}
     replacements = {label: version.replacements for label, version in sealed.items()}
-    routed = version_findings(inputs.flow.flow, inputs.record, readable, replacements)
-    return {
-        label: replace(version, version=version.version.model_copy(update={"findings": routed[label]}))
-        if label in routed
-        else version
-        for label, version in sealed.items()
-    }
+    routed = version_findings(inputs.flow.flow, inputs.record, packets, replacements)
+    return {label: _routed(version, routed[label]) for label, version in sealed.items()}
+
+
+def _routed(version: SealedVersion, routed: RoutedFindings) -> SealedVersion:
+    """`version` with its owner's questions, and its routed findings when its check bundles all read."""
+    if version.stale:
+        return replace(version, escalated=routed.escalated)
+    facts = version.version.model_copy(update={"findings": routed.findings})
+    return replace(version, version=facts, escalated=routed.escalated)
 
 
 def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVersion]) -> GateContext:
@@ -772,6 +785,7 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
         history=inputs.history,
         frozen=inputs.frozen,
         profile=inputs.profile,
+        escalated={label: version.escalated for label, version in sealed.items() if version.escalated},
     )
     derived = []
     for gate in decided:

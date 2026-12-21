@@ -26,7 +26,15 @@ What the gate state proposes, in order:
    question for the user (`stage_repair`);
 4. the human step of each staged gate whose full check passed (FR-040);
 5. the full check of each staged gate that is provisional, which opens its human step (FR-015);
-6. each edge out of the stage, in flow order (FR-039, FR-040).
+6. each edge out of the stage, in flow order (FR-039, FR-040);
+7. for each open finding, failing or unknown (`GateContext.escalated`, FR-070, amended 2026-12-20), the question
+   for the owner, with `needs_user` true. For 0.3.0 no attempt is counted across versions, so every such finding
+   asks at once; counting is bead `bhn-mol-g7o.25`. The findings are those of
+   `version`, or of every version the call read when it names none (fail closed). They come after whatever the
+   gate state gives, a hand-edited stage's step included, and concern the project as a whole. Each question names
+   the finding's producer bundle and manifest, so two bundles that give the same finding id and code get two. A
+   transition result, a refusal or a write, lists the same questions after its own next actions
+   (`with_escalations`).
 
 A step names `to`, and the version: a staged gate's recorded step names the version its provisional decision is
 on, a plain edge none, and any other gate step `version`. Whether it waits for the user is the gate's own rule
@@ -69,8 +77,8 @@ What this leaves to later beads, naming no call rather than a wrong one:
 
 - STUB(bhn-9fbb): the release step has no edge and the transition doesn't take it yet, so the `release` stage
   lists nothing but a held gate's question.
-- Finding routes and escalation (FR-040, amended; FR-070): no activity names its next call yet, and no producer
-  routes a version's findings into the gate state, so neither is listed.
+- Finding routes (FR-040, amended; FR-070): no activity names its next call yet, so a routed finding that asks
+  nothing of the owner, such as a passing one, is not listed.
 - No step repairs a hand-edited stage: the question asks the user to set `flow.stage` back by hand.
 """
 
@@ -82,7 +90,7 @@ from typing import Protocol
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
-from benchhand_contracts.models.flow.activation_schema import CommitmentFacts, Kind
+from benchhand_contracts.models.flow.activation_schema import CommitmentFacts, FindingFacts, Kind
 from benchhand_contracts.models.flow.flow_schema import (
     FlowEdge,
     GateView,
@@ -643,6 +651,47 @@ def _bound(context: GateContext, step: _Step, judged: GateAction) -> _Found:
     return _Found(judged.action, gate, judged.version)
 
 
+def _escalation(label: str, finding: FindingFacts) -> EnvelopeNextAction:
+    """The question for the owner about `finding` on `label`, which goes to chat (FR-070). It names the finding by
+    its code and id and the producer bundle and manifest that hold it, so two bundles that give the same id and code
+    each get their own question (`_call`), and quotes no value of it."""
+    why = f"it is open and reads {finding.outcome.value}"
+    producer = f"{finding.producer.bundle} (manifest sha256 {finding.producer.manifest_sha256})"
+    reason = (
+        f"Ask the owner in chat about finding {finding.id} ({finding.code}) of {producer} on {label}: {why}. Its "
+        "route doesn't take it further without the owner."
+    )
+    return EnvelopeNextAction(tool=GUIDE_TOOL, reason=reason, needs_user=True)
+
+
+def _escalations(context: GateContext, version: str | None) -> list[_Found]:
+    """The owner's question for each finding of `version` that goes to chat, or of every version the call read when
+    it names none, each bound to its version and to no gate."""
+    labels = list(context.escalated) if version is None else [version]
+    return [
+        _Found(_escalation(label, finding), None, label)
+        for label in labels
+        for finding in context.escalated.get(label, ())
+    ]
+
+
+def with_escalations(
+    actions: Sequence[GateAction], context: GateContext, version: str | None
+) -> tuple[GateAction, ...]:
+    """`actions` in order, then the owner's question for each finding of `version` that goes to chat, or of every
+    version the call read when it names none (`_escalations`), each bound to its version and to no gate, and each
+    question once and none that `actions` lists already (`_call`): what a transition result lists after its own
+    next actions, a refusal's and a write's alike (FR-040, FR-070)."""
+    seen = {_call(found.action) for found in actions}
+    kept = list(actions)
+    for found in _escalations(context, version):
+        key = _call(found.action)
+        if key not in seen:
+            seen.add(key)
+            kept.append(GateAction(found.action, None, found.version))
+    return tuple(kept)
+
+
 def _attributed(context: GateContext, version: str | None, preflight: Preflight) -> list[_Found]:
     """Every call the gate state gives, in order and before any is dropped as a repeat, each with the gate it
     originates from and the version it is bound to."""
@@ -653,7 +702,7 @@ def _attributed(context: GateContext, version: str | None, preflight: Preflight)
             continue
         judged = _judge(preflight, proposed, asks_user(context, proposed.edge))
         found += [_bound(context, proposed, action) for action in judged]
-    return found
+    return found + _escalations(context, version)
 
 
 def next_actions(
