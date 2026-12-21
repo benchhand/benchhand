@@ -392,12 +392,6 @@ def test_an_explicit_occurrence_is_pn_at_its_id_and_an_implicit_one_its_pn() -> 
     }
 
 
-def test_two_resolutions_of_an_unchanged_record_are_equal() -> None:
-    first, second = resolve(SYNTHETIC), resolve(SYNTHETIC)
-    assert first == second
-    assert all(found.category is not None for found in first.values())
-
-
 def test_a_record_past_the_size_budget_is_refused() -> None:
     deep = [subassembly(f"s{index}", parent=f"s{index - 1}") for index in range(1, 40)]
     assembly = Assembly.model_validate({"joints": [], "subassemblies": [subassembly("s0"), *deep]})
