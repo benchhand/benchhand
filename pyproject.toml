@@ -120,6 +120,7 @@ markers = [
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
   "rc2: the acceptance of release candidate 2 (docs/release/candidates.md); the release gate runs `pytest -m rc2`",
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
+  "rc4: the acceptance of release candidate 4 (docs/release/candidates.md); the release gate runs `pytest -m rc4`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",

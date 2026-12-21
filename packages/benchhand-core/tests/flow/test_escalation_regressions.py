@@ -24,13 +24,14 @@ from pathlib import Path
 import pytest
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.flow.flow_schema import TransitionRequest
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus
 from benchhand_core.flow import transition as transition_module
 from benchhand_core.flow.activation import read_sealed_version
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.routing import RoutedFindings
-from benchhand_core.flow.transition import transition
+from benchhand_core.flow.transition import check_transition, transition
 from benchhand_core.flow.version_findings import version_findings
 from benchhand_core.storage.labels import taken_labels, write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
@@ -40,7 +41,7 @@ from record.selection.test_assess import ready_use_case
 
 from .test_activation_facts import hybrid_flow as hybrid_flow  # noqa: F401 - the fixture
 from .test_obligations import ROUTE_FAIL, _waive
-from .test_transition import PRODUCT, _at, _record, _state
+from .test_transition import PRODUCT, _at, _decide, _record, _state
 
 _ASKED = "Ask the owner in chat about finding route_open"
 
@@ -287,6 +288,69 @@ def test_a_write_on_a_version_lists_the_owners_question(lamp_arm: Path, hybrid_f
     assert _asked(result.next_actions) == [question]
     assert (question.tool, question.needs_user) == ("flow.guide", True)
     assert (result.origins, result.bindings) == ((None,), ("v1",))
+
+
+# --- three P2s of the final review of PR #782 (bead bhn-mol-g7o.26) ---------------------------------------------
+
+
+def test_a_request_that_names_a_version_asks_about_that_version_only(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    # The version sits on the request, not the call: the question is for v2's finding and not v1's, though a
+    # decision on v1 makes the call read v1 too.
+    _failures(lamp_arm, "v1", "v2")
+    _decide(lamp_arm, 12, "layout_freeze", "approved", version="v1")
+
+    result = transition(
+        _state(lamp_arm, hybrid_flow), to=Stage.parts, request=TransitionRequest(version="v2")
+    )
+
+    assert result.status is EnvelopeStatus.refused
+    (question,) = _asked(result.next_actions)
+    assert " on v2: it is open and reads fail" in question.reason
+    assert (result.origins[-1], result.bindings[-1]) == (None, "v2")
+
+
+@pytest.mark.parametrize("first", ["fail", "unknown"])
+def test_one_finding_that_fails_and_reads_unknown_in_one_packet_asks_once(
+    lamp_arm: Path, hybrid_flow: LoadedFlow, first: str
+) -> None:
+    # Two rows of one packet with the same id, code, bundle and manifest are one finding (FR-070): the first asks.
+    sha = build(lamp_arm, "v1", carried=("route",))
+    bundle = lamp_arm / ".benchhand/sealed/checks/v1/route"
+    bundle.mkdir(parents=True)
+    second = "unknown" if first == "fail" else "fail"
+    rows = [{**ROUTE_FAIL, "outcome": first}, {**ROUTE_FAIL, "outcome": second}]
+    (bundle / "result.json").write_text(
+        json.dumps(packet(lamp_arm, {ROUTE: "fail"}, findings=rows)), encoding="utf-8"
+    )
+    seal_check(bundle, version_manifest_sha256=sha)
+
+    assert len(_routed(lamp_arm, hybrid_flow, "v1").findings.items) == 2
+    refused = transition(_state(lamp_arm, hybrid_flow), to=Stage.parts, version="v1")
+
+    for actions in (
+        transition_module.next_actions_for(_state(lamp_arm, hybrid_flow), "v1"),
+        refused.next_actions,
+    ):
+        (question,) = _asked(actions)
+        assert f" on v1: it is open and reads {first}" in question.reason
+
+
+def test_the_preflight_refusal_lists_the_owners_question_as_the_transition_gives_it(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    _failures(lamp_arm, "v1")
+    state = _state(lamp_arm, hybrid_flow)
+
+    preflight = check_transition(state, to=Stage.parts, version="v1")
+    refused = transition(state, to=Stage.parts, version="v1")
+
+    assert preflight is not None and refused.status is EnvelopeStatus.refused
+    (question,) = _asked(preflight.next_actions)
+    assert question == _asked(refused.next_actions)[0]
+    assert (preflight.origins[-1], preflight.bindings[-1]) == (None, "v1")
+    assert preflight.next_actions == refused.next_actions
 
 
 DIGIT_LIMIT = 4300
