@@ -314,7 +314,7 @@ test-shard-no-cov group splits:
 
 # The marks the default `addopts` leaves out, plus `heavy`: the tests a pull request does not run. A second `-m` replaces
 # the one in `addopts`, so the whole expression is repeated here.
-pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not heavy"
+pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy"
 
 # One shard of a pull request's tests: the ones in `paths` (tools/ci/affected.py picks them from the files the pull
 # request changes; none means the whole suite), without the `heavy` tests (tests/heavy-tests.txt), without coverage.
@@ -375,6 +375,11 @@ test-fuzz-replay:
 # `fuzz` job runs it; a heavy-tier run runs `test-fuzz`.
 test-fuzz-matrix:
     uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
+
+# The review-gate runs of a whole project through the gate tools (`gate_run`), which `addopts` leaves out of every
+# other recipe. The heavy tier runs them: the nightly run and a release candidate (`provider-conformance` job).
+test-gate-run:
+    uv run pytest -m gate_run -o addopts="-q -p benchhand_pytest_env"
 
 # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
 # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.

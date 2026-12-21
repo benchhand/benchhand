@@ -476,6 +476,11 @@ jobs:
         run: just provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: just provider-sheet-flatmat
+      # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
+      # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
+      # release candidate's run.
+      - name: A whole project through the gate tools (the gate_run tests)
+        run: just test-gate-run
       - name: CPython 3.12, which the kernel environments' locks name
         run: uv python install 3.12
       - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
