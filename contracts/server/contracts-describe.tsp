@@ -71,9 +71,7 @@ scalar published_schema_id extends string;
 
 @@example(
   DescribeInput,
-  #{
-    schema_id: "https://benchhand.dev/contracts/record/product.schema.json",
-  }
+  #{ schema_id: "https://benchhand.dev/contracts/record/product.schema.json" }
 );
 @@example(
   DescribeInput,
