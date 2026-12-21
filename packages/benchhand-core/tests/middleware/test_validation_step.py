@@ -1197,48 +1197,41 @@ def _install_generated_collision(
     return module
 
 
-def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+def test_generated_modules_refuse_a_collision_after_normalisation_and_pass_a_title_that_reads_as_a_defs_name(
     monkeypatch: pytest.MonkeyPatch, generated_collisions: Path
 ) -> None:
-    module = _install_generated_collision(monkeypatch, generated_collisions, "defs_collide")
-    assert {"FooBar", "FooBar1", "FOOBAR"} <= set(vars(module))
+    document = f"{CONTRACTS}tool/collision.schema.json"
 
-    with pytest.raises(InputModelMissing, match="collide"):
-        input_model(f"{CONTRACTS}tool/collision.schema.json")
+    with monkeypatch.context() as patch:
+        module = _install_generated_collision(patch, generated_collisions, "defs_collide")
+        assert {"FooBar", "FooBar1", "FOOBAR"} <= set(vars(module))
+        with pytest.raises(InputModelMissing, match="collide"):
+            input_model(document)
 
+    with monkeypatch.context() as patch:
+        module = _install_generated_collision(patch, generated_collisions, "fragment_collide")
+        assert {"BarBaz", "BarBaz1"} <= set(vars(module))
+        schemas = no_argument_schemas("example.kernel")
+        schemas.input.id = f"{document}#/$defs/BarBaz"
+        with pytest.raises(InputModelMissing, match="collide"):
+            Chain(
+                {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
+                schemas={"example.kernel": schemas},
+            )
 
-def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_construction(
-    monkeypatch: pytest.MonkeyPatch, generated_collisions: Path
-) -> None:
-    module = _install_generated_collision(monkeypatch, generated_collisions, "fragment_collide")
-    assert {"BarBaz", "BarBaz1"} <= set(vars(module))
-    schemas = no_argument_schemas("example.kernel")
-    schemas.input.id = f"{CONTRACTS}tool/collision.schema.json#/$defs/BarBaz"
-
-    with pytest.raises(InputModelMissing, match="collide"):
+    # The title is prose and names no class, since the generator names the root GuideRequest after its TypeSpec
+    # declaration, not after the title.
+    published = COLLISION_SCHEMAS["guide_request"] | {"title": "Guide payload"}
+    with monkeypatch.context() as patch:
+        _install_generated_collision(patch, generated_collisions, "guide_request", published)
+        schemas = no_argument_schemas("example.kernel")
+        schemas.input.id = document
         Chain(
             {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
             schemas={"example.kernel": schemas},
         )
-
-
-def test_a_root_whose_published_title_reads_as_a_defs_name_is_not_refused(
-    monkeypatch: pytest.MonkeyPatch, generated_collisions: Path
-) -> None:
-    # The title is prose and names no class, since the generator names the root GuideRequest after its TypeSpec
-    # declaration, not after the title.
-    published = COLLISION_SCHEMAS["guide_request"] | {"title": "Guide payload"}
-    _install_generated_collision(monkeypatch, generated_collisions, "guide_request", published)
-    document = f"{CONTRACTS}tool/collision.schema.json"
-    schemas = no_argument_schemas("example.kernel")
-    schemas.input.id = document
-
-    Chain(
-        {"example.kernel": BoundTool(tool_descriptor("example.kernel"), lambda _call: ok())},
-        schemas={"example.kernel": schemas},
-    )
-    assert input_model(document).__name__ == "GuideRequest"
-    assert input_model(f"{document}#/$defs/GuidePayload").__name__ == "GuidePayload"
+        assert input_model(document).__name__ == "GuideRequest"
+        assert input_model(f"{document}#/$defs/GuidePayload").__name__ == "GuidePayload"
 
 
 def test_every_registry_input_resolves_to_the_class_of_its_own_schema() -> None:
