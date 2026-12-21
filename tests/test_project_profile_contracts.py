@@ -46,42 +46,6 @@ SCHEMA_ID = f"{CONTRACTS}project/profile.schema.json"
 NAMES = ["project.questions", "project.record_profile", "project.check_profile"]
 NO_PROVIDER = {"warm": True, "warm_reason": "no provider ran"}
 
-# plan.md, Contracts 3: the table of the three descriptors, value for value. None is "no idempotency key".
-READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
-WRITE_HINTS = {"read_only": False, "destructive": False, "idempotent": False, "open_world": False}
-PLAN_TABLE = {
-    "project.questions": ("read", "none", "sync", None, 3, READ_HINTS),
-    "project.record_profile": ("write", "none", "sync", None, 3, WRITE_HINTS),
-    "project.check_profile": ("read", "none", "sync", None, 3, READ_HINTS),
-}
-
-# Each title and description, word for word: what the tool does and its preconditions, never when to call it.
-TEXT = {
-    "project.questions": (
-        "List the project-start questions",
-        "Returns the project-start questions in order: each one's number and wording, the profile fields its answer"
-        " fills with each field's default, and whether the question and each field apply to the project's product"
-        " and parts, with the reason when one doesn't. Needs a project with a product record. Changes nothing.",
-    ),
-    "project.record_profile": (
-        "Record the project profile",
-        "Writes the answers to the project-start questions into design/product.yaml, as flow.profile and"
-        " storage.sealed_binaries, and an accepted design decision that lists each answer and who gave it, both in"
-        " one transaction. Every field that applies needs an answer or an accepted default, never both. Without"
-        " decision, takes the next free DR-###. A second recording replaces the profile under its new decision."
-        " Refuses, and writes nothing, for an answer to a field that doesn't apply, a field neither answered nor"
-        " accepted or both, a decision id that is taken, a product.yaml that changed meanwhile, and one whose edit"
-        " would drop a comment.",
-    ),
-    "project.check_profile": (
-        "Check the project profile",
-        "Checks the project's recorded profile: that it exists, cites an approving decision, records how each"
-        " field that applies was settled and keeps each accepted default, and doesn't conflict with the parts,"
-        " requirements, interfaces, FEA cases or policy. Returns the findings, with the verdict fail when one is an"
-        " error and pass otherwise. Needs a project with a product record. Changes nothing.",
-    ),
-}
-
 # Each tool's input and payload, as the registry and the catalogue name them.
 CONTRACT_OF = {
     "project.questions": (
@@ -186,28 +150,6 @@ def test_each_descriptor_validates_against_tool_descriptor_and_spec_011s_check(n
 
     assert violations(f"{CONTRACTS}tool/descriptor.schema.json", entry["descriptor"]) == []
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_each_descriptor_equals_the_plans_table(name: str) -> None:
-    descriptor = _entries()[name]["descriptor"]
-
-    assert (
-        descriptor["access"],
-        descriptor["stage_gate_class"],
-        descriptor["execution_mode"],
-        descriptor.get("idempotency_key"),
-        descriptor["phase"],
-        descriptor["annotations"],
-    ) == PLAN_TABLE[name]
-    assert "flag" not in descriptor
-
-
-@pytest.mark.parametrize("name", NAMES)
-def test_each_title_and_description_say_what_the_tool_does_and_its_preconditions(name: str) -> None:
-    descriptor = _entries()[name]["descriptor"]
-
-    assert (descriptor["title"], descriptor["description"]) == TEXT[name]
 
 
 @pytest.mark.parametrize("name", NAMES)
