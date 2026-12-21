@@ -116,7 +116,10 @@ BUILT_SEED_RESULTS = {
     "env.doctor": ("ok", []),
     "evidence.assess": ("error", ["evidence.version_unknown"]),
     "evidence.digest": ("error", ["evidence.version_unknown"]),
-    "project.check_profile": ("ok", []),
+    "project.check_profile": (
+        "ok",
+        ["profile.not_asked", "profile.storage_superseded"],
+    ),  # the check's findings, now in the envelope (spec 011 FR-043)
     "project.questions": ("ok", []),
     "project.record_profile": ("error", ["profile.answer_missing"] * 9),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),

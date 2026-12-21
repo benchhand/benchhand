@@ -26,6 +26,7 @@ dev = [
   "pytest-cov==7.1.0",
   "pytest-xdist==3.8.0",
   "pytest-split==0.11.0",
+  "import-linter==2.18",               # `just import-lint`: the import contracts in [tool.importlinter]
   # hypothesis-jsonschema 0.23.2 calls hypothesis.internal.conjecture.utils.many, which 6.172.0 removed.
   "hypothesis==6.171.0",
   "hypothesis-jsonschema==0.23.2",
@@ -52,12 +53,23 @@ extend-exclude = [
 
 [tool.ruff.lint]
 # Greenfield: the complexity limits are enforced outright, i.e. a ratchet held at zero.
-select = ["E", "F", "W", "I", "B", "UP", "C901", "PLR0912", "PLR0915", "PLR0913"]
+select = ["E", "F", "W", "I", "B", "UP", "C901", "PLR0912", "PLR0915", "PLR0913", "TID251"]
 # ruff format owns line length; E501 would only flag the lines it cannot split.
 ignore = ["E501"]
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
+
+# Single-module bans (import-linter's contracts in [tool.importlinter] take the rules about a package's imports). The
+# command line is the edge: it reaches the tools through the chain, and a dynamic import would hide its imports from
+# the contract (spec 011 FR-022). The ban is scoped to packages/benchhand by the per-file ignore below.
+[tool.ruff.lint.flake8-tidy-imports.banned-api]
+"importlib.import_module".msg = "A dynamic import hides a module from the import contracts; import it by name."
+"builtins.__import__".msg = "A dynamic import hides a module from the import contracts; import it by name."
+"importlib.__import__".msg = "A dynamic import hides a module from the import contracts; import it by name."
+
+[tool.ruff.lint.per-file-ignores]
+"!packages/benchhand/src/**" = ["TID251"]
 
 [tool.pytest.ini_options]
 testpaths = [
@@ -79,6 +91,7 @@ pythonpath = [
   "tools/replay",
   "tools/release",
   "tools/chain_run",
+  "tools/storage_run",
   "tools/jobs_smoke",
   "tools/cel_smoke",
   "tools/provider_conformance",
@@ -119,7 +132,7 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -132,6 +145,7 @@ extraPaths = [
   "tools/replay",
   "tools/release",
   "tools/chain_run",
+  "tools/storage_run",
   "tools/jobs_smoke",
   "tools/cel_smoke",
   "tools/provider_conformance",
@@ -257,3 +271,50 @@ tools = ["tools/", "*/benchhand-next/benchhand-next/tools/"]
 
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+# The import contracts (`just import-lint`, part of `just check`; tests/test_import_contracts.py forces a bad import
+# for each). Spec 010 FR-040: the core reaches no kernel, FreeCAD or provider code. Spec 011 FR-022: the edge reaches a
+# tool body only through benchhand_core.middleware, so the contract ignores the imports that leave the gate.
+# A contract follows explicit import edges only; tests/test_call_path_imports.py adds what it can't see (package
+# initializers, literal dynamic imports, and calls of ToolRegistry.load outside the gate).
+[tool.importlinter]
+root_packages = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
+include_external_packages = true
+
+[[tool.importlinter.contracts]]
+name = "The core loads no CAD kernel or FreeCAD"
+type = "forbidden"
+source_modules = ["benchhand_core"]
+forbidden_modules = ["OCP", "build123d", "cadquery", "FreeCAD", "FreeCADGui", "Part", "gmsh"]
+
+[[tool.importlinter.contracts]]
+name = "The core loads no provider package"
+type = "forbidden"
+source_modules = ["benchhand_core"]
+forbidden_modules = ["benchhand_kernel", "benchhand_cad_app_freecad"]
+
+[[tool.importlinter.contracts]]
+name = "The core takes only the shared modules of benchhand_provider"
+type = "forbidden"
+source_modules = ["benchhand_core"]
+forbidden_modules = ["benchhand_provider"]
+allow_indirect_imports = true
+ignored_imports = [
+  "benchhand_core.** -> benchhand_provider.contract",
+  "benchhand_core.** -> benchhand_provider.framing",
+  "benchhand_core.** -> benchhand_provider.errors",
+  "benchhand_core.** -> benchhand_provider.conformance.**",
+]
+unmatched_ignored_imports_alerting = "none"
+
+[[tool.importlinter.contracts]]
+name = "The packages keep their layers"
+type = "layers"
+layers = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
+
+[[tool.importlinter.contracts]]
+name = "The edge reaches a tool body only through the gate"
+type = "forbidden"
+source_modules = ["benchhand"]
+forbidden_modules = ["benchhand_core.tools"]
+ignored_imports = ["benchhand_core.middleware -> **", "benchhand_core.middleware.** -> **"]

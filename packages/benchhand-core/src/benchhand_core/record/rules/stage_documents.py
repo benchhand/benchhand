@@ -147,9 +147,11 @@ def _reached(stage: Stage, producer: Stage) -> bool:
 
 
 def _producer(path: str, outputs: StageOutputs) -> Stage | None:
-    """The stage that produces `path`, or None when the map doesn't name it."""
+    """The stage that produces `path`, or None when the map doesn't name it. A file under a directory output
+    (`parts/<PN>/part.yaml` under `parts/`) is produced by the stage that produces the directory, the nearest one."""
     name = path.removeprefix(f"{documents.DESIGN}/")
-    return outputs.get(name, outputs.get(f"{name}/"))
+    folders = [f"{folder.as_posix()}/" for folder in (Path(name), *Path(name).parents) if folder.name]
+    return next((outputs[key] for key in (name, *folders) if key in outputs), None)
 
 
 def _reported(found: RecordError, stage: Stage, stage_outputs: StageOutputs) -> bool:
