@@ -328,6 +328,10 @@ def test_every_human_gate_approval_of_the_run_carries_its_scope(run: Run) -> Non
     assert [d.id for d in approvals] == ["DR-001", "DR-002"]
     assert all(d.scope is not None and d.scope.items for d in approvals)
     assert all(d.approval is not None and d.approval.channel is Channel.chat for d in approvals)
+    assert [d.approval.manifest_sha256 for d in approvals if d.approval] == [
+        None,
+        None,
+    ]  # FR-043: no manifest digest
 
 
 def test_the_release_decision_carries_its_digest_and_scope_and_no_transition(
