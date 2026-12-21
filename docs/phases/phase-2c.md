@@ -129,9 +129,9 @@ The test reads the storage service through `ProjectLayout`, `setup`, `Filesystem
 
 Results (2026-12-21, on the branch that holds this file, with `BENCHHAND_RC_DIST` unset, so the test built the wheels from the checkout):
 
-- `uv run --locked pytest -m rc4 -p no:cacheprovider tests/test_acceptance_rc4.py`, three runs in a row: 5 passed each time.
+- `uv run --locked pytest -m rc4 -p no:cacheprovider tests/test_acceptance_rc4.py`, three runs in a row: 5 passed each time, on the merge of `main` at `73d0ee865`.
 - `just release-gate-ci`, the gate with no tag: exit 0. All four acceptance items pass, and rc.4's summary and acceptance are set. It lists rc.5 to rc.9 as still lacking both.
-- `just release-gate rc/v0.3.0-rc.4`: exit 1. Every rc.4 bead but the cut bead is closed, the tag ruleset passes and the four acceptance items pass. The three sign-off items fail because this checkout has no `tools/release/release-evidence.toml`, the uncommitted file of the owner's sign-offs.
+- `just release-gate rc/v0.3.0-rc.4`, with the owner's sign-off file `tools/release/release-evidence.toml` in place (it is gitignored, never committed): exit 0. Every item passes: the pinned commands are trusted, every rc.4 bead but the cut bead is closed, the sign-offs of rc.1 to rc.3 are found, the tag ruleset passes and the four acceptance items pass. Before that file was in place, the same command exited 1 on the three sign-off items.
 
 Not verified here: the rc.4 wheels from the release workflow. No rc.4 tag exists yet.
 
