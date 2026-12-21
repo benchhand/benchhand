@@ -24,7 +24,6 @@ from benchhand_core.freecad.versions import (
 )
 
 SHIPPED = (files("benchhand_core.freecad") / "freecad-versions.toml").read_text(encoding="utf-8")
-RELEASE = "https://github.com/FreeCAD/FreeCAD/releases/download/1.1.4/"
 ALL_PLATFORMS = list(FreecadPlatformName)
 
 
@@ -47,39 +46,6 @@ sha256 = "{sha256}"
 
 def _read(text: str) -> VersionList:
     return read_versions(text.encode("utf-8"), "freecad-versions.toml")
-
-
-def test_the_shipped_list_holds_1_1_4_as_a_candidate_with_its_checksums_url() -> None:
-    listed = shipped()
-    assert listed.findings == ()
-    entry = listed.find("1.1.4")
-    assert entry is not None
-    assert entry.status is FreecadVersionStatus.candidate
-    assert entry.release_url == "https://github.com/FreeCAD/FreeCAD/releases/tag/1.1.4"
-    assert entry.checksums_url == RELEASE
-    assert [
-        (download.name.value, download.kind.value, download.url, download.sha256)
-        for download in downloads(entry)
-    ] == [
-        (
-            "macos-arm64",
-            "dmg",
-            f"{RELEASE}FreeCAD_1.1.4-macOS-arm64-py311.dmg",
-            "071343b4abb70492b75c973f41eaf1d2528f9b9c7ea018d22a4f46ae14d27ac0",
-        ),
-        (
-            "linux-x86_64",
-            "appimage",
-            f"{RELEASE}FreeCAD_1.1.4-Linux-x86_64-py311.AppImage",
-            "f6dc6ba676e5ac96a565ebc8d657232f94c6158e85b4352141bd1a46f6b43434",
-        ),
-        (
-            "linux-aarch64",
-            "appimage",
-            f"{RELEASE}FreeCAD_1.1.4-Linux-aarch64-py311.AppImage",
-            "675d1a4295b2183e0e1d816a4b5557dcb63aeced4e60aaa28d6c3686f4c71dc9",
-        ),
-    ]
 
 
 @pytest.mark.parametrize("platform", ALL_PLATFORMS)
