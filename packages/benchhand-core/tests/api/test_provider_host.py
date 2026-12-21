@@ -1522,10 +1522,19 @@ def test_requests_a_clean_shutdown_sends_shutdown_then_exit(
     each = session()
     each.connection.start()
     each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)
-    closing = threading.Thread(target=each.connection.close, daemon=True)
-    closing.start()
-    closing.join(WAIT_SECONDS)
-    assert not closing.is_alive(), "close waited for its timer, not for the reply to shutdown"
+    ended, raised = threading.Event(), []
+
+    def close() -> None:
+        try:
+            each.connection.close()
+        except BaseException as error:  # handed to the test thread below
+            raised.append(error)
+        finally:
+            ended.set()
+
+    threading.Thread(target=close, daemon=True).start()
+    assert ended.wait(WAIT_SECONDS), "close waited for its timer, not for the reply to shutdown"
+    assert raised == [], "close raised"
     assert each.wait_for_methods(5) == ["initialize", "initialized", "kernel/build", "shutdown", "exit"]
     assert each.process.wait(WAIT_SECONDS) == 0
 
@@ -2270,11 +2279,15 @@ class ArmedDeadlines(Deadlines):
 
     def __init__(self, policy: DeadlinePolicy | None = None, *, clock: Callable[[], float]) -> None:
         super().__init__(policy, clock=clock)
-        self.armed_for: list[float] = []
+        self.armed: list[tuple[float, deadlines_module.Timer]] = []
+
+    @property
+    def armed_for(self) -> list[float]:
+        return [seconds for seconds, _ in self.armed]
 
     def schedule(self, seconds: float, action: Callable[[], None]) -> deadlines_module.Timer:
         timer = super().schedule(seconds, action)
-        self.armed_for.append(seconds)
+        self.armed.append((seconds, timer))
         return timer
 
 
@@ -2290,8 +2303,12 @@ class Clock:
         self.deadlines.wake()
 
     def armed(self, seconds: float) -> bool:
-        """Whether a timer was armed for exactly `seconds`: the wait is bounded."""
-        return wait_until(lambda: seconds in self.deadlines.armed_for, KILLED_SECONDS)
+        """Whether a timer was armed for exactly `seconds` and is due that long after now, which is when the
+        clock last moved: the timer runs from the moment its event began. The wait is bounded."""
+        if not wait_until(lambda: seconds in self.deadlines.armed_for, KILLED_SECONDS):
+            return False
+        timer = [timer for armed, timer in self.deadlines.armed if armed == seconds][-1]
+        return timer.due == self.now + seconds
 
 
 @pytest.fixture
