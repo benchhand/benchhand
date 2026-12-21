@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Outcome, Stage
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus
@@ -38,7 +39,7 @@ from record.selection.test_assess import ready_use_case
 
 from .test_activation_facts import hybrid_flow as hybrid_flow  # noqa: F401 - the fixture
 from .test_obligations import ROUTE_FAIL, _waive
-from .test_transition import _at, _record, _state
+from .test_transition import PRODUCT, _at, _record, _state
 
 _ASKED = "Ask the owner in chat about finding route_open"
 
@@ -285,3 +286,29 @@ def test_a_write_on_a_version_lists_the_owners_question(lamp_arm: Path, hybrid_f
     assert _asked(result.next_actions) == [question]
     assert (question.tool, question.needs_user) == ("flow.guide", True)
     assert (result.origins, result.bindings) == ((None,), ("v1",))
+
+
+def test_a_commitment_on_an_oversized_version_label_leaves_an_open_findings_question_in_place(
+    lamp_arm: Path, hybrid_flow: LoadedFlow
+) -> None:
+    """The version pattern has no length limit, so `v` and 4301 digits is a valid label that `int()` refuses.
+    No seal published it, so its commitment has no history: the call neither raises nor drops the owner's
+    question about the open finding on v1."""
+    _failures(lamp_arm, "v1")
+    path = lamp_arm / PRODUCT
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data["flow"]["commitments"] = [
+        {
+            "kind": "brief",
+            "version": "v" + "1" * 4301,
+            "decision": "DR-020",
+            "basis": [{"item": "requirement:REQ-001", "sha256": "0" * 64}],
+        }
+    ]
+    path.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+
+    asked = _asked(transition_module.next_actions_for(_state(lamp_arm, hybrid_flow), "v1"))
+
+    (question,) = asked
+    assert (question.tool, question.needs_user) == ("flow.guide", True)
+    assert "on v1: it is open and reads fail" in question.reason
