@@ -15,7 +15,7 @@ import (
 
 	"go.yaml.in/yaml/v3"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 const gateScope = "flow.gate"
