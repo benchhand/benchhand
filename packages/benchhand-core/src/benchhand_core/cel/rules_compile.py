@@ -61,7 +61,7 @@ import os
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import Final
+from typing import IO, Final, cast
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile, RuleListKind
@@ -85,10 +85,10 @@ from benchhand_core.cel.compile import (
     VERSION_ACTION,
     compile_rule_list,
     find_celcheck,
-    profile_files,
+    packaged_profile,
     tool_is_of_record,
 )
-from benchhand_core.cel.limits import MAX_ARTIFACT_BYTES
+from benchhand_core.cel.profile import ScopeProfile, ScopeRefused
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.middleware import (
     CallContext,
@@ -101,7 +101,14 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.containment import moved
 from benchhand_core.record.finding import Severity
 
-__all__ = ["TOOL", "provider_unreported", "provider_unstampable", "rules_compile_body", "run_rules_compile"]
+__all__ = [
+    "TOOL",
+    "needs_provider_authority",
+    "provider_unreported",
+    "provider_unstampable",
+    "rules_compile_body",
+    "run_rules_compile",
+]
 
 TOOL: Final = "rules.compile"
 ROOT_INVALID = "rules.compile.root_invalid"
@@ -128,6 +135,9 @@ PolicyFolders = Callable[[CallState], Sequence[Path] | Finding]
 the discovery read is reported to the call, or the finding that refuses the call when one can't be."""
 _Folders = Callable[[], Sequence[Path] | Finding]
 """``PolicyFolders`` asked for the one call that runs."""
+_Profiles = dict[str, ScopeProfile | None]
+"""Each rule-list scope's profile as the run read it through the call's report, which its lists compile against,
+or None for one the stamp can't name, whose lists don't compile."""
 _UNREPORTED_ACTION = (
     "Keep each provider manifest and benchhand.toml under the project, the user's configuration folder or the"
     " installed packages, then run the compile again."
@@ -184,7 +194,7 @@ def run_rules_compile(
     target = _target(root, context, policy_folders)
     if isinstance(target, Finding):
         return _envelope([], [target])
-    profiles: dict[str, bool] = {}
+    profiles: _Profiles = {}
     refused = _tool_refused(target, context, report, profiles)
     if refused is not None:
         return _stopped((refused,))
@@ -228,13 +238,9 @@ def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Targe
             "a package or provider folder of the call no longer resolves to the folder it was given"
         )
     project = _resolved(context.project_root)
-    given = Path(root)
-    if not given.is_absolute() and project is None:
-        return _invalid("a relative root needs a project")
-    try:
-        directory = (given if project is None else project / given).resolve()
-    except (OSError, RuntimeError):
-        return _invalid("the root can't be resolved")
+    directory = _directory(root, project)
+    if isinstance(directory, Finding):
+        return directory
     target = _origin(directory, project, context, policy_folders)
     if target is None:
         return _invalid(
@@ -246,6 +252,39 @@ def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Targe
     if not directory.is_dir():
         return _invalid("the root isn't a directory")
     return target
+
+
+def _directory(root: str, project: Path | None) -> Path | Finding:
+    """``root`` resolved with its links followed, from the resolved ``project`` when it is relative, or the finding
+    that refuses it."""
+    given = Path(root)
+    if not given.is_absolute() and project is None:
+        return _invalid("a relative root needs a project")
+    try:
+        return (given if project is None else project / given).resolve()
+    except (OSError, RuntimeError):
+        return _invalid("the root can't be resolved")
+
+
+def needs_provider_authority(root: str, project_root: Path | None) -> bool:
+    """Whether a run on ``root`` may ask for the policy providers' folders, which runs the edge's discovery of
+    them: False for a root that resolves into the project or benchhand's shipped lists, whose origin no provider
+    decides, and for one ``_target`` refuses before it asks. The edge asks this before it builds the call, so a
+    compile of shipped lists reads no provider manifest it would never report (FR-058). A root that resolves
+    elsewhere by the time the body runs still asks, and finds no ``provider`` root to report a manifest under."""
+    project = _resolved(project_root)
+    directory = _directory(root, project)
+    if isinstance(directory, Finding):
+        return False
+    if project is not None and directory.is_relative_to(project):
+        return False
+    return not _shipped(directory)
+
+
+def _shipped(directory: Path) -> bool:
+    """Whether ``directory``, resolved, lies in ``PACKAGED_RULES``, benchhand's own shipped lists."""
+    packaged = _resolved(PACKAGED_RULES)
+    return packaged is not None and directory.is_relative_to(packaged)
 
 
 def _origin(
@@ -262,8 +301,7 @@ def _origin(
             return _Target(Origin.project, project, directory, lists)
         if directory.is_relative_to(project):
             return None
-    packaged = _resolved(PACKAGED_RULES)
-    if packaged is not None and directory.is_relative_to(packaged):
+    if _shipped(directory):
         return _Target(Origin.benchhand, directory, directory, directory)
     found = policy_folders()
     if isinstance(found, Finding):
@@ -315,42 +353,50 @@ def _invalid(message: str) -> Finding:
 
 
 def _tool_refused(
-    target: _Target, context: CallContext, report: ToolReport, profiles: dict[str, bool]
+    target: _Target, context: CallContext, report: ToolReport, profiles: _Profiles
 ) -> Finding | None:
     """The finding that stops the run before the walk: no trusted tool, or one whose ``version`` isn't a checker
     of record of every rule-list scope (FR-045). A selected build must lie outside the root's origin folder and
-    the loaded project both. The check reads each scope's profile, so each file it reads goes into the stamp
-    first (FR-058), and ``profiles`` says for each scope whether the stamp names them."""
+    the loaded project both. The check reads each scope's profile once, through the call's report, so the stamp
+    names each file it read (FR-058), and ``profiles`` gets each profile as read: the bytes its lists then compile
+    against, or None for one the stamp can't name. A profile that doesn't verify is no tool's of record."""
     try:
         tool = find_celcheck(target.base)
         if context.project_root is not None:
             find_celcheck(context.project_root)
     except CompileRefused as refused:
         return refused.findings[0]
-    scopes = [f"rule_list.{kind.value}" for kind in RuleListKind]
-    for scope in scopes:
+    verified = stamped = True
+    for kind in RuleListKind:
+        scope = f"rule_list.{kind.value}"
         # the profiles share one folder, so the first one outside every root refuses the rest, and the chain
         # keeps a single finding for it
-        profiles[scope] = all(profiles.values()) and _report_profile(report, scope)
-    if tool_is_of_record(tool, scopes):
+        read = _report_profile(report, scope) if stamped else None
+        stamped = stamped and read is not None
+        verified = verified and not isinstance(read, ScopeRefused)
+        profiles[scope] = read if isinstance(read, ScopeProfile) else None
+    # a scope whose profile the stamp can't name compiles no list; its packaged profile still decides the tool
+    checked = [scope if profile is None else profile for scope, profile in profiles.items()]
+    if verified and tool_is_of_record(tool, checked):
         return None
     message = "the compile tool isn't a checker of record for the rule-list scopes"
     return _note(Severity.error, CELCHECK_VERSION, message, VERSION_ACTION)
 
 
-def _report_profile(report: ToolReport, scope: str) -> bool:
-    """Name each packaged file of the scope's profile in the stamp, and say whether the stamp names them all.
-    A file that no root of the call holds can't be stamped, and the chain's finding for the refused input says
-    so too."""
-    for path in profile_files(scope):
-        try:
-            with report.open_input(path) as handle:
-                handle.read(MAX_ARTIFACT_BYTES + 1)
-        except InputOutsideRoots:
-            return False
-        except OSError:
-            pass  # the compile reads the file itself and refuses what it can't use
-    return True
+def _report_profile(report: ToolReport, scope: str) -> ScopeProfile | ScopeRefused | None:
+    """The scope's packaged profile, each of its files read once through the call's report, so the stamp names
+    the bytes the compile uses; its refusal when it doesn't verify, or None when a file of it lies under no root
+    of the call, which can't be stamped, and the chain's finding for the refused input says so too."""
+
+    def open_file(path: Path) -> IO[bytes]:
+        return cast("IO[bytes]", report.open_input(path))
+
+    try:
+        return packaged_profile(scope, open_file)
+    except InputOutsideRoots:
+        return None
+    except ScopeRefused as refused:
+        return refused
 
 
 def _stopped(findings: tuple[Finding, ...]) -> Envelope:
@@ -419,7 +465,7 @@ class _Run:
 
     target: _Target
     report: ToolReport
-    profiles: dict[str, bool]
+    profiles: _Profiles
     entries: list[RuleListCompile] = field(default_factory=list)
     findings: list[Finding] = field(default_factory=list)
     stopped: tuple[Finding, ...] | None = None
@@ -435,13 +481,14 @@ class _Run:
         text = self._read(source)
         if text is None:
             return
-        if not self.profiles.get(source.scope, False):
+        profile = self.profiles.get(source.scope)
+        if profile is None:
             place = source.list_place
             message = f"the profile manifest of {source.scope} lies under no root of the call"
             self.findings.append(_finding(source, place, MANIFEST_UNREPORTED, message, _MANIFEST_ACTION))
             return
         try:
-            self.entries.append(compile_rule_list(source, text, CompileReason.requested))
+            self.entries.append(compile_rule_list(source, text, CompileReason.requested, profile))
         except CompileRefused as refused:
             if refused.findings[0].code.startswith(CELCHECK_PREFIX):
                 self.stopped = refused.findings

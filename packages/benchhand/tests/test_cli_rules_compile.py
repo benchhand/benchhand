@@ -717,13 +717,29 @@ def test_a_provider_folder_that_holds_the_root_or_isnt_a_policy_one_authorizes_n
 
 
 def test_benchhands_own_shipped_lists_get_their_bundles_beside_them(
-    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
 ) -> None:
+    """Shipped lists are benchhand's, whatever provider the user's settings list: their compile outside a project
+    runs no discovery, so it reads no provider manifest, not even one listed outside every root of the call, which
+    the stamp couldn't name (FR-058)."""
     site = tmp_path / "site-packages"
     shipped = site / "benchhand_core" / "flow" / "data"
     listing(shipped, "dispatch.celpolicy")
     listing(site / "otherdist", "dispatch.celpolicy")
     monkeypatch.setattr(rules_compile, "PACKAGED_RULES", shipped)  # the wheel's copy of benchhand_core
+    listed_policy(user_config_dir, tmp_path / "elsewhere")
+    reads: list[Path] = []
+    real_read = discovery.read_manifest
+
+    def recorded(path: Path) -> Any:
+        reads.append(path)
+        return real_read(path)
+
+    monkeypatch.setattr(discovery, "read_manifest", recorded)
 
     result = run(
         make_edge,
@@ -743,6 +759,7 @@ def test_benchhands_own_shipped_lists_get_their_bundles_beside_them(
     assert sorted(p.relative_to(site).as_posix() for p in site.rglob("*.celbundle.json")) == [
         "benchhand_core/flow/data/dispatch.celbundle.json"
     ]
+    assert reads == []
 
 
 def test_the_shipped_rules_folder_is_benchhand_cores_own() -> None:

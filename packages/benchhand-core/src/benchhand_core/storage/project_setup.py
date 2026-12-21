@@ -261,7 +261,8 @@ def _in_transaction(
         return SetupRefused(blocked)
     recorded = branch if isinstance(branch, str) else None
     update = None if recorded is None else _with_main_line(parse_yaml(text), recorded)
-    restore = restore_managed_files(layout, choice)
+    # the files checked against the intent are the ones restored: a file edited since is never added unreviewed
+    restore = restore_managed_files(layout, choice, stale)
     if isinstance(restore, IgnoresRefused):
         return SetupRefused((restore.finding,))
     if update is not None:

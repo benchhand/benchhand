@@ -43,11 +43,11 @@ import stat
 import subprocess
 import tempfile
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
-from typing import Final, NamedTuple
+from typing import IO, Final, NamedTuple
 
 from benchhand_contracts.checked import ContractRefusal
 from benchhand_contracts.models.cel.bundle_schema import CompileReason, RuleListCompile
@@ -295,7 +295,7 @@ def compile_rule_list(
         profile = profile if profile is not None else _packaged_profile(source)
         _confirm_version(source, tool, work, profile)
         manifest = _write_profile(source, profile, work)
-        _destination(source)  # a redirected destination is refused before the tool runs
+        anchor = _destination(source)  # a redirected destination is refused before the tool runs
         stage = work / STAGE_FOLDER
         stage.mkdir()
         argv = [
@@ -311,7 +311,7 @@ def compile_rule_list(
         ]  # fmt: skip
         _judge_run(source, _start(source, argv, text, work))
         data = _staged_bundle(source, stage, text)
-        _publish(source, data)
+        _publish(source, data, anchor)
     return RuleListCompile.model_validate(
         {
             "file": source.file,
@@ -325,9 +325,19 @@ def compile_rule_list(
 def _packaged_profile(source: RuleListSource) -> ScopeProfile:
     """The packaged profile of the list's scope, for a compile that no load handed one."""
     try:
-        return read_scope_profile(PACKAGED_PROFILES, source.scope)
+        return packaged_profile(source.scope)
     except ScopeRefused as refused:
         raise CompileRefused(list(refused.findings)) from None
+
+
+def packaged_profile(scope: str, open_input: Callable[[Path], IO[bytes]] | None = None) -> ScopeProfile:
+    """The packaged profile of ``scope``, each file opened once, by its path, through ``open_input`` when given,
+    such as a call's ``ToolReport.open_input``, so the stamp names the bytes a compile handed it uses (FR-046,
+    FR-058). Raises ``ScopeRefused`` as ``read_scope_profile`` does, and whatever ``open_input`` raises that
+    isn't an ``OSError``."""
+    folder = Path(str(PACKAGED_PROFILES))
+    opened = None if open_input is None else (lambda name: open_input(folder / name))
+    return read_scope_profile(PACKAGED_PROFILES, scope, open_file=opened)
 
 
 STAGE_FOLDER: Final = "bundle"
@@ -345,17 +355,6 @@ def _write_profile(source: RuleListSource, profile: ScopeProfile, work: Path) ->
     manifest.write_bytes(profile.manifest_bytes)
     (folder / Path(profile.manifest.descriptor_set.file).name).write_bytes(profile.descriptor_set)
     return manifest
-
-
-def profile_files(scope: str) -> tuple[Path, ...]:
-    """The packaged files of ``scope``'s profile that a check of the scope reads: the manifest first, then the
-    descriptor set it names, which is left out when the manifest doesn't verify (the read of it refuses)."""
-    manifest = Path(str(PACKAGED_PROFILES)) / f"{scope}.profile.json"
-    try:
-        descriptor = read_scope_profile(PACKAGED_PROFILES, scope).manifest.descriptor_set.file
-    except ScopeRefused:
-        return (manifest,)
-    return manifest, manifest.with_name(descriptor)
 
 
 def _bundle_name(source: RuleListSource) -> str:
@@ -382,11 +381,16 @@ def _destination(source: RuleListSource) -> Path:
     return root
 
 
-def _publish(source: RuleListSource, data: bytes) -> None:
+def _publish(source: RuleListSource, data: bytes, anchor: Path) -> None:
     """Publish ``data``, the staged bundle the host has checked, at the bundle's destination: the last step of a
-    compile. The destination is resolved and checked again, its missing folders are made, and the bundle goes into
+    compile. ``anchor`` is the destination as it was checked before the tool ran: the destination is resolved and
+    checked again, and refused unless it is still that folder, so a root moved during the compile, and left behind
+    as a link to another tree, gets nothing in either. Its missing folders are made, and the bundle goes into
     place whole by a rename; a file there that isn't regular is never replaced (FR-043)."""
     root = _destination(source)
+    if root != anchor:
+        message = "the bundle's destination no longer resolves to the folder it was checked as"
+        raise CompileRefused([_finding(source, None, PATH_OUTSIDE_ROOT, message)])
     target = root / source.bundle_file
     if target.is_symlink() or (target.exists() and not target.is_file()):
         message = f"the path {source.bundle_file} isn't a regular file, which a bundle never replaces"
@@ -427,12 +431,17 @@ def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: Sc
         raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, VERSION_ACTION)])
 
 
-def tool_is_of_record(tool: Path, scopes: Iterable[str]) -> bool:
+def tool_is_of_record(tool: Path, scopes: Iterable[ScopeProfile | str]) -> bool:
     """Whether the tool's ``version`` is a checker of record of each scope in ``scopes``: the check a caller runs
-    before it knows which lists it compiles, so a run with no list still refuses a tool that isn't pinned."""
+    before it knows which lists it compiles, so a run with no list still refuses a tool that isn't pinned. Each is
+    a scope's profile as the caller read it, the one its lists then compile against, or a scope's name, whose
+    packaged profile is read here."""
     with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
         reported = _reported_version(tool, Path(folder))
-    return all(_scope_of_record(scope, reported) for scope in scopes)
+    return all(
+        _scope_of_record(scope, reported) if isinstance(scope, str) else _of_record(scope, reported)
+        for scope in scopes
+    )
 
 
 def _reported_version(tool: Path, work: Path) -> object:

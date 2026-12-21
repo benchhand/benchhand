@@ -44,7 +44,12 @@ from benchhand_contracts.models.tool import registry_schema
 from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.cel.host import PACKAGED_PROFILES
 from benchhand_core.cel.rules_compile import TOOL as RULES_COMPILE
-from benchhand_core.cel.rules_compile import PolicyFolders, provider_unreported, provider_unstampable
+from benchhand_core.cel.rules_compile import (
+    PolicyFolders,
+    needs_provider_authority,
+    provider_unreported,
+    provider_unstampable,
+)
 from benchhand_core.config import SETTINGS_PROVIDER_PIN_IGNORED
 from benchhand_core.config.limits import (
     CLI_DISPLAY,
@@ -81,7 +86,7 @@ from benchhand_core.middleware import (
     ToolReport,
     build_chain,
 )
-from benchhand_core.middleware.parse import ArgumentBounds
+from benchhand_core.middleware.parse import ArgumentBounds, ArgumentsRefused, parse_arguments
 from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import (
@@ -343,24 +348,48 @@ class Edge:
     call of a tool in ``PROVIDER_AUTHORITY``, so ``rules compile`` can stamp a registered policy provider's manifest
     and lists outside a project too, and the same discovery decides its policy folders (spec 009, FR-043, FR-058)."""
 
-    def provider_roots(self, tool: str | None = None, surface: Surface = Surface.cli) -> tuple[Path, ...]:
+    def provider_roots(
+        self, tool: str | None = None, surface: Surface = Surface.cli, arguments: bytes | None = None
+    ) -> tuple[Path, ...]:
         """The folders of the ``provider`` root of a call of ``tool``: the provider package folders the run's host
         discovered and verified (``ProviderHost.input_roots``), the folders its files are placed under. Outside a
         project, which has no host, those of ``discovered`` for a tool in ``PROVIDER_AUTHORITY`` that ``surface``
-        offers, and none for any other: such a call reads no provider manifest, and an admin tool asked on ``debug``
-        is refused before any discovery runs. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
+        offers and whose ``arguments`` may need a provider's authority (``_needs_authority``), and none for any
+        other: such a call reads no provider manifest, and an admin tool asked on ``debug`` is refused before any
+        discovery runs. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
         if self.providers is not None:
             return self.providers.input_roots.provider
         if tool not in PROVIDER_AUTHORITY or self.discovered is None:
             return ()
         if tool not in self.registry.view(surface):
             return ()
+        if arguments is not None and not self._needs_authority(arguments):
+            return ()
         return self.discovered().packages
 
-    def context(self, surface: Surface = Surface.cli, tool: str | None = None) -> CallContext:
+    def _needs_authority(self, arguments: bytes) -> bool:
+        """Whether ``arguments``, the raw arguments of a ``rules.compile`` call, name a root whose origin a policy
+        provider may decide (``rules_compile.needs_provider_authority``). Arguments the chain's parser or the tool's
+        contract refuses need none: dispatch refuses them before the body runs. A root of the project or of
+        benchhand's shipped lists needs none either, so its compile runs no discovery and reads no provider manifest
+        that its stamp would leave out (spec 009, FR-058)."""
+        bounds = ArgumentBounds(
+            max_bytes=self.limits.values["chain.max_arguments_bytes"].value,
+            max_depth=self.limits.values["chain.max_arguments_depth"].value,
+        )
+        try:
+            root = parse_arguments(arguments, bounds).get("root")
+        except ArgumentsRefused:
+            return False
+        return isinstance(root, str) and needs_provider_authority(root, self.project_root)
+
+    def context(
+        self, surface: Surface = Surface.cli, tool: str | None = None, arguments: bytes | None = None
+    ) -> CallContext:
         """The context of one call of ``tool`` from this run, with its own call id, on ``surface``: ``cli`` for a
         command, and ``debug`` for ``debug call``, which calls as an MCP client does. ``tool`` decides the
-        ``provider`` root outside a project, with ``surface`` (``provider_roots``)."""
+        ``provider`` root outside a project, with ``surface`` and the call's raw ``arguments`` when given
+        (``provider_roots``)."""
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
@@ -369,14 +398,14 @@ class Edge:
             surface=surface,
             user_config_root=self.user_config_root,
             package_roots=self.package_roots,
-            provider_roots=self.provider_roots(tool, surface),
+            provider_roots=self.provider_roots(tool, surface, arguments),
             state_dir=self.state_dir,
         )
 
     def call(self, tool_name: str, raw_arguments: bytes, *, surface: Surface = Surface.cli) -> Envelope:
         """Run ``tool_name`` on the JSON bytes ``raw_arguments`` through the chain on ``surface`` (spec 011,
         FR-022)."""
-        return self.chain.call(tool_name, raw_arguments, self.context(surface, tool_name))
+        return self.chain.call(tool_name, raw_arguments, self.context(surface, tool_name, raw_arguments))
 
     def check_project_given(self, given: Path | None) -> None:
         """A usage error when ``given`` isn't the ``--project`` value ``main()`` read, so a command never runs on a

@@ -526,6 +526,39 @@ def test_bundle_write_stays_in_the_root(tmp_path: Path, selected: Path) -> None:
     assert bundles_of(envelope) == []
 
 
+def test_a_provider_folder_moved_during_the_compile_gets_no_bundle_in_either_tree(
+    tmp_path: Path, selected: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The destination checked before the tool ran is the one published into: a provider folder moved away while
+    the tool runs, and left behind as a link to another tree, is refused, and neither tree gets the bundle."""
+    provider = tmp_path / "site" / "provider"
+    listing(provider, "dispatch.celpolicy")
+    moved = tmp_path / "site" / "moved"
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "kept.txt").write_text("unrelated")
+    before = tree(provider)
+    real_judge = celcompile._judge_run
+
+    def judged_then_moved(*args: Any) -> None:
+        real_judge(*args)
+        provider.rename(moved)
+        provider.symlink_to(other)
+
+    monkeypatch.setattr(celcompile, "_judge_run", judged_then_moved)
+
+    envelope = run(provider)
+
+    assert (envelope.status, findings_of(envelope)) == (
+        EnvelopeStatus.error,
+        [("cel.path.outside_root", None, None, None)],
+    )
+    assert "no longer resolves to the folder it was checked as" in envelope.findings[0].message
+    assert bundles_of(envelope) == []
+    assert tree(moved) == before
+    assert tree(other) == {"kept.txt": b"unrelated"}
+
+
 def test_a_project_bundle_folder_that_leaves_the_project_is_refused(tmp_path: Path, selected: Path) -> None:
     project = project_with(tmp_path / "project", "dispatch.celpolicy")
     outside = tmp_path / "outside"
@@ -675,6 +708,44 @@ def test_a_manifest_outside_every_root_refuses_its_lists(tmp_path: Path, selecte
     assert bundles_of(envelope) == []
     assert written(provider) == set()
     assert [f.code for f in report.refusals] == ["chain.provenance.input_outside_roots"]
+
+
+def test_a_profile_replaced_after_the_stamp_read_is_not_the_one_compiled_against(
+    tmp_path: Path, selected: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each scope's profile is read once, through the call's report: a manifest replaced after that read, before
+    the version check and the compile, changes neither, so the tool compiles against the bytes the stamp names."""
+    profiles = tmp_path / "package" / "cel"
+    shutil.copytree(PROFILE_DIR, profiles)
+    monkeypatch.setattr(celcompile, "PACKAGED_PROFILES", profiles)
+    manifest = profiles / "rule_list.dispatch.profile.json"
+    stamped_bytes = manifest.read_bytes()
+    provider = tmp_path / "site" / "provider"
+    listing(provider, "dispatch.celpolicy")
+    real_check = rules_compile.tool_is_of_record
+
+    def replaced_then_checked(*args: Any) -> bool:
+        manifest.write_bytes(stamped_bytes + b"\n")  # still a valid manifest, other bytes
+        return real_check(*args)
+
+    used: list[bytes] = []
+    real_write = celcompile._write_profile
+
+    def recorded(source: RuleListSource, profile: Any, work: Path) -> Path:
+        used.append(profile.manifest_bytes)
+        return real_write(source, profile, work)
+
+    monkeypatch.setattr(rules_compile, "tool_is_of_record", replaced_then_checked)
+    monkeypatch.setattr(celcompile, "_write_profile", recorded)
+    context = provider_context(provider, package_root=profiles.parent)
+
+    envelope, report = compile_root(provider, context, (provider,))
+
+    assert (envelope.status, findings_of(envelope)) == (EnvelopeStatus.ok, [])
+    report.freeze()
+    digests = {item.path: item.sha256 for item in report.inputs}
+    assert digests["cel/rule_list.dispatch.profile.json"] == hashlib.sha256(stamped_bytes).hexdigest()
+    assert used == [stamped_bytes]
 
 
 # --- the chain (spec 011) -------------------------------------------------------------------------------------
