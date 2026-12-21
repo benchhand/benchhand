@@ -20,6 +20,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from benchhand_core.middleware import CallState, InputOutsideRoots, NamedRoot, ToolReport, stampable
+from benchhand_core.middleware.containment import named_path
 from benchhand_core.storage.observed import Observer, also_observing_packaged, observing, observing_packaged
 
 __all__ = ["Reads", "reporting", "reporting_packaged"]
@@ -68,10 +69,7 @@ class Reads:
         root = self._report.context.project_root
         if root is not None:
             _report_all(self._report, None, root.resolve(), self._project)
-        package = self._report.context.package_root
-        _report_all(
-            self._report, NamedRoot.package, None if package is None else package.resolve(), self._packaged
-        )
+        _report_all(self._report, NamedRoot.package, _package_bases(self._report), self._packaged)
         self._project, self._packaged = {}, {}
 
 
@@ -95,16 +93,25 @@ def reporting_packaged(report: ToolReport) -> Iterator[None]:
         with also_observing_packaged(_collector(packaged)):
             yield
     finally:
-        package = report.context.package_root
-        _report_all(report, NamedRoot.package, None if package is None else package.resolve(), packaged)
+        _report_all(report, NamedRoot.package, _package_bases(report), packaged)
 
 
-def _report_all(report: ToolReport, named: NamedRoot | None, base: Path | None, seen: _Seen) -> None:
-    """Report each of `seen` under `named` by its path below `base`; one outside `base`, or with no `base`, by its
-    path as it is, which the report refuses."""
+def _package_bases(report: ToolReport) -> tuple[Path, ...]:
+    """The folders of the call's ``package`` root, resolved."""
+    return tuple(folder.resolve() for folder in report.context.package_roots)
+
+
+def _report_all(
+    report: ToolReport, named: NamedRoot | None, bases: Path | tuple[Path, ...], seen: _Seen
+) -> None:
+    """Report each of `seen` under `named` by its path below the first of `bases` that holds it; one outside every
+    base, or with none, by its path as it is, which the report refuses."""
+    folders = (bases,) if isinstance(bases, Path) else bases
     for path in sorted(seen):
         real = path.resolve() if named is not None else path
-        shown = real.relative_to(base).as_posix() if base and real.is_relative_to(base) else real.as_posix()
+        shown = next(
+            (named_path(named, base, real) for base in folders if real.is_relative_to(base)), real.as_posix()
+        )
         for sha256 in sorted(seen[path]):
             _report(report, named, shown, sha256)
 

@@ -22,6 +22,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import ExitStack, closing
 from functools import partial
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -37,6 +38,7 @@ from benchhand_core.jobs import (
     job_status,
     start_job,
 )
+from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
@@ -256,8 +258,13 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any]
 ) -> None:
     """The start transaction inserts its row, then is held past the limit (SQLite's trace callback runs on the
-    journal's connection as each statement starts). Leaving the block finds the hold over: all of it rolls back."""
+    journal's connection as each statement starts). Leaving the block finds the hold over: all of it rolls back.
+
+    The hold is read from a clock the test moves, never from the host's: the insert holds the writer by moving the
+    clock past the limit, and a start that does not move it can never run past 50 ms, however loaded the host is."""
     writer_limits(monkeypatch, writer_hold_ms=50)
+    clock = [0.0]
+    monkeypatch.setattr(journal_module, "time", SimpleNamespace(monotonic=lambda: clock[0]))
     slow = [True]
 
     class SlowInsertDatabase(JobsStateDatabase):
@@ -268,8 +275,11 @@ def test_a_start_transaction_that_holds_the_writer_past_writer_hold_ms_rolls_bac
 
         @staticmethod
         def held(sql: str) -> None:
-            if slow[0] and sql.startswith("INSERT INTO jobs"):
-                time.sleep(0.4)
+            if sql.startswith("INSERT INTO jobs"):
+                if slow[0]:
+                    clock[0] += 0.4
+                else:
+                    time.sleep(0.1)  # a loaded host: real time passes, the hold's clock does not
 
     monkeypatch.setattr(service_module, "JobsStateDatabase", SlowInsertDatabase)
     service = open_service(project, services)

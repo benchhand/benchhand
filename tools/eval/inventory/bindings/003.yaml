@@ -776,7 +776,7 @@
 - id: S003-FR-015
   kind: cited
   test: packages/benchhand-core/tests/storage/test_ignores.py
-  bound_sha256: bf6b07ea26b4547d03732e067060eb28aa0ae43755de00974d83853522f81423
+  bound_sha256: af82bc719b7731e191c6c99be80cc9fd10fd7e0623af919ba8f0285f1db4a8bf
 
 - id: S003-FR-016
   kind: cited
@@ -806,13 +806,22 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: The seal MUST be refused when a record file differs
-      from the record inputs that the staged build recorded, or
-      changes while the seal runs. The refusal MUST name each changed
-      path and the record root, and its next action MUST be a rebuild.
-      A build during which a record file changes MUST fail and name
-      the same.
-  bound_sha256: 1f35cff6b5a1ebbe85296a61338f4815823f78a036aaa7c623e51fb79ecd4242
+    requirement: The seal MUST be refused when a record file differs from the record
+      inputs that the staged build recorded, or changes while the seal
+      runs. The refusal MUST name each changed path and the record
+      root, and its next action MUST be a rebuild. A build during
+      which a record file changes MUST fail and name the same. The
+      build inputs may list a record-ignored file; the seal leaves it
+      out of every comparison. Each input is judged as the file it was
+      at build time, so an input replaced by a record-ignored folder
+      is removed. An input key that isn't a normalized relative POSIX
+      path below `design/` is refused with `storage.path_refused`, by
+      the build and by the seal. Two paths the seal or setup judges,
+      among the record walk's files and folders, its rule files and
+      the build's input keys, that differ in spelling but are equal
+      casefolded refuse both with `ignores.case_collision`, naming one
+      of them, in and outside git and whatever the file system.
+  bound_sha256: a83a29660d326f88379d69e0cae97430f3c55223838e4a795bffe7ef7d6a8bd7
 
 - id: S003-FR-020
   kind: simple
@@ -1231,10 +1240,24 @@
   kind: simple
   surface: internal
   expected:
-    requirement: '**FR-071** (from #200): Setup and the seal MUST
-      report `ignores.shadowed` when `git check-ignore` shows a
-      sealed text path ignored despite the managed exceptions.'
-  bound_sha256: 51f09da37a7a34059908643c5a4c4bdae4fb3e97eb766789feee6d0e46051fa8
+    requirement: "**FR-071** (from #200): Setup and the seal MUST report
+      `ignores.shadowed` when `git check-ignore` shows a sealed text
+      path ignored despite the managed exceptions. A file that the
+      record's own ignore rules exclude is not part of the record: the
+      snapshot leaves it out, and FR-071 applies only to rules from
+      outside the record. Only a file the record reader never opens
+      may be left out: setup and the seal MUST refuse with
+      `ignores.record_document_ignored` when a record rule excludes a
+      record document, its name compared casefolded, such as
+      `requirements.yaml` or `Requirements.yaml`, a part's
+      `part.yaml`, a decision or a guideline set. Git judges the
+      record's own `.gitignore` files alone, in an isolated scratch
+      repository, in and outside git alike (FR-017), and only for a
+      record with no two paths that differ only in case (FR-019).
+      FR-071 still applies to a rule outside the record that hides
+      `.benchhand/` or the sealed copy; a record rule file that a
+      record rule excludes isn't placed."
+  bound_sha256: 7aabe7bcf4bda12130ce2872458235a3cc0bb0b2265b1c12860e379f611c6005
 
 - id: S003-FR-072
   kind: simple

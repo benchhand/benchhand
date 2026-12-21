@@ -167,7 +167,8 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
 
     for step in (shard, fuzz):
         assert step["env"]["HEAVY"] == "${{ needs.changes.outputs.heavy }}"
-        assert "EVENT" not in step["env"]
+    assert "EVENT" not in shard["env"]
+    assert fuzz["env"]["EVENT"] == "${{ github.event_name }}"
     assert upload["if"] == "needs.changes.outputs.heavy == 'true'"
     # A shard with coverage took over 20 minutes on the pool, and one without it hit 20 minutes in the merge queue.
     for job in ("test-shard", "test-retry"):
@@ -184,11 +185,15 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
 
 
 @pytest.mark.parametrize(
-    ("heavy", "recipes"),
-    [("true", ["test-shard 3 6", "test-fuzz"]), ("false", ["test-shard-no-cov 3 6", "test-fuzz-matrix"])],
+    ("heavy", "event", "recipes"),
+    [
+        ("true", "pull_request", ["test-shard 3 6", "test-fuzz"]),
+        ("false", "pull_request", ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
+        ("false", "merge_group", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
+    ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
-    tmp_path: Path, heavy: str, recipes: list[str]
+    tmp_path: Path, heavy: str, event: str, recipes: list[str]
 ) -> None:
     shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
@@ -203,6 +208,7 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "JUST_LOG": str(log),
         "HEAVY": heavy,
+        "EVENT": event,
         "GROUP": "3",
         "SPLITS": "6",
     }

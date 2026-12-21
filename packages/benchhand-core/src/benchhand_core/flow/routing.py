@@ -2,20 +2,18 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Finding routing and bounded escalation (spec 001, FR-070).
+"""Finding routing and the owner's questions (spec 001, FR-070, as the owner amended it on 2026-12-20).
 
-Each finding on a version goes to the activity that the profile's route table names for its code. It goes to chat
-for the owner once it has K attempts in a row, K being `flow.escalate_after_attempts` (`FlowLimits`). An attempt is
-a version whose run gave the finding when the inputs the finding depends on had changed since the last attempt. A
-rerun on unchanged inputs isn't an attempt. The activation builder (bead `bhn-bmzl`) gives this module each
-version's findings with a cross-version key and the sha256 of their inputs. The view groups findings by the
-`activity` filled here and does no routing of its own. Nothing here is written, and no value of a finding is
-quoted.
+Each finding on a version goes to the activity that the profile's route table names for its code. For 0.3.0 every
+open finding that fails or reads unknown goes to chat for the owner, once per distinct finding: its id and code in
+its producer bundle and manifest. Benchhand counts no attempts across versions in 0.3.0, so no finding has
+`attempts`, and `flow.escalate_after_attempts` is read by nothing here. Counting moves to bead `bhn-mol-g7o.25`. An
+unknown is never a pass and never credit. The view groups findings by the `activity` filled here and does no
+routing of its own. Nothing here is written, and no value of a finding is quoted.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
 from benchhand_contracts.models.flow.activation_schema import FindingFacts, VersionFindings
@@ -23,80 +21,21 @@ from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus
 
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.limits import DEFAULT_LIMITS, FlowLimits
 
-__all__ = [
-    "FindingKey",
-    "FindingObservation",
-    "FindingRef",
-    "RoutedFindings",
-    "VersionObservation",
-    "count_attempts",
-    "finding_activity",
-    "finding_ref",
-    "route_findings",
-]
+__all__ = ["RoutedFindings", "finding_activity", "route_findings"]
 
 _UNRESOLVED = frozenset({Outcome.fail, Outcome.unknown})
-"""The outcomes of a finding that still needs work. A version whose run gives the finding with any other outcome,
-or doesn't give it, ends its attempts in a row."""
-
-
-@dataclass(frozen=True)
-class FindingKey:
-    """One finding's identity across versions. `FindingFacts` has no subject, so the caller supplies this key:
-    `run` is the run's identity on every version, such as its check id, `code` the finding code, and `subject` a
-    stable text of the finding's subject."""
-
-    run: str
-    code: str
-    subject: str
-
-
-@dataclass(frozen=True)
-class FindingObservation:
-    """A finding one run gave on one version. `inputs_sha256` is the sha256 of what the finding depends on: the
-    geometry and parameters of its subject, and its run's own inputs. It is None when the caller can't derive it,
-    and an unknown digest always counts as changed."""
-
-    key: FindingKey
-    outcome: Outcome
-    # STUB(bhn-2pbd): the caller supplies the digest until a builder derives it from the sealed version's and the
-    # run's BundleManifest and the finding's subject.
-    inputs_sha256: str | None
-
-
-@dataclass(frozen=True)
-class VersionObservation:
-    """One version's runs and the findings they gave. `runs` names each run that ran on the version. A run that
-    gave any finding ran, a passing one included, even when `runs` leaves it out.
-
-    `findings` holds only the findings of the version's current bundles, those no rerun has replaced, in the
-    replay's order: bundle by bundle, and each bundle's findings in its order. A replaced bundle's findings stay in
-    the version's append-only `VersionFindings`, but they are no attempt, so they are left out here."""
-
-    runs: frozenset[str]
-    findings: tuple[FindingObservation, ...]
-
-
-FindingRef = tuple[str, str, str]
-"""A finding on one version: its producer bundle, that bundle's manifest sha256 and its id, the key a disposition
-names (`FindingFacts.producer`, `FindingFacts.id`)."""
+"""The outcomes of a finding that asks the owner while it is open."""
 
 
 @dataclass(frozen=True)
 class RoutedFindings:
-    """A version's findings with `activity` and `attempts` filled, and the ones that go to chat for the owner."""
+    """A version's findings with `activity` filled, and the ones that go to chat for the owner."""
 
     findings: VersionFindings
     escalated: tuple[FindingFacts, ...]
-    """The open findings, failing or unknown, with at least K attempts, in the order of `findings`. Each keeps its
-    activity, so the view still groups it under its route."""
-
-
-def finding_ref(finding: FindingFacts) -> FindingRef:
-    """The key of `finding` on its version."""
-    return finding.producer.bundle, finding.producer.manifest_sha256, finding.id
+    """The open findings, failing or unknown, in the order of `findings`. Each keeps its activity, so the view still
+    groups it under its route."""
 
 
 def finding_activity(flow: Flow, code: str) -> str | None:
@@ -110,70 +49,25 @@ def finding_activity(flow: Flow, code: str) -> str | None:
     return None
 
 
-def _unresolved(version: VersionObservation) -> dict[FindingKey, str | None]:
-    """The inputs digest of each finding the version's runs gave unresolved. Of several findings with one key, the
-    last one's digest counts, as the phase replay keeps the last finding per key."""
-    return {
-        observation.key: observation.inputs_sha256
-        for observation in version.findings
-        if observation.outcome in _UNRESOLVED
-    }
+def _asks_owner(finding: FindingFacts) -> bool:
+    """Whether `finding` goes to chat for the owner: it is open, and it fails or reads unknown (FR-070)."""
+    return finding.status is FindingStatus.open and finding.outcome in _UNRESOLVED
 
 
-def count_attempts(history: Sequence[VersionObservation]) -> dict[FindingKey, int]:
-    """The attempts in a row of each finding that the version judged, the end of `history`, gives unresolved
-    (failing or unknown).
-
-    `history` is the versions in order, oldest first. A finding's first version is its first
-    attempt. A later version adds one when the finding's inputs digest differs from its last attempt's, or either
-    is unknown, and adds nothing on a rerun with the same digest. A version whose run ran without giving the
-    finding unresolved ends its attempts in a row, and a version whose run didn't run leaves them."""
-    attempts: dict[FindingKey, tuple[int, str | None]] = {}
-    found: dict[FindingKey, str | None] = {}
-    for version in history:
-        found = _unresolved(version)
-        ran = version.runs | {observation.key.run for observation in version.findings}
-        for key in [key for key in attempts if key.run in ran and key not in found]:
-            del attempts[key]
-        for key, digest in found.items():
-            count, last = attempts.get(key, (0, None))
-            changed = digest is None or last is None or digest != last
-            attempts[key] = (count + 1 if changed else count, digest)
-    return {key: attempts[key][0] for key in found}
-
-
-def _escalates(finding: FindingFacts, limit: int) -> bool:
-    return (
-        finding.status is FindingStatus.open
-        and finding.outcome in _UNRESOLVED
-        and finding.attempts is not None
-        and finding.attempts >= limit
-    )
-
-
-def route_findings(
-    flow: Flow,
-    findings: VersionFindings,
-    attempts: Mapping[FindingRef, int],
-    limits: FlowLimits = DEFAULT_LIMITS,
-) -> RoutedFindings:
-    """Copies of `findings`, each with the activity the route table gives it and its attempts from `attempts`, by
-    `finding_ref`. A finding with no entry in `attempts` keeps `attempts` absent and never escalates. An open
-    finding, failing or unknown, goes to chat for the owner once its attempts reach `limits.escalate_after_attempts`
-    (FR-070). Each copy is checked against its contract and holds only the fields that are set, so an absent
-    `activity` or `attempts` stays absent on the wire. `findings` is left as it is."""
-    routed = [_routed(flow, finding, attempts.get(finding_ref(finding))) for finding in findings.items]
-    limit = limits.escalate_after_attempts
-    escalated = tuple(finding.model_copy(deep=True) for finding in routed if _escalates(finding, limit))
+def route_findings(flow: Flow, findings: VersionFindings) -> RoutedFindings:
+    """Copies of `findings`, each with the activity the route table gives it and `attempts` absent, as 0.3.0 counts
+    none. Every open finding, failing or unknown, goes to chat for the owner (FR-070, amended 2026-12-20). Each copy
+    is checked against its contract and holds only the fields that are set, so an absent `activity` stays absent on
+    the wire. `findings` is left as it is."""
+    routed = [_routed(flow, finding) for finding in findings.items]
+    escalated = tuple(finding.model_copy(deep=True) for finding in routed if _asks_owner(finding))
     return RoutedFindings(VersionFindings(items=routed), escalated)
 
 
-def _routed(flow: Flow, finding: FindingFacts, attempts: int | None) -> FindingFacts:
-    """A copy of `finding` with its set fields, and `activity` and `attempts` only where they have a value."""
+def _routed(flow: Flow, finding: FindingFacts) -> FindingFacts:
+    """A copy of `finding` with its set fields, and `activity` only where it has a value."""
     data = finding.model_dump(exclude_unset=True, exclude={"activity", "attempts"})
     activity = finding_activity(flow, finding.code)
     if activity is not None:
         data["activity"] = activity
-    if attempts is not None:
-        data["attempts"] = attempts
     return FindingFacts.model_validate(data)

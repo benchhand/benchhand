@@ -6,7 +6,8 @@
 `record/selection-assessment` states it, and whether the result is mandatory (RULE-34).
 
 A result is `pass`, `fail`, `unknown` or `not_applicable`. An unknown always carries its reason. The contract has
-no `not_assessed` outcome, so a result that no producer assessed is an unknown here, never a pass.
+no `not_assessed` outcome, so a result that no producer assessed is an unknown here, never a pass. One that
+the user judges instead (the see-through constraint) is not mandatory, so it holds no candidate back.
 """
 
 from __future__ import annotations
@@ -35,10 +36,10 @@ class Judged:
     mandatory: bool = True
 
 
-def constraint_result(ident: str, outcome: Outcome, reason: str) -> Judged:
-    """A hard constraint's result. Every constraint is mandatory."""
+def constraint_result(ident: str, outcome: Outcome, reason: str, *, mandatory: bool = True) -> Judged:
+    """A hard constraint's result. A constraint is mandatory unless the rule says it only informs the user."""
     subject = assessment.EvaluationSubject(kind=assessment.Kind.constraint, id=ident)
-    return Judged(assessment.SelectionEvaluation(subject=subject, outcome=outcome, reason=reason))
+    return Judged(assessment.SelectionEvaluation(subject=subject, outcome=outcome, reason=reason), mandatory)
 
 
 def requirement_subject(ident: str) -> assessment.EvaluationSubject:

@@ -5083,6 +5083,7 @@ cli:
       - container-launcher-phase
     note: Removes containers whose launcher is gone.
   - name: doctor --warm
+    descriptor: env.warm
     capability: env-doctor
     status: planned
     phase: 4
@@ -5092,8 +5093,8 @@ cli:
       kind: plan
       ref: specs/009-cli-setup-doctor/spec.md:452
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
-      registers with the provider environments. The entry claims no
-      descriptor until the registry has it.
+      registers with the provider environments. Its body lands in
+      bhn-mol-rk7c.1; until then the call fails with tool.not_built.
   - name: setup
     descriptor: env.setup
     capability: setup

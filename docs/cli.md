@@ -212,4 +212,6 @@ A limit's value comes from the layers of [Precedence](#precedence), and its sour
 | `server.roots_discovery_timeout_s` | 014 | 2 | 1 | 32 | seconds |
 | `server.shutdown_grace_s` | 014 | 10 | 1 | 160 | seconds |
 
+Release 0.3.0 accepts `flow.escalate_after_attempts` and reads it nowhere: every open finding that fails or reads unknown asks the owner, with no count of attempts (spec 001, FR-070, amended 2026-12-20). The count it bounds is bead `bhn-mol-g7o.25`.
+
 Spec 009's own bounds are not registry entries. The `doctor` probe's time and output cap, and the download and extraction bounds of `setup`, are fixed constants in `benchhand_core.env.limits`, and the walk of `rules compile` has no bound. The old keys for them are retired.
