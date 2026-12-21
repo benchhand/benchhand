@@ -167,6 +167,7 @@ extraPaths = [
   "tools/eval",
   "tools/pins",
   "tools/kernel_env",
+  "tools/pytest_env",
 ]
 
 [tool.vulture]
