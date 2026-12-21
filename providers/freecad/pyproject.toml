@@ -28,8 +28,8 @@ classifiers = [
 dependencies = ["benchhand-provider"]
 
 [project.urls]
-Homepage = "https://github.com/benchhand/benchhand-next"
-Source = "https://github.com/benchhand/benchhand-next/tree/main/providers/freecad"
+Homepage = "https://github.com/benchhand/benchhand"
+Source = "https://github.com/benchhand/benchhand/tree/main/providers/freecad"
 Documentation = "https://benchhand.github.io/benchhand/"
 
 [tool.uv.sources]

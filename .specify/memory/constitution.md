@@ -98,7 +98,7 @@ Sync Impact Report (2026-12-21, bead bhn-ci0qo)
 
 ### VIII. Rewrite to the Prototype's Behaviour
 
-- The prototype `benchhand/benchhand` is a behavioural reference, not code to port (ADR-0012).
+- The prototype `benchhand/benchhand-legacy` is a behavioural reference, not code to port (ADR-0012).
 - `reference/` MUST stay read-only. Port the cases that guard distinct, supported behaviour into
   new tests. A case that duplicates another, or guards behaviour benchhand doesn't have, is covered
   by an existing test or has a recorded reason it doesn't apply (owner, 2026-12-20).
