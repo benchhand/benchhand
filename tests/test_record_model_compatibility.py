@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The pre-change records of spec 005 against the current schemas (bhn-qmve; FR-043, FR-060; SC-009).
+"""The whole-change check of spec 005 against the pre-change base (bhn-qmve; FR-043, FR-044, FR-060; SC-009).
 
 The base is the last main commit before spec 005's first contract change (`common/quantity`) merged. The test
 checks out nothing: it reads the pre-change examples, conformance fixtures and record documents from `git show`
@@ -13,6 +13,9 @@ Scope (lead ruling 2026-12-19, standing rule: breaking contract changes are allo
 - Every record fixture from before the change still validates, so the list of FR-060 cases (a listed unit of the
   wrong dimension, which gives exactly one `record.unit_dimension_mismatch`) is empty. A negative control shows
   that such a case would be caught.
+- Other specs also bumped spec 005's contracts (research R17), so a changed contract is *at least* one minor above
+  the base, and the 2.0.0 majors that FR-044 names are majors. Each changed contract has valid examples and generated
+  conformance fixtures.
 """
 
 from __future__ import annotations
@@ -36,6 +39,28 @@ BASE = "50ac97cc"
 PACKAGE = "packages/benchhand-contracts/src/benchhand_contracts"
 CONTRACTS_URL = "https://benchhand.github.io/benchhand/contracts/"
 LAMP_ARM = "reference/examples/lamp-arm/hw"
+
+SPEC_005_CONTRACTS = (
+    "common/quantity",
+    "record/annotations",
+    "record/common",
+    "record/part",
+    "record/product",
+    "record/decision",
+    "record/manufacturing-capabilities",
+    "record/assembly",
+    "record/interfaces",
+    "record/manufacturing-guideline",
+    "record/manufacturing-materials",
+    "record/manufacturing-selection",
+    "record/requirements",
+    "provider/manifest",
+)
+"""Every contract on main that spec 005's plan lists as new or changed (plan.md, Contracts). `project/profile` is
+Phase 3 (B11) and isn't on main yet, so it isn't here."""
+
+MAJOR_EXCEPTIONS = ("record/manufacturing-capabilities", "record/decision", "record/part")
+"""The 2.0.0 majors of FR-044."""
 
 LAMP_ARM_MIGRATED = {
     "product": {"/record_version", "/flow/profile"},
@@ -64,6 +89,11 @@ def _base_files(directory: str) -> list[str]:
 
 def _schema_id(rel: str) -> str:
     return f"{CONTRACTS_URL}{rel}.schema.json"
+
+
+def _version(schema: dict[str, Any]) -> tuple[int, int]:
+    major, minor, _patch = schema["x-version"].split(".")
+    return int(major), int(minor)
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -146,3 +176,56 @@ def test_a_wrong_dimension_unit_in_a_pre_change_record_gives_exactly_one_mismatc
         ("record.unit_dimension_mismatch", "/profiles/0/parameters/nozzle_diameter")
     ]
     assert violations(_schema_id("record/manufacturing-capabilities"), capabilities) == []
+
+
+def _changed_contracts() -> list[str]:
+    changed = []
+    for rel in SPEC_005_CONTRACTS:
+        path = f"{PACKAGE}/schemas/{rel}.schema.json"
+        base = subprocess.run(
+            ["git", "show", f"{BASE}:{path}"], cwd=REPO_ROOT, capture_output=True, check=False
+        )
+        if base.returncode != 0 or json.loads(base.stdout) != json.loads((REPO_ROOT / path).read_text()):
+            changed.append(rel)
+    return changed
+
+
+def test_every_spec_005_contract_is_new_or_changed() -> None:
+    assert _changed_contracts() == list(SPEC_005_CONTRACTS)
+
+
+@pytest.mark.parametrize("rel", SPEC_005_CONTRACTS)
+def test_a_changed_contract_has_valid_examples_and_generated_fixtures(rel: str) -> None:
+    schema = json.loads((REPO_ROOT / PACKAGE / "schemas" / f"{rel}.schema.json").read_text())
+    root_examples = schema.get("examples", [])
+    fixture_file = REPO_ROOT / PACKAGE / "examples" / f"{rel}.examples.json"
+    assert fixture_file.is_file(), f"{rel} has no generated conformance fixtures"
+    cases = {case["schema_id"]: case for case in json.loads(fixture_file.read_text())["cases"]}
+    assert cases, rel
+    shapes = {schema["$id"]: root_examples} if root_examples else {}
+    shapes |= {
+        f"{schema['$id']}#/$defs/{name}": body["examples"]
+        for name, body in schema.get("$defs", {}).items()
+        if isinstance(body, dict) and body.get("examples")
+    }
+    assert shapes, f"{rel} has no examples"
+    for schema_id, examples in shapes.items():
+        assert violations(schema_id, examples[0]) == [], schema_id
+        assert [item for item in examples if violations(schema_id, item)] == [], schema_id
+        assert cases[schema_id]["valid"] == examples, f"{schema_id}: the fixtures are not the examples"
+    assert set(cases) == set(shapes), rel
+
+
+def test_each_changed_contract_is_at_least_one_minor_above_the_base() -> None:
+    for rel in SPEC_005_CONTRACTS:
+        path = f"{PACKAGE}/schemas/{rel}.schema.json"
+        current = _version(json.loads((REPO_ROOT / path).read_text()))
+        base = subprocess.run(
+            ["git", "show", f"{BASE}:{path}"], cwd=REPO_ROOT, capture_output=True, check=False
+        )
+        if base.returncode != 0:
+            continue
+        old = _version(json.loads(base.stdout))
+        assert current >= (old[0], old[1] + 1), f"{rel}: {current} is not above {old}"
+        if rel in MAJOR_EXCEPTIONS:
+            assert current[0] > old[0], f"{rel} takes a major version (FR-044)"
