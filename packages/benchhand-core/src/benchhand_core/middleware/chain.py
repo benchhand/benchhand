@@ -125,6 +125,9 @@ class ChainSlots:
     providers: ProviderHost | None = field(default=None, kw_only=True)
     """The provider host the provenance step asks for each provider a body reported (spec 010, FR-066). None
     registers no provider, so the stamp's provider list stays empty."""
+    enabled_flags: frozenset[str] = field(default=frozenset(), kw_only=True)
+    """The flags the edge turned on for the run, which each call's ``CallFacts`` carries to its body;
+    ``build_chain`` sets them from its ``enabled_flags``."""
 
 
 class ChainSteps(NamedTuple):
@@ -198,14 +201,17 @@ class Chain:
         self._arguments: ArgumentBounds = slots.arguments
         self._store = slots.store
         self._result_bound = slots.result_bound
+        self._enabled_flags = slots.enabled_flags
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
         }
         self._steps = steps
 
-        def make_job_finaliser(start: CallState, report: ToolReport | None) -> ResultFinaliser:
+        def make_job_finaliser(
+            start: CallState, report: ToolReport | None, success_report: bool
+        ) -> ResultFinaliser:
             # A closure, not a bound method: a deep copy of the call shares it and copies no chain.
-            return ChainResultFinaliser(start, self._finalise_pass, report)
+            return ChainResultFinaliser(start, self._finalise_pass, report, success_report=success_report)
 
         self._make_job_finaliser = make_job_finaliser
 
@@ -220,7 +226,11 @@ class Chain:
         an object the caller, the registry or a step keeps."""
         started = time.monotonic()
         dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface, self._arguments)
-        facts = CallFacts(started=started, dispatch_refused=isinstance(dispatched, DispatchRefused))
+        facts = CallFacts(
+            started=started,
+            dispatch_refused=isinstance(dispatched, DispatchRefused),
+            enabled_flags=self._enabled_flags,
+        )
         tool = dispatched.tool
         if tool is None:
             # The raw name stays here: the call's state holds no name of an unknown tool (FR-066).

@@ -55,10 +55,13 @@ class JobWork(Protocol):
         """Whether the work is over, and the service may reap it. Cheap, and safe to call again."""
         ...
 
-    def settled(self) -> bool:
-        """Whether the work's outcome is decided, so a stop can't change it: a cancel the service accepts from
-        then on leaves the job its own status. True once `exited()`, and it may be true before: a provider
-        request settles at its answer, which it then writes to the job's output. Cheap, and safe to call again."""
+    def accept_cancel(self) -> bool:
+        """Accept a cancel of the work, unless its outcome is decided, in one step, so a work that settles
+        concurrently can't do so between the answer and the cancel: True when the cancel is accepted, and from then
+        on the work can't settle by itself; False when its outcome was decided, so the stop that follows leaves the
+        job its own status. It is decided once `exited()`, and may be before: a provider request settles at its
+        answer, which it then writes to the job's output, and a thread's work at its commit point. The service asks
+        it once for each cancel, before `terminate`. Cheap, and safe to call again."""
         ...
 
     def terminate(self, grace_seconds: float) -> int:

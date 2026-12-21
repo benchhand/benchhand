@@ -331,6 +331,39 @@ def test_a_manifest_that_changed_at_verification_refuses_instead_of_reading_pres
     ]
 
 
+@pytest.mark.parametrize(
+    "parts",
+    [None, {"LMP-0001": {"rev": "X2", "source_sha256": SOURCE_SHA}}],
+    ids=["outputs-verified", "no-outputs-to-verify"],
+)
+def test_a_manifest_replaced_after_the_collision_check_refuses_instead_of_listing_unclaimed_parts(
+    layout: ProjectLayout,
+    store: FilesystemObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+    parts: dict[str, Any] | None,
+) -> None:
+    folder = seal_version(layout, store, parts=parts)
+    write_label_claim(layout, "v4")
+    manifest = folder / "manifest.json"
+    checked = parts_module.check_label_collisions_reading
+
+    def checked_out_after(*args: Any, **kwargs: Any) -> Any:
+        """The collision check, then a checkout that replaces the manifest with another of the same version."""
+        found = checked(*args, **kwargs)
+        manifest.chmod(0o644)
+        manifest.write_text(json.dumps(json.loads(manifest.read_text()), indent=1), encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(parts_module, "check_label_collisions_reading", checked_out_after)
+
+    with pytest.raises(PartsRefusedError) as refused:
+        read_version_parts(layout, version="v4")
+
+    assert [(f.code, f.path) for f in refused.value.findings] == [
+        ("version.file_changed", ".benchhand/sealed/versions/v4/manifest.json")
+    ]
+
+
 def test_a_pn_reads_that_one_part_and_leaves_the_assembly_outputs_out(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
