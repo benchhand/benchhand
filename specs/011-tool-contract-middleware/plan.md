@@ -426,7 +426,7 @@ The owner approved the analysis on 2026-11-28. How each finding lands in the des
 
 | Finding | Design | Where |
 | --- | --- | --- |
-| C1 | `tests/test_call_path_imports.py` walks the edge packages' imports and fails on a direct tool-body import; `record migrate` is the listed exception | B2; FR-060 |
+| C1 | `tests/test_call_path_imports.py` walks the edge packages' imports and fails on a direct tool-body import; no exception for `record migrate`, which imports no tool body (bhn-nwazt) | B2; FR-060 |
 | C2 | the failure table in `chain.py`, one test per row | B2; FR-061 |
 | C3 | spec 004's `ResultFinaliser.finalise(finished) -> bytes`, built per start with the starting call's context, digest and tool report | B3; FR-062; research R11; [The finaliser seam](#the-finaliser-seam-with-spec-004) |
 | C4 | `bounding.py` sits between outbound provenance and outbound validation; the seam test waits on spec 008's B6 | B2, B3; FR-063; research R17 |
