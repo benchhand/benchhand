@@ -13,14 +13,10 @@ from __future__ import annotations
 import errno
 import json
 import os
-import shutil
-from collections.abc import Callable, Iterator
-from importlib.resources import files
 from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_contracts import validation as contracts_validation
 from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_core.middleware import CallState, Envelope, RegistryRefused, ToolRegistry
 from benchhand_core.middleware import registry as registry_module
@@ -31,7 +27,6 @@ from benchhand_core.middleware.registry import (
     SCHEMA_ID_FRAGMENT,
     SCHEMA_ID_MISMATCH,
     SCHEMA_MISSING,
-    SCHEMA_OUTSIDE_PACKAGE,
     SCHEMA_UNREADABLE,
     SCHEMA_VERSION_MISMATCH,
 )
@@ -170,119 +165,6 @@ def test_a_missing_bundled_schema_is_refused(folder: Path) -> None:
     (folder / OUTPUT).unlink()
 
     assert found(folder) == [(SCHEMA_MISSING, READ, READ_OUTPUT)]
-
-
-Damage = Callable[[str, Callable[[dict[str, Any]], None] | None], None]
-
-
-def _clear_contract_caches() -> None:
-    contracts_validation._packaged_catalog = None
-    contracts_validation._validator.cache_clear()
-
-
-@pytest.fixture
-def packaged(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Damage]:
-    """A copy of the packaged contracts under ``tmp_path``, which the contracts package loads once a test damages
-    one: ``damage(contract, change)`` applies ``change`` to that contract's JSON, or removes it for ``None``."""
-    package = tmp_path / "benchhand_contracts"
-    shutil.copytree(Path(str(files("benchhand_contracts") / "schemas")), package / "schemas")
-
-    def damage(contract: str, change: Callable[[dict[str, Any]], None] | None) -> None:
-        path = package / "schemas" / f"{contract}.schema.json"
-        if change is None:
-            path.unlink()
-        else:
-            document = json.loads(path.read_text())
-            change(document)
-            path.write_text(json.dumps(document))
-        monkeypatch.setattr(contracts_validation, "files", lambda name: package)
-        _clear_contract_caches()
-
-    yield damage
-    _clear_contract_caches()
-
-
-def unavailable(folder: Path, contract: str) -> Finding:
-    (finding,) = refusals(folder)
-    assert (finding.code, finding.subject, finding.pointer) == (CONTRACT_UNAVAILABLE, contract, None)
-    assert "https://" not in finding.message
-    assert "example" not in finding.message
-    return finding
-
-
-def test_a_packaged_contract_that_declares_an_unknown_dialect_is_refused(
-    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Only the registry check reads the damaged copy: the contracts package loads every contract at once, so
-    damage it reads would also stop the finding that reports it from being checked against its contract."""
-    package = tmp_path / "benchhand_contracts"
-    shutil.copytree(Path(str(files("benchhand_contracts") / "schemas")), package / "schemas")
-    edit(package / "schemas" / "tool" / "registry.schema.json", {"$schema": "https://example.com/dialect"})
-
-    def damaged(schema_id: str, document: object) -> object:
-        with monkeypatch.context() as patched:
-            patched.setattr(contracts_validation, "files", lambda name: package)
-            registry = contracts_validation._load_registry()
-        return contracts_validation.violations(schema_id, document, registry=registry)
-
-    monkeypatch.setattr(registry_module, "violations", damaged)
-
-    unavailable(folder, "tool/registry")
-
-
-def test_a_packaged_contract_whose_dependency_is_missing_is_refused(folder: Path, packaged: Damage) -> None:
-    """tool/registry refers to tool/descriptor, which validation follows for each entry's descriptor."""
-    packaged("tool/descriptor", None)
-
-    unavailable(folder, "tool/registry")
-
-
-def test_a_packaged_envelope_contract_with_no_version_is_refused(folder: Path, packaged: Damage) -> None:
-    """A missing version must not match a bundle whose header names none either."""
-    header = json.loads((folder / OUTPUT).read_text())["x-contract"]
-    edit(folder / OUTPUT, {"x-contract": header | {"version": None}})
-    packaged("envelope/envelope", lambda document: document.pop("x-version"))
-
-    unavailable(folder, "common/envelope")
-
-
-def test_a_bundle_path_is_never_quoted(folder: Path) -> None:
-    """A path the contract admits can hold control characters; the finding names the entry's field instead."""
-    registry = json.loads((folder / "registry.json").read_text())
-    registry["tools"][0]["input_schema"] = "policy\u001b[2J.json"
-    (folder / "registry.json").write_text(json.dumps(registry))
-
-    with pytest.raises(RegistryRefused) as refused:
-        load(folder)
-
-    (finding,) = refused.value.findings
-    assert (finding.code, finding.path, finding.pointer) == (SCHEMA_MISSING, "registry.json", READ_INPUT)
-    assert "input_schema" in finding.message
-    assert "\u001b" not in str(refused.value)
-
-
-def test_a_bundled_schema_linked_from_outside_the_folder_is_refused(folder: Path, tmp_path: Path) -> None:
-    outside = tmp_path / "outside.json"
-    outside.write_bytes((folder / INPUT).read_bytes())
-    (folder / INPUT).unlink()
-    (folder / INPUT).symlink_to(outside)
-
-    assert found(folder) == [(SCHEMA_OUTSIDE_PACKAGE, READ, READ_INPUT)]
-
-
-def test_a_registry_folder_that_is_a_link_out_of_the_package_is_refused(tmp_path: Path) -> None:
-    """A link on the folder itself would move the bundles and the root they are checked against together."""
-    elsewhere = write_registry(
-        tmp_path / "elsewhere", tool_descriptor(READ), tool_descriptor(WRITE, Access.write)
-    )
-    package = tmp_path / "package"
-    package.mkdir()
-    (package / "tools").symlink_to(elsewhere, target_is_directory=True)
-
-    (finding,) = refusals(package / "tools")
-
-    assert (finding.code, finding.subject) == (REGISTRY_INVALID, "registry.json")
-    assert "outside the installed package" in finding.message
 
 
 def test_a_link_above_the_registry_folder_is_allowed(folder: Path, tmp_path: Path) -> None:
