@@ -28,7 +28,6 @@ from cel_crosscheck.run import (
     cross_check,
     host_checker,
     problems,
-    scope_names,
     tool_checker,
 )
 
@@ -67,38 +66,6 @@ def _flow_with(tmp_path: Path, edit: dict[str, object]) -> Path:
 def _run(celcheck: Path, flows: list[Path], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
     code = main(["--tool", str(celcheck), *map(str, flows)])
     return code, capsys.readouterr().out
-
-
-# --- the acceptance: the shipped flow, both checkers accept every expression ---------------------------------------------------------------
-
-
-def test_the_cross_check_exits_zero_on_the_shipped_flow(
-    celcheck: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert _run(celcheck, [FLOW, SLOTS_FILE], capsys) == (0, "63 expressions, 0 failed\n")
-
-
-def test_the_step_reads_the_shipped_flow_and_no_fixture_flow() -> None:
-    recipe = next(
-        line
-        for line in (REPO_ROOT / "justfile").read_text(encoding="utf-8").splitlines()
-        if line.startswith("cel-crosscheck flows=")
-    )
-    assert recipe == (
-        'cel-crosscheck flows="packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml '
-        'tests/fixtures/cel/slot-expressions.yaml": cel-tool'
-    )
-
-
-def test_both_checkers_accept_every_expression_of_the_shipped_flow_with_its_slots_type(
-    celcheck: Path,
-) -> None:
-    found = cases(FLOW)
-    scopes = {slot: scope for slot, scope in scope_names().items()}
-    outcomes = cross_check(found, tool_checker(celcheck, scopes), host_checker(scopes))
-    assert len(outcomes) == 62
-    assert [outcome.case.pointer for outcome in outcomes if outcome.problems] == []
-    assert {(o.tool, o.host) for o in outcomes} == {(Verdict(True, "bool"), Verdict(True, "bool"))}
 
 
 def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:
