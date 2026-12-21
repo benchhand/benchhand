@@ -104,34 +104,34 @@ The prototype keeps its decision tables in Python (`fail_fast.py`, `process_chec
 
 ## Requirements
 
-- **REQ-1.** Each rule scope names the variables a rule sees, each pointing at one node of a published schema, and may omit fields; a rule that reads an omitted field fails the check. Source: `docs/adr/0020-cel-rule-pipeline.md:55`. How a scope is declared, a TypeSpec marker or a scope file, is open (`user-bundle-location`, `docs/adr/0020-cel-rule-pipeline.md:236`).
-- **REQ-2.** The generator refuses a scope that reaches a node with more than one shape, and reports the path and the reason. That covers a shaped `oneOf` or `anyOf`, a shape-merging `allOf`, an untyped node, an unsealed object, a map of lists, a nullable message and a field named with a CEL reserved word. No reachable path is typed `dyn`. Source: `docs/adr/0020-cel-rule-pipeline.md:57-67`.
-- **REQ-3.** The generator maps JSON Schema to proto3 and CEL by the table of `docs/adr/0020-cel-rule-pipeline.md:69-77`.
-- **REQ-4.** For each scope, `contracts_gen` generates a FileDescriptorSet and an environment profile manifest, under the drift check, and nobody writes them by hand. The manifest holds the fields of `docs/adr/0020-cel-rule-pipeline.md:34-39`, with `cross_type_numeric_comparisons` and `homogeneous_aggregate_literals` both `false`. Source: `docs/design-plan.md:554`.
-- **REQ-5.** The profile digest is the SHA-256 of the manifest's RFC 8785 canonical JSON. The generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 in either sign. Source: `docs/adr/0020-cel-rule-pipeline.md:47-49`.
-- **REQ-6.** A committed JCS test vector holds a manifest, its canonical bytes and its digest. The cel-go tool and the host each reproduce it byte for byte in CI. Source: `docs/design-plan.md:555`, `docs/adr/0020-cel-rule-pipeline.md:51`.
-- **REQ-7.** `contracts/` holds the profile-manifest and rules-bundle contracts. A bundle's identity is the profile digest, the checker, and the SHA-256 of each entry's payload. Each entry also carries the rule list's path, its output type and its source SHA-256. Source: `docs/design-plan.md:556`, `docs/adr/0020-cel-rule-pipeline.md:130-136`. The bundle contract names the path and file name of a project's bundle and of a provider package's bundle, next to the sources each covers. Phase 2 picks them with the bundle contract (`docs/adr/0020-cel-rule-pipeline.md:235`).
-- **REQ-8.** `tools/celcheck/` is a Go module pinned to one `cel.dev/cel-go` version and its matching `policy` module. It verifies the descriptor-set bytes against the manifest before it builds an environment, and refuses a mismatch. Source: `docs/adr/0020-cel-rule-pipeline.md:128`, `docs/design-plan.md:559`.
-- **REQ-9.** The tool compiles a rule list only in the restricted profile. It refuses `variables`, `aggregate`, a nested `rule`, `imports` and every other excluded field before the policy compiler runs. It refuses an output type other than the kind's slot type, and a list in which only some choices have an `explanation`. It compiles explanations as a second checked expression and refuses one whose type isn't `string`. Source: `docs/adr/0020-cel-rule-pipeline.md:104-124`, `docs/contract/flow.md#rule-lists`, `docs/phases/phase-0-1.md:126`.
-- **REQ-10.** CI compiles `flow/*.celpolicy` into the rules bundle and fails when a shipped entry is stale. Source: `docs/design-plan.md:557`, `docs/adr/0020-cel-rule-pipeline.md:140`.
-- **REQ-11.** The host checks standalone expressions and evaluates every rule with `cel-expr-python`, behind one adapter with the operations `load`, `check`, `program`, `eval` and `identity`. A rule whose evaluation fails gives a finding with UNKNOWN coverage, never a pass. Source: `docs/design-plan.md:164`, `docs/adr/0020-cel-rule-pipeline.md:168`.
-- **REQ-12.** At load the host runs the six checks of `docs/adr/0020-cel-rule-pipeline.md:145-150`. A refusal stops the load and names the file and `benchhand rules compile`. After the checks, the host evaluates each checked expression without checking it again. Source: `docs/adr/0020-cel-rule-pipeline.md:152`, `docs/design-plan.md:558`.
-- **REQ-13.** Each adapter refuses, at load, an extension version outside its own inventory and a manifest option it can't set, and each refuses descriptor-set bytes whose SHA-256 differs from the manifest's. A profile enables an extension only at a version that both engines implement. Source: `docs/adr/0020-cel-rule-pipeline.md:41`, `docs/adr/0020-cel-rule-pipeline.md:43`, `docs/adr/0020-cel-rule-pipeline.md:188`.
-- **REQ-14.** The loader's presence lint flags a bare read of an optional or nullable field outside a `has()` guard, and a `has()` on a required scalar. Source: `docs/adr/0020-cel-rule-pipeline.md:100`, `docs/adr/0020-cel-rule-pipeline.md:239`.
-- **REQ-15.** `flow/` holds one list of each kind: `checks_by_iteration`, `dispatch`, `fidelity` and `rigor`, each with the output type and the last choice of `docs/contract/flow.md#rule-lists`. Every list but dispatch ends with an explicit default of its output type. The lists carry the prototype's tables, as the fixture at `tests/fixtures/flow/prototype-412b5d9/` writes them. Source: `docs/design-plan.md:154-160`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, `docs/contract/flow.md#approval-scope`.
-- **REQ-16.** The dispatch list's last choice gives `"unknown"`, which the host records as UNKNOWN coverage and never as a pass (RULE-05). Source: `docs/design-plan.md:156`.
-- **REQ-17.** The first profile enables the `strings` extension only, as the research's gate-guard profile did. **Proposal** for the owner: `docs/adr/0020-cel-rule-pipeline.md:237` leaves the list to the first rule lists.
-- **REQ-18.** In CI, each engine passes the supported-profile cases of its role, for every profile. Both checkers of record check every standalone expression that benchhand ships. CI fails when they disagree on whether an expression checks, or on its output type. Source: `docs/design-plan.md:560`, `docs/adr/0020-cel-rule-pipeline.md:173-191`.
-- **REQ-19.** When the matching choice of a list has an explanation, the host evaluates the explanation's checked expression on the same activation as the output's, and the finding's text is the explanation's result. Source: `docs/adr/0020-cel-rule-pipeline.md:120`.
+- **REQ-1.** Each rule scope names the variables a rule sees, each pointing at one node of a published schema, and may omit fields; a rule that reads an omitted field fails the check. Source: `docs/adr/0020-cel-rule-pipeline.md#structural-scopes`. How a scope is declared, a TypeSpec marker or a scope file, is open (`user-bundle-location`).
+- **REQ-2.** The generator refuses a scope that reaches a node with more than one shape, and reports the path and the reason. That covers a shaped `oneOf` or `anyOf`, a shape-merging `allOf`, an untyped node, an unsealed object, a map of lists, a nullable message and a field named with a CEL reserved word. No reachable path is typed `dyn`. Source: `docs/adr/0020-cel-rule-pipeline.md#structural-scopes`.
+- **REQ-3.** The generator maps JSON Schema to proto3 and CEL by the table of `docs/adr/0020-cel-rule-pipeline.md#structural-scopes`.
+- **REQ-4.** For each scope, `contracts_gen` generates a FileDescriptorSet and an environment profile manifest, under the drift check, and nobody writes them by hand. The manifest holds the fields of `docs/adr/0020-cel-rule-pipeline.md#the-environment-profile-manifest`, with `cross_type_numeric_comparisons` and `homogeneous_aggregate_literals` both `false`. Source: `docs/design-plan.md`.
+- **REQ-5.** The profile digest is the SHA-256 of the manifest's RFC 8785 canonical JSON. The generator refuses a manifest with a float, a non-ASCII string or an integer beyond 2^53 in either sign. Source: `docs/adr/0020-cel-rule-pipeline.md#the-jcs-digest`.
+- **REQ-6.** A committed JCS test vector holds a manifest, its canonical bytes and its digest. The cel-go tool and the host each reproduce it byte for byte in CI. Source: `docs/design-plan.md`, `docs/adr/0020-cel-rule-pipeline.md#the-jcs-digest`.
+- **REQ-7.** `contracts/` holds the profile-manifest and rules-bundle contracts. A bundle's identity is the profile digest, the checker, and the SHA-256 of each entry's payload. Each entry also carries the rule list's path, its output type and its source SHA-256. Source: `docs/design-plan.md`, `docs/adr/0020-cel-rule-pipeline.md#compilation-and-the-rules-bundle`. The bundle contract names the path and file name of a project's bundle and of a provider package's bundle, next to the sources each covers. Phase 2 picks them with the bundle contract (`docs/adr/0020-cel-rule-pipeline.md`).
+- **REQ-8.** `tools/celcheck/` is a Go module pinned to one `cel.dev/cel-go` version and its matching `policy` module. It verifies the descriptor-set bytes against the manifest before it builds an environment, and refuses a mismatch. Source: `docs/adr/0020-cel-rule-pipeline.md`, `docs/design-plan.md`.
+- **REQ-9.** The tool compiles a rule list only in the restricted profile. It refuses `variables`, `aggregate`, a nested `rule`, `imports` and every other excluded field before the policy compiler runs. It refuses an output type other than the kind's slot type, and a list in which only some choices have an `explanation`. It compiles explanations as a second checked expression and refuses one whose type isn't `string`. Source: `docs/adr/0020-cel-rule-pipeline.md#the-restricted-cel-policy-profile`, `docs/contract/flow.md#rule-lists`, `docs/phases/phase-0-1.md`.
+- **REQ-10.** CI compiles `flow/*.celpolicy` into the rules bundle and fails when a shipped entry is stale. Source: `docs/design-plan.md#steps-phased`, `docs/adr/0020-cel-rule-pipeline.md#compilation-and-the-rules-bundle`.
+- **REQ-11.** The host checks standalone expressions and evaluates every rule with `cel-expr-python`, behind one adapter with the operations `load`, `check`, `program`, `eval` and `identity`. A rule whose evaluation fails gives a finding with UNKNOWN coverage, never a pass. Source: `docs/design-plan.md#5-flow-engine-and-rules-d14`, `docs/adr/0020-cel-rule-pipeline.md`.
+- **REQ-12.** At load the host runs the six checks of `docs/adr/0020-cel-rule-pipeline.md#compilation-and-the-rules-bundle`. A refusal stops the load and names the file and `benchhand rules compile`. After the checks, the host evaluates each checked expression without checking it again. Source: `docs/adr/0020-cel-rule-pipeline.md#compilation-and-the-rules-bundle`, `docs/design-plan.md`.
+- **REQ-13.** Each adapter refuses, at load, an extension version outside its own inventory and a manifest option it can't set, and each refuses descriptor-set bytes whose SHA-256 differs from the manifest's. A profile enables an extension only at a version that both engines implement. Source: `docs/adr/0020-cel-rule-pipeline.md#the-environment-profile-manifest`, `docs/adr/0020-cel-rule-pipeline.md#the-supported-profile-gate`.
+- **REQ-14.** The loader's presence lint flags a bare read of an optional or nullable field outside a `has()` guard, and a `has()` on a required scalar. Source: `docs/adr/0020-cel-rule-pipeline.md#presence-semantics`.
+- **REQ-15.** `flow/` holds one list of each kind: `checks_by_iteration`, `dispatch`, `fidelity` and `rigor`, each with the output type and the last choice of `docs/contract/flow.md#rule-lists`. Every list but dispatch ends with an explicit default of its output type. The lists carry the prototype's tables, as the fixture at `tests/fixtures/flow/prototype-412b5d9/` writes them. Source: `docs/design-plan.md#5-flow-engine-and-rules-d14`, `docs/contract/flow.md`.
+- **REQ-16.** The dispatch list's last choice gives `"unknown"`, which the host records as UNKNOWN coverage and never as a pass (RULE-05). Source: `docs/design-plan.md#5-flow-engine-and-rules-d14`.
+- **REQ-17.** The first profile enables the `strings` extension only, as the research's gate-guard profile did. **Proposal** for the owner: `docs/adr/0020-cel-rule-pipeline.md` leaves the list to the first rule lists.
+- **REQ-18.** In CI, each engine passes the supported-profile cases of its role, for every profile. Both checkers of record check every standalone expression that benchhand ships. CI fails when they disagree on whether an expression checks, or on its output type. Source: `docs/design-plan.md`, `docs/adr/0020-cel-rule-pipeline.md#the-supported-profile-gate`.
+- **REQ-19.** When the matching choice of a list has an explanation, the host evaluates the explanation's checked expression on the same activation as the output's, and the finding's text is the explanation's result. Source: `docs/adr/0020-cel-rule-pipeline.md`.
 
 ## Interfaces
 
 - **MCP tools:** none. The catalogue records the capability as load-time machinery.
-- **CLI:** none here. `benchhand rules compile` and the `benchhand-celcheck` platform wheel are Phase 3 (`docs/adr/0020-cel-rule-pipeline.md:203`).
+- **CLI:** none here. `benchhand rules compile` and the `benchhand-celcheck` platform wheel are Phase 3 (`docs/adr/0020-cel-rule-pipeline.md#consequences`).
 - **Contracts:**
   - new: the environment profile manifest and the rules bundle (CP-2), each at `0.1.0` and provisional. Their names in `contracts/` follow the scope decision of CP-1, and the bundle contract names where a project's and a provider's bundle live;
   - read: `common/cel` and `flow/rules`, unchanged.
-- **Provider methods:** none. A policy provider ships rule lists as data (`docs/contract/policy.md:23-26`). The flow engine spec merges them.
+- **Provider methods:** none. A policy provider ships rule lists as data (`docs/contract/policy.md#provider-contributions`). The flow engine spec merges them.
 - **Code:** `tools/gen/contracts_gen` (the scope check, the descriptor set, the manifest and the env YAML), `tools/celcheck/` (Go), and the adapter in `packages/benchhand-core`.
 
 ## Issue register
@@ -146,17 +146,17 @@ No Phase 2 register entry is closed here. The one joined entry is deferred:
 
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
-| `fail_fast.py` `plan`, the scope matrix | `docs/architecture/prototype-inventory.md:2313` | `flow/checks-by-iteration.celpolicy` | `reference/skills/cad-record/tests/test_fail_fast.py:93`, `reference/skills/cad-record/tests/test_fail_fast.py:103` |
-| `process_checks/dispatch.py` `handler_for` | `docs/architecture/prototype-inventory.md:437` | `flow/dispatch.celpolicy` | `reference/skills/cad-design/tests/test_process_checks.py:862` |
-| `process_checks/dispatch.py` `coverage_gap` | `docs/architecture/prototype-inventory.md:438` | the dispatch list's `"unknown"` | `reference/skills/cad-design/tests/test_process_checks.py:862` |
+| `fail_fast.py` `plan`, the scope matrix | `docs/architecture/prototype-inventory.md` | `flow/checks-by-iteration.celpolicy` | `reference/skills/cad-record/tests/test_fail_fast.py#Planning.test_a_scope_runs_its_r_steps_and_its_c_steps_only_when_stale_in_fail_fast_order`, `reference/skills/cad-record/tests/test_fail_fast.py#Planning.test_a_step_that_does_not_apply_is_skipped_with_its_reason` |
+| `process_checks/dispatch.py` `handler_for` | `docs/architecture/prototype-inventory.md#cad-design` | `flow/dispatch.celpolicy` | `reference/skills/cad-design/tests/test_process_checks.py` |
+| `process_checks/dispatch.py` `coverage_gap` | `docs/architecture/prototype-inventory.md#cad-design` | the dispatch list's `"unknown"` | `reference/skills/cad-design/tests/test_process_checks.py#CoverageGapTests.test_an_unsupported_process_is_an_unknown_coverage_gap` |
 
-`fail_fast.py`'s run itself, `status_of` and the producers it starts and stops (`docs/architecture/prototype-inventory.md:2314`), stays with check orchestration.
+`fail_fast.py`'s run itself, `status_of` and the producers it starts and stops (`docs/architecture/prototype-inventory.md`), stays with check orchestration.
 
 ## Non-goals
 
-- `benchhand rules compile` and the platform wheel: Phase 3. Publishing the wheel: Phase 7 (`docs/adr/0020-cel-rule-pipeline.md:203`).
-- The enum lint, which isn't decided (`docs/adr/0020-cel-rule-pipeline.md:238`), and a fallback evaluator (`docs/adr/0020-cel-rule-pipeline.md:240`).
-- Cost budgets, collection bounds and a runtime limit, which the plan defers (`docs/design-plan.md:171`).
+- `benchhand rules compile` and the platform wheel: Phase 3. Publishing the wheel: Phase 7 (`docs/adr/0020-cel-rule-pipeline.md#consequences`).
+- The enum lint and a fallback evaluator, neither of which is decided (`docs/adr/0020-cel-rule-pipeline.md`).
+- Cost budgets, collection bounds and a runtime limit, which the plan defers (`docs/design-plan.md`).
 - Merging providers' lists and evaluating lists in the flow: the [flow engine spec](flow-engine.md).
 
 ## Open questions
@@ -269,7 +269,7 @@ Size M. After CP-8 and CP-9.
 
 **Scope.** Write `flow/checks-by-iteration.celpolicy`, `flow/dispatch.celpolicy`, `flow/fidelity.celpolicy` and `flow/rigor.celpolicy` from the fixture's lists, and compile them into the shipped bundle. Add the CI step that recompiles and fails on a stale entry.
 
-**Acceptance.** Ported cases of `reference/skills/cad-record/tests/test_fail_fast.py:93-103` evaluate through the bundle: a commit iteration at `parts` gives the form check and the changed-only check, in order. A dispatch case with no handler gives `"unknown"`. A CI test edits one list without recompiling and expects the stale-entry failure.
+**Acceptance.** Ported cases of `reference/skills/cad-record/tests/test_fail_fast.py` evaluate through the bundle: a commit iteration at `parts` gives the form check and the changed-only check, in order. A dispatch case with no handler gives `"unknown"`. A CI test edits one list without recompiling and expects the stale-entry failure.
 
 ### CP-12: Both checkers of record on every shipped expression in CI
 
@@ -289,4 +289,4 @@ Size L. After CP-9 and CP-10.
 - the refusal and tampered-bundle cases;
 - the cel-spec simple tests, against a committed failure baseline.
 
-**Acceptance.** The CI job fails when an engine regresses on a case of its role, or on a cel-spec test outside the baseline. The explanation cases of `docs/adr/0020-cel-rule-pipeline.md:191` run on both engines.
+**Acceptance.** The CI job fails when an engine regresses on a case of its role, or on a cel-spec test outside the baseline. The explanation cases of `docs/adr/0020-cel-rule-pipeline.md` run on both engines.

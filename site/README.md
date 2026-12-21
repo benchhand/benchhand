@@ -45,7 +45,7 @@ Such a build identifies the schemas without locating them. The JSON Schemas page
 
 ## Workflows
 
-- `docs-site` runs on pull requests that touch the site, `docs/`, `contracts/`, the generator, or the packages whose schemas, Python API and CLI the site documents. It runs `just contracts-drift` and fails when the committed generated files differ from a fresh run, then builds the site with the links validator and runs `pnpm test`. A run by hand also deploys to Pages.
+- `docs-site` runs on pull requests, and on pushes to `main`, that touch the site, `docs/`, `contracts/`, the generator, or the packages whose schemas, Python API and CLI the site documents. It runs `just contracts-drift` and fails when the committed generated files differ from a fresh run, then builds the site with the links validator and runs `pnpm test`. A pull request only builds and tests. A push to `main` or a run by hand also deploys to Pages.
 - `release-docs` runs when a release is published and when a `v*` tag is pushed. Both run `just contracts-drift` on the tagged commit, regenerate the generated docs and build the site; a tag push stops there. A published release then
   - deploys the site to Pages, but only when its tag is the highest stable `vX.Y.Z` tag at that moment. The job checks this through the GitHub API inside the shared `pages` concurrency group, and a backport, an older release or a prerelease skips the deploy and says why in the job summary;
   - checks that the release carries `benchhand-schemas-<tag>.tar.gz` and that it matches `SCHEMAS-SHA256SUMS`. `release-candidate` attached both to the unpublished release, so this job only reads the release and fails when they are missing (docs/release/candidates.md, "The order of the assets").

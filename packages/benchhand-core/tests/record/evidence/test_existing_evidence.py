@@ -235,11 +235,11 @@ def test_an_id_with_a_record_decided_row_never_resolves_a_critical_finding(
     sha = mounted(lamp_arm, carried=("interface",))
     bundle = write_packet(lamp_arm, "interface", packet(lamp_arm, {FIT: "fail"}, findings=[OPEN_FIT]), sha)
     rows = {
-        "decided": decided_row(lamp_arm, sha),
-        "unexpected": ledger_entry(lamp_arm, sha, id="EV-901", obligation=NAMED),
-        "readback": ledger_entry(lamp_arm, sha, id="EV-901"),
+        "decided": lambda: decided_row(lamp_arm, sha),
+        "unexpected": lambda: ledger_entry(lamp_arm, sha, id="EV-901", obligation=NAMED),
+        "readback": lambda: ledger_entry(lamp_arm, sha, id="EV-901"),
     }
-    write_ledger(lamp_arm, *(rows[name] for name in ledger))
+    write_ledger(lamp_arm, *(rows[name]() for name in ledger))
     disposition = {
         "finding": "fit_open",
         "producer": {
@@ -483,9 +483,15 @@ def test_a_changed_range_stales_geometry_and_interface_evidence_but_not_the_rows
     subject = {"PN": MOUNT}
     configuration = {"version": "v1", "manifest_sha256": version_sha}
     entry = ledger_entry(
-        lamp_arm, version_sha, id="EV-902", obligation=POLICY, subject=subject, configuration=configuration
+        lamp_arm,
+        version_sha,
+        id="EV-902",
+        obligation=POLICY,
+        subject=subject,
+        configuration=configuration,
+        fingerprints=current_fingerprints(lamp_arm, subject),
     )
-    write_ledger(lamp_arm, {**entry, "fingerprints": current_fingerprints(lamp_arm, subject)})
+    write_ledger(lamp_arm, entry)
     found = assessed(lamp_arm)
     assert (found[FIT]["result"], found[POLICY]["result"]) == ("pass", "pass")
     before = fingerprints(lamp_arm)

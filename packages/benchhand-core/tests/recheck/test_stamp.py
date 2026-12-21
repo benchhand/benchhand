@@ -108,9 +108,6 @@ from recheck_support import (
     make_project as _project,
 )
 from recheck_support import (
-    make_sealed_project as _make_sealed_project,
-)
-from recheck_support import (
     returning as _returning,
 )
 from recheck_support import (
@@ -164,14 +161,6 @@ def _staged_paths(root: Path) -> list[str]:
 
 _SEALED_MANIFEST = "hw/versions/v1/manifest.json"
 _SEALED_PRODUCT = "hw/versions/v1/record/product.yaml"
-
-
-@pytest.fixture
-def sealed_project(tmp_path: Path, template_design: Path) -> Path:
-    """The template record committed at ground, then staged: the advance to intent with the use case confirmed
-    and no open question material, v1 built under hw/, and the approved ground gate decision of v1's default
-    assessment."""
-    return _make_sealed_project(tmp_path, template_design)
 
 
 def _default_stamp(root: Path) -> RecheckStamp | Finding:
