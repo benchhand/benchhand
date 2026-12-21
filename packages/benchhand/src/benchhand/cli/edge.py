@@ -123,9 +123,10 @@ PROJECT_REQUIRED = "cli.project_required"
 REGISTRY_UNREADABLE = "the tool registry can't be read"
 """Fixed text of an edge failure to read the tool registry; an OS error adds only its errno name."""
 PROVIDER_AUTHORITY = frozenset({RULES_COMPILE})
-"""The tools whose call outside a project needs the provider authority a discovery of the run's settings gives:
-``rules.compile``, which may write beside a policy provider's lists (spec 009, FR-043). Outside a project no other
-call runs that discovery, so none reads a provider manifest it neither needs nor reports (``Edge.provider_roots``)."""
+"""The tools whose call may need the provider authority a discovery of the run's settings gives: ``rules.compile``,
+which may write beside a policy provider's lists (spec 009, FR-043). Such a call runs that discovery only when its
+classification needs it, inside a project or outside one, and outside a project no other call runs it, so none reads a
+provider manifest it neither needs nor reports (``Edge.provider_authority``)."""
 CONFIG_REPORTERS = frozenset({("doctor",)})
 """The commands that report a configuration finding themselves, as a failed check (FR-063, FR-073, FR-076), each by
 its command path: the names the parser resolved, root excluded. Every other command is refused when a file that
@@ -277,11 +278,12 @@ class EdgeInputs:
     each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
     policy_folders: PolicyFolders = lambda _call: ()
     """The folder of each policy provider the host discovers for a call, the only provider folders ``rules
-    compile`` may write a bundle in (spec 009, FR-043): the run's one discovery, run when the body asks, inside or
-    outside a project, gives them, and the call's ``provider`` root, the provider package folders it verified, in
-    which alone it reads an entry point's manifest. A folder that is or holds a site-packages folder it searches is
-    none. Each file it and the loader read goes into the call's stamp first, or the call is
-    refused (``_policy_folders``)."""
+    compile`` may write a bundle in (spec 009, FR-043): the run's one discovery, inside or outside a project, gives
+    them, and the call's ``provider`` root, the provider package folders it verified, in which alone it reads an entry
+    point's manifest. It gives them only for a call the edge classified as needing a provider's authority
+    (``Edge.authorized``), and no folder, with no discovery, for any other. A folder that is or holds a
+    site-packages folder it searches is none. Each file it and the loader read goes into the call's stamp first, or
+    the call is refused (``_policy_folders``)."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -344,28 +346,40 @@ class Edge:
     """One id for every call of this run."""
     discovered: Callable[[], discovery.Discovery] | None = None
     """The run's one discovery of its settings, run once when first asked, the provider host's in a project, or None.
-    Outside a project, which has no host, the provider package folders it verified are the ``provider`` root of a
-    call of a tool in ``PROVIDER_AUTHORITY``, so ``rules compile`` can stamp a registered policy provider's manifest
-    and lists outside a project too, and the same discovery decides its policy folders (spec 009, FR-043, FR-058)."""
+    The provider package folders it verified are the ``provider`` root of a call of a tool in ``PROVIDER_AUTHORITY``
+    that needs a provider's authority (``provider_authority``), inside a project or outside one, so ``rules compile``
+    can stamp a registered policy provider's manifest and lists, and the same discovery decides its policy folders
+    (spec 009, FR-043, FR-058)."""
+    authorized: set[str] = field(default_factory=set)
+    """The call id of each call of this run that ``provider_authority`` classified as needing a policy provider's
+    authority, which the run's ``policy_folders`` reads: it discovers and reports for such a call alone, and gives
+    any other no folder, so the body's discovery is the edge's one classification (spec 009, FR-058)."""
 
-    def provider_roots(
+    def provider_authority(
         self, tool: str | None = None, surface: Surface = Surface.cli, arguments: bytes | None = None
-    ) -> tuple[Path, ...]:
-        """The folders of the ``provider`` root of a call of ``tool``: the provider package folders the run's host
-        discovered and verified (``ProviderHost.input_roots``), the folders its files are placed under. Outside a
-        project, which has no host, those of ``discovered`` for a tool in ``PROVIDER_AUTHORITY`` that ``surface``
-        offers and whose ``arguments`` may need a provider's authority (``_needs_authority``), and none for any
-        other: such a call reads no provider manifest, and an admin tool asked on ``debug`` is refused before any
-        discovery runs. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
-        if self.providers is not None:
-            return self.providers.input_roots.provider
+    ) -> bool:
+        """Whether a call of ``tool`` needs a policy provider's authority, inside a project or outside one: the one
+        classification of the call that decides both whether the run's discovery runs for its ``provider`` root and
+        whether the run's ``policy_folders`` gives its body any (``authorized``). True for a tool in ``PROVIDER_AUTHORITY``
+        that ``surface`` offers and whose ``arguments`` may need it (``_needs_authority``), and False for any other:
+        such a call reads no provider manifest, and an admin tool asked on ``debug`` is refused before any
+        discovery runs (spec 009, FR-043, FR-058; spec 010, FR-074)."""
         if tool not in PROVIDER_AUTHORITY or self.discovered is None:
-            return ()
+            return False
         if tool not in self.registry.view(surface):
-            return ()
-        if arguments is not None and not self._needs_authority(arguments):
-            return ()
-        return self.discovered().packages
+            return False
+        return arguments is None or self._needs_authority(arguments)
+
+    def provider_roots(self, tool: str | None = None, authority: bool = False) -> tuple[Path, ...]:
+        """The folders of the ``provider`` root of a call of ``tool``: the provider package folders the run's
+        discovery verified (``ProviderHost.input_roots``, ``Discovery.packages``), the folders its files are placed
+        under. For a tool in ``PROVIDER_AUTHORITY`` they are given, and the discovery run, only with ``authority``,
+        the call's classification (``provider_authority``), inside a project as outside one; any other tool has a
+        project's host's, and none outside a project, which has no host. Asking runs the discovery, which starts
+        nothing (spec 010, FR-074)."""
+        if tool in PROVIDER_AUTHORITY:
+            return self.discovered().packages if authority and self.discovered is not None else ()
+        return () if self.providers is None else self.providers.input_roots.provider
 
     def _needs_authority(self, arguments: bytes) -> bool:
         """Whether ``arguments``, the raw arguments of a ``rules.compile`` call, name a root whose origin a policy
@@ -387,18 +401,23 @@ class Edge:
         self, surface: Surface = Surface.cli, tool: str | None = None, arguments: bytes | None = None
     ) -> CallContext:
         """The context of one call of ``tool`` from this run, with its own call id, on ``surface``: ``cli`` for a
-        command, and ``debug`` for ``debug call``, which calls as an MCP client does. ``tool`` decides the
-        ``provider`` root outside a project, with ``surface`` and the call's raw ``arguments`` when given
-        (``provider_roots``)."""
+        command, and ``debug`` for ``debug call``, which calls as an MCP client does. ``tool``, with ``surface`` and
+        the call's raw ``arguments`` when given, is classified once (``provider_authority``), and that one answer
+        decides the ``provider`` root, so whether the discovery runs, and whether the body gets policy folders: a
+        call that needs a provider's authority is kept in ``authorized`` by its call id."""
+        call_id = uuid.uuid4().hex
+        authority = self.provider_authority(tool, surface, arguments)
+        if authority:
+            self.authorized.add(call_id)
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
-            call_id=uuid.uuid4().hex,
+            call_id=call_id,
             benchhand_version=self.benchhand_version,
             surface=surface,
             user_config_root=self.user_config_root,
             package_roots=self.package_roots,
-            provider_roots=self.provider_roots(tool, surface, arguments),
+            provider_roots=self.provider_roots(tool, authority),
             state_dir=self.state_dir,
         )
 
@@ -609,6 +628,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
     search = _search(
         loaded, _resolved(host.builtin_dir), tuple(_resolved(each) for each in host.provider_dirs), providers
     )
+    authorized: set[str] = set()
     inputs = EdgeInputs(
         flags=decisions,
         config_files=loaded.reads,
@@ -621,7 +641,9 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         _config=loaded.config,
         session=_one_shot_session(project, given),
         providers=providers,
-        policy_folders=lambda call: _policy_folders(loaded, search, call),
+        policy_folders=lambda call: (
+            _policy_folders(loaded, search, call) if call.context.call_id in authorized else ()
+        ),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
@@ -639,6 +661,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         benchhand_version=version(APP_NAME),
         providers=providers,
         discovered=search.found,
+        authorized=authorized,
     )
 
 

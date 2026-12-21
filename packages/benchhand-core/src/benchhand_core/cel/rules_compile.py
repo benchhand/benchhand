@@ -15,21 +15,25 @@ folder of benchhand's own shipped lists, holds benchhand's lists, and one in the
 host discovered a provider's; those bundles go beside the list. A bundle carries no MAC and no per-user key
 (ADR-0026).
 
-Write authority and provenance are separate (FR-043, FR-058). The call's ``package`` and ``provider`` roots are where
-the stamp names the files read from the installed packages: ``package`` is ``benchhand_core``, the built-in providers
-and the packaged CEL profiles, and ``provider`` the provider package folders discovery verified, never a
-site-packages folder itself nor a package beside a provider's (spec 002, FR-046), so neither authorizes a write. Only
-``PACKAGED_RULES`` and the folder of a policy provider the host discovered do: one whose manifest declares the
+Write authority and provenance are separate (FR-043, FR-058). The call's ``package`` and ``provider`` roots are
+where the stamp names the files read from the installed packages: ``package`` is ``benchhand_core``, the built-in
+providers and the packaged CEL profiles, and ``provider`` the provider package folders discovery verified, never a
+site-packages folder itself nor a package beside a provider's (spec 002, FR-046), so neither authorizes a write.
+Only ``PACKAGED_RULES`` and the folder of a policy provider the host discovered do: one whose manifest declares the
 ``policy`` kind, listed in the user's settings or registered by an entry point, found by ``policy_folders``, the
-edge's discovery, only when the root is no project's and no benchhand's. A provider folder that holds a root of the
-call authorizes nothing, so a manifest placed at the top of ``site-packages``, or above it, can't open every
-distribution; a registered provider's own package folder, a folder of the ``provider`` root, is no other root's and
-still authorizes its own lists. Any other folder under a ``package`` or ``provider`` folder is
-``rules.compile.not_policy_provider``, and nothing is listed or written; a root under no folder of any root, a
-site-packages folder among them, is ``rules.compile.root_invalid``. The discovery reports what it read to the call
-first, the manifest that authorizes the folder and the settings file that lists it among them; when it can't, the
-run is refused with that finding, ``rules.compile.provider_unreported`` for a file under no root of the call and
-``rules.compile.provider_unstampable`` for one at a path the stamp can't carry, and nothing is listed or written.
+edge's discovery. The body asks for them first, before it resolves the root, and the edge answers by its one
+classification of the call (``needs_provider_authority``), the one that gave the call its ``provider`` root: a call
+that needs a provider's authority gets the folders once what the discovery read is reported, whatever the root
+resolves to by then, and any other gets none and runs no discovery, so a root that resolves into a provider's folder
+only later is authorized by none. A provider folder that holds a root of the call authorizes nothing, so a manifest
+placed at the top of ``site-packages``, or above it, can't open every distribution; a registered provider's own
+package folder, a folder of the ``provider`` root, is no other root's and still authorizes its own lists. Any other
+folder under a ``package`` or ``provider`` folder is ``rules.compile.not_policy_provider``, and nothing is listed or
+written; a root under no folder of any root, a site-packages folder among them, is ``rules.compile.root_invalid``.
+The discovery reports what it read to the call first, the manifest that authorizes the folder and the settings file
+that lists it among them; when it can't, the run is refused with that finding, ``rules.compile.provider_unreported``
+for a file under no root of the call and ``rules.compile.provider_unstampable`` for one at a path the stamp can't
+carry, and nothing is listed or written.
 
 The ``package`` and ``provider`` folders are taken as the call was given them, the paths the edge and discovery
 verified: one that is a link now, or resolves elsewhere, such as a package moved away and left behind as a link,
@@ -44,12 +48,16 @@ Either way the run has one finding and no bundle (FR-045).
 
 Every read goes through ``ToolReport.open_input`` and ``bundle``'s confined read, so a list or a link that resolves
 outside its root is refused, and the stamp names each list read and each scope's profile manifest under its root
-(FR-058). Each list must also resolve under the root that was asked for, and is read through that one resolution, so a list of a folder under
-``design/rules/`` that links to a sibling folder is ``cel.path.outside_root`` and gets no bundle (FR-069); its
-entry keeps the path from ``design/rules/``. A scope whose manifest lies under no root of the call can't be stamped, so its lists aren't compiled:
-each is ``rules.compile.manifest_unreported``. The walk follows no link to a directory: one that leaves the root is a finding, and one that stays inside
-is reached by its target. The walk has no entry, depth or list-count bound (FR-069, ADR-0026). Each list is bounded by
-spec 002's FR-048: past a bound the list has spec 002's finding and no entry, and the other lists still compile.
+(FR-058). A list whose read the stamp can't carry, one named by a valid alias that resolves to a name with a
+backslash, is ``rules.compile.list_unstampable`` and isn't compiled. Each list must also resolve under the root that
+was asked for, and is read through that one resolution, so a list of a folder under ``design/rules/`` that links to
+a sibling folder is ``cel.path.outside_root`` and gets no bundle (FR-069); its entry keeps the path from
+``design/rules/``. A profile file the report refuses, one under no root of the call, can't be stamped: the run stops
+there with ``rules.compile.manifest_unreported``, before the version check and the walk, and the profile is never
+read another way. The walk follows no link to a directory: one that leaves the root is a finding, and one that stays
+inside is reached by its target. The walk has no entry, depth or list-count bound (FR-069, ADR-0026). Each list is
+bounded by spec 002's FR-048: past a bound the list has spec 002's finding and no entry, and the other lists still
+compile.
 
 A list's kind is its file name without the suffix, one of the four kinds of ``RuleListKind``: nothing else says
 which kind a list is (spec 010's provider manifest has no field for it yet, ledger 001-M13), so any
@@ -99,6 +107,7 @@ from benchhand_core.middleware import (
     ToolReport,
 )
 from benchhand_core.middleware.containment import moved
+from benchhand_core.middleware.provenance import input_wire
 from benchhand_core.record.finding import Severity
 
 __all__ = [
@@ -118,6 +127,7 @@ MANIFEST_UNREPORTED = "rules.compile.manifest_unreported"
 NOT_POLICY_PROVIDER = "rules.compile.not_policy_provider"
 PROVIDER_UNREPORTED = "rules.compile.provider_unreported"
 PROVIDER_UNSTAMPABLE = "rules.compile.provider_unstampable"
+LIST_UNSTAMPABLE = "rules.compile.list_unstampable"
 CELCHECK_PREFIX: Final = "infra.celcheck."
 """The codes of a compile that never ran: the tool is missing or isn't of record. They end the whole run."""
 
@@ -132,12 +142,13 @@ _PROVIDER_ACTION = (
 )
 PolicyFolders = Callable[[CallState], Sequence[Path] | Finding]
 """The folders of the policy providers the host discovered for a call (``discovery.policy_folders``), once each file
-the discovery read is reported to the call, or the finding that refuses the call when one can't be."""
+the discovery read is reported to the call, or the finding that refuses the call when one can't be. The body asks it
+once, first; the edge answers by its classification of the call, and gives none, discovering nothing, for a call that
+needs no provider's authority."""
 _Folders = Callable[[], Sequence[Path] | Finding]
 """``PolicyFolders`` asked for the one call that runs."""
-_Profiles = dict[str, ScopeProfile | None]
-"""Each rule-list scope's profile as the run read it through the call's report, which its lists compile against,
-or None for one the stamp can't name, whose lists don't compile."""
+_Profiles = dict[str, ScopeProfile]
+"""Each rule-list scope's profile as the run read it through the call's report, which its lists compile against."""
 _UNREPORTED_ACTION = (
     "Keep each provider manifest and benchhand.toml under the project, the user's configuration folder or the"
     " installed packages, then run the compile again."
@@ -147,6 +158,10 @@ _UNSTAMPABLE_ACTION = (
     " backslash, then run the compile again."
 )
 _MANIFEST_ACTION = "Run the compile with the package root that holds benchhand's profile manifests."
+_LIST_UNSTAMPABLE_ACTION = (
+    "Give the rule list, and the file a link to one leads to, a path without a backslash, then run the compile"
+    " again."
+)
 _KINDS = ", ".join(kind.value for kind in RuleListKind)
 PACKAGED_RULES: Final = Path(__file__).resolve().parents[1] / "flow" / "data"
 """The folder of benchhand's own shipped rule lists, ``benchhand_core/flow/data/``: the one folder of the installed
@@ -190,7 +205,8 @@ def run_rules_compile(
     root: str, context: CallContext, report: ToolReport, policy_folders: _Folders = tuple
 ) -> Envelope:
     """Compile each rule list under ``root`` and give the envelope of the run. ``policy_folders`` gives the folders
-    of the policy providers the host discovered, asked only for a root that is no project's and no benchhand's."""
+    of the policy providers the host discovered for the call, asked once, first, before the root is resolved, so the
+    edge's classification of the call alone decides whether a discovery runs, and one that ran is reported."""
     target = _target(root, context, policy_folders)
     if isinstance(target, Finding):
         return _envelope([], [target])
@@ -237,11 +253,15 @@ def _target(root: str, context: CallContext, policy_folders: _Folders) -> _Targe
         return _invalid(
             "a package or provider folder of the call no longer resolves to the folder it was given"
         )
+    # asked before the root is resolved: the edge's one classification decides the discovery, and reports one that ran
+    found = policy_folders()
+    if isinstance(found, Finding):
+        return found
     project = _resolved(context.project_root)
     directory = _directory(root, project)
     if isinstance(directory, Finding):
         return directory
-    target = _origin(directory, project, context, policy_folders)
+    target = _origin(directory, project, context, found)
     if target is None:
         return _invalid(
             "the root lies outside the project's design/rules/, benchhand's shipped rule lists and the installed"
@@ -271,7 +291,9 @@ def needs_provider_authority(root: str, project_root: Path | None) -> bool:
     them: False for a root that resolves into the project or benchhand's shipped lists, whose origin no provider
     decides, and for one ``_target`` refuses before it asks. The edge asks this before it builds the call, so a
     compile of shipped lists reads no provider manifest it would never report (FR-058). A root that resolves
-    elsewhere by the time the body runs still asks, and finds no ``provider`` root to report a manifest under."""
+    elsewhere by the time the body runs is still judged by this answer: the edge gives it no policy folder, so no
+    provider's folder authorizes it. One that needed it gets the folders, with the discovery reported, whatever it
+    resolves to by then."""
     project = _resolved(project_root)
     directory = _directory(root, project)
     if isinstance(directory, Finding):
@@ -288,13 +310,13 @@ def _shipped(directory: Path) -> bool:
 
 
 def _origin(
-    directory: Path, project: Path | None, context: CallContext, policy_folders: _Folders
+    directory: Path, project: Path | None, context: CallContext, found: Sequence[Path]
 ) -> _Target | Finding | None:
     """The target of ``directory`` by the origin folder that holds it, the refusal of a folder of the installed
     packages that no origin holds, or None when the directory lies under no root. A folder of the project outside
     ``design/rules/``, ``design/`` itself among them, is no origin's, whatever else holds it. A folder of the
     installed packages is benchhand's only under ``PACKAGED_RULES``, and a provider's only in a policy provider's
-    folder."""
+    folder: one of ``found``, the policy providers' folders the call's discovery gave, none when it ran none."""
     if project is not None:
         lists = (project / PROJECT_LISTS).resolve()
         if directory.is_relative_to(lists):
@@ -303,9 +325,6 @@ def _origin(
             return None
     if _shipped(directory):
         return _Target(Origin.benchhand, directory, directory, directory)
-    found = policy_folders()
-    if isinstance(found, Finding):
-        return found
     if any(directory.is_relative_to(folder) for folder in _provider_folders(found, context, project)):
         return _Target(Origin.provider, directory, directory, directory)
     # the package and provider folders are provenance only, as verified, never resolved again (``_target``): the
@@ -355,29 +374,30 @@ def _invalid(message: str) -> Finding:
 def _tool_refused(
     target: _Target, context: CallContext, report: ToolReport, profiles: _Profiles
 ) -> Finding | None:
-    """The finding that stops the run before the walk: no trusted tool, or one whose ``version`` isn't a checker
-    of record of every rule-list scope (FR-045). A selected build must lie outside the root's origin folder and
-    the loaded project both. The check reads each scope's profile once, through the call's report, so the stamp
-    names each file it read (FR-058), and ``profiles`` gets each profile as read: the bytes its lists then compile
-    against, or None for one the stamp can't name. A profile that doesn't verify is no tool's of record."""
+    """The finding that stops the run before the walk: no trusted tool, a profile the call's report refused, or a
+    tool whose ``version`` isn't a checker of record of every rule-list scope (FR-045). A selected build must lie
+    outside the root's origin folder and the loaded project both. The check reads each scope's profile once,
+    through the call's report, so the stamp names each file it read (FR-058), and ``profiles`` gets each profile as
+    read: the bytes its lists then compile against. A profile file the report refuses, one under no root of the
+    call, ends the run there with ``rules.compile.manifest_unreported``: nothing reads it another way. A profile
+    that doesn't verify is no tool's of record."""
     try:
         tool = find_celcheck(target.base)
         if context.project_root is not None:
             find_celcheck(context.project_root)
     except CompileRefused as refused:
         return refused.findings[0]
-    verified = stamped = True
+    verified = True
     for kind in RuleListKind:
         scope = f"rule_list.{kind.value}"
-        # the profiles share one folder, so the first one outside every root refuses the rest, and the chain
-        # keeps a single finding for it
-        read = _report_profile(report, scope) if stamped else None
-        stamped = stamped and read is not None
+        read = _report_profile(report, scope)
+        if read is None:
+            message = f"the profile manifest of {scope} lies under no root of the call"
+            return _note(Severity.error, MANIFEST_UNREPORTED, message, _MANIFEST_ACTION)
         verified = verified and not isinstance(read, ScopeRefused)
-        profiles[scope] = read if isinstance(read, ScopeProfile) else None
-    # a scope whose profile the stamp can't name compiles no list; its packaged profile still decides the tool
-    checked = [scope if profile is None else profile for scope, profile in profiles.items()]
-    if verified and tool_is_of_record(tool, checked):
+        if isinstance(read, ScopeProfile):
+            profiles[scope] = read
+    if verified and tool_is_of_record(tool, profiles.values()):
         return None
     message = "the compile tool isn't a checker of record for the rule-list scopes"
     return _note(Severity.error, CELCHECK_VERSION, message, VERSION_ACTION)
@@ -385,8 +405,9 @@ def _tool_refused(
 
 def _report_profile(report: ToolReport, scope: str) -> ScopeProfile | ScopeRefused | None:
     """The scope's packaged profile, each of its files read once through the call's report, so the stamp names
-    the bytes the compile uses; its refusal when it doesn't verify, or None when a file of it lies under no root
-    of the call, which can't be stamped, and the chain's finding for the refused input says so too."""
+    the bytes the compile uses; its refusal when it doesn't verify, or None when the report refused a file of it,
+    one under no root of the call, which can't be stamped, and the chain's finding for the refused input says so
+    too."""
 
     def open_file(path: Path) -> IO[bytes]:
         return cast("IO[bytes]", report.open_input(path))
@@ -460,8 +481,8 @@ def _is_link(folder: Path, target: _Target, findings: list[Finding]) -> bool:
 
 @dataclass
 class _Run:
-    """The state of one run: the compile of each list so far, its findings, whether the stamp names each scope's
-    profile files, and the refusal that ended the run, if one did."""
+    """The state of one run: the compile of each list so far, its findings, each scope's profile as reported, and
+    the refusal that ended the run, if one did."""
 
     target: _Target
     report: ToolReport
@@ -481,13 +502,8 @@ class _Run:
         text = self._read(source)
         if text is None:
             return
-        profile = self.profiles.get(source.scope)
-        if profile is None:
-            place = source.list_place
-            message = f"the profile manifest of {source.scope} lies under no root of the call"
-            self.findings.append(_finding(source, place, MANIFEST_UNREPORTED, message, _MANIFEST_ACTION))
-            return
         try:
+            profile = self.profiles[source.scope]
             self.entries.append(compile_rule_list(source, text, CompileReason.requested, profile))
         except CompileRefused as refused:
             if refused.findings[0].code.startswith(CELCHECK_PREFIX):
@@ -497,15 +513,28 @@ class _Run:
     def _read(self, source: RuleListSource) -> bytes | None:
         """The list's bytes, read once through the call's report, or None with the finding of the refusal. The
         read is confined to the root the run was asked for, not only to its origin's folder, which for a project is
-        all of ``design/rules/``: the list is resolved once against that root, checked and read (FR-069)."""
+        all of ``design/rules/``: the list is resolved once against that root, checked and read (FR-069). The
+        report's entry for the read must be one the stamp carries (``input_wire``), or the list isn't compiled: a
+        list named by a valid alias that resolves to a path the stamp can't carry, such as a name with a backslash,
+        is ``rules.compile.list_unstampable`` (FR-058)."""
+        before = len(self.report.inputs)
         try:
-            return _Files(source, self.report.open_input).list_bytes(self.target.directory)
+            text = _Files(source, self.report.open_input).list_bytes(self.target.directory)
         except BundleRefused as refused:
             self.findings.extend(refused.findings)
+            return None
         except OSError:
             place = source.list_place
             self.findings.append(_finding(source, place, COMPILE_FAILED, "the list can't be read"))
-        return None
+            return None
+        entries = self.report.inputs[before:]
+        if not entries or any(input_wire(entry)[1] for entry in entries):
+            message = "the list resolves to a path the stamp can't name, so it isn't compiled"
+            self.findings.append(
+                _finding(source, source.list_place, LIST_UNSTAMPABLE, message, _LIST_UNSTAMPABLE_ACTION)
+            )
+            return None
+        return text
 
 
 def _kind(file: str) -> RuleListKind | None:

@@ -431,17 +431,13 @@ def _confirm_version(source: RuleListSource, tool: Path, work: Path, profile: Sc
         raise CompileRefused([_finding(source, place, CELCHECK_VERSION, message, VERSION_ACTION)])
 
 
-def tool_is_of_record(tool: Path, scopes: Iterable[ScopeProfile | str]) -> bool:
+def tool_is_of_record(tool: Path, scopes: Iterable[ScopeProfile]) -> bool:
     """Whether the tool's ``version`` is a checker of record of each scope in ``scopes``: the check a caller runs
     before it knows which lists it compiles, so a run with no list still refuses a tool that isn't pinned. Each is
-    a scope's profile as the caller read it, the one its lists then compile against, or a scope's name, whose
-    packaged profile is read here."""
+    a scope's profile as the caller read it, the one its lists then compile against; nothing is read here."""
     with tempfile.TemporaryDirectory(prefix="benchhand-celcheck-") as folder:
         reported = _reported_version(tool, Path(folder))
-    return all(
-        _scope_of_record(scope, reported) if isinstance(scope, str) else _of_record(scope, reported)
-        for scope in scopes
-    )
+    return all(_of_record(scope, reported) for scope in scopes)
 
 
 def _reported_version(tool: Path, work: Path) -> object:
@@ -451,15 +447,6 @@ def _reported_version(tool: Path, work: Path) -> object:
         return json.loads(ran.stdout) if ran.outcome is _Outcome.done and ran.returncode == 0 else None
     except (OSError, ValueError):
         return None
-
-
-def _scope_of_record(scope: str, reported: object) -> bool:
-    """Whether ``reported`` equals a checker of record of ``scope``'s packaged manifest; False when it doesn't read."""
-    try:
-        profile = read_scope_profile(PACKAGED_PROFILES, scope)
-    except ScopeRefused:
-        return False
-    return _of_record(profile, reported)
 
 
 def _of_record(profile: ScopeProfile, reported: object) -> bool:

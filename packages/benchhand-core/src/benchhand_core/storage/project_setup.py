@@ -53,8 +53,9 @@ from benchhand_core.record.errors import RecordError
 from benchhand_core.record.formats import parse_yaml, render_yaml
 from benchhand_core.record.store import (
     RecordTransaction,
+    decoded_text,
     document_from_text,
-    read_text,
+    read_bytes,
     record_lock,
     settled_transaction_state,
 )
@@ -247,7 +248,8 @@ def _run(layout: ProjectLayout, intent: SetupIntent | None) -> SetupResult | Set
 def _in_transaction(
     layout: ProjectLayout, intent: SetupIntent | None, transaction: RecordTransaction
 ) -> SetupResult | SetupRefused:
-    text = read_text(layout.root, documents.PRODUCT.path)
+    source = read_bytes(layout.root, documents.PRODUCT.path)
+    text = decoded_text(documents.PRODUCT.path, source)
     product = document_from_text(documents.PRODUCT, text)
     branch = _branch_to_record(layout, parse_yaml(text))
     if isinstance(branch, Finding):
@@ -266,7 +268,9 @@ def _in_transaction(
     if isinstance(restore, IgnoresRefused):
         return SetupRefused((restore.finding,))
     if update is not None:
-        transaction.write(documents.PRODUCT.path, update)
+        # built from `source`: a save since, during git's tracking judgement among them, refuses the write and
+        # keeps the editor's bytes (`record.changed_on_disk`)
+        transaction.write(documents.PRODUCT.path, update, expect=source)
     return SetupResult(restore.restored, recorded, restore.findings)
 
 

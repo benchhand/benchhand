@@ -691,7 +691,27 @@ def test_the_stamp_names_a_project_list_by_its_project_path(tmp_path: Path, sele
     assert stamped(report) == [*PROFILE_FILES, (None, "design/rules/dispatch.celpolicy")]
 
 
-def test_a_manifest_outside_every_root_refuses_its_lists(tmp_path: Path, selected: Path) -> None:
+def test_a_list_alias_to_a_name_the_stamp_cant_carry_is_refused_and_publishes_nothing(
+    tmp_path: Path, selected: Path
+) -> None:
+    """A list named by a valid alias that links to a file whose name has a backslash would compile under the
+    alias, while its stamp entry, the resolved name, breaks the input contract and would be left out: the list is
+    refused before it compiles, and no bundle is published (FR-058)."""
+    provider = tmp_path / "site" / "provider"
+    listing(provider, "lists\\dispatch.txt")
+    (provider / "dispatch.celpolicy").symlink_to("lists\\dispatch.txt")
+
+    envelope, _report = compile_root(provider, provider_context(provider), (provider,))
+
+    assert (envelope.status, findings_of(envelope)) == (
+        EnvelopeStatus.error,
+        [("rules.compile.list_unstampable", "provider:dispatch.celpolicy", None, None)],
+    )
+    assert bundles_of(envelope) == []
+    assert written(provider) == set()
+
+
+def test_a_manifest_outside_every_root_stops_the_run(tmp_path: Path, selected: Path) -> None:
     provider = tmp_path / "site" / "provider"
     listing(provider, "dispatch.celpolicy")
     listing(provider, "sub/dispatch.celpolicy")
@@ -700,14 +720,40 @@ def test_a_manifest_outside_every_root_refuses_its_lists(tmp_path: Path, selecte
 
     assert (envelope.status, findings_of(envelope)) == (
         EnvelopeStatus.error,
-        [
-            ("rules.compile.manifest_unreported", "provider:dispatch.celpolicy", None, None),
-            ("rules.compile.manifest_unreported", "provider:sub/dispatch.celpolicy", None, None),
-        ],
+        [("rules.compile.manifest_unreported", None, None, None)],
     )
-    assert bundles_of(envelope) == []
+    assert envelope.payload is None
     assert written(provider) == set()
     assert [f.code for f in report.refusals] == ["chain.provenance.input_outside_roots"]
+
+
+def test_a_profile_the_report_refused_is_never_opened_another_way(
+    tmp_path: Path, selected: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A profile file the call's report refuses ends the run on that refusal: the version check doesn't fall back
+    to the scope's name and read the packaged profile itself, which would read the file the report refused, and,
+    on a FIFO there, block before any bound applies."""
+    profiles = tmp_path / "package" / "cel"
+    shutil.copytree(PROFILE_DIR, profiles)
+    monkeypatch.setattr(celcompile, "PACKAGED_PROFILES", profiles)
+    provider = tmp_path / "site" / "provider"
+    listing(provider, "dispatch.celpolicy")
+    opened: list[Path] = []
+    real_open = Path.open
+
+    def recorded(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path.is_relative_to(profiles):
+            opened.append(path)
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", recorded)
+
+    envelope, report = compile_root(provider, provider_context(provider, package_root=None), (provider,))
+
+    assert opened == []
+    assert findings_of(envelope) == [("rules.compile.manifest_unreported", None, None, None)]
+    assert [f.code for f in report.refusals] == ["chain.provenance.input_outside_roots"]
+    assert written(provider) == set()
 
 
 def test_a_profile_replaced_after_the_stamp_read_is_not_the_one_compiled_against(

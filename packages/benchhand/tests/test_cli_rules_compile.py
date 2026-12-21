@@ -22,6 +22,7 @@ import benchhand
 import benchhand_contracts
 import benchhand_core
 import pytest
+from benchhand.cli import edge as edge_module
 from benchhand.cli.app import app as cli_app
 from benchhand.cli.edge import Edge, Host
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
@@ -760,6 +761,96 @@ def test_benchhands_own_shipped_lists_get_their_bundles_beside_them(
         "benchhand_core/flow/data/dispatch.celbundle.json"
     ]
     assert reads == []
+
+
+def recorded_manifest_reads(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Each provider manifest the run's discovery reads, from now on."""
+    reads: list[Path] = []
+    real_read = discovery.read_manifest
+
+    def recorded(path: Path) -> Any:
+        reads.append(path)
+        return real_read(path)
+
+    monkeypatch.setattr(discovery, "read_manifest", recorded)
+    return reads
+
+
+@pytest.mark.parametrize("origin", ["project", "shipped"])
+def test_a_compile_in_a_project_whose_root_needs_no_provider_authority_reads_no_manifest(  # noqa: PLR0913
+    tmp_path: Path,
+    make_edge: MakeEdge,
+    monkeypatch: pytest.MonkeyPatch,
+    selected: Path,
+    user_config_dir: Path,
+    origin: str,
+) -> None:
+    """Inside a project the call is classified as outside one: a root of the project's lists or of benchhand's shipped
+    ones needs no provider's authority, so its compile runs no discovery and reads no provider manifest, a built-in
+    one or one the user's settings list, that its stamp would leave out (FR-058)."""
+    project = project_with(tmp_path / "project", "dispatch.celpolicy")
+    site = tmp_path / "site-packages"
+    shipped = site / "benchhand_core" / "flow" / "data"
+    listing(shipped, "dispatch.celpolicy")
+    monkeypatch.setattr(rules_compile, "PACKAGED_RULES", shipped)
+    listed_policy(user_config_dir, tmp_path / "elsewhere")
+    reads = recorded_manifest_reads(monkeypatch)
+    root = "design/rules" if origin == "project" else str(shipped)
+
+    result = run(
+        make_edge,
+        monkeypatch,
+        ["rules", "compile", root, "--json"],
+        cwd=project,
+        provider=site,
+        package_dir=site / "benchhand_core",
+    )
+
+    envelope = envelope_of(result)
+    assert (result.exit_code, envelope["status"]) == (0, "ok"), result.output
+    assert [b["file"] for b in envelope["payload"]["bundles"]] == ["dispatch.celpolicy"]
+    assert reads == []
+
+
+def test_a_root_classified_as_a_providers_reports_the_discovery_whatever_it_resolves_to_later(
+    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch, selected: Path
+) -> None:
+    """The edge classifies the root once: a link to a registered policy provider's folder needs its authority, so
+    the discovery runs for the call. The link then turns to benchhand's shipped lists before the body runs; the body
+    keeps the edge's classification, so it reports the manifests the discovery read, and the stamp names the one
+    that gave the call its ``provider`` root (FR-058)."""
+    site = tmp_path / "site-packages"
+    provider = registered_policy(site, "acmepolicy", monkeypatch)
+    listing(provider, "dispatch.celpolicy")
+    shipped = site / "benchhand_core" / "flow" / "data"
+    listing(shipped, "dispatch.celpolicy")
+    monkeypatch.setattr(rules_compile, "PACKAGED_RULES", shipped)
+    link = tmp_path / "lists"
+    link.symlink_to(provider)
+    real_needs = edge_module.needs_provider_authority
+
+    def classified_then_retargeted(root: str, project_root: Path | None) -> bool:
+        needs = real_needs(root, project_root)
+        link.unlink()
+        link.symlink_to(shipped)
+        return needs
+
+    monkeypatch.setattr(edge_module, "needs_provider_authority", classified_then_retargeted)
+    reads = recorded_manifest_reads(monkeypatch)
+
+    result = run(
+        make_edge,
+        monkeypatch,
+        ["rules", "compile", str(link), "--json"],
+        cwd=tmp_path,
+        provider=site,
+        package_dir=site / "benchhand_core",
+    )
+
+    envelope = envelope_of(result)
+    assert reads, "the edge's classification ran the discovery"
+    inputs = {(item.get("root"), item["path"]) for item in envelope["provenance"]["inputs"]}
+    assert ("provider", "acmepolicy/benchhand-provider.toml") in inputs, result.output
 
 
 def test_the_shipped_rules_folder_is_benchhand_cores_own() -> None:
