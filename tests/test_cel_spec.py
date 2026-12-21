@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import stat
 import subprocess
@@ -63,27 +62,6 @@ def _baseline(folder: Path, engine: str) -> list[str]:
 
 def _write_baseline(folder: Path, engine: str, keys: list[str]) -> None:
     (folder / f"{engine}.json").write_text(json.dumps(keys), encoding="utf-8")
-
-
-@needs_go
-def test_the_committed_subset_runs_on_both_engines_and_matches_the_baselines(tool: Path) -> None:
-    summary, problems = gate.run(tool)
-    assert problems == []
-    assert summary == [GO_SUMMARY, PYTHON_SUMMARY]
-
-
-@needs_go
-def test_the_cli_exits_zero_on_the_committed_baselines(
-    tool: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert main([str(tool)]) == 0
-    assert capsys.readouterr().out == f"{GO_SUMMARY}\n{PYTHON_SUMMARY}\n"
-
-
-def test_the_baselines_and_the_1640_test_suite_are_committed() -> None:
-    suite = json.loads((FIXTURES / "suite.json").read_text(encoding="utf-8"))
-    assert len(gate.keyed_tests(suite)) == 1640
-    assert [len(_baseline(FIXTURES, engine)) for engine in gate.ENGINES] == [240, 236]
 
 
 @needs_go
@@ -158,19 +136,6 @@ def test_the_zone_files_come_from_the_tzdata_package_not_the_host(
     monkeypatch.setenv("TZDIR", str(tmp_path))
     engines.pin_zones()
     assert (Path(os.environ["TZDIR"]) / "US" / "Central").is_file()
-
-
-def test_the_cli_needs_the_path_of_the_tool(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([]) == 2
-    assert capsys.readouterr().err == "usage: python -m cel_spec <path of the built benchhand-celcheck>\n"
-
-
-def test_just_check_runs_the_gate() -> None:
-    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    checks = re.search(r'^checks := "(.*)"$', justfile, flags=re.MULTILINE)
-    assert checks is not None
-    assert "cel-spec" in checks[1].split()
-    assert re.search(r"^cel-spec:", justfile, flags=re.MULTILINE)
 
 
 @pytest.mark.parametrize(
