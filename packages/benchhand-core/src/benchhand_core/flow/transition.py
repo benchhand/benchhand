@@ -116,12 +116,14 @@ from pydantic import ValidationError
 
 from benchhand_core.cel.reads import reads
 from benchhand_core.flow.activation import (
+    FAILED_NOT_DERIVED,
     FULL_CHECK_BUNDLE,
     GateContext,
     GateInputs,
     SealedVersion,
     bindings,
     edge_activation,
+    frozen_sealed,
     gate_activation,
     gate_context,
     interval_facts,
@@ -134,6 +136,7 @@ from benchhand_core.flow.activation import (
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.boundary import JournalRefusedError, WriteBoundary, WriteSession
 from benchhand_core.flow.cel import FlowCel
+from benchhand_core.flow.commitment_facts import BasisHistory
 from benchhand_core.flow.decision_request import (
     CHECKS_TOOL,
     GUIDE_TOOL,
@@ -190,6 +193,7 @@ from benchhand_core.flow.next_actions import (
 from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -327,6 +331,11 @@ class TransitionState:
     # The item states the commitments' currency is judged on, read once in `_load`; None for a record with no
     # commitment.
     states: ItemStates | None = None
+    # The basis items of the sealed versions since each commitment (`sealed_basis.sealed_history`), set once in
+    # `_load`, so each version is read once per call.
+    history: BasisHistory | None = None
+    # Whether the record's freeze stands on a version spec 003 sealed (`frozen_sealed`), read once in `_load`.
+    frozen: bool = False
     # The open findings of spec 005's profile check (FR-059), read once per public call, in its first `_load`: the
     # preflight that vets a refusal's next actions judges them on the same findings (`_bare_preflight`).
     profile: tuple[Finding, ...] | None = None
@@ -573,9 +582,20 @@ def _load(call: TransitionState) -> FlowResult | None:
         if (found := _sealed_version(call, root, read.record, label))
     }
     call.states = _item_states(call, root, read.record)
+    call.history = sealed_history(root, read.record)
+    call.frozen = frozen_sealed(root, read.record)
     if call.profile is None:
         call.profile = open_profile_findings(root)
-    inputs = GateInputs(call.flow, read.record, loaded.policy, call.facts, call.states, profile=call.profile)
+    inputs = GateInputs(
+        call.flow,
+        read.record,
+        loaded.policy,
+        call.facts,
+        call.states,
+        history=call.history,
+        frozen=call.frozen,
+        profile=call.profile,
+    )
     call.policy, call.sealed, call.notes = loaded.policy, routed_versions(inputs, sealed), loaded.findings
     call.read_stage = read.record.product.flow.stage
     _derive(call)
@@ -587,7 +607,16 @@ def _derive(call: TransitionState) -> None:
     """The gate states of the record the call judges, and its pending VOIDs with the stage they reopen."""
     record = _record_of(call)
     assert call.policy is not None
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
+    inputs = GateInputs(
+        call.flow,
+        record,
+        call.policy,
+        call.facts,
+        call.states,
+        history=_history_of(call),
+        frozen=call.frozen,
+        profile=_profile_of(call),
+    )
     call.context = gate_context(inputs, call.cel, call.sealed)
     call.pending, call.reopened = _pending_voids(call.context.gates, record.product.flow.stage)
 
@@ -1234,6 +1263,11 @@ def _failed_version(call: TransitionState, gate: DerivedGate) -> FlowResult | No
         reason = (
             f"the full check of {version} failed, so gate {gate.id} can't pass on it; only a new version can"
         )
+    elif FAILED_NOT_DERIVED in sealed.version.failed:
+        reason = (
+            f"the failed checks of {version} can't be told, as a check bundle's manifest doesn't read or a failed "
+            f"bundle's check can't be told, so gate {gate.id} can't pass on it"
+        )
     elif sealed.version.failed:
         checks = ", ".join(sealed.version.failed)
         reason = (
@@ -1368,7 +1402,7 @@ def _guard_holds(call: TransitionState) -> bool:
     assert edge is not None and call.record is not None
     if edge.guard is None:
         return True
-    data = bindings(edge_activation(call.record, call.facts, _profile_of(call)))
+    data = bindings(edge_activation(call.record, call.facts, _profile_of(call), frozen=call.frozen))
     try:
         program = call.flow.program(pointer("edges", call.edge_index, "guard"))
     except KeyError:
@@ -1422,6 +1456,11 @@ def _check_requirements(call: TransitionState) -> FlowResult | None:
 def _profile_of(call: TransitionState) -> tuple[Finding, ...]:
     assert call.profile is not None
     return call.profile
+
+
+def _history_of(call: TransitionState) -> BasisHistory:
+    assert call.history is not None
+    return call.history
 
 
 def _profile_blockers(call: TransitionState, refused: tuple[str, ...]) -> tuple[Finding, ...]:
@@ -1648,7 +1687,16 @@ def _derived_after(call: TransitionState) -> tuple[DerivedGate, ...]:
     except RecordError:  # no id is left: the write refuses with the allocator's finding
         return _context_of(call).gates
     record = _with(_record_of(call), _numbered(call.decision, key), _written_stage(call))
-    inputs = GateInputs(call.flow, record, call.policy, call.facts, call.states, profile=_profile_of(call))
+    inputs = GateInputs(
+        call.flow,
+        record,
+        call.policy,
+        call.facts,
+        call.states,
+        history=_history_of(call),
+        frozen=call.frozen,
+        profile=_profile_of(call),
+    )
     return gate_context(inputs, call.cel, call.sealed).gates
 
 

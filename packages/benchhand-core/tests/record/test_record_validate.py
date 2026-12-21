@@ -1862,6 +1862,18 @@ def test_a_self_joint_is_only_a_joint_reference_finding(lamp_arm: Path) -> None:
     )
 
 
+def test_a_second_parent_or_a_self_joint_ends_the_check_before_the_cycles(lamp_arm: Path) -> None:
+    """FR-058: the duplicate-parent finding is given and the cycle check doesn't run, though A and B form a cycle;
+    a self joint gives no tree finding at all, though B and C form one."""
+    rewire_joints(lamp_arm, (A, B), (B, A), (C, A))
+    assert [f.pointer for f in tree_findings(lamp_arm)] == ["/joints/2/child"]
+    rewire_joints(lamp_arm, (A, A), (B, C), (C, B))
+    assert tree_findings(lamp_arm) == []
+    assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/0/child") in found(
+        validate(lamp_arm)
+    )
+
+
 def test_a_joint_with_an_unresolved_end_gives_no_joint_tree_finding(lamp_arm: Path) -> None:
     """No pin test exists for this check (412b5d9): `check_joints` returns before `joint_tree` when an end
     doesn't resolve (FR-058)."""

@@ -22,11 +22,13 @@ from typing import Any
 import pytest
 from benchhand_core.providers.calls import outcome_of
 from benchhand_core.providers.connection import HookRequest
-from benchhand_provider.conformance import load_manifest
+from benchhand_provider.conformance import Timers, load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
 from freecad_stand_in import TEST_MANIFEST, assert_gone, make_stand_in, wait_until
 from provider_conformance.cli import run_provider
+
+FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)  # the kit's own cases, with short host timers
 
 
 @pytest.fixture
@@ -53,7 +55,7 @@ def kit_over(freecadcmd: Path, folder: Path, inputs: dict[str, Any]) -> Kit:
 
 @pytest.mark.usefixtures("stand_in_on_path")
 def test_provider_conformance_passes_against_the_test_manifest() -> None:
-    name, status, report = run_provider(TEST_MANIFEST, None, None)
+    name, status, report = run_provider(TEST_MANIFEST, FAST_TIMERS, None)
 
     assert name == "freecad-test"
     assert status == 0, report

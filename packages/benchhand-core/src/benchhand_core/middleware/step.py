@@ -104,12 +104,15 @@ class CallContext:
 @dataclass(frozen=True)
 class CallFacts:
     """What the chain knows of a call that no step decides: when it began (``time.monotonic``, read before
-    dispatch), whether dispatch refused it (FR-064), and the job whose final result this pass finalises, which
-    only the finaliser sets (FR-043, FR-062). The audit entry reads them."""
+    dispatch), whether dispatch refused it (FR-064), the job whose final result this pass finalises, which
+    only the finaliser sets (FR-043, FR-062), and the flags the edge turned on for the run, which a body reads
+    for a choice a flag makes, such as ``record-migration``'s reading of the prototype's history. The audit entry
+    reads them."""
 
     started: float = field(default_factory=time.monotonic)
     dispatch_refused: bool = False
     finalised_job_id: str | None = None
+    enabled_flags: frozenset[str] = frozenset()
 
     def duration_ms(self) -> int:
         """The wall time of the call so far, in whole milliseconds, never negative: the ``duration_ms`` the audit
@@ -458,23 +461,26 @@ class CallState:
     findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
     keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
-    make_job_finaliser: Callable[[CallState, ToolReport | None], ResultFinaliser] | None = field(
+    make_job_finaliser: Callable[[CallState, ToolReport | None, bool], ResultFinaliser] | None = field(
         default=None, repr=False
     )
     """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
     reply: ReplyBound | None = field(default=None, repr=False)
     """The store and the size of the reply the chain sends, which the chain sets; None outside a chain."""
 
-    def job_finaliser(self, report: ToolReport | None = None) -> ResultFinaliser:
+    def job_finaliser(
+        self, report: ToolReport | None = None, *, success_report: bool = False
+    ) -> ResultFinaliser:
         """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It
         holds this call's context, descriptor, arguments digest and report, and runs the chain's outbound steps and
         commit on the job's result once the job ends (FR-062). With `report`, the job's own report, the finaliser
         stamps the result from it and not from this call's: the job fills it, and freezes it when it ends, so the
         chain's freeze of this call's report as the body returns can't fix a digest the job is still reading.
-        Raises ``RuntimeError`` outside a chain's body."""
+        With `success_report`, the job's output on success is a success report, its payload and its findings
+        (``finaliser``), so a success keeps its warnings. Raises ``RuntimeError`` outside a chain's body."""
         if self.make_job_finaliser is None:
             raise RuntimeError("only a call inside a chain can start a job")
-        return self.make_job_finaliser(self, report)
+        return self.make_job_finaliser(self, report, success_report)
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The

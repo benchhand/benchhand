@@ -25,7 +25,7 @@ from benchhand_core.codes import CODES
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.guide.fragments import GuidePackage, GuideReader
-from benchhand_core.guide.service import FlowState, NoProject, RecordItem, guide, render_fragment
+from benchhand_core.guide.service import NoProject, RecordItem, guide, render_fragment
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -236,7 +236,3 @@ def test_reference_flag_is_never_false() -> None:
         "open_gates": [],
     }
     assert violations(f"{REQUEST_SCHEMA}#/$defs/GuidePayload", payload) != []
-
-
-def test_flow_state_type_is_what_the_guide_reads() -> None:
-    assert isinstance(stage_state(Stage.layout), FlowState)

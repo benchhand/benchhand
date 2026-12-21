@@ -24,6 +24,10 @@ The results of every other completed staged build are `other_build`. A result wh
 has no staged identity to list, so it is neither carried nor listed. A kind and subject pair is listed once, the
 sealed build's result first. No check is rerun.
 
+The judgement's `reads` names each file it read, by project-relative path, with the sha256 of the bytes read
+(FR-051): every staged manifest it listed, every file the verification hashed, and the manifest and text files read
+for publishing, which a carried result holds.
+
 `publish_carried` is step 11, after the version and its claim stand. It publishes each carried result under
 `.benchhand/sealed/<kind>/<V>/<S>/`, one bundle at a time: the bytes of its files as the judgement read them (a
 recovery's plan reads them for a listed check, `listed_carried`), hashed as written, and its manifest with every
@@ -67,7 +71,7 @@ from benchhand_core.storage.objects import FilesystemObjectStore, ObjectStore
 from benchhand_core.storage.staging import CompletedBuild, staged_builds_in_order
 from benchhand_core.storage.state import StateDatabase, storage_registry
 from benchhand_core.storage.strict_read import Indeterminate
-from benchhand_core.storage.verify import verify_bundle
+from benchhand_core.storage.verify import verify_bundle_hashing
 
 RESULT_FILE_CAP = (
     256 << 20
@@ -113,6 +117,7 @@ class CarryJudgement:
     carried: tuple[Carried, ...]
     not_carried: tuple[NotCarriedEntry, ...]
     findings: tuple[Finding, ...]
+    reads: Mapping[str, str]
 
 
 @dataclass(frozen=True)
@@ -204,16 +209,21 @@ def _captured(path: Path, cap: int) -> bytes:
         raise Indeterminate(path, error) from None
 
 
-def _verified(layout: ProjectLayout, staged: _Staged) -> _Read | None:
+def _verified(layout: ProjectLayout, staged: _Staged, reads: dict[str, str]) -> _Read | None:
     """`staged` read once for publishing, when its files hash to its manifest, nothing else stands in the folder,
     the manifest's bytes still have the sha256 the listing found and each text file read has its listed sha256.
-    None is a confirmed mismatch; a read after the verification that fails raises `Indeterminate`."""
+    None is a confirmed mismatch; a read after the verification that fails raises `Indeterminate`. Each file
+    hashed or read is added to `reads`, by project-relative path, with the sha256 of its bytes."""
+    folder = staged.folder.relative_to(layout.root).as_posix()
     try:
-        if verify_bundle(layout, staged.folder.relative_to(layout.root).as_posix()):
-            return None
+        verified = verify_bundle_hashing(layout, folder)
     except (OSError, ValueError):  # a PathOutsideRootError is a ValueError
         return None
+    reads.update(verified.hashed)
+    if verified.findings:
+        return None
     raw = _captured(staged.folder / MANIFEST, MANIFEST_CAP)
+    reads[f"{folder}/{MANIFEST}"] = hashlib.sha256(raw).hexdigest()
     manifest = parse_manifest(raw)
     if manifest is None or hashlib.sha256(raw).hexdigest() != staged.manifest_sha256:
         return None
@@ -223,22 +233,26 @@ def _verified(layout: ProjectLayout, staged: _Staged) -> _Read | None:
         return None
     except OSError as error:  # a key that can't be resolved
         raise Indeterminate(staged.folder, error) from None
-    return None if files is None else _Read(raw, manifest, files)
+    if files is None:
+        return None
+    reads.update({f"{folder}/{key}": hashlib.sha256(data).hexdigest() for key, data in files.items()})
+    return _Read(raw, manifest, files)
 
 
 _Verdict = tuple[NotCarriedReason, list[str] | None] | _Read
 
 
-def _verdict(
+def _verdict(  # noqa: PLR0913 - the judgement's inputs, and where it adds what it read
     layout: ProjectLayout,
     build: CompletedBuild,
     staged: _Staged,
     record: Mapping[str, str],
     trust: _Trust,
+    reads: dict[str, str],
 ) -> _Verdict:
     """Why `staged` isn't carried, with the inputs that changed for `changed_input`; the result as read when it is
-    carried."""
-    read = _verified(layout, staged)
+    carried. The files it read are added to `reads`."""
+    read = _verified(layout, staged, reads)
     if read is None:
         return NotCarriedReason.manifest_unverified, None
     manifest = read.manifest
@@ -311,8 +325,10 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
     sealed. Nothing is written and no check is run."""
     trust = _Trust(layout, lock, build.digest)
     listed: dict[tuple[str, str], Carried | NotCarriedEntry] = {}
+    reads: dict[str, str] = {}
     for staged in _staged_results(layout.taken_results(build.job_id)):
-        verdict = _verdict(layout, build, staged, record, trust)
+        reads[_manifest_path(layout, staged)] = staged.manifest_sha256
+        verdict = _verdict(layout, build, staged, record, trust, reads)
         listed[staged.kind.value, staged.subject] = (
             _carried(layout, label, staged, verdict)
             if isinstance(verdict, _Read)
@@ -321,6 +337,7 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
     for other in reversed(staged_builds_in_order(layout)):
         if other.job_id != build.job_id:
             for staged in _staged_results(layout.staged_results(other.job_id)):
+                reads[_manifest_path(layout, staged)] = staged.manifest_sha256
                 listed.setdefault(
                     (staged.kind.value, staged.subject), _not_carried(staged, NotCarriedReason.other_build)
                 )
@@ -329,7 +346,12 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
         carried=tuple(item for item in ordered if isinstance(item, Carried)),
         not_carried=tuple(item for item in ordered if isinstance(item, NotCarriedEntry)),
         findings=trust.findings,
+        reads=reads,
     )
+
+
+def _manifest_path(layout: ProjectLayout, staged: _Staged) -> str:
+    return (staged.folder / MANIFEST).relative_to(layout.root).as_posix()
 
 
 def _publish(

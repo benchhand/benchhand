@@ -39,8 +39,8 @@ doc_corrections:
       FR-001, which includes `record migrate` behind the
       `record-migration` flag.
     settled_by:
-      - specs/009-cli-setup-doctor/spec.md:334
-      - specs/009-cli-setup-doctor/spec.md:339
+      - specs/009-cli-setup-doctor/spec.md:337
+      - specs/009-cli-setup-doctor/spec.md:342
 
 open_questions:
   - id: no-phase
@@ -5091,7 +5091,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:452
+      ref: specs/009-cli-setup-doctor/spec.md:455
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
       registers with the provider environments. Its body lands in
       bhn-mol-rk7c.1; until then the call fails with tool.not_built.

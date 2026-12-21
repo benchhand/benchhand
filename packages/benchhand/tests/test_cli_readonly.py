@@ -18,6 +18,7 @@ import sys
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -47,7 +48,14 @@ from benchhand_contracts.models.tool.descriptor_schema import (
     ToolDescriptor,
 )
 from benchhand_contracts.models.tool.registry_schema import ToolRegistry, ToolRegistryEntry
-from benchhand_core.middleware import CallState, Envelope, RunInputs, ToolBody
+from benchhand_core.middleware import (
+    BodyFactory,
+    CallState,
+    Envelope,
+    PlaceholderBody,
+    RunInputs,
+    ToolBody,
+)
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.tools import wiring
@@ -299,11 +307,13 @@ def test_a_row_whose_tool_is_absent_gives_no_subcommand(
 
 
 def test_a_tool_the_registry_names_but_has_no_body_for_gives_no_subcommand(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    project: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The shipped registry names version.parts, which no spec has built (a placeholder body): ``parts list`` is
-    named by the registry file, yet the built registry doesn't hold it, so it isn't a command. model.diff,
-    model.inspect and model.measure aren't built either, and their flag kernel-tools is off."""
+    """The shipped registry names version.parts, here given a placeholder body, as a tool no spec has built has:
+    ``parts list`` is named by the registry file, yet the built registry doesn't hold it, so it isn't a command.
+    model.diff, model.inspect and model.measure aren't built, and their flag kernel-tools is off."""
+    placeholder: BodyFactory = lambda _inputs: PlaceholderBody("version.parts")  # noqa: E731
+    monkeypatch.setattr(wiring, "BODIES", MappingProxyType({**wiring.BODIES, "version.parts": placeholder}))
     assert sorted(file_rows(REGISTRY_FOLDER)) == [
         ("diff",),
         ("inspect",),

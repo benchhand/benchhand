@@ -66,3 +66,11 @@ condition = "AND"
 paths = ['''^packages/benchhand-core/tests/record/profile/test_conflicts\.py$''']
 regexTarget = "match"
 regexes = ['''SECRET = "sk-live-[0-9A-Za-z]{24}"''']
+
+[[allowlists]]
+description = "A FreeCAD environment's addons record and marker key it by its environment key, a sha256 content hash (contracts/provider/environment-record.tsp), in the contract, its schema, examples and generated page."
+targetRules = ["generic-api-key"]
+condition = "AND"
+paths = ['''(^|/)environment-record(\.schema|\.examples)?\.(tsp|json|md)$''']
+regexTarget = "match"
+regexes = ['''key"?: "[0-9a-f]{64}"''']

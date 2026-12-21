@@ -91,8 +91,8 @@ import json
 import os
 import shutil
 import sys
-import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -1295,7 +1295,10 @@ def test_a_material_change_since_a_built_version_is_reported_and_nothing_is_writ
     """The prototype's stale creep obligation is one the lamp arm doesn't owe; its material-dependent support check
     stands in."""
     build(lamp_arm)
-    assert since_v1(lamp_arm).status == "unchanged"
+    before, now = sealed_v1(lamp_arm, load_record(lamp_arm)), current_record(lamp_arm)
+    assert isinstance(before, Side) and isinstance(now, Side)
+    assert input_digest(before.record) == input_digest(now.record), "nothing changed since v1"
+    assert compared(lamp_arm, before, now).status == "unchanged"
     document(lamp_arm, "manufacturing/materials.yaml", lambda data: data["profiles"][0].update(revision=2))
     result = since_v1(lamp_arm)
     assert result.status == "impact"
@@ -1679,10 +1682,6 @@ def grow_parts(root: Path, total: int) -> None:
     )
 
 
-def fifty_parts(root: Path) -> None:
-    grow_parts(root, 50)
-
-
 def one_comparison(root: Path) -> Impact:
     """Measured as flow.impact will run it: read the current record, read both sides, compare and form the
     payload."""
@@ -1714,10 +1713,9 @@ def python_calls(root: Path) -> int:
 def test_the_cost_of_a_comparison_grows_with_the_parts_not_with_their_square(
     lamp_arm: Path, tmp_path: Path
 ) -> None:
-    """The plan's budget of 2 s for 50 parts is a wall time and runs on a quiet machine, under `just bench`. This
-    is the same goal in a count of function calls, which doesn't move with the host's load: doubling the parts
-    from 25 to 50 must not much more than double the calls, where a quadratic walk over the parts would
-    quadruple them."""
+    """The plan's goal for 50 parts, as a count of function calls, which doesn't move with the host's load:
+    doubling the parts from 25 to 50 must not much more than double the calls, where a quadratic walk over the
+    parts would quadruple them."""
     half = tmp_path / "half"
     shutil.copytree(lamp_arm, half)
     grow_parts(half, 25)
@@ -1731,34 +1729,83 @@ def test_the_cost_of_a_comparison_grows_with_the_parts_not_with_their_square(
     assert calls_50 / calls_25 < 2.3
 
 
-# The plan's budget for one comparison against a sealed 50-part record (plan.md, performance goals), on a
-# quiet development machine, as `just bench` runs it.
-COMPARE_BUDGET_SECONDS = 2.0
+@dataclass(frozen=True)
+class Work:
+    """What one comparison computed: digests, fingerprint views formed, and assembly texts written."""
+
+    digests: int
+    views: int
+    assembly_texts: int
 
 
-@pytest.mark.bench
-def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
-    lamp_arm: Path, record_property: Any
+def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Work, Impact]:
+    """One comparison against a sealed v1 (`one_comparison`). Returns its work and the result. `assembly_texts` counts the calls of the
+    serializer under the cached projection of the assembly (`Canonical`), each of which writes the whole
+    assembly. The tree is checked after, so its own reads are not counted."""
+    build(root)
+    other_grade(root)
+    snapshot = tree(root)
+    computed: list[str] = []
+    views: list[str] = []
+    texts: list[str] = []
+    digest = fp.digest
+    open_view = fp._Values.__init__  # noqa: SLF001
+    write_text = fp.Canonical.__init__
+
+    def counting(value: Any) -> str:
+        computed.append("digest")
+        return digest(value)
+
+    def counting_view(self: Any, *args: Any, **kwargs: Any) -> None:
+        views.append("view")
+        open_view(self, *args, **kwargs)
+
+    def counting_text(self: Any, value: Any) -> None:
+        texts.append("text")
+        write_text(self, value)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(fp, "digest", counting)
+        patch.setattr(fp._Values, "__init__", counting_view)  # noqa: SLF001
+        patch.setattr(fp.Canonical, "__init__", counting_text)
+        result = one_comparison(root)
+    assert tree(root) == snapshot, "the comparison wrote to the project"
+    return Work(len(computed), len(views), len(texts)), result
+
+
+def test_the_work_of_one_comparison_grows_by_a_fixed_number_of_digests_per_part(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The assertion is on the process's CPU time, best of three; the wall time is recorded beside it. The tree
-    is checked after the timed runs, so its own reads are not counted."""
-    fifty_parts(lamp_arm)
-    build(lamp_arm)
-    other_grade(lamp_arm)
-    snapshot = tree(lamp_arm)
+    """The cause the plan's 2 s budget for a sealed 50-part record guarded: a walk over the parts that is
+    quadratic. Counted in digests computed, the work of a comparison at 11, 30 and 50 parts lies on one line, so
+    each part adds the same number and no part is walked once per other part."""
+    work: dict[int, Work] = {}
+    for last in (11, 30, 50):
+        root = tmp_path / f"parts-{last}"
+        shutil.copytree(lamp_arm, root)
+        grow_parts(root, last)
+        work[last], result = fingerprint_work(root, monkeypatch)
+        assert len(load_record(root).parts) == last
+    assert result.changed["LMP-0050"] == ("material",)
+    per_part, remainder = divmod(work[50].digests - work[11].digests, 50 - 11)
+    assert (per_part, remainder) == (36, 0)
+    assert work[30].digests == work[11].digests + per_part * (30 - 11)
 
-    def run() -> tuple[float, float, Impact]:
-        wall, cpu = time.perf_counter(), time.process_time()
-        result = one_comparison(lamp_arm)
-        return time.process_time() - cpu, time.perf_counter() - wall, result
 
-    runs = [run() for _ in range(3)]
-    assert tree(lamp_arm) == snapshot, "the comparison wrote to the project"
-    cpu = min(seconds for seconds, _, _ in runs)
-    wall = min(seconds for _, seconds, _ in runs)
-    record_property("compare_50_parts_cpu_seconds", round(cpu, 3))
-    record_property("compare_50_parts_wall_seconds", round(wall, 3))
-    print(f"one comparison against a sealed 50-part record: best of 3 {cpu:.3f} s CPU, {wall:.3f} s wall")
-    assert len(load_record(lamp_arm).parts) == 50
-    assert runs[0][2].changed["LMP-0050"] == ("material",)
-    assert cpu < COMPARE_BUDGET_SECONDS
+def test_the_whole_assembly_is_written_once_per_fingerprint_view_and_not_once_per_part(
+    lamp_arm: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every made part's mounting domain holds the whole assembly, so a part that wrote it again would do work
+    in proportion to the assembly for each part: quadratic, with the digests and the result unchanged. The
+    projection is written once for each view, so the texts written are the same at 11, 30 and 50 parts, and no
+    more than the two forms (the plain and the export-step one) of each view."""
+    work = {}
+    for last in (11, 30, 50):
+        root = tmp_path / f"parts-{last}"
+        shutil.copytree(lamp_arm, root)
+        grow_parts(root, last)
+        work[last], _ = fingerprint_work(root, monkeypatch)
+    assert work[11].views >= 2
+    assert {w.views for w in work.values()} == {work[11].views}
+    assert {w.assembly_texts for w in work.values()} == {work[11].assembly_texts}
+    assert work[50].assembly_texts <= 2 * work[50].views

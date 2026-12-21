@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code import-lint"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -201,8 +201,9 @@ lint-go: (_need "go") (_need "golangci-lint")
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
 # `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
 # not a mise tool: mise's pipx backend failed on the self-hosted pool. The extra is the encoding detector reuse needs.
-reuse:
-    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse lint
+# It takes a subcommand and its arguments, `lint` by default (the tests run `lint-file` through it, so the pin lives here only).
+reuse +args='lint':
+    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse {{args}}
 
 # Spelling in source, docs and config (_typos.toml lists what is left out and why).
 spell: (_need "typos")
@@ -228,6 +229,12 @@ lint-workflows-online: (_need "zizmor") (_need "pinact")
 # Code that nothing uses, at the confidence and with the whitelist set in pyproject.toml ([tool.vulture]).
 dead-code:
     uv run vulture
+
+# The import contracts of [tool.importlinter] (spec 010 FR-040, spec 011 FR-022): the core reaches no CAD kernel,
+# FreeCAD or provider package, and the edge reaches a tool body only through the gate. No cache: it would write
+# `.import_linter_cache/` into the checkout, which `reuse` flags.
+import-lint:
+    uv run lint-imports --no-cache --no-logo
 
 # Secrets in the staged changes: the pre-commit hook's check. Offline.
 secrets: (_need "gitleaks")

@@ -69,15 +69,21 @@ and reports `recheck.git_unavailable` when it isn't (FR-037).
 
 **Project Type**: library modules in the uv workspace, with new TypeSpec contracts and generated outputs.
 
-**Performance Goals** (estimates, measured by the closing test and reported in the phase doc):
+**Performance Goals** (no time budgets since 2026-12-20, bhn-92cn8; the work is counted by tests where a test guards it, and the closing phase doc reports the measured times as information):
 
-- the selection digest and the currency fact under 50 ms on the lamp-arm fixture, because the flow reads the
-  fact on every activation;
-- one refresh that runs the assessment under 500 ms. It runs after the transition's commit and only when the
-  selection inputs changed, so spec 001's 100 ms transition estimate doesn't include it (see [Refresh cost and
-  the write boundary](#refresh-cost-and-the-write-boundary));
-- one impact comparison against a sealed version under 2 s for 50 parts. That keeps every tool `sync`
-  (ADR-0018's 30 s line), and FR-040's job path is not needed in Phase 2.
+- the selection digest and the currency fact run no assessment, because the flow reads the fact on every
+  activation. They were estimated "under 50 ms on the lamp-arm fixture" (amended 2026-12-20, bhn-92cn8: an
+  estimate, not a budget);
+- one refresh that runs the assessment. It runs after the transition's commit and only when the selection inputs
+  changed, so spec 001's 100 ms transition estimate doesn't include it (see [Refresh cost and the write
+  boundary](#refresh-cost-and-the-write-boundary)). It was estimated "under 500 ms" (amended 2026-12-20,
+  bhn-92cn8: an estimate, not a budget);
+- one impact comparison against a sealed version whose work grows by a fixed number of digests per part, not
+  with the square of the parts, and writes the whole assembly once per fingerprint view and not once per part
+  (amended 2026-12-20, bhn-i4rs0: counted in digests and assembly writes, no time budget; it was "under 2 s for 50
+  parts"). The counts show the work isn't quadratic; they don't decide whether a tool stays `sync`. That is
+  ADR-0018's 30 s line, judged on the measured time in the closing phase doc, and FR-040's job path is not needed
+  in Phase 2 while that time stays under it.
 
 **Constraints**:
 
@@ -321,19 +327,20 @@ What each block holds:
 ## Refresh cost and the write boundary
 
 The refresh stays out of the transition path. Spec 001 estimates one transition at about 100 ms, and running the
-assessment is estimated at about 500 ms, so the assessment can't run inside it. Nothing in the sources requires
+assessment was estimated at about 500 ms (an estimate, not a budget since 2026-12-20, bhn-92cn8), so the assessment doesn't run inside it. Nothing in the sources requires
 the digest to be written inside the transition's commit, so the plan keeps the two apart:
 
 - **Currency on read.** The flow never reads the recorded status to decide whether the selection is current. It
   reads `SelectionFacts.current`, which B1 computes on read by comparing the recorded digest with the digest of
-  the current inputs (FR-044). That comparison hashes the selection inputs and runs no assessment. It is
-  estimated under 50 ms and fits inside the transition. No cache is kept: the digest is the currency check.
+  the current inputs (FR-044). That comparison hashes the selection inputs and runs no assessment, so it fits
+  inside the transition (it was estimated under 50 ms; no time budget since 2026-12-20, bhn-92cn8). No cache is
+  kept: the digest is the currency check.
 - **The refresh runs after the commit.** At each stage advance, spec 001's engine calls the refresh once the
   transition's commit is done (001 FR-061, Completion). `plan()` first compares digests. When they match, the
   common case, it writes nothing and runs no assessment. Only when the inputs changed does it run the assessment
   and write the new `assessment` and `status`. The transition's own commit, and its 100 ms estimate, never
   include that work.
-- **Measured, not assumed.** Both figures are estimates. The closing test measures the transition with and
+- **Measured, not assumed.** Both figures are estimates, and no budgets since 2026-12-20 (bhn-92cn8). The closing test measures the transition with and
   without a changed selection, and the phase doc reports them. If the refresh after a change crosses the host's
   synchronous budget, the plan returns to the owner. It doesn't turn the refresh into a job on its own.
 - **Inside the lock span.** The refresh writes only while it holds the project lock (`.benchhand/lock`; superseded by ADR-0026: it was 001's advisory flock on
