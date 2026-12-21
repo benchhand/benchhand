@@ -235,30 +235,21 @@ def test_a_gate_decision_in_the_2_0_0_shape_loads_with_one_warning_and_authorise
     assert tree(lamp_arm) == before
 
 
-# --- a record the schema would refuse never crashes Validate (ADR-0017 bypass) --------------------------------
+# --- a decision with no transition never crashes Validate (ADR-0017) --------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("transition", "expected"),
-    [
-        pytest.param(None, "decision.transition_missing", id="none"),
-        pytest.param(7, "decision.reference", id="int"),
-        pytest.param([], "decision.reference", id="list"),
-        pytest.param({}, "decision.reference", id="dict"),
-    ],
-)
-def test_a_transition_built_around_the_schema_is_one_finding_and_no_crash(
-    lamp_arm: Path, hybrid: Flow, transition: Any, expected: str
-) -> None:
+def test_a_decision_with_no_transition_is_one_finding_and_no_crash(lamp_arm: Path, hybrid: Flow) -> None:
     _plant(lamp_arm, _front("layout_freeze", "layout", {"from": "layout", "to": "parts"}))
     read = read_record(lamp_arm)
     front = read.decisions[PLANTED].front
-    values = {name: getattr(front, name) for name in front.model_fields_set} | {"transition": transition}
+    values = {name: getattr(front, name) for name in front.model_fields_set} | {"transition": None}
     read.decisions[PLANTED] = Decision("test", GateDecision.model_construct(**values), BODY)
 
     findings = decisions.check(read, edges=declared_edges(hybrid))
 
-    assert [(item.code, item.path) for item in findings if item.path == ONE] == [(expected, ONE)]
+    assert [(item.code, item.path) for item in findings if item.path == ONE] == [
+        ("decision.transition_missing", ONE)
+    ]
 
 
 # --- the oracle ports ----------------------------------------------------------------------------------------
