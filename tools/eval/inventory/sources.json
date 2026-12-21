@@ -9740,7 +9740,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 81,
+        "line": 105,
         "ref": "US1",
         "text_sha256": "22e945c0697cd14132528d01ef76b1508807cf73655506b18aced052f4097183",
         "text": "User Story 1 - Customer equipment and loose items get a role instead of a purchase (Priority: P1)",
@@ -9753,7 +9753,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 97,
+        "line": 121,
         "ref": "US1 scenario 1",
         "text_sha256": "24ef7a3b62e79614cde37e9950cacbef58cb33236cbf7ce58c75c5846028a71b",
         "text": "**Given** a part with `make_buy: existing`, a dimension range with its basis and its sources, **When** validate runs, **Then** it passes with no supplier, procurement, manufacture or intent.",
@@ -9766,7 +9766,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 99,
+        "line": 123,
         "ref": "US1 scenario 2",
         "text_sha256": "224fd34ff49460617fd558ee2416439b8a4a984bf223c6f1464bf3aa2e8c3588",
         "text": "**Given** that existing part with a `supplier`, **When** validate runs, **Then** it is refused.",
@@ -9779,7 +9779,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 100,
+        "line": 124,
         "ref": "US1 scenario 3",
         "text_sha256": "e818379f7179e2e0fd9d5b7219643903f8f32c34fd16c95b97a846734effe3ee",
         "text": "**Given** an occurrence of the existing part with no role, **When** the role is resolved, **Then** it is `context`. An occurrence of a made part with no role resolves to `product`.",
@@ -9792,7 +9792,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 102,
+        "line": 126,
         "ref": "US1 scenario 4",
         "text_sha256": "91cc1e157e3243e903dc87c090fe88657cbfefbddee7dc9379b506a5e8d06384",
         "text": "**Given** an occurrence of the existing part with `role: product`, **When** validate runs, **Then** it gives `assembly.role_conflict`.",
@@ -9805,7 +9805,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 104,
+        "line": 128,
         "ref": "US1 scenario 5",
         "text_sha256": "42532bae78e95023a09ae715392122e7341bcc321d4e59bd450d019d278f0303",
         "text": "**Given** the existing part, **When** obligations are generated, **Then** its purchase, route, process, form and manufacture obligations are `not_applicable` with the role as the reason, and its interface, clearance, sweep and access obligations stay.",
@@ -9818,7 +9818,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 107,
+        "line": 131,
         "ref": "US1 scenario 6",
         "text_sha256": "d3a5562f1c877572a255a99ece0f41133c8cbe563e93fcd1218f8b3ee045d63c",
         "text": "**Given** a change to the existing part's dimension range, **When** staleness is computed, **Then** its geometry, interface and clearance evidence is stale and its purchase evidence is not.",
@@ -9831,7 +9831,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 112,
+        "line": 136,
         "ref": "US2",
         "text_sha256": "e8211193594b3365b600f3a2a5ce4bf6b6b250ec3e92d3853825e32e6760c93c",
         "text": "User Story 2 - A part placed without a joint names what holds it (Priority: P1)",
@@ -9844,7 +9844,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 127,
+        "line": 151,
         "ref": "US2 scenario 1",
         "text_sha256": "784aef099c8dfd51526c061810f5ab92b10c9735bff87e9225c786f34ad67a31",
         "text": "**Given** a `place` of a product part with no `retained_by`, **When** validate runs, **Then** it gives `assembly.place_unretained`.",
@@ -9857,7 +9857,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 129,
+        "line": 153,
         "ref": "US2 scenario 2",
         "text_sha256": "4e197f9a4d22aeb26d71d05edb6d4b6ea0426c736cdbddb9d1b6909c6c28fc64",
         "text": "**Given** a `place` whose `retained_by` names a later `fasten` step in the same build, **When** validate runs, **Then** there is no finding, and its joint obligation is `not_applicable` with a reason that names the retaining step.",
@@ -9870,7 +9870,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 132,
+        "line": 156,
         "ref": "US2 scenario 3",
         "text_sha256": "fa96d05241d3ac90de238660e8e1f24336dd7a18bb785cfb44b91f6ddb8ca0c4",
         "text": "**Given** a `retained_by` that names an earlier step, a step of another build or an `inspect` step, **When** validate runs, **Then** it gives `assembly.retained_by_not_joining`. A name that matches no step gives `assembly.retained_by_unknown`.",
@@ -9883,7 +9883,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 135,
+        "line": 159,
         "ref": "US2 scenario 4",
         "text_sha256": "79f69bb847a2851da39cc9b40dd210b0758a8bdf353b36b12ea1bdfd2b85d8fa",
         "text": "**Given** a `place` of a context part with no `retained_by`, **When** validate runs, **Then** there is no finding.",
@@ -9896,7 +9896,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 137,
+        "line": 161,
         "ref": "US2 scenario 5",
         "text_sha256": "69cbd010756e66d5c7e8bdc7a6eda438fbc55f2d73519a44c430faff6ca7d637",
         "text": "**Given** a retaining joint that changes, **When** staleness is computed, **Then** the evidence of the parts it holds is stale too.",
@@ -9909,7 +9909,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 142,
+        "line": 166,
         "ref": "US3",
         "text_sha256": "7bd5baa7b87586cdf62813fd0bb82dbe36558326138d33905816589ca9bc8bca",
         "text": "User Story 3 - The release ships only the product, in the owner's tree (Priority: P1)",
@@ -9922,7 +9922,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 156,
+        "line": 180,
         "ref": "US3 scenario 1",
         "text_sha256": "fd9b7c5be44c2154339525ce42005071538f3969385519f97093e187df98e960",
         "text": "**Given** that assembly, **When** it is exported, **Then** `product.step` holds the product and kit occurrences and no context or tooling occurrence, and `scene.step` holds every occurrence.",
@@ -9935,7 +9935,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 158,
+        "line": 182,
         "ref": "US3 scenario 2",
         "text_sha256": "d33b7ea9121513f5aa25342981453650c1e0c9990cb40dcfe0ee7295ba63f8c4",
         "text": "**Given** a subassembly with no bought part, **When** it is exported, **Then** it still holds an empty `[Purchased]` group after its `[Made]` group.",
@@ -9948,7 +9948,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 160,
+        "line": 184,
         "ref": "US3 scenario 3",
         "text_sha256": "508da87fc287aa6771fdbe82327943e4146e093b6b88db7c0281d70c424662a1",
         "text": "**Given** a bought screw placed eight times, **When** it is exported, **Then** one definition named with its part number, name and revision is placed eight times under `[Purchased]`, `[Fasteners]`.",
@@ -9961,7 +9961,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 162,
+        "line": 186,
         "ref": "US3 scenario 4",
         "text_sha256": "06f3bf01fac2fc887de1faf26e1d8f9359e904a25e79f1489a4e8a98e5f3bf0d",
         "text": "**Given** the product tree, **When** its group nodes are read, **Then** each has a bracketed name, no part number and no BOM line.",
@@ -9974,7 +9974,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 164,
+        "line": 188,
         "ref": "US3 scenario 5",
         "text_sha256": "18e9493bee66884c7672d569f176cc9aff89fa266fb396f0279180288fc6a290",
         "text": "**Given** a product file that contains a context or tooling part, **When** the release runs, **Then** it refuses the release.",
@@ -9987,7 +9987,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 169,
+        "line": 193,
         "ref": "US4",
         "text_sha256": "7b216b6331b6d1d7a46cdb445a930e62c85984aca39705c9dbf2371904a17334",
         "text": "User Story 4 - A subassembly built on the bench is recorded as its own build (Priority: P2)",
@@ -10000,7 +10000,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 184,
+        "line": 208,
         "ref": "US4 scenario 1",
         "text_sha256": "ee3582e6c92a37ac2a2535f856b26c93cd66ac0ba1059cc5ef83cb78ba954594",
         "text": "**Given** a `bench` step that is first in its sub-build, then the unit's steps, then a `place` of the sub-build id that a later `fasten` retains, **When** validate runs, **Then** there is no finding.",
@@ -10013,7 +10013,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 186,
+        "line": 210,
         "ref": "US4 scenario 2",
         "text_sha256": "c022129e293b5513f6d669259f8f6f63bd2196099f1ba5bda55a21a5a04f63d0",
         "text": "**Given** two `bench` steps for one sub-build, or a `bench` that isn't first in its build, **When** validate runs, **Then** it gives `assembly.bench_misplaced`.",
@@ -10026,7 +10026,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 188,
+        "line": 212,
         "ref": "US4 scenario 3",
         "text_sha256": "211ebec61939e7d2b17055a206507a38e26641ffe8a9fbabfafa6361f90102f9",
         "text": "**Given** a sub-build that no step installs, **When** validate runs, **Then** it gives `assembly.sub_build_not_installed`.",
@@ -10039,7 +10039,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 190,
+        "line": 214,
         "ref": "US4 scenario 4",
         "text_sha256": "8efb3814530dbf9949007e58aaea0a04d0da36cf0fa2250219075478f6e66c34",
         "text": "**Given** a `hold` with a cure temperature that has no datasheet source, **When** validate runs, **Then** it gives `assembly.cure_unsourced`.",
@@ -10052,7 +10052,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 192,
+        "line": 216,
         "ref": "US4 scenario 5",
         "text_sha256": "a02b5c3d52f8820543dadc534d1e6cf0db4b0cd7629f578e85f2f5cd3f62abf3",
         "text": "**Given** an existing part as the `part` of a `bench` step or of a joining step, **When** validate runs, **Then** it gives `existing.installed`.",
@@ -10065,7 +10065,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 197,
+        "line": 221,
         "ref": "US5",
         "text_sha256": "819c4d3c827c9e79367283d26900b230e62c96b09d6730204da60a54ecaa0d24",
         "text": "User Story 5 - What is hidden opens hidden, and a failing check shows its cause (Priority: P2)",
@@ -10078,7 +10078,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 211,
+        "line": 235,
         "ref": "US5 scenario 1",
         "text_sha256": "478319787130781f168d054dad1fae0e75fe4efb771932cd9646fce5e4306f30",
         "text": "**Given** the exported scene, **When** it is read back, **Then** the product's `[Made]` and `[Purchased]`, `[Mounting]` and `[Existing]` are visible, and the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`, `[Neighbours]`, `[Joints]`, `[Poses]`, `[Findings]` and `[Construction]` are hidden.",
@@ -10091,7 +10091,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 214,
+        "line": 238,
         "ref": "US5 scenario 2",
         "text_sha256": "a23620f0d7adcf6a9c4aa1844cca5e2025249697e22aefcbdb5306b90d902722",
         "text": "**Given** a section that the review asks for, **When** it is exported, **Then** it is a named saved view with a clipping plane, and neither file holds a cut body.",
@@ -10104,7 +10104,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 216,
+        "line": 240,
         "ref": "US5 scenario 3",
         "text_sha256": "42c10877f41b149b40b57cf4a30d817b59063060eb7794220feab74522a13562",
         "text": "**Given** the blocking interference finding, **When** its `[Findings]` item is read, **Then** it names the finding and the envelope, joint or pose involved.",
@@ -10117,7 +10117,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 218,
+        "line": 242,
         "ref": "US5 scenario 4",
         "text_sha256": "b2442c546d16795bd6642eb5d7b60597e557b5fdbe61c9aa875113b193402e51",
         "text": "**Given** both files, **When** FreeCAD imports them, **Then** the hidden items each file holds open hidden, and the product file holds none of the scene-only groups.",
@@ -10130,7 +10130,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 223,
+        "line": 247,
         "ref": "US6",
         "text_sha256": "7125048e19fe4c835953752d495ef80824f44f78897c8a71b11d30e6169aa9e0",
         "text": "User Story 6 - A single part follows the same structure (Priority: P2)",
@@ -10143,7 +10143,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 237,
+        "line": 261,
         "ref": "US6 scenario 1",
         "text_sha256": "e610e97c92dc766e560208dbd3d3f63ccec1a2f4322025c8ffc2d2f20354d7ce",
         "text": "**Given** the part exported with its inserts, **When** it is read back, **Then** the inserts are under `[Purchased]`, `[Inserts]`.",
@@ -10156,7 +10156,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 239,
+        "line": 263,
         "ref": "US6 scenario 2",
         "text_sha256": "d1bd2290c1f6a5549f6fa12278b45440f7f8b0a88874e35cfabb6da509515a67",
         "text": "**Given** the part's scene, **When** it is read back, **Then** the insert tool is under `[Tooling]`, the print-bed volume is under `[Envelopes]`, and both are hidden.",
@@ -10169,7 +10169,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 241,
+        "line": 265,
         "ref": "US6 scenario 3",
         "text_sha256": "df5398de49ba3cb71121ee9cb674625b919208dbb257c2b74fef39ed4fbe880f",
         "text": "**Given** an assembly built twice from an unchanged record, **When** both are read back, **Then** each part and occurrence has the same identity in both builds and in every file, and each occurrence maps to exactly one filter category.",
@@ -10182,7 +10182,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 247,
+        "line": 271,
         "ref": "US7",
         "text_sha256": "20534ddd98d9c0446b82c9956e96245d41e9bbdbf66f6abb62d7df54aefd93c8",
         "text": "User Story 7 - The test project's assembly forms are covered for a future migrate (Priority: P3)",
@@ -10195,7 +10195,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 263,
+        "line": 288,
         "ref": "US7 scenario 1",
         "text_sha256": "ca7283fb6140cdb8a54ec12f0264d170b6952fee19ea0d500cc35fb54ade895c",
         "text": "**Given** a sealed assembly written before `retained_by` existed, with a `place` step and no `retained_by`, **When** it is read through the in-memory upgrade, **Then** it reads with no error and its bytes don't change.",
@@ -10208,7 +10208,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 265,
+        "line": 290,
         "ref": "US7 scenario 2",
         "text_sha256": "2549e89750f9d02880eb789300928aa012fd879474319166e021af21649fe672",
         "text": "**Given** a copy of a record whose bench step opens a unit installed into another open unit, **When** `assembly-bench-unit` runs on it, **Then** it refuses with `migrate.sub_build_nested`, and a unit key that another subassembly or unit has gives `migrate.sub_build_id_taken`.",
@@ -10221,7 +10221,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 268,
+        "line": 293,
         "ref": "US7 scenario 3",
         "text_sha256": "a02730e1c69ea58097258ec74f8155b0134734f8b4733e2ea2578b91ad3e0af8",
         "text": "**Given** the package source, **When** it is searched for the three row ids, **Then** `record/migrate/rules.py` registers `assembly-bench-sub-build` and `assembly-place-retained-by` as refusal rows only: each returns its file unchanged and reports `migrate.bench_sub_build` or `migrate.retained_by_scalar`, one finding per step. The bench conversion is the separate row `assembly-bench-unit`, and no row `assembly-install-place` exists.",
@@ -10234,7 +10234,7 @@
       "source": {
         "kind": "user-story",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 275,
+        "line": 300,
         "ref": "US8",
         "text_sha256": "89789a4fd20b27d4710712a32b090068a469f2730bdc0a9bfd1ed3dce5db0e94",
         "text": "User Story 8 - Written step guidance is kept without becoming a fact (Priority: P3)",
@@ -10247,7 +10247,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 291,
+        "line": 316,
         "ref": "US8 scenario 1",
         "text_sha256": "75320cb5e48a198fc3b01d74aa0121bbf0c70a3b144613bbbae4f363d875940b",
         "text": "**Given** a step with `instructions: [\"hold the collar\"]`, **When** validate runs, **Then** there is no finding. An empty list or a blank string is refused.",
@@ -10260,7 +10260,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 293,
+        "line": 318,
         "ref": "US8 scenario 2",
         "text_sha256": "bde07643774a26d870f0f51adf30dadb0994e4176f61aa054830739b6a179a96",
         "text": "**Given** a change to a step's instructions only, **When** staleness is computed, **Then** only the build guide is stale.",
@@ -10273,7 +10273,7 @@
       "source": {
         "kind": "acceptance-scenario",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 295,
+        "line": 320,
         "ref": "US8 scenario 3",
         "text_sha256": "c0b1705ac99af132c84e43a5791a3b7540a51077f074a36045254d94d39e0f0c",
         "text": "**Given** a receiver placed with a rotation and a step whose direction is an assembly axis but not a receiver axis, **When** validate runs, **Then** there is no finding (FR-028, amended 2026-12-14).",
@@ -10286,7 +10286,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 302,
+        "line": 327,
         "ref": "edge case 1",
         "text_sha256": "184375e7d0cc3f26eb36f92a35aa3163fd4e3312e1ed625d2b002399998c046c",
         "text": "A part used as product in one assembly and as a jig in another: the occurrence's own `role: tooling` wins over the part's default.",
@@ -10299,7 +10299,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 304,
+        "line": 329,
         "ref": "edge case 2",
         "text_sha256": "4dea807e3751035ee61efd622dda4797c775faf870c384f4c63a5e4c311c508b",
         "text": "A subassembly with a role: its occurrences take it unless they state their own.",
@@ -10312,7 +10312,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 305,
+        "line": 330,
         "ref": "edge case 3",
         "text_sha256": "ba870659873af1f9e3f4914b9038a1f48971dcefc5739865a8d4e13c51aab644",
         "text": "An existing part moved by the customer: it is the `part` of a `disassemble`, then of a `place` later in the same build. A `place` with no earlier `disassemble` gives `assembly.installed_twice`.",
@@ -10325,7 +10325,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 307,
+        "line": 332,
         "ref": "edge case 4",
         "text_sha256": "06a104576a0698f242708854b37c5a32e52e2ea9c2a67bbc802194b6be420a62",
         "text": "An existing part is never the base of the main build or of a sub-build.",
@@ -10338,7 +10338,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 308,
+        "line": 333,
         "ref": "edge case 5",
         "text_sha256": "3f3f5a36ce94f44cd5db39994e2e020bea40838ff83132c1b09a83d20af604c5",
         "text": "A `place` that cites an interface: the placed part must be one end of that interface.",
@@ -10351,7 +10351,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 309,
+        "line": 334,
         "ref": "edge case 6",
         "text_sha256": "7c4ca50f918d56542f530cc8501dfb0ed8f0224080be974602d2c22ebc5916ef",
         "text": "A `retained_by` written as an open fact (`unknown` or `not_applicable` with a reason) satisfies the requirement and stays visible as an open fact.",
@@ -10364,7 +10364,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 311,
+        "line": 336,
         "ref": "edge case 7",
         "text_sha256": "4489d88139e9bc616693a17d165ce92fabb4803827081c0a40586569c6f7a4ea",
         "text": "A step inside a sub-build is retained before its unit is installed.",
@@ -10377,7 +10377,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 312,
+        "line": 337,
         "ref": "edge case 8",
         "text_sha256": "1615ac4a353b855567db63adfd1202db4c6ef21dc750ee51e37208914cf0503e",
         "text": "A hold time that is not a positive time stays `unknown`. A quantity interval with one bound is refused.",
@@ -10390,7 +10390,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 313,
+        "line": 338,
         "ref": "edge case 9",
         "text_sha256": "6badb14fdfe1c1f1881781487a0b8a55b14bd95a449c1f7499208b2fe34e977f",
         "text": "A `[Purchased]` group with no part of a class: that subgroup is left out. `[Made]` and `[Purchased]` are never left out.",
@@ -10403,7 +10403,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 315,
+        "line": 340,
         "ref": "edge case 10",
         "text_sha256": "368116de20c778064dd5ff015c7467ac4c386777d33f56e2a46f8ac084538f8b",
         "text": "A kit with no items: the kit node is left out of the product tree.",
@@ -10416,7 +10416,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 316,
+        "line": 341,
         "ref": "edge case 11",
         "text_sha256": "600e9753c11fd09ea1afe985145530692394610afff51e355c10db3799ad7b1d",
         "text": "A sealed snapshot written before `retained_by` existed still reads, because the schema never requires it.",
@@ -10429,7 +10429,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 317,
+        "line": 342,
         "ref": "edge case 12",
         "text_sha256": "624f01dd57c1f425cd3b3df673f0915d00a4f9299a4bf728bf12b38102407b84",
         "text": "A product export where a moved product occurrence changes the placements: the product-export evidence is stale.",
@@ -10442,7 +10442,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 319,
+        "line": 344,
         "ref": "edge case 13",
         "text_sha256": "d2a06f92e640b175407ecae2787bdaea705b91896a091f2259782f485651ac37",
         "text": "A variant or size class is its own project (RULE-06), so one product tree never holds two.",
@@ -10455,7 +10455,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 320,
+        "line": 345,
         "ref": "edge case 14",
         "text_sha256": "1bf123b7fb58e45743b2f4d7c0aac07268230704108662885fef3c33b035c718",
         "text": "A kit tool stowed on a bracket, with no joint: it skips the joint-bore and connection checks and stays in the collision check, the sweeps and the access plan. A kit item that a joint mounts takes every check.",
@@ -10468,7 +10468,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 322,
+        "line": 347,
         "ref": "edge case 15",
         "text_sha256": "92fdf5b279ee36f7f0ce4aa962e35b368ba238318b12a05f758532e0b59a8c0b",
         "text": "A subassembly marked `final_assembly` that has a parent or children: its node is labelled `[Final assembly]` where the record nests it. Its children stay under it, and no member's placement changes.",
@@ -10481,7 +10481,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 324,
+        "line": 349,
         "ref": "edge case 16",
         "text_sha256": "20d9304cc13569258adb9578cfe40610f80448f3f9479a59317c7762672c2060",
         "text": "Two subassemblies with one title, or a title such as `[Made]`: their nodes stay distinct, because a node is keyed by the subassembly's id.",
@@ -10494,7 +10494,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 326,
+        "line": 351,
         "ref": "edge case 17",
         "text_sha256": "b7cefb5e49a730d2c50ca67536418e69d7de690b98c740fd1ef4dbe6c953b26c",
         "text": "A pushing tool that is itself a project part: its `tool_access` entry cites the part, and rebuilding the tool changes the envelope the access check reads with no record edit.",
@@ -10507,7 +10507,7 @@
       "source": {
         "kind": "edge-case",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 328,
+        "line": 353,
         "ref": "edge case 18",
         "text_sha256": "2ae523cf0b6f530e5af7ee0b390abf8b7d8f42270c852f580ffd409cfc477308",
         "text": "A record past the size budget: validate refuses it with one finding before it builds the inventory, and no reader gets a partial result.",
@@ -10520,7 +10520,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 337,
+        "line": 362,
         "ref": "FR-001",
         "text_sha256": "507a5bff8fdd230fd48d8f2785b79e5fa61ca98a6d4f39c6b17d86584bb89eb5",
         "text": "**FR-001**: An occurrence and a subassembly MUST each accept an optional `role`: `product`, `context`, `tooling` or `kit`. (Source: plan §12a; ADR-0021 §8; IR-025, owner decision 2026-11-27.)",
@@ -10533,7 +10533,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 339,
+        "line": 364,
         "ref": "FR-002",
         "text_sha256": "13de6fa8f128f6062dbb5cf2cada9367d7ae94275fbf78fc192c42d8921b3a59",
         "text": "**FR-002**: An occurrence's role MUST resolve in this order: its own `role`, then its subassembly's, then the default from its part, where `existing` gives `context` and any other `make_buy` gives `product`. Every reader MUST get the same resolved role. (Source: `docs/phases/phase-2-assembly-kinds.md`, \"the kinds design\", D6, accepted by ADR-0021.)",
@@ -10546,7 +10546,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 343,
+        "line": 368,
         "ref": "FR-003",
         "text_sha256": "824c55453794201a2c263fea6bbaaa532b01ae7ed8b62c75e76c6a28c65064d4",
         "text": "**FR-003**: Validate MUST refuse an occurrence of an `existing` part whose role resolves to `product` or `kit`, with `assembly.role_conflict`. A kit item is a `make` or `buy` part. (Source: the kinds design D6; owner clarification 2026-11-28, kit items.)",
@@ -10559,7 +10559,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 346,
+        "line": 371,
         "ref": "FR-004",
         "text_sha256": "10fa48ae960cf19fdc34287cf4c68c1aedc46833094a59830346e52ce50736d7",
         "text": "**FR-004**: A part MUST accept `make_buy: existing`. An existing part MUST carry a dimension range with its basis (`measured`, `standard`, `user_declared` or `assumed`) and its sources. It MUST NOT carry `supplier`, `procurement`, `manufacture` or `intent`. (Source: prototype #333; plan §12a; RULE-01; IR-003.)",
@@ -10572,7 +10572,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 349,
+        "line": 374,
         "ref": "FR-005",
         "text_sha256": "165d199fadd2cca8883301009371d4b29c38bc7791c0a59029ad35942d394a84",
         "text": "**FR-005**: For an existing part, the evidence generator MUST record the purchase, route, process, form and manufacture obligations as `not_applicable` with the role as the reason. The interface, clearance, sweep and access obligations MUST stay. (Source: plan §12a; RULE-01; RULE-36; port survey #333, \"Divergence from the plan\".)",
@@ -10585,7 +10585,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 353,
+        "line": 378,
         "ref": "FR-006",
         "text_sha256": "bda2a5bfad9faa5245d540cff190f972ac663ffca2ce9cbb2a948ea719a49a77",
         "text": "**FR-006**: A change to an existing part's dimension range MUST make its geometry, interface and clearance evidence stale and leave its purchase evidence fresh. Its cited sources MUST join the `source` fingerprint domain. A part without `existing` MUST keep its fingerprint. (Source: plan §12a; port survey #333, `impact.py`.)",
@@ -10598,7 +10598,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 357,
+        "line": 382,
         "ref": "FR-007",
         "text_sha256": "dab857ee4b6104f27eacd6ad1c3766f948e51c7cb6cf5d00a72df6e11316a122",
         "text": "**FR-007**: An existing occurrence MUST be present from the start of every build and MUST NOT be the base of a build or a member of a sub-build. (Source: ADR-0021 §7; prototype #333 and #334.)",
@@ -10611,7 +10611,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 359,
+        "line": 384,
         "ref": "FR-008",
         "text_sha256": "35c852f2bf7d36fcaab70ae70c79ef726f107dc47b1c1be4274bc4414488f6da",
         "text": "**FR-008**: An existing occurrence MAY be the `part` of a `place` or a `disassemble` only. A `place` of it MUST come after a `disassemble` of it in the same build, or validate gives `assembly.installed_twice`. As the `part` of a joining kind, `close` or `bench`, it gives `existing.installed`. As the `part` of an `adjust`, `inspect` or `hold` step, an existing occurrence gives `existing.equipment_operated` (lead ruling 2026-12-04, bhn-jv5p). (Source: ADR-0021 §7; the kinds design D4, owner question 1.)",
@@ -10624,7 +10624,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 364,
+        "line": 389,
         "ref": "FR-009",
         "text_sha256": "b4422ff5c48a71f2679647152814c31142137c803c59e0a9944230a09b04a352",
         "text": "**FR-009**: The `existing.interface_missing` guard of prototype #333 MUST be ported with its tests as cases, resolving `@occurrence` references through the assembly inventory. (Source: port survey #333.)",
@@ -10637,7 +10637,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 366,
+        "line": 391,
         "ref": "FR-010",
         "text_sha256": "a21f2d093900d3b3c468afeac6f6493cc3962d01132e7fe6ddee5d75530951ba",
         "text": "**FR-010**: Context, tooling and kit occurrences MUST take part in the collision check, the sweeps and the access plan like product occurrences. A stowed `kit` occurrence, one that no joint names as an end, MUST be exempt from the joint-bore and connection checks, because it is kept, not mounted. A `kit` occurrence that a joint names is mounted and takes every check. The resolver MUST say whether each occurrence is a stowed kit item, and the Phase 4 checks read that. (Source: IR-025; plan §12a; ledger amendment, tool issue #67; bead `bhn-z5p2`.)",
@@ -10650,7 +10650,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 374,
+        "line": 399,
         "ref": "FR-011",
         "text_sha256": "56b0f6c57e1482a70fd91e2572f0a4b1f1ab3ad813a263c898649d1b8dbe4080",
         "text": "**FR-011**: The record MUST be able to nest a subassembly in another. Validate MUST refuse a nesting that names an unknown subassembly or makes a cycle. Validate MUST also refuse a subassembly id defined twice: each repeat gets `assembly.subassembly_duplicate` and the inventory is refused. (Source: owner decision 2026-11-28, product tree item 1.)",
@@ -10663,7 +10663,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 378,
+        "line": 403,
         "ref": "FR-012",
         "text_sha256": "22225724d2f37327c9c4165e53428f20b7cdf29a59e518787402bae097c57ed1",
         "text": "**FR-012**: A subassembly MUST accept its own placement, applied to every member by the pose and the static checks. (Source: IR-029, deferred to this capability by `docs/specs/record-validation.md`.)",
@@ -10676,7 +10676,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 380,
+        "line": 405,
         "ref": "FR-013",
         "text_sha256": "adf04e1f319d6819fed6666cc9bb07030a02d6c2412a3031c67bd56de5f7fdf2",
         "text": "**FR-013**: The product tree's subassemblies MUST be the record's subassemblies. At most one subassembly MAY be marked as the final assembly, and its occurrences form `[Final assembly]`, the parts that join subassemblies. Validate MUST refuse a second subassembly marked as the final assembly. Nothing derives that membership, and every occurrence still belongs to exactly one subassembly. The marked subassembly's node is labelled `[Final assembly]` where the record nests it: its parent, its child subassemblies and its members' composed placements stay as they are, and its children stay nested under it. (Source: owner decision 2026-11-28, product tree item 3; owner clarification 2026-11-28, subassemblies; the kinds design D3; critique C3.)",
@@ -10689,7 +10689,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 391,
+        "line": 416,
         "ref": "FR-014",
         "text_sha256": "f80f9e6b2be238be56ebfa56d5b6bcb579bad41ea6ed6a75bd6416dfece29e5d",
         "text": "**FR-014**: Before the new kinds land, the prototype's order checks at the pin (`assembly_operations.py`) MUST be ported unchanged, against the prototype's `test_assembly_operations.py` cases at `412b5d9`. (Source: ADR-0021 Consequences; the kinds design, Port order step 7.)",
@@ -10702,7 +10702,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 394,
+        "line": 419,
         "ref": "FR-015",
         "text_sha256": "a33118690ffd42502f7f84621e59a54a402f567410d70161cd515101e74e8d88",
         "text": "**FR-015**: A step MUST take one of 13 kinds: `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten`, `join`, `close`, `adjust`, `inspect`, `disassemble`, `place`, `bench` and `hold`. The joining kinds are `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten` and `join`. (Source: ADR-0021 §1.)",
@@ -10715,7 +10715,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 397,
+        "line": 422,
         "ref": "FR-016",
         "text_sha256": "532ef6107ab98b562d3a91959a38ff9b3927898f1010cdfce2802fceb749f818",
         "text": "**FR-016**: A `place` step MUST install its `part` without a joint. It requires `into`, `direction` and `acceptance`, and allows `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`, `consumables`, `verify_joint`, `inspection`, `predecessors` and `instructions`. It MUST NOT carry `edge_distance`, `engagement`, `torque`, `retention`, `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. When the interface id repeats, the check reads the first entry of that id, and the sequence digest that every step's `assembly.order` row holds takes that entry's `from`, `to` and `pair` and nothing else of it. For that digest a description-only edit leaves it unchanged, and an edit of an end or the pair, or an earlier entry of the same id with other ends, changes it; an earlier entry identical in its ends changes nothing. The digest is not the only input: when an end of the cited interface names an occurrence a step operates, that occurrence's inputs hash the interface whole, so any edit of it stales the row. (Source: ADR-0021 §2; the kinds design, \"Per kind: place\".)",
@@ -10728,7 +10728,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 402,
+        "line": 427,
         "ref": "FR-017",
         "text_sha256": "c41e6dd7c988310461e95ab3bab03d3b98a3bff246c192895c0cb34f93814ff4",
         "text": "**FR-017**: `retained_by` MUST be a list of at least one unique step id, or an open fact (`unknown` with a reason, or `not_applicable` with a reason and an optional decision). It MUST be allowed on `place` only. (Source: ADR-0021 §3; the kinds design D5.)",
@@ -10741,7 +10741,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 405,
+        "line": 430,
         "ref": "FR-018",
         "text_sha256": "55d9c0733b5e00286461434dbf15c94dabdb2970414cf7b523ffffbf83faf780",
         "text": "**FR-018**: Each `retained_by` id MUST name a joining step of the same build that comes later in record order. A step in a sub-build MUST be retained before its unit is installed. An id that names no step gives `assembly.retained_by_unknown`, and any other breach gives `assembly.retained_by_not_joining`. (Source: the kinds design D5 and Findings.)",
@@ -10754,7 +10754,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 409,
+        "line": 434,
         "ref": "FR-019",
         "text_sha256": "3651b94a8cefd6655bc6453d8924ca20f51a083799acd7191d016c52138fb15e",
         "text": "**FR-019**: Validate MUST require `retained_by` on a `place` whose part resolves to `product`, and on a `place` of a sub-build unit, with `assembly.place_unretained`. It MUST NOT require it for `context`, `tooling` or `kit`. The schema MUST NOT require it, so sealed snapshots stay readable. (Source: ADR-0021 §3, owner question 3.)",
@@ -10767,7 +10767,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 413,
+        "line": 438,
         "ref": "FR-020",
         "text_sha256": "17ef0c2279d87307436a366eaa6ae2b5b3e2d9b8e27b1308beddc60505b488d6",
         "text": "**FR-020**: A `place` step's joint obligation MUST be `not_applicable`, with a reason in one of three forms: the known retaining step ids when `retained_by` is a list; the open fact and its authored reason when `retained_by` is `unknown` or `not_applicable`, so the open fact stays visible; or an exempt placement (a `context`, `tooling` or `kit` part) with no retainer. A retaining joining step's `assembly.joint` coverage MUST name the parts it holds, and only an id that FR-018 accepts counts: an open fact or an invalid id gives no coverage. A change to a retaining joint MUST make the held parts' evidence stale. (Source: plan §12b; IR-007; plan Phase 2, \"placed parts `not_applicable` with a reason\"; critique C5.)",
@@ -10780,7 +10780,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 420,
+        "line": 445,
         "ref": "FR-021",
         "text_sha256": "4476cc5654390501d0564dbdfe9f8698e155a4429dcc8b64b60770fa7295acc2",
         "text": "**FR-021**: A `bench` step MUST open a sub-build and name its base as `part`. It requires `sub_build` and allows `fixture`, `orientation` and `instructions` only. Each sub-build MUST have at most one `bench`, it MUST be the first step of that sub-build in record order, its part MUST NOT be installed in that build, and its part MUST resolve to `product`. A breach gives `assembly.bench_misplaced`. Its `sub_build` MUST be the id of the record subassembly the unit builds, or validate gives `assembly.bench_subassembly_unknown`. Its access obligation MUST be `not_applicable` with the reason \"a bench step moves nothing\". (Source: ADR-0021 §4; the kinds design D2 and \"Per kind: bench\"; owner clarification 2026-11-28, subassemblies.)",
@@ -10793,7 +10793,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 427,
+        "line": 452,
         "ref": "FR-022",
         "text_sha256": "5bc71a9047bfb0b8d2a96643217c54c31beb7e3bef0887439441472773f50e5d",
         "text": "**FR-022**: The main build MUST keep the pin's inferred base. (Source: ADR-0021 §4.)",
@@ -10806,7 +10806,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 428,
+        "line": 453,
         "ref": "FR-023",
         "text_sha256": "bfc24ab44d846f71abb610c6bd8e4c46dde3a3715418d1c078490f4cc7a1007b",
         "text": "**FR-023**: Every step of a unit MUST carry its `sub_build` key (`^[a-z][a-z0-9_-]*$`). Validate MUST give #334's findings: `assembly.sub_build_unfinished`, `assembly.sub_build_shared`, `assembly.sub_build_unknown`, `assembly.sub_build_not_installed`, `assembly.installed_twice`, `assembly.closed_before_install` and `assembly.never_installed` per build. A unit MUST NOT be installed into another open sub-build. (Source: ADR-0021 §4; prototype #334; the kinds design D3.)",
@@ -10819,7 +10819,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 433,
+        "line": 458,
         "ref": "FR-024",
         "text_sha256": "7a876ef10e6c5215137a29cadb58648d79aceb27595b290399ec50a5ea73c886",
         "text": "**FR-024**: A sub-build id MAY be the `part` of `place` and of the joining kinds only, or validate gives `assembly.sub_build_part_kind`. When it is the `part` of a joining step, the joint's part end MUST be the sub-build's base occurrence, or validate gives `assembly.sub_build_joint_end`. A unit MUST NOT be installed when its base occurrence isn't in place in the sub-build at its install, or validate gives `assembly.sub_build_base_absent`. Validate judges only the unit's first install, because a repeat install is `assembly.installed_twice`. It leaves an existing base to `existing.base`. A step MUST NOT disassemble an installed unit's base while another occurrence its install moved is still in place, or validate gives `assembly.sub_build_base_removed` (lead ruling 2026-12-04, bhn-gh8m). (Source: ADR-0021 §2; the kinds design D1, owner question 2.)",
@@ -10832,7 +10832,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 442,
+        "line": 467,
         "ref": "FR-025",
         "text_sha256": "704f2770d64db5c5eafaa145a33bc3978daa9eea35c33a6fb47620816874a83d",
         "text": "**FR-025**: A `hold` step MUST carry `duration`, `fixture` and `orientation`, and MAY carry `cure: {time, temperature}`, and the shared `consumables`, `verify_joint` and `inspection` that the contract accepts on `place` too. It MUST NOT carry `into`, `direction`, `path`, `edge_distance` or `retained_by`. A cure figure MUST count only as a known fact with a datasheet source, or validate gives `assembly.cure_unsourced`. Validate MUST give #334's `assembly.hold_short` in #334's cases. A known duration in a unit that isn't a time unit MUST be refused, as spec 005 refuses a quantity of the wrong dimension, and so MUST a known cure figure that isn't a quantity of its dimension, an unlisted unit, a value that isn't a finite number and a quantity interval with one bound. A refused figure fails closed and never stays `unknown`. A duration that is an open fact, or a time that isn't positive (zero, negative, or an interval from zero or below), MUST leave the hold `unknown` and is not refused. (Source: ADR-0021 §5; prototype #334; lead ruling on the verify of `bhn-mol-lrc`.)",
@@ -10845,7 +10845,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 453,
+        "line": 478,
         "ref": "FR-026",
         "text_sha256": "16822b3eeff2c9fbc5a8b6925631f047ca0208b7c460e4dbe64b0d078a5ae771",
         "text": "**FR-026**: A `hold` step MUST have an `assembly.access` obligation. It MUST be `not_applicable` when the hold names no tool, and stays open for the access check when it names one. An uncited tool MUST give a `not_assessed` advisory row, and a cited tool envelope MUST be measured. (Source: prototype #334; the kinds design \"Per kind: hold\". The advisory row and the measurement are the access check's, Phase 4, spec 31.)",
@@ -10858,7 +10858,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 457,
+        "line": 482,
         "ref": "FR-027",
         "text_sha256": "6a535e78eb3de672a5668097bf6e7741a1431b5588b7eb2aeaaf9e76a7b922ef",
         "text": "**FR-027**: Every kind MUST accept an optional `instructions` list of non-blank strings, at least one. No check MUST read it. A change to it MUST make only the build guide and the assembly sheets stale: no fingerprint domain of a check changes (Phase 2), and the documentation-set spec (spec 37) marks the guide and the sheets for rebuilding (Phase 4). (Source: ADR-0021 §6, owner question 7; IR-006; critique C6.)",
@@ -10871,7 +10871,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 461,
+        "line": 486,
         "ref": "FR-028",
         "text_sha256": "6cb08263773c189d248162c7437afa4081d8b85ea94b4bc1e4f51a202116b77d",
         "text": "**FR-028**: The assembly contract MUST state that a step's `direction` and `path` are in the receiving part's model frame. Validate gives no finding on a direction's frame: the `assembly.direction_frame` warning is gone (owner decision 2026-12-14, bead `bhn-65sel`, superseding `bhn-esgte`). A correct model-frame direction and an assembly-frame literal look the same to the record, so a check on the axes could only guess. IR-220, the Phase 4 access check, replaces it: it takes a fasten's direction into the assembly frame and tests it against the joint axis. (Source: bead `bhn-ghx`, prototype bead `benchhand-s9rx`; amended 2026-12-14.)",
@@ -10884,7 +10884,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 467,
+        "line": 492,
         "ref": "FR-029",
         "text_sha256": "2bd8bcc6d9569a163b2028138986f622710d7a36d83c620bbcc3d011f47cdd1b",
         "text": "**FR-029**: The evidence generator MUST write `assembly.order` and `assembly.access` for every step and `assembly.joint` for every joining step, with the `not_applicable` rows of FR-020, FR-021 and FR-026. The order row's sequence digest selects the first interface entry of each id a `place` step cites (FR-016) and takes its `from`, `to` and `pair`. The access row of a unit install selects the unit's base as the access check resolves it (a bench `part` that is an `@occurrence` reference or a part number placed exactly once; any other bare id gives no base), so a change in how that base resolves stales the row, even when the bench step and the build's `base` are unchanged. (Source: `evidence/obligations.py` at `bb817137`; plan Phase 2.)",
@@ -10897,7 +10897,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 475,
+        "line": 500,
         "ref": "FR-030",
         "text_sha256": "98d18299c194a0ff3c93aa292b6bd920e35f52aebc075ca460e71680ddf182de",
         "text": "**FR-030**: A step MUST declare interference only as a `heat_set` on exactly its occurrence pair. A `place`, `bench` or `hold` declares none, and a placed part's fit comes from the interface it cites. (Source: RULE-39 and `docs/design/edit-loop-performance.md`, \"Interference rule\"; the kinds design D10.)",
@@ -10910,10 +10910,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 481,
+        "line": 506,
         "ref": "FR-031",
-        "text_sha256": "b660405064e0f1c4b7efc1c542443a0a51c69176310028a85844cb04967891ed",
-        "text": "**FR-031**: Migrate is deprecated (owner decision 003-Q4): `apply` and `resume` refuse with `migrate.deprecated` and read nothing. The assembly forms are still covered by three rows that main registers in `record/migrate/rules.py`, for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched: - `assembly-bench-unit` is the conversion. It adds `sub_build` to each `bench` step and to every step of its unit, keys the unit to a subassembly that holds exactly its members or writes a child subassembly that takes them, and sets the install step's `part` to the key, by the membership rule of the kinds design. It refuses with `migrate.sub_build_nested`, `migrate.sub_build_id_taken` and its other `migrate.sub_build_*` findings. - `assembly-bench-sub-build` is a refusal row. A `bench` step with no `sub_build` that `assembly-bench-unit` leaves as it is gives `migrate.bench_sub_build`, one finding per step, and the file stays unchanged. - `assembly-place-retained-by` is a refusal row. A step whose `retained_by` is one step id gives `migrate.retained_by_scalar`, one finding per step, until the user writes it as a list. The file stays unchanged. No row `assembly-install-place` exists: the prototype's `install` kind is not covered, and validate reports an unretained unit. The rows are listed in `docs/contract/record-migration.md`. (Source: ADR-0021 §9; owner decision 003-Q4; critique C1; `record/migrate/rules.py`.)",
+        "text_sha256": "7a84994697cc78c95d3a939e85962e53f4babc176d195146ad8c77ca1e36730e",
+        "text": "**FR-031**: Migrate is deprecated (owner decision 003-Q4): `apply` and `resume` refuse with `migrate.deprecated` and read nothing. The assembly forms are still covered by three rows that main registers in `record/migrate/rules.py`, for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched: - `assembly-bench-unit` is the conversion. It adds `sub_build` to each `bench` step and to every step of its unit, keys the unit to a subassembly that holds exactly its members or writes a child subassembly that takes them, and sets the install step's `part` to the key, by the membership rule of the kinds design. It refuses with `migrate.sub_build_nested`, `migrate.sub_build_id_taken` and its other `migrate.sub_build_*` findings. - `assembly-bench-sub-build` is a refusal row that runs only when `assembly-bench-unit` did not refuse the file: the dispatcher skips it after a conversion refusal, and that refusal speaks for it. A `bench` step with no `sub_build` that `assembly-bench-unit` leaves as it is gives `migrate.bench_sub_build`, one finding per step, and the file stays unchanged. - `assembly-place-retained-by` is a refusal row for a `place` step only. A `place` step whose `retained_by` is one step id gives `migrate.retained_by_scalar`, one finding per step, until the user writes it as a list. A step of another kind is not read, and the file stays unchanged. No row `assembly-install-place` exists. The prototype's `install` kind is not one of the 13 kinds, so a literal `install` step fails schema validation, and no row rewrites it. The user writes `kind: place` by hand. Only after that edit can validate report `assembly.place_unretained` for an unretained unit; the finding doesn't replace the edit. The rows are listed in `docs/contract/record-migration.md`. (Source: ADR-0021 §9; owner decision 003-Q4; critique C1; `record/migrate/rules.py`.)",
         "spec": "006"
       },
       "report_only": false
@@ -10923,7 +10923,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 497,
+        "line": 526,
         "ref": "FR-032",
         "text_sha256": "ab0c63180ce7628037af64c099e13cd2400976766068c82a9ec21e4b07ee55d8",
         "text": "**FR-032**: The YAML editor splices that main has are `insert_after`, which adds a key to a mapping (`sub_build` after `kind` in each step of a unit), and `replace_text`, which replaces a scalar's text (the installing step's `part` becomes the key), both in `record/migrate/yaml_edit.py`. The splice that would put a flow sequence where a scalar was is not built, because `assembly-place-retained-by` refuses and edits nothing. (Source: ADR-0021 §9; owner decision 003-Q4.)",
@@ -10936,7 +10936,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 502,
+        "line": 531,
         "ref": "FR-033",
         "text_sha256": "e1e0c2332fb7a49eb4734b4f41916ac7ae6521bd60e5e2750b9d6a2daceb0f4e",
         "text": "**FR-033**: Each contract change MUST be an additive minor bump under `docs/contract/versioning.md`, and never a major bump. A patch bump for a change that accepts the same instances, such as B4's `flow/flow` 0.2.1, whose `NonblankText` became a bare `$ref` to `record/common`'s `nonblank_text`, meets this rule and is in scope. Every sealed snapshot of the fixtures MUST still read, with its bytes unchanged. The sealed read MUST stay a transformation of supplied text, opening no path itself. Out-of-root and symlink refusal is spec 003's storage path control (bead `bhn-kumu`), which every legacy read goes through. (Source: constitution II; ADR-0021 Consequences; security S4; lead ruling on the verify of `bhn-mol-lrc`.)",
@@ -10949,7 +10949,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 514,
+        "line": 543,
         "ref": "FR-034",
         "text_sha256": "c694b2bae89292380790ec5a5c7e85ec7cdacd5311e09bf0d702df9a4d600eb0",
         "text": "**FR-034**: Every exported model MUST produce a product file (`product.step`) and a scene file (`scene.step`), both STEP AP242, with GLB files that hold the same occurrences. This MUST hold for an assembly and for a single part. (Source: owner decision 2026-11-28, \"Every exported model\"; constitution VII; plan §12a; the kinds design D6, owner question 6.)",
@@ -10962,7 +10962,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 518,
+        "line": 547,
         "ref": "FR-035",
         "text_sha256": "9c4d1a2a033129a129fed58911fbb6a9b80595c8428e2963a9c071355a345d45",
         "text": "**FR-035**: The product file MUST hold only occurrences that resolve to `product` or `kit`. The scene file MUST hold every occurrence. (Source: owner decision 2026-11-28; constitution VII; IR-227.)",
@@ -10975,7 +10975,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 520,
+        "line": 549,
         "ref": "FR-036",
         "text_sha256": "6719a4a5860b8b80394a5d60a8079a64ef11a42fd014440812a900e9b01b6304",
         "text": "**FR-036**: The product tree MUST put the built subassemblies at the top, nested as the record nests them. Each subassembly, nested or not, MUST hold `[Made]` then `[Purchased]`, even when one is empty. `[Made]` holds `make` parts and `[Purchased]` holds `buy` parts. A subassembly node MUST be keyed by the subassembly's id and labelled with its title, so two subassemblies with one title, or a title equal to a bracketed group name, stay distinct nodes. (Source: owner decision 2026-11-28, product tree item 1; critique C3.)",
@@ -10988,7 +10988,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 525,
+        "line": 554,
         "ref": "FR-037",
         "text_sha256": "120cf4012383722760c603f6562aab34ebbb4d531b0b933c37136077977ac8ff",
         "text": "**FR-037**: `[Purchased]` MUST split into `[Fasteners]`, `[Inserts]`, `[Bearings and shafts]`, `[Retaining]`, `[Springs]`, `[Electrical]` and `[Other]`, in that order. A bought part MUST accept an optional purchased-part class, one of these seven, and a bought part with no class goes under `[Other]`. A subgroup with no part is left out. (Source: owner decision 2026-11-28, product tree item 2; owner clarification 2026-11-28, group fields.)",
@@ -11001,7 +11001,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 530,
+        "line": 559,
         "ref": "FR-038",
         "text_sha256": "b42096c2b97c6b8606708427894cf1f1abc75020051502e0eb2283b8c50ff3fa",
         "text": "**FR-038**: A group node MUST have a bracketed name, no part number and no BOM line. (Source: owner decision 2026-11-28, product tree item 2.)",
@@ -11014,7 +11014,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 532,
+        "line": 561,
         "ref": "FR-039",
         "text_sha256": "fba853ac3e5b0a5d0f98e94107883014bcdab58dd2ce896681e106e9a775055f",
         "text": "**FR-039**: `[Final assembly]` and the kit MUST each hold `[Made]` then `[Purchased]`, split as FR-037 says. The BOM MUST list kit items in a kit section. (Source: owner decision 2026-11-28, product tree items 3 and 4; owner clarification 2026-11-28, kit items.)",
@@ -11027,7 +11027,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 535,
+        "line": 564,
         "ref": "FR-040",
         "text_sha256": "f0d08cb3bdb2449042ab2acf98c2ba96b4cf87801b2dff1daf0de9d89a76d784",
         "text": "**FR-040**: A part's name in either file MUST be its part number, name and revision. A standard part MUST be one definition placed many times. (Source: owner decision 2026-11-28, product tree item 5.)",
@@ -11040,7 +11040,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 537,
+        "line": 566,
         "ref": "FR-041",
         "text_sha256": "181575925a9168ce6443919b083f508a1673739f371a76e3bb8c41cc5b16698d",
         "text": "**FR-041**: The scene tree MUST hold, in this order: - the product, as one placement; - `[Context]`, split into `[Mounting]`, `[Existing]`, `[Neighbours]` and `[Reference]`; - `[Tooling]`; - `[Joints]`, one marker per joint, named with its type and limits; - `[Poses]`, the moving subassembly only, at each limit; - `[Envelopes]`, split into `[Motion]`, `[Access]` and `[Keep-out]`; - `[Findings]`, the overlap solids and the blocked access points; - `[Construction]`. (Source: owner decision 2026-11-28, scene tree.)",
@@ -11053,7 +11053,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 548,
+        "line": 577,
         "ref": "FR-042",
         "text_sha256": "b29755915585530719fa97b12dfc143dea5e2ef9ead88b7c97c3df90220bc208",
         "text": "**FR-042**: A context occurrence and a subassembly MUST accept an optional context group: `[Mounting]`, `[Existing]`, `[Neighbours]` or `[Reference]`. Each context occurrence MUST belong to exactly one of them, resolved like the role of FR-002. With none stated, an existing part goes under `[Existing]` and any other context part under `[Reference]`. Customer-furnished equipment (an `existing` part) MUST be `[Existing]` or `[Reference]`: one whose group resolves to `[Mounting]` or `[Neighbours]`, stated on it or inherited from its subassembly, gives `assembly.customer_group`. The pose and static checks apply the composed placement of FR-012 to every role (Phase 4, spec 31). (Source: owner decision 2026-11-28, scene tree and \"What this settles\"; owner clarification 2026-11-28, group fields; critique C4.)",
@@ -11066,7 +11066,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 557,
+        "line": 586,
         "ref": "FR-043",
         "text_sha256": "aeafdbf5219cb73b0291352f9231e8a8cc28491f9ae2633120ddff6c69810858",
         "text": "**FR-043**: Each `[Findings]` item MUST name the finding it shows and the envelope, joint or pose involved, so that opening a failing check can turn them on. (Source: owner decision 2026-11-28, \"A failing check shows its envelope\". The viewer behaviour is the viewer spec's.)",
@@ -11079,7 +11079,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 560,
+        "line": 589,
         "ref": "FR-044",
         "text_sha256": "fefc1f1f0c9aa6824ec63d56ce48a239b28fd050c150c7403f5c5ce78b7577fe",
         "text": "**FR-044**: Sections, cut-throughs and slices MUST be named saved views with clipping planes (AP242 saved views). Neither file MUST hold a cut body. The exploded view and the kit view MUST be saved views too, and PMI MUST stay attached to the faces it annotates. (Source: owner decision 2026-11-28, \"Views, not bodies\".)",
@@ -11092,7 +11092,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 563,
+        "line": 592,
         "ref": "FR-045",
         "text_sha256": "19fa61366813309175deeb249a0f274cfdd412b829c74769c8eac1cc25571907",
         "text": "**FR-045**: Each file MUST mark visible the items it holds of these: the product's `[Made]` and `[Purchased]`, `[Mounting]`, `[Existing]`, and parts nested inside other parts. It MUST mark hidden with AP242 invisibility the items it holds of these: the kit, `[Tooling]`, `[Envelopes]`, `[Reference]`, `[Neighbours]`, `[Joints]`, `[Poses]`, `[Findings]` and `[Construction]`. An item a file doesn't hold (FR-035) is absent from it, not hidden: the product file holds the product groups and the kit only. (Source: owner decision 2026-11-28, \"Hidden by default\"; critique C7.)",
@@ -11105,7 +11105,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 569,
+        "line": 598,
         "ref": "FR-046",
         "text_sha256": "c7cf3fd5403cf806c3fc251dec5857bcd3842a41afe832df2642096b19e7384b",
         "text": "**FR-046**: Import tests MUST check that FreeCAD, Fusion and Onshape honour the hidden flags of FR-045. The FreeCAD test MUST be automated and run with the end-to-end tests. Fusion and Onshape MUST be checked by hand at each phase review from the first one that produces the files, and the phase document MUST record the result by application and version, with any unsupported behaviour. (Source: owner decision 2026-11-28, \"The hidden flag\"; owner clarification 2026-11-28, import tests; critique C7.)",
@@ -11118,7 +11118,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 574,
+        "line": 603,
         "ref": "FR-047",
         "text_sha256": "bc0b654d23253c72293717916cf7cfd0d6012853c7aa1d80627582c6c08a533d",
         "text": "**FR-047**: A single part's export MUST follow the same structure, scaled down: - the part body, with `[Made]` for the printed or machined inserts it owns; - `[Purchased]` for its installed hardware when it is exported with them; - a scene with `[Context]`, `[Tooling]`, `[Envelopes]` (such as print-bed and tool-access volumes), `[Findings]` and `[Construction]`; - saved section views; - the hidden-by-default rules of FR-045. (Source: owner decision 2026-11-28, \"A single part\".)",
@@ -11131,7 +11131,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 583,
+        "line": 612,
         "ref": "FR-048",
         "text_sha256": "af8858cc02b194829d9ad7e92ab7b2a8037fa2ffff2254f2b19ff70bd084ce5f",
         "text": "**FR-048**: The scene file MUST NOT be released. The checks, motion and sweeps MUST read the scene, and the release and the BOM MUST read the product. (Source: owner decision 2026-11-28, scene tree and \"What this settles\"; IR-227.)",
@@ -11144,7 +11144,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 586,
+        "line": 615,
         "ref": "FR-049",
         "text_sha256": "6e4d8ca0ebec35bfe18d85274ebf884675ca5c9e67d343095426fd4aa6d16a42",
         "text": "**FR-049**: The evidence generator MUST write a product-level obligation `cad.product_exports` that the release requires, fingerprinted on the `geometry` and `occurrences` domains, so that moving a product occurrence makes it stale. (Source: prototype #337; the kinds design, Port order step 10.)",
@@ -11157,7 +11157,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 589,
+        "line": 618,
         "ref": "FR-050",
         "text_sha256": "f71921c982286d38f5fcf6f53c3a558a55c48be70499cc58b0ef6111dd1ded32",
         "text": "**FR-050**: The release MUST refuse a product file that is missing, that isn't the sealed product file the release names (checked against spec 003's sealed manifest and its byte hash), or whose contents don't reconcile exactly with the same sealed record. A matching hash proves only the bytes. The release MUST also read the file's occurrences back and compare their `PN@occurrence` identities (FR-052) with the sealed record's shipping occurrences, those that resolve to `product` or `kit` (FR-035). It MUST refuse a missing shipping occurrence, an extra occurrence and an identity present twice. It MUST also refuse a context or tooling occurrence and any scene-only content, hidden or visible. The scene MUST NOT be attached to a release. (Source: plan §12a; prototype #337; security S1. The release itself is the Phase 4 `release-packaging` capability, spec 36.)",
@@ -11170,7 +11170,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 603,
+        "line": 632,
         "ref": "FR-051",
         "text_sha256": "221faf49ea6162d573643ddec54eeba1d2f072df27ee84e11c3d2b913910de51",
         "text": "**FR-051**: Every occurrence MUST map to exactly one viewer filter category. The categories are made parts (`product`, `make`), bought components (`product`, `buy`), existing and external parts (`context` in `[Existing]` or `[Reference]`), `[Mounting]`, `[Neighbours]`, kit items and tooling. `[Joints]`, `[Poses]`, `[Envelopes]`, `[Findings]` and `[Construction]` are categories of scene items, which aren't occurrences. The mapping MUST come from the resolved role, `make_buy` and the group fields, by the same rules as the trees of FR-036 to FR-042. Validate MUST give `assembly.category_ambiguous` for an occurrence that maps to no category or to two. An occurrence whose part number has no part record yet isn't categorised: an explicit one gives `assembly.unknown_part`, and the template's implicit placeholder is covered by `record.no_parts` from the parts stage on. A part record that doesn't read isn't categorised either; the reader's finding on it blocks. (Source: owner requirement 2026-11-28, viewer filters; lead decision 006-Q2.)",
@@ -11183,7 +11183,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 613,
+        "line": 642,
         "ref": "FR-052",
         "text_sha256": "35495df87413928d12a54a07fb514595d99b2aaf1cf595d5313521cbbeb6d36a",
         "text": "**FR-052**: Each part definition and each occurrence MUST carry a stable identity in the product file, the scene file and the GLB files: the part number for a definition, and `PN@occurrence` for an occurrence. Each item of `[Joints]`, `[Poses]`, `[Envelopes]` and `[Findings]` MUST carry its own stable id. An identity MUST stay the same across rebuilds until the record changes it, so the viewer can isolate one part from a part selector or a tab. (Source: owner requirement 2026-11-28, working on a single part.)",
@@ -11196,7 +11196,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 621,
+        "line": 650,
         "ref": "FR-053",
         "text_sha256": "aa439a6f96897343e7d0e634044acffdfc39b6460ff53e6bb4c3f7eb4bcc4bdd",
         "text": "**FR-053**: A `tool_access` entry MUST be able to cite a project part as its envelope, by part number in `envelope_part`, in place of an `envelope` file. Validate MUST give `assembly.envelope_part_unknown` for a part number the record doesn't hold, and `assembly.envelope_conflict` for an entry with both `envelope` and `envelope_part`. The cited part MUST join the step's access fingerprint members, so a change to the tool part makes the step's access evidence stale with no record edit. The access check (Phase 4, spec 31) MUST resolve the cited part to its built geometry in the version under check, with no copied file and no hand-entered digest. (Source: tool issue #64, IR-237.)",
@@ -11209,7 +11209,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 628,
+        "line": 657,
         "ref": "FR-054",
         "text_sha256": "6ebb6eacf3a3aefa81bcbde4d4d46a051b1cb3e9230c3fecc71b3c96a5fadc7e",
         "text": "**FR-054**: The assembly contract MUST state the frame a tool envelope is placed in: its geometry is in the model frame of the step's operated part (its `part`, or a sub-build's base occurrence) at the engaged pose, and its `approach` is in the receiving part's model frame, as `direction` is (FR-028). A project-part envelope (FR-053) is that part's geometry in its own model frame, placed the same way. The engaged pose is where the envelope geometry is authored relative to the operated part, so it adds no transform of its own. The resolver MUST give each envelope's placement in the assembly frame as exactly the operated occurrence's composed placement (FR-012), at its installed pose. A step's `path` offsets and its `approach` don't change it. The access check (Phase 4, spec 31) MUST report each envelope's placed bounding box in the assembly frame. That box is the placement applied to the envelope geometry, so an offset shows at once. The access check reads a unit install's base as resolved, and its evidence row stales when that resolution changes (FR-029). (Source: tool issue #73, IR-242; `access.py` at `412b5d9` and its access fixture, \"the tool envelope in the screw's frame at the engaged pose\"; analyze check N1.)",
@@ -11222,10 +11222,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 643,
+        "line": 672,
         "ref": "FR-055",
-        "text_sha256": "87cafdae0fcd12761e4d92c9ea04337cd90444c04ec6fbede615926355f0ab30",
-        "text": "**FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a record past this bound: - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting; - occurrences: at most 5,000; - subassemblies: at most 1,000; - steps: at most 2,000; - `retained_by` ids: at most 10,000 in total; - the order walk's per-step build states: at most 1,000,000 occurrence and closure references in total (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state with the step before it, so only a step after a change adds one. The walk stops before it makes the state that would pass the bound, and validate gives one `assembly.too_large` error that names the bound, with no order findings (CWE-400). The caps on occurrences and steps alone still let a walk hold millions. These are fixed bounds (ADR-0026; security cut S22 retired the settings `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`, and kept the numbers as constants). The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result. A build or export MUST run the same check before it dispatches anything to a provider, so a refused record reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.",
+        "text_sha256": "22bed214ff3ca7a168105bc4e11c6bf941543d94d58c63c8ef98333519c82879",
+        "text": "**FR-055**: Validate, the resolver and the build preflight MUST refuse, with `assembly.too_large` naming the limit and the count, a record past a structural bound: - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting; - occurrences: at most 5,000; - subassemblies: at most 1,000; - steps: at most 2,000; - `retained_by` ids: at most 10,000 in total. These are fixed bounds (ADR-0026; security cut S22 retired the settings `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`, and kept the numbers as constants). The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result. The build preflight (`prepare` in `kernel/build.py`) runs the same structural check before it dispatches anything to a provider, so a record past one of these bounds reaches no kernel (Phase 4, the Build kernel, spec 29). The order walk has its own bound, separate from the structural ones. Validate MUST stop the walk and give one `assembly.too_large` error when the walk's per-step build states would hold more than 1,000,000 occurrence and closure references in total (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state with the step before it, so only a step after a change adds one. The walk stops before it makes the state that would pass the bound (CWE-400), and the order check gives that one error and no order findings. The caps on occurrences and steps alone still let a walk hold millions. This check runs while the order is validated, after the inventory is built, and its message names the bound, not the count. Neither the resolver's inventory check nor the build preflight runs it. **Outstanding (2026-12-21):** enforcing `MAX_STEP_STATE` before dispatch, so that a record past it reaches no kernel, is not on main. (Source: security S2; analyze check S2.) The nesting depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.",
         "spec": "006"
       },
       "report_only": false
@@ -11235,7 +11235,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 664,
+        "line": 700,
         "ref": "FR-056",
         "text_sha256": "b3def6ff8d701dcaa49e1973434d06b5eadb00ca2a1c22ee87b92af3429ad0b2",
         "text": "**FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39) MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw instructions, credential-bearing source references or host paths. They reuse spec 011's logging and finding boundaries and add none of their own. (Source: security S3.)",
@@ -11248,7 +11248,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 669,
+        "line": 705,
         "ref": "FR-057",
         "text_sha256": "1ff674c60b14dadfdc035def361bff830fc9e480b05c2e140ba5f9031c342414",
         "text": "**FR-057**: Each case ported from a prototype PR MUST cite its merge revision: #333 at `2ef059f8`, #334 at `95999a32` and #337 at `2e840b64`. Only reviewed case data MAY be copied, after a licence and privacy check. The tests MUST run on local fixtures, and no test fetches or runs prototype code. The phase document MUST hold a case-to-test inventory, keyed by the pin and these revisions, that names the test for every oracle case or its named equivalent. (Source: security S5; ADR-0015.)",
@@ -11261,7 +11261,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 674,
+        "line": 710,
         "ref": "FR-058",
         "text_sha256": "84db37adff43f875d2899e98f20e8ed33d697c6d1dda639701ed3ab4f9d2c057",
         "text": "**FR-058**: The validator states `assembly.joint_tree` (error) when a part is the child of more than one joint, or when joints form a parent/child cycle. The finding names the joint by id and points at the second parent joint, or the first joint of the cycle in record order. It quotes no other record value, and the inventory is not refused. The validator gives no `assembly.joint_tree` finding at all when the inventory is refused or a joint has an end that resolves to no occurrence (that end is `assembly.joint_reference`). It gives no cycle finding when a joint is its own parent and child (also `assembly.joint_reference`) or when a part has a second parent joint: the duplicate-parent finding is given and the cycle check doesn't run. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)",
@@ -11274,7 +11274,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 681,
+        "line": 717,
         "ref": "FR-059",
         "text_sha256": "6d3636fd9c78992db18b5ceabddaae8ed028095d8e26194f9ed02e2faeac230d",
         "text": "**FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`, `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-iabc.)",
@@ -11287,7 +11287,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 687,
+        "line": 723,
         "ref": "FR-060",
         "text_sha256": "321c8558a1482373cd8ba7e7e1cd4c3d07e40ecc2d58f4633dfb2ef70e1c1d87",
         "text": "**FR-060**: A ledger entry that names an obligation the record doesn't expect credits nothing. The assessment states `evidence.unexpected_obligation` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-mol-592.2.)",
@@ -11300,7 +11300,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 722,
+        "line": 758,
         "ref": "SC-001",
         "text_sha256": "2ae0ff5e5261c4b6ae3e72acb050d3fa5aa18a242a1e73fd08adf7aa6e4a9160",
         "text": "**SC-001**: Every case of the pin's `test_assembly_operations.py` passes in its port, which lands unchanged before the new kinds, except `JointTests`, whose cases pass in the existing `evidence/joints.py` tests that the case inventory names as their equivalents. Every case of #333, #334 and #337 that the inventory lists passes (FR-057).",
@@ -11313,7 +11313,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 726,
+        "line": 762,
         "ref": "SC-002",
         "text_sha256": "c00bb8bb165c548f065794fd54dd49c5e7f049dfe093e02ab73432119cb69635",
         "text": "**SC-002**: On the synthetic assembly of User Story 3, the product file holds 0 context or tooling occurrences and every product and kit occurrence. The scene file holds 100% of the occurrences.",
@@ -11326,7 +11326,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 728,
+        "line": 764,
         "ref": "SC-003",
         "text_sha256": "a9ff42fdd790c41047405d54522223c2d1413e6200d7e9da4f356b84ec1a7d00",
         "text": "**SC-003**: Every group node in the product file has no part number, and the BOM has no line for any group node.",
@@ -11339,7 +11339,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 730,
+        "line": 766,
         "ref": "SC-004",
         "text_sha256": "78af05b2d791f6318d2319ad2a8a956db149ed753e4a42f26161fe3210e2d01f",
         "text": "**SC-004**: FreeCAD import of each file shows each hidden-by-default item that the file holds hidden, each visible item that it holds visible, and no item that FR-035 leaves out of it.",
@@ -11352,7 +11352,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 732,
+        "line": 768,
         "ref": "SC-005",
         "text_sha256": "b1c591a599180d5a194b8d6152b88333a10650e2d258973d003728c69990ed94",
         "text": "**SC-005**: A single-part export and an assembly export use the same group names, and each group of the single part is one that FR-047 lists.",
@@ -11365,10 +11365,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 734,
+        "line": 770,
         "ref": "SC-006",
-        "text_sha256": "1db8419781a60b9ac126362ae253f41d4a5a9be8294336bb9cf240dbb18442c5",
-        "text": "**SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with 0 assembly errors after the documented hand edits, which include the conversions and refusals FR-031 lists. The original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still reads.",
+        "text_sha256": "3048f17a47b968689c0160565cb405d555e07445899447a2d06cd053d336ba44",
+        "text": "**SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with 0 assembly errors after the documented hand edits. They include the conversion and the two refusals FR-031 lists, and the manual edit of each `kind: install` step to `kind: place`, which no migration row performs. The original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still reads.",
         "spec": "006"
       },
       "report_only": false
@@ -11378,7 +11378,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 738,
+        "line": 775,
         "ref": "SC-007",
         "text_sha256": "30096ab55454451f776c7e46ddc2d227bf1e45378e93c7aeabb469b4261e2e16",
         "text": "**SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's contract changes, and no major bump.",
@@ -11391,7 +11391,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 740,
+        "line": 777,
         "ref": "SC-008",
         "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
         "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
@@ -11404,7 +11404,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 741,
+        "line": 778,
         "ref": "SC-009",
         "text_sha256": "ad83abe9510041e72a97eb089fd60fa5f860f97f8ff6d650e19c4599a9509423",
         "text": "**SC-009**: On the synthetic assembly of User Story 3, each occurrence maps to exactly one filter category, and two builds of the unchanged record give the same identity to 100% of the definitions, occurrences and scene items.",

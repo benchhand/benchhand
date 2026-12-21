@@ -68,13 +68,37 @@ The analyze step applied the critique (C1 to C9), the security review (S1 to S5)
 and the cross-spec ledger. The lead and owner decisions it applies are settled:
 
 - Migrate is deprecated (owner 003-Q4). FR-031 and FR-032 become a recorded follow-up, User Story 7 and SC-006
-  become read-only, and nothing writes under `hw/`.
+  become read-only, and nothing writes under `hw/`. (Superseded in part on 2026-12-21, below.)
 - FR-010 gains the stowed-kit exemption (ledger, IR-025, tool issue #67).
 - FR-053 and FR-054 are new, from tool issues #64 and #73 (IR-237, IR-242): a tool envelope that cites a project
   part, and the frame an envelope is placed in.
 - FR-055 to FR-057 are new: the size budget (S2), inert authored text (S3) and the provenance of ported cases
   (S5). FR-013 and FR-036 now place the `[Final assembly]` node and key subassembly nodes by id (C3).
 - FR-051 states the settled category table (006-Q2).
+
+### Session 2026-12-21 (alignment with main)
+
+This session describes what `main` does. Each item below separates the shipped behaviour from the work still
+outstanding, and the FRs it changes say the same.
+
+- **Step fields (FR-008, FR-016, FR-025).** Shipped: the contract allows `consumables`, `verify_joint` and
+  `inspection` on both `place` and `hold`, and an existing occurrence as the `part` of a `hold` gives
+  `existing.equipment_operated`. These relax the field lists first written for FR-016 and FR-025.
+- **Migration (FR-031, FR-032, User Story 7, SC-006).** Shipped: the rows `assembly-bench-unit`,
+  `assembly-bench-sub-build` and `assembly-place-retained-by`, and the splices `insert_after` and `replace_text`.
+  They replace the commitment of 2026-11-28 to record three rows and two splices without building them.
+  Outstanding: `apply` and `resume` stay refused (`migrate.deprecated`), no row `assembly-install-place` exists,
+  and no splice puts a flow sequence where a scalar was. A prototype `install` step is written as `place` by hand.
+- **Joint tree (FR-058).** Shipped: the suppression order of `assembly.joint_tree` (a refused inventory, a joint
+  end that resolves to no occurrence, a joint that is its own parent, a second parent) is stated as the validator
+  gives it.
+- **Limits (FR-055).** Shipped: validate, the resolver and the build preflight (`kernel/build.py`) refuse the
+  structural bounds (counts and nesting) before any inventory is built. Shipped in validate only: the order walk's
+  `MAX_STEP_STATE`, checked lazily while the order is validated, after the inventory is built. Outstanding: the
+  resolver and the build preflight don't check `MAX_STEP_STATE`, so a record past it reaches dispatch.
+- **Build kernel ownership (Assumptions).** The kernel's share narrows to what spec 016 FR-021 gives it (PR #794),
+  and the other file content moves to the owners the Assumptions name. Outstanding: those owners' producers, and
+  `[Construction]`, which has no owner.
 
 ## User Scenarios & Testing *(mandatory)*
 
@@ -249,7 +273,8 @@ Compare its two trees with an assembly export.
 The test project uses `bench` steps without `sub_build`, `retained_by` as one id, and the prototype's
 `install`. Migrate is deprecated (owner decision 003-Q4), so `apply` and `resume` refuse. Main registers the
 conversion `assembly-bench-unit` and the refusal rows `assembly-bench-sub-build` and `assembly-place-retained-by`
-(FR-031), for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched. Sealed snapshots still
+(FR-031), and no row covers `install`: a literal `install` fails schema validation until the user writes it as
+`place`. The rows are for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched. Sealed snapshots still
 read, and a copy of the record validates after the documented hand edits.
 
 **Why this priority**: The test project's record can't validate until one design covers every form (ADR-0021),
@@ -485,14 +510,18 @@ finding.
     keys the unit to a subassembly that holds exactly its members or writes a child subassembly that takes them,
     and sets the install step's `part` to the key, by the membership rule of the kinds design. It refuses with
     `migrate.sub_build_nested`, `migrate.sub_build_id_taken` and its other `migrate.sub_build_*` findings.
-  - `assembly-bench-sub-build` is a refusal row. A `bench` step with no `sub_build` that `assembly-bench-unit` leaves
-    as it is gives `migrate.bench_sub_build`, one finding per step, and the file stays unchanged.
-  - `assembly-place-retained-by` is a refusal row. A step whose `retained_by` is one step id gives
-    `migrate.retained_by_scalar`, one finding per step, until the user writes it as a list. The file stays
-    unchanged.
+  - `assembly-bench-sub-build` is a refusal row that runs only when `assembly-bench-unit` did not refuse the file:
+    the dispatcher skips it after a conversion refusal, and that refusal speaks for it. A `bench` step with no
+    `sub_build` that `assembly-bench-unit` leaves as it is gives `migrate.bench_sub_build`, one finding per step,
+    and the file stays unchanged.
+  - `assembly-place-retained-by` is a refusal row for a `place` step only. A `place` step whose `retained_by` is
+    one step id gives `migrate.retained_by_scalar`, one finding per step, until the user writes it as a list. A
+    step of another kind is not read, and the file stays unchanged.
 
-  No row `assembly-install-place` exists: the prototype's `install` kind is not covered, and validate reports an
-  unretained unit. The rows are listed in `docs/contract/record-migration.md`. (Source: ADR-0021 §9; owner decision
+  No row `assembly-install-place` exists. The prototype's `install` kind is not one of the 13 kinds, so a literal
+  `install` step fails schema validation, and no row rewrites it. The user writes `kind: place` by hand. Only after
+  that edit can validate report `assembly.place_unretained` for an unretained unit; the finding doesn't replace the
+  edit. The rows are listed in `docs/contract/record-migration.md`. (Source: ADR-0021 §9; owner decision
   003-Q4; critique C1; `record/migrate/rules.py`.)
 - **FR-032**: The YAML editor splices that main has are `insert_after`, which adds a key to a mapping (`sub_build`
   after `kind` in each step of a unit), and `replace_text`, which replaces a scalar's text (the installing step's
@@ -640,18 +669,13 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 
 **Limits and authored text**
 
-- **FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a
-  record past this bound:
+- **FR-055**: Validate, the resolver and the build preflight MUST refuse, with `assembly.too_large` naming the
+  limit and the count, a record past a structural bound:
   - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting;
   - occurrences: at most 5,000;
   - subassemblies: at most 1,000;
   - steps: at most 2,000;
-  - `retained_by` ids: at most 10,000 in total;
-  - the order walk's per-step build states: at most 1,000,000 occurrence and closure references in total
-    (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state
-    with the step before it, so only a step after a change adds one. The walk stops before it makes the state that
-    would pass the bound, and validate gives one `assembly.too_large` error that names the bound, with no order
-    findings (CWE-400). The caps on occurrences and steps alone still let a walk hold millions.
+  - `retained_by` ids: at most 10,000 in total.
 
   These are fixed bounds (ADR-0026; security cut S22 retired the settings
     `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and
@@ -659,8 +683,20 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 
   The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
-  A build or export MUST run the same check before it dispatches anything to a provider, so a refused record
-  reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.
+  The build preflight (`prepare` in `kernel/build.py`) runs the same structural check before it dispatches
+  anything to a provider, so a record past one of these bounds reaches no kernel (Phase 4, the Build kernel, spec
+  29).
+
+  The order walk has its own bound, separate from the structural ones. Validate MUST stop the walk and give one
+  `assembly.too_large` error when the walk's per-step build states would hold more than 1,000,000 occurrence and
+  closure references in total (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its
+  build's state with the step before it, so only a step after a change adds one. The walk stops before it makes the
+  state that would pass the bound (CWE-400), and the order check gives that one error and no order findings. The
+  caps on occurrences and steps alone still let a walk hold millions. This check runs while the order is
+  validated, after the inventory is built, and its message names the bound, not the count. Neither the resolver's
+  inventory check nor the build preflight runs it. **Outstanding (2026-12-21):** enforcing `MAX_STEP_STATE` before
+  dispatch, so that a record past it reaches no kernel, is not on main. (Source: security S2; analyze check S2.)
+  The nesting depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
   references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw
@@ -732,7 +768,8 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **SC-005**: A single-part export and an assembly export use the same group names, and each group of the
   single part is one that FR-047 lists.
 - **SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with
-  0 assembly errors after the documented hand edits, which include the conversions and refusals FR-031 lists. The
+  0 assembly errors after the documented hand edits. They include the conversion and the two refusals FR-031 lists,
+  and the manual edit of each `kind: install` step to `kind: place`, which no migration row performs. The
   original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still
   reads.
 - **SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's
@@ -748,7 +785,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   lands, the record is under `hw/`.
 - **Phases.** Phase 2 builds the record side: FR-001 to FR-030, FR-033, FR-049, the category mapping of FR-051,
   FR-053's and FR-054's record halves, FR-055's record half, FR-057 and the resolver every export reads. FR-031
-  and FR-032 are the rows and splices main registers (`record/migrate/`), with `apply` deprecated. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half and the
+  and FR-032 are the rows and splices main registers (`record/migrate/`), with `apply` deprecated. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half (the structural bounds are enforced in the build preflight on main; `MAX_STEP_STATE` is outstanding) and the
   check halves of FR-010, FR-026, FR-053 and FR-054 are Phase 4 acceptance. Other specs own that build, check,
   export, documentation, viewer and release work (plan, "Phase 4 owner trace"). Their tests run
   with the end-to-end tests, because they need a kernel (constitution IX). No Phase 2 task waits on them.

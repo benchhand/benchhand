@@ -334,8 +334,12 @@
       one filter category.
   bound_sha256: df5398de49ba3cb71121ee9cb674625b919208dbb257c2b74fef39ed4fbe880f
 
+# The closest test converts the test project's 46 steps and validates the result clean. It doesn't cover the two
+# refusal rows, the hand edit of `install` to `place`, or the sealed reads (US7-AS1); the full copy run is the
+# manual gate recorded in `docs/phases/phase-2-assembly-structure.md` (commands 16 to 27).
 - id: S006-US7
   kind: journey
+  test: packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_the_test_project_of_46_steps_converts_and_its_assembly_validates_clean
   surface: mcp
   expected:
     outcome: The test project's assembly forms are covered for a
@@ -352,8 +356,11 @@
     then: it reads with no error and its bytes don't change.
   bound_sha256: ca7283fb6140cdb8a54ec12f0264d170b6952fee19ea0d500cc35fb54ade895c
 
+# `migrate.sub_build_id_taken` is proved by the next test of that file,
+# `test_a_key_that_is_another_subassemblys_id_is_refused_as_taken`; a binding takes one test.
 - id: S006-US7-AS2
   kind: simple
+  test: packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_a_unit_installed_into_another_open_unit_is_refused_as_nested
   surface: mcp
   expected:
     given: a copy of a record whose bench step opens a unit installed
@@ -616,9 +623,13 @@
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_stays_in_the_main_build_and_off_the_bench
   bound_sha256: dab857ee4b6104f27eacd6ad1c3766f948e51c7cb6cf5d00a72df6e11316a122
 
+# The `hold` added to the `existing.equipment_operated` list is proved by the parametrized `hold` case below.
+# It doesn't cover a `place` or `disassemble` of an existing occurrence (FR-008's first sentences), which
+# `test_a_place_after_a_disassemble_and_the_disassemble_of_existing_equipment_arent_operated` and the joining-kind
+# tests of the same file hold.
 - id: S006-FR-008
   kind: cited
-  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_stays_in_the_main_build_and_off_the_bench
+  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_as_the_part_of_an_adjust_inspect_or_hold_is_operated
   bound_sha256: 35c852f2bf7d36fcaab70ae70c79ef726f107dc47b1c1be4274bc4414488f6da
 
 - id: S006-FR-009
@@ -656,9 +667,12 @@
   test: tests/test_assembly_contract.py::test_each_step_kind_takes_a_minimal_step_with_instructions
   bound_sha256: a33118690ffd42502f7f84621e59a54a402f567410d70161cd515101e74e8d88
 
+# The three fields added to `place` are proved at the contract by the new parametrized test, on `place` and on `hold`.
+# It doesn't cover the rest of FR-016 (the cited interface, the order digest and its staleness), which the
+# order-rule and fingerprint tests hold; a binding takes one test.
 - id: S006-FR-016
   kind: cited
-  test: tests/test_assembly_contract.py
+  test: tests/test_assembly_contract.py::test_place_and_hold_each_take_consumables_verify_joint_and_inspection
   bound_sha256: 532ef6107ab98b562d3a91959a38ff9b3927898f1010cdfce2802fceb749f818
 
 - id: S006-FR-017
@@ -718,9 +732,13 @@
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_us4_a_fasten_that_retains_a_placed_unit_runs_clean
   bound_sha256: 7a876ef10e6c5215137a29cadb58648d79aceb27595b290399ec50a5ea73c886
 
+# The three shared fields on `hold` are proved at the contract, on both kinds. The cure rules of FR-025
+# (`assembly.cure_unsourced`, `assembly.hold_short`, the unit and quantity refusals) are proved by
+# `test_assembly_steps.py::test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean` and its neighbours,
+# whose `hold` fixture carries none of the three fields; a binding takes one test.
 - id: S006-FR-025
   kind: cited
-  test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean
+  test: tests/test_assembly_contract.py::test_place_and_hold_each_take_consumables_verify_joint_and_inspection
   bound_sha256: 704f2770d64db5c5eafaa145a33bc3978daa9eea35c33a6fb47620816874a83d
 
 - id: S006-FR-026
@@ -758,37 +776,57 @@
       it cites.
   bound_sha256: 98d18299c194a0ff3c93aa292b6bd920e35f52aebc075ca460e71680ddf182de
 
+# Proved here: after a conversion refusal (`migrate.unsupported_layout`) the dry run reports no
+# `migrate.bench_sub_build` for the unkeyed bench step, a scalar `retained_by` is refused, and
+# `assembly.place_unretained` follows the hand edit to `place`. Not proved by this test: `migrate.deprecated` on
+# `apply` and `resume` (`test_migrate_service.py::test_apply_resume_and_undo_refuse_as_deprecated_and_write_nothing`),
+# the refusal on a `place` step only (`test_migrate_hand_edits.py::test_a_scalar_retained_by_names_no_id_and_is_refused_on_a_place_step_only`),
+# and the absence of a row `assembly-install-place`, which no test asserts.
 - id: S006-FR-031
   kind: simple
   surface: mcp
+  test: packages/benchhand-core/tests/record/test_migrate_hand_edits.py::test_a_bench_layout_refusal_does_not_hide_the_unretained_place_steps
   expected:
-    requirement: 'Migrate is deprecated (owner decision 003-Q4):
-      `apply` and `resume` refuse with `migrate.deprecated` and
-      read nothing. The assembly forms are still covered by three
-      rows that main registers in `record/migrate/rules.py`, for
-      a future apply that copies `hw/` into `design/` and leaves
-      `hw/` untouched: - `assembly-bench-unit` is the conversion.
-      It adds `sub_build` to each `bench` step and to every step
-      of its unit, keys the unit to a subassembly that holds exactly
-      its members or writes a child subassembly that takes them,
-      and sets the install step''s `part` to the key, by the membership
-      rule of the kinds design. It refuses with `migrate.sub_build_nested`,
-      `migrate.sub_build_id_taken` and its other `migrate.sub_build_*`
-      findings. - `assembly-bench-sub-build` is a refusal row. A
-      `bench` step with no `sub_build` that `assembly-bench-unit`
-      leaves as it is gives `migrate.bench_sub_build`, one finding
-      per step, and the file stays unchanged. - `assembly-place-retained-by`
-      is a refusal row. A step whose `retained_by` is one step id
-      gives `migrate.retained_by_scalar`, one finding per step,
-      until the user writes it as a list. The file stays unchanged.
-      No row `assembly-install-place` exists: the prototype''s `install`
-      kind is not covered, and validate reports an unretained unit.
-      The rows are listed in `docs/contract/record-migration.md`.'
-  bound_sha256: b660405064e0f1c4b7efc1c542443a0a51c69176310028a85844cb04967891ed
+    requirement: 'Migrate is deprecated (owner decision 003-Q4): `apply` and
+      `resume` refuse with `migrate.deprecated` and read nothing.
+      The assembly forms are still covered by three rows that main
+      registers in `record/migrate/rules.py`, for a future apply
+      that copies `hw/` into `design/` and leaves `hw/` untouched: -
+      `assembly-bench-unit` is the conversion. It adds `sub_build`
+      to each `bench` step and to every step of its unit, keys the
+      unit to a subassembly that holds exactly its members or writes
+      a child subassembly that takes them, and sets the install
+      step''s `part` to the key, by the membership rule of the kinds
+      design. It refuses with `migrate.sub_build_nested`,
+      `migrate.sub_build_id_taken` and its other
+      `migrate.sub_build_*` findings. - `assembly-bench-sub-build`
+      is a refusal row that runs only when `assembly-bench-unit` did
+      not refuse the file: the dispatcher skips it after a
+      conversion refusal, and that refusal speaks for it. A `bench`
+      step with no `sub_build` that `assembly-bench-unit` leaves as
+      it is gives `migrate.bench_sub_build`, one finding per step,
+      and the file stays unchanged. - `assembly-place-retained-by`
+      is a refusal row for a `place` step only. A `place` step whose
+      `retained_by` is one step id gives
+      `migrate.retained_by_scalar`, one finding per step, until the
+      user writes it as a list. A step of another kind is not read,
+      and the file stays unchanged. No row `assembly-install-place`
+      exists. The prototype''s `install` kind is not one of the 13
+      kinds, so a literal `install` step fails schema validation,
+      and no row rewrites it. The user writes `kind: place` by hand.
+      Only after that edit can validate report
+      `assembly.place_unretained` for an unretained unit; the
+      finding doesn''t replace the edit. The rows are listed in
+      `docs/contract/record-migration.md`.'
+  bound_sha256: 7a84994697cc78c95d3a939e85962e53f4babc176d195146ad8c77ca1e36730e
 
+# The closest test runs both splices through the conversion: `sub_build` inserted after `kind` and the installing
+# step's `part` replaced by the key. No test calls `insert_after` or `replace_text` on their own, and none asserts
+# that the flow-sequence splice is absent.
 - id: S006-FR-032
   kind: simple
   surface: mcp
+  test: packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_every_step_of_a_unit_gets_its_sub_build_and_the_install_takes_the_key_as_its_part
   expected:
     requirement: The YAML editor splices that main has are `insert_after`,
       which adds a key to a mapping (`sub_build` after `kind` in
@@ -976,10 +1014,16 @@
   test: tests/test_assembly_contract.py::test_the_published_descriptions_name_each_frame
   bound_sha256: 6ebb6eacf3a3aefa81bcbde4d4d46a051b1cb3e9230c3fecc71b3c96a5fadc7e
 
+# The new text is the order walk's `MAX_STEP_STATE`, proved here: validate gives one `assembly.too_large` before the
+# state that would pass the bound is made. The structural caps (counts, nesting, the resolver's refusal) stay
+# proved by `packages/benchhand-core/tests/record/test_assembly_budget.py`, and the build preflight's refusal
+# of a count past its bound by `packages/benchhand-core/tests/kernel/test_build.py`; a binding takes one test. No
+# test covers a `MAX_STEP_STATE` check in the resolver or the preflight, because main has none (outstanding,
+# 2026-12-21).
 - id: S006-FR-055
   kind: cited
-  test: packages/benchhand-core/tests/record/test_assembly_budget.py
-  bound_sha256: 87cafdae0fcd12761e4d92c9ea04337cd90444c04ec6fbede615926355f0ab30
+  test: packages/benchhand-core/tests/record/test_step_state_budget.py::test_a_record_at_the_caps_whose_states_would_pass_the_bound_is_refused_before_they_are_made
+  bound_sha256: 22bed214ff3ca7a168105bc4e11c6bf941543d94d58c63c8ef98333519c82879
 
 - id: S006-FR-056
   kind: simple
@@ -1009,9 +1053,14 @@
       oracle case or its named equivalent.'
   bound_sha256: 1ff674c60b14dadfdc035def361bff830fc9e480b05c2e140ba5f9031c342414
 
+# Proved here: a second parent ends the check before the cycles, and a self joint gives no tree finding. The
+# refused inventory and the unresolved end are proved by
+# `test_a_refused_inventory_gives_no_joint_tree_finding_but_keeps_the_joint_diagnostics` and
+# `test_a_joint_with_an_unresolved_end_gives_no_joint_tree_finding` in the same file; a binding takes one test.
 - id: S006-FR-058
   kind: simple
   surface: internal
+  test: packages/benchhand-core/tests/record/test_record_validate.py::test_a_second_parent_or_a_self_joint_ends_the_check_before_the_cycles
   expected:
     requirement: 'The validator states `assembly.joint_tree` (error)
       when a part is the child of more than one joint, or when joints
@@ -1096,17 +1145,23 @@
       one that FR-047 lists.
   bound_sha256: b1c591a599180d5a194b8d6152b88333a10650e2d258973d003728c69990ed94
 
+# The closest test converts the test project's 46 steps by the conversion row and validates them clean. The copy
+# run with the scalar `retained_by` and `install` hand edits is the manual gate recorded in
+# `docs/phases/phase-2-assembly-structure.md` (commands 16 to 27); no automated test covers that run. The sealed
+# snapshot reads are `evidence/test_evidence_upgrade.py`.
 - id: S006-SC-006
   kind: simple
   surface: internal
+  test: packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_the_test_project_of_46_steps_converts_and_its_assembly_validates_clean
   expected:
-    requirement: A copy of the test project's record, in a `mktemp
-      -d` folder, validates with 0 assembly errors after the documented
-      hand edits, which include the conversions and refusals FR-031
-      lists. The original record and every sealed snapshot of the
-      fixtures keep their bytes, and every sealed snapshot still
-      reads.
-  bound_sha256: 1db8419781a60b9ac126362ae253f41d4a5a9be8294336bb9cf240dbb18442c5
+    requirement: 'A copy of the test project''s record, in a `mktemp -d` folder,
+      validates with 0 assembly errors after the documented hand
+      edits. They include the conversion and the two refusals FR-031
+      lists, and the manual edit of each `kind: install` step to
+      `kind: place`, which no migration row performs. The original
+      record and every sealed snapshot of the fixtures keep their
+      bytes, and every sealed snapshot still reads.'
+  bound_sha256: 3048f17a47b968689c0160565cb405d555e07445899447a2d06cd053d336ba44
 
 - id: S006-SC-007
   kind: simple

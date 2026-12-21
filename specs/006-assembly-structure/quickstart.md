@@ -132,7 +132,7 @@ The splices are `insert_after` and `replace_text` in `record/migrate/yaml_edit.p
 
 At the phase review, copy the test project's record into a `mktemp -d` folder, check that no symlink in the copy
 resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the
-three conversions included. Then validate the copy with the strict gate (`docs/phases/phase-2-assembly-structure.md`,
+conversions included, and each `kind: install` written as `kind: place`, which no row does. Then validate the copy with the strict gate (`docs/phases/phase-2-assembly-structure.md`,
 "The strict gate"): `validate(root, legacy_record=True)`, then count two lists. The first holds the error-severity
 findings whose code starts with `assembly` or `existing`, on any document: an `assembly.model_frame` error on a
 `part.yaml` counts. The second holds every finding at `assembly.yaml`, of any severity, except `decision.reference`.

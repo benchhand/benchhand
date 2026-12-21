@@ -115,7 +115,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.customer_group` | error | an existing part whose context group resolves to `mounting` or `neighbours`, stated or inherited | FR-042 |
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
 | `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
-| `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
+| `assembly.too_large` | error | a count or nesting past FR-055's structural budget; given alone, before the inventory is built. Also one error, naming the bound and not the count, when the order walk's per-step states would pass `MAX_STEP_STATE`; that one is given while the order is validated, after the inventory is built, and by validate only | FR-055 |
 | `assembly.joint_tree` | error | a part that is the child of more than one joint (at the second joint's `child`), or joints that form a parent/child cycle (at the first joint of the cycle); only when every joint end resolves, and the inventory is not refused. A self joint stays `assembly.joint_reference`. Bead bhn-z5nd | FR-058 |
 | `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
@@ -158,7 +158,8 @@ untouched (FR-031, FR-032). `docs/contract/record-migration.md` lists them.
 | `assembly-bench-sub-build` | `hw/assembly.yaml` | nothing: the file stays unchanged | a `bench` step with no `sub_build` that `assembly-bench-unit` leaves, `migrate.bench_sub_build` |
 | `assembly-place-retained-by` | `hw/assembly.yaml` | nothing: the file stays unchanged | a `retained_by` that is one step id, `migrate.retained_by_scalar` |
 
-No row `assembly-install-place` exists: validate reports an unretained unit. The splices are `insert_after` (a key
+No row `assembly-install-place` exists. A literal `install` fails schema validation, so the user writes `kind: place`
+by hand; validate can report `assembly.place_unretained` for an unretained unit only after that edit. The splices are `insert_after` (a key
 added to a mapping) and `replace_text` (a scalar's text replaced) in `record/migrate/yaml_edit.py`. The splice for a
 flow sequence where a scalar was isn't built.
 
@@ -176,7 +177,9 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
   the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
   generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.
 - **Size budget** (`record/rules/assembly.py`): FR-055's depth setting and fixed count bounds, counted from the parsed record before any of
-  the entities below is built. A refusal gives `assembly.too_large` and nothing else.
+  the entities below is built. A refusal gives `assembly.too_large` and nothing else. The order walk's
+  `MAX_STEP_STATE` (`record/rules/assembly_steps.py`) is a separate bound, checked lazily while validate walks the
+  order; neither the resolver nor the build preflight checks it (outstanding, 2026-12-21).
 - **Envelope placement** (`record/rules/assembly_steps.py`): for each `tool_access` entry, the operated
   occurrence's composed placement in the assembly frame (FR-054), which the Phase 4 access check applies.
 - **`Build`** (`record/rules/assembly_steps.py`): the main build or one sub-build. It holds its key, its base
