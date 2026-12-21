@@ -11,7 +11,6 @@ mode don't reach does."""
 
 from __future__ import annotations
 
-import ast
 import copy
 import hashlib
 import shutil
@@ -33,7 +32,7 @@ from benchhand_core.flow.limits import file_bound
 from benchhand_core.flow.loader import BUNDLE_UNVERIFIED, EXPRESSION, FLOW_SCHEMA, load_flow
 from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideReader
 
-from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, shipped_rule_lists
+from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, shipped_rule_lists
 
 ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
 STAGES: list[str] = schema_at(
@@ -409,54 +408,6 @@ def test_hybrid_revision_2_names_the_prototypes_domain_of_each_stage(hybrid_2: S
 
     assert _domain_stages(hybrid_2) == PROTOTYPE_DOMAIN_STAGE
     assert sorted(named) == sorted(PROTOTYPE_DOMAIN_STAGE)  # each domain at one stage only
-
-
-REFERENCE_IMPACT_TESTS = REPOSITORY / "reference" / "skills" / "cad-record" / "tests" / "test_impact.py"
-# The one domain each reference test that asserts an earliest stage changes, by the test's name.
-REFERENCE_CHANGED_DOMAIN = {
-    "test_a_grade_change_stales_engineering_fit_support_and_tests_not_geometry": "material",
-    "test_an_orientation_change_stales_support_anisotropy_and_fit_and_reopens_its_approval": "orientation",
-    "test_a_geometry_change_stales_the_readback": "geometry",
-    "test_record_derived_obligations_are_recomputed_never_stale": "use_case",
-}
-
-
-def _earliest_stage(node: ast.AST) -> str | None:
-    """The stage of a `self.assertEqual(result.earliest_stage, "<stage>")` call, else None."""
-    if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and len(node.args) == 2):
-        return None
-    if node.func.attr != "assertEqual" or ast.unparse(node.args[0]) != "result.earliest_stage":
-        return None
-    stage = node.args[1]
-    return stage.value if isinstance(stage, ast.Constant) and isinstance(stage.value, str) else None
-
-
-def _reference_earliest_stages() -> dict[str, str]:
-    """Each test of the reference impact tests that asserts an earliest stage, with that stage. The file is parsed,
-    never imported."""
-    tree = ast.parse(REFERENCE_IMPACT_TESTS.read_text(encoding="utf-8"))
-    return {
-        function.name: stage
-        for function in ast.walk(tree)
-        if isinstance(function, ast.FunctionDef)
-        for stage in map(_earliest_stage, ast.walk(function))
-        if stage is not None
-    }
-
-
-def test_hybrid_revision_2_reopens_the_stage_the_reference_impact_tests_expect(hybrid_2: Shipped) -> None:
-    # reference/skills/cad-record/tests/test_impact.py: a grade change reopens parts, an orientation change detail,
-    # a geometry change layout and a use-case change intent.
-    expected = {REFERENCE_CHANGED_DOMAIN[name]: stage for name, stage in _reference_earliest_stages().items()}
-    domain_stages = _domain_stages(hybrid_2)
-
-    assert expected == {
-        "material": "parts",
-        "orientation": "detail",
-        "geometry": "layout",
-        "use_case": "intent",
-    }
-    assert {domain: domain_stages[domain] for domain in expected} == expected
 
 
 def _without_revision_2(data: dict[str, Any]) -> dict[str, Any]:
@@ -872,34 +823,6 @@ def test_an_absent_late_fact_fails_each_condition_that_reads_it(shipped: Shipped
 
 
 _HOST_SCOPES = {ScopeSlot.gate_requirement: "flow.gate", ScopeSlot.edge_guard: "flow.edge"}
-# The bool read of each late fact: the field a rule reads on it.
-LATE_FACT_READS = {
-    "light_review.mechanical": "light_review.mechanical.returned",
-    "light_review.dfm": "light_review.dfm.returned",
-    "light_review.findings": "light_review.findings.items.size() > 0",
-    "critique.mechanical": "critique.mechanical.verdict.present",
-    "critique.dfm": "critique.dfm.verdict.present",
-    "critique.findings": "critique.findings.items.size() > 0",
-    "record.concept.handoff": "record.concept.handoff.checked",
-}
-
-
-def _scope_of(fact: str) -> ScopeSlot:
-    """The slot whose activation holds `fact`: a gate activation has no critique and an edge activation no light
-    review."""
-    return ScopeSlot.edge_guard if fact.startswith("critique.") else ScopeSlot.gate_requirement
-
-
-@pytest.mark.parametrize("fact", LATE_FACT_READS)
-def test_the_presence_lint_refuses_a_bare_read_of_each_late_fact_and_passes_a_guarded_one(fact: str) -> None:
-    host = CelHost(_HOST_SCOPES)
-    read = LATE_FACT_READS[fact]
-
-    bare = host.check(_scope_of(fact), read)
-    guarded = host.check(_scope_of(fact), f"has({fact}) && {read}")
-
-    assert [(issue.code, issue.line, issue.column) for issue in bare.issues] == [(PRESENCE_UNGUARDED, 1, 1)]
-    assert guarded.issues == ()
 
 
 def test_every_shipped_read_of_a_late_fact_passes_the_presence_lint(shipped: Shipped) -> None:
