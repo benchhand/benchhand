@@ -16,6 +16,10 @@
 - `profile.decision_missing`, a profile that cites no decision; a cited decision with no readable record is
   `decision.reference`, and one that doesn't approve `decision.not_approving` with the approvals reason, both by
   the rules validate uses (`rules.decisions.profile_citation`);
+- `profile.decision_stale`, a cited approving decision whose subject is the profile but whose `subject_digest` isn't
+  the current profile's (`model.approves_profile_answers`): the answers changed after it, and it approves none of
+  them. A decision without the subject, recorded before record/decision 2.4.0, gets no finding, and its profile no
+  setting credit;
 - `profile.not_asked`, a question field that applies (`questions.applicable`, FR-004) and has no `asked` entry;
 - `profile.default_changed`, a field marked `asked-accepted-default` whose value isn't its schema default;
 - `profile.storage_superseded` (warning), a product that holds `storage.results_in_git` or
@@ -39,7 +43,7 @@ from typing import Any
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordMissingError, RecordTransactionError, RecordWorkLimitError
 from benchhand_core.record.finding import Finding, error, pointer, warning
-from benchhand_core.record.model import as_json
+from benchhand_core.record.model import approves_profile_answers, as_json, binds_profile
 from benchhand_core.record.profile.cases import authored_cases
 from benchhand_core.record.profile.conflicts import PROFILE, Record, at, conflicts
 from benchhand_core.record.profile.questions import Field, applicable
@@ -50,6 +54,7 @@ TOO_LARGE = "record.too_large"
 WORK_LIMIT = "record.work_limit"
 MISSING = "profile.missing"
 DECISION_MISSING = "profile.decision_missing"
+DECISION_STALE = "profile.decision_stale"
 NOT_ASKED = "profile.not_asked"
 DEFAULT_CHANGED = "profile.default_changed"
 STORAGE_SUPERSEDED = "profile.storage_superseded"
@@ -115,7 +120,7 @@ def _check(read: RecordRead, found: Cases) -> list[Finding]:
         message = "the product records no flow.profile: the project-start questions are unanswered"
         return [*findings, error(MISSING, documents.PRODUCT.path, message, pointer=pointer(*PROFILE))]
     parts = {pn: as_json(part) for pn, part in read.parts.items()}
-    findings += _citation(cited, read)
+    findings += _citation(cited, read, product)
     findings += _asked(product, parts)
     findings += listing
     findings += conflicts(_record(read, product, parts, cases))
@@ -150,7 +155,7 @@ def _read_errors(read: RecordRead, cited: str | None) -> list[Finding]:
     return findings
 
 
-def _citation(cited: object, read: RecordRead) -> list[Finding]:
+def _citation(cited: object, read: RecordRead, product: Mapping[str, Any]) -> list[Finding]:
     if cited is None:
         message = "flow.profile cites no decision: the answers need the decision that holds them"
         return [
@@ -159,7 +164,34 @@ def _citation(cited: object, read: RecordRead) -> list[Finding]:
     if not isinstance(cited, str) or cited in read.refused_decisions or cited in read.unreadable_decisions:
         return []  # its read error is the finding
     found = profile_citation(cited, read)
-    return [] if found is None else [found]
+    if found is not None:
+        return [found]
+    return _stale(cited, read, product)
+
+
+def _stale(cited: str, read: RecordRead, product: Mapping[str, Any]) -> list[Finding]:
+    """`profile.decision_stale` when the approving decision `cited` binds the profile but approved other answers."""
+    decision = read.decisions.get(cited)
+    if (
+        decision is None
+        or not binds_profile(decision.front)
+        or approves_profile_answers(decision.front, product)
+    ):
+        return []
+    message = (
+        f"flow.profile no longer holds the answers {cited} approved: they changed after it, so it approves none of "
+        "them"
+    )
+    action = "Record the profile again, which writes a decision that approves the answers it holds."
+    return [
+        error(
+            DECISION_STALE,
+            documents.PRODUCT.path,
+            message,
+            pointer=pointer(*PROFILE, "decision"),
+            action=action,
+        )
+    ]
 
 
 def _fields(product: Mapping[str, Any], parts: Mapping[str, Any]) -> Iterator[Field]:

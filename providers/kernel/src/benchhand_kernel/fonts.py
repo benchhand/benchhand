@@ -153,6 +153,15 @@ def prepare(copy: Mapping[str, Any] | None, refused: Mapping[str, str] | None, s
     return os.path.relpath(copy["path"], scratch)
 
 
+def _resolved(used: Any) -> str | None:
+    """``used`` resolved strictly, or ``None`` when it can't be: a spelling like ``../missing/../font.ttf`` collapses
+    to the copy in a non-strict ``realpath`` but isn't a path CadQuery can open, so it would draw with a system font."""
+    try:
+        return os.path.realpath(os.fspath(used), strict=True)
+    except (OSError, ValueError):
+        return None
+
+
 def _checker(copy: str | None, latch: list[FontError]) -> Check:
     """The check of one text call against the request's ``copy``, an absolute path resolved before any model code
     ran, so a hook that changes directory can't make a relative path that names another file compare equal. Each
@@ -163,7 +172,7 @@ def _checker(copy: str | None, latch: list[FontError]) -> Check:
             refusal = FontError(
                 CODE_REFUSED, f"{call} draws text and the request pins no font: no system font is used"
             )
-        elif not used or os.path.realpath(os.fspath(used)) != copy:
+        elif not used or _resolved(used) != copy:
             refusal = FontError(
                 CODE_UNUSABLE,
                 f"{call} uses the font file {str(used)[:200]!r}, not params[{FONT_PARAM!r}], the verified copy of "

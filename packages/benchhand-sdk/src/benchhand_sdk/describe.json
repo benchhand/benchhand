@@ -5,10 +5,90 @@
         "cadquery",
         "build123d"
       ],
+      "module": "benchhand_sdk.components",
+      "name": "bind",
+      "signature": "(shape: Any, declared: Sequence[ComponentSpec], features: Mapping[str, Any] | None) -> tuple[Bound, ...]",
+      "summary": "The components of the manufacturing state ``shape``, bound from ``declared`` (in record order; empty for the"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.components",
+      "name": "check_points",
+      "signature": "(shape: Any, points: Sequence[Vec], expected: str) -> bool",
+      "summary": "Whether every point lies ``expected`` (``in`` or ``on``) against some solid of ``shape``, and inside or on no"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.components",
+      "name": "overlaps",
+      "signature": "(found: Sequence[Solid]) -> list[tuple[int, int, float]]",
+      "summary": "The ``(i, j, shared volume)`` of every two solids whose interiors overlap: each two whose boxes meet and whose"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.components",
+      "name": "solids",
+      "signature": "(shape: Any) -> list[Solid]",
+      "summary": "Every solid of ``shape``, measured, in exploration order."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.fillets",
+      "name": "fillet_edge",
+      "signature": "(shape: Any, edge: Any, radius: float, *, functional: bool = False, min_radius: float | None = None, retries: int = 2, name: str = 'edge') -> Any",
+      "summary": "``shape`` with ``edge`` rounded by ``radius`` mm, through ``shape.fillet(radius, [edge])``."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.fonts",
+      "name": "font_path",
+      "signature": "(path: str | os.PathLike[str] | None, *, sha256: str | None = None) -> str",
+      "summary": "The absolute path of the font file ``path``, once it is usable, or a :class:`FontError` that names ``path``."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
       "module": "benchhand_sdk.guards",
       "name": "mm3",
       "signature": "(volume: float) -> str",
       "summary": "A volume as a refusal states it: six significant digits, a half rounded away from zero, once the float noise"
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.holes",
+      "name": "bore_walls",
+      "signature": "(shape: Any) -> list[Any]",
+      "summary": "The concave cylindrical faces `holes` measures: walls on a full-circle slice of some bore."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.holes",
+      "name": "holes",
+      "signature": "(shape: Any) -> list[dict[str, Any]]",
+      "summary": "Every bore of every solid in `shape`, sorted by (diameter_mm, position) and numbered H1, H2, ..."
     },
     {
       "kernels": [
@@ -72,6 +152,25 @@
     },
     {
       "kernels": [
+        "build123d"
+      ],
+      "module": "benchhand_sdk.threads",
+      "name": "printed_thread",
+      "signature": "(diameter_mm: float, pitch_mm: float, length_mm: float, *, profile: ThreadProfile, calibration: ThreadCalibration | None, expected_volume_change_mm3: float, tolerance_mm3: float) -> Any",
+      "summary": "A printed external thread of ``diameter_mm`` and ``pitch_mm`` over ``length_mm``, along +Z from the origin."
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "carry_warnings",
+      "signature": "(build: Callable[[], dict[str, Any]]) -> dict[str, Any]",
+      "summary": "``build()``'s result, with a ``warnings`` list of the SDK's warnings logged while it ran. A result with none"
+    },
+    {
+      "kernels": [
         "cadquery",
         "build123d"
       ],
@@ -79,6 +178,16 @@
       "name": "clear",
       "signature": "() -> None",
       "summary": ""
+    },
+    {
+      "kernels": [
+        "cadquery",
+        "build123d"
+      ],
+      "module": "benchhand_sdk.warnings",
+      "name": "collect_warnings",
+      "signature": "() -> Iterator[list[str]]",
+      "summary": "The messages of every warning the SDK logs inside the block, in order. The list fills as they are logged."
     },
     {
       "kernels": [

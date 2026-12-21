@@ -87,7 +87,7 @@ part of the scope belongs to the spec that owns scoped re-approval, and isn't he
 | `bom.reconciled` | the BOM reconciles with the assembly |
 | `made_parts` | a list of `{pn, manufacturing_outputs.complete}` |
 | `frozen.present` | the record has a frozen marker |
-| `flow.profile` | a list of `{turns_check_off}`, the approved profile's settings |
+| `flow.profile` | a list of `{turns_check_off}`, the approved profile's settings: listed only when the decision the profile cites approves, carries the `subject` `product.flow.profile` and its `subject_digest` is the current profile's |
 | `profile.findings` | a list of `{code}`, the open findings of spec 005's profile check, which block from `specify` on (FR-059) |
 
 **`EdgeActivation`**: what an edge guard sees: `record` (`RecordFacts`) and `critique`, a late fact read through
@@ -270,7 +270,7 @@ and none is a contract until the owner approves it. The replay's draft profile a
 | Commitment | `kind` (`brief`, `approach`, `freeze` or `issue`), `version`, `decision`, `basis`, a map from named basis item to sha256, and append-only `invalidations` | the record | FR-068, FR-069 |
 | Commitment state | `current`, `stale` or `unconfirmed`, the changed basis items, and whether it was migrated | *derived* | FR-069 |
 | Finding with disposition | `version`, run, `obligation`, `code`, `outcome`, `disposition` (`open`, `waived` or `accepted_not_verified`), `requirement` and `decision` for an accepted one | the record, append-only | FR-070, FR-071 |
-| Route and attempts | the owning activity, and the count of versions in a row on which the finding's inputs changed | *derived* | FR-070 |
+| Route and attempts | the owning activity, and the count of versions in a row on which the finding's inputs changed. 0.3.0 derives only the activity and leaves the count absent: each open failing or unknown finding asks the owner (amended 2026-12-20; the count is bead `bhn-mol-g7o.25`) | *derived* | FR-070 |
 | Failed version | a version with a failed applicable result of an expected check | *derived* from its own check results | FR-017, FR-072 |
 | Expected checks | the checks a version's full check, a freeze or an issue expects | *derived* from the pinned `checks_by_iteration` list; the profile's `check_evidence` maps each to its bundles | FR-072 |
 | Trial | `revision`, `version`, `specimen`, `requirement`, `conditions`, `result` | the record | FR-073 |

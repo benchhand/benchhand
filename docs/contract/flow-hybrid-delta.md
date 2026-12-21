@@ -17,7 +17,7 @@ Semver follows [versioning.md](versioning.md): an optional field or a new enum v
 | Accepted, not verified | a disposition status, counted only when its decision's scope covers the current result | not derived |
 | Failed version | nowhere: payloads only | the version's own check results, which a rerun never removes (FR-017, FR-072) |
 | Expected checks | nowhere: payloads only | the pinned `checks_by_iteration` list over the version's facts (FR-072) |
-| Route and attempt count | nowhere: payloads only | the profile's route table, and the finding's input fingerprint on each version (FR-070) |
+| Route and attempt count | nowhere: payloads only | the profile's route table, and the finding's input fingerprint on each version (FR-070). Release 0.3.0 derives the route only and counts no attempt (FR-070, amended 2026-12-20; bead `bhn-mol-g7o.25`) |
 | Trial | `record/trial`, new | not derived |
 | Profile identity | `record/product` `flow.definition` | not derived |
 

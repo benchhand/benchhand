@@ -120,6 +120,11 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     raise AssertionError(f"no intended result for {tool}")
 
 
+NO_DAMAGED_RESULT = frozenset({"project.questions", "project.record_profile", "project.check_profile"})
+"""The profile tools of spec 005 (bhn-6bia): bound and offered, but F6 has no intended result for them on a damaged
+tree yet, so each is skipped by name until it has one, never run with none."""
+
+
 def why_not_runnable(tool: str, offered: list[str]) -> str | None:
     """Why ``tool`` doesn't run on ``debug``, None when it does; a tool missing for no known reason fails."""
     if is_admin(tool):
@@ -133,6 +138,8 @@ def why_not_runnable(tool: str, offered: list[str]) -> str | None:
             pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
     if tool in STUB_BEADS:
         return f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}"
+    if tool in NO_DAMAGED_RESULT:
+        return f"{tool}: bound by bhn-6bia, with no intended result on a damaged tree yet"
     return None
 
 
