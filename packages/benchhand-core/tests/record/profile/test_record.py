@@ -11,8 +11,8 @@ port differs from the oracle, and why:
   The option parsing and the printing of the questions belong to the tools (block B11).
 - The approval question and the `human_approval` field are gone (FR-001), and the storage answer goes to
   `storage.sealed_binaries`, never to `storage_results_in_git` (FR-087).
-- The oracle's index case (`an index that cannot be updated ...`) does not apply: record version 3 keeps no decisions
-  `index.md`.
+- The oracle's index case (`an index that cannot be updated ...`) holds again: the recording stages the decisions
+  `index.md` in its transaction (FR-006), and a failed index write leaves every file as it was.
 - The oracle's case `record refuses a flow it cannot edit as text` no longer holds for a flow-style mapping, which
   FR-007 reads and keeps; the refusal is tested for a mapping shared through a YAML anchor instead.
 - The oracle's two read-only-folder cases become one failure injected into the decision write.
@@ -850,6 +850,66 @@ def test_a_failure_after_the_decision_write_and_before_the_product_write_removes
     assert (lamp_arm / PRODUCT).read_bytes() == product
     assert design(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- the decision index, in the same transaction (FR-006) -------------------------------------------------------
+
+
+INDEX = "design/decisions/index.md"
+DR_010_ROW = "| [DR-010](DR-010-flow-profile.md) | Flow profile | accepted | 2026-11-21 |"
+DR_011_ROW = "| [DR-011](DR-011-flow-profile.md) | Flow profile | {status} | 2026-12-21 |"
+DR_012_ROW = "| [DR-012](DR-012-flow-profile.md) | Flow profile | accepted | 2026-12-21 |"
+
+
+def index_rows(root: Path) -> list[str]:
+    """The table rows of the decision index, after its header."""
+    lines = (root / INDEX).read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line.startswith("| [DR-")]
+
+
+def test_a_recording_lists_its_decision_in_the_decision_index(lamp_arm: Path) -> None:
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+    assert (result.decision, result.findings) == ("DR-011", [])
+    rows = index_rows(lamp_arm)
+    assert [row.split("]")[0] for row in rows] == [
+        "| [DR-001",
+        "| [DR-002",
+        "| [DR-003",
+        "| [DR-004",
+        "| [DR-005",
+        "| [DR-010",
+        "| [DR-011",
+    ]
+    assert rows[-2:] == [DR_010_ROW, DR_011_ROW.format(status="accepted")]
+
+
+def test_a_second_recording_lists_the_retired_decision_as_superseded_and_its_own_as_accepted(
+    lamp_arm: Path,
+) -> None:
+    accept = [*COMMON, *PRINTING]
+    assert record(lamp_arm, accept=accept, date="2026-12-21").decision == "DR-011"
+    assert record(lamp_arm, accept=accept, date="2026-12-21").decision == "DR-012"
+    assert index_rows(lamp_arm)[-3:] == [DR_010_ROW, DR_011_ROW.format(status="superseded"), DR_012_ROW]
+
+
+def test_a_failed_index_write_leaves_the_product_and_the_decisions_as_they_were(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = design(lamp_arm)
+    real = store.write_atomic
+
+    def refuse(target: Path, data: bytes) -> None:
+        if target.name == "index.md":
+            raise OSError(errno.EIO, "the index write failed")
+        real(target, data)
+
+    monkeypatch.setattr(store, "write_atomic", refuse)
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+    assert result.decision is None
+    assert "EIO" in result.findings[0].message
+    assert design(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+    assert not list((lamp_arm / documents.DESIGN / "decisions").glob("DR-011*"))
 
 
 def test_a_flow_mapping_shared_through_an_anchor_is_refused_as_text_it_cannot_edit(template: Path) -> None:

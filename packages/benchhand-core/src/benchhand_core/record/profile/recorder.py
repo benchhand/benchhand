@@ -13,9 +13,9 @@ carries the subject `product.flow.profile` and the `subject_digest` of the profi
 (record/decision 2.4.0), so it approves those answers only. When the replaced profile cites an accepted decision
 that binds the profile, that decision is marked superseded by the new one: its `status` is spliced and its
 `superseded_by` added as text, so its comments and every other byte stay, and a front matter the editor can't change
-so refuses the recording (`profile.supersede_unsupported`), for a hand edit. All the files are
-staged in one `RecordTransaction`, which allocates the decision id under the project lock, so a failure in either
-write leaves both as they were. The recorder never writes `flow.profile.storage_results_in_git` or
+so refuses the recording (`profile.supersede_unsupported`), for a hand edit. All the files, and the decision
+index `design/decisions/index.md` (`flow.decision_index`, FR-006), are staged in one `RecordTransaction`, which
+allocates the decision id under the project lock, so a failure in any write leaves them all as they were. The recorder never writes `flow.profile.storage_results_in_git` or
 `storage.results_in_git` (FR-087). A second recording replaces `flow.profile` under its new decision (FR-005), field by
 field (`yaml_edit.merge_entry`): only the values that change are spliced and a stale field is removed, so the
 comments around them stay. A recording that would still drop a comment, such as one inside a stale field or inside a
@@ -50,7 +50,9 @@ import benchhand_contracts
 import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 
+from benchhand_core.flow.decision_index import INDEX_PATH, decision_index
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
+from benchhand_core.flow.files import FlowFileError
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
@@ -152,6 +154,8 @@ def record_profile(root: Path, recording: Recording) -> Recorded:
         return Recorded(None, {}, refusal.findings)
     except RecordError as failure:
         return Recorded(None, {}, failure.findings())
+    except FlowFileError as failure:  # a decision file that isn't a plain file, found while making the index
+        return Recorded(None, {}, [failure.finding()])
     return Recorded(written, asked, transaction.recovered, replaced)
 
 
@@ -181,36 +185,43 @@ def _stage(
         decoded_text(documents.PRODUCT.path, source), profile, _value(recording, STORAGE)
     )
     # The decision is AP-1's writer's rendering, staged in this transaction ahead of the product, so the
-    # transaction journals all three, the retired decision included, and restores the product and both decision
-    # files when any write fails (FR-081).
-    path, rendered = FlowDecisionWriter().render(_decision(decision, recording, questions, asked, digest))
+    # transaction journals all of them, the retired decision and the decision index included, and restores the
+    # product, both decision files and the index when any write fails (FR-081).
+    written = _decision(decision, recording, questions, asked, digest)
+    path, rendered = FlowDecisionWriter().render(written)
     transaction.create(path, rendered)
     replaced = _cited(product)
-    _supersede(root, read, replaced, decision, transaction)
+    retired = _supersede(root, read, replaced, decision, transaction)
     transaction.write(documents.PRODUCT.path, text, expect=source)
+    # Last, as the write boundary does: the index lists the new decision and the retired one's new status, made
+    # from the texts this transaction stages (spec 005, FR-006; spec 012, FR-008).
+    transaction.write(INDEX_PATH, decision_index(root, written, (path,), retired).text)
     return decision, asked, replaced
 
 
 def _supersede(
     root: Path, read: RecordRead, replaced: str | None, decision: str, transaction: RecordTransaction
-) -> None:
+) -> dict[str, str]:
     """Stage the retirement of `replaced`, the decision the replaced profile cited, when it is an accepted design
     decision that binds the profile (`subject` `product.flow.profile`): its status becomes superseded, by `decision`,
     in the recording's own transaction, so no approval of the replaced answers stays accepted beside the new one,
     and a citation of it kept by a merge gives no credit. A decision recorded before record/decision 2.4.0 binds no
     profile, gives no credit and stays as written. It is parsed from the bytes the write expects, so a save between
     the record read and the commit refuses the recording (`record.changed_on_disk`). Only `status` and
-    `superseded_by` of its front matter change, as text (`_retired_text`)."""
+    `superseded_by` of its front matter change, as text (`_retired_text`). The result maps the retired decision's
+    path to its new text, empty when none is retired, for the decision index."""
     held = read.decisions.get(replaced) if replaced is not None else None
     if held is None:
-        return
+        return {}
     at = documents.decision_path(held.file_name)
     source = read_bytes(root, at)
     text = decoded_text(at, source)
     current = decision_from_text(held.file_name, text)
     if not binds_profile(current.front) or not current.approves:
-        return
-    transaction.write(at, _retired_text(held.file_name, text, current, decision), expect=source)
+        return {}
+    retired = _retired_text(held.file_name, text, current, decision)
+    transaction.write(at, retired, expect=source)
+    return {at: retired}
 
 
 def _retired_text(file_name: str, text: str, current: Decision, decision: str) -> str:
