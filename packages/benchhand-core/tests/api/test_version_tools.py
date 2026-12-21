@@ -369,8 +369,9 @@ def test_the_seal_stamp_lists_every_file_the_seal_read_with_the_sha256_of_its_by
     assert stamp(wire)["providers"] == []
 
 
+@pytest.mark.usefixtures("over_threshold")
 def test_a_seal_over_the_threshold_returns_pending_and_its_job_result_is_finalised_once_and_conforms(
-    project: ProjectLayout, service: JobService, over_threshold: None
+    project: ProjectLayout, service: JobService
 ) -> None:
     read = read_by_the_seal(project)
 
