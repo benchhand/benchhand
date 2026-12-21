@@ -11,5 +11,8 @@ dev tool, not packaged. Run it as::
 
     PYTHONPATH=tools/storage_run uv run python -m storage_run --record-copy <copy of a record folder>
 
+With `--collect` the run seals, collects garbage, seals again and collects again instead, and shows what collection
+keeps and removes (spec 003 Phase 4 review gate).
+
 A prototype `hw/` record is refused by the setup unless `--convert-prototype` converts it first.
 """

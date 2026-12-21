@@ -11,6 +11,7 @@ import argparse
 import tempfile
 from pathlib import Path
 
+from .collection import run_collection
 from .run import Run, Step, run
 
 
@@ -45,14 +46,22 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="convert a prototype hw/ record with migrate's dry-run changes, even under a migrate refusal",
     )
+    parser.add_argument(
+        "--collect",
+        action="store_true",
+        help="run the collection gate instead of the Phase 2 steps: seal, collect, seal again, collect again",
+    )
     arguments = parser.parse_args(argv)
     work = arguments.work or Path(tempfile.mkdtemp(prefix="storage-run-")) / "work"
     print(f"work folder: {work}")
-    result = run(
+    runner = run_collection if arguments.collect else run
+    result = runner(
         arguments.record_copy,
         work,
         convert_record=arguments.convert_prototype,
         report=lambda step: print(render_step(step), flush=True),
     )
     print(summary(result))
+    if arguments.collect:
+        print("no borrowed-part roots: part sourcing isn't built (bhn-t5xe)")
     return 1 if result.stopped_at else 0
