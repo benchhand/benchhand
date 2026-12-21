@@ -43,6 +43,14 @@ def _tag(version: str) -> str:
     return f"{v}{version}"
 
 
+def test_the_root_package_cuts_rc_prereleases() -> None:
+    assert ROOT_PACKAGE["versioning"] == "prerelease"
+    assert ROOT_PACKAGE["prerelease"] is True
+    assert ROOT_PACKAGE["prerelease-type"] == "rc"
+    # Without it a breaking change on 0.x asks the prerelease strategy for 1.0.0-rc.1, not the next rc.
+    assert CONFIG["bump-minor-pre-major"] is True
+
+
 def test_the_candidate_tag_is_the_shape_release_gate_parses() -> None:
     tag = _tag("0.3.0-rc.2")
     assert tag == "rc/v0.3.0-rc.2"
@@ -91,6 +99,11 @@ PR_TITLE = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-title.yml").read
 # The shared sjors-agentic/ci-workflows pr-title.yml parses the title (its self-test covers the parser); this repository
 # owns the types and the scope pattern it passes.
 TITLE_CHECK = PR_TITLE["jobs"]["pr-title"]["with"]
+
+
+def test_the_title_check_allows_the_repo_specific_types_and_checks_a_retitled_pr_again() -> None:
+    assert {"spec", "design"} <= set(TITLE_CHECK["types"].split())
+    assert "edited" in PR_TITLE[True]["pull_request"]["types"]
 
 
 @pytest.mark.parametrize("scope", ["contracts", "011", "spec-017", "contracts_gen", "adr-0020,plan"])
