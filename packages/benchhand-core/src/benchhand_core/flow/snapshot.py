@@ -146,11 +146,23 @@ def sealed_snapshot(
     return found.reason if isinstance(found, Unread) else found
 
 
-def sealed_record(root: Path, record: Record, version: str, *, legacy_record: bool = False) -> Record | None:
+def sealed_record(
+    root: Path,
+    record: Record,
+    version: VersionRef,
+    *,
+    legacy_record: bool = False,
+    manifest_sha256: str | None = None,
+) -> Record | None:
     """The record sealed `version` of the project at `root` was built from, read and checked as `sealed_snapshot`
-    reads it; None when it holds no snapshot values."""
+    reads it; None when it holds no snapshot values, and, given `manifest_sha256`, when the version read now isn't
+    the one with that manifest digest, so another read of the same label is never taken for it."""
     side = version_side(root, record, version, legacy_record=legacy_record)
-    return None if isinstance(side, NoSide) else side.record
+    if isinstance(side, NoSide):
+        return None
+    if manifest_sha256 is not None and (side.since is None or side.since.manifest_sha256 != manifest_sha256):
+        return None
+    return side.record
 
 
 def _same_value(left: Any, right: Any) -> bool:
