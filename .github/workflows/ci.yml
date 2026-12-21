@@ -122,7 +122,8 @@ jobs:
       # `pr` for a pull request (it leaves out the `heavy` tests) or `full`. The shards read it.
       mode: ${{ steps.plan.outputs.mode }}
       # 'true' when the run can leave a kernel lock stale: every run but a pull request, and a pull request that
-      # changes a pyproject.toml, uv.lock, locks/ or tools/kernel_env/ (rc.4 failed on a lock #735 left stale).
+      # changes a pyproject.toml, uv.lock, providers/kernel/locks/, providers/kernel/manifests/ or tools/kernel_env/
+      # (rc.4 failed on a lock #735 left stale).
       kernel_lock: ${{ steps.plan.outputs.kernel_lock }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
