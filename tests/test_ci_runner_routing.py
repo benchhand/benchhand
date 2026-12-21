@@ -2,8 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The runner routing, the heavy tier and the gate of ci.yml (bead bhn-h378s): shared selectors, a fallback that never
-fails the run, and heavy jobs that run on the shared plan's `heavy` output."""
+"""The runner choice, the heavy tier and the gate of ci.yml (bead bhn-h378s): every job hosted with no runner
+selector (ci-workflows v2.0.0), and heavy jobs that run on the shared plan's `heavy` output."""
 
 from __future__ import annotations
 
@@ -22,16 +22,9 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
 
-SELECT_RUNNER = "sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@"
 CI_GATE = "sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@"
 PLAN = "sjors-agentic/ci-workflows/.github/workflows/plan.yml@"
 NIGHTLY_SINCE = "sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@"
-# The heavy selectors never run on a pull request, and on other events only while POOL_TESTS is 'true'.
-# They start after the fast stage passed (ci-workflows v1.6.0 stages).
-TESTS_SELECTOR_IF = (
-    "${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' "
-    "&& github.event_name != 'pull_request' && vars.POOL_TESTS == 'true' }}"
-)
 # The jobs the gate checks, each with its plan key.
 GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
 # Planned only outside pull requests.
@@ -75,10 +68,6 @@ def run_plan(tmp_path: Path, event: str, heavy: str = "false") -> dict[str, str]
 
 def splits(tmp_path: Path) -> int:
     return int(run_plan(tmp_path, "merge_group")["splits"])
-
-
-def selectors() -> set[str]:
-    return {name for name, job in JOBS.items() if str(job.get("uses", "")).startswith(SELECT_RUNNER)}
 
 
 # A candidate's run (push) without the heavy tier fails instead; see the test below.
@@ -140,7 +129,7 @@ def test_the_plan_step_reads_the_event_and_writes_the_outputs_the_job_publishes(
     assert job["if"] == "${{ !cancelled() && needs.tier.result == 'success' }}"
 
 
-def test_the_shared_plan_decides_the_heavy_tier_and_starts_no_selector() -> None:
+def test_the_shared_plan_decides_the_heavy_tier() -> None:
     tier, since = JOBS["tier"], JOBS["since"]
 
     assert tier["uses"].startswith(PLAN)
@@ -148,7 +137,7 @@ def test_the_shared_plan_decides_the_heavy_tier_and_starts_no_selector() -> None
     assert tier["if"] == "${{ !cancelled() }}"
     assert tier["permissions"] == {"contents": "read"}
     assert "secrets" not in tier
-    # One hosted lane: the plan counts no pool job, so neither of its selectors runs.
+    # One hosted lane; v2.0.0 ignores its class when it picks no runner.
     assert json.loads(tier["with"]["lanes"]) == {"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}
     assert tier["with"]["nightly-changed"] == "${{ needs.since.outputs.changed }}"
     # The candidate's run carries the heavy tier, so a release-please PR doesn't.
@@ -227,38 +216,23 @@ def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp
     assert count == HEAVY_RUNNERS_PER_ORG
 
 
-def test_each_shard_has_exactly_one_heavy_selector(tmp_path: Path) -> None:
-    # A shard whose selector job is missing would read an empty output and run hosted without any error.
-    heavy = {f"select-tests-{group}" for group in range(1, splits(tmp_path) + 1)}
-
-    assert selectors() == heavy | {"select-light"}
-    assert set(JOBS["test-shard"]["needs"]) == heavy | {"changes", "fast-gate"}
-    assert JOBS["test-shard"]["runs-on"] == (
-        "${{ fromJSON(needs[format('select-tests-{0}', matrix.group)].outputs.runs-on || '\"ubuntu-latest\"') }}"
-    )
-
-
-@pytest.mark.parametrize("selector", sorted({f"select-tests-{g}" for g in range(1, 7)} | {"select-light"}))
-def test_a_selector_is_a_best_effort_call_that_may_read_the_queue(selector: str) -> None:
-    job = JOBS[selector]
-    heavy = selector.startswith("select-tests-")
-
-    assert job["uses"].startswith(SELECT_RUNNER)
-    # The selector reads the merge queue with the caller's token, to keep a merge group with a fork PR off the pool.
-    assert job["permissions"] == {"contents": "read", "pull-requests": "read"}
-    assert job.get("needs") == ("fast-gate" if heavy else None)
-    # v1.8.0 ignores the App key and `min-idle`: the selectors pass neither.
-    assert "secrets" not in job
-    # A fixed split by job key: each heavy selector serves one shard with its own bucket, and the light class is `lint` alone.
-    assert job["with"] == {
-        "class": "heavy" if heavy else "light",
-        "job-key": selector.removeprefix("select-"),
-    }
-    if heavy:
-        assert job["if"] == TESTS_SELECTOR_IF
-    else:
-        # `lint` routes on every event, the merge queue included.
-        assert "if" not in job
+def test_the_shards_run_hosted_after_the_fast_stage_and_no_job_selects_a_runner() -> None:
+    # ci-workflows v2.0.0 has no runner selector: a public repository runs every job on ubuntu-latest.
+    assert JOBS["test-shard"]["needs"] == ["changes", "fast-gate"]
+    assert JOBS["test-shard"]["runs-on"] == "ubuntu-latest"
+    for name, job in JOBS.items():
+        assert "select" not in name, name
+        assert "select-runner" not in str(job.get("uses", "")), name
+    text = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / ".github").rglob("*.yml"))
+    for leftover in (
+        "select-runner",
+        "POOL_",
+        "RUNNER_SELECT_APP_KEY",
+        "pool-x86",
+        "runs-on-light",
+        "runs-on-heavy",
+    ):
+        assert leftover not in text, leftover
 
 
 def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
@@ -267,7 +241,7 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
         for name, job in JOBS.items()
         if str(job.get("uses", "")).startswith("sjors-agentic/ci-workflows/")
     }
-    assert set(calls) == selectors() | {"ci-gate", "fast-gate", "tier", "since"}
+    assert set(calls) == {"ci-gate", "fast-gate", "tier", "since"}
 
     # Every workflow in the repository, not only ci.yml, calls the same release.
     uses = [
@@ -281,20 +255,19 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
     assert len(sha) == 40
 
 
-def test_lint_runs_whatever_the_light_selector_did_and_falls_back_to_hosted() -> None:
+def test_lint_runs_hosted_as_soon_as_the_plan_is_in() -> None:
     job = JOBS["lint"]
 
-    assert job["needs"] == ["changes", "select-light"]
-    assert job["runs-on"] == "${{ fromJSON(needs.select-light.outputs.runs-on || '\"ubuntu-latest\"') }}"
+    assert job["needs"] == "changes"
+    assert job["runs-on"] == "ubuntu-latest"
 
 
 @pytest.mark.parametrize("job", GATED)
-def test_a_gated_job_runs_whatever_its_selector_did_and_follows_the_plan(job: str) -> None:
+def test_a_gated_job_follows_the_plan(job: str) -> None:
     key = f"['{job}']" if "-" in job else f".{job}"
 
     stage = "" if job in FAST else f"{FAST_GATE_PASSED} && "
-    # `!cancelled()` keeps a job running when its selector was skipped or failed. A slow job also waits for the
-    # fast stage's verdict.
+    # A slow job waits for the fast stage's verdict.
     assert JOBS[job]["if"] == (
         f"${{{{ !cancelled() && {stage}needs.changes.result == 'success' "
         f"&& fromJSON(needs.changes.outputs.plan){key} }}}}"
@@ -302,14 +275,14 @@ def test_a_gated_job_runs_whatever_its_selector_did_and_follows_the_plan(job: st
 
 
 @pytest.mark.parametrize("job", ["shards", "wheels", "provider-conformance", "fuzz"])
-def test_the_jobs_that_stay_hosted_have_no_selector(job: str) -> None:
+def test_the_jobs_that_stay_hosted_start_when_their_stage_allows(job: str) -> None:
     # fuzz runs hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every
     # merge-queue run (#667). provider-conformance with the kernel suites stays hosted (#711).
     assert JOBS[job]["runs-on"] == "ubuntu-latest"
     assert JOBS[job]["needs"] == ("changes" if job in FAST else ["changes", "fast-gate"])
 
 
-def test_the_shared_gate_needs_the_plan_and_every_gated_job_and_no_selector() -> None:
+def test_the_shared_gate_needs_the_plan_and_every_gated_job() -> None:
     gate = JOBS["ci-gate"]
 
     assert gate["uses"].startswith(CI_GATE)
@@ -352,12 +325,11 @@ def test_no_shard_cancels_the_others_so_a_lost_runner_leaves_them_to_finish() ->
     assert JOBS["test-retry"]["strategy"]["fail-fast"] is False
 
 
-def test_the_required_check_needs_the_gate_and_no_selector() -> None:
+def test_the_required_check_needs_the_gate() -> None:
     check = JOBS["check"]
 
     assert check["if"] == "${{ always() }}"
     assert "ci-gate" in check["needs"]
-    assert not set(check["needs"]) & selectors()
     assert check["runs-on"] == "ubuntu-latest"
 
 
@@ -440,7 +412,7 @@ def test_the_coverage_step_passes_with_every_shard_file_and_fails_without_a_shar
 def test_combining_shards_from_hosted_and_pool_checkouts_reports_each_file_once(
     tree: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Each shard reads its own selector, so one run can mix hosted and pool shards, whose checkouts differ.
+    # A pool runner's checkout has another root than a hosted one; a shard may still have run on the pool.
     roots = [
         "/home/runner/work/benchhand-next/benchhand-next",
         "/actions-runner/_work/benchhand-next/benchhand-next",
@@ -661,7 +633,6 @@ def test_a_retried_shard_runs_the_same_steps_on_a_hosted_runner() -> None:
         "fail-fast": False,
         "matrix": "${{ fromJSON(needs.test-retry-plan.outputs.matrix) }}",
     }
-    assert not set(retry["needs"]) & selectors()
 
 
 def run_tests_verdict(first: str, planned: str, retry: str) -> subprocess.CompletedProcess[str]:
@@ -707,8 +678,8 @@ def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
     assert "test-retry" not in JOBS["ci-gate"]["needs"]
 
 
-def test_the_shards_run_whatever_their_selectors_did_and_follow_the_plan() -> None:
-    # `!cancelled()` keeps a shard running when its selector was skipped or failed; the plan key is the verdict's.
+def test_the_shards_follow_the_plan() -> None:
+    # The plan key is the verdict's.
     assert JOBS["test-shard"]["if"] == (
         f"${{{{ !cancelled() && {FAST_GATE_PASSED} && needs.changes.result == 'success' "
         "&& fromJSON(needs.changes.outputs.plan).tests }}"
