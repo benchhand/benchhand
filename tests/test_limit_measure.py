@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The limit measurement (tools/limit_measure, bead bhn-3muc.1): the scan of a record copy and the report."""
+"""The limit measurement (tools/limit_measure, bead bhn-3muc.1): the tables it prints against the page that records
+them (docs/phases/limits-remeasure.md), the scan of a record copy and the report."""
 
 from __future__ import annotations
 
@@ -24,6 +25,16 @@ from limit_measure.measure import (
     shipped_flows,
     summary,
 )
+from limit_measure.registry import fixed_table, registry_table
+
+PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasure.md"
+
+
+def test_the_page_quotes_the_registry_and_the_fixed_constants_as_the_code_has_them() -> None:
+    page = PAGE.read_text(encoding="utf-8")
+
+    assert registry_table() in page
+    assert fixed_table() in page
 
 
 def test_the_scan_measures_a_record_copy_against_the_record_bounds(tmp_path: Path) -> None:
