@@ -12,6 +12,11 @@ SPDX-License-Identifier: MPL-2.0
 `bhn-bn3w.3` (0.3.0-rc.10). Routine approvals are off for this spec (`human_approvals=no`, owner, 2026-12-11);
 the reviews and tests stay required.
 
+**Amendment, owner, 2026-12-21: "drop the inventory mechanism entirely"**
+([ADR-0031](../../docs/adr/0031-release-question-without-inventory.md)). The inventory generator, `sources.json`,
+the bindings, the drift check, `just eval-inventory` and the coverage table below are deleted; the release question
+is answered by journeys, agent runs and fuzzing. The plan's text about them stays as history.
+
 ## Summary
 
 The plan builds a harness that judges one installed candidate, and a loop that repeats it on each candidate until a

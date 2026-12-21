@@ -32,11 +32,12 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 
 | Candidate | Gate | Phase summary | Acceptance |
 |---|---|---|---|
-| rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off |
+| rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off. *Amended 2026-12-21 (bhn-g4zs0): `record migrate` and its flag are removed from the CLI, so that last clause is historical: the tag `rc1` tested it, and its case in `tests/test_acceptance_rc1.py` is skipped with the decision. `migrate()` stays importable, and the API case still runs it.* |
 | rc.2 | Phase 2a: the record core of specs 003, 005, 006 and 007, with the security cut so far | `docs/phases/phase-2a.md` | `rc2`: the installed wheels validate a `design/` copy of the reference lamp-arm record with no finding, assess its evidence, commit and roll back a record transaction, and take the project lock and create the state database |
 | rc.3 | Phase 2b: the tool chain of spec 011, the result envelope of spec 008 and the Phase 2 jobs of spec 004 | `docs/phases/phase-2b.md` | `rc3`: the installed wheels run a tool call through the middleware chain to a valid envelope and one audit line, report a job `interrupted` with its re-run call after a SIGKILL of its service, and serve a short job's kept result |
+| rc.4 | Phase 2c: the record core of specs 003, 005, 006 and 007, carried over from rc.2, with the seal service and the object store | `docs/phases/phase-2c.md` | `rc4`: the installed wheels read and validate a `design/` copy of the reference lamp-arm record, report a broken joint and a broken assembly step, run the profile tools through the chain, stage and seal a build through the seal service, and pass `version.verify` on the sealed version |
 
-`release-gate.toml` lists rc.1 to rc.9, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-bn3w.2`, rc.5 `bhn-0lyy`, rc.6 `bhn-nc2h`, rc.7 `bhn-vbr7`, rc.8 `bhn-fq6s`, rc.9 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.4 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
+`release-gate.toml` lists rc.1 to rc.9, each with its cut bead (rc.1 `bhn-ol7o`, rc.2 `bhn-gqey`, rc.3 `bhn-wguv`, rc.4 `bhn-bn3w.2`, rc.5 `bhn-0lyy`, rc.6 `bhn-nc2h`, rc.7 `bhn-vbr7`, rc.8 `bhn-fq6s`, rc.9 `bhn-2hx1`), all under the epic `bhn-bn3w`. From rc.5 on, the phase summary and the acceptance command are empty, which means not set yet. The gate fails every tag that covers such a candidate: its own tag, each later candidate's and `v0.3.0`. A run without a tag lists what each one lacks. The lead sets both, and adds the acceptance command to the gate, with that candidate's first work. Each later candidate is one review gate of the design plan, and a phase may hold more than one.
 
 ## Prerequisites
 
@@ -102,8 +103,8 @@ Before you install a candidate over an earlier build, read the [upgrade notes](u
 Pip and uv skip prereleases unless asked, and these wheels are on no index, so a candidate is always opt-in. Download the wheels, verify one, and install every workspace wheel by path:
 
 ```sh
-gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand-next -p '*.whl' -D bh-rc1
-gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next
+gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand -p '*.whl' -D bh-rc1
+gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand
 cd bh-rc1
 uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
   --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \
@@ -112,17 +113,23 @@ uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
 benchhand version
 ```
 
+These commands are for a candidate published after the repository swap. GitHub built and attested rc.1 to rc.4 in `benchhand/benchhand-next`, so their provenance names that repository, and the redirect from the old name doesn't change it. Verify such a wheel against the repository that signed it: `gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next` (or `--signer-repo benchhand/benchhand-next`). The download takes the repository's current name, as above. As of 2026-12-21 this follows from how attestations work. Nobody has smoke-tested it on a real pre-swap wheel.
+
 To run it once without installing, use `uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl` with the same `--with` options, followed by `benchhand version`.
 
 Pass every workspace wheel by path. With only the `benchhand` wheel, uv looks for `benchhand-core==0.3.0rc1` on PyPI, where no package has that name. A package published there under that name would be installed in its place. A path requirement outranks an index, so the `--with` options rule that out. No `--prerelease allow` is needed either: the versions are pinned exactly.
 
-rc.1 has no record command beyond `record migrate`, which stays off. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API, and rc.1's acceptance (`tests/test_acceptance_rc1.py`) runs `migrate()` and `validate()` the same way. To validate a copy of a record, run the same call in the tool's environment. It prints the findings, one per problem:
+rc.1 has no record command beyond `record migrate`, which stays off. Builds after rc.1 remove it (2026-12-21, bhn-g4zs0), so they have no `record` command; rc.1 itself still ships it. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API, and rc.1's acceptance (`tests/test_acceptance_rc1.py`) runs `migrate()` and `validate()` the same way. To validate a copy of a record, run the same call in the tool's environment. It prints the findings, one per problem:
 
 ```sh
 uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \
   --with ./benchhand_contracts-0.3.0rc1-py3-none-any.whl --with ./benchhand_provider-0.3.0rc1-py3-none-any.whl \
   python -c 'import sys; from pathlib import Path; from benchhand_core.record.validate import validate; print(validate(Path(sys.argv[1])))' ~/copy-of-project
 ```
+
+## Cutover
+
+As of 2026-12-21, the repository renames run after the rc.4 release run finishes, and the rename PR lands straight after them. Between the renames and that PR, nobody cuts a release and no CI runs on an old ref. Old `main` and the pre-swap candidate refs still pin the prototype lookup to `benchhand/benchhand`, which is the rewrite after the swap. Rerunning a pre-swap tag does not use the corrected pin. Open PRs merge `main` after the rename PR lands.
 
 ## Sign off a candidate
 
@@ -137,7 +144,7 @@ The sign-off is the design plan's review gate. The candidate's cut bead stays op
 candidate = "rc/v0.3.0-rc.1"
 approver = "sjors"
 date = 2026-12-10
-evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
+evidence = ["https://github.com/benchhand/benchhand/pull/190#issuecomment-1"]
 ```
 
 The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. For rc.1 to rc.9, work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).

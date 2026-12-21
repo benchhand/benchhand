@@ -1852,7 +1852,7 @@ def _asked(call: TransitionState, result: FlowResult) -> FlowResult:
         return result
     given = zip(result.next_actions, result.origins, result.bindings, strict=True)
     own = tuple(GateAction(action, gate, version) for action, gate, version in given)
-    actions = with_escalations(own, call.context, call.version)
+    actions = with_escalations(own, call.context, _requested(call))
     if len(actions) == len(own):
         return result
     return dataclasses.replace(
@@ -1895,8 +1895,9 @@ def check_transition(
     """The transition's preflight: every check `transition` runs before it writes, on the same call, in the same
     order, and nothing written. None when `transition` would take the call as asked and write its step (or find
     the provisional decision it recorded), else the result it would give: a refusal with its reason, findings and
-    next actions, an error, or the result of a repeat that writes nothing. It reads the project without the lock,
-    so it is advice: `transition` judges the call again under the lock."""
+    next actions (after them, the owner's question for each finding of the version it names, as `transition`
+    gives it: `_asked`), an error, or the result of a repeat that writes nothing. It reads the project without
+    the lock, so it is advice: `transition` judges the call again under the lock."""
     return _check(state, to, version, request)
 
 
@@ -1907,8 +1908,10 @@ def _check(
     request: TransitionRequest | None,
     vetting: bool = False,
 ) -> FlowResult | None:
+    call = _fresh(state, to, version, request, vetting)
     try:
-        return _preflight(_fresh(state, to, version, request, vetting))
+        result = _preflight(call)
+        return result if result is None or vetting else _asked(call, result)
     except (FlowFileError, RecordTooLargeError) as failure:
         return _file_failure(failure)
 

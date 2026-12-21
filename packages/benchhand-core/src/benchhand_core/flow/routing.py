@@ -60,8 +60,19 @@ def route_findings(flow: Flow, findings: VersionFindings) -> RoutedFindings:
     is checked against its contract and holds only the fields that are set, so an absent `activity` stays absent on
     the wire. `findings` is left as it is."""
     routed = [_routed(flow, finding) for finding in findings.items]
-    escalated = tuple(finding.model_copy(deep=True) for finding in routed if _asks_owner(finding))
-    return RoutedFindings(VersionFindings(items=routed), escalated)
+    return RoutedFindings(VersionFindings(items=routed), _escalated(routed))
+
+
+def _escalated(routed: list[FindingFacts]) -> tuple[FindingFacts, ...]:
+    """Copies of the findings of `routed` that ask the owner, one per finding identity (FR-070): its id and code in
+    its producer bundle and manifest. When one packet gives the same identity twice, with a different outcome, the
+    first row asks, so a finding that fails on one row and reads unknown on another is one question."""
+    asking: dict[tuple[str, str, str, str], FindingFacts] = {}
+    for finding in routed:
+        if _asks_owner(finding):
+            identity = (finding.id, finding.code, finding.producer.bundle, finding.producer.manifest_sha256)
+            asking.setdefault(identity, finding.model_copy(deep=True))
+    return tuple(asking.values())
 
 
 def _routed(flow: Flow, finding: FindingFacts) -> FindingFacts:

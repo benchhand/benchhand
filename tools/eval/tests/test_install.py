@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -130,6 +131,21 @@ def test_an_install_runs_no_attestation_check_and_makes_a_valid_manifest(tmp_pat
         "kernels": {"build123d": None, "cadquery": None},
         "hosts": {"claude": None, "codex": None, "pi": None},
     }
+
+
+def test_the_download_names_the_repository_release_toml_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ``-R`` value comes from release.toml (ADR-0015), not a literal in the installer."""
+    on_disk = tomllib.loads((install.CHECKOUT / "release.toml").read_text(encoding="utf-8"))["repo"]
+    tools = FakeTools()
+    install_candidate(TAG, tmp_path / "one", tools)
+    assert tools.argvs[0][tools.argvs[0].index("-R") + 1] == on_disk
+
+    monkeypatch.setattr(install, "release_repo", lambda: "someone/else")
+    tools = FakeTools()
+    install_candidate(TAG, tmp_path / "two", tools)
+    assert tools.argvs[0][tools.argvs[0].index("-R") + 1] == "someone/else"
 
 
 def test_an_install_refuses_a_candidate_whose_version_differs_from_the_tag(tmp_path: Path) -> None:

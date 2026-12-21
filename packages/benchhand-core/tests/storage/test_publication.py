@@ -23,7 +23,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -333,9 +333,9 @@ def _next_seal_before_commit(layout: ProjectLayout, before: dict[str, bytes | No
     handed_back: list[dict[str, bytes | None]] = []
     real = seal._eligible_build
 
-    def eligible(layout: ProjectLayout) -> Any:
+    def eligible(layout: ProjectLayout, *reads: Any) -> Any:
         handed_back.append(_tree(layout.staging))
-        return real(layout)
+        return real(layout, *reads)
 
     with mock.patch.object(seal, "_eligible_build", eligible):
         outcome = _sealed(seal.seal(layout))
@@ -1169,17 +1169,25 @@ def _switched_on(switch: list[bool], real: Any) -> Any:
 def test_recovery_reads_nothing_after_its_plan_so_an_eio_on_any_reread_never_stops_it(tmp_path: Path) -> None:
     """bhn-mol-9jv.15, review of #598: recovery writes the claim from the version manifest its plan judged, the
     listed checks from the staged bytes its plan read and the managed files its plan found to differ. An EIO on any
-    read of those files once recovery acts never fires, and the interrupted seal is completed."""
+    read of those files once recovery acts never fires, and the interrupted seal is completed. The plan's reads that
+    decide the cleanup and the restore are reported before it acts, by the bytes that stood (FR-051)."""
     layout = _staged_project(tmp_path / "project")
     _stale_managed_files(layout)
     _killed(layout, "after_publish")
+    build_json = hashlib.sha256((layout.staged_build("job-1") / "build.json").read_bytes()).hexdigest()
     fired: list[Path] = []
+    reported: dict[str, str] = {}
 
     with _rereads_failing(_watched(layout), fired) as switch:
         with mock.patch.object(recovery, "_act", _switched_on(switch, recovery._act)):
-            outcome = seal.seal(layout)
+            outcome = seal.seal(layout, reads=reported.update)
 
     assert fired == []
+    assert {path: reported[path] for path in reported if path.startswith(".benchhand/")} == {
+        ".benchhand/staging/job-1/build.json": build_json,
+        ".benchhand/.gitignore": hashlib.sha256(STALE).hexdigest(),
+        ".benchhand/.gitattributes": hashlib.sha256(STALE).hexdigest(),
+    }
     assert _sealed(outcome).recovered == RecoveredSeal(version="v1", completed=list(_ALL))
     assert _sealed(outcome).managed_files_restored == (".benchhand/.gitignore", ".benchhand/.gitattributes")
     assert (layout.machine / ".gitignore").read_bytes() == render_gitignore(None)
@@ -1482,3 +1490,194 @@ def test_recovery_hands_back_the_results_its_plan_found_so_an_eio_on_a_later_loo
     assert fired == []
     assert ([entry.subject for entry in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
     _assert_v1_complete(layout)
+
+
+def _claims(layout: ProjectLayout) -> list[str]:
+    return sorted(path.name for path in layout.sealed(BundleKind.versions).glob("*.claim.json"))
+
+
+class _Stopped(BaseException):
+    """A seal stopped in this process at a boundary after its commit point."""
+
+
+def _stopped_after_first(real: Any) -> Any:
+    def publish(*args: Any, **kwargs: Any) -> Any:
+        real(*args, **kwargs)
+        raise _Stopped
+
+    return publish
+
+
+def _stopped_after_intent_removed(layout: ProjectLayout) -> Any:
+    real = cleanup.sync_folder
+
+    def sync(folder: Path) -> None:
+        real(folder)
+        if Path(folder).parent == layout.staging and not (Path(folder) / "seal.json").exists():
+            raise _Stopped
+
+    return sync
+
+
+def _stopped(layout: ProjectLayout, kill_at: str) -> None:
+    """Seal in this process, stopped by `_Stopped` at `kill_at`, a boundary after the commit point that `_killed`
+    names: `after_publish`, `during_carried:1` or `during_cleanup`. Nothing after the commit point handles a
+    `BaseException` by writing, so the stop leaves what the kill there leaves; the boundary tests kill real
+    processes."""
+    hooks = {
+        "after_publish": (seal, "write_label_claim", mock.Mock(side_effect=_Stopped)),
+        "during_carried:1": (carry, "publish_bundle", _stopped_after_first(carry.publish_bundle)),
+        "during_cleanup": (cleanup, "sync_folder", _stopped_after_intent_removed(layout)),
+    }
+    module, name, hook = hooks[kill_at]
+    with mock.patch.object(module, name, hook), pytest.raises(_Stopped):
+        seal.seal(layout)
+
+
+class _StoppedProjects:
+    """Projects with a seal stopped at a boundary of `_stopped`, each built on first use and kept for the module, from
+    copies of one staged project. Their durability syncs are skipped: these tests race a replacement against the
+    recovery reads, and the boundary tests with real killed processes keep the real syncs."""
+
+    def __init__(self, base: Path) -> None:
+        self._base = base
+        self._staged: Path | None = None
+        self._prepared: dict[str, Path] = {}
+
+    def __getitem__(self, kill_at: str) -> Path:
+        if kill_at not in self._prepared:
+            with mock.patch.object(atomic, "_sync", _no_sync):
+                if self._staged is None:
+                    self._staged = _staged_project(self._base / "staged").root
+                layout = _copied({"staged": self._staged}, "staged", self._base / kill_at.replace(":", "-"))
+                _stopped(layout, kill_at)
+            self._prepared[kill_at] = layout.root
+        return self._prepared[kill_at]
+
+
+def _no_sync(fd: int) -> None:
+    """Stands for `atomic._sync`, which every durability sync of the storage layer goes through."""
+
+
+@pytest.fixture(scope="module")
+def stopped(tmp_path_factory: pytest.TempPathFactory) -> _StoppedProjects:
+    """Guards the contract that no credit goes to a bundle replaced between recovery's reads, which a PR touching
+    recovery must catch."""
+    return _StoppedProjects(tmp_path_factory.mktemp("stopped"))
+
+
+@pytest.fixture
+def unsynced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The durability syncs skipped for one race test's seal."""
+    monkeypatch.setattr(atomic, "_sync", _no_sync)
+
+
+def _copied(stopped: Mapping[str, Path] | _StoppedProjects, kill_at: str, folder: Path) -> ProjectLayout:
+    """A copy at `folder` of the project `stopped` prepared at `kill_at`, for one test to seal."""
+    shutil.copytree(stopped[kill_at], folder, symlinks=True)
+    return ProjectLayout(folder.resolve())
+
+
+def _replaced_between_reads(monkeypatch: pytest.MonkeyPatch, layout: ProjectLayout, bundle: str) -> list[str]:
+    """Replace the bundle at `bundle` with a coherent other one, its manifest rewritten with the same entries, after
+    recovery read its manifest and before the strict verification reads it again. The replacements made."""
+    real = recovery.verify_bundle_strict
+    replaced: list[str] = []
+
+    def verify(_layout: ProjectLayout, path: str, *args: Any) -> Any:
+        if path == bundle and not replaced:
+            manifest = layout.root / bundle / "manifest.json"
+            manifest.chmod(0o644)
+            manifest.write_text(json.dumps(json.loads(manifest.read_bytes()), indent=1), encoding="utf-8")
+            replaced.append(path)
+        return real(_layout, path, *args)
+
+    monkeypatch.setattr(recovery, "verify_bundle_strict", verify)
+    return replaced
+
+
+@pytest.mark.usefixtures("unsynced")
+def test_a_version_replaced_between_the_recovery_reads_refuses_the_seal_and_credits_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
+) -> None:
+    """bhn-r6qay: a committed intent's version replaced after recovery checked its digest is never completed."""
+    layout = _copied(stopped, "after_publish", tmp_path / "project")
+    replaced = _replaced_between_reads(monkeypatch, layout, ".benchhand/sealed/versions/v1")
+    staging = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert replaced == [".benchhand/sealed/versions/v1"]
+    assert [(f.code, f.path) for f in refused.findings] == [
+        ("version.file_changed", ".benchhand/sealed/versions/v1/manifest.json")
+    ]
+    assert _claims(layout) == []
+    assert _check_folders(layout, "v1") == []
+    assert _tree(layout.staging) == staging
+
+
+@pytest.mark.usefixtures("unsynced")
+def test_an_unclaimed_version_replaced_between_the_recovery_reads_gets_no_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
+) -> None:
+    """bhn-r6qay: a version folder that no claim or intent names gets no claim from a manifest it no longer holds."""
+    layout = _copied(stopped, "after_publish", tmp_path / "project")
+    shutil.rmtree(layout.staging)
+    replaced = _replaced_between_reads(monkeypatch, layout, ".benchhand/sealed/versions/v1")
+
+    outcome = seal.seal(layout)
+
+    assert replaced == [".benchhand/sealed/versions/v1"]
+    assert _codes(outcome.findings) == ["version.no_staged_build"]
+    assert _claims(layout) == []
+
+
+@pytest.mark.usefixtures("unsynced")
+def test_a_version_replaced_between_the_recovery_reads_after_a_kill_in_cleanup_is_not_resumed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
+) -> None:
+    """bhn-r6qay: a cleanup killed after the intent's removal isn't finished for a version replaced meanwhile."""
+    layout = _copied(stopped, "during_cleanup", tmp_path / "project")
+    replaced = _replaced_between_reads(monkeypatch, layout, ".benchhand/sealed/versions/v1")
+
+    outcome = seal.seal(layout)
+
+    assert replaced == [".benchhand/sealed/versions/v1"]
+    assert "version.recovered" not in _codes(outcome.findings)
+    assert layout.staged_build_manifest("job-1").is_file()
+
+
+@pytest.mark.usefixtures("unsynced")
+def test_a_staged_check_replaced_between_the_recovery_reads_is_carry_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
+) -> None:
+    """bhn-r6qay: a staged result replaced after recovery checked its listed sha256 is never carried."""
+    layout = _copied(stopped, "after_publish", tmp_path / "project")
+    staged = ".benchhand/staging/job-1/results.taken/checks/LMP-0002"
+    replaced = _replaced_between_reads(monkeypatch, layout, staged)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert replaced == [staged]
+    assert [path for _, path, _ in _finding(outcome, "version.carry_lost")] == [
+        ".benchhand/sealed/checks/v1/LMP-0002"
+    ]
+    assert _check_folders(layout, "v1") == ["LMP-0001", "LMP-0003"]
+
+
+@pytest.mark.usefixtures("unsynced")
+def test_a_landed_check_replaced_between_the_recovery_reads_is_check_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
+) -> None:
+    """bhn-r6qay: a carried check at its target replaced after recovery compared its manifest isn't accepted."""
+    layout = _copied(stopped, "during_carried:1", tmp_path / "project")
+    landed = ".benchhand/sealed/checks/v1/LMP-0001"
+    replaced = _replaced_between_reads(monkeypatch, layout, landed)
+    staging = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert replaced == [landed]
+    assert [(f.code, f.path) for f in refused.findings] == [("version.check_conflict", landed)]
+    assert _check_folders(layout, "v1") == ["LMP-0001"]
+    assert _tree(layout.staging) == staging

@@ -19,6 +19,8 @@ exclude = [
   "docs/architecture/function-map.md",
   "docs/architecture/prototype-inventory.md",
   "docs/migration/issue-register.md",
+  # Written by release-please on each candidate (ADR-0027); its "⚠ BREAKING CHANGES" heading is release-please's.
+  "CHANGELOG.md",
 ]
 
 [thresholds]

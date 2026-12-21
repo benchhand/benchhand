@@ -74,7 +74,6 @@ def _unobserved(oracle: OracleId, detail: str) -> OracleResult:
 
 
 class CaseKind(StrEnum):
-    cited = "cited"
     simple = "simple"
     journey = "journey"
     agent = "agent"
@@ -91,11 +90,8 @@ O6_SAMPLE_EVERY = 10
 def applicable_oracles(
     kind: CaseKind, target: str | None = None, example_index: int = 0
 ) -> frozenset[OracleId]:
-    """The oracles FR-034's table sets for ``kind``: a cited case has none (FR-010 alone), a simple case or journey
-    step all seven, an agent run all but O6, F1 to F7 all but O6 save on every tenth example, F8 to F10 all but
-    O6."""
-    if kind is CaseKind.cited:
-        return frozenset()
+    """The oracles FR-034's table sets for ``kind``: a simple case or journey step all seven, an agent run all but
+    O6, F1 to F7 all but O6 save on every tenth example, F8 to F10 all but O6."""
     if kind in (CaseKind.simple, CaseKind.journey):
         return _ALL
     if kind is CaseKind.agent or target in _CONCURRENCY_TARGETS:

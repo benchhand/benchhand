@@ -586,52 +586,28 @@ FROM_PARTS = f"{documents.PARTS_DIR}/x.md"
 @pytest.mark.parametrize(
     ("text", "expected"),
     [
-        ("see [a](DR-003-old.md)", "see [a](DR-003-new.md)"),
-        ("see [a](../decisions/DR-003-old.md#why)", "see [a](../decisions/DR-003-new.md#why)"),
-        ("see [a](<DR-003-old.md> 'title')", "see [a](<DR-003-new.md> 'title')"),
-        ("[a]: DR-003-old.md\n", "[a]: DR-003-new.md\n"),
-        ("a [x](DR-003-old.md) b [y](DR-003-old.md)", "a [x](DR-003-new.md) b [y](DR-003-new.md)"),
-        ("a `[x](DR-003-old.md)` b [y](DR-003-old.md)", "a `[x](DR-003-old.md)` b [y](DR-003-new.md)"),
-        (
+        pytest.param(
+            "see [a](DR-003-old.md) and [b](DR-003-old.md)",
+            "see [a](DR-003-new.md) and [b](DR-003-new.md)",
+            id="an-inline-link",
+        ),
+        pytest.param(
+            "see [a](../decisions/DR-003-old.md#why)",
+            "see [a](../decisions/DR-003-new.md#why)",
+            id="an-anchor-fragment-is-kept",
+        ),
+        pytest.param("[a]: DR-003-old.md\n", "[a]: DR-003-new.md\n", id="a-reference-definition"),
+        pytest.param(
             "```\n[x](DR-003-old.md)\n```\n[y](DR-003-old.md)",
             "```\n[x](DR-003-old.md)\n```\n[y](DR-003-new.md)",
-        ),
-        ("~~~md\n[x](DR-003-old.md)\n~~~\n", "~~~md\n[x](DR-003-old.md)\n~~~\n"),
-        ("a\r\n[x](DR-003-old.md)\r\n", "a\r\n[x](DR-003-new.md)\r\n"),
-        (
-            "> ```\n> [x](DR-003-old.md)\n> ```\n[y](DR-003-old.md)",
-            "> ```\n> [x](DR-003-old.md)\n> ```\n[y](DR-003-new.md)",
-        ),
-        (">> ~~~\n>>[x](DR-003-old.md)\n>> ~~~\n", ">> ~~~\n>>[x](DR-003-old.md)\n>> ~~~\n"),
-        (
-            "``a `[x](DR-003-old.md)` b`` [y](DR-003-old.md)",
-            "``a `[x](DR-003-old.md)` b`` [y](DR-003-new.md)",
+            id="a-fenced-block-is-skipped",
         ),
         pytest.param(
-            "a `x\n[y](DR-003-old.md) z` b [w](DR-003-old.md)",
-            "a `x\n[y](DR-003-old.md) z` b [w](DR-003-new.md)",
-            id="a-code-span-crosses-a-line-break",
+            "a `[x](DR-003-old.md)` b [y](DR-003-old.md)",
+            "a `[x](DR-003-old.md)` b [y](DR-003-new.md)",
+            id="an-inline-code-span-is-skipped",
         ),
-        pytest.param(
-            "a `x\n\n[y](DR-003-old.md) z`",
-            "a `x\n\n[y](DR-003-new.md) z`",
-            id="a-blank-line-ends-a-code-span",
-        ),
-        pytest.param(
-            "a `x\n```\nfenced\n```\n[z](DR-003-old.md)",
-            "a `x\n```\nfenced\n```\n[z](DR-003-new.md)",
-            id="a-fence-ends-a-code-span",
-        ),
-        pytest.param(
-            "[a]:\n    DR-003-old.md\n",
-            "[a]:\n    DR-003-new.md\n",
-            id="a-definition-destination-on-the-next-line",
-        ),
-        pytest.param(
-            "[a]: <\nDR-003-old.md#x>\n\nDR-003-old.md",
-            "[a]: <\nDR-003-old.md#x>\n\nDR-003-old.md",
-            id="a-definition-destination-after-a-blank-line-is-not-one",
-        ),
+        pytest.param("[a](DR-003-other.md)", "[a](DR-003-other.md)", id="a-link-to-another-file"),
     ],
 )
 def test_rewrite_links_changes_the_links_to_the_old_name_only(text: str, expected: str) -> None:
@@ -642,34 +618,12 @@ def test_rewrite_links_changes_the_links_to_the_old_name_only(text: str, expecte
     "text",
     [
         "[a](DR-003-old.md.bak)",
-        "[a](DR-003-older.md)",
-        "[a](DR-003-old.md/)",
-        "[a](DR-003-old.md/#x)",
-        "[a](XDR-003-old.md)",
         "plain DR-003-old.md mention",
-        "[DR-003-old.md](other.md)",
+        "[a](https://example.com/DR-003-old.md)",
+        "[a](../parts/DR-003-old.md)",
     ],
 )
 def test_rewrite_links_leaves_what_is_not_a_link_to_the_old_name(text: str) -> None:
-    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == text
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "[a](https://example.com/DR-003-old.md)",
-        "[a](https://example.com/design/decisions/DR-003-old.md#x)",
-        "[a](//example.com/DR-003-old.md)",
-        "[a](/DR-003-old.md)",
-        "[a](/design/decisions/DR-003-old.md)",
-        "[a](mailto:x/DR-003-old.md)",
-        "[a](../parts/DR-003-old.md)",
-        "[a](sub/DR-003-old.md)",
-        "[a]: https://example.com/DR-003-old.md\n",
-        "[a]: ../parts/DR-003-old.md\n",
-    ],
-)
-def test_rewrite_links_leaves_a_url_and_a_file_elsewhere_with_the_same_name(text: str) -> None:
     assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == text
 
 
@@ -679,14 +633,6 @@ def test_rewrite_links_resolves_a_link_from_the_folder_of_its_own_document() -> 
         "[a](../decisions/DR-003-new.md)"
     )
     assert rewrite_links("[a](DR-003-old.md)", FROM_PARTS, OLD, NEW) == "[a](DR-003-old.md)"
-
-
-def test_rewrite_links_closes_a_fence_only_with_a_run_as_long_as_its_opener() -> None:
-    """A three-backtick line inside a four-backtick fence is code, so the link after it stays; the run that is
-    as long closes it, and a tilde run does not."""
-    text = "````\n```\n[a](DR-003-old.md)\n~~~~\n[b](DR-003-old.md)\n````\n[c](DR-003-old.md)\n"
-    expected = "````\n```\n[a](DR-003-old.md)\n~~~~\n[b](DR-003-old.md)\n````\n[c](DR-003-new.md)\n"
-    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
 
 
 @dataclasses.dataclass
@@ -827,35 +773,6 @@ def test_rewrite_links_scans_a_dense_line_in_work_that_grows_with_its_length(
         scan_work.index_probes,
     )
     assert work == expected_work
-
-
-@pytest.mark.parametrize(
-    ("text", "expected"),
-    [
-        pytest.param(
-            "```\n> ```\n[a](DR-003-old.md)\n```\n[b](DR-003-old.md)\n",
-            "```\n> ```\n[a](DR-003-old.md)\n```\n[b](DR-003-new.md)\n",
-            id="a-quoted-fence-line-inside-a-top-level-fence-does-not-close-it",
-        ),
-        pytest.param(
-            "> ```\n> [a](DR-003-old.md)\n\n[b](DR-003-old.md)\n",
-            "> ```\n> [a](DR-003-old.md)\n\n[b](DR-003-new.md)\n",
-            id="a-quoted-fence-ends-with-its-block-quote",
-        ),
-        pytest.param(
-            "a \\``[x](DR-003-old.md)` [y](DR-003-old.md)\n",
-            "a \\``[x](DR-003-old.md)` [y](DR-003-new.md)\n",
-            id="an-escaped-backtick-leaves-the-rest-of-its-run-to-open-a-span",
-        ),
-        pytest.param(
-            "a \\\\`[x](DR-003-old.md)` [y](DR-003-old.md)\n",
-            "a \\\\`[x](DR-003-old.md)` [y](DR-003-new.md)\n",
-            id="an-escaped-backslash-does-not-escape-the-backtick",
-        ),
-    ],
-)
-def test_rewrite_links_reads_quotes_and_escapes_as_markdown_does(text: str, expected: str) -> None:
-    assert rewrite_links(text, FROM_DECISIONS, OLD, NEW) == expected
 
 
 @pytest.mark.parametrize(

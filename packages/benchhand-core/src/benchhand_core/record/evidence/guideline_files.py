@@ -23,6 +23,7 @@ from benchhand_contracts import ContractViolation
 from benchhand_contracts.validation import I_JSON_RULE
 
 from benchhand_core.record import contracts
+from benchhand_core.record.evidence.fingerprints import artifacts_named
 from benchhand_core.record.evidence.guidelines import (
     SHIPPED_COPY,
     GuidelineCatalog,
@@ -100,6 +101,8 @@ def _read(file: _File) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]
         abstract=bool(data.get("abstract", False)),
         scope=data["scope"],
         sha256=hashlib.sha256(raw).hexdigest(),
+        file=file.name,
+        artifacts=tuple(sorted(artifacts_named(data))),
     )
     return guideline, ident, ()
 
@@ -110,6 +113,7 @@ class _Scan:
     shown: dict[str, str] = field(default_factory=dict)  # where each found set is shown
     blocked: set[str] = field(default_factory=set)
     refused: list[Refusal] = field(default_factory=list)
+    repeated: list[GuidelineSet] = field(default_factory=list)  # valid sets whose id an earlier file declared
     shipped: bool = False
     unlisted: str = ""  # the folder, when it exists and does not list
 
@@ -196,6 +200,7 @@ def _scan(layer: Layer) -> _Scan:
             continue
         guideline, ident, problems = _read(file)
         if guideline is not None and guideline.id in scan.found:
+            scan.repeated.append(guideline)
             problems = (f"{guideline.id} is already defined in this directory",)
         if guideline is None or problems:
             scan.blocked.update({ident} if ident else set())
@@ -231,18 +236,23 @@ def _layer_scan(layer: Layer | ShippedGuidelines) -> tuple[bool, _Scan]:
 def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
     """The catalog of the layers, the first holding an id winning (guidelines.py:312). A shipped layer that
     holds a valid set counts as read even when other layers win all its ids; a version's copy counts only
-    when it wins. A winner whose packet key an earlier id already has is refused at the file it was read from."""
+    when it wins. A winner whose packet key an earlier id already has is refused at the file it was read from.
+    `valid` keeps every valid set of every layer, the ones that lost an id (to a layer or to a file of the same
+    directory) or a packet key too, for what a caller
+    reads of the files rather than of the resolution."""
     winners: dict[str, GuidelineSet] = {}
     shown: dict[str, str] = {}
     blocked: set[str] = set()
     refused: list[Refusal] = []
     unlisted: list[str] = []
+    valid: list[GuidelineSet] = []
     has_shipped = False
     for layer in layers:
         shipped, scan = _layer_scan(layer)
         unlisted += [scan.unlisted] if scan.unlisted else []
         blocked |= scan.blocked
         refused += scan.refused
+        valid += [*scan.found.values(), *scan.repeated]
         has_shipped = has_shipped or (shipped and scan.shipped)
         for ident, guideline in scan.found.items():
             if ident not in winners and ident not in blocked:
@@ -254,7 +264,7 @@ def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
         Refusal(shown[ident], (f"{ident} has the packet key of another set",)) for ident in sorted(collisions)
     ]
     return GuidelineCatalog(
-        winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted)
+        winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted), tuple(valid)
     )
 
 

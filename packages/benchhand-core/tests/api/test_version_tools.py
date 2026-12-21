@@ -44,9 +44,11 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage import bundles
 from benchhand_core.storage import seal as seal_module
 from benchhand_core.storage.bundles import bundles_naming
+from benchhand_core.storage.ignores import render_gitattributes
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
@@ -355,17 +357,44 @@ def test_a_seal_under_the_threshold_answers_in_the_call_with_its_payload(project
     conforms(SEAL, wire)
 
 
+def _older_manifest_only_build(layout: ProjectLayout) -> bytes:
+    """A completed staged build `job-0`, older than `job-1`, that holds only its `build.json`: job-1's, renamed and
+    moved a minute earlier, as the writer emits it plus a trailing newline, so the sha256 of its raw bytes isn't the
+    sha256 of its canonical form."""
+    document = json.loads((layout.staged_build("job-1") / "build.json").read_bytes())
+    document |= {"job_id": "job-0", "completed_at": "2026-11-28T08:59:00Z"}
+    raw = canonical_json(document) + b"\n"
+    layout.staged_build("job-0").mkdir()
+    (layout.staged_build("job-0") / "build.json").write_bytes(raw)
+    return raw
+
+
 def test_the_seal_stamp_lists_every_file_the_seal_read_with_the_sha256_of_its_bytes(
     project: ProjectLayout,
 ) -> None:
+    """FR-051: each file once per bytes read. The older build's `build.json` is named by its raw bytes, and of the
+    managed files the stale `.gitignore` by the bytes compared before step 12 restored it."""
+    stale = b"# an older managed file\n"
+    (project.machine / ".gitignore").write_bytes(stale)
+    (project.machine / ".gitattributes").write_bytes(render_gitattributes(None))
     read = read_by_the_seal(project)
+    read[".benchhand/staging/job-0/build.json"] = sha(_older_manifest_only_build(project))
+    read[".benchhand/.gitignore"] = sha(stale)
+    read[".benchhand/.gitattributes"] = sha(render_gitattributes(None))
 
     shown = call(project.root, SEAL)
 
     wire = shown.to_wire()
     assert shown.status is EnvelopeStatus.ok
-    assert stamped_inputs(wire) == read
+    assert (wire["payload"]["staging_removed"], wire["payload"]["managed_files_restored"]) == (
+        ["job-0", "job-1"],
+        [".benchhand/.gitignore"],
+    )
+    assert sorted((item["path"], item["sha256"]) for item in stamp(wire)["inputs"]) == sorted(read.items())
     assert sorted(read) == [
+        ".benchhand/.gitattributes",
+        ".benchhand/.gitignore",
+        ".benchhand/staging/job-0/build.json",
         ".benchhand/staging/job-1/build.json",
         ".benchhand/staging/job-1/build/metrics/report.json",
         ".benchhand/staging/job-1/build/parts/LMP-0001.stl",
@@ -389,6 +418,8 @@ def test_a_seal_over_the_threshold_returns_pending_and_its_job_result_is_finalis
     assert pending.job is not None
     assert pending.job.kind == "version/seal"
     assert stamp(started)["providers"] == []
+    build_json = ".benchhand/staging/job-1/build.json"
+    assert stamped_inputs(started) == {build_json: read[build_json]}  # the estimate's read that chose the job
     result = ended(service, pending.job.job_id)
     assert result["status"] == "ok"
     assert result["payload"]["version"] == "v1"
@@ -776,8 +807,10 @@ def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refus
 
     assert (unknown.status, collided.status) == (EnvelopeStatus.error, EnvelopeStatus.refused)
     product = {"design/product.yaml": sha((root / "design/product.yaml").read_bytes())}
+    snapshot = root / ".benchhand/sealed/versions/v4/record/product.yaml"  # read to check its record version
     of = {path.relative_to(root).as_posix(): sha(path.read_bytes()) for path in (claim, manifest)}
-    assert stamped_inputs(unknown.to_wire()) == {**product, **of}
+    read = {snapshot.relative_to(root).as_posix(): sha(snapshot.read_bytes())}
+    assert stamped_inputs(unknown.to_wire()) == {**product, **of, **read}
     assert stamped_inputs(collided.to_wire()) == {
         **product,
         **of,
@@ -785,18 +818,135 @@ def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refus
     }
 
 
-def test_with_the_record_migration_flag_a_prototype_only_project_lists_its_parts(tmp_path: Path) -> None:
-    root = tmp_path / "project"
-    shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
-    manifest = root / "hw/versions/v1/manifest.json"
+def _sealed_at_record_version(
+    layout: ProjectLayout, version: int, padding: int = 0, *, text: str | None = None
+) -> None:
+    """Put v4's sealed product.yaml at `record_version` (past `padding` bytes of YAML comments), or with `text` as
+    its whole content, list its new sha256 in the manifest and claim the new manifest, as a seal of a record at
+    that version would leave it."""
+    folder = layout.root / ".benchhand/sealed/versions/v4"
+    product = folder / "record/product.yaml"
+    product.write_text(
+        text if text is not None else f"id: lamp\nrecord_version: {version}\n" + "# pad\n" * (padding // 6),
+        encoding="utf-8",
+    )
+    manifest = folder / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"]["record/product.yaml"] = sha(product.read_bytes())
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+    for claim in layout.sealed(BundleKind.versions).glob("v4.*.claim.json"):
+        claim.unlink()
+    write_label_claim(layout, "v4")
 
-    shown = call(root, PARTS, flags=("record-migration",))
-    unflagged = call(root, PARTS)
+
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_version_sealed_at_a_prototype_record_version_lists_no_parts(
+    versioned: ProjectLayout, version: int
+) -> None:
+    """A host-format seal under .benchhand/sealed/ whose snapshot is the prototype's: refused with no payload."""
+    _sealed_at_record_version(versioned, version)
+
+    shown = call(versioned.root, PARTS)
 
     wire = shown.to_wire()
-    assert shown.status is EnvelopeStatus.ok
-    assert (wire["payload"]["version"], wire["payload"]["path"]) == ("v1", "hw/versions/v1")
-    assert [part["pn"] for part in wire["payload"]["parts"]] == ["FXT-0001"]
-    assert stamped_inputs(wire)["hw/versions/v1/manifest.json"] == sha(manifest.read_bytes())
+    assert shown.status is EnvelopeStatus.error
+    assert [(f["code"], f["subject"]) for f in wire["findings"]] == [("evidence.prototype_sealed", "v4")]
+    assert wire["findings"][0]["path"] == ".benchhand/sealed/versions/v4/record/product.yaml"
+    assert "payload" not in wire
     conforms(PARTS, wire)
-    assert unflagged.status is EnvelopeStatus.error
+
+
+def _refused_with(versioned: ProjectLayout, code: str) -> None:
+    shown = call(versioned.root, PARTS)
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert [f["code"] for f in wire["findings"]] == [code]
+    assert wire["findings"][0]["path"] == ".benchhand/sealed/versions/v4/record/product.yaml"
+    assert "payload" not in wire
+    conforms(PARTS, wire)
+
+
+def test_a_listed_snapshot_past_the_text_cap_lists_no_parts(versioned: ProjectLayout) -> None:
+    """The product matches its manifest but can't be classified: no payload, not an `ok` with no version."""
+    _sealed_at_record_version(versioned, 2, padding=5 * 1024 * 1024)
+
+    _refused_with(versioned, "evidence.snapshot_unreadable")
+
+
+@pytest.mark.parametrize(
+    "text", ["id: lamp\n", "id: lamp\nrecord_version: true\n", 'id: lamp\nrecord_version: "3"\n']
+)
+def test_a_listed_snapshot_with_no_recognised_record_version_lists_no_parts(
+    versioned: ProjectLayout, text: str
+) -> None:
+    """The product matches its manifest and is valid YAML, but names no integer version the reader knows."""
+    _sealed_at_record_version(versioned, 0, text=text)
+
+    _refused_with(versioned, "evidence.snapshot_unreadable")
+
+
+def test_a_listed_snapshot_that_is_missing_lists_no_parts(versioned: ProjectLayout) -> None:
+    (versioned.root / ".benchhand/sealed/versions/v4/record/product.yaml").unlink()
+
+    _refused_with(versioned, "evidence.snapshot_unreadable")
+
+
+def test_a_snapshot_that_leads_outside_the_project_is_refused_unread(
+    versioned: ProjectLayout, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("record_version: 3\n", encoding="utf-8")
+    product = versioned.root / ".benchhand/sealed/versions/v4/record/product.yaml"
+    product.unlink()
+    product.symlink_to(outside)
+
+    _refused_with(versioned, "storage.path_refused")
+
+
+def test_a_version_sealed_at_the_current_record_version_still_lists_its_parts(
+    versioned: ProjectLayout,
+) -> None:
+    _sealed_at_record_version(versioned, 3)
+
+    assert call(versioned.root, PARTS).status is EnvelopeStatus.ok
+
+
+def test_a_snapshot_that_doesnt_match_its_manifest_lists_no_parts(versioned: ProjectLayout) -> None:
+    product = versioned.root / ".benchhand/sealed/versions/v4/record/product.yaml"
+    product.write_text(product.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+
+    shown = call(versioned.root, PARTS)
+
+    assert shown.status is EnvelopeStatus.error
+    assert [f["code"] for f in shown.to_wire()["findings"]] == ["version.file_changed"]
+    assert "payload" not in shown.to_wire()
+
+
+def test_a_manifest_that_lists_no_snapshot_still_lists_its_parts(versioned: ProjectLayout) -> None:
+    """A snapshot isn't mandatory: a manifest with no `record/` files reads as before."""
+    folder = versioned.root / ".benchhand/sealed/versions/v4"
+    manifest = folder / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"] = {key: value for key, value in fields["files"].items() if not key.startswith("record/")}
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+    shutil.rmtree(folder / "record")
+    for claim in versioned.sealed(BundleKind.versions).glob("v4.*.claim.json"):
+        claim.unlink()
+    write_label_claim(versioned, "v4")
+
+    shown = call(versioned.root, PARTS)
+
+    assert shown.status is EnvelopeStatus.ok
+    assert shown.to_wire()["payload"]["version"] == "v4"
+
+
+def test_a_prototype_only_project_reads_nothing_under_hw(tmp_path: Path) -> None:
+    """The record-migration flag that read the prototype's sealed history under hw/ is removed (owner, 2026-12-21):
+    a project with hw/ and no design/ has no sealed version for version.parts to list."""
+    root = tmp_path / "project"
+    shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
+
+    shown = call(root, PARTS, flags=("record-migration",))  # whatever the edge turned on
+
+    assert shown.status is EnvelopeStatus.error
+    assert [finding["code"] for finding in shown.to_wire()["findings"]] == ["record.missing"]

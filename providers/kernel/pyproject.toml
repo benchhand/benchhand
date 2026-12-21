@@ -29,8 +29,8 @@ classifiers = [
 dependencies = ["benchhand-provider", "benchhand-sdk"]
 
 [project.urls]
-Homepage = "https://github.com/benchhand/benchhand-next"
-Source = "https://github.com/benchhand/benchhand-next/tree/main/providers/kernel"
+Homepage = "https://github.com/benchhand/benchhand"
+Source = "https://github.com/benchhand/benchhand/tree/main/providers/kernel"
 Documentation = "https://benchhand.github.io/benchhand/"
 
 [tool.uv.sources]
