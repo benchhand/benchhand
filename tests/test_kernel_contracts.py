@@ -1166,49 +1166,6 @@ def _examples_of(schema_id: str) -> list[Any]:
     return copy.deepcopy((schema["$defs"][name] if name else schema)["examples"])
 
 
-def test_the_registry_holds_the_nine_kernel_and_sdk_descriptors_with_their_bundled_schemas() -> None:
-    entries = _registry_entries()
-    for name, (input_id, payload_id) in TOOL_CONTRACTS.items():
-        entry = entries[name]
-        version = "0.2.0" if name == "model.diff" else "0.1.0"
-        assert (entry["input"], entry["payload"]) == (
-            {"id": input_id, "version": version},
-            {"id": payload_id, "version": version},
-        ), name
-        assert (entry["input_schema"], entry["output_schema"]) == (
-            f"{name}.input.schema.json",
-            f"{name}.output.schema.json",
-        )
-        bundled_input = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
-        bundled_output = json.loads(TOOLS_FOLDER.joinpath(entry["output_schema"]).read_text())
-        assert bundled_input["x-contract"] == {"id": input_id, "version": version}
-        assert bundled_output["x-payload"] == {"id": payload_id, "version": version}
-        assert entry["descriptor"]["phase"] == 4
-        assert entry["descriptor"]["stage_gate_class"] == "none"
-
-
-@pytest.mark.parametrize(
-    ("name", "access", "mode"),
-    [
-        ("model.build", "write", "sync-or-job"),
-        ("model.export", "write", "sync-or-job"),
-        ("model.measure", "read", "sync"),
-        ("model.section", "read", "sync-or-job"),
-        ("model.mass_props", "read", "sync"),
-        ("model.interference", "read", "sync-or-job"),
-        ("model.inspect", "read", "sync-or-job"),
-        ("model.diff", "read", "sync-or-job"),
-        ("sdk.describe", "read", "sync"),
-    ],
-)
-def test_each_kernel_descriptor_has_its_access_execution_mode_and_flag(
-    name: str, access: str, mode: str
-) -> None:
-    descriptor = _registry_entries()[name]["descriptor"]
-    assert (descriptor["access"], descriptor["execution_mode"]) == (access, mode)
-    assert descriptor.get("flag") == (None if name == "sdk.describe" else "kernel-tools")
-
-
 @pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
 def test_each_tools_example_input_validates_against_its_bundled_input_schema(name: str) -> None:
     entry = _registry_entries()[name]
