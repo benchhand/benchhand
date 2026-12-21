@@ -794,3 +794,4 @@ def test_a_prototype_only_project_reads_nothing_under_hw(tmp_path: Path) -> None
     shown = call(root, PARTS)
 
     assert shown.status is EnvelopeStatus.error
+    assert [finding["code"] for finding in shown.to_wire()["findings"]] == ["record.missing"]

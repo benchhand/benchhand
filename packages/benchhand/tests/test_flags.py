@@ -43,6 +43,13 @@ def test_the_shipped_flags_file_defines_each_flag_with_its_default_variant() -> 
         assert definition["variants"][definition["defaultVariant"]] is flag.default, flag.key
 
 
+def test_the_record_migration_flag_is_no_shipped_flag() -> None:
+    """The flag was removed with `record migrate` (owner, 2026-12-21, bead bhn-g4zs0)."""
+    shipped = yaml.safe_load(flags.FLAGS_FILE.read_text())["flags"]
+    assert "record-migration" not in shipped
+    assert "record-migration" not in {flag.key for flag in flags.FLAGS}
+
+
 def test_the_shipped_flags_file_decides_every_flag_off() -> None:
     decisions = flags.decide(flags.file_provider())
     assert decisions == flags.FlagDecisions(enabled=frozenset())
