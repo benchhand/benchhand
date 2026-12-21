@@ -40,7 +40,7 @@ def _catalogue() -> dict[str, Any]:
                 "id": "q",
                 "question": "Which?",
                 "origin": "existing",
-                "pointers": ["docs/design-plan.md:9"],
+                "pointers": ["docs/design-plan.md#12-build-api-d7"],
                 "blocking": True,
                 "owner": "project-owner",
                 "decision_needed": "Which one.",
@@ -56,7 +56,7 @@ def _catalogue() -> dict[str, Any]:
                 "phase": 1,
                 "status": "built",
                 "scope": "baseline",
-                "evidence": ["packages/benchhand-core/src/benchhand_core/jobs/service.py:119"],
+                "evidence": ["packages/benchhand-core/src/benchhand_core/jobs/service.py"],
                 "owner": ["packages/benchhand-core"],
                 "contracts": ["jobs/job.schema.json#/$defs/JobHandle"],
                 "prototype": ["skills/cad-flow/scripts/process_lifecycle.py"],
@@ -90,7 +90,7 @@ def _catalogue() -> dict[str, Any]:
                 "gate": "none",
                 "phase": 4,
                 "status": "planned",
-                "source": {"kind": "plan", "ref": "docs/design-plan.md:363"},
+                "source": {"kind": "plan", "ref": "docs/design-plan.md#12-build-api-d7"},
                 "replaces": ["cad_model.py run"],
             },
             {
@@ -103,7 +103,7 @@ def _catalogue() -> dict[str, Any]:
                 "gate": "none",
                 "phase": 3,
                 "status": "planned",
-                "source": {"kind": "plan", "ref": "docs/design-plan.md:345"},
+                "source": {"kind": "contract", "ref": "contracts/jobs/tools.tsp#jobsStatusTool"},
             },
         ],
         "cli": [
@@ -111,11 +111,14 @@ def _catalogue() -> dict[str, Any]:
                 "name": "record migrate",
                 "capability": "jobs",
                 "status": "built",
-                "evidence": ["packages/benchhand/src/benchhand/cli/app.py:80"],
+                "evidence": ["packages/benchhand/src/benchhand/cli/app.py"],
                 "phase": 1,
                 "access": "write",
                 "role": "admin",
-                "source": {"kind": "code", "ref": "packages/benchhand/src/benchhand/cli/app.py:79"},
+                "source": {
+                    "kind": "code",
+                    "ref": "packages/benchhand/src/benchhand/cli/app.py#app",
+                },
             }
         ],
         "prototype_commands": [
@@ -147,7 +150,7 @@ def _surface(**fields: Any) -> dict[str, Any]:
     surface = {
         "resources": ["jobs://"],
         "phase": 3,
-        "sources": [{"kind": "plan", "ref": "docs/design-plan.md:345"}],
+        "sources": [{"kind": "plan", "ref": "docs/design-plan.md#12-build-api-d7"}],
     }
     return {**surface, "baseline": ["jobs.status"], **fields}
 
@@ -167,7 +170,7 @@ def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() ->
     [
         (f"{FLOW}#rule-lists", f"{FLOW}#rule-lists doesn't name flow.record_decision"),
         (f"{FLOW}#decided-2026-11-27", f"{FLOW} has no heading with the anchor #decided-2026-11-27"),
-        (FLOW, f"its {FLOW} needs a path:LINE or a path#anchor"),
+        (FLOW, f"its {FLOW} needs a path#anchor"),
     ],
 )
 def test_a_contract_source_cited_by_anchor_must_resolve_and_name_the_tool(ref: str, message: str) -> None:
@@ -193,19 +196,23 @@ def test_a_pointer_anchor_resolves_as_github_renders_it(
     assert (pointer_problem(tmp_path, f"page.md#{anchor}") is None) is resolves
 
 
-def test_a_line_pointer_still_resolves_after_its_file_is_shortened(tmp_path: Path) -> None:
-    page = tmp_path / "page.md"
-    page.write_text("".join(f"line {n}\n" for n in range(1, 11)), encoding="utf-8")
-    assert pointer_problem(tmp_path, "page.md:10") is None
-    page.write_text("line 1\n", encoding="utf-8")
-    assert pointer_problem(tmp_path, "page.md:10") is None
-    assert pointer_problem(tmp_path, "gone.md:10") == "gone.md:10: no file gone.md"
+def test_a_symbol_pointer_resolves_to_a_name_in_its_file_and_a_line_pointer_does_not(tmp_path: Path) -> None:
+    (tmp_path / "gate.py").write_text("class Gate:\n    def open(self): ...\n", encoding="utf-8")
+    assert pointer_problem(tmp_path, "gate.py#Gate.open") is None
+    assert (
+        pointer_problem(tmp_path, "gate.py#Gate.close")
+        == "gate.py#Gate.close: gate.py has no symbol Gate.close"
+    )
+    assert (
+        pointer_problem(tmp_path, "gate.py:2")
+        == "gate.py:2 is not a path or path#anchor (a pointer has no line number)"
+    )
+    assert pointer_problem(tmp_path, "gone.py#Gate") == "gone.py#Gate: no file gone.py"
 
 
-@pytest.mark.parametrize("ref", ["docs/design-plan.md#12-build-api-d7", "docs/design-plan.md:1"])
-def test_a_planned_capability_may_cite_a_heading_anchor_or_a_line(ref: str) -> None:
+def test_a_planned_capability_may_cite_a_heading_anchor() -> None:
     data = _catalogue()
-    data["capabilities"][1]["source"]["ref"] = ref
+    data["capabilities"][1]["source"]["ref"] = "docs/design-plan.md#12-build-api-d7"
     assert _problems(data) == []
 
 
@@ -274,13 +281,13 @@ def test_a_name_that_does_not_resolve_is_reported(change: Any, message: str) -> 
         (
             lambda d: d["doc_corrections"].append(
                 {
-                    "pointer": "docs/gone.md:3",
+                    "pointer": "docs/gone.md#one",
                     "says": "x.",
                     "correction": "y.",
-                    "settled_by": ["docs/design-plan.md:9"],
+                    "settled_by": ["docs/design-plan.md#12-build-api-d7"],
                 }
             ),
-            "doc correction of docs/gone.md:3: docs/gone.md:3: no file docs/gone.md",
+            "doc correction of docs/gone.md#one: docs/gone.md#one: no file docs/gone.md",
         ),
         (lambda d: d["capabilities"][0].update(container="containers.md:nothing"), "draws no node nothing"),
         (
@@ -419,7 +426,7 @@ def test_a_retired_gate_or_envelope_value_is_a_schema_violation(
     [
         (
             lambda d: d["capabilities"][1]["source"].update(ref="docs/design-plan.md"),
-            "capability build is planned, and its source docs/design-plan.md needs a path:LINE or a path#anchor",
+            "capability build is planned, and its source docs/design-plan.md needs a path#anchor",
         ),
         (
             lambda d: d["prototype_commands"][0].update(replaced_without_tool="internal", note="x"),

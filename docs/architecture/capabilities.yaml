@@ -5,7 +5,7 @@
 # `just capabilities` checks this file against
 # tools/catalogue/capability_catalogue/capabilities.schema.json and its cross
 # references (capabilities, tools, the reference map, the published contracts,
-# the ADRs and every path:line pointer), checks prototype_commands against
+# the ADRs and every pointer), checks prototype_commands against
 # docs/architecture/prototype-inventory.json, and `just capabilities --write`
 # regenerates docs/architecture/capabilities.md from it.
 #
@@ -14,33 +14,31 @@
 #   A tool or command no source names is `proposed`, with source `catalogue`
 #   (this file's name for a prototype command the plan implies), `study`
 #   (the CAD-libraries study, lanes 8 and 8b, not in this repository) or
-#   `design` (a design note under docs/design/, pointed to as path:line).
+#   `design` (a design note under docs/design/, pointed to as path#anchor).
 # - A capability's tools and CLI commands are the entries of `tools` and `cli`
 #   that name it; they are not repeated on the capability.
 # - Where sources disagree, both are recorded in an open question.
 contract_base: https://benchhand.github.io/benchhand/contracts/
 
 doc_corrections:
-  - pointer: docs/contract/envelope.md:37
+  - pointer: docs/contract/envelope.md#long-calls
     says: the design documents give two long-call thresholds, about
       50 s in plan section 11 and about 30 s in ADR-0018, and Phase
       3 settles it.
     correction: the threshold is about 30 s; plan section 11 and the
       provider protocol follow ADR-0018 since 2026-11-26.
     settled_by:
-      - docs/design-plan.md:353
-      - docs/adr/0018-baseline-and-no-forms.md:27
-      - docs/adr/0018-baseline-and-no-forms.md:36
-      - docs/architecture/data-flow.md:269
-  - pointer: docs/architecture/data-flow.md:273
+      - docs/design-plan.md
+      - docs/adr/0018-baseline-and-no-forms.md
+      - docs/architecture/data-flow.md
+  - pointer: docs/architecture/data-flow.md
     says: the plan's CLI list (D1) still has no `record migrate`, an
       open question `cli-command-list`.
     correction: the question is closed; the CLI list is spec 009's
       FR-001, which includes `record migrate` behind the
       `record-migration` flag.
     settled_by:
-      - specs/009-cli-setup-doctor/spec.md:337
-      - specs/009-cli-setup-doctor/spec.md:342
+      - specs/009-cli-setup-doctor/spec.md
 
 open_questions:
   - id: no-phase
@@ -52,7 +50,7 @@ open_questions:
     question: The plan names policy-default and the recheck and work
       modules, and no phase of its Steps delivers them.
     pointers:
-      - docs/architecture/containers.md:178
+      - docs/architecture/containers.md
   - id: artifact-placement
     blocking: false
     origin: existing
@@ -64,7 +62,7 @@ open_questions:
       moves them into .benchhand/sealed/ and the object store. No provider
       writes into the record (specs/016-build-kernel-interface/spec.md).
     pointers:
-      - docs/architecture/data-flow.md:265
+      - docs/architecture/data-flow.md
   - id: release-refusals
     blocking: true
     owner: project-owner
@@ -73,14 +71,14 @@ open_questions:
     question: The full list of release refusal checks; the plan names
       the acceptance digest and the context and tooling refusal only.
     pointers:
-      - docs/architecture/data-flow.md:272
+      - docs/architecture/data-flow.md
   - id: envelope-phase
     blocking: false
     origin: existing
     question: Phase 1 writes the envelope contract and Phase 2 lists
       the result envelope and next_actions.
     pointers:
-      - docs/architecture/layers.md:154
+      - docs/architecture/layers.md#where-the-plan-and-the-code-differ
   - id: sarif-export
     blocking: false
     origin: catalogue
@@ -90,9 +88,8 @@ open_questions:
       names a tool or CLI command that replaces the export or says
       it is intentionally omitted.
     pointers:
-      - docs/architecture/prototype-inventory.json:21397
-      - docs/architecture/prototype-inventory.json:21549
-      - docs/architecture/reference-map.yaml:858
+      - docs/architecture/prototype-inventory.json
+      - docs/architecture/reference-map.yaml
   - id: annotation-set-phase
     blocking: true
     owner: maintainer
@@ -102,9 +99,8 @@ open_questions:
     question: Phase 2 lists the annotation set as a record contract
       addition, and Phase 4 lists the annotation-set contract.
     pointers:
-      - docs/architecture/layers.md:155
-      - docs/design-plan.md:568
-      - docs/design-plan.md:585
+      - docs/architecture/layers.md
+      - docs/design-plan.md#steps-phased
   - id: validate-surface
     blocking: true
     owner: project-owner
@@ -114,7 +110,7 @@ open_questions:
     question: Neither CLI list names validate or evidence; they arrive
       as record.* tools, which no source names one by one.
     pointers:
-      - docs/phases/phase-0-1.md:163
+      - docs/phases/phase-0-1.md
   - id: guideline-asset
     blocking: false
     origin: existing
@@ -122,15 +118,14 @@ open_questions:
       the guideline catalog is ported; until then the caller names
       the directory.
     pointers:
-      - docs/design-plan.md:648
+      - docs/design-plan.md#open-questions
   - id: user-bundle-location
     blocking: false
     origin: existing
     question: Where a project's and a provider's rules bundle lives,
       and how a scope is declared; Phase 2 picks.
     pointers:
-      - docs/adr/0020-cel-rule-pipeline.md:235
-      - docs/adr/0020-cel-rule-pipeline.md:236
+      - docs/adr/0020-cel-rule-pipeline.md
   - id: container-launcher-phase
     blocking: true
     owner: project-owner
@@ -139,8 +134,8 @@ open_questions:
     question: No phase of the Steps delivers the --container launcher;
       Phase 6 lists install --container and Phase 7 the image.
     pointers:
-      - docs/architecture/overview.md:79
-      - docs/design-plan.md:602
+      - docs/architecture/overview.md
+      - docs/design-plan.md#steps-phased
   - id: document-export-hook
     blocking: true
     owner: project-owner
@@ -151,13 +146,13 @@ open_questions:
       4 names `cad-app` `document.export`; the plan's hook table and
       the provider protocol list drawing, assembly and fem only.
     pointers:
-      - docs/design-plan.md:590
-      - docs/design-plan.md:202
-      - docs/contract/provider-protocol.md:77
+      - docs/design-plan.md#steps-phased
+      - docs/design-plan.md#6-provider-protocol-d13
+      - docs/contract/provider-protocol.md#4-hooks
     positions:
-      - source: docs/design-plan.md:590
+      - source: docs/design-plan.md#steps-phased
         says: the structured .FCStd export is `cad-app` `document.export`.
-      - source: docs/contract/provider-protocol.md:77
+      - source: docs/contract/provider-protocol.md#4-hooks
         says: the cad-app hooks are cad-app/drawing, cad-app/assembly
           and cad-app/fem.
   - id: read-only-cli
@@ -170,8 +165,8 @@ open_questions:
       such as docset and inspect and leaves the list to the cli-app
       spec.
     pointers:
-      - docs/adr/0001-mcp-only-interface.md:23
-      - docs/client-support.md:15
+      - docs/adr/0001-mcp-only-interface.md#amendment-2026-11-27
+      - docs/client-support.md
   - id: hazards-phase
     blocking: false
     origin: existing
@@ -179,8 +174,8 @@ open_questions:
       ADR-0022 places it after Phase 4, and no phase of the Steps
       names it.
     pointers:
-      - docs/adr/0022-hazards-risk-assessment.md:11
-      - docs/design-plan.md:699
+      - docs/adr/0022-hazards-risk-assessment.md
+      - docs/design-plan.md
   - id: sketch-mode-checks
     blocking: false
     owner: project-owner
@@ -191,7 +186,7 @@ open_questions:
     question: The owner set sketch mode in Phase 4 on 2026-11-28 and left
       these details to the CONCEPT stage spec's clarify step.
     pointers:
-      - docs/design/edit-loop-performance.md:288
+      - docs/design/edit-loop-performance.md#sketch-mode-owner-decision-2026-11-28
 
 capabilities:
 
@@ -212,8 +207,8 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - justfile:106
-      - tools/gen/contracts_gen/__main__.py:24
+      - justfile#contracts
+      - tools/gen/contracts_gen/__main__.py#_generate
       - docs/contract/versioning.md
     owner:
       - contracts
@@ -240,7 +235,7 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-contracts/src/benchhand_contracts/validation.py:52
+      - packages/benchhand-contracts/src/benchhand_contracts/validation.py#violations
     owner:
       - packages/benchhand-contracts
     contracts:
@@ -301,7 +296,7 @@ capabilities:
       - docs/client-support.md
     note: The Codex / ChatGPT desktop app was never run, and Kiro
       lists the probe tools without passing them to the model
-      (docs/phases/phase-0-1.md:7).
+      (docs/phases/phase-0-1.md).
     owner:
       - tools/probe
     adrs:
@@ -321,7 +316,8 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/store.py:313
+      - packages/benchhand-core/src/benchhand_core/record/store.py#read_record
+      - packages/benchhand-core/src/benchhand_core/record/store.py#save_record
       - packages/benchhand-core/src/benchhand_core/record/documents.py
     owner:
       - packages/benchhand-core
@@ -342,7 +338,7 @@ capabilities:
       phase: 3
       sources:
         - kind: plan
-          ref: docs/design-plan.md:574
+          ref: docs/design-plan.md#steps-phased
       baseline:
         - record.read
     prototype:
@@ -364,7 +360,7 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/validate.py:43
+      - packages/benchhand-core/src/benchhand_core/record/validate.py#validate
     note: The library is on main with no CLI or tool. The reference
       map keeps part of the prototype's validate.py for later phases,
       and its SARIF output is homed in Phase 3
@@ -403,7 +399,7 @@ capabilities:
       removed, and the evidence reader no longer upgrades sealed v2
       snapshots in memory.'
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
+      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py#migrate
     owner:
       - packages/benchhand-core
       - packages/benchhand
@@ -429,8 +425,8 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py:393
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py:395
+      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess
+      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py#read_built_version
     note: 'Left out: the stage and selection gates (Phase 2), release
       policy, stamped packets and version acceptance (Phase 4), and
       producer orchestration, which goes to check-orchestration (reference-map
@@ -474,14 +470,14 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/jobs/service.py:120
+      - packages/benchhand-core/src/benchhand_core/jobs/service.py#JobService
       - packages/benchhand-core/src/benchhand_core/jobs/supervisor.py
     note: The scoped run claims and the stray-run report of the prototype's
       process_lifecycle.py are left to Phase 4, with the tools that
       run those jobs. Jobs end with the session, and a client that
       disconnects while the server is still up can still fetch a job's
       result; the owner decided this on 2026-11-27 (Q2,
-      docs/design/edit-loop-performance.md:278). ADR-0023 replaces the
+      docs/design/edit-loop-performance.md). ADR-0023 replaces the
       per-job JSON store with in-memory jobs and the jobs table of the
       state database, which job-journal builds.
     owner:
@@ -514,7 +510,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:552
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
       - flow
@@ -553,7 +549,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:553
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
       - tools/celcheck
@@ -586,7 +582,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:552
+      ref: docs/design-plan.md#steps-phased
     owner:
       - flow
     contracts:
@@ -603,8 +599,8 @@ capabilities:
     note: The owner admitted `explanation` on 2026-11-27, so dispatch
       findings keep the prototype's "no handler for" text; every choice
       of a list has one or none does, and its checked type is `string`
-      (docs/phases/phase-0-1.md:126,
-      docs/adr/0020-cel-rule-pipeline.md:113-120).
+      (docs/phases/phase-0-1.md,
+      docs/adr/0020-cel-rule-pipeline.md).
   - id: gate-policy
     title: Gate policy
     purpose: Each project sets a mode per gate in design/policy.yaml (ask,
@@ -618,7 +614,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:552
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -630,7 +626,7 @@ capabilities:
       phase: 3
       sources:
         - kind: plan
-          ref: docs/design-plan.md:11
+          ref: docs/design-plan.md#decisions
       baseline:
         - policy.get
     depends_on:
@@ -645,12 +641,12 @@ capabilities:
       lists run in ascending provider name, then the flow's list, which
       is final; a list that gives its kind's no-match value falls through;
       rigor is the union of every list's messages, and no list waives
-      one (docs/phases/phase-0-1.md:125,
-      docs/adr/0020-cel-rule-pipeline.md:228-234).
+      one (docs/phases/phase-0-1.md#decided,
+      docs/adr/0020-cel-rule-pipeline.md).
       The owner decided on 2026-11-28 that the design-freeze and release
       gates are never auto, and that another gate may be auto when the
       policy cites the decision that set it (docs/specs/flow-engine.md
-      REQ-27, docs/contract/policy.md:15).
+      REQ-27, docs/contract/policy.md#the-projects-policy-file).
   - id: decision-records
     title: Gate decisions and decision records
     purpose: Record who approved what, through which channel (app,
@@ -665,7 +661,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:562
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -683,7 +679,7 @@ capabilities:
     note: The engine supplies the citation of the interval-acceptance
       decision from the record, and TransitionRequest has no field
       for it; the owner decided this on 2026-11-27
-      (docs/phases/phase-0-1.md:132, docs/contract/flow.md#gate-decisions).
+      (docs/phases/phase-0-1.md#decided, docs/contract/flow.md#gate-decisions).
   - id: scoped-reapproval
     title: Scoped approvals and changed-since-approval
     purpose: A human-gate approval records the items it covers with
@@ -698,7 +694,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:563
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -711,8 +707,8 @@ capabilities:
       - 19
     note: A migrated decision has no approval scope and needs confirmation at
       the next human gate; it does not cover the whole stage
-      (docs/phases/phase-0-1.md:133,
-      docs/adr/0019-scoped-reapproval.md:33-36). The owner decided on
+      (docs/phases/phase-0-1.md,
+      docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on
       2026-11-28 how the confirmation is recorded, and that freeze and
       release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
       REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
@@ -768,7 +764,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:564
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
       - flow
@@ -782,7 +778,7 @@ capabilities:
       phase: 3
       sources:
         - kind: plan
-          ref: docs/design-plan.md:320
+          ref: docs/design-plan.md#9-guidance-from-the-server-minimal-steering-d11
       baseline:
         - flow.guide
     prototype:
@@ -821,10 +817,10 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:561
+      ref: docs/design-plan.md#steps-phased
     note: ADR-0023 places the sealed bundles under .benchhand/sealed/,
       seals versions on the main line only and refuses a version-label
-      collision at a merge (docs/adr/0023-storage-layout.md:76). The
+      collision at a merge (docs/adr/0023-storage-layout.md). The
       prototype's sealed history stays readable where it lies under hw/.
       The record service writes design/ and never hw/ (spec 003, FR-002).
     owner:
@@ -845,7 +841,7 @@ capabilities:
     title: The project state database
     purpose: 'One SQLite file in WAL mode, .benchhand/state.sqlite, for
       the state that is derivable or disposable: the tables facts, jobs,
-      search, renders, objects_index, preview, work_units and leases.
+      search, renders, objects_index, preview and work_units.
       Nothing in it is the only copy of anything that matters, so
       deleting it costs time, never correctness. BENCHHAND_STATE_DIR
       moves it out of the project.'
@@ -856,13 +852,14 @@ capabilities:
     scope: baseline
     source:
       kind: adr
-      ref: docs/adr/0023-storage-layout.md:43
-    note: Phase 2 builds the file with the jobs, objects_index and leases
-      tables. Each later table lands with the capability that fills it,
-      facts with fact-cache, renders with render-output, search with
-      docs-index and standards-parts-data, preview with preview-host and
-      work_units with scratch-workspaces
-      (docs/adr/0023-storage-layout.md:88).
+      ref: docs/adr/0023-storage-layout.md#decision
+    note: Phase 2 builds the file with the jobs and objects_index tables.
+      The earlier design's leases table is superseded by one project lock
+      (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later
+      table lands with the capability that fills it, facts with
+      fact-cache, renders with render-output, search with docs-index and
+      standards-parts-data, preview with preview-host and work_units with
+      scratch-workspaces (docs/adr/0023-storage-layout.md).
     owner:
       - packages/benchhand-core
     depends_on:
@@ -886,7 +883,7 @@ capabilities:
     scope: baseline
     source:
       kind: adr
-      ref: docs/adr/0023-storage-layout.md:32
+      ref: docs/adr/0023-storage-layout.md#decision
     note: It replaces the prototype's hw/.gitignore storage block and
       settles the managed-block part of IR-012.
     owner:
@@ -912,9 +909,9 @@ capabilities:
     scope: baseline
     source:
       kind: adr
-      ref: docs/adr/0023-storage-layout.md:25
+      ref: docs/adr/0023-storage-layout.md#decision
     note: The store is per project; no store is shared across projects
-      (docs/adr/0023-storage-layout.md:70). Which component puts a
+      (docs/adr/0023-storage-layout.md). Which component puts a
       provider's verified artifacts into it stays open under
       artifact-placement.
     owner:
@@ -944,7 +941,7 @@ capabilities:
     scope: baseline
     source:
       kind: adr
-      ref: docs/adr/0023-storage-layout.md:63
+      ref: docs/adr/0023-storage-layout.md#decision
     note: It replaces the per-job JSON files under .benchhand/runs/ on
       main (bead bhn-5qa), and its contract change updates
       contracts/jobs/. Job logs stay files under .benchhand/logs/.
@@ -962,9 +959,11 @@ capabilities:
     no_tool_reason: The jobs tools of job-service read it.
   - id: run-leases
     title: Run leases
-    purpose: The run guard as the leases table of the state database,
-      recording which process holds which version or build, with a
-      heartbeat, in place of lock and PID files.
+    purpose: The run guard that keeps two processes off the same version
+      or build, in place of lock and PID files. The earlier design held
+      it as a leases table with a heartbeat. One project lock, an
+      exclusive flock on .benchhand/lock, and a 24-hour GC grace replace
+      that table.
     layer: core
     container: containers.md:jobService
     phase: 2
@@ -972,7 +971,7 @@ capabilities:
     scope: baseline
     source:
       kind: adr
-      ref: docs/adr/0023-storage-layout.md:56
+      ref: docs/adr/0023-storage-layout.md#amendment-2026-12-06
     owner:
       - packages/benchhand-core
     prototype:
@@ -995,7 +994,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml:384
+      ref: docs/architecture/reference-map.yaml#skills/cad-flow/scripts/flow_profile.py
     owner:
       - packages/benchhand-core
     contracts:
@@ -1020,7 +1019,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml:873
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/selection.py
     owner:
       - packages/benchhand-core
     contracts:
@@ -1044,7 +1043,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml:815
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/impact.py
     owner:
       - packages/benchhand-core
     prototype:
@@ -1070,7 +1069,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:567
+      ref: docs/design-plan.md#steps-phased
     owner:
       - contracts
       - packages/benchhand-core
@@ -1105,10 +1104,10 @@ capabilities:
     scope: baseline
     note: ADR-0021 supersedes plan section 12b, which requires `retained_by`
       naming one step on every `place` and never lets existing equipment
-      be a step's `part` (docs/design-plan.md:439-441).
+      be a step's `part` (docs/design-plan.md#12b-assembly-steps-and-joint-evidence).
     source:
       kind: adr
-      ref: docs/adr/0021-assembly-operation-kinds.md:18
+      ref: docs/adr/0021-assembly-operation-kinds.md#decision
     owner:
       - contracts
       - packages/benchhand-core
@@ -1138,7 +1137,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:568
+      ref: docs/design-plan.md#steps-phased
     owner:
       - contracts
       - packages/benchhand-core
@@ -1162,7 +1161,7 @@ capabilities:
     scope: deferred
     source:
       kind: plan
-      ref: docs/design-plan.md:65
+      ref: docs/design-plan.md#1-layered-architecture
     owner:
       - packages/benchhand-core
     prototype:
@@ -1187,7 +1186,7 @@ capabilities:
     scope: deferred
     source:
       kind: plan
-      ref: docs/design-plan.md:505
+      ref: docs/design-plan.md#behavioural-reference-map-from-benchhandbenchhand-into-benchhandbenchhand-next
     owner:
       - packages/benchhand-core
     prototype:
@@ -1214,13 +1213,13 @@ capabilities:
     scope: deferred
     source:
       kind: plan
-      ref: docs/design-plan.md:494
+      ref: docs/design-plan.md#behavioural-reference-map-from-benchhandbenchhand-into-benchhandbenchhand-next
     owner:
       - packages/benchhand-core
     prototype:
       - skills/cad-flow/scripts/scratch.py
     note: Each unit's folder records its reserved ID block, so the
-      work_units table stays derivable (docs/adr/0023-storage-layout.md:89).
+      work_units table stays derivable (docs/adr/0023-storage-layout.md).
     depends_on:
       - record-store
       - model-build
@@ -1247,7 +1246,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:572
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     contracts:
@@ -1276,7 +1275,7 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:21
+      - packages/benchhand/src/benchhand/cli/app.py
     note: Only version, doctor, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
     owner:
       - packages/benchhand
@@ -1300,7 +1299,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:573
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     prototype:
@@ -1331,7 +1330,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:573
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     contracts:
@@ -1356,7 +1355,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:576
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     prototype:
@@ -1381,7 +1380,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:573
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
       - packages/benchhand-core
@@ -1399,7 +1398,7 @@ capabilities:
       phase: 3
       sources:
         - kind: plan
-          ref: docs/design-plan.md:574
+          ref: docs/design-plan.md#steps-phased
       baseline:
         - record.read
         - contracts.describe
@@ -1427,7 +1426,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml:827
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/machine_profile.py
     owner:
       - packages/benchhand-core
     contracts:
@@ -1453,7 +1452,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:575
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     depends_on:
@@ -1479,7 +1478,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:341
+      ref: docs/design-plan.md#11-adaptive-interaction-layer-d8
     owner:
       - packages/benchhand-core
     depends_on:
@@ -1505,8 +1504,8 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:580
-    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md:53);
+      ref: docs/design-plan.md#steps-phased
+    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate);
       not on main.
     owner:
       - packages/benchhand-provider
@@ -1537,13 +1536,13 @@ capabilities:
     scope: deferred
     source:
       kind: plan
-      ref: docs/design-plan.md:66
+      ref: docs/design-plan.md#1-layered-architecture
     note: The owner decided on 2026-11-28 that a long provider call
       becomes a job of the job service whose work is one request on a
       connection the host keeps open, not a command that starts its own
-      provider (specs/010-provider-runtime/spec.md:44). The request runs
+      provider (specs/010-provider-runtime/spec.md). The request runs
       through spec 004's JobWork seam, the lead's decision 004-Q2
-      (specs/004-jobs/plan.md:222).
+      (specs/004-jobs/plan.md).
     owner:
       - packages/benchhand-core
     contracts:
@@ -1572,7 +1571,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:196
+      ref: docs/design-plan.md#6-provider-protocol-d13
     owner:
       - packages/benchhand-provider
     contracts:
@@ -1601,7 +1600,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:592
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
       - packages/benchhand-provider
@@ -1631,8 +1630,8 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:581
-    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md:54);
+      ref: docs/design-plan.md#steps-phased
+    note: Built ahead on an unmerged branch (docs/phases/phase-0-1.md#built-ahead-waiting-for-their-gate);
       not on main.
     owner:
       - packages/benchhand-core
@@ -1667,7 +1666,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/kernel
     contracts:
@@ -1706,7 +1705,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/kernel
     contracts:
@@ -1731,7 +1730,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/kernel
     contracts:
@@ -1763,7 +1762,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml:473
+      ref: docs/architecture/reference-map.yaml#skills/cad-model/scripts/cadmodel/diff.py
     owner:
       - providers/kernel
     contracts_planned:
@@ -1791,7 +1790,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:582
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-sdk
     mcp:
@@ -1800,7 +1799,7 @@ capabilities:
       phase: 4
       sources:
         - kind: plan
-          ref: docs/design-plan.md:366
+          ref: docs/design-plan.md#12-build-api-d7
       baseline:
         - sdk.describe
     prototype:
@@ -1827,7 +1826,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-sdk
     depends_on:
@@ -1851,7 +1850,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:581
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/checks-process
     contracts:
@@ -1888,7 +1887,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:581
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -1921,7 +1920,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     prototype:
@@ -1946,7 +1945,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/solver-calculix
       - providers/freecad
@@ -1994,7 +1993,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
       - providers/collision-fcl
@@ -2042,7 +2041,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/render-chromium
     contracts:
@@ -2057,7 +2056,7 @@ capabilities:
       - skills/cad-design/scripts/review_render.py
     note: Its render cache index, from GLB sha256, camera, pose, size and
       renderer digest to an object sha256, is the renders table of the
-      state database (docs/adr/0023-storage-layout.md:52).
+      state database (docs/adr/0023-storage-layout.md).
     depends_on:
       - model-build
       - provider-host
@@ -2080,7 +2079,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/freecad
     contracts:
@@ -2116,7 +2115,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -2143,7 +2142,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:583
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -2179,7 +2178,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:584
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/freecad
       - providers/render-chromium
@@ -2210,7 +2209,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:581
+      ref: docs/design-plan.md#steps-phased
     owner:
       - providers/store-fs
     contracts:
@@ -2226,7 +2225,7 @@ capabilities:
     title: Default policy provider
     purpose: The policy provider kind (evaluate) contributes rule
       lists and gate requirements in CEL, which the flow engine combines
-      with the flow's own (docs/design-plan.md:162). The plan names its
+      with the flow's own (docs/design-plan.md#5-flow-engine-and-rules-d14). The plan names its
       default implementation, policy-default, in its provider tree.
     layer: providers
     container: containers.md:policy
@@ -2235,7 +2234,7 @@ capabilities:
     scope: deferred
     source:
       kind: plan
-      ref: docs/design-plan.md:162
+      ref: docs/design-plan.md#5-flow-engine-and-rules-d14
     owner:
       - providers/policy-default
     contracts:
@@ -2265,7 +2264,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:594
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     contracts_planned:
@@ -2278,7 +2277,7 @@ capabilities:
       - skills/cad-viewer/scripts/cadviewer/gallery.py
     note: Each project's port and token sit in the preview table of the
       state database, for stable viewer URLs
-      (docs/adr/0023-storage-layout.md:54).
+      (docs/adr/0023-storage-layout.md).
     depends_on:
       - mcp-server
       - job-service
@@ -2300,7 +2299,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:595
+      ref: docs/design-plan.md#steps-phased
     owner:
       - ui/viewer
       - packages/benchhand
@@ -2314,7 +2313,7 @@ capabilities:
       phase: 5
       sources:
         - kind: plan
-          ref: docs/design-plan.md:342
+          ref: docs/design-plan.md#11-adaptive-interaction-layer-d8
       baseline:
         - viewer.show
         - preview.serve
@@ -2354,7 +2353,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:595
+      ref: docs/design-plan.md#steps-phased
     owner:
       - ui/concept
       - packages/benchhand
@@ -2377,7 +2376,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:595
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     depends_on:
@@ -2398,7 +2397,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:595
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
     contracts:
@@ -2424,7 +2423,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:594
+      ref: docs/design-plan.md#steps-phased
     owner:
       - ui/flow-view
     contracts:
@@ -2451,7 +2450,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:597
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
       - ui/gate-card
@@ -2465,9 +2464,9 @@ capabilities:
       phase: 5
       sources:
         - kind: plan
-          ref: docs/design-plan.md:597
+          ref: docs/design-plan.md#steps-phased
         - kind: plan
-          ref: docs/design-plan.md:344
+          ref: docs/design-plan.md#11-adaptive-interaction-layer-d8
       baseline:
         - flow.gate_packet
         - flow.transition
@@ -2498,7 +2497,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:600
+      ref: docs/design-plan.md#steps-phased
     owner:
       - harness
       - packages/benchhand
@@ -2536,7 +2535,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:601
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
     depends_on:
@@ -2559,7 +2558,7 @@ capabilities:
     scope: deferred
     source:
       kind: plan
-      ref: docs/design-plan.md:602
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
       - container
@@ -2587,7 +2586,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:604
+      ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand
       - container
@@ -2616,7 +2615,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:606
+      ref: docs/design-plan.md#steps-phased
     owner:
       - tools/golden
     prototype:
@@ -2650,7 +2649,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:666
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - contracts
       - providers/freecad
@@ -2685,7 +2684,7 @@ capabilities:
       STEP aren't built.
     source:
       kind: plan
-      ref: docs/design-plan.md:665
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - providers/sheet-flatmat
       - providers/checks-process
@@ -2722,7 +2721,7 @@ capabilities:
       spec 010's builder policy (owner, clarify 2026-12-03).
     source:
       kind: plan
-      ref: docs/design-plan.md:690
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - contracts
     contracts:
@@ -2746,7 +2745,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:686
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - contracts
       - packages/benchhand-core
@@ -2771,7 +2770,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:687
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - contracts
       - packages/benchhand-core
@@ -2793,7 +2792,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:688
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - contracts
     contracts:
@@ -2815,7 +2814,7 @@ capabilities:
     scope: baseline
     source:
       kind: plan
-      ref: docs/design-plan.md:689
+      ref: docs/design-plan.md#cad-libraries-decisions-2026-11-27
     owner:
       - contracts
     contracts:
@@ -2840,7 +2839,7 @@ capabilities:
     scope: deferred
     source:
       kind: adr
-      ref: docs/adr/0022-hazards-risk-assessment.md:11
+      ref: docs/adr/0022-hazards-risk-assessment.md#decision
     owner:
       - contracts
       - packages/benchhand-core
@@ -2865,7 +2864,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/cad-libraries-2026-11-27.md:51
+      ref: docs/design/cad-libraries-2026-11-27.md
     owner:
       - providers/viewer-ocp
     adrs:
@@ -2884,7 +2883,7 @@ capabilities:
     scope: deferred
     source:
       kind: contract
-      ref: contracts/envelope/envelope.tsp:92
+      ref: contracts/envelope/envelope.tsp#Envelope
     owner:
       - packages/benchhand
       - contracts
@@ -2927,7 +2926,7 @@ capabilities:
       baseline:
         - docs.get
     note: Its FTS5 index is the search table of the state database
-      (docs/adr/0023-storage-layout.md:51).
+      (docs/adr/0023-storage-layout.md).
     depends_on:
       - guide-service
       - part-sdk
@@ -2957,10 +2956,10 @@ capabilities:
       - read-only-cli
     note: Its FTS5 index for standards.search and parts.search is the
       search table of the state database
-      (docs/adr/0023-storage-layout.md:51).
+      (docs/adr/0023-storage-layout.md).
       The owner put its sourcing order and parts.search in Phase 4, with
-      the part-source providers, on 2026-11-28 (docs/design-plan.md:694,
-      docs/migration/issue-register.yaml:1802).
+      the part-source providers, on 2026-11-28 (docs/design-plan.md,
+      docs/migration/issue-register.yaml).
     adrs:
       - 17
       - 23
@@ -3037,7 +3036,7 @@ capabilities:
       with its manifest, recipe, UNKNOWN list and input JSON in git and
       its PDFs and PNGs in the object store. It stays outside the
       acceptance digest, and the release manifest covers it (D-37,
-      docs/adr/0023-storage-layout.md:71).
+      docs/adr/0023-storage-layout.md).
     adrs:
       - 6
       - 18
@@ -3061,17 +3060,17 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/edit-loop-performance.md:35
+      ref: docs/design/edit-loop-performance.md#1-content-addressed-fact-cache
     note: The owner decided on 2026-11-27 that the fact cache belongs
       to Phase 4, with the kernel providers (Q4,
-      docs/design/edit-loop-performance.md:284), and that a part's
+      docs/design/edit-loop-performance.md), and that a part's
       STEP input is keyed by the hash of the STEP data section only,
-      ignoring the header (Q6, docs/design/edit-loop-performance.md:286).
+      ignoring the header (Q6, docs/design/edit-loop-performance.md).
       The middleware chain is Phase 2 and the provider host
       Phase 4 (spec 011, FR-019). ADR-0023
       puts the store on disk in the facts table of the state database,
       with the fingerprint memo, the interference pair cache and the
-      checkpoints of long jobs (docs/adr/0023-storage-layout.md:49).
+      checkpoints of long jobs (docs/adr/0023-storage-layout.md).
     owner:
       - packages/benchhand-core
     contracts_planned:
@@ -3105,13 +3104,13 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/edit-loop-performance.md:106
+      ref: docs/design/edit-loop-performance.md#2-resident-kernels-with-a-worker-forked-per-job
     note: The owner decided on 2026-11-27 that on Windows the resident
       kernel takes a cold path and reports warm false, recorded in
       the new resident-kernel ADR, and that spawn-based worker pools
-      stay a spike (Q1, docs/design/edit-loop-performance.md:277).
+      stay a spike (Q1, docs/design/edit-loop-performance.md).
       The envelope carries warm at its top level on every tool result
-      (Q5, docs/design/edit-loop-performance.md:285).
+      (Q5, docs/design/edit-loop-performance.md).
     owner:
       - providers/kernel-cadquery
       - providers/kernel-build123d
@@ -3142,7 +3141,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/edit-loop-performance.md:135
+      ref: docs/design/edit-loop-performance.md#3-one-edit-loop-job
     owner:
       - packages/benchhand-core
       - providers/kernel-cadquery
@@ -3176,7 +3175,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/assembly-structure.md:11
+      ref: docs/design/assembly-structure.md
     note: Spec 21, assembly structure and steps, specs it. The register's
       IR-227 carries the lesson that asked for it.
     owner:
@@ -3206,7 +3205,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/edit-loop-performance.md:288
+      ref: docs/design/edit-loop-performance.md#sketch-mode-owner-decision-2026-11-28
     owner:
       - packages/benchhand-core
       - providers/kernel-cadquery
@@ -3234,7 +3233,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/adr/0030-concept-overlay.md:1
+      ref: docs/adr/0030-concept-overlay.md
     owner:
       - packages/benchhand-core
       - providers/render-chromium
@@ -3263,7 +3262,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/shared-parts.md:12
+      ref: docs/design/shared-parts.md#owner-decision-2026-11-28
     owner:
       - packages/benchhand-core
     depends_on:
@@ -3291,27 +3290,27 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand-contracts/src/benchhand_contracts/quantity.py:36
-      - packages/benchhand-core/src/benchhand_core/record/units.py:35
-      - packages/benchhand-core/src/benchhand_core/record/units.py:36
-      - packages/benchhand-core/src/benchhand_core/record/units.py:80
-      - packages/benchhand-core/src/benchhand_core/record/units.py:104
+      - packages/benchhand-contracts/src/benchhand_contracts/quantity.py#unit_entry
+      - packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE
+      - packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_OVERFLOW
+      - packages/benchhand-core/src/benchhand_core/record/units.py#compare
+      - packages/benchhand-core/src/benchhand_core/record/units.py#to_canonical
     note: 'Finding codes. record.unit_incomparable and
       record.unit_overflow are in code
-      (packages/benchhand-core/src/benchhand_core/record/units.py:35,
-      :36; specs/005-record-model-extensions/data-model.md:64, :70).
-      record.unit_unknown (specs/005-record-model-extensions/spec.md:623;
-      specs/005-record-model-extensions/data-model.md:26) and
+      (packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE
+      and #UNIT_OVERFLOW; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension).
+      record.unit_unknown (specs/005-record-model-extensions/spec.md;
+      specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) and
       record.unit_dimension_mismatch
-      (specs/005-record-model-extensions/spec.md:621;
-      specs/005-record-model-extensions/data-model.md:50) are planned:
+      (specs/005-record-model-extensions/spec.md;
+      specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) are planned:
       the validator keyword that gives them is bead bhn-gi0j, not built.
       The design-parameter capability of spec 005 is a separate entry.
-      The entry is named at specs/005-record-model-extensions/plan.md:288
-      and its phase at plan.md:32-35.'
+      The entry is named at specs/005-record-model-extensions/plan.md
+      and its phase at specs/005-record-model-extensions/plan.md'
     source:
       kind: plan
-      ref: specs/005-record-model-extensions/plan.md:288
+      ref: specs/005-record-model-extensions/plan.md
     owner:
       - packages/benchhand-contracts
       - packages/benchhand-core
@@ -3342,15 +3341,15 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - contracts/record/part.tsp:181
-      - contracts/record/part.tsp:185
+      - contracts/record/part.tsp#Part
+      - contracts/record/part.tsp#parameter_spec
     note: 'Decision bead bhn-hdy4. Spec 002 adds the CEL rules across
       parameters beside the map (ledger 005-M12), spec 29 compares a
       script''s PARAMS with the record''s defaults, and spec 36 writes the
       parameters file (ledger 005-M13).'
     source:
       kind: plan
-      ref: specs/005-record-model-extensions/plan.md:273
+      ref: specs/005-record-model-extensions/plan.md#build-order-and-phases
     owner:
       - packages/benchhand-contracts
       - packages/benchhand-core
@@ -3382,7 +3381,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/flow/guide.tsp:25
+      ref: contracts/flow/guide.tsp#flowGuideTool
   - name: flow.record_decision
     capability: decision-records
     access: write
@@ -3427,8 +3426,7 @@ tools:
       kind: catalogue
       ref: c7q.2, the stage CLI
     implied_by:
-      - docs/design-plan.md:37
-      - docs/design-plan.md:161
+      - docs/design-plan.md#5-flow-engine-and-rules-d14
     note: The owner dropped it on 2026-11-27 for flow.transition
       (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of
       flow.stage; the prototype agent wrote it by hand.
@@ -3460,8 +3458,8 @@ tools:
       kind: catalogue
       ref: the chat baseline of the human gate
     implied_by:
-      - docs/design-plan.md:341
-      - docs/adr/0019-scoped-reapproval.md:30
+      - docs/design-plan.md#11-adaptive-interaction-layer-d8
+      - docs/adr/0019-scoped-reapproval.md
   - name: flow.impact
     capability: change-impact
     access: read
@@ -3473,7 +3471,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/flow/impact.tsp:19
+      ref: contracts/flow/impact.tsp#flowImpactTool
     replaces:
       - impact.py
   - name: flow.migrate
@@ -3488,7 +3486,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/flow/migration.tsp:24
+      ref: contracts/flow/migration.tsp#flowMigrateTool
     note: The opt-in move to the hybrid flow profile (spec 001, FR-075).
       A preview unless apply, which takes the preview's digest. Behind the
       flow-migration feature flag, off by default. The contract and the
@@ -3505,7 +3503,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/server/project-open.tsp:15
+      ref: contracts/server/project-open.tsp#ProjectOpenTool
     note: Sets the session's project; writes nothing in it.
   - name: contracts.describe
     capability: mcp-server
@@ -3518,7 +3516,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/server/contracts-describe.tsp:16
+      ref: contracts/server/contracts-describe.tsp#ContractsDescribeTool
     note: The baseline of the schemas and accepted-values resources
       (owner, 2026-12-03, spec 014 clarify Q5).
   - name: project.questions
@@ -3532,7 +3530,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/project/profile.tsp:25
+      ref: contracts/project/profile.tsp#projectQuestionsTool
     replaces:
       - flow_profile.py questions
   - name: project.record_profile
@@ -3546,7 +3544,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/project/profile.tsp:41
+      ref: contracts/project/profile.tsp#projectRecordProfileTool
     replaces:
       - flow_profile.py record
   - name: project.check_profile
@@ -3560,7 +3558,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/project/profile.tsp:57
+      ref: contracts/project/profile.tsp#projectCheckProfileTool
     replaces:
       - flow_profile.py check
   - name: record.read
@@ -3574,10 +3572,10 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/record/read.tsp:18
+      ref: contracts/record/read.tsp#recordReadTool
     implied_by:
-      - docs/adr/0018-baseline-and-no-forms.md:28
-      - docs/design-plan.md:574
+      - docs/adr/0018-baseline-and-no-forms.md
+      - docs/design-plan.md#steps-phased
     note: The tool behind the record resources, which Claude Desktop
       and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
       clarify Q5), typed record operations spec (bhn-32ac).
@@ -3592,7 +3590,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp:23
+      ref: contracts/validation/tools.tsp#recordValidateTool
     replaces:
       - validate.py
     open_questions:
@@ -3608,7 +3606,7 @@ tools:
     status: dropped
     source:
       kind: contract
-      ref: docs/contract/record-migration.md:8
+      ref: docs/contract/record-migration.md#record-migration-prototype-record-version-2-to-record-version-3
     note: 'owner 2026-11-27: no migration offered at first release'
     open_questions: []
   - name: record.add_requirement
@@ -3622,7 +3620,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:378
+      ref: docs/design-plan.md#12-build-api-d7
   - name: record.add_interface
     capability: record-ops
     access: write
@@ -3634,7 +3632,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:378
+      ref: docs/design-plan.md#12-build-api-d7
   - name: record.add_part
     capability: record-ops
     access: write
@@ -3646,7 +3644,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:378
+      ref: docs/design-plan.md#12-build-api-d7
   - name: record.set_route
     capability: record-ops
     access: write
@@ -3658,7 +3656,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:378
+      ref: docs/design-plan.md#12-build-api-d7
   - name: record.add_evidence
     capability: record-ops
     access: write
@@ -3670,7 +3668,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:378
+      ref: docs/design-plan.md#12-build-api-d7
   - name: record.add_bom_row
     capability: record-ops
     access: write
@@ -3682,7 +3680,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:378
+      ref: docs/design-plan.md#12-build-api-d7
   - name: record.write_decision
     capability: record-ops
     access: write
@@ -3694,7 +3692,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/record/write-decision.tsp:19
+      ref: contracts/record/write-decision.tsp#recordWriteDecisionTool
     note: 'Writes and updates a design decision (retitle, status change,
       supersede) through spec 012''s decision writer; flow.transition writes
       the gate decisions. Owner: the Phase 3 typed record operations spec,
@@ -3740,7 +3738,7 @@ tools:
       kind: catalogue
       ref: plan section 12b, coupons from the requirement
     implied_by:
-      - docs/design-plan.md:445
+      - docs/design-plan.md#12b-assembly-steps-and-joint-evidence
     note: The plan says a tool proposes the coupons and adds them
       to the calibration print job, and names none.
   - name: evidence.assess
@@ -3754,7 +3752,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp:39
+      ref: contracts/validation/tools.tsp#evidenceAssessTool
     replaces:
       - evidence.py check
   - name: evidence.digest
@@ -3768,7 +3766,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/validation/tools.tsp:55
+      ref: contracts/validation/tools.tsp#evidenceDigestTool
     replaces:
       - evidence.py digest
   - name: selection.assess
@@ -3782,7 +3780,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/selection/assess.tsp:16
+      ref: contracts/selection/assess.tsp#selectionAssessTool
     replaces:
       - selection.py
   - name: recheck.stamp
@@ -3796,7 +3794,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/recheck/stamp.tsp:16
+      ref: contracts/recheck/stamp.tsp#recheckStampTool
     replaces:
       - stamp.py
   - name: recheck.verify
@@ -3810,7 +3808,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/recheck/verify.tsp:17
+      ref: contracts/recheck/verify.tsp#recheckVerifyTool
     replaces:
       - stamp.py --verify
       - stamp.py --verify --committed
@@ -3894,7 +3892,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:258
+      ref: docs/design-plan.md#8-prerequisites-freecad-and-the-container
     replaces:
       - preflight.py
   - name: provider.cli
@@ -3908,7 +3906,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/provider/cli.tsp:22
+      ref: contracts/provider/cli.tsp#providerCliRead
     note: Runs a provider's `cli` entry of access read, which `benchhand
       <provider> <cmd>` mounts (spec 010, FR-051 to FR-053). The contract
       is provisional at 0.1.0. The body is a stub until spec 010 builds it.
@@ -3924,12 +3922,12 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/jobs/tools.tsp:24
+      ref: contracts/jobs/tools.tsp#jobsStartTool
     note: The handle is the envelope's `job` field
       (jobs/job.schema.json#/$defs/JobHandle). The bounded-results proposal
       adds an idempotency key; the edit-loop note binds it to the inputs,
       so the same key and inputs replay the job and different inputs
-      are refused as a conflict (docs/design/edit-loop-performance.md:184).
+      are refused as a conflict (docs/design/edit-loop-performance.md#5-recovering-interrupted-work).
   - name: jobs.status
     capability: job-service
     access: read
@@ -3941,7 +3939,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/jobs/tools.tsp:42
+      ref: contracts/jobs/tools.tsp#jobsStatusTool
   - name: jobs.result
     capability: job-service
     access: read
@@ -3953,7 +3951,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/jobs/tools.tsp:58
+      ref: contracts/jobs/tools.tsp#jobsResultTool
   - name: jobs.cancel
     capability: job-service
     access: write
@@ -3965,7 +3963,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/jobs/tools.tsp:74
+      ref: contracts/jobs/tools.tsp#jobsCancelTool
     note: Added by the owner's clarify decision of 2026-11-28 (spec 004);
       the plan's jobs.* for Phase 3 names no cancel tool.
   - name: jobs.strays
@@ -3995,8 +3993,7 @@ tools:
       kind: catalogue
       ref: D3 policy.* resources
     implied_by:
-      - docs/design-plan.md:11
-      - docs/design-plan.md:250
+      - docs/design-plan.md
 
   # Phase 4: output, inspect, calculator, motion, drawing, analysis,
   # BOM and release.
@@ -4012,7 +4009,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/build.tsp:22
+      ref: contracts/model/build.tsp#ModelBuildTool
     replaces:
       - cad_model.py run
   - name: model.export
@@ -4027,7 +4024,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/export.tsp:21
+      ref: contracts/model/export.tsp#ModelExportTool
   - name: model.check
     capability: check-orchestration
     access: write
@@ -4054,7 +4051,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/inspect.tsp:25
+      ref: contracts/model/inspect.tsp#ModelMeasureTool
   - name: model.section
     capability: model-inspect
     access: read
@@ -4067,7 +4064,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/inspect.tsp:42
+      ref: contracts/model/inspect.tsp#ModelSectionTool
   - name: model.mass_props
     capability: model-inspect
     access: read
@@ -4080,7 +4077,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/inspect.tsp:59
+      ref: contracts/model/inspect.tsp#ModelMassPropsTool
   - name: model.interference
     capability: model-inspect
     access: read
@@ -4093,7 +4090,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/inspect.tsp:76
+      ref: contracts/model/inspect.tsp#ModelInterferenceTool
   - name: model.inspect
     capability: model-inspect
     access: read
@@ -4106,7 +4103,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/inspect.tsp:93
+      ref: contracts/model/inspect.tsp#ModelInspectTool
     note: The study extends model.measure to any STEP and adds layered
       validity under a time budget.
   - name: model.diff
@@ -4121,7 +4118,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/model/diff.tsp:16
+      ref: contracts/model/diff.tsp#ModelDiffTool
     replaces:
       - cad_model.py diff
   - name: sdk.describe
@@ -4135,7 +4132,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/sdk/describe.tsp:19
+      ref: contracts/sdk/describe.tsp#SdkDescribeTool
     note: The baseline tool of sdk://describe (spec 016, FR-049). It reads the
       SDK's generated signature listing and starts no kernel.
   - name: model.edit_loop
@@ -4149,11 +4146,11 @@ tools:
     status: proposed
     source:
       kind: design
-      ref: docs/design/edit-loop-performance.md:147
+      ref: docs/design/edit-loop-performance.md#3-one-edit-loop-job
     note: Whether the loop is a tool of its own or a mode of model.build
       is the contract's choice.
     implied_by:
-      - docs/design/edit-loop-performance.md:135
+      - docs/design/edit-loop-performance.md#3-one-edit-loop-job
   - name: checks.run
     capability: check-orchestration
     access: write
@@ -4193,7 +4190,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:379
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - fits.py
   - name: fits.stackup
@@ -4207,7 +4204,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:379
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - stackup.py
     note: The prototype writes the case result under hw/analysis/
@@ -4223,7 +4220,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:379
+      ref: docs/design-plan.md#12-build-api-d7
   - name: fea.static
     capability: fea-analysis
     access: write
@@ -4263,7 +4260,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:379
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - pose.py
   - name: motion.render
@@ -4277,7 +4274,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:365
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - motion.py render
   - name: motion.plan
@@ -4325,7 +4322,7 @@ tools:
       - sweep.py
       - merge_sweeps.py
     note: The envelope contract's pending example is a collision/sweep
-      job (contracts/envelope/envelope.tsp:176).
+      job (contracts/envelope/envelope.tsp#Envelope).
   - name: motion.spot_check
     capability: motion-analysis
     access: read
@@ -4534,7 +4531,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:503
+      ref: specs/011-tool-contract-middleware/spec.md#functional-requirements
     note: Snapshots the record and the latest build outputs into
       .benchhand/sealed/versions/<V>/. Spec 003 owns its behaviour.
   - name: version.verify
@@ -4548,7 +4545,7 @@ tools:
     status: planned
     source:
       kind: contract
-      ref: contracts/version/verify.tsp:17
+      ref: contracts/version/verify.tsp#VersionVerifyTool
     note: Re-hashes the sealed bundles of one version, the named one
       or else the latest sealed one, against their manifests (ADR-0026,
       cut 7). A whole-history pass needs the job path (spec 011,
@@ -4564,7 +4561,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: specs/011-tool-contract-middleware/spec.md:726
+      ref: specs/011-tool-contract-middleware/spec.md#functional-requirements
     note: Spec 008 owns its input contract, which holds the retrieve
       handle, and its payload contract.
   - name: docs.get
@@ -4714,7 +4711,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:377
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - viewer.py serve
       - viewer.py gallery
@@ -4730,7 +4727,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:377
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - viewer.py stop
   - name: preview.list
@@ -4744,7 +4741,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:377
+      ref: docs/design-plan.md#12-build-api-d7
   - name: preview.part
     capability: draft-preview
     access: read
@@ -4756,7 +4753,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:374
+      ref: docs/design-plan.md#12-build-api-d7
   - name: preview.assembly
     capability: draft-preview
     access: read
@@ -4768,7 +4765,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:374
+      ref: docs/design-plan.md#12-build-api-d7
   - name: concept.add_variant
     capability: concept-scene
     access: write
@@ -4780,7 +4777,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:375
+      ref: docs/design-plan.md#12-build-api-d7
   - name: concept.set_primitive
     capability: concept-scene
     access: write
@@ -4792,7 +4789,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:375
+      ref: docs/design-plan.md#12-build-api-d7
   - name: concept.snapshot
     capability: concept-scene
     access: read
@@ -4804,7 +4801,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:375
+      ref: docs/design-plan.md#12-build-api-d7
     note: 'Assumption: returns images and writes no record.'
   - name: concept.check
     capability: concept-scene
@@ -4831,7 +4828,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:380
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - concept.py handoff
   - name: viewer.show
@@ -4845,7 +4842,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:376
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - viewer.py show
   - name: viewer.compare
@@ -4859,7 +4856,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:376
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - viewer.py compare
   - name: viewer.capture
@@ -4873,7 +4870,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:376
+      ref: docs/design-plan.md#12-build-api-d7
     replaces:
       - viewer.py capture
     note: The prototype captures into an immutable bundle.
@@ -4888,7 +4885,7 @@ tools:
     status: planned
     source:
       kind: plan
-      ref: docs/design-plan.md:376
+      ref: docs/design-plan.md#12-build-api-d7
   - name: viewer.mode
     capability: viewer
     access: read
@@ -4976,13 +4973,13 @@ cli:
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:64
+      - packages/benchhand/src/benchhand/cli/app.py#version
     phase: 1
     access: read
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:64
+      ref: packages/benchhand/src/benchhand/cli/app.py#version
   - name: record migrate
     capability: record-migrate
     status: dropped
@@ -4991,7 +4988,7 @@ cli:
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:20
+      ref: packages/benchhand/src/benchhand/cli/app.py#app
     note: 'Removed (owner 2026-12-21, bhn-g4zs0): the command and the
       record-migration flag are gone, and the code is kept unexposed.'
   - name: mcp
@@ -5002,7 +4999,7 @@ cli:
     role: launcher
     source:
       kind: plan
-      ref: docs/design-plan.md:246
+      ref: docs/design-plan.md#7-cli-d1
   - name: mcp --http
     capability: mcp-server
     status: planned
@@ -5011,7 +5008,7 @@ cli:
     role: launcher
     source:
       kind: plan
-      ref: docs/design-plan.md:246
+      ref: docs/design-plan.md#7-cli-d1
   - name: mcp --container
     capability: distribution
     status: planned
@@ -5020,7 +5017,7 @@ cli:
     role: launcher
     source:
       kind: plan
-      ref: docs/design-plan.md:10
+      ref: docs/design-plan.md#decisions
     open_questions:
       - container-launcher-phase
   - name: serve
@@ -5031,7 +5028,7 @@ cli:
     role: launcher
     source:
       kind: plan
-      ref: docs/design-plan.md:247
+      ref: docs/design-plan.md#7-cli-d1
   - name: install
     capability: harness-install
     status: planned
@@ -5040,7 +5037,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:248
+      ref: docs/design-plan.md#7-cli-d1
   - name: install --container
     capability: distribution
     status: planned
@@ -5049,12 +5046,12 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:602
+      ref: docs/design-plan.md#steps-phased
   - name: doctor
     capability: env-doctor
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/doctor.py:29
+      - packages/benchhand/src/benchhand/cli/doctor.py#doctor
     phase: 3
     mcp:
       - env.doctor
@@ -5062,7 +5059,7 @@ cli:
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/doctor.py:29
+      ref: packages/benchhand/src/benchhand/cli/doctor.py#doctor
   - name: doctor --clean
     capability: distribution
     status: planned
@@ -5071,7 +5068,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:293
+      ref: docs/design-plan.md#8-prerequisites-freecad-and-the-container
     open_questions:
       - container-launcher-phase
     note: Removes containers whose launcher is gone.
@@ -5084,7 +5081,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: specs/009-cli-setup-doctor/spec.md:455
+      ref: specs/009-cli-setup-doctor/spec.md#functional-requirements
     note: Runs the descriptor env.warm (spec 009, FR-054), which phase 4
       registers with the provider environments. Its body lands in
       bhn-mol-rk7c.1; until then the call fails with tool.not_built.
@@ -5097,43 +5094,43 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:249
+      ref: docs/design-plan.md#7-cli-d1
   - name: config list
     descriptor: config.list
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/config.py:83
+      - packages/benchhand/src/benchhand/cli/config.py#config_list
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/config.py:82
+      ref: packages/benchhand/src/benchhand/cli/config.py#config_list
   - name: config get
     descriptor: config.get
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/config.py:94
+      - packages/benchhand/src/benchhand/cli/config.py#config_get
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/config.py:93
+      ref: packages/benchhand/src/benchhand/cli/config.py#config_get
   - name: config set
     descriptor: config.set
     capability: cli-app
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/config.py:106
+      - packages/benchhand/src/benchhand/cli/config.py#config_set
     phase: 3
     access: admin
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/config.py:105
+      ref: packages/benchhand/src/benchhand/cli/config.py#config_set
   - name: policy get
     capability: gate-policy
     status: planned
@@ -5144,7 +5141,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:250
+      ref: docs/design-plan.md#7-cli-d1
   - name: policy set
     capability: gate-policy
     status: planned
@@ -5153,7 +5150,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:250
+      ref: docs/design-plan.md#7-cli-d1
     note: Records the relaxation in a DR (D3). No MCP tool changes the
       gate policy (spec 011, FR-018).
   - name: rules compile
@@ -5164,20 +5161,20 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:251
+      ref: docs/design-plan.md#7-cli-d1
     open_questions:
       - user-bundle-location
   - name: debug call
     capability: mcp-server
     status: built
     evidence:
-      - packages/benchhand/src/benchhand/cli/debug.py:56
+      - packages/benchhand/src/benchhand/cli/debug.py#debug_call
     phase: 3
     access: write
     role: dev
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/debug.py:56
+      ref: packages/benchhand/src/benchhand/cli/debug.py#debug_call
     note: Calls any tool of the debug surface through the same code path as
       MCP. A job tool's wait for its final result is bhn-mol-rk7c.2.
   - name: <provider> <cmd>
@@ -5188,7 +5185,7 @@ cli:
     role: provider
     source:
       kind: plan
-      ref: docs/design-plan.md:254
+      ref: docs/design-plan.md#7-cli-d1
     note: A provider's `read` entry, served by the `provider.cli`
       descriptor. Stage-gate class `none`. It never writes the record
       (spec 010 FR-053, FR-068).
@@ -5201,7 +5198,7 @@ cli:
     role: admin
     source:
       kind: plan
-      ref: docs/design-plan.md:254
+      ref: docs/design-plan.md#7-cli-d1
     note: A provider's `admin` entry, served by the
       `provider.cli_admin` descriptor. It administers the provider's own
       environment, so its role is admin. Stage-gate class `none`. It has
@@ -5214,7 +5211,7 @@ cli:
     role: provider
     source:
       kind: plan
-      ref: docs/design-plan.md:254
+      ref: docs/design-plan.md#7-cli-d1
 
   # Lane 8's proposed read-only adapters (an ADR-0001 amendment, for the owner).
   - name: inspect

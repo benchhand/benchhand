@@ -157,7 +157,7 @@ def _order(specs: list[Spec], sources: Sources) -> str:
         "so the blocks of one wave can run side by side. Within a wave, the README's spec order comes first, "
         "then each spec's own order. A block that waits on an open question or an unspecced capability keeps "
         "its wave, and it starts once that is settled.\n\n"
-        "The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/phase-0-1.md:117`). "
+        "The port of prototype PRs #331 to #341 is the first Phase 2 work (`docs/phases/phase-0-1.md#decided`). "
         "Its capabilities have no spec yet, so it isn't in these waves; `docs/phases/prototype-port-331-341.md` "
         "orders it.\n" + "\n".join(lines)
     )
