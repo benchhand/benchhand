@@ -19,3 +19,5 @@ No finding of rc.1 to rc.4 came from the inventory. Its digests did cost a re-bi
 - A spec edit no longer needs `just eval-inventory` or a re-bound digest.
 - Nothing checks that every spec item has a case. A behaviour that no journey, agent task or fuzz cell reaches is unexamined by the round. The repository's own tests still cover the specs, and a gap found later is a finding like any other.
 - FR-043 item 4 is gone: a round's exit criteria are items 1 to 3, 5 and 6.
+
+Journeys run on demand, with an agent driving them, during a candidate's round. No CI job runs them automatically (owner, 2026-12-21). A journey runner waits for runner-pool's recommendation on journey tooling.

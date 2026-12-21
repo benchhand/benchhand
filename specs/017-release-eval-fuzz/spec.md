@@ -28,7 +28,7 @@ question is answered by the scripted journeys, the agent runs and fuzzing, with 
 candidate. The eval inventory is gone: `sources.json` and its generator, `just eval-inventory`, the bindings and
 their digests, the drift checks and the per-source-kind coverage table. User Story 1, FR-006 to FR-014, FR-043
 item 4, the `cited` case kind, SC-001 and SC-002 are dropped; their text below stays as history. The journey cases
-are plain definitions in `tools/eval/journeys.yaml`. FR-034, FR-037, FR-040, FR-042 and
+are plain definitions in `tools/eval/journeys.yaml`. Journeys run on demand, with an agent driving them, as part of a candidate's round; no CI job runs them automatically (owner, 2026-12-21). FR-034, FR-037, FR-040, FR-042 and
 User Story 8 scenario 4 are amended in place to drop their dependence on the inventory, its bindings and the coverage
 table.
 
