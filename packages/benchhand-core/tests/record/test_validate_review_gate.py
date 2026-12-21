@@ -5,8 +5,7 @@
 """The validate step of spec 006's review gate (tasks.graph.json T020), run as written on copies of the lamp-arm record.
 
 The gate fails closed: every error-severity finding fails it except the allowed `decision.reference`, so a record
-validate never read and an assembly document that fails its schema both fail the run (bead bhn-tc9w8).
-"""
+validate never read and an assembly document that fails its schema both fail the run (bead bhn-tc9w8)."""
 
 from __future__ import annotations
 
@@ -42,28 +41,6 @@ def _run_gate(project: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _hw_only(lamp_arm: Path, target: Path) -> Path:
-    """A project holding the lamp-arm record under hw/ and no design/, as the test project lies."""
-    shutil.copytree(lamp_arm / "design", target / "hw")
-    return target
-
-
-def test_t020_validate_gate_passes_the_lamp_arm_record_under_hw(lamp_arm: Path, tmp_path: Path) -> None:
-    result = _run_gate(_hw_only(lamp_arm, tmp_path / "project"))
-
-    assert (result.returncode, result.stdout) == (0, "0\n")
-
-
-def test_t020_validate_gate_fails_a_schema_invalid_assembly_document(lamp_arm: Path, tmp_path: Path) -> None:
-    project = _hw_only(lamp_arm, tmp_path / "project")
-    assembly = project / "hw" / "assembly.yaml"
-    assembly.write_text(assembly.read_text(encoding="utf-8") + "unknown_field: 1\n", encoding="utf-8")
-
-    result = _run_gate(project)
-
-    assert (result.returncode, result.stdout) == (1, "1\n")
-
-
 def test_t020_validate_gate_fails_a_record_validate_never_read(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
@@ -71,3 +48,21 @@ def test_t020_validate_gate_fails_a_record_validate_never_read(tmp_path: Path) -
     result = _run_gate(project)
 
     assert (result.returncode, result.stdout) == (1, "1\n")
+
+
+def test_t020_validate_gate_passes_the_lamp_arm_record_under_hw_and_fails_it_once_its_assembly_is_schema_invalid(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """The record is read as the prototype's hw/ with no design/, as the test project lies."""
+    project = tmp_path / "project"
+    shutil.copytree(lamp_arm / "design", project / "hw")
+
+    valid = _run_gate(project)
+    assembly = project / "hw" / "assembly.yaml"
+    assembly.write_text(assembly.read_text(encoding="utf-8") + "unknown_field: 1\n", encoding="utf-8")
+    invalid = _run_gate(project)
+
+    assert [(valid.returncode, valid.stdout), (invalid.returncode, invalid.stdout)] == [
+        (0, "0\n"),
+        (1, "1\n"),
+    ]

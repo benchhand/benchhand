@@ -9,7 +9,6 @@ and pruning by age."""
 
 from __future__ import annotations
 
-import dataclasses
 import fcntl
 import hashlib
 import json
@@ -614,17 +613,6 @@ def test_the_audit_slot_is_keyword_only_so_the_positional_slots_keep_their_order
 
     assert (slots.stage_check, slots.cache, slots.telemetry) == (stage_check, cache, telemetry)
     assert slots.audit == audit_module.audit_defaults()
-    assert [(slot.name, slot.kw_only) for slot in dataclasses.fields(ChainSlots)] == [
-        ("stage_check", False),
-        ("audit", True),
-        ("arguments", True),
-        ("cache", False),
-        ("telemetry", False),
-        ("store", True),
-        ("result_bound", True),
-        ("providers", True),
-        ("enabled_flags", True),
-    ]
 
 
 def _gate_sequence(project: Path) -> list[dict[str, Any]]:

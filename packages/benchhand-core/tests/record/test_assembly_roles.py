@@ -383,18 +383,16 @@ SYNTHETIC = {
 
 
 def test_an_explicit_occurrence_is_pn_at_its_id_and_an_implicit_one_its_pn() -> None:
-    assert {ident: found.identity for ident, found in resolve(SYNTHETIC).items()} == {
+    expected = {
         MADE: MADE,
         "left": f"{BOUGHT}@left",
         "right": f"{BOUGHT}@right",
         "desk": f"{EXISTING}@desk",
         "jig": f"{TOOL}@jig",
     }
-
-
-def test_two_resolutions_of_an_unchanged_record_are_equal() -> None:
     first, second = resolve(SYNTHETIC), resolve(SYNTHETIC)
-    assert first == second
+    assert {ident: found.identity for ident, found in first.items()} == expected
+    assert {ident: found.identity for ident, found in second.items()} == expected
     assert all(found.category is not None for found in first.values())
 
 

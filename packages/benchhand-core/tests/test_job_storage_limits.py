@@ -247,17 +247,20 @@ def test_repeated_launch_failures_stay_within_the_row_cap(
     assert not any(path.exists() for job_id in launched[:2] for path in job_files(project, job_id))
 
 
-def test_startup_prunes_after_it_writes_the_abandoned_rows_interrupted(
+def test_startup_prunes_after_it_writes_the_abandoned_rows_interrupted_and_deletes_the_files_of_every_pruned_job(
     project: Path, monkeypatch: pytest.MonkeyPatch, pids: Pids
 ) -> None:
+    capped(monkeypatch, journal_max_rows=2)
+    with JobService(project, grace_seconds=0.5) as service:
+        finished = [run_to_end(service, WRITES_OUTPUT) for _ in range(2)]
+    assert all(path.exists() for job_id in finished for path in job_files(project, job_id))
+    assert journal_row(project, pids)["status"] == "running"  # its owner ended
     capped(monkeypatch, journal_max_rows=1)
     with JobService(project, grace_seconds=0.5) as service:
-        finished = run_to_end(service, WRITES_OUTPUT)
-    assert journal_row(project, pids)["status"] == "running"  # its owner ended
-    with JobService(project, grace_seconds=0.5) as service:
         assert service.start_report.interrupted == ("stale0000001",)
-        assert service.start_report.pruned == (finished,)
+        assert set(service.start_report.pruned) == set(finished)
     assert set(rows(project)) == {"stale0000001"}
+    assert not any(path.exists() for job_id in finished for path in job_files(project, job_id))
 
 
 def test_a_status_ask_that_writes_a_row_interrupted_prunes_to_the_row_cap(

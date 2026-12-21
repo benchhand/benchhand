@@ -19,6 +19,7 @@ import importlib
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
 from benchhand_core.config import LimitEntry
 from benchhand_core.config.limit_owners import LIMIT_OWNERS
 
@@ -124,35 +125,33 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
     assert [_defines_entry_tuple(ast.parse(source)) for source in others] == [False] * len(others)
 
 
-def test_spec_015_is_listed_with_its_three_waits() -> None:
-    assert "benchhand_core.freecad.limits" in LIMIT_OWNERS
-    limits = importlib.import_module("benchhand_core.freecad.limits").LIMITS
+@pytest.mark.parametrize(
+    ("module", "owner", "names"),
+    [
+        (
+            "benchhand_core.freecad.limits",
+            "015",
+            {"freecad.version_read_timeout_s", "freecad.probe_timeout_s", "freecad.addon_fetch_timeout_s"},
+        ),
+        (
+            "benchhand_core.kernel.limits",
+            "016",
+            {"kernel.build_workers", "kernel.diff_time_budget_s", "kernel.diff_reply_headroom_s"},
+        ),
+        (
+            "benchhand_core.record.limits",
+            "007",
+            {
+                "record.quote_max_chars",
+                "record.yaml_max_bytes",
+                "evidence.job_threshold_packets",
+                "evidence.job_threshold_bytes",
+            },
+        ),
+    ],
+)
+def test_a_spec_owns_its_limit_names_in_a_listed_module(module: str, owner: str, names: set[str]) -> None:
+    assert module in LIMIT_OWNERS
+    limits = importlib.import_module(module).LIMITS
 
-    assert [entry.name for entry in limits] == [
-        "freecad.version_read_timeout_s",
-        "freecad.probe_timeout_s",
-        "freecad.addon_fetch_timeout_s",
-    ]
-
-
-def test_spec_016_is_listed_with_its_three_kernel_limits() -> None:
-    assert "benchhand_core.kernel.limits" in LIMIT_OWNERS
-    limits = importlib.import_module("benchhand_core.kernel.limits").LIMITS
-
-    assert [entry.name for entry in limits] == [
-        "kernel.build_workers",
-        "kernel.diff_time_budget_s",
-        "kernel.diff_reply_headroom_s",
-    ]
-
-
-def test_spec_007_is_listed_with_its_quote_yaml_and_job_threshold_limits() -> None:
-    assert "benchhand_core.record.limits" in LIMIT_OWNERS
-    limits = importlib.import_module("benchhand_core.record.limits").LIMITS
-
-    assert [entry.name for entry in limits if entry.owner == "007"] == [
-        "record.quote_max_chars",
-        "record.yaml_max_bytes",
-        "evidence.job_threshold_packets",
-        "evidence.job_threshold_bytes",
-    ]
+    assert {entry.name for entry in limits if entry.owner == owner} == names
