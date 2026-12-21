@@ -1,0 +1,7 @@
+{
+  "length_mm": {"value": 60.0, "min": 20.0, "max": 200.0, "integer": false, "role": "editable"},
+  "width_mm": {"value": 40.0, "min": 10.0, "max": 100.0, "integer": false, "role": "editable"},
+  "thickness_mm": {"value": 5.0, "min": 2.0, "max": 20.0, "integer": false, "role": "editable"},
+  "hole_diameter_mm": {"value": 6.0, "min": 2.0, "max": 8.0, "integer": false, "role": "editable"},
+  "holes": {"value": 2, "min": 1, "max": 6, "integer": true, "role": "editable"}
+}

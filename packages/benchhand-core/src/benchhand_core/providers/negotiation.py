@@ -30,9 +30,9 @@ from benchhand_core.providers.diagnostics import (
 
 HOST_NAME = "benchhand"
 MIN_PROTOCOL_VERSION = 1
-HOST_FEATURES: tuple[str, ...] = ("project-root", "progress", "cancel")
-"""The features the connection implements today (protocol section 3). `artifacts` joins the list with the code
-that honours it: offering one the host drops would be a promise it doesn't keep."""
+HOST_FEATURES: tuple[str, ...] = ("project-root", "progress", "cancel", "artifacts")
+"""The features the connection implements (protocol section 3). `artifacts` is honoured by `calls.outcome_of`, which
+copies and verifies every listed file and refuses one under `outDir` that isn't listed (`artifacts.py`)."""
 MAX_IN_FLIGHT_CAP = 16  # protocol section 8
 
 

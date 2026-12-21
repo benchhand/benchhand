@@ -93,8 +93,10 @@ def _request(
     }
 
 
-def run_pool(pool: Pool, jobs: Sequence[PartJob], ctx: Context) -> list[PartOutcome]:
-    """Run ``jobs`` and end every worker when the request is cancelled."""
+def run_pool(
+    pool: Pool, jobs: Sequence[PartJob], ctx: Context, deadline: float | None = None
+) -> list[PartOutcome]:
+    """Run ``jobs``, until ``deadline`` when one is given, and end every worker when the request is cancelled."""
     finished = threading.Event()
 
     def watch() -> None:
@@ -106,7 +108,7 @@ def run_pool(pool: Pool, jobs: Sequence[PartJob], ctx: Context) -> list[PartOutc
     watcher = threading.Thread(target=watch, daemon=True)
     watcher.start()
     try:
-        return pool.run(jobs)
+        return pool.run(jobs, deadline)
     except PoolCancelled:
         raise RequestCancelled from None
     finally:

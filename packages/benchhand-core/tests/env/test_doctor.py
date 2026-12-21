@@ -63,7 +63,7 @@ from benchhand_core.env import (
 from benchhand_core.env import freecad_check as freecad_check_module
 from benchhand_core.env import probe as probe_module
 from benchhand_core.env.probe import probe_environment
-from benchhand_core.env.providers import ProviderEnvironmentCheck, provider_checks
+from benchhand_core.env.providers import Places, ProviderEnvironmentCheck, provider_checks
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.lookup import Absent, Candidate, Refused, Selected
 from benchhand_core.freecad.versions import VersionList, read_versions
@@ -1232,7 +1232,7 @@ def provider_report(tmp_path: Path, live: Session) -> Any:
         config=ConfigCheck([]),
         project_root=None,
         freecad=freecad_for(machine(tmp_path, UV_OK)),
-        providers=provider_checks(live.host),
+        providers=provider_checks(live.host, frozenset()),
     )
     return DoctorService(sources, benchhand_version="1").run()
 
@@ -1327,7 +1327,7 @@ def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake
         config=ConfigCheck([]),
         project_root=None,
         freecad=freecad_for(machine(tmp_path, None)),
-        providers=provider_checks(live.host),
+        providers=provider_checks(live.host, frozenset()),
     )
     checks = by_id(DoctorService(sources, benchhand_version="1").run())
     live.host.close()
@@ -1342,6 +1342,64 @@ def test_doctor_failures_name_different_fixes(tmp_path: Path, wheels: Path, fake
         F,
         F,
     ]
+
+
+CLI_ENTRY = '\n[[cli]]\nname = "probe"\nsummary = "Checks the provider"\naccess = "read"\n'
+
+
+@dataclass
+class Sorting:
+    """A provider view over ``host`` whose runnable providers also carry ``extra`` findings, so a test can put a
+    finding of another severity beside the ones discovery gave."""
+
+    host: Any
+    extra: tuple[Finding, ...]
+
+    def inspect(self) -> Any:
+        found = self.host.inspect()
+        providers = tuple(
+            dataclasses.replace(p, findings=(*p.findings, *self.extra)) for p in found.providers
+        )
+        return dataclasses.replace(found, providers=providers)
+
+    def check_inputs(self) -> Any:
+        return self.host.check_inputs()
+
+
+def test_doctor_manifest_check_keeps_the_reserved_name_facts_and_action_beside_a_more_severe_finding(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    """FR-053 and FR-065: the reserved-name finding's explanation, the manifest's safe label and the rename action
+    are facts of the check, and the most severe finding still decides its status and its one fix."""
+    live = session(tmp_path, wheels, fake_uv, {}, raw={"doctor": manifest_text("doctor") + CLI_ENTRY})
+    error = Finding.model_validate(
+        {
+            "code": "infra.provider.manifest_invalid",
+            "severity": "error",
+            "message": "bad",
+            "subject": "doctor",
+            "action": "fix it",
+        }
+    )
+    [source] = [
+        each
+        for each in provider_checks(Sorting(live.host, (error,)), frozenset({"doctor"}))
+        if each.id == "provider.manifest.doctor"
+    ]
+    [check] = source.run()
+    live.host.close()
+
+    assert (check.status, check.fix) == (F, "fix it")  # the error sorts first and decides
+    facts = [(fact.name, fact.value) for fact in check.facts or []]
+    assert ("code", "cli.provider_name_reserved") in facts
+    assert (
+        "action",
+        "rename the provider doctor in its manifest; `benchhand doctor` stays the core command",
+    ) in facts
+    message = next(value for name, value in facts if name == "message" and "core command" in value)
+    assert "doctor" in message
+    labels = {value for name, value in facts if name == "location"}
+    assert len(labels) == 1 and str(tmp_path) not in labels.pop()
 
 
 def test_doctor_a_name_collision_fails_the_refused_manifest_with_the_collision_fix(
@@ -1546,6 +1604,24 @@ def test_doctor_a_link_switched_after_discovery_fails_each_provider_check_with_m
     for name in PROVIDER_CHECKS:
         assert (checks[name].status, facts_of(checks[name])) == (F, {"code": CHANGED}), name
     assert report.status is DoctorStatus.fail
+
+
+def test_places_makes_every_absolute_path_in_a_message_safe(tmp_path: Path) -> None:
+    """FR-065: the last line of defence of a message fact. Each absolute path in a message is shown as a location
+    is: project-relative under the project, ``~/…`` under the home folder, else the file's name alone; a relative
+    path and a ``~/…`` one are kept."""
+    home = tmp_path / "home"
+    project = home / "work" / "project"
+    places = Places(project, home)
+    message = (
+        f"used by built-in dup, providers.manifests {home}/pins/dup/benchhand-provider.toml, "
+        f"{project}/design/a.toml and /opt/x/b.toml: keep pin/c.toml and ~/d.toml"
+    )
+    assert places.text(message) == (
+        "used by built-in dup, providers.manifests ~/pins/dup/benchhand-provider.toml, "
+        "design/a.toml and b.toml: keep pin/c.toml and ~/d.toml"
+    )
+    assert str(tmp_path) not in places.text(message)
 
 
 # freecad (FR-028, FR-029, FR-035; ledger 009-Q4)
