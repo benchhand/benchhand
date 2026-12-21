@@ -560,6 +560,16 @@ def test_rigor_runs_every_list_in_ascending_provider_name_then_the_flow() -> Non
     assert merged.value == ("alpha message", "zinc message", "flow message")
 
 
+def test_a_merged_finding_is_a_copy_of_the_input_finding() -> None:
+    """The merge returns a finding that a later change to the input can't alter (`merge_rule_lists`' return)."""
+    given = eval_finding(EVAL_UNKNOWN, "rules", "the original message")
+    merged = merge_rule_lists(RuleListKind.fidelity, {}, _given(Evaluation(None, given)), handlers=HANDLERS)
+    assert merged.unknown == given
+    given.message = "changed after the merge"
+    assert merged.unknown is not None
+    assert merged.unknown.message == "the original message"
+
+
 def _rigor_activation(rigor: str, *, turns_check_off: bool, welded: bool) -> dict[str, Any]:
     return {
         "policy": {"rigor": rigor},
@@ -714,6 +724,14 @@ def test_a_requirement_that_gives_no_true_or_false_is_unknown_never_a_pass(
     assert not check.held
     assert check.unmet == ()
     assert [finding.code for finding in check.unknown] == [code]
+
+
+def test_a_gate_steps_finding_is_a_copy_of_the_input_finding() -> None:
+    given = eval_finding(EVAL_UNKNOWN, "flow.gate", "the original message")
+    check = check_gate_step(_loaded(WELDING), "release", "human", lambda _: Evaluation(None, given))
+    assert check.unknown[0] == given
+    given.message = "changed after the check"
+    assert [finding.message for finding in check.unknown] == ["the original message"] * 4
 
 
 def test_a_providers_fallback_finding_names_its_contribution_file_and_no_provider() -> None:
