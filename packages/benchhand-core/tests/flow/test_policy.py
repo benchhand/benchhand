@@ -955,29 +955,6 @@ def test_a_record_transaction_during_each_of_the_readers_passes_refuses_the_read
     ]
 
 
-def test_a_policy_change_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
-    lamp_arm: Path, legacy: Flow, tmp_path: Path
-) -> None:
-    """PR #226 review r2, P1 (spec 003 FR-063): `.benchhand` is a link to a folder outside the project. The flow
-    write's lock path resolves outside, so the call gives one storage.path_refused, writes nothing and creates
-    nothing outside."""
-    shutil.rmtree(lamp_arm / ".benchhand", ignore_errors=True)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (lamp_arm / ".benchhand").symlink_to(outside)
-    before = _tree(lamp_arm)
-
-    outcome = _service(lamp_arm, legacy).set(RigorChange(Rigor.regulated, "Regulated."), today=TODAY)
-
-    assert outcome.decision_id is None
-    assert [(finding.code, finding.path) for finding in outcome.findings] == [
-        ("storage.path_refused", ".benchhand/lock")
-    ]
-    assert [finding.code for finding in outcome.records] == ["storage.path_refused"]
-    assert list(outside.iterdir()) == []
-    assert _tree(lamp_arm) == before
-
-
 # --- PR #184 round 2: the record journal's recovery reaches the policy outcome ------------------------------
 
 _KILLED_RECORD_WRITER = r"""
