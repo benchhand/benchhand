@@ -41,7 +41,6 @@ from benchhand_core.config import limits as limits_module
 from benchhand_core.record.finding import Severity
 
 SETTINGS_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
-CONFIG_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
 USER_DISPLAY = "~/.config/benchhand/benchhand.toml"
 
 HOOK = LimitEntry(
