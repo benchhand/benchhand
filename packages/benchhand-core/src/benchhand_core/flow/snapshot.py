@@ -198,10 +198,11 @@ def _cited(record: Record) -> frozenset[str]:
 
 
 def _guideline_citations(side: Side) -> frozenset[str]:
-    """The path of each file the sealed project guideline sets cite as an artifact: the sets the snapshot's
-    discovery read from its manifest-checked bytes, a copy of a shipped set (`shipped--<name>`) left out. The
-    sealed record holds no guidelines, so `_cited` can't name them (FR-024)."""
-    sets = side.guidelines.sets.values() if side.guidelines is not None else ()
+    """The path of each file the sealed project guideline sets cite as an artifact: every valid set the snapshot's
+    discovery read from its manifest-checked bytes, one that lost its id or its packet key (fdm.a.b and fdm.a_b) to
+    another set too, a copy of a shipped set (`shipped--<name>`) left out. The sealed record holds no guidelines,
+    so `_cited` can't name them (FR-024)."""
+    sets = side.guidelines.valid if side.guidelines is not None else ()
     return frozenset(
         f"{documents.DESIGN}/{rel}"
         for found in sets
