@@ -9,11 +9,14 @@ test_layout.py:339`) and `test_a_bundle_with_a_missing_member_is_stale`, and sea
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
 import shutil
 from pathlib import Path
+from typing import Any
+from unittest import mock
 
 import pytest
 from benchhand_contracts import Finding
@@ -24,6 +27,7 @@ from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publ
 from benchhand_core.storage.ignores import restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.storage.strict_read import Indeterminate
 from benchhand_core.storage.verify import verify_bundle, verify_bundle_strict
 
 PNG = b"png\n"
@@ -118,6 +122,35 @@ def test_a_strict_verification_passes_only_the_manifest_whose_sha256_it_is_given
 
     assert verify_bundle(layout, VERSION) == ()
     assert codes(verify_bundle_strict(layout, VERSION, read)) == [(CHANGED, f"{VERSION}/manifest.json")]
+
+
+def test_a_strict_verification_of_a_replaced_manifest_reads_none_of_its_files_so_an_eio_there_is_file_changed(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    """Review of #852: the manifest read is compared with the sha256 given before any listed file is read, so an EIO
+    on a member of the replacement never turns a known mismatch into an indeterminate read."""
+    folder = seal(layout, store)
+    read = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    member = folder / "result.json"
+    real_open = os.open
+
+    def failing(path: Any, *args: Any, **kwargs: Any) -> int:
+        if Path(os.fsdecode(path)) == member:
+            raise OSError(errno.EIO, "I/O error", os.fsdecode(path))
+        return real_open(path, *args, **kwargs)
+
+    with mock.patch.object(os, "open", failing):
+        with pytest.raises(
+            Indeterminate
+        ):  # the bundle its caller read: the EIO on its member is indeterminate
+            verify_bundle_strict(layout, VERSION, read)
+        rewrite(
+            folder / "manifest.json",
+            json.dumps(json.loads((folder / "manifest.json").read_bytes()), indent=1).encode(),
+        )
+        found = verify_bundle_strict(layout, VERSION, read)
+
+    assert codes(found) == [(CHANGED, f"{VERSION}/manifest.json")]
 
 
 def test_a_changed_member_names_the_file(layout: ProjectLayout, store: FilesystemObjectStore) -> None:

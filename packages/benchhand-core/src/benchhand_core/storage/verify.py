@@ -34,8 +34,10 @@ A file or folder that can't be read or listed raises `OSError`; nothing is skipp
 `verify_bundle_strict` is the seal recovery's: every look it takes goes through `strict_read.strictly`, so a
 listed file or a manifest that is confirmed absent is `version.file_missing`, and one whose read fails otherwise,
 `EACCES` and `EIO` included, raises `Indeterminate` rather than becoming a finding. A file that isn't a regular one
-is `Indeterminate` there too (FR-060). It is given the sha256 of the manifest its caller read, and a `manifest.json`
-with another sha256 by the time it verifies, a bundle replaced in between, is `version.file_changed`.
+is `Indeterminate` there too (FR-060). It is given the sha256 of the manifest its caller read, and compares it with
+the bytes of `manifest.json` as soon as it reads them, before it parses them or looks at any listed file: one with
+another sha256, a bundle replaced in between, is `version.file_changed` on `manifest.json` alone, and nothing of the
+replacement is read.
 """
 
 from __future__ import annotations
@@ -152,7 +154,8 @@ class Verified:
 
 
 class _Verification:
-    """One run over one bundle folder: the findings so far, the links seen, and the lazily asked naming."""
+    """One run over one bundle folder: the findings so far, the links seen, and the lazily asked naming. Given
+    `manifest_sha256`, it is strict (`strict_read`) and verifies only the manifest with that sha256."""
 
     def __init__(
         self,
@@ -161,9 +164,10 @@ class _Verification:
         folder: Path,
         choice: SealedBinaries | None,
         *,
-        strict: bool = False,
+        manifest_sha256: str | None = None,
     ) -> None:
-        self._strict = strict
+        self._strict = manifest_sha256 is not None
+        self._expected = manifest_sha256
         self._layout = layout
         self._bundle = bundle
         self._folder = folder
@@ -216,7 +220,10 @@ class _Verification:
                 "Restore the bundle from a copy or a Git checkout.",
             )
             return None
-        manifest = parse_manifest(self._read_manifest())
+        data = self._read_manifest()
+        if self._replaced(data):
+            return None
+        manifest = parse_manifest(data or b"")
         if manifest is None:
             self._add(
                 FILE_CHANGED,
@@ -244,17 +251,32 @@ class _Verification:
             return False
         return True
 
-    def _read_manifest(self) -> bytes:
+    def _read_manifest(self) -> bytes | None:
         """The bytes of `manifest.json`, hashed as read before they are parsed, so a manifest that doesn't parse is
-        stamped too; b"" where it can't be read. One over the cap is read as absent and left unstamped: it is never
+        stamped too; None where it can't be read. One over the cap is read as absent and left unstamped: it is never
         read past the cap (ADR-0026)."""
         path = self._folder / MANIFEST
         try:
             data = read_strict(path, MANIFEST_CAP) if self._strict else read_regular(path, MANIFEST_CAP)
         except (Absent, OSError):  # strict, an indeterminate read raises `Indeterminate`
-            return b""
+            return None
         self._hashed[f"{self._bundle}/{MANIFEST}"] = hashlib.sha256(data).hexdigest()
         return data
+
+    def _replaced(self, data: bytes | None) -> bool:
+        """Whether the manifest read, `data`, isn't the one whose sha256 the caller gave: then it is
+        `version.file_changed`, and the bundle is verified no further. An unread manifest is judged by its finding."""
+        if self._expected is None or data is None or hashlib.sha256(data).hexdigest() == self._expected:
+            return False
+        self._add(
+            FILE_CHANGED,
+            Severity.error,
+            MANIFEST,
+            f"{MANIFEST} changed after it was read, so the bundle wasn't verified against the manifest that was "
+            "read.",
+            "Find out what rewrote the bundle, then seal again.",
+        )
+        return True
 
     def _where(self) -> str:
         """The project-relative path of the folder being verified."""
@@ -281,7 +303,8 @@ class _Verification:
         except NotRegularFileError:
             self._changed(key, sha256, binary=binary, why="isn't a regular file")
         else:
-            self._hashed[f"{self._bundle}/{key}"] = actual
+            # a key `manifest.json` in `files` keeps the hash of the bytes parsed
+            self._hashed.setdefault(f"{self._bundle}/{key}", actual)
             if actual != sha256:
                 self._differs(key, path, sha256, binary=binary)
 
@@ -369,11 +392,13 @@ def verify_bundle_hashing(
     bundle: str,
     sealed_binaries: SealedBinaries | None = None,
     *,
-    strict: bool = False,
+    manifest_sha256: str | None = None,
 ) -> Verified:
-    """`verify_bundle`, with each file it hashed (FR-051)."""
+    """`verify_bundle`, with each file it hashed (FR-051). With `manifest_sha256` it is `verify_bundle_strict`'s:
+    every look is strict, and a `manifest.json` whose bytes have another sha256 is `version.file_changed`, with
+    nothing else of the bundle read."""
     if _linked_component(
-        layout.root, bundle, strict=strict
+        layout.root, bundle, strict=manifest_sha256 is not None
     ):  # before any resolution, which a loop would fail
         return _through_a_link(bundle)
     try:
@@ -387,7 +412,7 @@ def verify_bundle_hashing(
         )
     if folder != Path(os.path.normpath(layout.root.resolve() / bundle)):
         return _through_a_link(bundle)
-    return _Verification(layout, bundle, folder, sealed_binaries, strict=strict).run()
+    return _Verification(layout, bundle, folder, sealed_binaries, manifest_sha256=manifest_sha256).run()
 
 
 def _through_a_link(bundle: str) -> Verified:
@@ -426,21 +451,9 @@ def verify_bundle_strict(
     """`verify_bundle` for the seal's recovery: a look that fails otherwise than by absence raises `Indeterminate`
     (`strict_read`), so no unreadable file is ever reported as missing or changed. It verifies the manifest the
     caller already read, whose sha256 is `manifest_sha256`: a `manifest.json` that has another sha256 when the
-    verification reads it, replaced or rewritten since, is `version.file_changed`, so no other manifest passes."""
-    verified = verify_bundle_hashing(layout, bundle, sealed_binaries, strict=True)
-    read = verified.hashed.get(f"{bundle}/{MANIFEST}")
-    if read == manifest_sha256 or (read is None and verified.findings):  # unread: a finding refuses it
-        return verified.findings
-    changed = _bundle_finding(
-        bundle,
-        MANIFEST,
-        code=FILE_CHANGED,
-        severity=Severity.error,
-        message=f"{MANIFEST} changed after it was read, so the bundle wasn't verified against the manifest that was "
-        "read.",
-        action="Find out what rewrote the bundle, then seal again.",
-    )
-    return (*verified.findings, changed)
+    verification reads it, replaced or rewritten since, is `version.file_changed`, found before any listed file is
+    read, so no other manifest passes and no read of the replacement's files decides the answer."""
+    return verify_bundle_hashing(layout, bundle, sealed_binaries, manifest_sha256=manifest_sha256).findings
 
 
 def _bundle_finding(bundle: str, key: str, **given: object) -> Finding:
