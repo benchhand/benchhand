@@ -23,6 +23,7 @@ from benchhand_contracts import ContractViolation
 from benchhand_contracts.validation import I_JSON_RULE
 
 from benchhand_core.record import contracts
+from benchhand_core.record.evidence.fingerprints import artifacts_named
 from benchhand_core.record.evidence.guidelines import (
     SHIPPED_COPY,
     GuidelineCatalog,
@@ -100,6 +101,8 @@ def _read(file: _File) -> tuple[GuidelineSet | None, str | None, tuple[str, ...]
         abstract=bool(data.get("abstract", False)),
         scope=data["scope"],
         sha256=hashlib.sha256(raw).hexdigest(),
+        file=file.name,
+        artifacts=tuple(sorted(artifacts_named(data))),
     )
     return guideline, ident, ()
 
