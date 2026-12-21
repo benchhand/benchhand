@@ -617,6 +617,14 @@ def test_a_whole_file_citation_after_source_must_exist(repo: Repo, exists: bool,
     assert any("REQ-1 cites no source" in item for item in found) is problem
 
 
+def test_a_whole_file_citation_on_a_continuation_line_of_a_source_list_must_exist(repo: Repo) -> None:
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#one`,"
+    repo.bodies["engine"].insert(3, "  `docs/missing.md`.")
+    found = repo.check()
+    assert any("no file docs/missing.md" in item for item in found)
+    assert not any("REQ-1 cites no source" in item for item in found)
+
+
 def test_a_whole_file_oracle_path_cannot_leave_reference_through_a_parent_component(repo: Repo) -> None:
     (repo.root / "reference").mkdir()
     (repo.root / "tests").mkdir(exist_ok=True)

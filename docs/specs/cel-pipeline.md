@@ -146,7 +146,7 @@ No Phase 2 register entry is closed here. The one joined entry is deferred:
 
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
-| `fail_fast.py` `plan`, the scope matrix | `docs/architecture/prototype-inventory.md` | `flow/checks-by-iteration.celpolicy` | `reference/skills/cad-record/tests/test_fail_fast.py`, `reference/skills/cad-record/tests/test_fail_fast.py` |
+| `fail_fast.py` `plan`, the scope matrix | `docs/architecture/prototype-inventory.md` | `flow/checks-by-iteration.celpolicy` | `reference/skills/cad-record/tests/test_fail_fast.py#Planning.test_a_scope_runs_its_r_steps_and_its_c_steps_only_when_stale_in_fail_fast_order`, `reference/skills/cad-record/tests/test_fail_fast.py#Planning.test_a_step_that_does_not_apply_is_skipped_with_its_reason` |
 | `process_checks/dispatch.py` `handler_for` | `docs/architecture/prototype-inventory.md#cad-design` | `flow/dispatch.celpolicy` | `reference/skills/cad-design/tests/test_process_checks.py` |
 | `process_checks/dispatch.py` `coverage_gap` | `docs/architecture/prototype-inventory.md#cad-design` | the dispatch list's `"unknown"` | `reference/skills/cad-design/tests/test_process_checks.py#CoverageGapTests.test_an_unsupported_process_is_an_unknown_coverage_gap` |
 
@@ -155,7 +155,7 @@ No Phase 2 register entry is closed here. The one joined entry is deferred:
 ## Non-goals
 
 - `benchhand rules compile` and the platform wheel: Phase 3. Publishing the wheel: Phase 7 (`docs/adr/0020-cel-rule-pipeline.md#consequences`).
-- The enum lint, which isn't decided (`docs/adr/0020-cel-rule-pipeline.md`), and a fallback evaluator (`docs/adr/0020-cel-rule-pipeline.md`).
+- The enum lint and a fallback evaluator, neither of which is decided (`docs/adr/0020-cel-rule-pipeline.md`).
 - Cost budgets, collection bounds and a runtime limit, which the plan defers (`docs/design-plan.md`).
 - Merging providers' lists and evaluating lists in the flow: the [flow engine spec](flow-engine.md).
 

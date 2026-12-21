@@ -234,7 +234,7 @@ Size M. No dependencies.
 
 **Scope.** Port `torque_path_findings` into `record/rules/interfaces.py`, with its findings, as the oracle tests define them.
 
-**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, ported against synthetic records. The migrate reference test still passes (REQ-7).
+**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py` for an undeclared revolute and the fixed joints on its child reported in one run, the engine crank's web and flywheel, an uncoupled drive shaft, a transmitting fixed joint's torque path, the torque and retainer decisions, and a revolute declared transmitted, ported against synthetic records. The migrate reference test still passes (REQ-7).
 
 ### RV-7: Axial retainers from design_rules.py
 
@@ -242,7 +242,7 @@ Size M. No dependencies.
 
 **Scope.** Port `axial_retainer_findings` into `record/rules/interfaces.py`.
 
-**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, ported against synthetic records. The migrate reference test still passes (REQ-7).
+**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py` for a clean lamp example, a fit without an axial retainer, a running fit that needs none, a clearance fit held by its own press fit, and a hardware retainer naming modelled occurrences, ported against synthetic records. The migrate reference test still passes (REQ-7).
 
 ### RV-8: Clearance margins from design_rules.py
 
@@ -250,7 +250,7 @@ Size S. No dependencies.
 
 **Scope.** Port `clearance_margins`, with the product default and the interface override, into `record/rules/interfaces.py`.
 
-**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, `reference/skills/cad-record/tests/test_design_rules.py`, and `reference/skills/cad-record/tests/test_design_rules.py`, ported against synthetic records. The migrate reference test still passes (REQ-7).
+**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py` for the global default, an interface override beating the product margin, malformed margins raising, and the schema default the rules apply, ported against synthetic records. The migrate reference test still passes (REQ-7).
 
 ### RV-9: Visibility bindings from design_rules.py
 

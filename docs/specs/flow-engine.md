@@ -277,7 +277,7 @@ Size L. After FE-2, FE-3 and AP-1.
 - run both gate kinds, and leave a gate open on an empty or declined answer;
 - record decisions through AP-1, and write `flow.stage` through the record store.
 
-**Acceptance.** Transition tests for REQ-26: a plain edge moves with no approval; a human gate without an approval is refused, and under `auto` it closes with `channel: auto`. The plan's flow tests at `docs/design-plan.md` and `docs/design-plan.md`: an out-of-order transition refused with its reason and next action, an empty or declined answer that leaves the gate open, and a PROVISIONAL without passing fast checks refused. A staged-gate test where the full check runs on the provisional version, and a full check on another version is refused.
+**Acceptance.** Transition tests for REQ-26: a plain edge moves with no approval; a human gate without an approval is refused, and under `auto` it closes with `channel: auto`. The plan's flow tests in `docs/design-plan.md`: an out-of-order transition refused with its reason and next action, an empty or declined answer that leaves the gate open, and a PROVISIONAL without passing fast checks refused. A staged-gate test where the full check runs on the provisional version, and a full check on another version is refused.
 
 ### FE-5: Gate obligations from the evidence assessment
 

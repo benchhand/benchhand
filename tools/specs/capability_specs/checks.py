@@ -360,14 +360,21 @@ def _joined_issues(specs: list[Spec], sources: Sources) -> Iterator[str]:
 
 def _pointers(specs: list[Spec], repo_root: Path) -> Iterator[str]:
     """Every span in a spec's body that reads as a pointer is a `path.md#anchor` to a heading, or a `path#symbol`
-    to a symbol of another file, that exists in the repository. A pointer has no line number."""
+    to a symbol of another file, that exists in the repository. A pointer has no line number. A whole-file citation
+    after `Source:` exists too, on the line of `Source:` and on the lines the list wraps onto."""
     for spec in specs:
+        in_source_list = False
         for offset, line in enumerate(spec.body):
             for span in _SPAN.findall(line):
                 problem = pointer_problem(repo_root, span)
                 if problem:
                     yield f"{spec.path}:{spec.body_line + offset}: {problem}"
-            for span in _SPAN.findall(line.partition("Source:")[2]):
+            if "Source:" in line:
+                in_source_list, cited = True, line.partition("Source:")[2]
+            else:
+                in_source_list = in_source_list and bool(line.strip()) and not line.startswith(("- ", "#"))
+                cited = line if in_source_list else ""
+            for span in _SPAN.findall(cited):
                 problem = _source_file_problem(repo_root, span)
                 if problem:
                     yield f"{spec.path}:{spec.body_line + offset}: {problem}"
