@@ -176,6 +176,12 @@ def test_no_hw_path_unless_legacy_record(tmp_path: Path) -> None:
     assert under_hw == {"legacy_root"}
 
 
+def test_the_job_fence_path_sits_beside_the_job_rows(tmp_path: Path) -> None:
+    """The layout still names the fence (docs/contract/storage.md); no code takes it."""
+    layout = ProjectLayout(tmp_path)
+    assert layout.job_fence("job-1") == layout.jobs / "job-1.fence"
+
+
 def test_no_migrate_backups_path(layout: ProjectLayout) -> None:
     """Owner answer 003-Q4: migrate's apply refuses, so nothing names .benchhand/migrate-backups/."""
     for paths in _every_path(layout).values():
