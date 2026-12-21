@@ -28,6 +28,7 @@ from release_eval.agent_hosts import PROFILES, RunPaths, listed_tools, server_en
 from release_eval.agent_log import read_log
 from release_eval.agent_relay import Relay, call_entry, main, trace_line
 from release_eval.agent_runner import RELEASE_EVAL_PARENT, waiting_gate
+from wait_support import wait_until
 
 SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not None
 
@@ -245,10 +246,9 @@ def test_a_relay_killed_mid_call_leaves_the_call_s_start_in_the_log(tmp_path: Pa
     assert relay.stdin is not None
     relay.stdin.write(json.dumps(_call(1, "hang")).encode() + b"\n")
     relay.stdin.flush()
-    for _ in range(200):
-        if '"call_start"' in paths.log.read_text(encoding="utf-8"):
-            break
-        time.sleep(0.05)
+    wait_until(
+        lambda: '"call_start"' in paths.log.read_text(encoding="utf-8"), what="the relay to log call_start"
+    )
     os.killpg(relay.pid, signal.SIGKILL)
     relay.wait(10)
 
@@ -336,11 +336,8 @@ def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
         code = main(argv)
         elapsed = time.monotonic() - started
     finally:
-        for _ in range(100):
-            if held.exists() and held.read_text():
-                os.kill(int(held.read_text()), signal.SIGKILL)
-                break
-            time.sleep(0.05)
+        wait_until(lambda: held.exists() and held.read_text(), 5.0, what="the held process to write its pid")
+        os.kill(int(held.read_text()), signal.SIGKILL)
 
     assert code == 0
     assert elapsed < 10
@@ -364,11 +361,11 @@ def test_a_relay_sent_sigterm_still_reads_the_server_s_stderr_to_its_end(tmp_pat
         start_new_session=True,
     )
     try:
-        for _ in range(200):
-            if paths.log.exists() and paths.log.read_text(encoding="utf-8"):
-                break
-            time.sleep(0.05)
-        time.sleep(0.5)  # the relay is waiting on its input
+        wait_until(
+            lambda: paths.log.exists() and paths.log.read_text(encoding="utf-8"),
+            what="the relay to log its start",
+        )
+        time.sleep(0.5)  # real time: nothing observable shows the relay has reached its read of stdin
         relay.send_signal(signal.SIGTERM)
         code = relay.wait(30)
     finally:
