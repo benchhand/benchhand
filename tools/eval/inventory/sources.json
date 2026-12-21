@@ -27552,8 +27552,8 @@
         "file": "specs/016-build-kernel-interface/spec.md",
         "line": 259,
         "ref": "FR-021",
-        "text_sha256": "0bfa13a5e5679fa0151e4050c5b2d12a8678820ae160e1cb297e25a3a8297638",
-        "text": "**FR-021**: The build MUST write a product file and a scene file for each exported model, an assembly or a single part. GLB files MUST hold the same occurrences. Both follow spec 006 FR-034 to FR-047 and FR-052, and the assembly request of FR-058 writes them. (Source: IR-227; constitution VII; bead `bhn-cpd`.)",
+        "text_sha256": "57f988685ea52c904ae1b163e043ac22a004c73ac926d9600a4856dd9b72b65f",
+        "text": "**FR-021**: The build MUST write a product file and a scene file for each exported model, an assembly or a single part. GLB files MUST hold the same occurrences. The assembly request of FR-058 writes them, and it carries the occurrences and the groups that hold them, nothing else. Both files therefore follow spec 006 FR-034 to FR-040 and FR-042, FR-041's product, `[Context]` and `[Tooling]`, FR-047's part body, `[Made]`, `[Purchased]`, `[Context]` and `[Tooling]`, and FR-045, FR-046 and FR-052 for the definitions, occurrences and groups they hold. The request has no representation for the rest of 006 FR-041 to FR-047, so this spec writes none of it, and its owner adds it to the request, with a minor version of the protocol, when its producer lands. A receiver drops a member it doesn't know (spec 010 FR-009), so that owner also makes the host refuse to send the new content to a provider whose protocol version predates it: - FR-041's `[Joints]`, one marker per joint, and `[Poses]`: capability `motion-analysis`; - FR-041's and FR-047's `[Envelopes]` and `[Findings]`, with the overlap solids, the blocked access points and FR-043's naming: list item 31, checks (capabilities `check-orchestration` and `motion-analysis`); - `[Construction]`: no owner is named yet; - FR-044's saved views with clipping planes (sections, cut-throughs and slices), the exploded and kit views, and FR-047's saved section views: list item 35, renders and drawings; PMI stays a trial (A-7); - FR-052's stable ids for the items of `[Joints]`, `[Poses]`, `[Envelopes]` and `[Findings]`, with those items. An export MUST NOT claim content it doesn't write: neither file holds an empty group, a marker or a view in place of a left-out item, and the result lists only the files written. (Source: IR-227; constitution VII; bead `bhn-cpd`; spec 006 sync-conflicts, bead `bhn-ktmb.speckit.implement.3`.)",
         "spec": "016"
       },
       "report_only": false
@@ -27563,7 +27563,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 260,
+        "line": 267,
         "ref": "FR-022",
         "text_sha256": "fff0c7119d32e0a972ca917f421167635a9e7a59d155f35ea53f80e9fae98fdc",
         "text": "**FR-022**: Each STEP MUST be AP242, with each part's product name read back as the record names it. (Source: constitution VII; prototype \"ap242 header and product names read back\".)",
@@ -27576,7 +27576,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 261,
+        "line": 268,
         "ref": "FR-023",
         "text_sha256": "e88d61b0650d3f1cd340d184d1b44861141ec9bda6300431d4a4aef841e52a91",
         "text": "**FR-023**: Each part's GLB MUST hold one glTF primitive per B-rep face, plus an edge layer, and every node's mesh MUST exist with at least one primitive. (Source: CAD D-21; IR-158.)",
@@ -27589,7 +27589,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 262,
+        "line": 269,
         "ref": "FR-024",
         "text_sha256": "a4f04a9e40df6ef72d779506a4de24605f0983cb8dc1ea04bfaedf71835dd95b",
         "text": "**FR-024**: As a build-time read-back, the build MUST check that each GLB depicts the STEP shape it is placed for. An agreement that abstains MUST be UNKNOWN, never a pass. `agree` lets the part pass. `disagree` MUST fail the part with `kernel.glb_disagrees`, so nothing is staged. `unknown` passes the part with a `kernel.agreement_unknown` finding and records `unknown` in its `PartBuildRecord`; the part stages, and no later consumer MAY credit it as agreement. The result measures the build and judges nothing in the record. (Source: prototype `test_agreement.py`; constitution V; owner, 2026-12-03, Q1; critique C4.)",
@@ -27602,7 +27602,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 263,
+        "line": 270,
         "ref": "FR-025",
         "text_sha256": "a34db27d8a9ea65c3b21516ff5a6836262cca8deed29e5f60c4f5d4c72fd8703",
         "text": "**FR-025**: As a build-time read-back, a made part with an invalid shape, or with more or fewer solids than its record declares, MUST fail the build, so no version is sealed from it. (Source: prototype \"an invalid made part blocks the version\"; owner, 2026-12-03, Q1.)",
@@ -27615,7 +27615,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 264,
+        "line": 271,
         "ref": "FR-026",
         "text_sha256": "10e0947d8907e0f939fbe1eb4f4981216e397b82e66d2639644b424a558209ae",
         "text": "**FR-026**: A part whose record declares a different manufacturing state MUST build that state from the hook that `model.py` declares. The part MUST be refused when the hook or its declaration is missing, or when the volume drift passes the declared tolerance. (Source: `contracts/record/part.tsp` `manufacture`; prototype \"a hook needs its declaration\".)",
@@ -27628,7 +27628,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 265,
+        "line": 272,
         "ref": "FR-027",
         "text_sha256": "82321c92c5c257e94723ef5840cca4f311778afefef0afad4c0da77f6cea9b3e",
         "text": "**FR-027**: The build MUST pass the pinned font to every hook it runs, manufacturing-state hooks included. Text with no font path MUST be refused, and no system font MAY be used. A hosted build passes the record's pinned font as a path and its sha256 (FR-070); a standalone model passes its font path to the SDK itself. A font that is unreadable, differs from its hash or doesn't load in the kernel MUST be refused with `kernel.font_unusable`. (Source: IR-124; prototype font tests; security review S6.)",
@@ -27641,7 +27641,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 266,
+        "line": 273,
         "ref": "FR-028",
         "text_sha256": "f000ab2dc85faca910ab63b02a75749915919e2085e62075aaba6f2a98b3c406",
         "text": "**FR-028**: The build MUST compare a part's `PARAMS` defaults with the record's parameter specs, read through spec 005's record service, and report each mismatch. (Source: spec 005 A-14, FR-068.)",
@@ -27654,7 +27654,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 267,
+        "line": 274,
         "ref": "FR-029",
         "text_sha256": "6d4e9e7133a11f7641591e4da08b36c562081078bda1d33f1c18155fc2b91327",
         "text": "**FR-029**: Text from the record that reaches a STEP, GLB or 3MF, such as names and labels, MUST be written as data, encoded for each format. (Source: spec 006 FR-056; prototype \"a name and material with markup are escaped\".)",
@@ -27667,7 +27667,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 271,
+        "line": 278,
         "ref": "FR-030",
         "text_sha256": "1686d66f6bba48e61e637dc6ab9eb8700baae525223ce65d8a9e871f2e2652ac",
         "text": "**FR-030**: `model.export` MUST take a built version and return an STL and a 3MF per part, each with its sha256, as a spec 011 descriptor. (Source: capability `model-export`; ADR-0007.)",
@@ -27680,7 +27680,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 272,
+        "line": 279,
         "ref": "FR-031",
         "text_sha256": "6bd2b8125be2849ab44d25a2d8190a629bf8e3b0f705a1703c263e78c327dc3f",
         "text": "**FR-031**: The 3MF writer MUST be written fresh in the kernel provider, with the prototype's writer and tests as the oracle. It MUST write: - its entries in a fixed order with fixed dates; - the core spec in millimetres, with one object per build item; - floats with six decimals and no negative zero; - the colour and material from the record. Two writes of one mesh MUST be byte-identical, and every XML part MUST validate against the 3MF Consortium schemas. (Source: CAD D-42; prototype `test_threemf.py`.)",
@@ -27693,7 +27693,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 279,
+        "line": 286,
         "ref": "FR-032",
         "text_sha256": "c21b34175a9469eb20e18921d25338adf7507c29cdcdcabcd74a4b9386d7b256",
         "text": "**FR-032**: A colour or material change MUST stale only that part's 3MF, and a finish change MUST NOT. (Source: prototype `test_threemf.py`.)",
@@ -27706,7 +27706,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 280,
+        "line": 287,
         "ref": "FR-033",
         "text_sha256": "2b8aade4776c6007c4577725bc698d29df74860939cf43d2bb4d0dc339747a8b",
         "text": "**FR-033**: The export check MUST fail a mesh that is open, wound inward or cracked, by the condition it breaks, and MUST confirm that the 3MF and the STL hold the same triangles. (Source: prototype `test_threemf.py`, \"a cracked STL fails check\".)",
@@ -27719,7 +27719,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 284,
+        "line": 291,
         "ref": "FR-034",
         "text_sha256": "1ae4fb583b82d6e0c16704ed8bd03b671f95f089ebee2a1965aabf1c8710b5a8",
         "text": "**FR-034**: The inspect hook MUST offer measure, section, mass properties, interference and a static inspection of a built version, each exact from a kernel call, behind the tools `model.measure`, `model.section`, `model.mass_props`, `model.interference` and `model.inspect`. Each MUST be a read tool and MUST write nothing to the record. No inspect operation MAY give a verdict over the record. `model.check` and those verdicts belong to list item 31. (Source: capability `model-inspect`, CAD D-21, IR-197 and IR-201. Owner, 2026-12-03, Q1.)",
@@ -27732,7 +27732,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 285,
+        "line": 292,
         "ref": "FR-035",
         "text_sha256": "9846aa1dd35eaabb67d7fd111ee3434d489e948286d7fab9bf62dcb90f435613",
         "text": "**FR-035**: `model.inspect` MUST also query a STEP file that isn't a part of the record, in the provider's pinned environment. The query MUST name its selectors: the file's faces, its bounds, or a distance between two targets, each a face index or a point in millimetres. A malformed query MUST give one named finding. (Source: IR-197; critique C5.)",
@@ -27745,7 +27745,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 286,
+        "line": 293,
         "ref": "FR-036",
         "text_sha256": "25c0cb0655dcdf14b9b85200f07e8ee57512f9d82f5ab7cb1fa6d6eafd4f4578",
         "text": "**FR-036**: OCCT's strict Boolean argument check MUST be an inspect report, never a gate. (Source: CAD D-47.)",
@@ -27758,7 +27758,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 287,
+        "line": 294,
         "ref": "FR-037",
         "text_sha256": "e6941abca6139c6b9accd03384fb65624b421bd095318c5f3fde566266786155",
         "text": "**FR-037**: Each inspection MUST measure each read-back shape once, and MUST read its version's shapes and declarations from the version snapshot, not the working record, through the host's resolution of FR-065. (Source: prototype \"check measures each read back shape once\", \"check reads declarations from the version snapshot\".)",
@@ -27771,7 +27771,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 288,
+        "line": 295,
         "ref": "FR-038",
         "text_sha256": "7683304adb8d3e843dc47e224bde9816b8dc0501a7ec355e7c6c8d34565f0079",
         "text": "**FR-038**: The static inspection of a part whose process has no checks MUST return the part's measurements, with no process check and a not-applicable reason. Whether that satisfies an obligation is list item 31's verdict. (Source: IR-118; owner, 2026-12-03, Q1.)",
@@ -27784,7 +27784,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 292,
+        "line": 299,
         "ref": "FR-039",
         "text_sha256": "584549f01e6918e7585e58223d9ff7afcb425246cf16bc90bfbff9a4d3a88db6",
         "text": "**FR-039**: `model.diff` MUST compare two versions part by part, as an operation on the `kernel/inspect` hook. A part whose STEP data sections hash equal MUST count as unchanged without a geometry comparison. A changed part MUST give its shared, A-only and B-only volumes, by an exact partition. (Source: capability `model-diff`; edit-loop Q6; prototype `test_safe_edits.py` diff cases; owner, 2026-12-03, Q3.)",
@@ -27797,7 +27797,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 293,
+        "line": 300,
         "ref": "FR-040",
         "text_sha256": "b158fc2f2bfc5519d301eda36c99d6d9b286a9d22a42388c0785db9e460fca5f",
         "text": "**FR-040**: The exact partition MUST run under one budget, the smaller of the limit `kernel.diff_time_budget_s` and the host's effective deadline for the request (spec 010 FR-019) less the limit `kernel.diff_reply_headroom_s`. A part the budget doesn't reach MUST be compared by a fallback labelled approximate, within FR-067's fixed caps, or reported unknown, never unchanged. An exact operation that is still running when the budget runs out MUST be stopped, and its part reported unknown. Every row completed before the budget ran out MUST be kept in the result, and the provider MUST reply before the host's deadline. (Source: CAD D-1 B17a; capability `model-diff`; spec 010 FR-019; lead rulings on plan review rounds 1 and 2, 2026-12-03.)",
@@ -27810,7 +27810,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 294,
+        "line": 301,
         "ref": "FR-041",
         "text_sha256": "1ddffedb6b133a68d50f560232f7ad268cea96a9d1b0a71fe43a110d6faf2300",
         "text": "**FR-041**: A successful diff MUST return status ok and no verdict. A failure on one part MUST be an error row for that part, and the diff MUST continue. Each row MUST take one of the combinations that data-model.md lists for `DiffRow`. A `changed` row carries its three volumes, an `unknown` row its reason and no volumes, and an `error` row its message. `complete` MUST be false when any row is `approximate`, `unknown` or `error`. The result holds a row for every part, unchanged ones included. (Source: IR-201; prototype \"diff reports any failure as an error row and keeps going\"; critique C6.)",
@@ -27823,7 +27823,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 295,
+        "line": 302,
         "ref": "FR-042",
         "text_sha256": "1f108dc523cc9da5f32952e0c7a71d03b78142717394431df41b82fbe13f7247",
         "text": "**FR-042**: This spec MUST publish the version-diff result as its own contract in `contracts/`, and list item 30's edit loop MUST be able to reuse it unchanged. (Source: capability `model-diff`; capability `edit-loop`; owner, 2026-12-03, Q3.)",
@@ -27836,7 +27836,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 299,
+        "line": 306,
         "ref": "FR-043",
         "text_sha256": "bdf94d27cb7e46fc678dfce720b26ae172d29a7268d86b2cdb1dd69acb18ff34",
         "text": "**FR-043**: `benchhand-sdk` MUST offer `safe_cut`, `safe_fuse` and an intersection, holes, fillets, components and fonts, with stable imports, and MUST import without loading a kernel. The generators that emit `model.py` fragments aren't part of the SDK this spec specs: list item 33 owns them, and list item 34 owns the sheet flanges. (Source: plan §12; capability `part-sdk`; prototype `test_safe_edits.py`; owner, 2026-12-03, Q2.)",
@@ -27849,7 +27849,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 300,
+        "line": 307,
         "ref": "FR-044",
         "text_sha256": "d297500f25f3f3c4cd9fd8baa3dba8850ec98680da0fab60fe7e343508b5b26d",
         "text": "**FR-044**: Each safe edit MUST check its inputs and its result: - it MUST refuse a null, invalid, inside-out or solid-less input before any Boolean, and name the first bad input in argument order; - it MUST refuse an empty or invalid result; - it MUST check the result's volume against the bounds of its operation. The slack is relative to the largest magnitude, with an absolute floor, so a small valid intersection of a large solid is kept. (Source: prototype `test_safe_edits.py`; IR-125.)",
@@ -27862,7 +27862,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 306,
+        "line": 313,
         "ref": "FR-045",
         "text_sha256": "4eff86066e256278789fdcbbf56eb17ddbafe713d41cedda56c4b8d08906e34c",
         "text": "**FR-045**: `safe_cut` MUST offer an opt-in guard that requires a change and checks the net removal against an expected value within a tolerance. `safe_fuse` MUST offer an opt-in guard that requires one solid, a change and a net gain within tolerance of an expected value. Unguarded calls keep the generic contract. (Source: RULE-43; CAD D-16; IR-231; beads `bhn-0ml`, `bhn-96l`.)",
@@ -27875,7 +27875,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 307,
+        "line": 314,
         "ref": "FR-046",
         "text_sha256": "18f5bdf92935a82db0ddf9114e8aac3ed448f40e9d822edd355d69188b9f7cbf",
         "text": "**FR-046**: A Boolean's kernel warnings MUST appear in the result or the error text, for diagnosis only. They MUST NOT decide acceptance, and the fuzzy tolerance MUST NOT change. (Source: IR-231; CAD D-1 B3; bead `bhn-a7y`.)",
@@ -27888,7 +27888,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 308,
+        "line": 315,
         "ref": "FR-047",
         "text_sha256": "abc0479d275f02967c9c4265e4320c19cac6faec76926aa947dfc883d57196da",
         "text": "**FR-047**: A refused functional fillet MUST fail with a finding and leave the model unchanged. A smaller radius MAY be used only for a fillet marked cosmetic, and that MUST be reported. (Source: IR-128; prototype `test_fillets.py`.)",
@@ -27901,7 +27901,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 309,
+        "line": 316,
         "ref": "FR-048",
         "text_sha256": "3e71c0c9686f25c0df9fab0e563fbff1bbf50ab8f0f952fe9e19f396809278c0",
         "text": "**FR-048**: The printed-thread helper MUST exist in the build123d environment only. It MUST take its included angle from the process profile, at least 92 degrees at a 45-degree overhang limit, and its radial allowance from a per-printer calibration. Its guard MUST always be on: one valid solid, with a net volume change within tolerance of the expected value. Its inputs are finite numbers in millimetres and degrees: the included angle from the process profile, the radial allowance from the printer calibration (0 or more), and the expected volume change and its tolerance (above 0). A missing calibration MUST be refused with `sdk.thread_calibration_missing` and an invalid value with `sdk.thread_input_invalid`, before any kernel call. (Source: CAD D-3, D-4, D-9, D-16; RULE-43; IR-024; security review S6.)",
@@ -27914,7 +27914,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 310,
+        "line": 317,
         "ref": "FR-049",
         "text_sha256": "0a8a5914028003e38fb65321c6b9a4bcdb52fe10925ef66f40fac7eed4c3c7ea",
         "text": "**FR-049**: The SDK's signatures MUST be listed by one read tool, and `sdk://describe` MUST be a resource over that tool. (Source: plan §12; spec 014 FR-030.)",
@@ -27927,7 +27927,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 311,
+        "line": 318,
         "ref": "FR-050",
         "text_sha256": "af7bc2aa59f9cd59bb8079064c5ac14e4a233b897236f737454773d12e4754af",
         "text": "**FR-050**: A build123d `model.py` MUST run standalone on build123d and `benchhand-sdk` alone, with no context that a runner supplies, and MUST refuse a parameter outside its spec 005 range. Its inline header MUST pin the exact `benchhand-sdk` version from PyPI, and no bundle MAY vendor a copy of the SDK. (Source: decision bead `bhn-hdy4`; owner, 2026-12-03, Q5.)",
@@ -27940,7 +27940,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 315,
+        "line": 322,
         "ref": "FR-051",
         "text_sha256": "d3c97c0520c5bd8907f66d628bff2c854c534f0a1745f7c2191960af6839131a",
         "text": "**FR-051**: Every limit this spec adds MUST be registered in spec 009's limit registry, with the name, default, minimum and ceiling below. Precedence is plain within the ceiling (ADR-0024, amendment). (Source: ADR-0024.) | Name | Default | Ceiling | Note | |---|---|---|---| | `kernel.build_workers` | 4 | 64 | Capped at use by the CPU count and the number of parts. An estimate. Plain precedence within the ceiling (ADR-0024, amendment). Ceiling 16 times the default (lead ruling, 2026-12-03). | | `kernel.diff_time_budget_s` | 30 | 480 | Estimate; bead `bhn-3muc.1` re-measures it. The budget in force is also capped by the host's effective deadline less the headroom below (FR-040). | | `kernel.diff_reply_headroom_s` | 5 | 80 | The time left between the diff budget's end and the host's deadline for the reply. An estimate. |",
@@ -27953,7 +27953,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 323,
+        "line": 330,
         "ref": "FR-052",
         "text_sha256": "5ae534126c186db5e7dea0095fbdc1d4b3dea1844cc491d6cb6f30684f752a2d",
         "text": "**FR-052**: This spec MUST NOT define a resident worker, the `warm` field or the fact cache. A kernel provider MAY declare `resident = true` only once list item 30 lands. (Source: spec 010 FR-064; capability `resident-kernels`.)",
@@ -27966,7 +27966,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 324,
+        "line": 331,
         "ref": "FR-053",
         "text_sha256": "dbd4d27ff632d7a1cfd5e20181a367a2621bbf92d5112215c79b7862f07fcd03",
         "text": "**FR-053**: The kernel tools MUST NOT validate arguments, check policy, write audit entries, build the provenance stamp or cache results themselves. Spec 011's chain does that. (Source: spec 011; spec 010 FR-070.)",
@@ -27979,7 +27979,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 325,
+        "line": 332,
         "ref": "FR-054",
         "text_sha256": "0687baa03e719db91cfd3e07f1a8df1046fd544aa1c8bde9ce5307cb91867808",
         "text": "**FR-054**: `benchhand-sdk` MUST be licensed MPL-2.0 and MUST be published to PyPI with each benchhand release, so that the version a standalone script pins can be installed. The publishing pipeline belongs to list item 42. (Source: owner, 2026-12-03, Q5 and its licence decision; decision bead `bhn-hdy4`.)",
@@ -27992,7 +27992,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 326,
+        "line": 333,
         "ref": "FR-055",
         "text_sha256": "35a04eca18e953710d849c8feeba60db242820e722d2abe68024424dc888db9c",
         "text": "**FR-055**: No kernel provider MAY write into the record, `.benchhand/staging/` or `.benchhand/sealed/`. It writes only under the request's `outDir`, and the server is the only writer of the staged build. (Source: owner, 2026-12-03, Q4; spec 010 FR-015; IR-189.)",
@@ -28005,7 +28005,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 327,
+        "line": 334,
         "ref": "FR-056",
         "text_sha256": "35a6da3522297ae62c3c94c3ebf740c18c22795042c5e95068ad47e30736382e",
         "text": "**FR-056**: Removed (ADR-0026). The worker's working directory is `outDir`. The write guard (the Python audit hook and the `kernel.write_refused` refusal) and its test are superseded: native code could always bypass the guard, and a model's stray write is an ordinary bug.",
@@ -28018,7 +28018,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 331,
+        "line": 338,
         "ref": "FR-057",
         "text_sha256": "5326e1f46022a9aab30c0d615db7036f6145f1f6f62979d1c3162f2d2cfefdcf",
         "text": "**FR-057**: A `model.build` MUST send one build request to each kernel provider that its parts need, and then one assembly request (FR-058). The build MUST be one spec 004 job, the parent build, which returns the build's one handle, whether the call waits for it or not (FR-016). Each request MUST run as its own child job, one request on one connection, as spec 010 FR-047 requires, and the parent MUST NOT send a second request on a child's connection. The parent's progress MUST aggregate the part progress of every child. Cancelling the parent MUST cancel every active child. The parent MUST write the staged build only after every child has finished, and MUST write nothing to staging when any child fails or is cancelled. No build writes staging outside its parent job. (Source: spec 010 FR-047, FR-048; spec 004 FR-033, FR-052, FR-056; spec 003 FR-022; lead rulings on plan review rounds 1 and 2, 2026-12-03.)",
@@ -28031,7 +28031,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 332,
+        "line": 339,
         "ref": "FR-058",
         "text_sha256": "cf9ea1bcc015a96986c60d239b071e6f851fd91d46a147401b1181e3c820ac4f",
         "text": "**FR-058**: After every part is built or reused, the build MUST write the product and scene files of FR-021 through one assembly request, which runs as its own child job of the parent build. The request MUST carry each tree, and the verified geometry of every part that a leaf names. That geometry is the part's STEP and GLB with their sha256, taken from the host's verified copies (spec 010 FR-015) or from the stored outputs that a reused part stands in with. The provider MUST hash the bytes it reads and use only those bytes (FR-070), and MUST fail the request on a mismatch. A tree MAY mix parts built by either kernel and parts reused from storage. The provider that assembles MUST be a fixed function of the set of kernels the record uses, so the same inputs give the same bytes. An assembly whose trees, geometry digests and assembling provider's environment key are unchanged MUST be reused like a part (FR-020), under the same eligibility rule as a part (FR-059). (Source: IR-227; spec 010 FR-015, FR-047; lead rulings on plan review rounds 1 and 2, 2026-12-03.)",
@@ -28044,7 +28044,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 333,
+        "line": 340,
         "ref": "FR-059",
         "text_sha256": "0e939367300e2dadaf0f2db8f4594c63ac4574c7274057e0452ae94d9a4398cd",
         "text": "**FR-059**: The runtime input of every reuse key, a part's and an assembly's, MUST be spec 010's environment key (010 FR-030) of the provider that builds or assembles, which the host gives before it starts that provider. Spec 010 owns the key's rule, and this spec MUST NOT compute a copy of it. Where the environment key names the provider's code as a distribution with its wheel sha256, that key covers the code. The reuse key MUST then leave out the code digest that a running provider reports in its `initialize` reply (010 FR-029). Where the environment key doesn't cover the provider's code, or the host can't give the key before the provider starts, a stored part or assembly MUST NOT stand in for a build unless a digest that the host verified itself covers that code. An absent digest, or one that only the provider reports, MUST never count as a match. (Source: spec 010 FR-029, FR-030; spec A-12; IR-185; lead rulings on plan review rounds 1 and 2, 2026-12-03.)",
@@ -28057,7 +28057,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 334,
+        "line": 341,
         "ref": "FR-060",
         "text_sha256": "dd0ddf787b635061d50cd755f44ade63fc04edb538c9e402343a6445440d3db1",
         "text": "**FR-060**: Each child job's input and result MUST have a generated internal contract in `contracts/`, with an internal descriptor per child kind. No MCP, debug or command-line surface MAY list or dispatch an internal descriptor: they live in a registry of their own that only the build coordinator's chain loads, so no surface's view holds them and a surface call that names one gets `chain.dispatch.unknown_tool`. Spec 011's descriptor contract is unchanged. A child's payload MUST name each artifact by part, role, sha256 and size, never by a path; the host keeps the verified copies for the coordinator, and `jobs.result` on a child is diagnostics only. Each child job MUST run through spec 011's chain with its private descriptor, so its result is a chain-finalised envelope whose payload is the child result contract, and `jobs.result` on a child's id returns that envelope. Only the parent job emits the public `model.build` result. (Source: spec 004 FR-049, FR-057; spec 011 FR-003, FR-023, FR-062; lead rulings on plan review rounds 2 and 3, 2026-12-03; security review S7.)",
@@ -28070,7 +28070,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 335,
+        "line": 342,
         "ref": "FR-061",
         "text_sha256": "7fbc748e4e3dd8afc1b27280523edf8b6e5bab7b706df206aed7aeff35d78a4d",
         "text": "**FR-061**: The parent kind `model/build` and the child kinds `kernel/build_parts` and `kernel/build_assemble` MUST be spec 004 own-tool kinds, each an additive member of `OwnToolJobKind`, as `version/seal` is. `jobs.start` therefore refuses each with `jobs.kind_requires_own_tool` before anything is journaled. Only the `model.build` body starts a parent, and only a running parent's coordinator starts its children, each with its generated argument contract. Before a child starts, the coordinator MUST check that its parent is running and owned by this server, that the child's stage matches its kind, and that its provider is one of the two kernel providers, and MUST refuse a mismatch with `kernel.build_job_mismatch` before anything is journaled. The server that starts a parent build MUST own it and its children, and only that server writes the build's staging folder. After a restart, the parent and each child MUST answer `interrupted`. Their staging folder MUST be removed by spec 004's rule for a folder with no `build.json`. The next action of each MUST be the parent's `model.build` call with its original arguments. (Source: spec 004 FR-032 to FR-035, FR-052, FR-054; spec 003 FR-022; lead ruling on plan review round 2, 2026-12-03; security review S7.)",
@@ -28083,7 +28083,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 336,
+        "line": 343,
         "ref": "FR-062",
         "text_sha256": "c0966d2c1ba0d1db1ef314557850def4578ffbd08ddabee8784683e264e3ece9",
         "text": "**FR-062**: A build MUST NOT wait for a job slot. When spec 004 refuses a child for its running-jobs limit (004 FR-055), the parent MUST cancel its other children, fail at once with that refusal, and write nothing to staging. The docs MUST state the most slots a build holds at once: one for the parent and one for each kernel that has parts to build, so three for a record that uses both kernels. (Source: spec 004 FR-055; lead ruling on plan review round 2, 2026-12-03.)",
@@ -28096,7 +28096,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 337,
+        "line": 344,
         "ref": "FR-063",
         "text_sha256": "2a7aa3a08399c715dee84e388d9660fee51a77984c751225aa240adb5900adb1",
         "text": "**FR-063**: The two kernel providers' code MUST ship as one package, `benchhand-kernel`, at `providers/kernel/` as a uv workspace member, with the manifests `kernel-cadquery` and `kernel-build123d` in that package. It MUST be licensed MPL-2.0 and published to PyPI with each benchhand release, and each manifest MUST pin it at that release's exact version. The publishing pipeline belongs to list item 42. (Source: owner decision D1, Inbox, 2026-12-03, one package per provider family.)",
@@ -28109,7 +28109,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 341,
+        "line": 348,
         "ref": "FR-064",
         "text_sha256": "ffdb7a86444722aa28fa0d9b750dd736e0c3595dcde63185665910586a5f9b80",
         "text": "**FR-064**: A build that fails or is cancelled MUST end its parent job `failed` or `cancelled`, and its finalised result MUST be an `error` envelope whose payload lists one row per requested part: `built`, `reused`, `failed` with its error, `cancelled` when its child was stopped, or `not_run` when no child reached it. Its first finding MUST be the first actionable one: the failed part's error with its file and line (FR-003), or spec 004's slot refusal (FR-062). The waiting call and `jobs.result` MUST return the same bytes. Nothing is staged, and a part that passed in a failed build is not stored. `BuildInput` MUST declare spec 004's optional idempotency key, and a re-run under that key after `failed`, `cancelled` or `interrupted` MUST start a fresh parent. This needs spec 011's finaliser to build the envelope from a failed job's typed output instead of discarding it (011 FR-062). (Source: critique C1.)",
@@ -28122,7 +28122,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 342,
+        "line": 349,
         "ref": "FR-065",
         "text_sha256": "6a75adfef554fbf2f266e9da14a6a2a03e8680f02fbc6e30d8693a947705ab62",
         "text": "**FR-065**: For `model.export`, the inspect tools and `model.diff`, the host MUST resolve the named version once per call, a sealed version from spec 003's snapshot or a staged build by its job id, and MUST send the provider that version's verified geometry as `PartGeometry` entries (FR-058) with only the record declarations the operation reads. A diff MUST send each compared part's two geometries. No provider resolves a version label. `model.export` MUST write nothing into the record, staging or `.benchhand/sealed/`: the server writes the verified STL and 3MF files under `.benchhand/exports/<version>/`, as machine data that no evidence credits. (Source: critique C5; owner question 1 of `analyze.md`.)",
@@ -28135,7 +28135,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 343,
+        "line": 350,
         "ref": "FR-066",
         "text_sha256": "9c09bb0930b28ddcb89bf4e5d9d34cf031490004806fe792b5591798e07627f6",
         "text": "**FR-066**: Each part MUST run with its own scratch folder, `outDir/scratch/<pn>/`, as the worker's working directory, apart from the folder its deliverables go to. The provider MUST remove each scratch folder before it replies, so no scratch file reaches spec 010's artifact check. Before a worker takes another part, it MUST restore its working directory, the SDK's report state and its standard streams, and a worker whose reset fails MUST be discarded. A worker's stdout and stderr MUST never reach the protocol stream. The provider drains them concurrently, keeps at most 64 KiB per part with each line cut at 4 KiB, and forwards them to the job log under the part number (FR-013). This contains ordinary mistakes and is not a sandbox (ADR-0026). (Source: security review S1.)",
@@ -28148,7 +28148,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 344,
+        "line": 351,
         "ref": "FR-067",
         "text_sha256": "81133062515279667bfad364f6980c32c092607330677ed092d34dd67c105bea",
         "text": "**FR-067**: One server MUST run at most a fixed number of kernel workers at once, across every kernel request of every job: the CPU count, at most 16. A request's `workers` value is a preference inside that bound. The host grants each request at least one worker and at most its value at dispatch, and a request that gets none waits in arrival order within its own deadline. Job admission stays fail-fast (FR-062). The diff's voxel fallback MUST run only inside the budget in force, on a grid of at most 2^24 cells per part, and a part whose fallback doesn't fit is `unknown` with the reason `budget`. ADR-0026 makes these caps fixed constants. (Source: security review S2.)",
@@ -28161,7 +28161,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 345,
+        "line": 352,
         "ref": "FR-068",
         "text_sha256": "f9b44c2fa31a0c720f027fd7f898427815ef3005c7c3a0852dd90339fac6f4b3",
         "text": "**FR-068**: Each kernel worker MUST lead its own process group, and the provider MUST hold a pipe whose end-of-file ends that group, as spec 015's job runner does (015 R8). On each exit path the provider MUST terminate the worker's group, wait at most 2 seconds, kill and join it, and close its pipes. The exit paths are a discard after a part, a crash, an operation's deadline and request cancellation. After a crash the part fails with `kernel.worker_died` and its queued siblings run on a replacement. After a deadline every row already returned is kept. Provider death and server shutdown end every worker through the pipe and spec 010's supervisor (010 FR-024). (Source: security review S3.)",
@@ -28174,7 +28174,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 346,
+        "line": 353,
         "ref": "FR-069",
         "text_sha256": "4241632a4bfdf0f6979920e14d1ce19ba57ff66399b7c9b84b4d38d6ad0400eb",
         "text": "**FR-069**: The host MUST generate every output destination of a kernel request under a fresh request output root before dispatch, and MUST refuse a destination outside that root, or one that two outputs share, before any provider writes. At the reply it MUST match each expected output, by part or model and by role, to exactly one verified artifact, and stage only that copy. It MUST refuse a reply whose advertised artifact sizes pass a fixed cap of 1 GiB per file or 4 GiB per request before it copies any of them. This follows the destination preflight of `cad-app/unfold`; no inode check is needed (ADR-0026). (Source: security review S4.)",
@@ -28187,7 +28187,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 347,
+        "line": 354,
         "ref": "FR-070",
         "text_sha256": "bf416f6ea4d94a87112d46895a745f70e8f17abd1dd3453d6b680281a53a858a",
         "text": "**FR-070**: A provider MUST read each input file that comes with a digest once, as a copy of at most 1 GiB, hash those bytes and use only them: stored geometry, an external STEP and the pinned font. Where a library needs a path, it MUST write the verified bytes into the request's scratch and pass that path. A missing, unreadable, non-regular, oversized or mismatched input MUST give its named finding: `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large` or `kernel.geometry_mismatch`. An external STEP's path passes spec 011's allowed-root and regular-file checks first (011 FR-065). (Source: security review S5.)",
@@ -28200,7 +28200,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 348,
+        "line": 355,
         "ref": "FR-071",
         "text_sha256": "1e8df1f78cf803623370f2f4637b82f4d685f59764f2f2b21fb83b659b1f8068",
         "text": "**FR-071**: A staged build MUST become complete at one publication point: spec 003's writer writes `build.json` under the project lock. The coordinator MUST check for an accepted cancel under that lock immediately before it writes `build.json`. A cancel accepted before then leaves no `build.json`, and the parent ends `cancelled`. Once `build.json` is written, the parent ends `succeeded`, and a later cancel MUST NOT claim it stopped the build. A server that dies after publication and before the job's final write leaves a complete staged build, which spec 004 keeps (004 FR-033, FR-035): the job answers `interrupted`, its next action stays the `model.build` re-run, and the staged build stays sealable. A disk error in the staging write MUST fail the parent and leave no `build.json`. (Source: security review S8.)",
@@ -28213,7 +28213,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 349,
+        "line": 356,
         "ref": "FR-072",
         "text_sha256": "a066656f3cba22634bbe82da3efff4b62489186f85616f4f92287a1aeaef32c5",
         "text": "**FR-072**: The host MUST read each part's inline header once, with no kernel, before it chooses a provider, and MUST refuse with `kernel.header_incompatible` a header whose Python or pins the chosen manifest's lock doesn't satisfy. The lock selects what runs, and the header declares what the part needs. A part that a benchhand tool scaffolds MUST get the build123d header (FR-010). A result's pins MUST come from the selected environment's resolved inputs, which spec 010's accessor returns apart from the key, never from the provider's reply, and the provenance stamp MUST be checked against them. (Source: critique C7.)",
@@ -28226,7 +28226,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 350,
+        "line": 357,
         "ref": "FR-073",
         "text_sha256": "c418ee921f128578d82463a0646a772fcac69532138c65081473d3a8c81b7172",
         "text": "**FR-073**: This spec MUST ship a small mixed-kernel AP242 fixture: a product file with one part from each kernel, with its expected hierarchy, product names and placements. Spec 015's compatibility suite owns its FreeCAD read-back, added by the first FreeCAD hook that reads a kernel STEP (015 FR-045). The kernel providers never depend on FreeCAD. (Source: critique C8.)",
@@ -28239,7 +28239,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 369,
+        "line": 376,
         "ref": "SC-001",
         "text_sha256": "6bac33db44939c667b0a34250628fc5c8fda1254dddf2320ffc5de516fc061d6",
         "text": "**SC-001**: Both kernel providers pass spec 010's conformance kit in CI, and every kernel message validates against the published schema in 100% of the contract tests.",
@@ -28252,7 +28252,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 370,
+        "line": 377,
         "ref": "SC-002",
         "text_sha256": "eb07ef3d36cc849c52639c411c02d5080010ebf3ee360c99e34f30c77edc9075",
         "text": "**SC-002**: Building the same inputs twice, cold with one worker and with four and then warm, gives byte-identical STEP and GLB files, part build records and `build.json` input and output maps in every tested case.",
@@ -28265,7 +28265,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 371,
+        "line": 378,
         "ref": "SC-003",
         "text_sha256": "e782f3831e4b1376f575dc3f570408fac6abe481845b96d3201d391db854f5a7",
         "text": "**SC-003**: A one-part change to a record rebuilds exactly one part.",
@@ -28278,7 +28278,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 372,
+        "line": 379,
         "ref": "SC-004",
         "text_sha256": "8c7f074c03bfd30b90acee54f07e8dfc2946ed1f25c67c340793cf1fd4f27e19",
         "text": "**SC-004**: For a synthetic assembly with a context part, a tool and a kit item, `product.step` and `scene.step` match spec 006's expected trees in every case tested.",
@@ -28291,7 +28291,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 373,
+        "line": 380,
         "ref": "SC-005",
         "text_sha256": "d8c4282aefd6e5102575bc63acc8f0e2d2298269e61233a175613e6cef3e2c42",
         "text": "**SC-005**: Every 3MF the writer produces validates against the 3MF Consortium schemas, and two writes of one mesh are byte-identical.",
@@ -28304,7 +28304,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 374,
+        "line": 381,
         "ref": "SC-006",
         "text_sha256": "e0bab974b0b3e04851cb700a5ec69a2dba699768f4681ce5be584836945396e9",
         "text": "**SC-006**: A STEP write leaves 0 banner bytes and 0 ANSI escapes on stderr.",
@@ -28317,7 +28317,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 375,
+        "line": 382,
         "ref": "SC-007",
         "text_sha256": "cca5735643bb2a20eed1f2a833b5f20c0bbedfa05fdb1dce13c02ebbc9a4c5bb",
         "text": "**SC-007**: Every wrong control cut and fuse of the prototype's study B1 and B2 cases fails its opt-in guard, and every unguarded call still passes.",
@@ -28330,7 +28330,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 376,
+        "line": 383,
         "ref": "SC-008",
         "text_sha256": "c984f448156706deb3654a542bb50d9824444612c2dc62633f86b1ad652984ce",
         "text": "**SC-008**: A diff of two versions that differ in one part returns status ok, no verdict, that one part as its only `changed` row and every other part `unchanged`, and a diff past its budget reports no unreached part as unchanged.",
@@ -28343,7 +28343,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 377,
+        "line": 384,
         "ref": "SC-009",
         "text_sha256": "63ac4bd6c651235fee2e7f47390a459447e620a7d734f1ad00145c3d6a4fa1bf",
         "text": "**SC-009**: A synthetic build123d part with its parameters file rebuilds in an environment with only build123d and the `benchhand-sdk` version its header pins, installed from the package index. Until PyPI publishing lands (Phase 7, list item 42), rc.9 shows it with the locally built wheel and with the candidate's prerelease wheel.",
@@ -28356,7 +28356,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/016-build-kernel-interface/spec.md",
-        "line": 378,
+        "line": 385,
         "ref": "SC-010",
         "text_sha256": "73330df4ab670b97169d97dec4e2b493e8bfdef79d89c9847a1151a470ab7176",
         "text": "**SC-010**: In every tested case, a build of a synthetic assembly that mixes parts from both kernels with parts reused from storage writes `product.step` and `scene.step` byte-identical to a cold build of the same inputs. A cancelled two-provider build leaves no file in staging.",
