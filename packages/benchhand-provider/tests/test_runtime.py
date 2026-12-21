@@ -972,6 +972,67 @@ def test_end_of_input_exits_within_a_second_while_a_hook_is_blocked(tmp_path: Pa
         process.popen.kill()
 
 
+def _hook_thread(request_id: int) -> threading.Thread:
+    (thread,) = [each for each in threading.enumerate() if each.name == f"hook-{request_id}"]
+    return thread
+
+
+def test_a_hook_that_answers_once_a_bare_exit_has_begun_sends_no_reply(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``exit`` without ``shutdown`` while two hooks are in flight. The reply queued before ``exit`` is still written,
+    though the writer was blocked when ``exit`` came. The hook that answers PASS after ``exit``, as one does while the
+    at-exit functions run, sends nothing, so the host fails its request with ``provider-exited`` (spec 010 FR-023)."""
+    import benchhand_provider.provider as runtime
+
+    provider, entered, release = Provider("exiting", "0"), threading.Event(), threading.Event()
+
+    @provider.hook("store", "put")
+    def put(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return _pass()
+
+    @provider.cli("waits")
+    def waits(params: Any, ctx: Context) -> HookResultBase:
+        entered.set()
+        release.wait(WAIT)
+        return _pass()
+
+    write, armed, held, flowing = (
+        runtime._Writer._write,
+        threading.Event(),
+        threading.Event(),
+        threading.Event(),
+    )
+
+    def holds(writer: Any, data: bytes) -> None:
+        if armed.is_set():
+            held.set()
+            flowing.wait(WAIT)
+        write(writer, data)
+
+    monkeypatch.setattr(runtime._Writer, "_write", holds)
+    wire = Wire(provider)
+    wire.ready()
+    armed.set()
+    wire.send(_call(2, tmp_path))
+    assert held.wait(WAIT)  # the reply to 2 is queued, not yet written
+    wire.send(_cli(3, tmp_path, "waits", []))
+    assert entered.wait(WAIT)
+    wire.send({"jsonrpc": "2.0", "method": "exit"})
+    _join(wire._serving, time.monotonic() + WAIT, "the provider didn't stop at exit")
+    hook = _hook_thread(3)
+    release.set()
+    _join(hook, time.monotonic() + WAIT, "the hook didn't return")
+    flowing.set()
+    wire._stop_writer(time.monotonic() + WAIT)
+    wire._stdout.close()
+    _join(wire._reading, time.monotonic() + WAIT, "the frame reader didn't stop")
+
+    frames = [wire.frames.get_nowait() for _ in range(wire.frames.qsize())]
+    assert [(frame.get("id"), "result" in frame) for frame in frames if "method" not in frame] == [(2, True)]
+    assert provider._calls == {}
+
+
 @pytest.mark.parametrize("raises", ["RuntimeError", "SystemExit", "KeyboardInterrupt"])
 @pytest.mark.parametrize("ending", ["end of input", "exit"])
 def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(
