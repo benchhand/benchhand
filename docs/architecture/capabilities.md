@@ -23,7 +23,7 @@ The general model of benchhand: each capability (a feature), the MCP tools and C
 | no phase | 4 | 0 | 0 | 4 | 0 | 0 | 0 | 4 |
 | **all** | **100** | 7 | 7 | 73 | 12 | 1 | 78 | 22 |
 
-MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (7 built, 15 planned, 13 proposed). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
+MCP tools: 114 (59 planned, 49 proposed, 6 dropped). CLI commands: 35 (6 built, 15 planned, 13 proposed, 1 dropped). Prototype commands: 73. Open questions: 14. Doc corrections: 2.
 
 ## Capabilities by phase
 
@@ -346,7 +346,6 @@ flowchart LR
   mcp_server -.-> result_envelope
   mcp_server -.-> contract_validation
   mcp_server -.-> guide_service
-  cli_app --> record_migrate
   project_session -.-> mcp_server
   project_session -.-> record_store
   env_doctor -.-> provider_environments
@@ -649,7 +648,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | Command | Capability | Status | Phase | MCP equivalent | Access | Role | Source |
 |---|---|---|---|---|---|---|---|
 | `benchhand version` | [cli-app](#cli-app) | built | P1 | – | read | admin | code: `packages/benchhand/src/benchhand/cli/app.py:64` |
-| `benchhand record migrate` | [record-migrate](#record-migrate) | built | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:79` |
+| `benchhand record migrate` | [record-migrate](#record-migrate) | dropped | P1 | – | write | admin | code: `packages/benchhand/src/benchhand/cli/app.py:20` |
 | `benchhand mcp` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --http` | [mcp-server](#mcp-server) | planned | P3 | – | write | launcher | plan: `docs/design-plan.md:246` |
 | `benchhand mcp --container` | [distribution](#distribution) | planned | no phase | – | write | launcher | plan: `docs/design-plan.md:10` |
@@ -1282,8 +1281,8 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`, `packages/benchhand/src/benchhand/cli/app.py:80`, `packages/benchhand/src/benchhand/flags.py:35`
-- Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330`
+- Note: The code is kept importable and unexposed (owner 2026-12-21, bhn-g4zs0): the CLI command and the record-migration flag are removed, and the evidence reader no longer upgrades sealed v2 snapshots in memory.
 
 ### evidence-assessment
 
@@ -1693,7 +1692,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### cli-app
 
-**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version`, `record migrate` and `config list|get|set`; Phase 3 adds the launcher and the other admin subcommands.
+**The benchhand CLI.** A thin Typer launcher and admin tool. On main it has `version`, `doctor`, `debug call` and `config list|get|set`; Phase 3 adds the launcher and the other admin subcommands.
 
 - Layer and container: cli, `containers.md:cli`
 - Phase and status: P3, partial, baseline
@@ -1701,10 +1700,10 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Contracts: –
 - MCP tools: –
 - CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
-- Depends on: [record-migrate](#record-migrate)
+- Depends on: –
 - ADRs: ADR-0001
 - Evidence: `packages/benchhand/src/benchhand/cli/app.py:21`
-- Note: Only version, doctor, record migrate, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
+- Note: Only version, doctor, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
 ### project-session
