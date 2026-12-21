@@ -7,11 +7,14 @@
 The `changes` job of ci.yml runs this on a pull request with the standard library only (the job has no uv). It prints
 one JSON object: `full`, the `paths` to hand to pytest, the shard count `splits`, and a `reason`.
 
-The packages form the layers that `[tool.importlinter]` enforces, lowest first: benchhand_contracts, then
-benchhand_provider, then benchhand_core, then benchhand. A change to a layer runs that layer's tests and the tests of
-every layer above it, because each imports the one below. Provider directories and the SDK stand alone. The tests
-under `tests/` and `tools/eval/tests` run every time: they check the repository as a whole (the committed contracts,
-catalogue, specs and docs). A change to a shared input runs everything; so does every event but a pull request.
+The selection names test directories, never changed files: a renamed or deleted test would not exist, and a test file
+can import a helper from another. A change to a package runs the test directories of that package and of every
+consumer in `DEPENDENTS`, which follows the import-linter layers (benchhand_contracts, then benchhand_provider, then
+benchhand_core, then benchhand) and the other imports between the test suites. The tests under `tests/` and
+`tools/eval/tests` run every time: they check the repository as a whole (the committed contracts, catalogue, specs
+and docs). A path this table does not know runs everything, so a new directory is safe until someone lists it. Only
+the paths in `INDEPENDENT` select nothing beyond those always-run tests. Every event but a pull request runs everything
+too (ci.yml).
 """
 
 from __future__ import annotations
@@ -23,61 +26,59 @@ import re
 import sys
 from pathlib import Path
 
-# Lowest layer first; a change to one runs its tests and those of every later one.
-LAYERS = ("benchhand-contracts", "benchhand-provider", "benchhand-core", "benchhand")
-# Stand-alone test directories: a change under the key runs the value.
-STANDALONE = {
-    "packages/benchhand-sdk/": "packages/benchhand-sdk/tests",
-    "providers/freecad/": "providers/freecad/tests",
-    "providers/kernel/": "providers/kernel/tests/unit",
-    "tools/eval/": "tools/eval/tests",
+# A change under the key runs these test directories (and, through `ALWAYS`, the two directories below). A change to
+# the contracts package runs everything: every other package imports it.
+DEPENDENTS: dict[str, tuple[str, ...]] = {
+    "packages/benchhand-provider/": (
+        "packages/benchhand-provider/tests",
+        "packages/benchhand-core/tests",
+        "packages/benchhand/tests",
+        "providers/freecad/tests",
+    ),
+    # providers/freecad/tests/test_runtime_report.py compares its constants with core's.
+    "packages/benchhand-core/": (
+        "packages/benchhand-core/tests",
+        "packages/benchhand/tests",
+        "providers/freecad/tests",
+    ),
+    "packages/benchhand/": ("packages/benchhand/tests",),
+    # packages/benchhand-core/tests/api/test_model_tools.py exercises the SDK's `describe`.
+    "packages/benchhand-sdk/": (
+        "packages/benchhand-sdk/tests",
+        "packages/benchhand-core/tests",
+        "packages/benchhand/tests",
+    ),
+    "providers/freecad/": ("providers/freecad/tests",),
+    "providers/kernel/": ("providers/kernel/tests/unit",),
+    "providers/sheet-flatmat/": (),
+    "tools/eval/": ("tools/eval/tests",),
 }
 # Every test run checks the repository as a whole, so these always run.
 ALWAYS = ("tests", "tools/eval/tests")
-# A change to one of these can break any test, so it runs the full suite.
-SHARED = re.compile(
-    r"^(\.github/|contracts/|justfile$|uv\.lock$|pyproject\.toml$|mise\.(toml|lock)$|\.pre-commit-config\.yaml$"
-    r"|tools/pytest_env/|tools/ci/|tests/\.test_durations$|(.*/)?conftest\.py$)"
+# A change here selects no test directory beyond `ALWAYS`: nothing in a package's tests reads it.
+INDEPENDENT = re.compile(
+    r"^(docs/|reference/|research/|site/|ui/|specs/|LICENSES/|.*\.md$|tests/(?!fixtures/).+\.py$)"
 )
 # Recorded seconds of tests per shard, so a small selection takes fewer shards than the full suite's six.
 SECONDS_PER_SHARD = 900
-# A path that reaches a runner's command line has no space or shell character; any other changed test file runs its
-# package's whole test directory instead.
-SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 MAX_SPLITS = 6
-
-
-def is_test_file(path: str) -> bool:
-    return (
-        "/tests/" in path
-        and Path(path).name.startswith("test_")
-        and path.endswith(".py")
-        and bool(SAFE_PATH.match(path))
-    )
-
-
-def layer_paths(name: str) -> list[str]:
-    """The test directories of `name` and of every layer above it."""
-    return [f"packages/{layer}/tests" for layer in LAYERS[LAYERS.index(name) :]]
+# A conftest.py can change any test in its tree, and tests/fixtures feed tests in the packages, so both run everything.
+FULL_REASON = "{path} has no entry in tools/ci/affected.py, or is a shared input"
 
 
 def select(changed: list[str]) -> tuple[bool, list[str], str]:
     """(full, paths, reason) for the changed files, relative to the repository root."""
     paths: set[str] = set(ALWAYS)
     for path in changed:
-        if SHARED.match(path):
-            return True, [], f"{path} is a shared input"
-        package = re.match(r"^packages/([^/]+)/", path)
-        if package and package.group(1) in LAYERS:
-            if is_test_file(path):
-                # A changed test runs itself; a helper, fixture or conftest runs its package's tests.
-                paths.add(path)
-            else:
-                paths.update(layer_paths(package.group(1)))
-            continue
-        for prefix, tests in STANDALONE.items():
+        if path.endswith("conftest.py") or path.startswith("tests/fixtures/"):
+            return True, [], FULL_REASON.format(path=path)
+        for prefix, tests in DEPENDENTS.items():
             if path.startswith(prefix):
-                paths.add(path if is_test_file(path) else tests)
+                paths.update(tests)
+                break
+        else:
+            if not INDEPENDENT.match(path):
+                return True, [], FULL_REASON.format(path=path)
     return False, sorted(paths), f"{len(changed)} changed files"
 
 
@@ -106,7 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         raw = sys.stdin.buffer.read() if args.changed == "-" else Path(args.changed).read_bytes()
     except OSError as error:
         parser.error(f"cannot read the changed files: {error}")
-    changed = [p for p in raw.decode("utf-8").split("\0") if p]
+    changed = [p for p in raw.decode("utf-8", "surrogateescape").split("\0") if p]
     full, paths, reason = select(changed)
     durations = json.loads(args.durations.read_text(encoding="utf-8")) if args.durations.exists() else {}
     splits = MAX_SPLITS if full or not durations else splits_for(paths, durations)

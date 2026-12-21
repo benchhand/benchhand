@@ -359,6 +359,17 @@ def test_the_fast_gate_checks_the_fast_jobs_only_and_the_stages_cover_every_plan
     assert {job for job, stage in stages.items() if stage == "slow"} == set(GATED) - FAST
 
 
+def test_the_final_gate_needs_every_planned_job_and_the_retry_follows_the_first_run_shards(
+    tmp_path: Path,
+) -> None:
+    plan = json.loads(run_plan(tmp_path, "merge_group")["plan"])
+
+    assert set(JOBS["ci-gate"]["needs"]) == set(plan) | {"changes", "fast-gate"}
+    assert "test-shard" in JOBS["test-retry-plan"]["needs"]
+    assert "test-shard" in JOBS["tests"]["needs"]
+    assert not {"test-shard-mq", "fuzz-mq"} & set(JOBS)
+
+
 def run_check_gate(gate: str) -> subprocess.CompletedProcess[str]:
     step = next(s for s in JOBS["check"]["steps"] if s.get("name") == "The shared ci-gate passed")
     assert step["env"] == {"GATE": "${{ needs.ci-gate.result }}"}
