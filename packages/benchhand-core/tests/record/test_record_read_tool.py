@@ -40,6 +40,8 @@ from recheck_support import FLAGS_FILE
 PRODUCT = "schema_version: 3\r\ntitle: Desk lamp\n# kept as written\n"
 PART = "pn: LMP-0001\ntitle: Arm\n"
 SECRET = "token: not-for-the-record\n"
+PATH_OUTSIDE = "record.path_outside"
+LINKED = "design/ is a link, not the record's folder, so nothing is read through it"
 CONTRACT_BASE = "https://benchhand.github.io/benchhand/contracts/record/read.schema.json"
 
 
@@ -206,6 +208,20 @@ def test_a_link_that_leads_out_of_design_is_an_error_and_is_never_read(root: Pat
         ("record.path_outside", "design/escape.yaml", "leads out of design/ through a link, so it isn't read")
     ]
     assert "payload" not in shown(result)
+    assert "not-for-the-record" not in json.dumps(shown(result))
+
+
+def test_a_design_folder_that_is_a_link_out_of_the_project_is_never_read(tmp_path: Path) -> None:
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    (outside / "product.yaml").write_bytes(SECRET.encode())
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "design").symlink_to(outside, target_is_directory=True)
+
+    result = call(project.resolve(), {"path": "design/product.yaml"})
+
+    assert [(f.code, f.message) for f in result.findings] == [(PATH_OUTSIDE, LINKED)]
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 

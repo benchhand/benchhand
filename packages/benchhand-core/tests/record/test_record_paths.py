@@ -2,14 +2,18 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""A link whose target stays inside the project reads, in the record reader and in migrate's validation copy (spec 006
-verify review, bhn-mol-592.9)."""
+"""The record reader resolves each record path inside the project before it lists or opens it (spec 006 verify
+review, bhn-mol-592.9): a linked assembly.yaml or part folder whose target lies outside the project is refused with
+`record.path_refused` and its target never read or listed, and a link whose target stays inside reads. Migrate's
+validation copy copies a link inside the project as its file."""
 
 from __future__ import annotations
 
 import shutil
 from pathlib import Path
 
+import pytest
+from benchhand_core.record import store
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from benchhand_core.record.store import read_record
 
@@ -26,6 +30,42 @@ def _refusals(root: Path) -> list[tuple[str, str]]:
     return [
         (error.code, error.path) for error in read_record(root).errors if error.code == "record.path_refused"
     ]
+
+
+@pytest.fixture
+def opened(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """Every file the record reader opens, by the path it passes to `read_regular`."""
+    seen: list[Path] = []
+    real = store.read_regular
+
+    def spy(path: Path, cap: int) -> bytes:
+        seen.append(path)
+        return real(path, cap)
+
+    monkeypatch.setattr(store, "read_regular", spy)
+    return seen
+
+
+def test_a_linked_assembly_yaml_outside_the_project_is_refused_unread(
+    lamp_arm: Path, tmp_path: Path, opened: list[Path]
+) -> None:
+    outside = tmp_path / "elsewhere.yaml"
+    _relink(lamp_arm / "design" / "assembly.yaml", outside)
+    read = read_record(lamp_arm)
+    assert _refusals(lamp_arm) == [("record.path_refused", "design/assembly.yaml")]
+    assert read.assembly is None
+    assert outside.resolve() not in [path.resolve() for path in opened]
+
+
+def test_a_linked_part_folder_outside_the_project_is_refused_before_it_is_listed(
+    lamp_arm: Path, tmp_path: Path, opened: list[Path]
+) -> None:
+    outside = tmp_path / "LMP-0004"
+    _relink(lamp_arm / "design" / "parts" / "LMP-0004", outside)
+    read = read_record(lamp_arm)
+    assert _refusals(lamp_arm) == [("record.path_refused", "design/parts/LMP-0004")]
+    assert "LMP-0004" not in read.parts
+    assert not [path for path in opened if path.resolve().is_relative_to(outside.resolve())]
 
 
 def test_links_whose_targets_stay_inside_the_project_still_read(lamp_arm: Path) -> None:
