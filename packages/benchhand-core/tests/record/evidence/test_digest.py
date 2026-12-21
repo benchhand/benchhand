@@ -117,7 +117,7 @@ def test_lamp_arm_acceptance_inventory_matches_the_prototype_with_legacy_record(
     lamp_arm_acceptance.412b5d9.json was captured from the prototype at 412b5d9, against a copy of the
     read-only snapshot. In a `mktemp -d` directory D:
 
-        cp -R <snapshot of benchhand/benchhand at 412b5d9> D/proto
+        cp -R <snapshot of benchhand/benchhand-legacy at 412b5d9> D/proto
         find D/proto -exec chmod u+w {} +
         PYTHONPATH=packages/benchhand-core/tests uv run python -m record.evidence.digest_case D/case
         cd D/proto/skills/cad-record/scripts

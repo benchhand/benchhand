@@ -93,7 +93,7 @@ flowchart LR
 
 ```mermaid
 flowchart TB
-  repo["benchhand-next/"]:::ext
+  repo["benchhand/"]:::ext
   subgraph code["Code and contracts"]
     direction TB
     packagesDir["packages/<br/>benchhand, benchhand-contracts, benchhand-core,<br/>benchhand-provider, benchhand-sdk"]:::impl
