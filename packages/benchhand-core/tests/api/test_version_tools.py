@@ -785,18 +785,12 @@ def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refus
     }
 
 
-def test_with_the_record_migration_flag_a_prototype_only_project_lists_its_parts(tmp_path: Path) -> None:
+def test_a_prototype_only_project_reads_nothing_under_hw(tmp_path: Path) -> None:
+    """The record-migration flag that read the prototype's sealed history under hw/ is removed (owner, 2026-12-21):
+    a project with hw/ and no design/ has no sealed version for version.parts to list."""
     root = tmp_path / "project"
     shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
-    manifest = root / "hw/versions/v1/manifest.json"
 
-    shown = call(root, PARTS, flags=("record-migration",))
-    unflagged = call(root, PARTS)
+    shown = call(root, PARTS)
 
-    wire = shown.to_wire()
-    assert shown.status is EnvelopeStatus.ok
-    assert (wire["payload"]["version"], wire["payload"]["path"]) == ("v1", "hw/versions/v1")
-    assert [part["pn"] for part in wire["payload"]["parts"]] == ["FXT-0001"]
-    assert stamped_inputs(wire)["hw/versions/v1/manifest.json"] == sha(manifest.read_bytes())
-    conforms(PARTS, wire)
-    assert unflagged.status is EnvelopeStatus.error
+    assert shown.status is EnvelopeStatus.error

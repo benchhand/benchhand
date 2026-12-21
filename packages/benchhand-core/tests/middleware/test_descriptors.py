@@ -30,7 +30,7 @@ from benchhand_contracts.models.tool.descriptor_schema import (
 )
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
 
-FLAGS = frozenset({"record-migration"})
+FLAGS = frozenset({"flow-migration"})
 REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
@@ -86,7 +86,7 @@ def test_a_valid_read_write_and_admin_descriptor_pass() -> None:
     tools = (
         declared("flow.guide"),
         declared("record.write", Access.write, stage_gate_class=StageGateClass.seal, idempotency_key="part"),
-        declared("policy.set", Access.admin, flag="record-migration"),
+        declared("policy.set", Access.admin, flag="flow-migration"),
     )
     assert check_descriptors(tools, FLAGS) == []
 
@@ -159,8 +159,8 @@ def test_every_failure_of_a_tool_is_reported_and_points_at_its_source() -> None:
 
 def test_defined_flags_reads_the_keys_of_flags_yaml() -> None:
     flags = defined_flags(REPO_ROOT / "packages/benchhand/src/benchhand/flags.yaml")
-    assert "record-migration" in flags
-    assert check_descriptors([declared(flag="record-migration")], flags) == []
+    assert "flow-migration" in flags
+    assert check_descriptors([declared(flag="flow-migration")], flags) == []
 
 
 def _separate_copy(tool: DeclaredTool, monkeypatch: pytest.MonkeyPatch) -> DeclaredTool:

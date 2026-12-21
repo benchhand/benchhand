@@ -106,7 +106,7 @@ class CallFacts:
     """What the chain knows of a call that no step decides: when it began (``time.monotonic``, read before
     dispatch), whether dispatch refused it (FR-064), the job whose final result this pass finalises, which
     only the finaliser sets (FR-043, FR-062), and the flags the edge turned on for the run, which a body reads
-    for a choice a flag makes, such as ``record-migration``'s reading of the prototype's history. The audit entry
+    for a choice a flag makes, such as ``kernel-tools``' registering of the model tools. The audit entry
     reads them."""
 
     started: float = field(default_factory=time.monotonic)

@@ -32,7 +32,7 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 
 | Candidate | Gate | Phase summary | Acceptance |
 |---|---|---|---|
-| rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off |
+| rc.1 | Phases 0 and 1, approved on 2026-11-27, as built by this pipeline | `docs/phases/phase-0-1.md` | `rc1`: the installed wheels report their version, migrate the reference lamp-arm record and validate it, and `benchhand record migrate` exits 1 with `feature.disabled` while its flag is off. *Amended 2026-12-21 (bhn-g4zs0): `record migrate` and its flag are removed from the CLI, so that last clause is historical: the tag `rc1` tested it, and its case in `tests/test_acceptance_rc1.py` is skipped with the decision. `migrate()` stays importable, and the API case still runs it.* |
 | rc.2 | Phase 2a: the record core of specs 003, 005, 006 and 007, with the security cut so far | `docs/phases/phase-2a.md` | `rc2`: the installed wheels validate a `design/` copy of the reference lamp-arm record with no finding, assess its evidence, commit and roll back a record transaction, and take the project lock and create the state database |
 | rc.3 | Phase 2b: the tool chain of spec 011, the result envelope of spec 008 and the Phase 2 jobs of spec 004 | `docs/phases/phase-2b.md` | `rc3`: the installed wheels run a tool call through the middleware chain to a valid envelope and one audit line, report a job `interrupted` with its re-run call after a SIGKILL of its service, and serve a short job's kept result |
 
@@ -116,7 +116,7 @@ To run it once without installing, use `uvx --python 3.12 --from ./benchhand-0.3
 
 Pass every workspace wheel by path. With only the `benchhand` wheel, uv looks for `benchhand-core==0.3.0rc1` on PyPI, where no package has that name. A package published there under that name would be installed in its place. A path requirement outranks an index, so the `--with` options rule that out. No `--prerelease allow` is needed either: the versions are pinned exactly.
 
-rc.1 has no record command beyond `record migrate`, which stays off. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API, and rc.1's acceptance (`tests/test_acceptance_rc1.py`) runs `migrate()` and `validate()` the same way. To validate a copy of a record, run the same call in the tool's environment. It prints the findings, one per problem:
+rc.1 had no record command beyond `record migrate`, which stayed off; it is removed from the CLI since 2026-12-21 (bhn-g4zs0), so this release has no `record` command. The Phase 0 and 1 gate ran `validate()` and `assess()` through the Python API, and rc.1's acceptance (`tests/test_acceptance_rc1.py`) runs `migrate()` and `validate()` the same way. To validate a copy of a record, run the same call in the tool's environment. It prints the findings, one per problem:
 
 ```sh
 uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \

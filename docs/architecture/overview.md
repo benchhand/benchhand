@@ -57,7 +57,7 @@ The layers stack from the clients down to storage. The contracts sit beside them
 On `main` at `fb9cb2e`, three parts run:
 
 - the capability probe, which a host starts as a stdio MCP server;
-- `benchhand record migrate`, which shows what a prototype `hw/` record needs to reach record version 3 when the `record-migration` feature flag is on. Its apply is deprecated and writes nothing. The flag is off, so the first release offers no migration;
+- *(Removed 2026-12-21, bhn-g4zs0: the command and its flag are gone; the code is kept unexposed.)* `benchhand record migrate`, which showed what a prototype `hw/` record needs to reach record version 3 when the `record-migration` feature flag is on. Its apply is deprecated and writes nothing. The flag is off, so the first release offers no migration;
 - the job service, which supervises each job in its own process group and writes its run record under `.benchhand/runs/`.
 
 The rest of the diagram is for later phases. In Phase 3 the host talks MCP to `benchhand mcp` over stdio, or over loopback HTTP with `--http`. From Phase 4 the server talks to each provider process over stdio with the provider protocol, and from Phase 5 the browser reaches the preview listener on loopback. The container option replaces the native process with a launcher that runs the same server in the OCI image, with the whole project root mounted at the same path (ADR-0002).

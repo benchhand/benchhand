@@ -363,6 +363,7 @@ seal the same label, merge them, and validate.
   `--resume` and `--undo` MUST refuse with a finding and write nothing. A future migrate apply copies `hw/` to
   `design/` and leaves `hw/` untouched; nothing is built for it now. (Source: ADR-0023 Consequences; bead
   `bhn-aef`; owner answer 003-Q4.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* The `record-migration` flag and `benchhand record migrate` are removed: the command is gone from the CLI and the shipped flags, and nothing reads the prototype's `hw/` for a user any more, so the flag-on read of a prototype record above is no longer offered. The migrate code (`benchhand_core.record.migrate`) is kept importable and unexposed, for a later use. The owner: "delete the command, but keep its code without exposing it to users as we may want to use it in the future"; "we don't have any prototypes".
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
   `objects/sha256/` (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
@@ -378,6 +379,7 @@ seal the same label, merge them, and validate.
 - **FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or
   rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10;
   `docs/contract/record-migration.md:89`.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.
 
 **Sealed bundles**
 

@@ -456,6 +456,7 @@ equal, and run the migrate reference test.
   `approval.scope_incomplete` first (FR-069), and these findings follow its own. Source: REQ-8, ADR-0019 §1,
   `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3),
   review r1 of PR #442 and review r1 of PR #783 (bead `bhn-3jiwa`), owner 2026-12-16 (legacy hw/ is not migrated).
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* A version the prototype sealed, a snapshot at record_version 1 or 2 under `hw/versions/` or elsewhere, is no longer upgraded in memory to bind an approval. The approval is refused with `approval.evidence_unavailable`, followed by the `evidence.prototype_sealed` finding that names the snapshot's `product.yaml`, and nothing is written. The upgrade rules (`benchhand_core.record.migrate.sealed`) are kept and unreferenced from the shipped path; the sentence above on a prototype version's cited files is historical.
 - **FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in
   `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is
   `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no
@@ -607,6 +608,7 @@ equal, and run the migrate reference test.
   REQ-17, ADR-0019 amendment 2026-11-27, lead ruling D5, lead ruling on `bhn-snsr` Q4 (2026-12-03).
   Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-007, checklist data CHK006): an update that keeps the trace
   is allowed. History: "The engine only reads it, and the writer refuses it on any other write."
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` is removed from the CLI, so no shipped path writes `migrated_gate` any more. The field, the refusals above and the reads of a record that holds one stay as they are, for a record migrated before or by a future use of the kept migrate code (`benchhand_core.record.migrate`).
 
 **Review round 1 (2026-12-03)**
 

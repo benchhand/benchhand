@@ -8,10 +8,6 @@
 # defaultVariant to "on".
 $schema: https://flagd.dev/schema/v0/flags.json
 flags:
-  record-migration:
-    state: ENABLED
-    variants: {"on": true, "off": false}
-    defaultVariant: "off"
   flow-migration:
     state: ENABLED
     variants: {"on": true, "off": false}

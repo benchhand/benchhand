@@ -228,6 +228,8 @@ sequenceDiagram
 
 ## (e) Migrate
 
+*Amended 2026-12-21 (owner, bead bhn-g4zs0): `benchhand record migrate` and the `record-migration` flag are removed, and the evidence reader no longer upgrades a prototype snapshot in memory. The migrate code stays importable and unexposed. The text and the sequence below describe the code as it was; they are historical.*
+
 The first release offers no migration (owner, 2026-11-27). `benchhand record migrate` is behind the `record-migration` feature flag, which is off. With the flag off, the CLI reports `feature.disabled` and exits 1, and `migrate` never runs. The sequence shows the flag on.
 
 Migrate is deprecated (spec 003, FR-002): no benchhand code path writes under `hw/`, and migrate puts nothing in `design/`. Its dry run stays, and its apply, `--resume` and `--undo` refuse with `migrate.deprecated`.

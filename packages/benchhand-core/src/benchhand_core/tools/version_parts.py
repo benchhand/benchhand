@@ -17,10 +17,8 @@ and its action as the next action; any other refusal of the parts service (``ver
 findings, the first actionable one first. A file that can't be read for another reason is ``version.read_failed``,
 naming only its errno, so no storage error is raised to the chain. A call with no project is an ``error``.
 
-With the ``record-migration`` flag the edge turned on (``CallFacts.enabled_flags``), the prototype's sealed history
-under ``hw/`` is read where it lies (FR-005), and a prototype-only project, one with ``hw/`` and no ``design/``, has
-no product record to read: its read takes the default storage choice. With the flag off nothing under ``hw/`` is
-read."""
+Nothing under ``hw/`` is read: the ``record-migration`` flag that read the prototype's sealed history there is
+removed (owner, 2026-12-21)."""
 
 from __future__ import annotations
 
@@ -45,8 +43,6 @@ __all__ = ["READ_FAILED", "TOOL", "version_parts_body"]
 
 TOOL = "version.parts"
 READ_FAILED = "version.read_failed"
-RECORD_MIGRATION = "record-migration"
-"""The flag that reads the prototype's sealed history under ``hw/`` (spec 003, FR-005)."""
 
 _NO_PROJECT = "the call names no project, so there is no sealed version to read"
 _REFUSED = frozenset({LABEL_COLLISION})
@@ -65,13 +61,6 @@ def _read_failed(failure: OSError) -> Finding:
     )
 
 
-def _prototype_only(layout: ProjectLayout) -> bool:
-    """Whether the project is the prototype's alone, read with the record-migration flag: ``hw/`` and no
-    ``design/``."""
-    legacy = layout.legacy_root
-    return legacy is not None and legacy.is_dir() and not layout.design.is_dir()
-
-
 def _error(findings: list[Finding]) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
 
@@ -86,9 +75,9 @@ def version_parts_body() -> ToolBody:
         root = call.context.project_root
         if root is None:
             return _error([error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT)])
-        layout = ProjectLayout(root, legacy_record=RECORD_MIGRATION in call.facts.enabled_flags)
+        layout = ProjectLayout(root)
         try:
-            choice = None if _prototype_only(layout) else storage_choice(call, layout)
+            choice = storage_choice(call, layout)
             found = read_version_parts(
                 layout, version=arguments.version, pn=arguments.pn, sealed_binaries=choice
             )

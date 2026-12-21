@@ -6,7 +6,8 @@
 
 A project has three zones. `design/` holds the authored record, `releases/<REV>/` the releases, and
 `.benchhand/` every piece of machine data. The prototype's record root `hw/` is named only when the
-edge passes `legacy_record=True`, the value of the `record-migration` flag.
+caller passes `legacy_record=True`. No edge passes it: the `record-migration` flag that decided it is removed
+(owner, 2026-12-21), and the parameter stays for the prototype read paths below it, which only tests reach.
 
 The layout names paths and touches nothing on disk. Its readers contain a path with `storage.inside`.
 """
