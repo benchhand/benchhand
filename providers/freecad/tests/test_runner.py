@@ -15,6 +15,7 @@ make that happen every time by keeping ``SIGKILL`` from their groups, and kill t
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -976,17 +977,17 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     filesystem, as the removal checks that its folder is gone, doesn't hold ``end_jobs`` past it, and the folder it couldn't confirm
     gone is named as left."""
     probing, release = threading.Event(), threading.Event()
-    lexists = os.path.lexists
+    lstat = os.lstat
     folder = tmp_path / "a"
     folder.mkdir()
 
-    def stalls(path: Any) -> bool:
+    def stalls(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
         if str(path) == str(folder):
             probing.set()
             release.wait(3)
-        return lexists(path)
+        return lstat(path, *args, **kwargs)
 
-    monkeypatch.setattr(os.path, "lexists", stalls)
+    monkeypatch.setattr(os, "lstat", stalls)
     jobs = runner._Jobs()
     jobs._running.append(cast(runner._Job, _Killed(folder)))
     began = time.monotonic()
@@ -998,6 +999,29 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
 
     assert probing.is_set()
     assert took < KIT_EXIT_SECONDS
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
+
+
+@pytest.mark.parametrize("failure", [PermissionError(errno.EACCES, "denied"), OSError(errno.EIO, "I/O error")])
+def test_end_jobs_names_a_folder_whose_lookup_fails_other_than_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: OSError
+) -> None:
+    """A folder is confirmed gone only when its lookup says not found: one that fails with a permission or I/O error
+    says nothing about the folder, so ``end_jobs`` names it as left."""
+    lstat = os.lstat
+    folder = tmp_path / "a"
+    folder.mkdir()
+
+    def fails(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == str(folder):
+            raise failure
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", fails)
+    jobs = runner._Jobs()
+    jobs._running.append(cast(runner._Job, _Killed(folder)))
+    jobs.end_all()
+
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 
 
@@ -1099,10 +1123,12 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
     FR-023), and no scratch folder is left."""
     script = jobs_of(PUBLISHES)
     parked, resume = threading.Event(), threading.Event()
+    read: list[Any] = []
     await_result = runner.await_result
 
     def parks_after_read(*args: Any, **kwargs: Any) -> Any:
         found = await_result(*args, **kwargs)
+        read.append(found)
         parked.set()
         assert resume.wait(30), "the hook was never released"
         return found
@@ -1141,6 +1167,7 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
             ),
         )
         assert parked.wait(30), "the runner never read the job's result"
+        assert [type(each) for each in read] == [ValidResult]
         hook = _hook_thread(2)
         os.write(in_write, _wire({"jsonrpc": "2.0", "method": "exit"}))
         serving.join(30)

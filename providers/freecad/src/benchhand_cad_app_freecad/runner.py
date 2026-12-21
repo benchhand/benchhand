@@ -612,12 +612,12 @@ def _settle_until(running: list[Path], pending: dict[Path, threading.Event], dea
             if time.monotonic() < deadline:
                 gone = remove_scratch(folder)
             else:
-                gone = not os.path.lexists(folder)
+                gone = _is_gone(folder)
             if gone:
                 confirmed.append(folder)
         for folder, settled in pending.items():
             settled.wait(_left(deadline - PROBE_SECONDS))
-            if not os.path.lexists(folder):
+            if _is_gone(folder):
                 confirmed.append(folder)
 
     worker = threading.Thread(target=settle, name="freecad-job-cleanup", daemon=True)
@@ -648,11 +648,23 @@ def remove_scratch(folder: Path) -> bool:
     read-only copy of the user template, is made writable when the provider owns it, and the removal is tried once
     more, as ``tempfile.TemporaryDirectory``'s cleanup does."""
     shutil.rmtree(folder, ignore_errors=True)
-    if not os.path.lexists(folder):
+    if _is_gone(folder):
         return True
     _make_writable(folder)
     shutil.rmtree(folder, ignore_errors=True)
-    return not os.path.lexists(folder)
+    return _is_gone(folder)
+
+
+def _is_gone(folder: Path) -> bool:
+    """Whether ``folder`` is confirmed absent: its lookup says not found. Any other failure, such as a permission
+    or I/O error, leaves it unconfirmed, so the folder is named as left, never taken as removed."""
+    try:
+        os.lstat(folder)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    return False
 
 
 def _make_writable(top: Path) -> None:
