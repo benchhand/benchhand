@@ -274,7 +274,7 @@ def pointer_problem(repo_root: Path, pointer: str) -> str | None:
     if target.suffix == ".md":
         if heading_section(target, found["anchor"]) is None:
             return f"{pointer}: {found['path']} has no heading with the anchor #{found['anchor']}"
-    elif not names_symbol(target.read_text(encoding="utf-8"), found["anchor"]):
+    elif not names_symbol(target, found["anchor"]):
         return f"{pointer}: {found['path']} has no symbol {found['anchor']}"
     return None
 

@@ -580,8 +580,10 @@ def test_a_heading_anchor_resolves_as_github_renders_it(
     assert (_cite_in_engine(repo, page, span) == []) is resolves
 
 
-def test_a_malformed_fragment_is_a_problem_on_its_line_beside_a_valid_source(repo: Repo) -> None:
-    span = "docs/anchors.md#gate.decisions"
+@pytest.mark.parametrize(
+    "span", ["docs/anchors.md#gate.decisions", "docs/anchors.md#", "docs/anchors.md#.bad"]
+)
+def test_a_malformed_fragment_is_a_problem_on_its_line_beside_a_valid_source(repo: Repo, span: str) -> None:
     problems = _cite_in_engine(repo, "## Gate decisions\n", span)
     lines = (repo.root / SPECS_DIR / "engine.md").read_text(encoding="utf-8").splitlines()
     line = next(number for number, text in enumerate(lines, start=1) if span in text)

@@ -35,9 +35,9 @@ _SYMBOL_POINTER = re.compile(
     r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(?!md#)[A-Za-z]+)#(?P<anchor>[A-Za-z0-9_][A-Za-z0-9_./-]*)$"
 )
 """A pointer to a symbol of a file that is not Markdown: `path.py#Class.method` (see `file_symbols`)."""
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.[A-Za-z]+#[A-Za-z0-9_]")
-"""A span that reads as a pointer, a path then a colon and a digit, or a path with an extension then `#`, whether
-or not it is a well-formed one."""
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z]+#[A-Za-z0-9_]")
+"""A span that reads as a pointer, a path then a colon and a digit, a Markdown path then `#` (whatever follows),
+or a path with another extension then `#` and a symbol, whether or not it is a well-formed one."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -406,7 +406,7 @@ def _symbol_problem(repo_root: Path, span: str, path: str, symbol: str) -> str |
     target = repo_root / path
     if not target.is_file():
         return f"{span}: no file {path}"
-    if not names_symbol(target.read_text(encoding="utf-8"), symbol):
+    if not names_symbol(target, symbol):
         return f"{span}: {path} has no symbol {symbol}"
     return None
 
