@@ -438,7 +438,7 @@ def test_a_refresh_racing_a_second_writer_is_serialised_by_the_lock(assessed: Pa
     with ProjectLock.hold(assessed):
         worker = threading.Thread(target=lambda: results.append(make(assessed).refresh()))
         worker.start()
-        time.sleep(0.3)
+        time.sleep(0.3)  # real time: proves the refresh does not finish while the project lock is held
         assert worker.is_alive()
         assert results == []
         selection_yaml(assessed, lambda data: data["candidates"][0].update(title="Second writer's title"))

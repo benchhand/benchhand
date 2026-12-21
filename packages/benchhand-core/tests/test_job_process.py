@@ -25,7 +25,15 @@ from typing import IO
 import pytest
 from benchhand_core.jobs.process import BoundedLog, SupervisedProcess
 from conftest import Pids
-from job_support import FAMILY, LEAVER, LINGERER, STARTUP_SECONDS, python, running, wait_until
+from job_support import (
+    FAMILY,
+    LEAVER,
+    LINGERER,
+    STARTUP_SECONDS,
+    python,
+    running,
+)
+from wait_support import wait_until
 
 
 def spawn(argv: list[str], tmp_path: Path, grace_seconds: float = 0.5) -> SupervisedProcess:
@@ -65,7 +73,7 @@ def test_a_process_left_by_a_command_that_ended_dies_without_the_owner_doing_any
     marker = tmp_path / "grandchild"
     # nobody polls, reaps or terminates it
     spawn(python(LEAVER, str(marker)), tmp_path)
-    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
+    wait_until(marker.exists, STARTUP_SECONDS, what=f"the command never left its pid in {marker}")
     grandchild = int(marker.read_text())
     pids.known.append(grandchild)
     pids.assert_gone(grandchild)
@@ -78,11 +86,11 @@ def test_the_pid_is_never_visible_empty_or_partial_while_the_command_writes_it(
     handshake = tmp_path / "handshake"
     spawn(python(LEAVER, str(marker), str(handshake)), tmp_path)
     opened = Path(f"{handshake}.opened")
-    assert wait_until(opened.exists, STARTUP_SECONDS), "the command never opened its pid output"
+    wait_until(opened.exists, STARTUP_SECONDS, what="the command never opened its pid output")
     # the command holds its output open and has written nothing: a reader must not find a pid file yet
     assert not marker.exists(), f"{marker} is visible before the pid is written: {marker.read_text()!r}"
     Path(f"{handshake}.go").touch()
-    assert wait_until(marker.exists, STARTUP_SECONDS), f"the command never left its pid in {marker}"
+    wait_until(marker.exists, STARTUP_SECONDS, what=f"the command never left its pid in {marker}")
     grandchild = int(marker.read_text())
     pids.known.append(grandchild)
     pids.assert_gone(grandchild)
@@ -123,7 +131,9 @@ def test_the_group_still_dies_when_the_supervisor_is_killed_after_it_sent_termin
     child, grandchild = pids.family(marker)
     pids.known.append(process.pid)
     process._popen.send_signal(signal.SIGTERM)  # the supervisor sends TERM to the group, which ignores it
-    time.sleep(1)  # well past the supervisor's poll, well before its KILL
+    time.sleep(
+        1
+    )  # real time: proves the group is not killed within a second, well past the supervisor's poll, before its KILL
     assert running(child) and running(grandchild)
     process._popen.kill()  # the supervisor stalls and its owner's timeout kills it
     pids.assert_gone(child, grandchild)
@@ -132,10 +142,10 @@ def test_the_group_still_dies_when_the_supervisor_is_killed_after_it_sent_termin
 
 def test_a_command_that_ends_by_itself_reports_its_status(tmp_path: Path) -> None:
     process = spawn(python("import sys; sys.exit(3)"), tmp_path)
-    assert wait_until(process.exited, 30)
+    wait_until(process.exited, 30, what="process.exited")
     assert process.terminate() == 3
     killed = spawn(python("import os, signal; os.kill(os.getpid(), signal.SIGUSR1)"), tmp_path)
-    assert wait_until(killed.exited, 30)
+    wait_until(killed.exited, 30, what="killed.exited")
     assert killed.terminate() == -signal.SIGUSR1
 
 
@@ -163,7 +173,7 @@ def test_a_program_is_found_through_a_relative_path_entry_of_the_jobs_cwd(tmp_pa
         )
     finally:
         log.close()
-    assert wait_until(process.exited, 30)
+    wait_until(process.exited, 30, what="process.exited")
     assert process.terminate() == 7
 
 
@@ -184,7 +194,7 @@ def test_pipes_mode_gives_the_caller_stdin_and_separate_stdout_and_stderr(tmp_pa
     process.stdin.flush()
     assert process.stdout.readline() == b"out:hello\n"
     assert process.stderr.readline() == b"err:hello\n"
-    assert wait_until(process.exited, 30)
+    wait_until(process.exited, 30, what="process.exited")
     assert process.terminate() == 0
     assert process.stdout.read() == b""  # the supervisor and its group are gone: both ends are at their end
     assert process.stderr.read() == b""
@@ -217,7 +227,7 @@ def test_pipes_mode_shows_the_caller_the_end_of_stdout_when_the_command_closes_i
         assert not process.exited()  # the command is still waiting for its line
         process.stdin.write(b"go\n")
         process.stdin.flush()
-        assert wait_until(process.exited, 30)
+        wait_until(process.exited, 30, what="process.exited")
         assert process.terminate() == 0
     finally:
         process.terminate()
@@ -293,7 +303,7 @@ def test_pipes_mode_lets_go_of_the_owner_pipes_before_it_reports_started(
     launcher = threading.Thread(target=launch)
     launcher.start()
     try:
-        assert wait_until(paused.exists, STARTUP_SECONDS), "the supervisor never reached its release of stdio"
+        wait_until(paused.exists, STARTUP_SECONDS, what="the supervisor never reached its release of stdio")
         launcher.join(NOT_STARTED_WINDOW_SECONDS)
         assert launcher.is_alive(), 'the owner read "started" before the supervisor let go of its pipes'
         resume.write_text("go")
@@ -508,13 +518,13 @@ def test_a_kill_of_a_supervisor_that_stalls_signals_only_the_supervisor_and_its_
     signalled: list[int] = []
     monkeypatch.setattr(os, "killpg", lambda group, sig: signalled.append(group))
     process = SupervisedProcess(command, cwd=tmp_path, env=os.environ, output=None)
-    assert wait_until(marker.exists, STARTUP_SECONDS)
+    wait_until(marker.exists, STARTUP_SECONDS, what="marker.exists")
     pid = int(marker.read_text())
     try:
         assert process.kill() == -signal.SIGKILL
         assert signalled == [], "the owner signalled a process group"
         monkeypatch.undo()
-        assert wait_until(lambda: not running(pid), STARTUP_SECONDS), "the anchor left the group running"
+        wait_until(lambda: not running(pid), STARTUP_SECONDS, what="the anchor left the group running")
     finally:
         with suppress(ProcessLookupError):
             os.kill(pid, signal.SIGKILL)

@@ -32,7 +32,14 @@ from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
 from conftest import Pids
-from job_support import journal_row, python, rows, service_child, unkeyed, wait_until
+from job_support import (
+    journal_row,
+    python,
+    rows,
+    service_child,
+    unkeyed,
+)
+from wait_support import wait_until
 
 GONE = "stale0000001"
 LIVE = "live00000001"
@@ -406,7 +413,7 @@ def test_after_a_service_is_killed_mid_build_the_next_start_removes_only_its_sta
     try:
         [killed] = owner.job_ids
         pids.known += [owner.process.pid, rows(project)[killed]["process"]["pid"]]
-        assert wait_until(marker.exists, 30)
+        wait_until(marker.exists, 30, what="marker.exists")
     finally:
         owner.kill()
     pids.assert_gone(rows(project)[killed]["process"]["pid"])
@@ -418,7 +425,7 @@ def test_after_a_service_is_killed_mid_build_the_next_start_removes_only_its_sta
         running = live.start(
             unkeyed(JobSpec("kernel/build", python(code, str(project / "pids2"), str(staging))))
         )
-        assert wait_until((project / "pids2").exists, 30)
+        wait_until((project / "pids2").exists, 30, what="(project / 'pids2').exists")
         marked = build(project, "marked000001", complete=True)
         unknown = build(project, "noentry00001")
         with JobService(project) as later:

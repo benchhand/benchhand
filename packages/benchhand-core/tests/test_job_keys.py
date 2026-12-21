@@ -36,8 +36,15 @@ from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOf
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import OwnerState
 from conftest import Pids
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, service_child, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    python,
+    rows,
+    service_child,
+)
 from pydantic import JsonValue
+from wait_support import wait_until
 
 KEY = "build:LMP-0003"
 SLEEP = python("import time; time.sleep(600)")
@@ -66,7 +73,11 @@ def same_job(handle: JobHandle) -> tuple[Any, ...]:
 
 
 def finished(service: JobService, job_id: str) -> JobHandle:
-    assert wait_until(lambda: service.status(job_id).status in service_module.TERMINAL, STARTUP_SECONDS)
+    wait_until(
+        lambda: service.status(job_id).status in service_module.TERMINAL,
+        STARTUP_SECONDS,
+        what="service.status(job_id).status in service_module.TERMINAL",
+    )
     return service.status(job_id)
 
 
@@ -231,7 +242,11 @@ def test_a_keyed_start_judges_the_claim_holder_whose_service_died_after_this_one
     finally:
         owner.kill()
     entry = JobJournalEntry.model_validate(rows(project)[old_id])
-    assert wait_until(lambda: recovery.judge_owner(entry) is OwnerState.gone, STARTUP_SECONDS)
+    wait_until(
+        lambda: recovery.judge_owner(entry) is OwnerState.gone,
+        STARTUP_SECONDS,
+        what="recovery.judge_owner(entry) is OwnerState.gone",
+    )
     fresh = service.start(keyed())
     assert fresh.job_id != old_id
     assert rows(project)[old_id]["status"] == "interrupted"

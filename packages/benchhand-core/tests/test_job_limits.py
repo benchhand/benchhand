@@ -42,7 +42,14 @@ from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs import process as process_module
 from benchhand_core.jobs import service as service_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, unkeyed, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    python,
+    rows,
+    unkeyed,
+)
+from wait_support import wait_until
 
 SLEEP = python("import time; time.sleep(600)")
 WRITER_WAIT_MS = 300
@@ -165,7 +172,7 @@ def test_a_job_that_has_ended_no_longer_counts_toward_max_running_jobs(
     """The limit is on jobs that run, not on jobs started: nothing reaped the ended one before this start asks."""
     service = open_service(project, services, max_running_jobs=1)
     assert isinstance(start_job(service, unkeyed(JobSpec("kernel/build", python("pass")))), Started)
-    assert wait_until(spawns[0].exited, STARTUP_SECONDS)
+    wait_until(spawns[0].exited, STARTUP_SECONDS, what="spawns[0].exited")
     assert isinstance(start_job(service, sleeper()), Started)
 
 
