@@ -12,6 +12,7 @@ is written out here."""
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,7 @@ from benchhand_core.flow.decision_request import (
     RequestContext,
 )
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.policy import Source
+from benchhand_core.flow.policy import GateMode, Source
 
 from .test_decision_request import (
     APPROVAL,
@@ -259,6 +260,20 @@ def test_a_release_still_needs_the_approval_under_a_chat_mode(lamp_arm: Path, hy
     refusal = _refused(lamp_arm, context, _request(to="release", version="v3"))
 
     assert refusal.finding.code == "decision.approval_missing"
+
+
+def test_a_relaxed_mode_that_cites_no_decision_leaves_the_relaxation_absent(
+    lamp_arm: Path, hybrid: Flow
+) -> None:
+    """The policy load refuses a mode other than ask with no citation (FR-026), so the loaded policy is edited."""
+    context = _gated(lamp_arm, hybrid, {}, Stage.analysis)
+    assert context.policy is not None
+    gates = {**context.policy.gates, "analysis": GateMode(Mode.chat, Source.gate, None, asks_user=True)}
+    edited = dataclasses.replace(context, policy=dataclasses.replace(context.policy, gates=gates))
+
+    front = _front(decide(edited, _request(to="critique", version="v3", approval=APPROVAL)))
+
+    assert front.relaxation is None
 
 
 # --- a key-gates policy keeps the packet in evidence (FR-032, FR-051) ------------------------------------------
