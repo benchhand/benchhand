@@ -9,11 +9,12 @@ The run seals `v1` as the Phase 2 run does, then plants four objects in the stor
 left with a link count of 1 (a bundle that holds a copy, as FR-033's fallback leaves it), so only its manifest keeps
 it; an old object that nothing names; a young one that nothing names; and an old one that nothing names but a second
 hard link outside the store holds. Collection must remove the old unnamed one and keep the other three. A second
-seal publishes `v2`, which shares one binary with `v1`, and runs its own collection (FR-068), which must spare the
-two guarded objects. Then the extra link goes and the young object ages, and the next collection must remove
-exactly those two, with both versions verifying throughout.
+seal publishes `v2`, which shares one binary with `v1`, and runs its own collection (FR-068): a fifth object, old
+and named by nothing, is planted just before it and must be gone after, and the two guarded objects must stay.
+Then the extra link goes and the young object ages, and the next collection must remove exactly those two, with
+both versions verifying throughout.
 
-There are no borrowed-part roots to show: part sourcing isn't built, so `collect` has none (STUB(bhn-t5xe)). Every
+There are no borrowed-part roots to show: part sourcing isn't built, so `collect` has none (bead bhn-t5xe). Every
 outcome is a count or a code, never a value from the record (constitution X)."""
 
 from __future__ import annotations
@@ -35,7 +36,7 @@ from benchhand_core.storage.seal import SealOutcome, seal
 from benchhand_core.storage.staging import BuildWriter
 from benchhand_core.storage.version_verify import verify_version_bundles
 
-from .run import ACTIONS, Outcome, Run, Step, _codes, _step, convert, copy
+from .run import ACTIONS, Outcome, Run, Step, _codes, _step, convert, copy, start
 from .run import BINARY as BINARY_PATH
 
 SECOND_JOB = "storage-run-2"
@@ -91,6 +92,7 @@ class Gate:
     old: str = ""
     young: str = ""
     linked: str = ""
+    orphan: str = ""
 
     @property
     def extra_link(self) -> Path:
@@ -160,11 +162,15 @@ class Gate:
     def seal_again(self) -> Outcome:
         run = self.run
         before = _stored(run)
+        self.orphan = self._stray("orphan", b"storage_run stray, old, named by nothing, left for the seal\n")
+        _backdate(run.layout.object_file(self.orphan))
         digest = self._second_build()
         outcome = seal(run.layout)
         if not isinstance(outcome, SealOutcome):
             return False, f"refused: {_codes(outcome.findings)}"
-        kept = self._kept({"old": self.old, "young": self.young, "linked": self.linked})
+        kept = self._kept(
+            {"orphan": self.orphan, "old": self.old, "young": self.young, "linked": self.linked}
+        )
         added = _stored(run) - before
         verified, shown = _verified(run)
         expected = (
@@ -172,7 +178,7 @@ class Gate:
             and outcome.build_digest == digest
             and outcome.staging_removed == (SECOND_JOB,)
             and not outcome.findings
-            and kept == {"old": False, "young": True, "linked": True}
+            and kept == {"orphan": False, "old": False, "young": True, "linked": True}
             and len(added) == 1
             and self.cited in _stored(run)
             and verified
@@ -180,8 +186,9 @@ class Gate:
         return expected, (
             f"{outcome.version}, {len(added)} new object, the shared binary stored once with "
             f"{_links(run, self.cited)} links, staging removed {len(outcome.staging_removed)}, "
-            f"findings {_codes(outcome.findings)}; the seal's own collection spared young: {kept['young']}, "
-            f"linked elsewhere: {kept['linked']}; {len(_stored(run))} stored; {shown}"
+            f"findings {_codes(outcome.findings)}; the seal's own collection removed the orphan planted before it "
+            f"(kept: {kept['orphan']}) and spared young: {kept['young']}, linked elsewhere: {kept['linked']}; "
+            f"{len(_stored(run))} stored; {shown}"
         )
 
     def release(self) -> Outcome:
@@ -229,8 +236,7 @@ def run_collection(
 ) -> Run:
     """Every step in order on a copy of `record_copy` under `work`, which must not exist yet; the run stops at the
     first step whose outcome isn't the expected one."""
-    work.mkdir(parents=True)
-    state = Run(record_copy.resolve(), work.resolve(), convert_record)
+    state = start(record_copy, work, convert_record)
     gate = Gate(state)
     first = ("convert", convert) if convert_record else ("copy", copy)
     actions = {name: ACTIONS[name] for name in COLLECT_STEPS} | gate.actions()

@@ -12,7 +12,7 @@ import tempfile
 from pathlib import Path
 
 from .collection import run_collection
-from .run import Run, Step, run
+from .run import Run, Step, WorkFolderRefused, run
 
 
 def render_step(step: Step) -> str:
@@ -39,7 +39,9 @@ def main(argv: list[str] | None = None) -> int:
         "--record-copy", type=Path, required=True, help="a copy of a record folder, copied again as design/"
     )
     parser.add_argument(
-        "--work", type=Path, help="a folder that doesn't exist yet, for the repository and its clone"
+        "--work",
+        type=Path,
+        help="a folder that doesn't exist yet and isn't inside the record copy, for the repository and its clone",
     )
     parser.add_argument(
         "--convert-prototype",
@@ -55,12 +57,15 @@ def main(argv: list[str] | None = None) -> int:
     work = arguments.work or Path(tempfile.mkdtemp(prefix="storage-run-")) / "work"
     print(f"work folder: {work}")
     runner = run_collection if arguments.collect else run
-    result = runner(
-        arguments.record_copy,
-        work,
-        convert_record=arguments.convert_prototype,
-        report=lambda step: print(render_step(step), flush=True),
-    )
+    try:
+        result = runner(
+            arguments.record_copy,
+            work,
+            convert_record=arguments.convert_prototype,
+            report=lambda step: print(render_step(step), flush=True),
+        )
+    except WorkFolderRefused as refused:
+        parser.error(str(refused))
     print(summary(result))
     if arguments.collect:
         print("no borrowed-part roots: part sourcing isn't built (bhn-t5xe)")

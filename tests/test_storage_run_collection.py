@@ -13,9 +13,12 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
+from benchhand_contracts import Finding
 from benchhand_core.storage import collection as storage_collection
+from benchhand_core.storage import seal as seal_module
 from benchhand_core.storage.collection import CollectionResult
 from benchhand_core.storage.layout import ProjectLayout
 from storage_run import collection
@@ -116,6 +119,22 @@ def test_a_collection_that_keeps_an_object_whose_link_is_gone_stops_the_run_at_t
         return storage_collection.collect(layout) if len(calls) == 1 else CollectionResult((), ())
 
     assert _stops_at(monkeypatch, tmp_path, once) == "collect-again"
+
+
+def test_a_seal_that_skips_its_collection_stops_the_run_at_the_second_seal(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls: list[int] = []
+
+    def once(layout: ProjectLayout, lock: Any) -> tuple[Finding, ...]:
+        calls.append(1)
+        return seal_module.collect_garbage(layout, lock) if len(calls) == 1 else ()
+
+    monkeypatch.setattr(seal_module, "collect_garbage", once)
+
+    stopped = run_collection(make_record(tmp_path), tmp_path / "work", convert_record=False).stopped_at
+
+    assert stopped == "seal-again"
 
 
 def test_the_cli_prints_each_step_and_the_missing_borrowed_part_roots_and_exits_0(
