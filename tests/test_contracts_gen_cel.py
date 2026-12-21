@@ -1450,7 +1450,6 @@ def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_ha
         profile_canonical_json(manifest, path)
 
 
-@needs_buf
 def test_profile_write_is_deterministic(tmp_path: Path) -> None:
     scopes = (_scalar_scope(),)
     for run in ("first", "second"):

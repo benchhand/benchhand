@@ -1150,7 +1150,7 @@ def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) 
 
 
 def test_examples_are_judged_against_the_fresh_schemas_without_the_packaged_ones(
-    schemas_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The generator judges the schemas it has just written against their own registry, so packaged schemas that
     are missing or malformed, as they are when they are being regenerated, don't stop it."""
@@ -1160,16 +1160,17 @@ def test_examples_are_judged_against_the_fresh_schemas_without_the_packaged_ones
     monkeypatch.setattr(validation, "files", lambda _package: packaged)
     monkeypatch.setattr(validation, "_packaged_catalog", None)
     monkeypatch.setattr(validation, "_compiled", {})
-    tiny = {
-        **NEW_SCHEMA,
-        "$id": NEW_ID.replace("widget", "tiny"),
-        "properties": {"part": {"$ref": "#/$defs/PartNumber"}},
-        "allOf": [],
-        "examples": [{"part": "LMP-0003"}],
-    }
-    (schemas_dir / SYNTHETIC_DIR / "tiny.schema.json").write_text(json.dumps(tiny))
-    contracts = [c for c in load_contracts(schemas_dir) if c.rel_path == f"{SYNTHETIC_DIR}/tiny.schema.json"]
-    write_examples(contracts, tmp_path / "examples")
+    schema = {k: v for k, v in NEW_SCHEMA.items() if k != "allOf"}
+    tiny = Contract(
+        f"{SYNTHETIC_DIR}/tiny.schema.json",
+        {
+            **schema,
+            "$id": NEW_ID.replace("widget", "tiny"),
+            "properties": {"part": {"$ref": "#/$defs/PartNumber"}},
+            "examples": [{"part": "LMP-0003"}],
+        },
+    )
+    write_examples([tiny], tmp_path / "examples")
     assert (tmp_path / "examples" / SYNTHETIC_DIR / "tiny.examples.json").is_file()
 
 
