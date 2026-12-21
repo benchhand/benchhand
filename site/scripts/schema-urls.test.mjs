@@ -13,7 +13,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { base, repoRoot, schemaIdPrefix, schemaSources, site } from "../site-url.mjs";
+import { base, repoRoot, schemaIdPrefix, schemaServedPath, schemaSources, site } from "../site-url.mjs";
 
 const contractsPackage = path.join(repoRoot, "packages/benchhand-contracts/src");
 const dist = fileURLToPath(new URL("../dist", import.meta.url));
@@ -33,15 +33,6 @@ test("every schema file of the contracts package is in a served folder", () => {
   assert.deepEqual(schemaFilesUnder(contractsPackage).filter((file) => !schemaFiles.includes(file)), []);
 });
 
-test("the internal tool registry's schemas are among those checked", () => {
-  const internal = schemaFiles.filter((file) => file.endsWith("kernel.build_assemble.input.schema.json"));
-  assert.equal(internal.length, 1);
-  assert.equal(
-    JSON.parse(readFileSync(internal[0], "utf8")).$id,
-    `${schemaIdPrefix}tools/kernel.build_assemble.input.schema.json`,
-  );
-});
-
 // The path of a schema below the site root: the $id with its prefix removed, under contracts/.
 export function servedPath($id) {
   assert.ok($id.startsWith(schemaIdPrefix), `$id ${$id} is outside ${schemaIdPrefix}`);
@@ -51,6 +42,27 @@ export function servedPath($id) {
 test("the $id mapping puts a schema at /contracts/ below the site root", () => {
   assert.equal(servedPath(`${schemaIdPrefix}record/part.schema.json`), "contracts/record/part.schema.json");
   assert.throws(() => servedPath("https://example.org/contracts/record/part.schema.json"), /outside/);
+});
+
+test("schemaServedPath accepts only canonical, distinct $id paths", () => {
+  const served = new Map();
+  const id = (rel) => `${schemaIdPrefix}${rel}`;
+  assert.equal(schemaServedPath("a.json", id("record/part.schema.json"), served), "record/part.schema.json");
+  const rejected = [
+    ["a ..", "../escape.schema.json", /canonical/],
+    ["a .. in the middle", "record/../../escape.schema.json", /canonical/],
+    ["a . segment", "record/./part2.schema.json", /canonical/],
+    ["an empty segment", "record//part.schema.json", /canonical/],
+    ["a leading slash", "/part.schema.json", /canonical/],
+    ["a backslash", "record\\part.schema.json", /canonical/],
+    ["a duplicate", "record/part.schema.json", /already served .* by a\.json/],
+    ["another origin", "https://example.org/x.schema.json", /outside/],
+  ];
+  for (const [name, rel, error] of rejected) {
+    const $id = rel.startsWith("https:") ? rel : id(rel);
+    assert.throws(() => schemaServedPath("b.json", $id, served), error, name);
+  }
+  assert.deepEqual([...served.keys()], ["/contracts/record/part.schema.json"]);
 });
 
 for (const file of schemaFiles) {

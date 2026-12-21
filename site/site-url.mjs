@@ -5,6 +5,7 @@
 // The public URL of the site and the repository it documents, read by astro.config.mjs,
 // the sync script and the schema-URL test.
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -41,3 +42,22 @@ export const schemaSources = [
   "packages/benchhand-contracts/src/benchhand_contracts/tools",
   "packages/benchhand-contracts/src/benchhand_contracts/internal_tools",
 ];
+
+// The path below the site's contracts/ folder at which a schema is served: its `$id` below
+// `schemaIdPrefix`. A path that isn't canonical (an empty, `.` or `..` segment, a backslash or a leading
+// `/`) could resolve outside contracts/, so it fails. `served` maps each destination already taken to
+// the file that took it, and a second schema for the same destination fails.
+export function schemaServedPath(file, $id, served, destRoot = "/contracts") {
+  if (typeof $id !== "string" || !$id.startsWith(schemaIdPrefix)) {
+    throw new Error(`${file}: $id ${$id} is outside ${schemaIdPrefix}`);
+  }
+  const rel = $id.slice(schemaIdPrefix.length);
+  if (rel.startsWith("/") || rel.includes("\\") || rel.split("/").some((s) => s === "" || s === "." || s === "..")) {
+    throw new Error(`${file}: $id ${$id} has a path that isn't canonical`);
+  }
+  const dest = path.posix.resolve(destRoot, rel);
+  if (!dest.startsWith(`${destRoot}/`)) throw new Error(`${file}: $id ${$id} resolves outside ${destRoot}`);
+  if (served.has(dest)) throw new Error(`${file}: $id ${$id} is already served at ${dest} by ${served.get(dest)}`);
+  served.set(dest, file);
+  return rel;
+}

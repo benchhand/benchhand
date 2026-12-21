@@ -20,7 +20,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { visit } from "unist-util-visit";
 
-import { base, repoRoot, repoUrl, schemaIdPrefix, schemaSources, site } from "../site-url.mjs";
+import { base, repoRoot, repoUrl, schemaIdPrefix, schemaServedPath, schemaSources, site } from "../site-url.mjs";
 import { contractsIndexPage } from "./section-indexes.mjs";
 
 const siteRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -222,13 +222,10 @@ function syncSchemas() {
           "",
         ];
   const rows = [];
-  const served = new Set();
+  const served = new Map();
   for (const file of schemaSources.flatMap((dir) => listFiles(dir, true)).filter((f) => f.endsWith(".schema.json"))) {
     const schema = JSON.parse(readFileSync(path.join(repoRoot, file), "utf8"));
-    if (!schema.$id.startsWith(schemaIdPrefix)) throw new Error(`${file}: $id ${schema.$id} is outside ${schemaIdPrefix}`);
-    const rel = schema.$id.slice(schemaIdPrefix.length);
-    if (served.has(rel)) throw new Error(`${file}: another schema is already served at /contracts/${rel}`);
-    served.add(rel);
+    const rel = schemaServedPath(file, schema.$id, served);
     const outFile = path.join(siteRoot, "public/contracts", rel);
     mkdirSync(path.dirname(outFile), { recursive: true });
     cpSync(path.join(repoRoot, file), outFile);
