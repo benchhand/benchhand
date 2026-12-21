@@ -76,7 +76,7 @@ from benchhand_core.record.evidence.reader import (
 )
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.impact.sides import NoSide, version_side
+from benchhand_core.record.impact.sides import NoSide, Side, version_side
 from benchhand_core.record.model import Record, as_json
 from benchhand_core.storage.verify import FILE_CHANGED
 
@@ -197,6 +197,20 @@ def _cited(record: Record) -> frozenset[str]:
     return frozenset(f"{documents.DESIGN}/{rel}" for rel in cited)
 
 
+def _guideline_citations(side: Side) -> frozenset[str]:
+    """The path of each file the sealed project guideline sets cite as an artifact: every valid set the snapshot's
+    discovery read from its manifest-checked bytes, one that lost its id or its packet key (fdm.a.b and fdm.a_b) to
+    another set too, a copy of a shipped set (`shipped--<name>`) left out. The sealed record holds no guidelines,
+    so `_cited` can't name them (FR-024)."""
+    sets = side.guidelines.valid if side.guidelines is not None else ()
+    return frozenset(
+        f"{documents.DESIGN}/{rel}"
+        for found in sets
+        if not found.file.startswith(SHIPPED_COPY)
+        for rel in found.artifacts
+    )
+
+
 def _no_side(version: str, side: NoSide) -> str:
     if side.refused:
         return f"{version} is no sealed version whose manifest reads, so it holds no sealed record snapshot"
@@ -228,7 +242,7 @@ def read_sealed(
         dict(side.geometry),
         documents=scope_documents(side.record),
         files=dict(side.sealed_files or {}),
-        cited=_cited(side.record),
+        cited=_cited(side.record) | _guideline_citations(side),
         legacy=side.snapshot is not None and side.snapshot.startswith(f"{LEGACY_ROOT}/"),
     )
 

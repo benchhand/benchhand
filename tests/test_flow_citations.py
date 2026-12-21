@@ -14,7 +14,7 @@ from capability_catalogue.checks import heading_section
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FLOW = REPO_ROOT / "docs" / "contract" / "flow.md"
-CITATION_ROOTS = ("docs", "specs", "tools/eval/inventory/bindings")
+CITATION_ROOTS = ("docs", "specs", "tools/eval")
 LINE_CITATION = re.compile(r"contract/flow\.md:[0-9]")
 ANCHOR_CITATION = re.compile(r"contract/flow\.md#([A-Za-z0-9_-]+)")
 

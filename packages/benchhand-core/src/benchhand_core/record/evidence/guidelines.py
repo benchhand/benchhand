@@ -28,7 +28,8 @@ SHIPPED_COPY = "shipped--"
 
 @dataclass(frozen=True)
 class GuidelineSet:
-    """One valid guideline set: what matching reads of it, and the sha256 of its file (guidelines.py:121)."""
+    """One valid guideline set: what matching reads of it, the sha256 of its file (guidelines.py:121), the name of
+    the file and the path, relative to design/, of each source artifact its limits cite."""
 
     id: str
     revision: int
@@ -36,6 +37,8 @@ class GuidelineSet:
     abstract: bool
     scope: JsonMap
     sha256: str
+    file: str = ""
+    artifacts: tuple[str, ...] = ()
 
     @property
     def ref(self) -> str:
@@ -54,7 +57,7 @@ class Refusal:
 class GuidelineCatalog:
     """The sets discovered by id, the ids a refused file declared (they resolve to nothing), whether a
     shipped catalog holding a valid set was read (whichever sets won) or a version's copy of a shipped set
-    won, and the refused files (guidelines.py:175)."""
+    won, the refused files (guidelines.py:175) and every valid set, winner or not."""
 
     sets: Mapping[str, GuidelineSet] = field(default_factory=dict)
     blocked: frozenset[str] = frozenset()
@@ -62,6 +65,9 @@ class GuidelineCatalog:
     refused: tuple[Refusal, ...] = ()
     # the folders of the layers that exist and do not list: no set in them is read
     unlisted: tuple[str, ...] = ()
+    # every valid set of every layer, the ones that lost an id or a packet key to another set included: resolution
+    # reads `sets` alone, a reader of the files' citations reads all of them
+    valid: tuple[GuidelineSet, ...] = ()
 
 
 def _finite(value: object) -> bool:

@@ -28,4 +28,4 @@ pinact = "5.0.2"
 # Known vulnerabilities in uv.lock and both pnpm lockfiles.
 osv-scanner = "2.7.1"
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.
-vale = "3.30.0"
+vale = "3.31.0"

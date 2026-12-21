@@ -937,14 +937,17 @@ seal the same label, merge them, and validate.
 - **SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
   logs are lost, and the next call of an operation that doesn't need the job journal succeeds.
-- **SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every
-  time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry
-  point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the
-  folder separately.
-- **SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly
+- **SC-007**: In one run that kills a build while it stages, the killed build leaves no `build.json`, the latest
+  version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the
+  leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run, not 20. The kill is a real `SIGKILL`, and a
+  repeat adds no case.*
+- **SC-008**: In two seals started at once on one project with one eligible staged build, exactly
   one publishes, and the other is refused with `storage.busy` (it waited out the bound) or
   `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`.
-  0 versions are overwritten or corrupt.
+  0 versions are overwritten or corrupt. Each of the two outcomes runs once, with the state database present and
+  with it unavailable.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run of each named outcome, not 5 runs.*
 - **SC-009**: After a merge that brings two different seals of one label, validation reports the collision
   every time, and 0 versions are overwritten.
 - **SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest
@@ -957,10 +960,12 @@ seal the same label, merge them, and validate.
   next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20
   (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3
   carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.
-- **SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published
+- **SC-014**: In a seal racing a check result's admission, the seal never takes a half-published
   build, and every eligible result admitted before the take is carried. Each admission either is admitted
   before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound),
-  and no refused result appears in the version.
+  and no refused result appears in the version. The two lock orderings, the admission before the take and the
+  take before the admission, each run once.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): the two named lock orderings, not 20 runs.*
 
 ## Assumptions
 
