@@ -137,6 +137,8 @@ The prior work's modules stay: `framing`, `contract`, `context`, `errors`, `prov
 | --- | --- | --- |
 | `code_digest(roots, env_key)` | the digest of R14 | computed once per process, before the `initialize` reply (FR-029) |
 | `Provider(code_roots=...)` | the provider's code roots | default: the folder of the package that holds the entry module |
+| `Provider.at_exit(fn)` | the functions to run before the process exits, in the order registered; returns `fn`, so it also works as a decorator | runs at `exit`, at end of input and after a framing error, on a thread of its own (FR-022). A function that raises is logged to standard error and the next one runs; the exit status stays the protocol's |
+| `AT_EXIT_SECONDS` | `1.0`: how long the at-exit functions have, together | exported from `benchhand_provider`; half the host's 2 s post-`exit` wait. Fixed, not a setting and not in the limit registry. No function starts after `AT_EXIT_SECONDS` less a 0.1 s note time; when they run out of time, one line on standard error says so and the process exits with them still running |
 
 ### The conformance kit's host half (`benchhand_provider.conformance.fake_provider`)
 

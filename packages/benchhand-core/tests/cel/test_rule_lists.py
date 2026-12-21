@@ -1408,16 +1408,21 @@ class TestCompileBounds:
         flood = "sys.stdout.write('x' * (1_048_576 + 1)); sys.stdout.flush()\n" if kind == "output" else ""
         stall = (
             "import subprocess\n"
-            f"open({str(pidfile)!r}, 'w').write(str(subprocess.Popen(['sleep', '60']).pid))\n"
+            f"open({str(pidfile) + '.part'!r}, 'w').write(str(subprocess.Popen(['sleep', '60']).pid))\n"
+            f"os.replace({str(pidfile) + '.part'!r}, {str(pidfile)!r})\n"
             f"{flood}time.sleep(60)"
         )
         select(monkeypatch, fake_tool(project.root.parent / "tool", stall))
-        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5 if kind == "output" else 0.5)
-        started = time.monotonic()
+        bound_seconds = celcompile.COMPILE_TIMEOUT_SECONDS
+        wait = celcompile._wait  # noqa: SLF001
+        if kind == "timeout":
+            bound_the_compile_after(monkeypatch, pidfile)  # the stand-in's version run keeps its own bound
+        else:
+            monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5)
+            monkeypatch.setattr(celcompile, "_wait", _timed_from_the_marker(wait, pidfile))
 
         found = only(refused_load(host, project))
 
-        assert time.monotonic() - started < 10
         assert (found.code, bound in found.message) == (code, True)
         assert not project.bundle.exists()  # no bundle, so the next load compiles it again
         assert program_spy == []
@@ -1426,6 +1431,8 @@ class TestCompileBounds:
         while time.monotonic() < deadline and _alive(grandchild):
             time.sleep(0.05)
         assert not _alive(grandchild)  # the child's process group is killed with it
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", bound_seconds)
+        monkeypatch.setattr(celcompile, "_wait", wait)  # the real tool's compile has the whole bound again
         select(monkeypatch, celcheck)
         compiler = CountingCompiler()
         load_bundle(host, project.source, compiler=compiler)
@@ -1488,6 +1495,20 @@ class TestCompileBounds:
         loaded = load_bundle(host, project.source, compiler=CountingCompiler())
 
         assert loaded.compiled is not None
+
+
+def _timed_from_the_marker(wait: Callable[..., object], marker: Path) -> Callable[..., object]:
+    """``celcompile._wait`` with the compile's deadline started once the stand-in tool has written ``marker``, so
+    the time its interpreter takes to start, which a loaded host stretches, doesn't count against the bound."""
+
+    def started(process: subprocess.Popen[bytes], deadline: float) -> object:
+        if "compile" in cast("list[str]", process.args):
+            while not marker.exists() and process.poll() is None:
+                time.sleep(0.01)
+            deadline = time.monotonic() + celcompile.COMPILE_TIMEOUT_SECONDS
+        return wait(process, deadline)
+
+    return started
 
 
 def _alive(pid: int) -> bool:
@@ -1847,8 +1868,8 @@ def call_report(root: Path, *, provider: Path | None = None, package: bool = Tru
         call_id="c",
         benchhand_version="0",
         surface=Surface.cli,
-        package_root=packages,
-        provider_root=provider,
+        package_roots=() if packages is None else (packages,),
+        provider_roots=() if provider is None else (provider,),
     )
     return ToolReport(context)
 
@@ -2023,12 +2044,17 @@ class TestReport:
         assert len(opener.opened) == len(report.read) == 5
         assert set(Counter(opener.opened).values()) == {1}
         stamped = {(item.root, item.path): item.sha256 for item in tool.inputs}
+        # the stamp names a provider's file from its package folder's name on, the load from the folder in
+        package = f"{setup.root.name}/"
         assert set(stamped) == {
-            (None if root is None else NamedRoot(root), path) for root, path in named(report)
+            (None, path)
+            if root is None
+            else (NamedRoot(root), package + path if root == "provider" else path)
+            for root, path in named(report)
         }
         # the list changed on disk after its read, and the stamp is the digest of the bytes evaluated
         assert list_file.read_bytes() != original
-        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, LIST)
+        list_key = (None, PROJECT_LIST) if origin is Origin.project else (NamedRoot.provider, package + LIST)
         assert stamped[list_key] == hashlib.sha256(original).hexdigest()
         result = evaluate_rule_list(host, report.lists[0], dispatch_activation("process"))
         assert result.value == "process-check"  # the declaration too came through the opener, at the load

@@ -8,10 +8,9 @@ FR-056, FR-068).
 ``just provider-conformance --manifest providers/freecad/tests/cad_app/freecad-test.toml`` runs the same kit,
 and finds ``freecadcmd`` on ``PATH`` as this test puts it there.
 
-Spec 010's host doesn't offer the ``artifacts`` feature yet (``negotiation.HOST_FEATURES``), so no provider can
-list an artifact through it. The listed-artifact case runs through the kit, which offers the feature and checks
-that the call wrote nothing outside ``outDir`` and nothing there it didn't list, and then hands the provider's
-answer to the host's own verification, ``calls.outcome_of``.
+The listed-artifact case runs through the kit, which offers the ``artifacts`` feature and checks that the call
+wrote nothing outside ``outDir`` and nothing there it didn't list, and then hands the provider's answer to the
+host's own verification, ``calls.outcome_of``.
 """
 
 from __future__ import annotations
@@ -23,11 +22,13 @@ from typing import Any
 import pytest
 from benchhand_core.providers.calls import outcome_of
 from benchhand_core.providers.connection import HookRequest
-from benchhand_provider.conformance import load_manifest
+from benchhand_provider.conformance import Timers, load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
 from freecad_stand_in import TEST_MANIFEST, assert_gone, make_stand_in, wait_until
 from provider_conformance.cli import run_provider
+
+FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)  # the kit's own cases, with short host timers
 
 
 @pytest.fixture
@@ -54,7 +55,7 @@ def kit_over(freecadcmd: Path, folder: Path, inputs: dict[str, Any]) -> Kit:
 
 @pytest.mark.usefixtures("stand_in_on_path")
 def test_provider_conformance_passes_against_the_test_manifest() -> None:
-    name, status, report = run_provider(TEST_MANIFEST, None, None)
+    name, status, report = run_provider(TEST_MANIFEST, FAST_TIMERS, None)
 
     assert name == "freecad-test"
     assert status == 0, report

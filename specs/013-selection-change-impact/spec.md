@@ -116,7 +116,10 @@ service on synthetic records.
 4. **Given** a proposed candidate with no part record yet, **When** it is assessed, **Then** it is judged on its
    own declared evidence and not reported missing (IR-066).
 5. **Given** a printed translucent diffuser and a printed see-through window, **When** they are assessed, **Then**
-   the diffuser stays a candidate and the window does not (IR-067).
+   the diffuser has no `see_through` result, and the window's `see_through` result is not assessed: neither
+   candidate is eliminated or held back for it, and the window's reason says the user verifies transparency
+   (IR-067, FR-012). Superseded by the owner's decision of 2026-12-20 (bead bhn-h0b4.speckit.implement.3). History:
+   "the diffuser stays a candidate and the window does not."
 6. **Given** a list-valued primary role, **When** the selection is assessed, **Then** it gives a schema finding
    and no crash (IR-080).
 7. **Given** any input, **When** the selection is assessed, **Then** the record on disk is byte-identical
@@ -287,8 +290,16 @@ the stamp.
   (Source: IR-065.)
 - **FR-011**: A proposed candidate with no part record MUST be judged on its own declared evidence. (Source:
   IR-066.)
-- **FR-012**: Only a see-through optical requirement MUST rule out an additive route; a translucent one MUST
-  NOT. (Source: IR-067; contract `record/part`, transmission.)
+- **FR-012**: The assessment MUST NOT pass or fail a see-through part on its optics. There is no transparency
+  threshold in 0.3.0, and no route, additive (3D-printed) or other, is ruled out for it: the user verifies
+  transparency. A part declared transparent MUST get a `see_through` result on every route that is `unknown`, never
+  a pass, and not mandatory, so it neither eliminates the candidate nor keeps it conditional. Its reason MUST say
+  that see-through is not assessed and the user verifies transparency, and recommend checking the supplier's light
+  transmission and haze data or picking a clear grade such as PMMA or PC. A translucent part MUST get no
+  `see_through` result. A part that names an optical function and states no transparency MUST stay an unknown that
+  keeps the candidate conditional. The purchase constraint of a proposed part MUST NOT ask for an optical grade.
+  (Source: owner decision of 2026-12-20, bead bhn-h0b4.speckit.implement.3; IR-067; contract `record/part`,
+  transparency.)
 - **FR-013**: Coverage MUST count only the chosen alternative's evidence. (Source: IR-070.)
 - **FR-014**: The assessment MUST read the typed, validated record, and a value of the wrong shape MUST be a
   schema finding. (Source: IR-080; constitution V.)

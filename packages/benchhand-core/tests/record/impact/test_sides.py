@@ -9,8 +9,8 @@ or the version on disk, and reads the sides back. Every case checks that the pro
 the read (FR-030).
 
 Ported from the prototype's `test_impact.py` (reference_commit 412b5d9):
-- `a_material_change_since_a_built_version_is_reported_and_nothing_is_written`, through to the sides' changed
-  domains and selection inputs. The stale obligations and the payload's `status` are the comparison's (bhn-wn9bm);
+- `a_material_change_since_a_built_version_is_reported_and_nothing_is_written`, now in test_compare.py, which
+  reads both sides with the same byte-identical-tree check and goes on to the comparison (bhn-wn9bm);
 - class `PurchaseMountingStaleness`, its broken-inventory cases
   `a_part_without_a_valid_inventory_reports_the_problem_and_never_an_empty_result`,
   `a_broken_inventory_never_fingerprints_like_a_valid_one` and
@@ -30,7 +30,6 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.reader import current_geometry
 from benchhand_core.record.impact.sides import (
     VERSION_UNKNOWN,
@@ -42,7 +41,6 @@ from benchhand_core.record.impact.sides import (
     version_side,
 )
 from benchhand_core.record.model import Record
-from benchhand_core.record.selection.digest import input_digest
 from benchhand_core.record.store import load_record
 
 from ..evidence.conftest import build_legacy as build
@@ -103,23 +101,6 @@ def current_record(root: Path, record: Record) -> Side | NoSide:
 
 def in_process(root: Path, record: Record) -> Side | NoSide:
     return read_only(lambda folder, found: record_side(found, current_geometry(folder)), root, record)
-
-
-def test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written(lamp_arm: Path) -> None:
-    build(lamp_arm)
-    record = load_record(lamp_arm)
-    before, now = side(sealed_v1(lamp_arm, record)), side(current_record(lamp_arm, record))
-    assert fp.changed_domains(before.fingerprints(), now.fingerprints()) == {}
-    assert input_digest(before.record) == input_digest(now.record)
-
-    edit_yaml(
-        lamp_arm / "design/manufacturing/materials.yaml", lambda data: data["profiles"][0].update(revision=2)
-    )
-    record = load_record(lamp_arm)
-    before, now = side(sealed_v1(lamp_arm, record)), side(current_record(lamp_arm, record))
-    changed = fp.changed_domains(before.fingerprints(), now.fingerprints())
-    assert "material" in changed["LMP-0001"], "LMP-0001 is PETG, the profile whose revision changed"
-    assert input_digest(before.record) != input_digest(now.record), "materials.yaml is a selection input"
 
 
 def test_a_sealed_version_and_the_record_it_was_built_from_fingerprint_alike(lamp_arm: Path) -> None:

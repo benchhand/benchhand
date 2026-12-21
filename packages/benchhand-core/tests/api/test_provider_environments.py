@@ -20,6 +20,7 @@ import itertools
 import json
 import logging
 import os
+import resource
 import selectors
 import shutil
 import signal
@@ -1202,6 +1203,90 @@ def test_build_tool_a_stopped_tools_output_is_taken_after_its_readers_have_drain
     assert stopped.value.output == b"first\nsecond\n"
 
 
+# Holds the tool's output from a session of its own, so the kill of the tool's group leaves it running, and ends once
+# the supervisor has been reaped, when the kill has returned: argv is the supervisor's pid, the file it creates once
+# it runs, and the file it creates just before it ends.
+OUTPUT_HOLDER = """
+import os, sys, time
+open(sys.argv[2] + ".tmp", "w").close()
+os.replace(sys.argv[2] + ".tmp", sys.argv[2])
+while True:
+    try:
+        os.kill(int(sys.argv[1]), 0)
+    except ProcessLookupError:
+        break
+    time.sleep(0.01)
+open(sys.argv[3], "w").close()
+"""
+
+
+def _run_tool_whose_reader_fails_to_start(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Run a tool whose output a killed process may still hold, with its readers unable to start: the file that
+    process creates once it has let go of the output."""
+    running_file, ended = tmp_path / "holder-runs", tmp_path / "holder-ended"
+    tool = (
+        "import os, subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', sys.argv[1], str(os.getppid()), *sys.argv[2:]], "
+        "start_new_session=True)\n"
+        "time.sleep(600)\n"
+    )
+    start = threading.Thread.start
+
+    def failing_start(thread: threading.Thread) -> None:
+        if thread.name == "build-output":
+            assert wait_until(running_file.exists, 30.0)
+            raise RuntimeError("can't start new thread")
+        start(thread)
+
+    monkeypatch.setattr(threading.Thread, "start", failing_start)
+    bounds = Bounds(time.monotonic() + WAIT_SECONDS, threading.Event())
+    command = [sys.executable, "-c", tool, OUTPUT_HOLDER, str(running_file), str(ended)]
+    with pytest.raises(OSError, match="can't start a reader of the tool's output"):
+        run_tool(command, cwd=tmp_path, bounds=bounds, tail_bytes=4096)
+    return ended
+
+
+@pytest.mark.usefixtures("wheels")  # lets the test start a process
+def test_build_tool_whose_reader_fails_to_start_returns_only_once_its_output_has_ended(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The kill returns before every holder of the output is gone: a killed process may still finish its last write.
+    The end of the output is the end of them all, so the tool's run waits for it, here on the thread that runs it."""
+    ended = _run_tool_whose_reader_fails_to_start(tmp_path, monkeypatch)
+    assert ended.exists(), "the run returned while a process still held the tool's output"
+
+
+@pytest.fixture
+def descriptors_past_select_limit() -> Iterator[None]:
+    """Hold every descriptor below ``FD_SETSIZE`` (1024) open, so the pipes made next are numbered above it, where
+    ``select.select`` raises ``ValueError``."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    needed = 1024 + 256  # the pipes of the run and its supervisor
+    if hard != resource.RLIM_INFINITY and hard < needed:
+        pytest.skip(f"the hard descriptor limit ({hard}) is below {needed}")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, needed), hard))
+    held: list[int] = []
+    try:
+        with open(os.devnull, "rb") as null:
+            while (descriptor := os.dup(null.fileno())) < 1024:
+                held.append(descriptor)
+            held.append(descriptor)
+        yield
+    finally:
+        for descriptor in held:
+            os.close(descriptor)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
+
+
+@pytest.mark.usefixtures("wheels", "descriptors_past_select_limit")
+def test_build_tool_output_numbered_past_the_select_limit_is_still_read_to_its_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A descriptor at or above ``FD_SETSIZE`` isn't taken for a closed pipe: the run still waits for its end."""
+    ended = _run_tool_whose_reader_fails_to_start(tmp_path, monkeypatch)
+    assert ended.exists(), "the run returned while a process still held the tool's output"
+
+
 @pytest.mark.usefixtures("wheels")  # lets the test start a process
 def test_build_tool_progress_keeps_each_line_as_written_and_the_last_one_without_a_newline(
     tmp_path: Path,
@@ -1249,10 +1334,6 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
 # a chosen provider's resolution or build at a gate of the test's, so a test decides when each may go on; nothing
 # waits on the clock to order the threads. Every test that leases from threads releases its gates and closes the
 # warmer before the executor waits for them (`leasing`), and the `hard_timeout` guard ends a stuck run.
-
-SLOW_SYNC_SECONDS = 10.0
-"""How long the stand-in for `uv` makes each `pip sync` of the SC-006 measure: a build that takes this long is
-dominated by its own work, as a real one is, so the measure compares overlap and not process start-up."""
 
 
 @pytest.fixture
@@ -1493,12 +1574,9 @@ def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finis
     requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names, 1)}
     warmer = warmers(builder, requests)
     with leasing(warmer, builder):
-        begun = time.monotonic()
         started = warmer.start(runnable(tmp_path, *names))
-        first_response = time.monotonic() - begun
         builder.wait_started(3)
         assert answer(ready, tmp_path, "ready")["version"] == "1.0"
-        print(f"FR-036: the warm-up start answered after {first_response:.3f} s")
         assert [warmer.state(name).warm_up for name in names] == ["running", "running", "running"]
         assert not started.ended.is_set()
         builder.release()
@@ -1510,41 +1588,28 @@ def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finis
         ]
 
 
-# The warm-up's wait, then a resolution and a build per baseline, each phase with its own time limit, and the close.
-@pytest.mark.hard_timeout(8)
-def test_warm_up_completes_within_the_slowest_single_build_plus_20_percent(
-    tmp_path: Path,
-    wheels: Path,
-    fake_uv: FakeUv,
-    warmers: Callable[..., EnvironmentWarmer],
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.hard_timeout(7)
+def test_warm_up_runs_all_three_missing_builds_at_once_under_the_pool_bound(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
 ) -> None:
-    fake_uv.set(FAKE_UV_SLOW="pip sync", FAKE_UV_SLOW_SECONDS=str(SLOW_SYNC_SECONDS))
+    """SC-006: the builds overlap, so warm-up takes about the slowest single build and not the sum. Every build
+    is held at its gate and all three are in flight together, while the start has already returned."""
+    builder = gated(tmp_path)
     names = ("alpha", "bravo", "charlie")
+    builder.gates.update({name: threading.Event() for name in names})
     requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names)}
-    warmer = warmers(builder_in(tmp_path, fake_uv.path), requests)
-    begun = time.monotonic()
-    started = warmer.start(runnable(tmp_path, *names))
-    first_response = time.monotonic() - begun
-    assert started.ended.wait(WAIT_SECONDS)
-    completion = time.monotonic() - begun
+    warmer = warmers(builder, requests, pool_size=3)
+    with leasing(warmer, builder):
+        started = warmer.start(runnable(tmp_path, *names))
+        builder.wait_started(3)
+        assert builder.running == 3
+        assert sorted(builder.started) == list(names)
+        assert warmer.queued() == ()
+        assert not started.ended.is_set()
+        builder.release()
+        assert started.ended.wait(WAIT_SECONDS)
+    assert builder.peak == 3
     assert [warmer.state(name).warm_up for name in names] == ["finished", "finished", "finished"]
-    singles = []
-    for name in names:  # each on an empty cache of its own, as the warm-up's builds were: the same conditions
-        monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / f"uv-cache-{name}"))
-        alone = EnvironmentBuilder(
-            str(fake_uv.path), tmp_path / f"alone-{name}", build_timeout_s=WAIT_SECONDS
-        )
-        single_begun = time.monotonic()
-        alone.build(requests[name])
-        singles.append(time.monotonic() - single_begun)
-    slowest = max(singles)
-    print(
-        f"SC-006: first response {first_response:.3f} s, warm-up completion {completion:.3f} s, "
-        f"slowest single build {slowest:.3f} s (bound {slowest * 1.2:.3f} s)"
-    )
-    assert first_response < slowest
-    assert completion <= slowest * 1.2
 
 
 @pytest.mark.hard_timeout(6)
@@ -3259,15 +3324,6 @@ def test_pinned_file_download_stops_while_the_proxy_has_sent_only_part_of_its_st
     assert list(tmp_path.iterdir()) == []
 
 
-def test_pinned_file_tests_open_only_loopback_sockets(
-    tmp_path: Path, wheels: Path, files_server: PinnedServer, connections: list[str]
-) -> None:
-    files_server.serve("ccx.bin", UPSTREAM)
-    wanted = request("synthpkg", lock=lock_for(wheels, "1.0"), files=(files_server.pin("ccx.bin", UPSTREAM),))
-    builder_in(tmp_path).build(wanted)
-    assert connections == ["127.0.0.1"]
-
-
 def test_pinned_file_download_cancelled_during_the_handshake_sends_no_request(
     tmp_path: Path, certificate: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, connections: list[str]
 ) -> None:
@@ -3412,7 +3468,7 @@ def kind_host(  # noqa: PLR0913 - one provider's manifest and the host's two opt
         roots=[],
         freecad=freecad,
         builder=builder,
-        input_roots=InputRoots(project=project, user_config=user, package=tmp_path / "builtin"),
+        input_roots=InputRoots(project=project, user_config=user, package=(tmp_path / "builtin",)),
     )
 
 

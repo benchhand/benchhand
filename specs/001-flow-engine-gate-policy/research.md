@@ -372,6 +372,10 @@ relies on, in the form decision, rationale, alternatives.
   (FR-061). The registry keeps `flow.max_issues`, `flow.excerpt_max_chars`, `flow.escalate_after_attempts` and
   `flow.max_view_packets`. The table above stays as history.
 
+  Amended 2026-12-20 (owner decision, FR-070): 0.3.0 keeps `flow.escalate_after_attempts` in the registry and in
+  `benchhand.toml`, so a file that sets it still loads, but reads it nowhere: every open failing or unknown finding
+  asks the owner. The count it bounds is bead `bhn-mol-g7o.25`.
+
 - **Before the registry**: a task that builds a limit before spec 009's registry (bead `bhn-5gsb`) keeps its
   default as a constant marked `# STUB(bhn-5gsb)`, and spec 009's swap (bead `bhn-ektj`) moves it. Bead
   `bhn-3muc.1` measures the values. The CEL evaluation cost stays deferred under `cel-evaluation-cost`, so it

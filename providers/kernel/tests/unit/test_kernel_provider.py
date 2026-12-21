@@ -90,9 +90,7 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
 
 
 UNSERVED = [
-    ("kernel/build", "outside", "the assemble stage of kernel/build"),
     ("kernel/export", "call", "kernel/export"),
-    ("kernel/inspect", "outside", "the diff operation of kernel/inspect"),
 ]
 
 
@@ -109,6 +107,19 @@ def test_an_unserved_provider_operation_answers_unknown_with_a_reason_naming_the
             "status": "unknown",
             "reason": f"kernel-cadquery (cadquery 2.8.0) doesn't serve {asked} yet",
         },
+        "artifacts": [],
+    }
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_an_assemble_request_whose_geometry_file_is_missing_answers_unknown_with_its_finding(
+    tmp_path: Path,
+) -> None:
+    kit = _kit(tmp_path, "kernel-cadquery")
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(session, "kernel/build", kit.hook_params(session, "kernel/build", "outside"))
+    assert reply.message["result"] == {
+        "coverage": {"status": "unknown", "reason": "kernel.input_missing: the STEP of LMP-0003 is missing"},
         "artifacts": [],
     }
 
@@ -272,3 +283,32 @@ def test_no_provider_starts_without_exactly_one_kernel_installed(
         "benchhand-kernel: a kernel provider's environment holds exactly one of cadquery and build123d, "
         f"this one holds {held}"
     )
+
+
+@pytest.mark.usefixtures("cadquery")
+def test_a_diff_whose_input_files_are_missing_answers_an_error_row_for_each_without_a_kernel(
+    tmp_path: Path,
+) -> None:
+    """The conformance input's diff names STEP files that don't exist: the provider serves the operation, its worker
+    finds the missing file before it loads OCCT, and the part's row is an error with the finding's text."""
+    kit = _kit(tmp_path, "kernel-cadquery")
+    with kit.ready() as (session, _):
+        reply = kit.checked_call(
+            session, "kernel/inspect", kit.hook_params(session, "kernel/inspect", "outside")
+        )
+    assert reply.message["result"] == {
+        "coverage": {"status": "unknown", "reason": "1 of 1 parts have no comparison: LMP-0003"},
+        "artifacts": [],
+        "output": {
+            "operation": "diff",
+            "kernel": {"name": "cadquery", "version": "2.8.0"},
+            "rows": [
+                {
+                    "pn": "LMP-0003",
+                    "state": "error",
+                    "method": "exact",
+                    "message": "kernel.input_missing: the STEP of LMP-0003 in version a (9f86.step) doesn't exist",
+                }
+            ],
+        },
+    }

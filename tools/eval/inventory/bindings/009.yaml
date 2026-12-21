@@ -715,7 +715,7 @@
 
 - id: S009-FR-018
   kind: cited
-  test: tests/test_call_path_imports.py::test_no_edge_module_reaches_a_tool_body_outside_the_chain
+  test: packages/benchhand/tests/test_cli_record_migrate.py
   bound_sha256: 87e7995c8e5aaed0688107c9896d7e55d3d67916be1a307b9f4eba9ccb0aeac3
 
 - id: S009-FR-019
@@ -1218,14 +1218,9 @@
   bound_sha256: 59cc50bfe927490625d0d821ced8e433880fb0180192b171dcafdba0c7dfcb57
 
 - id: S009-SC-003
-  kind: simple
-  surface: cli
-  expected:
-    requirement: Plain `doctor` leaves a temporary `HOME` and project
-      unchanged, apart from its audit entry, and makes 0 network
-      requests, in a sandbox that records both for the process and
-      its child processes.
-  bound_sha256: 0cc04c5385450d2c1fbc81c185a30daf4b7e73846f9b5732f61a13e2906b626b
+  kind: cited
+  test: packages/benchhand/tests/test_cli_doctor.py::test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit_entry
+  bound_sha256: ae921d1ce64e93dae71e507ba38ba07e4ca7de38aafd84f37cbd22e7128614fd
 
 - id: S009-SC-004
   kind: simple

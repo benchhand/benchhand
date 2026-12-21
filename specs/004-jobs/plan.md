@@ -80,7 +80,7 @@ No prototype test of a journal or of `interrupted` exists: the prototype had nei
 
 **Project Type**: a library module in the uv workspace, with a contract change and its generated outputs.
 
-**Performance Goals**: a `status` call for a journaled job under 200 ms with 10,000 entries (SC-009), measured in `test_job_journal.py`. A start adds one SQLite transaction (estimate: under 50 ms, untested).
+**Performance Goals**: a `status` call for a journaled job reads only that job's row by its key, however many entries the journal holds (SC-009, amended 2026-12-20: counted in statements, no time budget), tested in `api/test_job_operations.py`. A start adds one SQLite transaction (estimate: under 50 ms, untested).
 
 **Constraints**:
 

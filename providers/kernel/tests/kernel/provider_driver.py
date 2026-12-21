@@ -6,13 +6,12 @@
 environment, speaks the protocol to it on pipes and keeps everything the provider sends, so a test sees the reply,
 each ``$/log`` line and what the provider wrote to standard error.
 
-It is not the conformance kit (that checks the protocol and keeps none of the logs). By default it offers the
-``artifacts``, ``progress`` and ``cancel`` features and a project root, and sends the hook requests it is given.
-``HOST_FEATURES`` are the features the real host offers, read from its source, for a case that needs its handshake."""
+It is not the conformance kit (that checks the protocol and keeps none of the logs), nor the real host, which a case
+that needs its handshake starts itself (``benchhand_core.providers.start_provider``). By default it offers the
+``artifacts``, ``progress`` and ``cancel`` features and a project root, and sends the hook requests it is given."""
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import subprocess
 import sys
@@ -27,22 +26,6 @@ from benchhand_provider.conformance import messages
 
 REPLY_TIMEOUT_S = 300
 FEATURES = ("progress", "artifacts", "project-root", "cancel")
-NEGOTIATION = (
-    Path(__file__).resolve().parents[4]
-    / "packages/benchhand-core/src/benchhand_core/providers/negotiation.py"
-)
-
-
-def _host_features() -> tuple[str, ...]:
-    """The ``HOST_FEATURES`` the real host's negotiation offers, read from its source without importing it."""
-    for node in ast.parse(NEGOTIATION.read_text(encoding="utf-8")).body:
-        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "HOST_FEATURES":
-            assert node.value is not None
-            return tuple(ast.literal_eval(node.value))
-    raise AssertionError(f"{NEGOTIATION} sets no HOST_FEATURES")
-
-
-HOST_FEATURES = _host_features()
 
 
 @dataclass
@@ -121,10 +104,28 @@ class Host:
             elif message.get("method") == "$/progress":
                 found.progress.append(message["params"])
 
-    def build(self, out_dir: Path, parts: list[dict[str, Any]], workers: int = 1) -> Result:
-        """A ``kernel/build`` request of the ``parts`` stage."""
+    def build(
+        self, out_dir: Path, parts: list[dict[str, Any]], workers: int = 1, font: dict[str, str] | None = None
+    ) -> Result:
+        """A ``kernel/build`` request of the ``parts`` stage, with the pinned ``font`` (a path and its sha256) when
+        one is given."""
         out_dir.mkdir(parents=True, exist_ok=True)
-        input_value = {"stage": "parts", "parts": parts, "workers": workers}
+        input_value: dict[str, Any] = {"stage": "parts", "parts": parts, "workers": workers}
+        if font is not None:
+            input_value["font"] = font
+        params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
+        return self._call("kernel/build", params)
+
+    def assemble(
+        self,
+        out_dir: Path,
+        trees: list[dict[str, Any]],
+        geometry: list[dict[str, Any]],
+        outputs: list[dict[str, Any]],
+    ) -> Result:
+        """A ``kernel/build`` request of the ``assemble`` stage."""
+        out_dir.mkdir(parents=True, exist_ok=True)
+        input_value = {"stage": "assemble", "trees": trees, "geometry": geometry, "outputs": outputs}
         params = messages.hook_params("kernel/build", str(self.project_root), str(out_dir), input_value)
         return self._call("kernel/build", params)
 

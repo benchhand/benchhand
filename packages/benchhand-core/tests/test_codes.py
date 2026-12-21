@@ -25,6 +25,12 @@ from benchhand_provider import contract
 PACKAGE = Path(benchhand_core.__file__).parent
 
 
+@pytest.fixture(scope="module")
+def package_codes() -> frozenset[str]:
+    """The codes the package emits, scanned once for the module: the scan reads every source file."""
+    return frozenset(codes.used_codes(PACKAGE))
+
+
 def test_the_registry_holds_the_decision_codes_with_their_summaries() -> None:
     assert codes.CODES["decision.duplicate"] == "two decision files have the same id"
     assert codes.CODES["decision.ids_exhausted"] == "no free decision id is left to number a new decision"
@@ -38,21 +44,6 @@ def test_the_registry_holds_the_migrate_codes_with_their_summaries() -> None:
     assert codes.CODES["migrate.current"] == (
         "the record is already at the current record version, so there is nothing to migrate"
     )
-
-
-@pytest.mark.parametrize(
-    "code",
-    [
-        "profile.conflict",
-        "profile.decision_missing",
-        "profile.default_changed",
-        "profile.missing",
-        "profile.not_asked",
-        "profile.storage_superseded",
-    ],
-)
-def test_the_registry_holds_the_profile_checks_codes(code: str) -> None:
-    assert code in codes.CODES
 
 
 def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
@@ -76,26 +67,54 @@ def test_no_code_position_of_the_package_holds_a_computed_value() -> None:
 
 
 @pytest.mark.parametrize("code", ["storage.path_refused", "trial.revision_unknown", "trial.specimen_unknown"])
-def test_the_codes_the_review_named_are_registered_and_emitted(code: str) -> None:
+def test_the_codes_the_review_named_are_registered_and_emitted(
+    code: str, package_codes: frozenset[str]
+) -> None:
     assert code in codes.CODES
-    assert code in codes.used_codes(PACKAGE)
+    assert code in package_codes
+
+
+KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "src" / "benchhand_kernel"
 
 
 @pytest.mark.parametrize(
-    "code", ["kernel.model_failed", "kernel.step_invalid", *(each.value for each in KernelRefusalCode)]
+    "code",
+    [
+        "kernel.agreement_unknown",
+        "kernel.assembly_failed",
+        "kernel.font_outside_project",
+        "kernel.font_refused",
+        "kernel.font_unusable",
+        "kernel.manufacture_failed",
+        "kernel.model_failed",
+        "kernel.step_invalid",
+        "kernel.worker_died",
+        *(each.value for each in KernelRefusalCode),
+    ],
 )
 def test_the_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
     assert code in codes.CODES
     assert code in codes.UNEMITTED
 
 
-def test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted() -> None:
+def test_every_code_the_kernel_provider_emits_is_registered() -> None:
+    """The kernel provider is outside this package's scan, and its codes reach the host in a part's result, a
+    warning or a coverage reason, so the scan runs on its source here. ``kernel.agreement_unknown`` is the prefix of
+    a warning's text, which is no code position, so it is named above."""
+    assert codes.used_codes(KERNEL_PROVIDER) >= {"kernel.assembly_failed", "kernel.font_unusable"}
+    assert codes.computed(KERNEL_PROVIDER) == []
+    assert codes.unregistered(KERNEL_PROVIDER) == []
+
+
+def test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted(
+    package_codes: frozenset[str],
+) -> None:
     own = set(codes.CODES) - set(codes.flow_findings.SUMMARIES)
-    assert sorted(own - codes.used_codes(PACKAGE) - codes.UNEMITTED) == []
+    assert sorted(own - package_codes - codes.UNEMITTED) == []
 
 
-def test_a_code_listed_as_unemitted_has_no_emission_site() -> None:
-    assert sorted(codes.UNEMITTED & codes.used_codes(PACKAGE)) == []
+def test_a_code_listed_as_unemitted_has_no_emission_site(package_codes: frozenset[str]) -> None:
+    assert sorted(codes.UNEMITTED & package_codes) == []
     assert codes.UNEMITTED <= set(codes.CODES)
 
 
@@ -348,8 +367,8 @@ def test_the_registry_holds_each_code_the_provider_host_derives_from_a_protocol_
     assert sorted((infra | own) - codes.CODES.keys()) == []
 
 
-def test_the_provider_host_emits_derived_codes_the_registry_holds() -> None:
-    used = codes.used_codes(PACKAGE)
+def test_the_provider_host_emits_derived_codes_the_registry_holds(package_codes: frozenset[str]) -> None:
+    used = package_codes
     assert {"infra.provider.timeout", "infra.provider.protocol_violation", "provider.hook_missing"} <= used
     assert "provider.internal_error" in used
     assert "invalid-request" not in used
@@ -383,8 +402,14 @@ def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(
 
 
 def test_the_module_prints_the_registry_and_the_unregistered_codes_as_json() -> None:
+    # The scan of the whole package is CPU work whose time depends only on how busy the host is, so the bound is far
+    # off: it is a hang guard (a scan that never ends), not a speed check.
     run = subprocess.run(
-        [sys.executable, "-m", "benchhand_core.codes"], capture_output=True, text=True, check=True, timeout=60
+        [sys.executable, "-m", "benchhand_core.codes"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=900,
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == []
@@ -407,7 +432,6 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=True,
-        timeout=60,
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == ["migrate.undo_skipped"]

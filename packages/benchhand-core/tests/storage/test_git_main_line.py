@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -27,9 +28,13 @@ _IDENTITY = ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-
 
 @pytest.fixture(autouse=True)
 def _plain_git_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Git reads its repository from the environment first; a developer's own settings must not leak in."""
+    """Git reads its repository from the environment first, and its settings from the user's and the system's
+    configuration files; a developer's own must not leak in (a global hooks path, a signing key, a default
+    branch)."""
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
 
 
 def _git(folder: Path, *args: str) -> str:
@@ -45,6 +50,14 @@ def _repository(folder: Path, branch: str = "main") -> Path:
     _git(folder, "init", "-q", "-b", branch)
     _git(folder, "commit", "-q", "--allow-empty", "-m", "first")
     return folder
+
+
+def test_no_user_or_system_git_configuration_reaches_the_repositories_of_these_tests(tmp_path: Path) -> None:
+    root = _repository(tmp_path / "project")
+
+    listing = _git(root, "config", "--list", "--show-scope")
+
+    assert {line.split()[0] for line in listing.splitlines()} <= {"local", "command"}
 
 
 def _codes(root: Path, recorded: str | None) -> list[str]:

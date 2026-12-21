@@ -53,6 +53,7 @@ import json
 import re
 from collections.abc import Collection, Iterator, Mapping
 from dataclasses import dataclass, replace
+from functools import cache
 from pathlib import Path
 
 import benchhand_contracts
@@ -308,7 +309,10 @@ def is_flow_code(text: str) -> bool:
     return text.startswith(FLOW_PREFIX) and CODE.fullmatch(text) is not None and text not in NOT_CODES
 
 
+@cache
 def _parse(path: Path) -> ast.Module:
+    """The tree of one source file, parsed once per module: every caller reads the package's own files, which
+    don't change during a run, and none edits the tree it gets."""
     return ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
 
 
@@ -1132,22 +1136,28 @@ def _names() -> set[str]:
     return set(_catalogue_constants(_parse(CATALOGUE)))
 
 
-def test_every_message_and_code_that_reaches_a_finding_is_permitted() -> None:
+@cache
+def _emitter_scan() -> tuple[list[str], set[tuple[str, str]]]:
+    """The faults of the package's emitters and the allowlist entries the scan used, from one scan per module."""
     rules = Rules(SITE_ALLOWED, SITE_CODES, _names(), set())
-    assert emitter_faults(_emitter_trees(), rules, _other_trees()) == []
+    faults = emitter_faults(_emitter_trees(), rules, _other_trees())
+    return faults, rules.used
+
+
+def test_every_message_and_code_that_reaches_a_finding_is_permitted() -> None:
+    assert _emitter_scan()[0] == []
 
 
 def test_every_allowlisted_expression_is_in_use() -> None:
     # An allowlist entry no message or code at its site uses is a stale argument; each stays only while one needs it.
-    rules = Rules(SITE_ALLOWED, SITE_CODES, _names(), set())
-    emitter_faults(_emitter_trees(), rules, _other_trees())
+    used = _emitter_scan()[1]
     listed = {
         (site, text)
         for table in (SITE_ALLOWED, SITE_CODES)
         for site, texts in table.items()
         for text in texts
     }
-    assert sorted(listed - rules.used) == []
+    assert sorted(listed - used) == []
 
 
 def test_every_allowlisted_expression_has_a_reason() -> None:

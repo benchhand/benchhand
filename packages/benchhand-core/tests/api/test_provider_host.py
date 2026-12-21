@@ -58,7 +58,7 @@ from benchhand_core.providers import (
 from benchhand_provider import contract, framing
 from benchhand_provider.conformance import fake_provider, messages
 from deadline_support import load_policy
-from job_support import Pids, running, wait_until
+from job_support import STARTUP_SECONDS, Pids, running, wait_until
 from pydantic import BaseModel
 
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
@@ -102,13 +102,22 @@ class Session:
         self.log = tmp_path / "received.log"
         self.child = tmp_path / "child.pid"
         config = {"log": str(self.log), **config}
-        if config.pop("with_child", False):
+        with_child = config.pop("with_child", False)
+        if with_child:
             config["child"] = str(self.child)
         self.process = ProviderProcess(
             [sys.executable, str(SYNTHETIC), json.dumps(config)],
             project_root=tmp_path,
             stderr_sizes=stderr_sizes,
         )
+        if (
+            with_child
+        ):  # before a timer of the connection runs: the child is up however slowly the provider starts
+            try:
+                self.child_pid()
+            except BaseException:
+                self.process.kill()
+                raise
         self.connection = Connection(self.process, declared, project_root=tmp_path, **options)
 
     def bodies(self) -> list[dict[str, Any]]:
@@ -128,7 +137,7 @@ class Session:
         return self.methods()
 
     def child_pid(self) -> int:
-        assert wait_until(self.child.exists), "the provider started no child"
+        assert wait_until(self.child.exists, STARTUP_SECONDS), "the provider started no child"
         return int(self.child.read_text())
 
 
@@ -325,7 +334,10 @@ def test_connection_initialize_precedes_initialized_and_no_hook_request_is_sent_
         "protocolVersion": 1,
         "minProtocolVersion": 1,
         "host": {"name": "benchhand", "version": "0"},
-        "capabilities": {"hooks": ["kernel"], "features": ["project-root", "progress", "cancel"]},
+        "capabilities": {
+            "hooks": ["kernel"],
+            "features": ["project-root", "progress", "cancel", "artifacts"],
+        },
         "limits": {"maxMessageBytes": 16777216, "maxInFlight": 16},
         "projectRoot": str(each.log.parent),
     }
@@ -713,6 +725,60 @@ def test_connection_the_message_limit_binds_the_frame_sent_with_its_send_budget_
     sent = next(body for body in each.bodies() if body.get("method") == "kernel/build")
     assert sent["params"]["input"][connection_module.BUDGET_FIELD] == 58.0
     assert not pending.done()
+
+
+def test_connection_a_queued_request_with_a_reply_headroom_is_sent_when_its_frame_at_the_write_fits_the_limit(
+    session: Callable[..., Session], release: Release
+) -> None:
+    # One slot, held. The request queued with a reply headroom of 1 s on a 1000 s deadline would carry a send
+    # budget of 999.0 s if sent at once: 1 byte over the limit. It is sent once the clock reads 9 s left, with
+    # a budget of 8.0 s, and its frame is 1 byte under.
+    limit = 65536
+    clock = Clock()
+    due = clock.now + 1000
+    each = session(
+        release.config(reply={"limits": {"maxMessageBytes": limit, "maxInFlight": 1}}),
+        manifest(timeouts={"kernel/build": 1000}),
+        deadlines=clock.deadlines,
+    )
+    each.connection.start()
+
+    def size(pad: str, budget: float, request_id: int) -> int:
+        given = {"hold": "never", "pad": pad, connection_module.BUDGET_FIELD: budget}
+        params = {"projectRoot": "/project", "outDir": "/project/out/1", "input": given}
+        message = {"jsonrpc": "2.0", "id": request_id, "method": "kernel/build", "params": params}
+        return len(framing.dumps(message))
+
+    pad = "a" * (limit - 1 - size("", 8.0, 3))
+    assert size(pad, 999.0, 1) == limit + 1
+    assert size(pad, 8.0, 3) == limit - 1
+    holder = each.connection.call(request_in(0, hold="h0"))
+    queued = each.connection.call(request_in(1, hold="never", pad=pad), reply_headroom=1.0)
+    clock.advance(due - clock.now - 9.0)
+    release.release("h0")
+    assert holder.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert wait_until(lambda: hook_out_dirs(each) == ["/project/out/0", "/project/out/1"])
+    sent = next(body for body in each.bodies() if body.get("params", {}).get("outDir") == "/project/out/1")
+    assert sent["params"]["input"][connection_module.BUDGET_FIELD] == 8.0
+    assert not queued.done()
+
+
+def test_connection_a_queued_request_with_a_reply_headroom_whose_frame_at_the_write_is_over_the_limit_fails(
+    session: Callable[..., Session], release: Release
+) -> None:
+    limit = 65536
+    each = session(
+        release.config(reply={"limits": {"maxMessageBytes": limit, "maxInFlight": 1}}),
+        manifest(timeouts={"kernel/build": 1000}),
+    )
+    each.connection.start()
+    holder = each.connection.call(request_in(0, hold="h0"))
+    queued = each.connection.call(request_in(1, pad="a" * limit), reply_headroom=1.0)
+    release.release("h0")
+    holder.result(timeout=WAIT_SECONDS)
+    failure = raised_failure(queued)
+    assert failure.code == "provider.message_too_large"
+    assert hook_out_dirs(each) == ["/project/out/0"]
 
 
 def test_connection_negotiated_message_limit_kills_the_group_on_a_larger_reply(
@@ -1882,6 +1948,37 @@ def test_after_a_frame_is_cut_short_no_request_or_notification_writes_a_byte(
     assert len(tried) == 1, [frame[:120] for frame in tried]  # the cut frame, and nothing after it
     assert b'"/project/out/1"' in tried[0]
     raised_failure(in_flight)
+
+
+def test_after_a_frame_is_cut_short_a_request_from_the_provider_gets_no_answer_and_no_second_end(
+    session: Callable[..., Session], release: Release, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # As the host reports the cut frame, before the connection ends for it, a request of the provider is read.
+    # Its answer is skipped under the write lock: the end the cut began stays the only one, with its own failure.
+    each = session(release.config(**limits(2)))
+    each.connection.start()
+    cut_after_a_prefix(monkeypatch, b'"/project/out/1"')
+    tried: list[bytes] = []
+    traced = connection_module._write_all
+
+    def tracing(stream: Any, data: bytes, start: Callable[[memoryview], memoryview] | None = None) -> None:
+        tried.append(bytes(data))
+        traced(stream, data, start)
+
+    monkeypatch.setattr(connection_module, "_write_all", tracing)
+    asked = {"jsonrpc": "2.0", "id": 77, "method": "tools/list"}
+
+    def in_the_window() -> None:
+        each.connection._dispatch(asked, framing.dumps(asked))
+
+    window = CutWindow(in_the_window)
+    logging.getLogger(connection_module.log.name).addHandler(window)
+    try:
+        with pytest.raises(ProviderFailure, match="the host failed to send a request"):
+            each.connection.call(request_in(1))
+    finally:
+        logging.getLogger(connection_module.log.name).removeHandler(window)
+    assert len(tried) == 1, [frame[:120] for frame in tried]  # the cut frame, and no answer after it
 
 
 def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(

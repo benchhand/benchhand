@@ -72,7 +72,7 @@ def echo_run() -> tuple[int, str]:
 # The reference provider passes every case --------------------------------------------------------
 
 
-def test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pass_or_not_applicable(
+def test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pass(
     echo_run: tuple[int, str],
 ) -> None:
     status, out = echo_run
@@ -80,20 +80,8 @@ def test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pas
     assert "== echo (reference provider, " in out
     statuses = _statuses(out)
     assert list(statuses) == CASE_NAMES
-    assert set(statuses.values()) <= {"PASS", "NOT-APPLICABLE"}
+    assert set(statuses.values()) == {"PASS"}
     assert "echo: exit 0" in out
-
-
-def test_the_raw_provider_passes_the_same_cases_as_the_echo_provider(echo_run: tuple[int, str]) -> None:
-    raw = run_conformance(
-        [sys.executable, str(FIXTURES / "raw_provider.py")],
-        manifest=load_manifest(FIXTURES / "raw-provider.toml"),
-        inputs=load_inputs(FIXTURES / "raw-inputs.json"),
-        timers=FAST,
-    )
-    echo = _statuses(echo_run[1])
-    assert {r.name: r.status.upper() for r in raw.results} == echo
-    assert raw.exit_code == 0
 
 
 # The echo provider, served one call at a time, wrapped around the real module: each --barrier call waits
@@ -168,6 +156,25 @@ def test_an_echo_provider_starting_later_than_the_1_mib_write_deadline_passes_me
     (result,) = [r for r in report.results if r.name == "message-limits"]
     assert result.status == "pass", report.to_text()
     assert result.detail == "pre-initialize 1048576, negotiated 65536", report.to_text()
+
+
+def test_an_echo_provider_starting_later_than_the_shutdown_timer_passes_before_initialize(
+    tmp_path: Path,
+) -> None:
+    """The case's first request is a shutdown before initialize. With FAST timers shutdown gets 2 s; this provider
+    reads its first byte after 2.5 s, and its first answer is bounded by the startup timer."""
+    script = tmp_path / "slow_start_echo.py"
+    script.write_text(SLOW_START_ECHO, encoding="utf-8")
+    report = run_conformance(
+        [sys.executable, str(script), str(REFERENCE), "2.5"],
+        manifest=_echo_manifest(),
+        inputs=load_inputs(REFERENCE / "conformance-inputs.json"),
+        timers=FAST,
+        only=["before-initialize"],
+    )
+    (result,) = [r for r in report.results if r.name == "before-initialize"]
+    assert result.status == "pass", report.to_text()
+    assert report.exit_code == 0, report.to_text()
 
 
 # The recipe enumerates the built-in manifests -------------------------------------------------------

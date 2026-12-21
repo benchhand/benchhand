@@ -10,6 +10,7 @@ import csv
 import dataclasses
 import json
 import shutil
+import sys
 from collections.abc import Callable
 from datetime import date
 from importlib.resources import files
@@ -159,6 +160,37 @@ def test_a_specify_stage_record_without_its_layout_outputs_has_no_finding(templa
         ("record.missing", "design/bom.csv", None),
         ("record.missing", "design/parts", None),
     }
+
+
+def dangle_part(root: Path) -> str:
+    """Give parts/PN-1 a part.yaml that is a link to a missing file, so it is listed and required; its path."""
+    folder = root / "design/parts/PN-1"
+    folder.mkdir(parents=True)
+    (folder / "part.yaml").symlink_to("gone.yaml")
+    return "design/parts/PN-1/part.yaml"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("stage", [Stage.ground, Stage.specify])
+def test_a_dangling_part_link_is_no_finding_before_the_layout_stage(template: Path, stage: Stage) -> None:
+    dangle_part(template)
+    assert validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS) == []
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+@pytest.mark.parametrize("stage", [Stage.layout, Stage.release])
+def test_a_dangling_part_link_is_a_missing_finding_from_the_layout_stage(
+    template: Path, stage: Stage
+) -> None:
+    path = dangle_part(template)
+    findings = validate(at_stage(template, stage), stage_outputs=SHIPPED_OUTPUTS)
+    assert found(findings) == {("record.missing", path, None)}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a symbolic link needs a privilege on Windows")
+def test_a_dangling_part_link_is_reported_at_every_stage_with_no_stage_output_map(template: Path) -> None:
+    path = dangle_part(template)
+    assert found(validate(at_stage(template, Stage.specify))) == {("record.missing", path, None)}
 
 
 def test_an_unreadable_document_at_its_producing_stage_is_the_readers_finding_not_a_missing_one(
@@ -1830,6 +1862,18 @@ def test_a_self_joint_is_only_a_joint_reference_finding(lamp_arm: Path) -> None:
     )
 
 
+def test_a_second_parent_or_a_self_joint_ends_the_check_before_the_cycles(lamp_arm: Path) -> None:
+    """FR-058: the duplicate-parent finding is given and the cycle check doesn't run, though A and B form a cycle;
+    a self joint gives no tree finding at all, though B and C form one."""
+    rewire_joints(lamp_arm, (A, B), (B, A), (C, A))
+    assert [f.pointer for f in tree_findings(lamp_arm)] == ["/joints/2/child"]
+    rewire_joints(lamp_arm, (A, A), (B, C), (C, B))
+    assert tree_findings(lamp_arm) == []
+    assert ("assembly.joint_reference", documents.ASSEMBLY.path, "/joints/0/child") in found(
+        validate(lamp_arm)
+    )
+
+
 def test_a_joint_with_an_unresolved_end_gives_no_joint_tree_finding(lamp_arm: Path) -> None:
     """No pin test exists for this check (412b5d9): `check_joints` returns before `joint_tree` when an end
     doesn't resolve (FR-058)."""
@@ -2854,6 +2898,11 @@ UPPER_LINK, ARM = ("/operations/1", "place_upper_link"), ("/operations/10", "pla
             step_edit("place_upper_link", interface="IF-002"),
             set(),
             id="FR-016: the lamp arm's descriptive interface leaves the place unknown, no error",
+        ),
+        pytest.param(
+            step_edit("place_arm", interface="IF-999"),
+            {("assembly.place_interface_unknown", *ARM)},
+            id="FR-016: a cited interface id that interfaces.yaml doesn't list",
         ),
     ],
 )

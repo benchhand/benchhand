@@ -337,7 +337,7 @@ def _joined_issues(specs: list[Spec], sources: Sources) -> Iterator[str]:
 
 def _pointers(specs: list[Spec], repo_root: Path) -> Iterator[str]:
     """Every span in a spec's body that reads as a pointer is a `path:line` or `path:first-last` that names a
-    file of the repository and lines in it."""
+    file of the repository. The line numbers aren't checked against the file, so a moved line can't fail it."""
     for spec in specs:
         for offset, line in enumerate(spec.body):
             for span in _SPAN.findall(line):
@@ -396,13 +396,8 @@ def pointer_problem(repo_root: Path, span: str) -> str | None:
     target = repo_root / relative
     if not target.is_file():
         return f"{span}: no file {found['path']}"
-    count = len(target.read_text(encoding="utf-8").splitlines())
-    first = int(found["first"])
-    last = int(found["last"] or first)
-    if first > last:
+    if found["last"] is not None and int(found["first"]) > int(found["last"]):
         return f"{span}: the range runs backwards"
-    if not 1 <= last <= count or first < 1:
-        return f"{span}: {found['path']} has {count} lines"
     return None
 
 

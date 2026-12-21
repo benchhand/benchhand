@@ -13987,8 +13987,6 @@
     "tests/test_assembly_contract.py::test_the_published_descriptions_name_each_frame": 0.0014536080416291952,
     "tests/test_assembly_contract.py::test_the_published_examples_show_an_existing_part_and_the_assembly_structure": 0.0033778350334614515,
     "tests/test_assembly_contract.py::test_the_published_examples_show_each_new_step_kind": 0.0015949500957503915,
-    "tests/test_bench_marker.py::test_just_bench_collects_the_5_ms_host_overhead_benchmark": 1.4098340711789206,
-    "tests/test_bench_marker.py::test_the_suite_leaves_out_the_5_ms_host_overhead_benchmark_and_keeps_the_sanity_bound": 1.445845014997758,
     "tests/test_bounded_payloads.py::test_a_mark_on_a_plain_list_is_allowed": 0.0006229941500350833,
     "tests/test_bounded_payloads.py::test_every_prefix_validates[mark0]": 0.0016893988940864801,
     "tests/test_bounded_payloads.py::test_every_prefix_validates[mark1]": 0.0007156559731811285,

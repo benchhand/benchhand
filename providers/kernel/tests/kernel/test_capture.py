@@ -13,6 +13,7 @@ import json
 import time
 from pathlib import Path
 
+import pytest
 from _builds import build, model_source
 
 REPORT = "from benchhand_sdk.report import report\n"
@@ -39,6 +40,7 @@ def _lines(result_logs: list[dict[str, object]], pn: str) -> list[str]:
     return [each.removeprefix(f"[{pn}] ") for each in _messages(result_logs, pn)]
 
 
+@pytest.mark.usefixtures("two_slots")
 def test_two_parts_printing_in_parallel_workers_each_appear_under_their_own_part_number(
     tmp_path: Path,
 ) -> None:

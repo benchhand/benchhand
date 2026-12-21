@@ -24,12 +24,13 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
 from benchhand_kernel import adapters
 from benchhand_kernel.pool import PartJob, PartOutcome, Pool, PoolCancelled, worker_count
+from worker_groups import append_to, recorded, recording_popen
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
@@ -89,10 +90,15 @@ def _jobs(
     return jobs
 
 
-def _run(root: Path, jobs: Sequence[PartJob], workers: int | None) -> list[PartOutcome]:
+def _run(
+    root: Path,
+    jobs: Sequence[PartJob],
+    workers: int | None,
+    on_done: Callable[[PartOutcome], None] | None = None,
+) -> list[PartOutcome]:
     out = root / "out"
     out.mkdir(parents=True, exist_ok=True)
-    return Pool(out, "pool_work:build_part", workers=workers, sys_path=[HERE]).run(jobs)
+    return Pool(out, "pool_work:build_part", workers=workers, sys_path=[HERE], on_done=on_done).run(jobs)
 
 
 def _step(root: Path, pn: str) -> bytes:
@@ -156,8 +162,12 @@ def _marks(marks: Path, count: int, seconds: float = 120.0) -> list[list[int]]:
 
 
 def _kill_leftovers(pids: Sequence[int]) -> None:
+    """SIGKILL each pid, and each pid's group when it leads one (a worker's guard does). One that is gone, or isn't
+    ours to signal, is skipped."""
     for pid in pids:
-        with contextlib.suppress(ProcessLookupError):
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(pid, signal.SIGKILL)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
             os.kill(pid, signal.SIGKILL)
 
 
@@ -179,18 +189,36 @@ def test_the_granted_workers_are_capped_by_the_parts_and_the_cpu_count(
     assert worker_count(parts, granted, cpus) == want
 
 
-def test_results_follow_request_order_not_completion_order(tmp_path: Path) -> None:
-    models = {"TST-0001": "import time\ntime.sleep(3)", "TST-0002": "", "TST-0003": ""}
+LATER_DONE = "later-done"
+WAIT_FOR_LATER = (
+    "import os, time\n"
+    "deadline = time.monotonic() + 60\n"
+    "while not os.path.exists(MARKS + '/later-done'):\n"
+    "    assert time.monotonic() < deadline, 'the later parts never finished'\n"
+    "    time.sleep(0.05)"
+)
 
-    outcomes = _run(tmp_path, _jobs(tmp_path, models), 3)
+
+@pytest.mark.usefixtures("two_slots")
+def test_results_follow_request_order_not_completion_order(tmp_path: Path) -> None:
+    """The first part holds its worker on a mark the pool's ``on_done`` publishes once both later parts are done, so
+    it finishes last by construction, not by a delay. The results still come back first-requested first."""
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    models = {"TST-0001": WAIT_FOR_LATER, "TST-0002": "", "TST-0003": ""}
+    finished: list[str] = []
+
+    def on_done(outcome: PartOutcome) -> None:
+        finished.append(outcome.pn)  # one thread at a time appends or reads: a list's append is atomic
+        if len([pn for pn in finished if pn != "TST-0001"]) == 2:
+            (marks / LATER_DONE).touch()
+
+    outcomes = _run(tmp_path, _jobs(tmp_path, models, marks=marks), 3, on_done)
 
     assert [each.pn for each in outcomes] == ["TST-0001", "TST-0002", "TST-0003"]
-    assert all(each.ok for each in outcomes)
-    finished = [
-        (tmp_path / "out" / "parts" / each.pn / f"{each.pn}.step").stat().st_mtime_ns for each in outcomes
-    ]
-    assert finished[0] > max(finished[1:])  # the first part is requested first and finished last
-    reversed_jobs = list(reversed(_jobs(tmp_path, models)))
+    assert all(each.ok for each in outcomes), [each.error for each in outcomes]
+    assert finished[-1] == "TST-0001"  # the first part is requested first and completed last
+    reversed_jobs = list(reversed(_jobs(tmp_path, models, marks=marks)))
     assert [each.pn for each in _run(tmp_path, reversed_jobs, 3)] == ["TST-0003", "TST-0002", "TST-0001"]
 
 
@@ -238,6 +266,7 @@ def test_one_job_and_several_give_the_same_results_and_step_bytes(tmp_path: Path
         assert _step(tmp_path, pn) == data
 
 
+@pytest.mark.usefixtures("two_slots")
 def test_parts_build_at_the_same_time_in_different_workers(tmp_path: Path) -> None:
     marks = tmp_path / "marks"
     marks.mkdir()
@@ -280,6 +309,7 @@ def test_a_worker_that_dies_with_queued_siblings_fails_only_its_part_with_kernel
     assert not (tmp_path / "out" / "scratch").exists()
 
 
+@pytest.mark.usefixtures("two_slots")
 def test_two_parts_writing_the_same_scratch_name_do_not_collide_and_no_scratch_reaches_the_reply(
     tmp_path: Path,
 ) -> None:
@@ -429,17 +459,27 @@ def test_a_parts_output_stays_under_both_caps_in_utf_8_with_invalid_bytes_and_a_
     assert len(outcome.output.encode()) > 60 * 1024
 
 
-def _provider(tmp_path: Path, workers: int) -> tuple[subprocess.Popen[bytes], Path, list[list[int]]]:
+def _slots(parts: int, granted: int = 2) -> int:
+    """The workers a pool of ``granted`` workers really gets for ``parts`` parts on this host: two where it has
+    two CPUs for this process, one under a one-CPU pin. A lifecycle test holds this many parts, not a fixed two."""
+    return worker_count(parts, granted)
+
+
+def _provider(tmp_path: Path, slots: int) -> tuple[subprocess.Popen[bytes], Path, Path]:
+    """A provider (``pool_provider.py``) running ``slots`` parts that hold their worker, the folder their pids
+    appear in once they have started, and the file where the provider notes each worker group it starts. Waiting for
+    them is the caller's, inside its cleanup."""
     marks = tmp_path / "marks"
     marks.mkdir()
-    jobs = _jobs(tmp_path, {f"TST-000{n}": HOLD for n in range(1, workers + 1)}, marks=marks)
+    jobs = _jobs(tmp_path, {f"TST-000{n}": HOLD for n in range(1, slots + 1)}, marks=marks)
     spec = tmp_path / "spec.json"
     spec.write_text(
         json.dumps(
             {
                 "out": str(tmp_path / "out"),
-                "workers": workers,
+                "workers": slots,
                 "here": str(HERE),
+                "groups": str(tmp_path / "groups"),
                 "jobs": [{"pn": job.pn, "request": dict(job.request)} for job in jobs],
             }
         ),
@@ -452,43 +492,72 @@ def _provider(tmp_path: Path, workers: int) -> tuple[subprocess.Popen[bytes], Pa
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
     )
-    return process, marks, _marks(marks, workers)
+    return process, marks, tmp_path / "groups"
+
+
+def _started(marks: Path) -> list[int]:
+    """Every pid the parts that have started so far wrote: each part's worker and its helper. A mark that can't be
+    read is skipped, so reading them never keeps a caller's cleanup from running."""
+    pids: list[int] = []
+    for path in marks.iterdir():
+        if path.name.startswith("tmp-"):
+            continue
+        with contextlib.suppress(OSError, ValueError):
+            pids.extend(int(pid) for pid in path.read_text().split())
+    return pids
+
+
+def _end_provider(process: subprocess.Popen[bytes], groups: Path, marks: Path) -> None:
+    """The fallback after a lifecycle test, for when the pool's own teardown failed: first stop the provider, so it
+    takes no further part, then SIGKILL every worker group it started, as it noted them (``worker_groups``) whether
+    or not their parts ever wrote a mark, then any pid the marks name. Each step runs whatever the one before did."""
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+    process.wait()
+    _kill_leftovers(recorded(groups))
+    _kill_leftovers(_started(marks))
 
 
 def test_killing_the_runners_group_takes_the_server_and_every_worker(tmp_path: Path) -> None:
-    process, _marks_folder, pids = _provider(tmp_path, 2)
-    seen = [pid for each in pids for pid in each]
+    slots = _slots(2)
+    process, marks, groups = _provider(tmp_path, slots)
     try:
+        _marks(marks, slots)
+        seen = _started(marks)
         os.killpg(process.pid, signal.SIGKILL)
         process.wait()
-        assert _wait_gone(seen) == []
+        assert _wait_gone([*seen, *recorded(groups)]) == []
     finally:
-        _kill_leftovers(seen)
-        process.kill()
-        process.wait()
+        _end_provider(process, groups, marks)
 
 
 def test_provider_death_ends_every_worker_through_the_pipe(tmp_path: Path) -> None:
-    process, _marks_folder, pids = _provider(tmp_path, 2)
-    seen = [pid for each in pids for pid in each]
+    slots = _slots(2)
+    process, marks, groups = _provider(tmp_path, slots)
     try:
+        _marks(marks, slots)
+        seen = _started(marks)
         assert all(_alive(pid) for pid in seen)
         os.kill(process.pid, signal.SIGKILL)  # the provider alone: its workers lead groups of their own
         process.wait()
-        assert _wait_gone(seen) == []
+        assert _wait_gone([*seen, *recorded(groups)]) == []
     finally:
-        _kill_leftovers(seen)
-        process.kill()
-        process.wait()
+        _end_provider(process, groups, marks)
 
 
-def test_cancel_ends_every_worker_group_and_a_lingering_helper(tmp_path: Path) -> None:
+def test_cancel_ends_every_worker_group_and_a_lingering_helper(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    slots = _slots(3)
     marks = tmp_path / "marks"
     marks.mkdir()
     out = tmp_path / "out"
     out.mkdir()
+    groups = tmp_path / "groups"
+    monkeypatch.setattr(subprocess, "Popen", recording_popen(append_to(groups)))
     jobs = _jobs(tmp_path, {"TST-0001": HOLD, "TST-0002": HOLD, "TST-0003": HOLD}, marks=marks)
-    pool = Pool(out, "pool_work:build_part", workers=2, sys_path=[HERE])
+    pool = Pool(out, "pool_work:build_part", workers=slots, sys_path=[HERE])
     raised: list[BaseException] = []
 
     def run() -> None:
@@ -499,18 +568,20 @@ def test_cancel_ends_every_worker_group_and_a_lingering_helper(tmp_path: Path) -
 
     thread = threading.Thread(target=run)
     thread.start()
-    seen = [pid for each in _marks(marks, 2) for pid in each]
     try:
+        _marks(marks, slots)
+        seen = _started(marks)
         assert all(_alive(pid) for pid in seen)
-        started = time.monotonic()
         pool.cancel()
-        thread.join(30)
+        thread.join(60)  # a hang guard, not a speed check
         assert not thread.is_alive()
-        assert time.monotonic() - started < 15
         assert [type(each) for each in raised] == [PoolCancelled]
-        assert _wait_gone(seen, 5.0) == []
+        assert _wait_gone([*seen, *recorded(groups)]) == []
         assert not (out / "scratch").exists()
     finally:
-        _kill_leftovers(seen)
+        # The fallback, for when the pool's own teardown failed. Cancel first and wait for ``run``, so it takes no
+        # queued part while the groups are killed; then kill each group it started, marks or none.
         pool.cancel()
-        thread.join(30)
+        thread.join(60)
+        _kill_leftovers(recorded(groups))
+        _kill_leftovers(_started(marks))

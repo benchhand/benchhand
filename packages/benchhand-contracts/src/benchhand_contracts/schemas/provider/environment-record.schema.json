@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json",
+  "title": "benchhand freecad environment addons record, provisional",
+  "description": "Provisional: the addons record, addons.json, at the root of a built freecad environment. key is the complete key of the environment the record was written for, which the reader checks against the key in the environment's marker. addons are the addons the environment holds, each as the runtime report names it, sorted by url. The file holds each member once",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "key",
+    "addons"
+  ],
+  "properties": {
+    "key": {
+      "description": "The complete key of the environment the record was written for, 64 lowercase hex digits",
+      "$ref": "protocol.schema.json#/$defs/Sha256"
+    },
+    "addons": {
+      "description": "The addons the environment holds, sorted by url; empty when it holds none",
+      "type": "array",
+      "items": {
+        "$ref": "../common/runtime.schema.json#/$defs/RuntimeAddon"
+      }
+    }
+  },
+  "examples": [
+    {
+      "key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      "addons": [
+        {
+          "url": "https://github.com/shaise/FreeCAD_FastenersWB",
+          "commit": "e1f0d9c8b7a6958473625140f9e8d7c6b5a49382"
+        },
+        {
+          "url": "https://github.com/shaise/FreeCAD_SheetMetal",
+          "commit": "5c2a6d3e9f0b1a4c7d8e2f3a6b9c0d1e4f5a7b8c"
+        }
+      ]
+    },
+    {
+      "key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+      "addons": []
+    }
+  ]
+}

@@ -8,11 +8,12 @@ check bundles a project holds, and asks the engine for its next actions the way 
 the gate state read as a call reads it, each step judged by the transition's own preflight. The cases after a
 refusal run `transition` first, so the gate state is the one the refused call left.
 
-Every case is also replayed: each step its next actions name is taken with `transition` on a fresh copy of the
-record, and none may be refused. So is each step a refusal names, for every call a caller can make in the case's
-gate state (`_refusal_actions`), on the case's own version and one other. Each step is taken with exactly the
-arguments it carries; one that needs the user is taken with the user's approval added, of the gate view its digest
-names, or of the fresh view when it carries none, as a chat caller takes it (FR-073)."""
+Every refusal row of `REFUSALS` is a literal case, replayed once: the gate state, the call made in it, the finding
+codes of its refusal and the actions it names, each action's tool, arguments and `needs_user`. Each step an action
+names is taken with `transition` on a fresh copy of the record, with exactly the arguments it carries; one that
+needs the user is taken with the user's approval added, of the gate view its digest names, or of the fresh view
+when it carries none, as a chat caller takes it (FR-073), and none may be refused. The rows replace the sweep of every target and request shape in each gate state, which SC-007 no
+longer asks for (amended 2026-12-20)."""
 
 from __future__ import annotations
 
@@ -22,6 +23,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 import pytest
+from _pytest.mark.structures import ParameterSet
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import TransitionRequest
@@ -29,11 +31,11 @@ from benchhand_contracts.models.record.change_impact_schema import RecheckStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
-from benchhand_core.flow.gates import STAGES
 from benchhand_core.flow.next_actions import stage_findings, stage_line, unapproved_edges
-from benchhand_core.flow.transition import next_actions_for, transition
+from benchhand_core.flow.transition import FlowResult, next_actions_for, transition
 from record.evidence.conftest import build
 
+from .test_escalation_regressions import _rerun
 from .test_gate_input_rehash import CAD, _rewrite_result
 from .test_transition import (
     APPROVAL,
@@ -102,7 +104,7 @@ def _valid(actions: tuple[EnvelopeNextAction, ...]) -> None:
         assert violations(NEXT_ACTION, wire) == [], wire
 
 
-def _provisional_layout(root: Path, carried: tuple[str, ...] = ("assembly",)) -> str:
+def _provisional_layout(root: Path, carried: tuple[str, ...] = ("validate",)) -> str:
     """The record at `parts`: the gates before layout_freeze approved, v1 built with its fast check passing, and
     layout_freeze's provisional decision DR-013 on v1 for its edge; returns v1's manifest sha256. v1 lists the
     checks `carried` as carried: a caller that seals v1's full check lists it."""
@@ -153,9 +155,9 @@ def _full_passed(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
     """layout_freeze provisional on v1, whose full check passed with its sweep proving every interval."""
-    sha = _provisional_layout(root, ("assembly", "full"))
+    sha = _provisional_layout(root, ("validate", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
-    _derived_checks(monkeypatch, ["assembly"], sweep_proved=True)
+    _derived_checks(monkeypatch, ["validate"], sweep_proved=True)
     return flow, NoLateFacts()
 
 
@@ -163,9 +165,9 @@ def _full_passed_unproved(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
     """As `_full_passed`, but the sweep leaves its interval unproved, which no decision accepts (FR-016)."""
-    sha = _provisional_layout(root, ("assembly", "full"))
+    sha = _provisional_layout(root, ("validate", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), sha)
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
@@ -182,16 +184,16 @@ def _provisional(
 ) -> tuple[LoadedFlow, FactReader]:
     """layout_freeze provisional on v1, with no full check yet."""
     _provisional_layout(root)
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
 def _fast_passed(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
-    """At layout, v1's required fast check `assembly` passing, layout_freeze open."""
+    """At layout, v1's required fast check `validate` passing, layout_freeze open."""
     _staged_record(root)
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
@@ -209,10 +211,17 @@ def _pending_void(
 ) -> tuple[LoadedFlow, FactReader]:
     """layout_freeze provisional on v1, whose full check failed: a pending VOID that reads the stage back at
     layout. v2 is built with its fast check passing."""
-    sha = _provisional_layout(root, ("assembly", "full"))
+    sha = _provisional_layout(root, ("validate", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2", carried=("assembly",)))
-    _derived_checks(monkeypatch, ["assembly"])
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
@@ -220,10 +229,10 @@ def _pending_void_unchecked(
     root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[LoadedFlow, FactReader]:
     """As `_pending_void`, but v2 is built with no fast check run on it."""
-    sha = _provisional_layout(root, ("assembly", "full"))
+    sha = _provisional_layout(root, ("validate", "full"))
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
     build(root, "v2")
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
@@ -240,15 +249,22 @@ def _recorded_void(
     _decide(
         root, 16, "layout_freeze", "void", supersedes=["DR-013"], transition={"from": "layout", "to": "parts"}
     )
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2", carried=("assembly",)))
-    _derived_checks(monkeypatch, ["assembly"])
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
 def _held(root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch) -> tuple[LoadedFlow, FactReader]:
     """DR-013 holds no evidence digest (the 2.0.0 shape), so the VOID v1's failed full check forms can't be
     recorded. v2 is built with its fast check passing."""
-    sha = _staged_record(root, carried=("assembly", "full"))
+    sha = _staged_record(root, carried=("validate", "full"))
     _decide(
         root,
         13,
@@ -259,8 +275,15 @@ def _held(root: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch) -> tupl
     )
     _at(root, "parts")
     _bundle(root, "v1", "full", _packet(_record(root), "fail"), sha)
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), build(root, "v2", carried=("assembly",)))
-    _derived_checks(monkeypatch, ["assembly"])
+    _bundle(
+        root,
+        "v2",
+        "validate",
+        _packet(_record(root), "pass"),
+        build(root, "v2", carried=("validate",)),
+        check="validate",
+    )
+    _derived_checks(monkeypatch, ["validate"])
     return flow, NoLateFacts()
 
 
@@ -276,11 +299,21 @@ def _release_held(root: Path, flow: LoadedFlow, _: pytest.MonkeyPatch) -> tuple[
     """The release gate's legacy approval on v1, which holds no evidence digest, with the stage at release; a
     bundle of v1 then goes stale, which voids that approval in a VOID the engine can't record. The release gate
     sits on no edge, and no gate before it is approved."""
-    sha = build(root, carried=("cad",))
-    _bundle(root, "v1", "cad", _packet(_record(root), "pass"), sha)
+    sha = build(root, carried=("build",))
+    _bundle(root, "v1", "build", _packet(_record(root), "pass"), sha, check="build")
     _decide(root, 11, "release", "approved", stage="release", evidence_sha256=None)
     _at(root, "release")
     _rewrite_result(root, CAD, "fail")
+    return flow, NoLateFacts()
+
+
+def _open_failing_finding(
+    root: Path, flow: LoadedFlow, _: pytest.MonkeyPatch
+) -> tuple[LoadedFlow, FactReader]:
+    """At intent, v1 sealed with the route check, whose run gives one open finding that fails (FR-070): the owner
+    is asked about it in chat, after the step intent leaves by."""
+    _at(root, "intent")
+    _rerun(root, "v1")
     return flow, NoLateFacts()
 
 
@@ -291,6 +324,10 @@ _DETAIL_PROVISIONAL: Call = ("flow.transition", {"to": "detail", "version": "v1"
 CASES: dict[str, _Case] = {
     "refused past a missing step": _Case(_refused_past_a_missing_step, "v1", [_SPECIFY_ON_V1]),
     "refused without an approval": _Case(_refused_without_an_approval, "v1", [_SPECIFY_ON_V1]),
+    # The step first, then the owner's question about the open failing finding, which needs the user (FR-070).
+    "an open failing finding": _Case(
+        _open_failing_finding, "v1", [_SPECIFY_ON_V1, ("flow.guide", None, True)]
+    ),
     "a hand-edited stage": _Case(_hand_edited, "v1", [("flow.guide", None, True)]),
     "a guard that fails": _Case(_guard_fails, None, []),
     "a passing full check": _Case(_full_passed, "v1", [_HUMAN_STEP, _DETAIL_PROVISIONAL]),
@@ -312,7 +349,7 @@ CASES: dict[str, _Case] = {
     ),
     "a pending VOID, on the voided version": _Case(_pending_void, "v1", []),
     "a pending VOID, on a new version with no fast check": _Case(
-        _pending_void_unchecked, "v2", [("checks.run", {"version": "v2", "check": "assembly"}, False)]
+        _pending_void_unchecked, "v2", [("checks.run", {"version": "v2", "check": "validate"}, False)]
     ),
     "a recorded VOID": _Case(
         _recorded_void, "v2", [("flow.transition", {"to": "parts", "version": "v2"}, False)]
@@ -381,108 +418,302 @@ def _replay(
         _take(copy, flow, reader, action)
 
 
-def _version(case: str, which: str) -> str | None:
-    """The case's own version, or one other: v2 beside v1, else v1."""
-    own = CASES[case].version
-    if which == "own":
-        return own
-    return "v2" if own == "v1" else "v1"
+_SHA_INTENT = "1ba065db8063813ea33d1dcffc40c948b010d2a131b03eb0f24ce03a9fe64dfa"
+_SHA_FINDING = "bdadaec350f45e2d66bd6e53ddf0a0698b235ffdedb922420cb6bfc41c2875db"
+_SHA_LAYOUT = "6fc5003172af7ccb9680749823ae809e523242862fe4416a874bb3a913cf4dc3"
+_APPROVE = {"approval": APPROVAL}
+_VOID = {"decision": "void", "approval": APPROVAL}
 
 
-# Each case on its own version and one other: `case`, then `own` or `other`.
-_MATRIX = [pytest.param((case, which), id=f"{case}-{which}") for case in CASES for which in ("own", "other")]
+@dataclass(frozen=True)
+class _Refusal:
+    """One refusal: the gate state `case` puts the record in, the call made in it (`to`, `version` and the extra
+    fields), the finding codes the refusal gives, and the next actions it names, in order."""
+
+    case: str
+    request: dict[str, object]
+    codes: list[str]
+    actions: list[Call]
 
 
-@pytest.mark.parametrize("probe", _MATRIX)
-def test_every_step_the_next_actions_name_is_one_the_transition_takes(
+def _row(row: str, refusal: _Refusal) -> ParameterSet:
+    return pytest.param(refusal, id=row)
+
+
+# One row per distinct refusal and the action it names; every action is a literal. A step the refusal names is
+# taken once, on a fresh copy of the record, as a chat caller takes it, and must not be refused. The other calls in
+# a gate state refuse like one of these rows, with the same codes and actions.
+REFUSALS = [
+    # A missing step: the step that is missing, with the user, and the view the refusal shows.
+    _row(
+        "missing step",
+        _Refusal(
+            "refused past a missing step",
+            {"to": "concept", "version": "v1"},
+            [],
+            [("flow.transition", {"to": "specify", "version": "v1"}, True)],
+        ),
+    ),
+    # An open failing finding adds the owner's question after the refusal's own action, bound to no gate (FR-070).
+    _row(
+        "open failing finding, missing approval",
+        _Refusal(
+            "an open failing finding",
+            {"to": "specify", "version": "v1"},
+            ["decision.approval_missing"],
+            [
+                ("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": _SHA_FINDING}, True),
+                ("flow.guide", None, True),
+            ],
+        ),
+    ),
+    # A missing approval, and an approval that names no gate view or a stale one: the fresh view.
+    _row(
+        "missing approval",
+        _Refusal(
+            "refused without an approval",
+            {"to": "specify", "version": "v1"},
+            ["decision.approval_missing"],
+            [("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": _SHA_INTENT}, True)],
+        ),
+    ),
+    _row(
+        "approval of a stale view",
+        _Refusal(
+            "refused without an approval",
+            {"to": "specify", "version": "v1", **_APPROVE},
+            ["approval.view_stale"],
+            [("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": _SHA_INTENT}, True)],
+        ),
+    ),
+    # The human step after a passing full check, called without, then with an approval, then with no target.
+    _row(
+        "full pass, human step without an approval",
+        _Refusal(
+            "a passing full check",
+            {"to": "parts", "version": "v1"},
+            ["decision.approval_missing"],
+            [("flow.transition", {"to": "parts", "version": "v1", "listing_sha256": _SHA_LAYOUT}, True)],
+        ),
+    ),
+    _row(
+        "full pass, human step with a stale view",
+        _Refusal(
+            "a passing full check",
+            {"to": "parts", "version": "v1", **_APPROVE},
+            ["approval.view_stale"],
+            [("flow.transition", {"to": "parts", "version": "v1", "listing_sha256": _SHA_LAYOUT}, True)],
+        ),
+    ),
+    _row(
+        "full pass, no target",
+        _Refusal(
+            "a passing full check",
+            {"version": "v1"},
+            ["flow.transition.target_ambiguous"],
+            [
+                ("flow.transition", {"to": "parts", "version": "v1"}, True),
+                ("flow.transition", {"to": "detail", "version": "v1"}, False),
+            ],
+        ),
+    ),
+    _row(
+        "full pass, provisional step with an approval",
+        _Refusal(
+            "a passing full check",
+            {"to": "detail", "version": "v1", **_APPROVE},
+            ["approval.provisional_approval_given"],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    # A full check that stops the human step: an unproved interval, an incomplete recheck window.
+    _row(
+        "full pass, unproved interval",
+        _Refusal(
+            "a passing full check with an unproved interval",
+            {"to": "parts", "version": "v1"},
+            ["approval.unproved_intervals"],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    _row(
+        "full pass, incomplete recheck window",
+        _Refusal(
+            "a passing full check under an incomplete recheck window",
+            {"to": "parts", "version": "v1"},
+            ["flow.transition.recheck_incomplete"],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    # The other version has no full check, or a provisional one: the full check, or the step on the version that
+    # has it, never the step on the other.
+    _row(
+        "provisional on v1, human step on v2 with an approval",
+        _Refusal(
+            "a provisional gate",
+            {"to": "parts", "version": "v2", **_APPROVE},
+            [],
+            [("checks.run", {"version": "v1", "check": "full"}, False)],
+        ),
+    ),
+    _row(
+        "provisional on v1, human step on v2 without an approval",
+        _Refusal(
+            "a provisional gate",
+            {"to": "parts", "version": "v2"},
+            ["approval.evidence_unavailable"],
+            [("checks.run", {"version": "v1", "check": "full"}, False)],
+        ),
+    ),
+    _row(
+        "full pass on v1, human step on v2",
+        _Refusal(
+            "a passing full check",
+            {"to": "parts", "version": "v2"},
+            ["approval.evidence_unavailable"],
+            [("flow.transition", {"to": "parts", "version": "v1"}, True)],
+        ),
+    ),
+    _row(
+        "no full check on any version",
+        _Refusal(
+            "passing fast checks",
+            {"to": "parts", "version": "v2"},
+            ["approval.evidence_unavailable"],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    _row(
+        "voided v1, step on v1",
+        _Refusal(
+            "a recorded VOID",
+            {"to": "parts", "version": "v1"},
+            ["approval.provisional_voided"],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    # A pending VOID: on the voided version nothing is named; on the new version the reopened step, or the fast
+    # check it lacks.
+    _row(
+        "pending VOID, old version",
+        _Refusal(
+            "a pending VOID, on the voided version",
+            {"to": "parts", "version": "v1"},
+            [],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    _row(
+        "pending VOID, new version with an approval",
+        _Refusal(
+            "a pending VOID, on the new version",
+            {"to": "parts", "version": "v2", **_APPROVE},
+            ["approval.provisional_approval_given"],
+            [("flow.transition", {"to": "parts", "version": "v2"}, False), ("flow.guide", None, False)],
+        ),
+    ),
+    _row(
+        "pending VOID, new version with no fast check",
+        _Refusal(
+            "a pending VOID, on a new version with no fast check",
+            {"to": "parts", "version": "v2"},
+            ["approval.provisional_check"],
+            [("checks.run", {"version": "v2", "check": "validate"}, False)],
+        ),
+    ),
+    # An explicit VOID the user names, on the version that holds no active approval, names the VOID on the one
+    # that does.
+    _row(
+        "user VOID, on another version",
+        _Refusal(
+            "a passing full check",
+            {"to": "parts", "version": "v2", **_VOID},
+            ["flow.transition.void_not_active"],
+            [("flow.transition", {"to": "parts", "version": "v1", "decision": "void"}, True)],
+        ),
+    ),
+    _row(
+        "user VOID, on another version of a provisional gate",
+        _Refusal(
+            "a provisional gate",
+            {"to": "parts", "version": "v2", **_VOID},
+            ["flow.transition.void_not_active"],
+            [("flow.transition", {"to": "parts", "version": "v1", "decision": "void"}, True)],
+        ),
+    ),
+    # No step to take: the fast checks' required set is unknown, a hold the engine can't record, a stage edited by
+    # hand past unapproved gates.
+    _row(
+        "no required set",
+        _Refusal(
+            "passing fast checks with no required set",
+            {"to": "parts", "version": "v1"},
+            ["approval.provisional_checks_unknown"],
+            [("flow.guide", None, False)],
+        ),
+    ),
+    _row(
+        "held gate",
+        _Refusal(
+            "a held gate",
+            {"version": "v2"},
+            ["flow.transition.void_unrecorded"],
+            [("flow.guide", None, True)],
+        ),
+    ),
+    _row(
+        "held gate beside a plain edge",
+        _Refusal(
+            "a held gate beside a plain edge",
+            {"to": "parts", "version": "v2"},
+            ["flow.transition.void_unrecorded"],
+            [("flow.guide", None, True)],
+        ),
+    ),
+    _row(
+        "hand-edited stage",
+        _Refusal(
+            "a hand-edited stage",
+            {"to": "release", "version": "v1"},
+            ["flow.stage.unapproved"] * 4,
+            [("flow.guide", None, True)],
+        ),
+    ),
+    _row(
+        "edge-less release gate held",
+        _Refusal(
+            "the edge-less release gate held",
+            {"version": "v1"},
+            ["flow.stage.unapproved"] * 7,
+            [("flow.guide", None, True), ("flow.guide", None, True)],
+        ),
+    ),
+]
+
+
+def _refuse(root: Path, flow: LoadedFlow, reader: FactReader, request: dict[str, object]) -> FlowResult:
+    state = replace(_state(root, flow), facts=reader)
+    return transition(state, request=TransitionRequest.model_validate(request))
+
+
+@pytest.mark.parametrize("refusal", REFUSALS)
+def test_a_refusal_names_its_action_and_the_transition_takes_it(
     lamp_arm: Path,
     intent_flow: LoadedFlow,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    probe: tuple[str, str],
+    refusal: _Refusal,
 ) -> None:
-    case, which = probe
-    flow, reader = CASES[case].setup(lamp_arm, intent_flow, monkeypatch)
-    actions = _next(lamp_arm, flow, _version(case, which), reader)
+    flow, reader = CASES[refusal.case].setup(lamp_arm, intent_flow, monkeypatch)
 
-    _replay(lamp_arm, flow, reader, actions, tmp_path)
-
-
-# The requests a caller can make in a gate state, beside `to` and the probe's version: a plain step, one with an
-# approval that names no gate view, and a VOID the user names.
-_REQUESTS: tuple[dict[str, object], ...] = (
-    {},
-    {"approval": APPROVAL},
-    {"decision": "void", "approval": APPROVAL},
-)
-
-
-def _targets(root: Path, flow: LoadedFlow) -> list[Stage | None]:
-    """The targets whose calls refuse differently in the gate state at `root`: none, the `to` of each edge that
-    leaves or reaches the stage or the one before it, where a pending VOID reopens it, and release, which no such
-    edge reaches but the last; every other target is refused as release is."""
-    at = STAGES.index(Stage(_stage_of(root)))
-    near = set(STAGES[max(at - 1, 0) : at + 1])
-    reached = {edge.to for edge in flow.flow.edges if edge.from_ in near or edge.to in near}
-    return [None, *sorted(reached | {Stage.release}, key=STAGES.index)]
-
-
-def _refusal_actions(
-    root: Path, flow: LoadedFlow, reader: FactReader, version: str | None, into: Path
-) -> tuple[EnvelopeNextAction, ...]:
-    """The next actions of every refusal `transition` gives in the gate state at `root`, for each request of
-    `_REQUESTS` to each of `_targets` on `version`, each call once. Each probe runs on a copy of the record; one that isn't refused may write, so the
-    copy is made again after it."""
-    work = into / "probe"
-    shutil.copytree(root, work)
-    found: list[EnvelopeNextAction] = []
-    state = replace(_state(work, flow), facts=reader)
-    for to, fields in ((to, fields) for to in _targets(root, flow) for fields in _REQUESTS):
-        arguments = {"to": None if to is None else to.value, "version": version, **fields}
-        result = transition(state, request=TransitionRequest.model_validate(arguments))
-        if result.status is EnvelopeStatus.refused:
-            found += [action for action in result.next_actions if action not in found]
-        else:
-            shutil.rmtree(work)
-            shutil.copytree(root, work)
-    return tuple(found)
-
-
-@pytest.mark.parametrize("probe", _MATRIX)
-def test_every_step_a_refusal_names_is_one_the_transition_takes(
-    lamp_arm: Path,
-    intent_flow: LoadedFlow,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    probe: tuple[str, str],
-) -> None:
-    case, which = probe
-    # Every refusal names only steps the transition takes, as the gate state's next actions do: the refusal's next
-    # actions are judged by the same preflight before they are given (FR-010, FR-039).
-    found = CASES[case]
-    flow, reader = found.setup(lamp_arm, intent_flow, monkeypatch)
-
-    actions = _refusal_actions(lamp_arm, flow, reader, _version(case, which), tmp_path)
-
-    assert actions
-    _valid(actions)
-    _replay(lamp_arm, flow, reader, actions, tmp_path)
-
-
-def test_a_human_step_on_another_version_names_the_provisional_version_only_once_its_approval_is_taken(
-    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    # The human step on v2, with an approval, is refused for the provisional version v1. On v1 a call without an
-    # approval replays the provisional step, but one with an approval waits for the full check: the refusal names
-    # the human step on v1 only if the call with the approval is taken, and here it names the full check instead.
-    flow, reader = CASES["a provisional gate"].setup(lamp_arm, intent_flow, monkeypatch)
-    request = TransitionRequest.model_validate({"to": "parts", "version": "v2", "approval": APPROVAL})
-
-    refused = transition(replace(_state(lamp_arm, flow), facts=reader), request=request)
+    refused = _refuse(lamp_arm, flow, reader, refusal.request)
 
     assert refused.status is EnvelopeStatus.refused
-    assert [a for a in refused.next_actions if a.tool == "flow.transition"] == []
-    assert _calls(refused.next_actions) == [("checks.run", {"version": "v1", "check": "full"}, False)]
+    assert [finding.code for finding in refused.findings] == refusal.codes
+    assert _calls(refused.next_actions) == refusal.actions
+    _valid(refused.next_actions)
+    # A step the refusal names is the transition's own to take (FR-010, FR-039).
+    _replay(lamp_arm, flow, reader, refused.next_actions, tmp_path)
 
 
 # --- the reasons -------------------------------------------------------------------------------------------------
@@ -516,26 +747,6 @@ def test_a_passing_full_check_lists_the_human_step_it_opened_first(
     assert actions[0].reason == (
         "Take the human step the passing full check opened: layout to parts through gate layout_freeze."
     )
-
-
-def test_the_ambiguity_refusal_on_a_passing_full_check_offers_the_human_step_with_the_user(
-    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # A call without `to` on v1 could take the recorded human step (layout to parts) or the edge out of the stage
-    # (parts to detail): the refusal lists both. The human step needs the user's approval, so the vet keeps it with
-    # `needs_user`; the provisional step replays plain.
-    flow, reader = CASES["a passing full check"].setup(lamp_arm, intent_flow, monkeypatch)
-    request = TransitionRequest.model_validate({"version": "v1"})
-
-    refused = transition(replace(_state(lamp_arm, flow), facts=reader), request=request)
-
-    assert refused.status is EnvelopeStatus.refused
-    assert [finding.code for finding in refused.findings] == ["flow.transition.target_ambiguous"]
-    assert _calls(refused.next_actions) == [
-        ("flow.transition", {"to": "parts", "version": "v1"}, True),
-        ("flow.transition", {"to": "detail", "version": "v1"}, False),
-    ]
-    _replay(lamp_arm, flow, reader, refused.next_actions, tmp_path)
 
 
 def test_passing_fast_checks_list_the_provisional_step_with_its_version(
@@ -592,6 +803,22 @@ def test_the_edgeless_release_gate_whose_pending_void_the_engine_cant_record_ask
     assert "The hold ends once a VOID of DR-011 is on the record" in actions[0].reason
     assert actions[1].reason == _REPAIR
     _valid(actions)
+
+
+def test_an_open_failing_finding_asks_the_owner_in_chat_after_the_step(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions = _actions("an open failing finding", lamp_arm, intent_flow, monkeypatch)[2]
+    refused = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
+
+    assert actions[0].reason == "Take the next step: intent to specify through gate intent."
+    assert actions[1].reason.startswith(
+        "Ask the owner in chat about finding route_open (route.consistency) of "
+    )
+    assert actions[1].reason.endswith(
+        " on v1: it is open and reads fail. Its route doesn't take it further without the owner."
+    )
+    assert refused.next_actions[-1] == actions[1]
 
 
 # --- the engine's findings (FR-041) ------------------------------------------------------------------------------

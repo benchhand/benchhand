@@ -232,7 +232,7 @@ class RequestContext:
     the gate view shows the version's items by fingerprint only. `pending` holds the ids of the VOIDs among
     `decisions` that the caller judges on but hasn't written: a refusal never cites one as a record (FR-017).
 
-    STUB(bhn-2pbd): `intervals` is None while the full check's sweep isn't assessed (`activation.interval_facts`)."""
+    STUB(bhn-mol-g7o.20): `intervals` is None while the full check's sweep isn't assessed (`activation.interval_facts`)."""
 
     flow: Flow
     policy: EffectivePolicy | None
