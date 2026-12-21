@@ -16,8 +16,8 @@ import (
 
 	"cel.dev/cel-go/cel"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
 )
 
 // The extension proofs on cel-go (spec 002, FR-042, SC-011): every enabled extension's functions check and

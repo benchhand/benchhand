@@ -255,7 +255,7 @@ class Codeload:
 
 
 @pytest.fixture
-def codeload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Codeload]:
+def codeload(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, socket_enabled: None) -> Iterator[Codeload]:
     """The codeload stand-in, with a certificate only this test trusts, that the addon fetch reads from."""
     cert, key = tmp_path / "codeload-cert.pem", tmp_path / "codeload-key.pem"
     subprocess.run(

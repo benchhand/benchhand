@@ -35,6 +35,7 @@ dev = [
   "pytest-randomly==5.1.0",
   "pytest-timeout==2.4.0",
   "pytest-codspeed==5.1.0",        # the CodSpeed benchmarks in tests/benchmarks (docs/testing.md)
+  "pytest-socket==0.7.0",
 ]
 
 [tool.ruff]
@@ -115,7 +116,7 @@ timeout = 120
 # The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
 # through a gate tool) run only on their own: `pytest -m gate_run`.
-addopts = "-q -p benchhand_pytest_env -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run'"
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -201,7 +202,7 @@ ignore_decorators = [
 ignore_names = [
   "pytestmark",                    # read by pytest: a test module's marks (tests/fuzz)
   "pytest_configure",              # a pytest hook (tests/fuzz/conftest.py)
-  "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py)
+  "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py, packages/benchhand-core/tests/conftest.py)
   "model_config",                  # read by pydantic
   "__getattr__",                   # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
   "__signature__",                 # read by inspect.signature: the options of a generated read-only command (benchhand/cli/readonly.py)
@@ -327,6 +328,25 @@ unmatched_ignored_imports_alerting = "none"
 name = "The packages keep their layers"
 type = "layers"
 layers = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
+
+# The record migrate code is kept and unexposed (owner, 2026-12-21, bead bhn-g4zs0): a direct-import ban. No user
+# surface and no read path names a record.migrate module in an import. It is not a ban on reaching the package at run
+# time: `allow_indirect_imports` lets `project.record_profile` import record.profile.recorder, which imports
+# record.migrate.yaml_edit, a YAML text editor the migrate rules share, and Python then initializes the record.migrate
+# package. That import runs no migration and no upgrade-on-read.
+[[tool.importlinter.contracts]]
+name = "No surface or read path imports the record migrate code directly"
+type = "forbidden"
+source_modules = [
+  "benchhand",
+  "benchhand_core.tools",
+  "benchhand_core.middleware",
+  "benchhand_core.flow",
+  "benchhand_core.record.evidence",
+  "benchhand_core.record.impact",
+]
+forbidden_modules = ["benchhand_core.record.migrate"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "The edge reaches a tool body only through the gate"

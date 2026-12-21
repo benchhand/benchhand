@@ -174,6 +174,10 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "obligation.family": "the check family of an obligation, a dotted rule name of the contract's grammar",
         "known": "a service class of the record's table or `unknown`, a closed set",
     },
+    "flow/sealed_bundles.py:_notice": {
+        "service_class": "a service class of the record's table, a closed set: a row is out of scope only for a known one",
+        "outcome": "a ResultOutcome member's value or the fixed word not_assessed, a closed set",
+    },
     "flow/policy.py:_read_refusal": {
         "_errno_name(failure)": "an errno name of the module table _ERRNO_NAMES, a closed set, or the fixed word unknown"
     },

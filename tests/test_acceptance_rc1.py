@@ -11,6 +11,10 @@ writes nothing. `validate()` reads a prototype `hw/` record only with `legacy_re
 the edge decides (bhn-86zf): with it off a project with only `hw/` is `record.missing`; with it on the record is
 read where it lies, read only, and its findings name the files under `hw/`.
 
+Historical, owner decision 2026-12-21 (bead bhn-g4zs0): `benchhand record migrate` and its record-migration flag are
+removed from the CLI, so the installed CLI's `feature.disabled` refusal is no longer built and its case is skipped.
+rc.1 was signed off with it; its tag tested it. `migrate()` stays importable and runs through the API case below.
+
 Superseded by bhn-86zf. History: `validate()` reads `design/` only. It never reads a prototype `hw/` record.
 
 The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's own.
@@ -100,6 +104,10 @@ def test_the_installed_wheels_dry_run_the_reference_record_and_refuse_apply(
     assert ok(tmp_path, venv / "bin" / "python", "-c", MIGRATE_AND_VALIDATE, ROOT, project).strip() == "ok"
 
 
+@pytest.mark.skip(
+    reason="historical: record migrate and its flag were removed from the CLI (owner, 2026-12-21, bhn-g4zs0); "
+    "rc.1 was signed off with it"
+)
 def test_the_installed_cli_refuses_migrate_while_its_flag_is_off(venv: Path, tmp_path: Path) -> None:
     project = tmp_path / "lamp-arm"
     shutil.copytree(LAMP_ARM_HW, project / "hw")

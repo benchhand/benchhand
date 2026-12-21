@@ -934,6 +934,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **SC-001**: Every case of the two profile oracle files (`reference/skills/cad-flow/tests/test_flow_profile.py` and
   `reference/skills/cad-record/tests/test_flow_profile_gate.py`) has a ported test or a recorded reason it does not
   apply, and all ported tests pass.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* Port the reference cases that guard distinct, supported behaviour. A case that duplicates another, or guards behaviour benchhand doesn't have, is covered by an existing test or has a recorded reason it doesn't apply.
 - **SC-002**: A machining-only product records its profile with 0 printing questions asked or required, and a printing
   product with 1 unanswered printing question is refused with that question named.
 - **SC-003**: Of four bought parts (envelope with a source, supplier STEP, envelope with no source, source with no
@@ -953,6 +955,8 @@ settings or reports NOT_ASSESSED, and release (spec 36) prints them on the print
 - **SC-009**: 100% of the records, examples and fixtures that validate before the change validate after it, with 0
   migrations. The one exception is a quantity with a listed unit of the wrong dimension, which gives exactly 1
   `record.unit_dimension_mismatch` (FR-060).
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: the existing validation of the records, examples and fixtures runs once over the full listing, and the wrong-dimension exception is its own case. Each record isn't a test of its own.
 - **SC-010**: The breaking-change check reports 0 breaking rules across the changed contracts, apart from the rules that
   the 2.0.0 majors of `record/manufacturing-capabilities`, `record/decision` and `record/part` announce (FR-044).
   Every other changed contract shows one minor version bump.

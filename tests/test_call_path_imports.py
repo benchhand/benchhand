@@ -151,14 +151,19 @@ def tool_body_reaches(all_modules: dict[str, Path], edge_modules: dict[str, Path
     """``edge reaches body (via module)`` for each tool-body module (``benchhand_core.tools`` or inside it) an edge
     module reaches through imports, package initializers and literal dynamic imports, other than through the gate."""
     found: set[str] = set()
+    steps_of: dict[str, set[str]] = {}  # each module is parsed once for the whole scan, not once per edge
     for edge in sorted(edge_modules):
         seen = {edge}
         queue = deque([edge])
         while queue:
             current = queue.popleft()
-            steps = {
-                s for target in imported_names(current, all_modules[current]) for s in _import_path(target)
-            }
+            if current not in steps_of:
+                steps_of[current] = {
+                    s
+                    for target in imported_names(current, all_modules[current])
+                    for s in _import_path(target)
+                }
+            steps = steps_of[current]
             fresh = sorted(steps - seen)
             seen.update(fresh)
             found.update(f"{edge} reaches {step} (via {current})" for step in fresh if _in(step, BODIES))
@@ -183,8 +188,12 @@ def registry_load_callers(modules: dict[str, Path]) -> set[str]:
     return callers
 
 
+def outside_the_gate(callers: set[str]) -> list[str]:
+    return sorted(name for name in callers if not _in(name, GATE))
+
+
 def load_callers_outside_the_gate(modules: dict[str, Path]) -> list[str]:
-    return sorted(name for name in registry_load_callers(modules) if not _in(name, GATE))
+    return outside_the_gate(registry_load_callers(modules))
 
 
 @cache
@@ -208,7 +217,7 @@ def test_tool_registry_load_is_called_only_inside_the_gate() -> None:
     callers = registry_load_callers(all_modules)
 
     assert f"{GATE}.build" in callers  # the check sees the one production caller
-    assert load_callers_outside_the_gate(all_modules) == []
+    assert outside_the_gate(callers) == []
 
 
 def _write(root: Path, relative: str, text: str = "") -> None:
