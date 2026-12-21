@@ -25,6 +25,7 @@ from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.record.impact.sides import Since
 from record.evidence.conftest import build, seal, seal_check, sha256
 
+from .test_activation_facts import _context
 from .test_transition import _decide, _gates, _packet, _record
 from .test_transition import flow as flow  # noqa: F401 - the fixture
 
@@ -332,6 +333,91 @@ def test_a_full_check_whose_out_of_scope_row_is_unresolved_is_not_full_passed_wh
     _write_check(lamp_arm, sha, "full", data)
 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+def _second_strength_pass(record: Any) -> dict[str, Any]:
+    """The complete packet that passes the CAD readback and gives the out-of-scope strength check as unknown,
+    claiming unknown, with a second outcome of pass for the same strength obligation: the evidence assessor refuses
+    a packet that gives an obligation two outcomes, before any row is scoped."""
+    data = _out_of_scope_row(record, "unknown", "unknown")
+    strength = next(o for o in data["outcomes"] if o["obligation"] == "engineering.strength@LMP-0001")
+    return data | {"outcomes": [*data["outcomes"], strength | {"outcome": "pass"}]}
+
+
+def test_a_fast_check_that_gives_an_obligation_two_outcomes_is_no_pass(lamp_arm: Path) -> None:
+    """v1's validate packet of the case above, sealed from an appearance_concept record: which of the strength
+    check's two outcomes answers it can't be told, so the bundle is incomplete and the fast check reads unknown,
+    though both strength rows are out of scope and the readback passes."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    _write_check(lamp_arm, sha, "validate", _second_strength_pass(_record(lamp_arm)), check="validate")
+
+    assert _fast_checks(lamp_arm) == [{"id": "validate", "status": "unknown", "current": True}]
+
+
+def test_a_full_check_that_gives_an_obligation_two_outcomes_is_not_full_passed(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """The full check of the case above leaves the provisional layout gate provisional, never full_passed."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _write_check(lamp_arm, sha, "full", _second_strength_pass(_record(lamp_arm)))
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
+@pytest.mark.parametrize("row", ["unknown", "not_assessed", "fail"])
+def test_an_out_of_scope_row_shows_as_an_information_finding_that_names_its_rule_and_class(
+    lamp_arm: Path, flow: LoadedFlow, row: str
+) -> None:
+    """v1 is sealed from an appearance_concept record, and its validate packet gives the strength check, out of
+    scope for the class, as `row`. The version's routed findings hold one information finding for it, after the
+    packet's own: its code is flow.obligation.out_of_scope, its id names the class and its obligation the rule, its
+    outcome is the row's as the packet gives it, and it asks the owner nothing (FR-020, FR-021). The in-scope
+    readback gets none."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    claim = "fail" if row == "fail" else row
+    _write_check(
+        lamp_arm, sha, "validate", _out_of_scope_row(_record(lamp_arm), row, claim), check="validate"
+    )
+
+    _, sealed = _context(lamp_arm, flow, "v1")
+
+    version = sealed["v1"]
+    assert version.version.findings is not None
+    found = [item.model_dump(mode="json", exclude_none=True) for item in version.version.findings.items]
+    assert [
+        {key: item[key] for key in ("id", "code", "obligation", "severity", "outcome", "status")}
+        for item in found
+    ] == [
+        {
+            "id": "out_of_scope_appearance_concept",
+            "code": "flow.obligation.out_of_scope",
+            "obligation": "engineering.strength@LMP-0001",
+            "severity": "info",
+            "outcome": row,
+            "status": "open",
+        }
+    ]
+    assert found[0]["producer"]["bundle"].endswith("/checks/v1/validate")
+    assert version.escalated == ()
+
+
+def test_a_version_of_an_unknown_class_has_no_out_of_scope_finding(lamp_arm: Path, flow: LoadedFlow) -> None:
+    """v1 is sealed from a record whose service class is unknown, so the strength check stays in scope and no row is
+    reported out of scope (FR-020)."""
+    _set_class(lamp_arm, "unknown")
+    sha = build(lamp_arm, carried=("validate",))
+    data = _out_of_scope_row(_record(lamp_arm), "unknown", "unknown")
+    _write_check(lamp_arm, sha, "validate", data, check="validate")
+
+    _, sealed = _context(lamp_arm, flow, "v1")
+
+    findings = sealed["v1"].version.findings
+    assert findings is not None
+    assert [item.code for item in findings.items] == []
 
 
 @pytest.mark.parametrize(("row", "state"), [("unknown", "provisional"), ("fail", "void")])

@@ -16,6 +16,11 @@ that doesn't pass, leaves the finding open. Any other needs its decision to appr
 `accepted_waiver` one its waiver's decision too. A recheck record, or any decision that approves nothing, leaves the
 finding open, so it clears no requirement that reads the findings (spec 013, FR-043).
 
+Each packet's findings are followed by the engine's information finding `flow.obligation.out_of_scope` of each of
+its rows that the sealed version's service class puts out of scope (`sealed_bundles.scope_findings`; FR-020,
+FR-021), with the packet's bundle as its producer. It names the rule and the class, keeps the row's outcome and
+blocks nothing; as no run gives it, it asks the owner nothing (`routing`).
+
 The caller routes every version's verified packets. A version with a stale check bundle has no findings given in
 `VersionFacts`: its findings are not all known, so `VersionFacts.findings` stays absent, and a requirement that
 reads it through `has()` fails closed (`activation.routed_versions`). The findings of its verified packets still go
@@ -98,15 +103,19 @@ def _fact(
 
 
 def _read(
-    found: Sequence[Disposition], backing: tuple[Mapping[str, Decision], Set[str]], packets: Sequence[Packet]
+    found: Sequence[Disposition],
+    backing: tuple[Mapping[str, Decision], Set[str]],
+    packets: Sequence[Packet],
+    scoped: Mapping[str, Sequence[Mapping[str, Any]]],
 ) -> VersionFindings:
-    """Each finding the packets of one version give, in packet order; `backing` is the record's decisions and the
-    version's replacement evidence ids."""
+    """Each finding the packets of one version give, in packet order, each packet's followed by the out-of-scope
+    findings `scoped` holds for its bundle; `backing` is the record's decisions and the version's replacement
+    evidence ids."""
     return VersionFindings(
         items=[
             _fact(found, backing, packet, finding)
             for packet in packets
-            for finding in packet.data.get("findings", [])
+            for finding in [*packet.data.get("findings", []), *scoped.get(packet.bundle, ())]
         ]
     )
 
@@ -116,14 +125,21 @@ def version_findings(
     record: Record,
     packets: Mapping[str, Sequence[Packet]],
     replacements: Mapping[str, Set[str]],
+    scoped: Mapping[str, Mapping[str, Sequence[Mapping[str, Any]]]] | None = None,
 ) -> dict[str, RoutedFindings]:
     """The routed findings of each version in `packets`, by label, with the ones that go to chat for the owner
     (`RoutedFindings.escalated`): the verified packets of each version. `replacements` holds, by label, the ledger
-    entry ids the evidence assessor takes as replacement evidence on that version; a label it lacks has none."""
+    entry ids the evidence assessor takes as replacement evidence on that version; a label it lacks has none.
+    `scoped` holds, by label and bundle, the out-of-scope findings of its rows (`sealed_bundles.scope_findings`);
+    a label it lacks has none."""
     found = _dispositions(record)
+    scoped = scoped or {}
     return {
         label: route_findings(
-            flow, _read(found, (record.decisions, replacements.get(label, frozenset())), given)
+            flow,
+            _read(
+                found, (record.decisions, replacements.get(label, frozenset())), given, scoped.get(label, {})
+            ),
         )
         for label, given in packets.items()
     }

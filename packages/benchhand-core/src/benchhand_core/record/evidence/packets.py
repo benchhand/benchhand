@@ -82,12 +82,19 @@ def _repeated_expected(data: JsonMap) -> list[str]:
     return [f"it expects {ident} twice" for ident in sorted(i for i, n in counts.items() if n > 1)]
 
 
+def repeated_outcomes(data: JsonMap) -> bool:
+    """Whether the packet gives an obligation two outcomes: which one answers it can't be told, so the packet is
+    refused (evidence.py:876)."""
+    ids = [mapping(o).get("obligation") for o in items(data.get("outcomes"))]
+    return len(ids) != len(set(ids))
+
+
 def packet_problems(data: JsonMap, expected: Mapping[str, Obligation]) -> list[str]:
     """Why a packet cannot be counted: it contradicts itself or the record (evidence.py:876)."""
     outcomes = [mapping(o) for o in items(data.get("outcomes"))]
     ids = [o.get("obligation") for o in outcomes]
     problems = []
-    if len(ids) != len(set(ids)):
+    if repeated_outcomes(data):
         problems.append("it gives an obligation two outcomes")
     own = {mapping(o).get("id"): mapping(o) for o in items(data.get("expected"))}
     problems.extend(_repeated_expected(data))
