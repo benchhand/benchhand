@@ -791,7 +791,7 @@ def test_a_prototype_only_project_reads_nothing_under_hw(tmp_path: Path) -> None
     root = tmp_path / "project"
     shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
 
-    shown = call(root, PARTS)
+    shown = call(root, PARTS, flags=("record-migration",))  # whatever the edge turned on
 
     assert shown.status is EnvelopeStatus.error
     assert [finding["code"] for finding in shown.to_wire()["findings"]] == ["record.missing"]
