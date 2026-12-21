@@ -164,6 +164,13 @@ def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() ->
     assert [p for p in _problems(data) if TRANSITION in p] == []
 
 
+def test_a_line_pointer_is_not_read_for_the_name_of_the_tool_it_sources() -> None:
+    """A line number goes stale when the cited file gains a line, so only an anchor is read for the name."""
+    data = _catalogue()
+    data["tools"][1]["source"].update(ref="docs/design-plan.md:9")
+    assert [p for p in _problems(data) if "docs/design-plan.md:9" in p] == []
+
+
 @pytest.mark.parametrize(
     ("ref", "message"),
     [
@@ -250,20 +257,6 @@ def test_a_name_that_does_not_resolve_is_reported(change: Any, message: str) -> 
         ),
         (lambda d: d["capabilities"][0].update(evidence=["docs/nowhere.md"]), "no file docs/nowhere.md"),
         (lambda d: d["capabilities"][0].update(evidence=["../outside.md"]), "stays inside the repository"),
-        (
-            lambda d: d["tools"][1]["source"].update(ref="docs/design-plan.md:9"),
-            "docs/design-plan.md:9 doesn't name jobs.status",
-        ),
-        (
-            lambda d: d["tools"][1]["source"].update(kind="design", ref="docs/design-plan.md:9"),
-            "docs/design-plan.md:9 doesn't name jobs.status",
-        ),
-        (
-            lambda d: d["tools"][1].update(
-                name="unrelated.list", source={"kind": "plan", "ref": PREVIEW_LINE}
-            ),
-            f"{PREVIEW_LINE} doesn't name unrelated.list",
-        ),
         (
             lambda d: d["capabilities"][0].update(contracts=["jobs/job.schema.json#/$defs/Nothing"]),
             "has no $defs/Nothing",

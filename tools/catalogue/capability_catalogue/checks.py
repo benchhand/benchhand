@@ -282,14 +282,15 @@ def heading_section(path: Path, anchor: str) -> list[str] | None:
 
 
 def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:
-    """A tool or command whose source points into the repository is named on the line it points to."""
+    """A tool or command whose source points into the repository by heading anchor is named in that section. A line
+    pointer is only checked to be a line of its file: a line number goes stale when the file gains a line."""
     for kind, items, named in (
         ("tool", catalogue.tools, tool_named),
         ("CLI command", catalogue.cli, cli_named),
     ):
         for item in items:
             if item["source"]["kind"] in REPO_SOURCES:
-                problem = _named_on_line(repo_root, item["source"]["ref"], item["name"], named)
+                problem = _named_at_source(repo_root, item["source"]["ref"], item["name"], named)
                 if problem:
                     yield f"{kind} {item['name']}: {problem}"
 
@@ -328,7 +329,7 @@ def tool_named(name: str, line: str) -> bool:
     return False
 
 
-def _named_on_line(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
+def _named_at_source(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
     found = _LINE.match(pointer)
     if not found or found["line"] is None and found["anchor"] is None:
         return f"its {pointer} needs a path:LINE or a path#anchor"
@@ -339,8 +340,7 @@ def _named_on_line(repo_root: Path, pointer: str, name: str, named: Callable[[st
     if found["anchor"] is not None:
         section = heading_section(target, found["anchor"]) or []
         return None if any(named(name, line) for line in section) else f"{pointer} doesn't name {name}"
-    line = target.read_text(encoding="utf-8").splitlines()[int(found["line"]) - 1]
-    return None if named(name, line) else f"{pointer} doesn't name {name}"
+    return None
 
 
 # --- the generated tool registry (spec 011, FR-015, research R12) ---------------------------------------------

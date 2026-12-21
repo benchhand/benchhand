@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""What an implementer of ADR-0028 relies on: the index states the ADR's acceptance as the ADR does, and every
-``path:line`` the ADR cites as main's behaviour still points at a line of that file. Behavioural conformance of
-resident kernels (the retry rule, job-worker crash isolation) belongs to bead bhn-6t0's runtime tests."""
+"""What an implementer of ADR-0028 relies on: the index states the ADR's acceptance as the ADR does, and the ADR
+cites main's behaviour by FR id or symbol, never by line number. Behavioural conformance of resident kernels
+(the retry rule, job-worker crash isolation) belongs to bead bhn-6t0's runtime tests."""
 
 from __future__ import annotations
 
@@ -25,11 +25,6 @@ def test_the_index_gives_the_adr_status_and_date() -> None:
     assert f"accepted {status.group(1)}" in entry
 
 
-def test_each_cited_line_exists() -> None:
-    cited = CITATION.findall(ADR)
-    assert len(cited) >= 20
-    for path, first, last in cited:
-        lines = (ROOT / path).read_text(encoding="utf-8").splitlines()
-        start, end = int(first), int(last or first)
-        assert 1 <= start <= end <= len(lines), f"{path}:{first}-{last} past its {len(lines)} lines"
-        assert any(line.strip() for line in lines[start - 1 : end]), f"{path}:{first}-{last} is blank"
+def test_the_adr_cites_no_file_by_line_number() -> None:
+    """A line number goes stale when the cited file gains a line; the ADR names an FR id, a heading or a symbol."""
+    assert CITATION.findall(ADR) == []
