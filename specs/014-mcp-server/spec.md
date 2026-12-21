@@ -356,7 +356,8 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 - **SC-003**: 100% of server starts with a body lacking a descriptor exit non-zero and list no tool.
 - **SC-004**: The server's `initialize` doesn't wait for provider warm-up or environment builds. With a synthetic warm-up held open, `initialize` and a call that needs no provider both finish before it is released.
   *Amended 2026-12-20 (bhn-i4rs0).* The earlier text added "within 3 s of process start in 95% of 20 runs". No wall-clock budget is asserted: the held-open warm-up shows the cause.
-- **SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.
+- **SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, in one run of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.
+  *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run each of end of input, SIGTERM, SIGINT and SIGHUP, not 20 runs of each; the code isn't built yet.*
 - **SC-006**: Over the conformance run, stdout holds 0 bytes that aren't protocol messages.
 - **SC-007**: Removed (ADR-0026).
 - **SC-008**: The jobs scenarios of User Story 4 pass: a dropped call and a reconnect fetch status and result by id, and a cancel from a second connection ends the job. In Phase 3 the job is started through spec 004's job service; the `jobs.start` replay scenario passes in Phase 4.

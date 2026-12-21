@@ -46,8 +46,8 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
-# the `test-shard` matrix, and `lint` (one step per check) runs before them, in the fast stage. A pull request gets an answer fast and
-# leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz corpus replay only, and
+# the `test-shard` matrix, and `lint` (one step per check) runs beside them, in the fast stage. A pull request gets an answer fast and
+# leaves the slower jobs to the queue (bead bhn-3ea2p): three shards without the `heavy` tests (six when the pull request has the heavy tier), the fuzz corpus replay only, and
 # no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels`
 # before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
@@ -67,12 +67,11 @@ permissions:
 # the coverage report.
 #
 # The run has two stages (sjors-agentic/ci-workflows v1.6.0, docs/ci-gate.md#stages). The fast stage is `lint`, `wheels`
-# and `shards`; `fast-gate` checks it. The slow stage (the shards, `fuzz` and
-# `provider-conformance`) starts only after `fast-gate` passed, so a fast failure takes no heavy runner. `changes`
-# names each plan key's stage in its `stages` output, and `ci-gate` fails when `fast-gate` did not pass.
-# The merge queue has no stage gate for the shards and `fuzz`: wall time matters more there than the runner minutes of
-# a group whose fast stage fails, so `test-shard-mq` and `fuzz-mq` start beside `lint`. `ci-gate` still fails the
-# group when `fast-gate` did not pass.
+# and `shards`; `fast-gate` checks it. Only `provider-conformance`, a heavy-tier job, waits for `fast-gate`. The shards
+# and `fuzz` start beside `lint` on every event (bead grp-bhn-ci): a pull request used to wait for `lint` and
+# `fast-gate` (about 5 minutes at the median, 8 jobs in series, each queuing for a runner) before the first shard
+# started, and the audit measured the shards' queue as most of a pull request's wall time. The cost is the runner time
+# of a run whose `lint` fails, which `ci-gate` still fails through `fast-gate`.
 #
 # Every job runs on ubuntu-latest: the repository is public, and ci-workflows v2.0.0 has no runner selector. The pool
 # is off for public repositories, so no job reads a pool variable or the runner-select App key.
@@ -83,7 +82,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions:
       contents: read
       actions: read
@@ -94,7 +93,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions:
       contents: read
     with:
@@ -120,6 +119,8 @@ jobs:
       # jobs read the count.
       splits: ${{ steps.plan.outputs.splits }}
       matrix: ${{ steps.plan.outputs.matrix }}
+      # `pr` for a pull request (it leaves out the `heavy` tests) or `full`. The shards read it.
+      mode: ${{ steps.plan.outputs.mode }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
       # The stage of each plan key, for the shared ci-gate (v1.6.0): `fast-gate` checks the fast jobs, and the slow
@@ -145,6 +146,15 @@ jobs:
         run: |
           set -euo pipefail
           # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
+          # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
+          # (tests/heavy-tests.txt), in three shards: that is about 1,700 of the 9,900 recorded test-seconds, and
+          # most of a shard's wall time is setup. The heavy tier, the merge queue, the nightly run and a release
+          # candidate run every test, the heavy ones included. The merge queue and the nightly run test everything on
+          # purpose: two pull requests that are each green alone can break one another, and only a full run on the
+          # combined tree sees it (#784 with #808, #794 with ADR-0028). No selection by changed package: after the
+          # `heavy` tests are out it saved under 3% of the recorded seconds for a code change, and it risked skipping
+          # a test that reads a file outside its package (docs, specs, manifests).
+          mode=full
           if [ "$EVENT" = pull_request ]; then
             full=false
             wheels=false
@@ -153,12 +163,12 @@ jobs:
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
+            mode="pr"
+            if [ "$HEAVY" != true ]; then SPLITS=3; fi
           else
             full=true
             wheels=true
           fi
-          # The merge queue runs `fuzz-mq`, which starts beside `lint`; every other event runs `fuzz`, after `fast-gate`.
-          if [ "$EVENT" = merge_group ]; then fuzz=false; fuzz_mq=true; else fuzz=true; fuzz_mq=false; fi
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
@@ -167,17 +177,18 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"tests":true,"fuzz":'"$fuzz"',"fuzz-mq":'"$fuzz_mq"',"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
             echo "splits=$SPLITS"
+            echo "mode=$mode"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
-            echo 'stages={"lint":"fast","wheels":"fast","shards":"fast","tests":"slow","fuzz":"slow","fuzz-mq":"slow","provider-conformance":"slow"}'
+            echo 'stages={"lint":"fast","wheels":"fast","shards":"fast","tests":"slow","fuzz":"slow","provider-conformance":"slow"}'
           } >> "$GITHUB_OUTPUT"
 
-  # The tests, side by side: six shards, with line coverage on a heavy-tier run and without it otherwise.
+  # The tests, side by side: the shards, with line coverage on a heavy-tier run and without it otherwise.
   # Stays local: the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
@@ -192,8 +203,8 @@ jobs:
   # The `tests` job further down judges the shards, after one retry of the ones an infrastructure failure stopped.
   test-shard:
     name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    needs: [changes, fast-gate]
-    if: ${{ !cancelled() && github.event_name != 'merge_group' && needs.fast-gate.outputs.verdict == 'pass' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
     runs-on: ubuntu-latest
     # With coverage (a heavy-tier run), a shard took up to 1133 s on a hosted runner and over 1200 s on the pool
     # (workflow_dispatch run 50539441264, 2026-12-19), so 30 minutes. Without it, a hosted shard took 650-1133 s in
@@ -259,11 +270,14 @@ jobs:
         env:
           COVERAGE_FILE: coverage-shard-${{ matrix.group }}.data
           HEAVY: ${{ needs.changes.outputs.heavy }}
+          MODE: ${{ needs.changes.outputs.mode }}
           GROUP: ${{ matrix.group }}
           SPLITS: ${{ matrix.splits }}
         run: |
           if [ "$HEAVY" = true ]; then
             just test-shard "$GROUP" "$SPLITS"
+          elif [ "$MODE" = pr ]; then
+            just test-shard-pr "$GROUP" "$SPLITS"
           else
             just test-shard-no-cov "$GROUP" "$SPLITS"
           fi
@@ -277,25 +291,6 @@ jobs:
           # The window GitHub allows for re-running failed jobs: a rerun of `check` alone needs these files.
           retention-days: 30
 
-  # The same shards in the merge queue, with no stage gate (bead grp-bhn-ci): they start beside `lint`, `wheels` and
-  # `shards` instead of after `fast-gate`, which saves the whole fast stage from the run's wall time (the audit
-  # measured about six minutes a group). A job that `needs` `fast-gate` waits for it even when its own `if` skips it,
-  # so the merge queue needs jobs of its own. The cost is the runner time of a group whose fast stage fails: 2 of
-  # the last 50 groups failed `fast-gate`, and `wheels` was the cause in 4 of the 50. They run on ubuntu-latest, where
-  # the shards have run since the pool left public repositories, so no selector and no pool label. `ci-gate` still
-  # fails the group when `fast-gate` did not pass, and `tests` still judges these shards. The steps are the first
-  # job's (`*shard-steps`).
-  test-shard-mq:
-    name: tests (${{ matrix.group }}/${{ matrix.splits }})
-    needs: changes
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
-    runs-on: ubuntu-latest
-    timeout-minutes: ${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
-    steps: *shard-steps
-
   # One retry, in the merge queue only, of the shards an infrastructure failure stopped before their tests started
   # (owner, bead grp-tmu.7). The queue ejects a group as soon as its required `check` fails, and a shard that lost
   # its runner or hit its time limit can't rerun itself, so this job looks at the shards once they have all
@@ -308,16 +303,14 @@ jobs:
   # - `no-runner`: the job ended waiting for a runner, with no runner name and no steps.
   # - `hard`: everything else. A step failed, the test step started, or the record is not `completed` or fits no
   #   class above. Never retried.
-  # The staged `test-shard` is skipped in the merge queue, and a skipped matrix job keeps its unexpanded name
-  # (`tests (${{ matrix.group }}/...)`, as in run 50700360738), which no shard's name matches.
   # Once pytest has started, a failed test can hide behind a hung test, a time limit or a runner loss (xdist waits
   # for its busy workers, and an interrupted run writes no report), so a stop during or after the test step is
   # `hard`: a runner lost mid-tests fails the group rather than risk retrying a failed test. The retry runs only
   # when every shard that did not pass is `timeout`, `lost` or `no-runner`.
   # `actions: read` is the only grant, to list the jobs; ci-workflows v2.0.0 has no selector and no App key.
   test-retry-plan:
-    needs: [changes, test-shard-mq]
-    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(fromJSON('["failure", "cancelled"]'), needs.test-shard-mq.result) }}
+    needs: [changes, test-shard]
+    if: ${{ !cancelled() && github.event_name == 'merge_group' && contains(fromJSON('["failure", "cancelled"]'), needs.test-shard.result) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -392,15 +385,15 @@ jobs:
   # The verdict on the tests, which `ci-gate` checks under the plan's `tests` key: every shard passed on its first
   # run, or the retry plan found only infrastructure failures and every retried shard passed.
   tests:
-    needs: [changes, fast-gate, test-shard, test-shard-mq, test-retry-plan, test-retry]
-    if: ${{ !cancelled() && (github.event_name == 'merge_group' || needs.fast-gate.outputs.verdict == 'pass') && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
+    needs: [changes, test-shard, test-retry-plan, test-retry]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - name: Every shard passed, on its first run or on its one retry
         env:
-          FIRST: ${{ github.event_name == 'merge_group' && needs.test-shard-mq.result || needs.test-shard.result }}
+          FIRST: ${{ needs.test-shard.result }}
           RETRY_PLANNED: ${{ needs.test-retry-plan.outputs.retry }}
           RETRY: ${{ needs.test-retry.result }}
         run: |
@@ -447,6 +440,10 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
+      # The FreeCAD-Python wheel test needs CPython 3.11, which some hosted images lack (`uv python find 3.11` failed
+      # in 2 of 15 merge-group runs).
+      - name: CPython 3.11, which the FreeCAD wheel test needs
+        run: uv python install 3.11
       - name: Built wheels run outside the checkout
         run: just test-wheel
 
@@ -469,6 +466,11 @@ jobs:
         run: just provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
         run: just provider-sheet-flatmat
+      # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
+      # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
+      # release candidate's run.
+      - name: A whole project through the gate tools (the gate_run tests)
+        run: just test-gate-run
       - name: CPython 3.12, which the kernel environments' locks name
         run: uv python install 3.12
       - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
@@ -487,13 +489,13 @@ jobs:
   # Go builds the compile tool, which F5's valid seed (a fixed case) needs to reach `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
-    needs: [changes, fast-gate]
-    if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).fuzz }}
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).fuzz }}
     # Hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every merge-queue run
     # (gh-runner-pool, 2026-12-18). Route it back once the pool and hosted environments agree.
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    steps: &fuzz-steps
+    steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -513,16 +515,6 @@ jobs:
           else
             just test-fuzz-matrix
           fi
-
-  # `fuzz` in the merge queue, with no stage gate: it starts beside `lint` and finishes before the slowest shard
-  # (about 5 minutes against 7 to 9), so it adds no wall time. See `test-shard-mq` for why the queue needs a job of its
-  # own; the plan turns `fuzz` off and `fuzz-mq` on for a merge group, and the reverse for every other event.
-  fuzz-mq:
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan)['fuzz-mq'] }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps: *fuzz-steps
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
   # pull request, the TypeScript types, the contracts, the CEL compile tool, the git hooks and the secret scan of the
@@ -578,7 +570,9 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: |
           git fetch -q origin "$BASE_REF"
-          files=$(git diff --name-only --diff-filter=AM FETCH_HEAD -- '*.md' ':!reference/**' ':!docs/design-plan.md' ':!docs/architecture/prototype-inventory.md')
+          # CHANGELOG.md is generated by release-please and not prose a person wrote: the gate failed 9 of 12 failed
+          # pull-request runs on it (audit 2026-12-21).
+          files=$(git diff --name-only --diff-filter=AM FETCH_HEAD -- '*.md' ':!reference/**' ':!docs/design-plan.md' ':!docs/architecture/prototype-inventory.md' ':!CHANGELOG.md' ':!**/CHANGELOG.md')
           if [ -n "$files" ]; then
             # shellcheck disable=SC2086 # one argument per file; the names hold no spaces
             uvx slopvac $files
@@ -623,12 +617,12 @@ jobs:
         run: just lint-workflows-online
 
   # The fast stage (ci-workflows v1.6.0, docs/ci-gate.md#stages): `lint`, `wheels` and `shards`, each a few minutes.
-  # The slow jobs (the shards, `fuzz` and `provider-conformance`) need its `pass` verdict, so a
-  # fast failure stops the run before they take a runner. It ignores a draft, so the jobs still run on one.
+  # Only `provider-conformance` needs its `pass` verdict, so a fast failure stops it before it takes a runner; the
+  # shards and `fuzz` start beside `lint`. It ignores a draft, so the jobs still run on one.
   fast-gate:
     if: ${{ always() }}
     needs: [changes, lint, wheels, shards]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
@@ -641,8 +635,8 @@ jobs:
   # With `stage-gate`, it also fails when `fast-gate` did not pass. Its context is `ci-gate / verdict`.
   ci-gate:
     if: ${{ always() }}
-    needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz, fuzz-mq]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@dbf778abe2e9218324a3e6599b45c241a4bd0c1a # v2.0.0
+    needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz]
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@7d1e0b253827c069bcd4b7eef4178580b509cc13 # v2.1.0
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
