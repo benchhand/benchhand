@@ -136,6 +136,10 @@ class ProviderRequestWork:
         """Whether the request has its answer or has failed; its output may still be being written."""
         return self._call is not None and self._call.done()
 
+    def accept_cancel(self) -> bool:
+        """Accept a cancel while the request has no answer (`settled`)."""
+        return not self.settled()
+
     def exited(self) -> bool:
         """Whether the work is over: the request settled, its answer was kept and its lease released."""
         return self._done.is_set()

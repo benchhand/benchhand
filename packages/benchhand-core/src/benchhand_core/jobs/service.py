@@ -1345,7 +1345,8 @@ class JobService:
     def cancel_answer(self, job_id: str) -> tuple[JobHandle, ReRunCall | None]:
         """`cancel`, with the next action of a job that answers `interrupted` built from the same entry (FR-012). A
         job whose launch is under way is cancelled once its launch ends. A cancel of work that already settled, a
-        provider request that has its answer, sends it nothing and leaves the job its own status."""
+        provider request that has its answer or a thread's work past its commit point, leaves the job its own
+        status: the work's `accept_cancel` decides it in one step with the work's own settling."""
         with self._locked(cancelling=job_id):
             self._catch_up()  # the start it confirms that is the one cancelled is launched as this hold ends
         with self._locked():
@@ -1355,7 +1356,7 @@ class JobService:
                 return handle, (rerun_call(entry) if entry.status is JobStatus.interrupted else None)
             self._await_launch(job_id)
             if job.work is not None:
-                self._finish(job, cancelled=not job.work.settled())
+                self._finish(job, cancelled=job.work.accept_cancel())
             return _answer(job, job.entry)
 
     def _cancel_unowned(self, entry: JobJournalEntry) -> tuple[JobHandle, JobJournalEntry]:
@@ -1388,7 +1389,7 @@ class JobService:
                 if job.work is None:
                     continue
                 try:
-                    self._finish(job, cancelled=not job.work.settled())
+                    self._finish(job, cancelled=job.work.accept_cancel())
                 except Exception as error:  # noqa: BLE001 - every job gets its turn
                     errors.append(error)
             self._catch_up()
