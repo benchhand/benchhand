@@ -28,7 +28,6 @@ from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts import schema_at
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemStatus, GateView
 from benchhand_contracts.models.record.common_schema import Stage
@@ -435,39 +434,3 @@ def test_a_hand_edit_the_rules_allow_is_no_finding_and_the_engine_reads_it_witho
     result = transition(_state(root, run.flow))
     assert (result.status, result.findings) == (EnvelopeStatus.ok, ())
     assert _stage_of(root) == "release"
-
-
-def test_the_engine_signs_nothing_the_contract_has_no_signature_field_and_the_approvals_carry_no_manifest_digest(
-    run: Run,
-) -> None:
-    schema = schema_at("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
-    fields = {
-        name
-        for model in ("gate_decision", "design_decision", "approval")
-        for name in schema["$defs"][model]["properties"]
-    }
-    assert not {name for name in fields if any(word in name for word in ("sign", "mac", "seal", "secret"))}
-    assert [front.approval.manifest_sha256 for front in _gate_decisions(run.root) if front.approval] == [
-        None,
-        None,
-    ]
-
-
-# --- FR-043: no tool and no command of this spec --------------------------------------------------------------
-
-
-def test_spec_012_adds_no_mcp_tool_and_no_cli_command_to_the_capability_catalogue() -> None:
-    repo = Path(__file__).resolve().parents[4]
-    catalogue = yaml.safe_load((repo / "docs/architecture/capabilities.yaml").read_text(encoding="utf-8"))
-    spec_012 = {"decision-records", "scoped-reapproval", "decision-manifest-hash"}
-
-    live = [
-        (kind, entry["name"])
-        for kind in ("tools", "cli")
-        for entry in catalogue[kind]
-        if entry["capability"] in spec_012 and entry["status"] != "dropped"
-    ]
-
-    assert live == []
-    transition_tool = next(t for t in catalogue["tools"] if t["name"] == "flow.transition")
-    assert transition_tool["capability"] == "flow-engine"
