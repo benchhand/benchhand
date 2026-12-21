@@ -269,7 +269,6 @@ packages/benchhand-core/tests/flow/test_transition.py::test_the_selection_refres
 packages/benchhand-core/tests/flow/test_unconfirmed.py::test_a_changed_evidence_digest_is_listed_as_a_blocker_whether_or_not_an_item_changed  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_addons.py::test_a_stalled_transfer_ends_at_the_build_deadline_when_that_comes_first  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_addons.py::test_a_stalled_transfer_ends_at_the_fetch_timeout  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_build_leaves_the_freecad_install_and_the_users_folder_byte_for_byte_unchanged  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_ready_environment_whose_addon_record_isnt_its_builds_is_rebuilt_and_never_reused  # 1.2 s slowest of 6 cases
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_ready_environment_whose_marker_is_a_link_is_rebuilt_and_never_reused  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_a_ready_environment_without_a_folder_of_its_layout_is_rebuilt_and_never_reused  # 1.1 s slowest of 2 cases
