@@ -15,6 +15,7 @@ make that happen every time by keeping ``SIGKILL`` from their groups, and kill t
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import stat
@@ -42,8 +43,8 @@ from benchhand_cad_app_freecad.runner import (
     read_result,
     site_folder,
 )
-from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
-from benchhand_provider import Context, RequestCancelled
+from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, HookResultBase
+from benchhand_provider import Context, Provider, RequestCancelled, framing
 from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
 from benchhand_provider.context import Request
 
@@ -354,13 +355,17 @@ class _Ending:
         self._now[0] = deadline
 
 
+@pytest.mark.parametrize("b_left", [True, False], ids=["b still there", "b removed by its call"])
 def test_end_jobs_keeps_the_last_part_of_its_deadline_for_the_removals(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], b_left: bool
 ) -> None:
     """With a controlled clock: every job is signalled, then reaped until the deadline less ``REMOVE_SECONDS``; the
-    removals still run after that, and the folder whose turn comes once the deadline has passed is left and named."""
+    removals still run after that, and the folder whose turn comes once the deadline has passed is left and named,
+    unless its call's finish removed it meanwhile."""
     now, events = [0.0], list[tuple[str, str]]()
     monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=lambda: now[0]))
+    if b_left:
+        (tmp_path / "b").mkdir()
 
     def removes(folder: Path) -> bool:
         events.append(("remove", folder.name))
@@ -373,7 +378,8 @@ def test_end_jobs_keeps_the_last_part_of_its_deadline_for_the_removals(
     jobs.end_all()
 
     assert events == [("signal", "a"), ("signal", "b"), ("reap", "a"), ("reap", "b"), ("remove", "a")]
-    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'b'}\n"
+    named = f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'b'}\n" if b_left else ""
+    assert capsys.readouterr().err == named
 
 
 def _hold(jobs: runner._Jobs, held: threading.Event, release: threading.Event) -> None:
@@ -467,13 +473,8 @@ def test_a_result_read_while_the_job_still_writes_it_is_refused(
     assert list(scratch_in.iterdir()) == []
 
 
-def test_a_call_whose_job_the_exit_ends_is_cancelled_not_refused(
-    jobs_of: Callable[[str], Path], scratch_in: Path
-) -> None:
-    """The provider's exit (``end_jobs``) kills a running job that wrote no result: its call raises
-    ``RequestCancelled``, so no result claims what the job left in ``outDir`` (FR-047, FR-068)."""
-    script = jobs_of("import time\ntime.sleep(60)\n")
-    jobs = runner._JOBS
+def _call_on_thread(script: Path, scratch_in: Path) -> tuple[threading.Thread, list[object]]:
+    """A call of ``run_job`` on a thread of its own, not yet started, and what it gives or raises once it ends."""
     ended: list[object] = []
 
     def call() -> None:
@@ -482,12 +483,53 @@ def test_a_call_whose_job_the_exit_ends_is_cancelled_not_refused(
         except RequestCancelled as cancelled:
             ended.append(cancelled)
 
-    calling = threading.Thread(target=call, daemon=True)
-    calling.start()
+    return threading.Thread(target=call, daemon=True), ended
+
+
+def _wait_for_a_running_job(jobs: runner._Jobs) -> None:
     deadline = time.monotonic() + 30
     while not jobs._running and time.monotonic() < deadline:
         time.sleep(0.01)
     assert jobs._running, "the job didn't start"
+
+
+def test_a_call_whose_job_the_exit_ends_is_cancelled_not_refused(
+    jobs_of: Callable[[str], Path], scratch_in: Path
+) -> None:
+    """The provider's exit (``end_jobs``) kills a running job that wrote no result: its call raises
+    ``RequestCancelled``, so no result claims what the job left in ``outDir`` (FR-047, FR-068)."""
+    script = jobs_of("import time\ntime.sleep(60)\n")
+    jobs = runner._JOBS
+    calling, ended = _call_on_thread(script, scratch_in)
+    calling.start()
+    _wait_for_a_running_job(jobs)
+    jobs.end_all()
+    calling.join(30)
+
+    assert [type(each) for each in ended] == [RequestCancelled]
+    assert list(scratch_in.iterdir()) == []
+
+
+def test_a_call_that_reads_the_exits_mark_before_the_exits_kill_returns_is_cancelled(
+    jobs_of: Callable[[str], Path], scratch_in: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The exit marks the job it kills in the same hold of the job's lock as the signal. Its kill here returns only
+    once the call has answered, so the call sees its job ended, and reads the mark, before the exit's kill is done:
+    it is still cancelled, never ``freecad.job_result_invalid``."""
+    script = jobs_of("import time\ntime.sleep(60)\n")
+    jobs = runner._JOBS
+    calling, ended = _call_on_thread(script, scratch_in)
+    kill_running = runner._Job._kill_running
+
+    def answers_first(job: runner._Job, *args: Any, **kwargs: Any) -> bool:
+        killed = kill_running(job, *args, **kwargs)
+        if threading.current_thread() is not calling:
+            calling.join(30)
+        return killed
+
+    monkeypatch.setattr(runner._Job, "_kill_running", answers_first)
+    calling.start()
+    _wait_for_a_running_job(jobs)
     jobs.end_all()
     calling.join(30)
 
@@ -684,21 +726,48 @@ def test_a_launch_that_outlasts_the_exits_wait_for_the_lock_kills_its_own_job(
     assert list(scratch_in.iterdir()) == []
 
 
+class _Tries:
+    """A job's lock that notes, for each thread, whether its first try found the lock free."""
+
+    def __init__(self, lock: threading.Lock, watched: str) -> None:
+        self._lock, self._watched = lock, watched
+        self.free: dict[str, bool] = {}
+        self.tried = threading.Event()
+        """Set once the thread named ``watched`` has tried the lock."""
+
+    def __enter__(self) -> None:
+        free = self._lock.acquire(blocking=False)
+        name = threading.current_thread().name
+        self.free.setdefault(name, free)
+        if name == self._watched:
+            self.tried.set()
+        if not free:
+            self._lock.acquire()
+
+    def __exit__(self, kind: object, value: object, trace: object) -> None:
+        self._lock.release()
+
+
 def test_no_reap_frees_the_watchdogs_id_between_the_check_and_the_signal_to_its_group(
     scratch_in: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """``kill`` checks that the watchdog runs and signals its group under the job's lock, and every reap takes that
-    lock: a reap on another thread waits until the signal is sent, so the group's id isn't freed for reuse first."""
+    lock: a reap on another thread, tried once the watchdog has exited, finds the lock held and waits until the
+    signal is sent, so the group's id isn't freed for reuse first."""
     jobs = runner._Jobs()
     _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+    tries = _Tries(job._reaping, "reaper")
+    cast(Any, job)._reaping = tries
     events: list[tuple[str, int | None]] = []
 
     def signals(leader: int) -> None:
         os.killpg(leader, 9)
         os.waitid(os.P_PID, leader, os.WEXITED | os.WNOWAIT)  # the watchdog has exited and waits to be reaped
-        reaper = threading.Thread(target=lambda: events.append(("reaped", job.poll())), daemon=True)
+        reaper = threading.Thread(
+            target=lambda: events.append(("reaped", job.poll())), name="reaper", daemon=True
+        )
         reaper.start()
-        reaper.join(0.5)
+        assert tries.tried.wait(30), "the reap was never tried"
         events.append(("signalled", leader))
 
     monkeypatch.setattr(runner, "_kill_group", signals)
@@ -710,6 +779,7 @@ def test_no_reap_frees_the_watchdogs_id_between_the_check_and_the_signal_to_its_
     finally:
         jobs.finish(job)
 
+    assert tries.free["reaper"] is False
     assert events == [("signalled", job._process.pid), ("reaped", -9)]
 
 
@@ -817,6 +887,8 @@ def test_end_jobs_names_a_folder_whose_removal_outlasts_its_deadline(
     monkeypatch.setattr(runner, "remove_scratch", stalls)
     jobs = runner._Jobs()
     jobs._running.extend(cast(runner._Job, _Killed(tmp_path / name)) for name in ("a", "b"))
+    for name in ("a", "b"):
+        (tmp_path / name).mkdir()
     began = time.monotonic()
     try:
         jobs.end_all()
@@ -829,3 +901,150 @@ def test_end_jobs_names_a_folder_whose_removal_outlasts_its_deadline(
     assert capsys.readouterr().err == (
         f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'a'}, {tmp_path / 'b'}\n"
     )
+
+
+def test_end_jobs_names_a_folder_its_calls_finish_is_still_removing(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A call's finish removes its folder without the lock, with the folder pending: the exit, which no longer holds
+    the job as running, waits for that removal while its deadline lasts and names the folder still there then."""
+    removing, release = threading.Event(), threading.Event()
+    remove = runner.remove_scratch
+
+    def stalls(folder: Path) -> bool:
+        removing.set()
+        release.wait(30)
+        return remove(folder)
+
+    jobs = runner._Jobs()
+    _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+    monkeypatch.setattr(runner, "remove_scratch", stalls)
+    finishing = threading.Thread(target=jobs.finish, args=(job,), daemon=True)
+    finishing.start()
+    assert removing.wait(30)
+    began = time.monotonic()
+    jobs.end_all()
+    took = time.monotonic() - began
+    release.set()
+    finishing.join(30)
+
+    assert took < KIT_EXIT_SECONDS
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {job.folder}\n"
+    assert list(scratch_in.iterdir()) == []
+
+
+def test_end_jobs_names_a_folder_a_finished_call_failed_to_remove(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A call whose finish couldn't remove its folder leaves it pending, so a later exit names it as left."""
+    remove = runner.remove_scratch
+    jobs = runner._Jobs()
+    _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+    monkeypatch.setattr(runner, "remove_scratch", lambda folder: False)
+    jobs.finish(job)
+    jobs.end_all()
+
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {job.folder}\n"
+    assert remove(job.folder)
+
+
+PUBLISHES = textwrap.dedent(
+    """
+    import json, os, signal, time
+    from pathlib import Path
+
+    spec = json.load(open(os.environ["BENCHHAND_FREECAD_JOB_SPEC"]))
+    stopped = Path(spec["params"]["outDir"]) / "stopped"
+    signal.signal(signal.SIGTERM, lambda _number, _frame: stopped.write_text(""))
+    document = {"run_id": spec["run_id"], "status": "ok",
+                "result": {"coverage": {"status": "pass"}, "artifacts": []}}
+    written = Path(spec["result_path"] + ".tmp")
+    written.write_text(json.dumps(document))
+    written.rename(spec["result_path"])
+    while True:
+        time.sleep(0.05)
+    """
+)
+"""A job that publishes a valid PASS result, then notes the runner's ``SIGTERM`` in ``outDir`` and runs on."""
+
+
+def _wire(*messages: dict[str, Any]) -> bytes:
+    return b"".join(framing.encode_frame(framing.dumps(message)) for message in messages)
+
+
+def _responses(data: bytes) -> list[dict[str, Any]]:
+    stream, found = io.BytesIO(data), []
+    while (body := framing.read_frame(stream, lambda: framing.DEFAULT_MAX_MESSAGE_BYTES)) is not None:
+        message = framing.loads_strict(body)
+        if "method" not in message:
+            found.append(message)
+    return found
+
+
+def _hook_thread(request_id: int) -> threading.Thread:
+    (thread,) = [each for each in threading.enumerate() if each.name == f"hook-{request_id}"]
+    return thread
+
+
+def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
+    jobs_of: Callable[[str], Path], scratch_in: Path, tmp_path: Path
+) -> None:
+    """On the wire: the runner has read a job's valid PASS result and is stopping the job when ``exit`` comes without
+    ``shutdown``. ``end_jobs`` kills the job, and the call answers while the at-exit functions run; the provider
+    writes no reply to it after the exit transition, so the host fails it with ``provider-exited`` (spec 010 FR-023),
+    and no scratch folder is left."""
+    script = jobs_of(PUBLISHES)
+    (tmp_path / "code").mkdir()
+    provider = Provider("freecad-exit", "0", code_roots=[tmp_path / "code"])
+
+    @provider.hook("cad-app", "drawing")
+    def drawing(params: HookParamsBase, ctx: Context) -> HookResultBase:
+        return hook_result(runner.run_job("cad-app/drawing", script, params, ctx))
+
+    provider.at_exit(runner.end_jobs)
+    params = params_in(tmp_path)
+    Path(params.out_dir).mkdir()
+    host = {"name": "benchhand", "version": "0"}
+    capabilities = {"hooks": ["cad-app"], "features": []}
+    initialize = {"protocolVersion": 1, "host": host, "capabilities": capabilities, "limits": {}}
+    in_read, in_write = os.pipe()
+    out_read, out_write = os.pipe()
+    stdin, stdout = os.fdopen(in_read, "rb"), os.fdopen(out_write, "wb", buffering=0)
+    serving = threading.Thread(target=provider._serve, args=(stdin, stdout), daemon=True)
+    serving.start()
+    try:
+        os.write(
+            in_write,
+            _wire(
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": initialize},
+                {"jsonrpc": "2.0", "method": "initialized"},
+                {
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "cad-app/drawing",
+                    "params": params.model_dump(mode="json", by_alias=True, exclude_none=True),
+                },
+            ),
+        )
+        stopped = Path(params.out_dir) / "stopped"
+        deadline = time.monotonic() + 30
+        while not stopped.exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert stopped.exists(), "the runner never stopped the job"
+        hook = _hook_thread(2)
+        os.write(in_write, _wire({"jsonrpc": "2.0", "method": "exit"}))
+        serving.join(30)
+        assert not serving.is_alive()
+        provider._run_at_exit()
+        hook.join(30)
+        assert not hook.is_alive()
+        assert provider._writer is not None and provider._writer.stop(30)
+    finally:
+        for stream in (stdin, stdout):
+            stream.close()
+        os.close(in_write)
+    with os.fdopen(out_read, "rb") as written:
+        responses = _responses(written.read())
+
+    assert [(each["id"], "result" in each) for each in responses] == [(1, True)]
+    assert list(scratch_in.iterdir()) == []
