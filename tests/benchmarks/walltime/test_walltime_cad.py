@@ -160,7 +160,9 @@ def test_freecad_makes_a_part_and_exports_step(
     def export() -> JobResult:
         return runner.run_job("cad-app/drawing", script, params, context, environment)
 
-    result = benchmark(export)
+    # `pedantic` returns the result of a final call made after measurement, so the digest below and `part.step` come
+    # from the same export. Plain `benchmark(export)` returns the first call's result, and later calls rewrite the file.
+    result = benchmark.pedantic(export, rounds=3)
     assert result.status.value == "ok", result.finding.message if result.finding else result
     assert result.result is not None
     (artifact,) = result.result.root.artifacts
