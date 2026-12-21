@@ -308,9 +308,18 @@ shard_seed := "0"
 test-shard group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
+# One shard of the tests as `test-shard` deals them, without coverage: the merge queue's `test-shard` matrix job.
 test-shard-no-cov group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+
+# The marks the default `addopts` leaves out, plus `heavy`: the tests a pull request does not run. A second `-m` replaces
+# the one in `addopts`, so the whole expression is repeated here.
+pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy"
+
+# One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
+# coverage. The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
+test-shard-pr group splits:
+    uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -361,6 +370,11 @@ test-fuzz-replay:
 # `fuzz` job runs it; a heavy-tier run runs `test-fuzz`.
 test-fuzz-matrix:
     uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
+
+# The review-gate runs of a whole project through the gate tools (`gate_run`), which `addopts` leaves out of every
+# other recipe. The heavy tier runs them: the nightly run and a release candidate (`provider-conformance` job).
+test-gate-run:
+    uv run pytest -m gate_run -o addopts="-q -p benchhand_pytest_env"
 
 # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
 # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.
@@ -607,15 +621,6 @@ capabilities *args:
 # register, and with `--write` regenerate docs/specs/phase-2.md from them. Offline and fast.
 specs *args:
     PYTHONPATH=tools/anchors:tools/specs uv run python -m capability_specs {{args}}
-
-# Regenerate tools/eval/inventory/sources.json: one source item for each user story, acceptance scenario, edge case, FR
-# and SC of specs 001 to 016, each issue of the register, each bullet of the design plan's Verification section and each
-# test module of the prototype's skills in reference/ (spec 017 FR-006 to FR-008), then report the binding drift against
-# tools/eval/inventory/bindings/ (FR-009). With `--check` it regenerates in memory and fails on any difference from the
-# committed file, a broken binding, an unbound item, an orphan binding or a changed digest. With `--propose` it prints
-# the `cited` bindings that the tests' citations propose (research R14). Offline; reads only this checkout.
-eval-inventory *args:
-    PYTHONPATH=tools/eval uv run python -m release_eval inventory {{args}}
 
 # Run the agent suite (spec 017 US4) on a round: `fnox exec -- just eval-agents .git/agent-scratch/eval/rcN/manifest.json`.
 # Each task of tools/eval/agent/tasks/ runs three times in Claude Code and in Codex (`--hosts claude,pi` for Pi), each
