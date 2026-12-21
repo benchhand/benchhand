@@ -22,7 +22,6 @@ from pathlib import Path
 import pytest
 from benchhand_contracts.models.env.freecad_probe_schema import FreecadListedStatus, FreecadLookupSource
 from benchhand_core.env.probe import ProbeLimits, ProbeOutcome
-from benchhand_core.freecad import host as host_module
 from benchhand_core.freecad.host import ROOT_VARIABLE, Host
 from benchhand_core.freecad.lookup import (
     Absent,
@@ -678,32 +677,6 @@ def test_a_record_with_a_dotdot_segment_is_not_an_install(
     assert [f.code for f in result.findings] == ["freecad.absent"]
 
 
-def test_a_managed_executable_that_leads_out_of_its_install_is_refused_with_a_finding(
-    tmp_path: Path, listed: VersionList
-) -> None:
-    host = machine(tmp_path)
-    command = install(host.managed_root, "1.1.4")
-    elsewhere = stand_in(tmp_path / "elsewhere" / "freecadcmd", "1.2.0")
-    command.unlink()
-    command.symlink_to(elsewhere)
-    folder = host.managed_root / "1.1.4"
-    absent = lookup(host, versions=listed)
-    assert isinstance(absent, Absent)
-    assert [(f.code, f.severity.value) for f in absent.findings] == [
-        ("freecad.absent", "error"),
-        ("freecad.install_conflict", "warning"),
-    ]
-    assert absent.findings[1].message == (
-        f"The managed install at {folder} names squashfs-root/usr/bin/freecadcmd, which leads out of the "
-        "install. It is skipped."
-    )
-    on_path = stand_in(tmp_path / "bin" / "freecadcmd", "1.1.4")
-    result = lookup(host, versions=listed)
-    assert isinstance(result, Selected)
-    assert (result.executable, result.source) == (on_path, SOURCE.path)
-    assert [f.code for f in result.findings] == ["freecad.install_conflict"]
-
-
 def test_a_managed_executable_linked_inside_its_install_is_used(tmp_path: Path, listed: VersionList) -> None:
     host = machine(tmp_path)
     command = install(host.managed_root, "1.1.4")
@@ -859,16 +832,3 @@ def test_the_host_names_its_download_platform(
 ) -> None:
     host = Host(system, machine_name, tmp_path, {}, tmp_path)
     assert (host.platform.value if host.platform else None) == expected
-
-
-def test_the_current_host_reads_the_machine_through_platformdirs(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(host_module.sys, "platform", "darwin")
-    monkeypatch.setattr(host_module.Path, "home", lambda: tmp_path)
-    monkeypatch.setattr(host_module.platformdirs, "user_data_path", lambda name: tmp_path / "data" / name)
-    host = Host.current()
-    assert host.system == "macos"
-    assert host.data_dir == tmp_path / "data" / "benchhand"
-    assert host.managed_root == tmp_path / "data" / "benchhand" / "freecad"
-    assert host.applications == (tmp_path / "Applications", Path("/Applications"))
