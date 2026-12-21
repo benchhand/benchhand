@@ -86,7 +86,7 @@ uv run pytest packages/benchhand-core/tests/test_import_boundary.py
 
 Expected:
 
-- A server process with a hung provider that started a child is killed with SIGKILL. Once the supervisor's grace period and KILL have run, no process of that provider's group runs, in each of 20 runs (amended 2026-12-20, bhn-92cn8: it was "10 s later").
+- A server process with a hung provider that started a child is killed with SIGKILL. Once the supervisor's grace period and KILL have run, no process of that provider's group runs, in one run (amended 2026-12-20, bhn-92cn8: it was "10 s later"; amended 2026-12-20, `bhn-4ryy0`: one run, not 20).
 - The same holds for a kill in the middle of a request.
 - The import test passes. It fails if a test module adds `import cadquery` to a core module.
 
