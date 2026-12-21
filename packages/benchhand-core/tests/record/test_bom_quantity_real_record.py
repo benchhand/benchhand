@@ -27,10 +27,14 @@ def test_a_real_record_bom_quantity_that_differs_from_its_occurrences_is_refused
     assert "1,GHA-0107,X1,4," in text
     path.write_text(text.replace("1,GHA-0107,X1,4,", "1,GHA-0107,X1,3,", 1), encoding="utf-8")
 
-    findings = [
-        (finding.code, finding.pointer, finding.subject)
-        for finding in validate(root)
-        if finding.code.startswith("bom.")
-    ]
+    validated = validate(root)
 
-    assert findings == [("bom.quantity", "/8/qty", "GHA-0107")]
+    assert [
+        (finding.code, finding.pointer, finding.subject)
+        for finding in validated
+        if finding.code.startswith("bom.")
+    ] == [("bom.quantity", "/8/qty", "GHA-0107")]
+    # both completeness checks ran: a refused role resolution would skip them while the quantity rule still counts
+    skipped = [finding.message for finding in validated if finding.code == "record.check_skipped"]
+    assert not [message for message in skipped if message.startswith("BOM-row check skipped")]
+    assert not [message for message in skipped if message.startswith("unused-part-folder check skipped")]
