@@ -225,6 +225,22 @@ def test_a_design_folder_that_is_a_link_out_of_the_project_is_never_read(tmp_pat
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 
+def test_a_design_folder_that_links_back_to_the_project_is_never_read(tmp_path: Path) -> None:
+    """A design/ link to the project root would put every project file inside the record; it is refused."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "secret.txt").write_bytes(SECRET.encode())
+    (project / "design").symlink_to(".", target_is_directory=True)
+
+    result = call(project.resolve(), {"path": "design/secret.txt"})
+
+    assert result.status == EnvelopeStatus.error
+    assert [(f.code, f.path, f.message) for f in result.findings] == [
+        (PATH_OUTSIDE, "design/secret.txt", LINKED)
+    ]
+    assert "not-for-the-record" not in json.dumps(shown(result))
+
+
 def test_a_fifo_in_the_record_is_unreadable_and_never_opened(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
