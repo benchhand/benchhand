@@ -848,6 +848,14 @@ def test_an_entry_nested_deeper_than_the_bound_is_refused_on_write(
     assert not has_row(project, "job000000001")
 
 
+def test_a_linked_database_file_turns_the_journal_off_as_unsafe(project: Path, tmp_path: Path) -> None:
+    (project / ".benchhand").mkdir()
+    elsewhere = tmp_path / "elsewhere.sqlite"
+    elsewhere.write_bytes(b"")
+    (project / ".benchhand" / "state.sqlite").symlink_to(elsewhere)
+    assert_off(open_journal(project), JournalOffReason.unsafe_file)
+
+
 def test_a_fifo_sidecar_turns_the_journal_off_before_sqlite_opens_it(project: Path) -> None:
     """Spec 003 FR-063: a sidecar that isn't a regular file is never handed to SQLite, which would block on it."""
     (project / ".benchhand").mkdir()
