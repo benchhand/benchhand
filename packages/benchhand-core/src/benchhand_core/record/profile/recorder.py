@@ -50,9 +50,17 @@ import benchhand_contracts
 import yaml
 from benchhand_contracts.models.record.decision_schema import DesignDecision, Status1
 
-from benchhand_core.flow.decision_index import INDEX_PATH, decision_index
+from benchhand_core.flow.decision_index import (
+    INDEX_LINKED,
+    INDEX_PATH,
+    IndexLinkedError,
+    decision_index,
+    refuse_unplain_index,
+)
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.flow.files import FlowFileError
+from benchhand_core.flow.findings import CONFLICT
+from benchhand_core.flow.records import safe_path
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error
@@ -118,6 +126,9 @@ class Recording:
     date: str | None = None
 
 
+_STALE_INDEX = "this decision file changed after the decision index was made from it"
+
+
 @dataclass(frozen=True)
 class Recorded:
     """The result of `record_profile`: the decision written and each field's `asked` entry, or the findings that
@@ -152,6 +163,8 @@ def record_profile(root: Path, recording: Recording) -> Recorded:
             written, asked, replaced = _stage(root, recording, transaction)
     except _RefusedError as refusal:
         return Recorded(None, {}, refusal.findings)
+    except IndexLinkedError:  # a link at the index: the write would reach the file it points to
+        return Recorded(None, {}, [error(CONFLICT, INDEX_PATH, INDEX_LINKED)])
     except RecordError as failure:
         return Recorded(None, {}, failure.findings())
     except FlowFileError as failure:  # a decision file that isn't a plain file, found while making the index
@@ -165,6 +178,7 @@ def _stage(
     """Stage the product text and the decision file in `transaction`; the decision id, the `asked` entries and the
     decision the replaced profile cited. The product's bytes are read before the record, so a save that lands
     after them, the record read included, refuses the transaction (`record.changed_on_disk`)."""
+    refuse_unplain_index(root)
     source = read_bytes(root, documents.PRODUCT.path)
     read = read_record(root)
     product = _product(read)
@@ -195,7 +209,15 @@ def _stage(
     transaction.write(documents.PRODUCT.path, text, expect=source)
     # Last, as the write boundary does: the index lists the new decision and the retired one's new status, made
     # from the texts this transaction stages (spec 005, FR-006; spec 012, FR-008).
-    transaction.write(INDEX_PATH, decision_index(root, written, (path,), retired).text)
+    index = decision_index(root, written, (path,), retired)
+    transaction.write(INDEX_PATH, index.text)
+    # The checks run last, just before the transaction's exit snapshots its targets, as the write boundary does: a
+    # link put at the index meanwhile, or a decision file saved, added or removed after the index read it, would
+    # leave a stale index or write through the link, so the recording is refused.
+    refuse_unplain_index(root)
+    stale = list(dict.fromkeys(index.changed(root)))
+    if stale:
+        raise _RefusedError([error(CONFLICT, safe_path(name), _STALE_INDEX) for name in stale])
     return decision, asked, replaced
 
 

@@ -892,6 +892,54 @@ def test_a_second_recording_lists_the_retired_decision_as_superseded_and_its_own
     assert index_rows(lamp_arm)[-3:] == [DR_010_ROW, DR_011_ROW.format(status="superseded"), DR_012_ROW]
 
 
+def test_an_index_that_is_a_link_to_a_decision_refuses_the_recording_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The index is written through the path, so a link there would replace the decision it points to."""
+    index = lamp_arm / INDEX
+    target = sorted((lamp_arm / documents.DESIGN / "decisions").glob("DR-00*.md"))[0]
+    index.unlink()
+    index.symlink_to(target.name)
+    before = design(lamp_arm)
+
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+
+    assert result.decision is None
+    assert [(finding.code, finding.path) for finding in result.findings] == [("flow.write.conflict", INDEX)]
+    assert index.is_symlink() and index.readlink() == Path(target.name)
+    assert design(lamp_arm) == before
+
+
+def test_a_decision_retitled_after_the_index_read_it_refuses_the_recording_and_keeps_the_save(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor's save of an unrelated decision between the index's read and the transaction's snapshot would
+    leave the new index with the old title: the recording is refused, and the editor's change stays."""
+    decisions = lamp_arm / documents.DESIGN / "decisions"
+    saved = sorted(decisions.glob("DR-001*.md"))[0]
+    before = design(lamp_arm)
+    real = store.RecordTransaction.write
+
+    def writing(self: store.RecordTransaction, path: str, text: str, **keywords: Any) -> Any:
+        if path == INDEX:  # the index is made: an editor saves a decision now
+            body = saved.read_text(encoding="utf-8")
+            saved.write_text(body.replace("title: ", "title: Retitled ", 1), encoding="utf-8")
+        return real(self, path, text, **keywords)
+
+    monkeypatch.setattr(store.RecordTransaction, "write", writing)
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+
+    assert result.decision is None
+    assert [(finding.code, finding.path) for finding in result.findings] == [
+        ("flow.write.conflict", f"{documents.DESIGN}/decisions/{saved.name}")
+    ]
+    after = design(lamp_arm)
+    key = str(saved.relative_to(lamp_arm / documents.DESIGN))
+    assert "title: Retitled " in after.pop(key).decode()
+    before.pop(key)
+    assert after == before
+
+
 def test_a_failed_index_write_leaves_the_product_and_the_decisions_as_they_were(
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
