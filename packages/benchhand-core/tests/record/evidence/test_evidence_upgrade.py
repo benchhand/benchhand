@@ -28,7 +28,12 @@ from benchhand_core.record.evidence.built import BuiltVersion, NotComputed
 from benchhand_core.record.evidence.reader import SnapshotUpgradeError, read_built_version, read_snapshot
 from benchhand_core.record.evidence.source import WorkingTree
 from benchhand_core.record.formats import parse_yaml
-from benchhand_core.record.migrate.sealed import UpgradeError, upgrade_snapshot_document
+from benchhand_core.record.migrate.sealed import (
+    UpgradeError,
+    snapshot_is_source_form,
+    upgrade_packet,
+    upgrade_snapshot_document,
+)
 from benchhand_core.record.model import Record
 from benchhand_core.record.store import load_record
 from benchhand_core.storage.layout import ProjectLayout
@@ -336,6 +341,14 @@ V1_PARTS = [f"LMP-{number:04d}" for number in range(1, 12)]
 
 
 # --- The kept upgrade module (`migrate.sealed`), unreferenced from the shipped path ------------------------------
+
+
+def test_the_kept_module_still_tells_a_prototype_snapshot_and_packet_and_upgrades_the_packet() -> None:
+    product = (REPLAY_HW / "versions/v2/record/product.yaml").read_text(encoding="utf-8")
+    assert snapshot_is_source_form(product) is True
+    assert snapshot_is_source_form(product.replace("record_version: 2", "record_version: 3")) is False
+    assert upgrade_packet({"record_version": 2, "result": "pass"}) == {"record_version": 3, "result": "pass"}
+    assert upgrade_packet({"record_version": 3}) == {"record_version": 3}
 
 
 def test_the_upgrade_opens_no_path_however_the_text_names_one(monkeypatch: pytest.MonkeyPatch) -> None:

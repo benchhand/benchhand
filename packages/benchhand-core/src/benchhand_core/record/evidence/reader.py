@@ -59,7 +59,6 @@ from benchhand_core.record.errors import (
     RecordError,
     RecordMissingError,
     RecordReadError,
-    RecordSchemaError,
     RecordTooLargeError,
     described,
 )
@@ -194,11 +193,6 @@ class SnapshotUpgradeError(RecordReadError):
         super().__init__(path, message)
         self.gaps = tuple(gap.model_copy(update={"path": path}) for gap in gaps)
         self.read = read or tuple(super().findings())
-
-    @classmethod
-    def unvalidated(cls, failure: RecordReadError | RecordSchemaError) -> SnapshotUpgradeError:
-        """The upgrade gap of an upgraded document that doesn't read as its contract: its own findings."""
-        return cls(failure.path, failure.message, (), tuple(failure.findings()))
 
     @property
     def upgrade_gaps(self) -> tuple[Finding, ...]:
