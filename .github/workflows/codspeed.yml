@@ -46,4 +46,5 @@ jobs:
       arch: '["x64","arm64"]'
       macro: both
       macro-command: uv run pytest tests/benchmarks/walltime --codspeed
+      timeout-minutes: 60
       macro-test: ${{ inputs.macro_test || false }}

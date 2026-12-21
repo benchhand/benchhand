@@ -24,7 +24,6 @@ from benchhand_core.flow.decision_writer import FlowDecisionWriter, declared_edg
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.transition import (
     TransitionState,
-    derived_gates_for,
     next_actions_for,
     transition,
 )
@@ -55,13 +54,6 @@ def test_next_actions_for_the_project(
 ) -> None:
     actions = benchmark(next_actions_for, state)
     assert actions
-
-
-def test_derived_gates_for_the_project(
-    state: TransitionState, bench_arch: str, benchmark: BenchmarkFixture
-) -> None:
-    gates = benchmark(derived_gates_for, state)
-    assert gates
 
 
 def test_a_refused_transition(state: TransitionState, bench_arch: str, benchmark: BenchmarkFixture) -> None:

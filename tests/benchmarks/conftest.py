@@ -30,6 +30,7 @@ sys.path.insert(0, str(REPOSITORY / "packages" / "benchhand-core" / "tests"))
 from bench_support import grow_parts  # noqa: E402
 from record_support import convert  # noqa: E402  # pyright: ignore[reportMissingImports]  (path added above)
 
+SIMULATION_TIMEOUT_SECONDS = 1200
 ARCH = os.environ.get("CODSPEED_BENCH_ARCH", platform.machine())
 
 
@@ -42,6 +43,13 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     if collection_path.name.startswith("test_") and not _codspeed_asked(config):
         return True
     return None
+
+
+def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
+    """Give each benchmark a long timeout: CodSpeed's simulation runs the interpreter under valgrind, which is far
+    slower than the default 120 s allows for a benchmark's fixtures and its measured call together."""
+    for item in items:
+        item.add_marker(pytest.mark.timeout(SIMULATION_TIMEOUT_SECONDS))
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:
