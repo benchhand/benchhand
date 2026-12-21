@@ -774,6 +774,21 @@ def test_every_read_method_of_the_handle_is_digested(project: Project) -> None:
     assert stamp["inputs"][0]["sha256"] == sha256(data)
 
 
+def test_the_handle_cannot_seek_and_gives_no_descriptor(project: Project) -> None:
+    project.write("part.yaml", b"abc")
+
+    def body(call: CallState) -> Envelope:
+        with call.report.open_input("part.yaml") as handle:
+            assert not handle.seekable()
+            with pytest.raises(OSError):
+                handle.seek(0)
+            with pytest.raises(OSError):
+                handle.fileno()
+        return ok()
+
+    assert chain(body).call(TOOL, encoded({}), context(project)).status is EnvelopeStatus.ok
+
+
 def test_a_body_that_reads_an_input_and_then_raises_stamps_that_input(project: Project) -> None:
     project.write("part.yaml", b"name: bracket\n")
 
