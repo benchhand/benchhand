@@ -146,6 +146,46 @@ def changed(bundle: str, key: str) -> dict[str, str]:
 # --- the contract: the arguments, and the payload of each bundle's path and verdict plus the findings ----------
 
 
+def test_the_registry_carries_version_verify_with_its_arguments_and_its_payload() -> None:
+    registry = json.loads((CONTRACTS / "tools/registry.json").read_text())
+    [entry] = [tool for tool in registry["tools"] if tool["descriptor"]["name"] == "version.verify"]
+    base = "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json"
+    arguments = json.loads((CONTRACTS / "tools/version.verify.input.schema.json").read_text())
+
+    assert {key: value for key, value in entry["descriptor"].items() if key != "description"} == {
+        "name": "version.verify",
+        "title": "Verify sealed versions",
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 3,
+        "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
+    }
+    assert (entry["input"]["id"], entry["payload"]["id"]) == (base, f"{base}#/$defs/VersionVerifyPayload")
+    assert (arguments["required"] if "required" in arguments else [], list(arguments["properties"])) == (
+        [],
+        ["version"],
+    )
+
+
+@pytest.mark.parametrize(
+    ("arguments", "refused"),
+    [({}, None), ({"version": "v3"}, None), ({"version": "../v1"}, "/version"), ({"pn": "LMP-0001"}, "")],
+)
+def test_the_arguments_are_an_optional_version_label_and_nothing_else(
+    layout: ProjectLayout, arguments: dict[str, Any], refused: str | None
+) -> None:
+    shown = call(layout.root, arguments)
+
+    if refused is None:
+        assert [finding.code for finding in shown.findings] == ["version.not_sealed"]
+    else:
+        assert shown.payload is None
+        assert [(f.code, f.argument.pointer if f.argument else None) for f in shown.findings] == [
+            ("chain.validation.argument_invalid", refused)
+        ]
+
+
 def test_the_payload_gives_each_bundle_its_path_and_verdict_and_the_findings(
     layout: ProjectLayout, store: FilesystemObjectStore
 ) -> None:
@@ -216,6 +256,26 @@ def test_a_version_published_without_its_claim_fails_the_call(
     assert [(f.code, f.subject, f.path) for f in shown.findings] == [("version.seal_incomplete", "v1", V1)]
 
 
+def test_a_check_bundle_linked_to_another_intact_one_fails(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    check = seal_check(layout, store)
+    twin = check.parent / "twin"
+    twin.symlink_to(check.name, target_is_directory=True)
+    linked = f"{CHECK.rsplit('/', 1)[0]}/twin"
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [
+        {"path": V1, "verdict": "pass"},
+        {"path": CHECK, "verdict": "pass"},
+        {"path": linked, "verdict": "fail"},
+    ]
+    assert [(f.code, f.subject) for f in shown.findings] == [("version.symlink", linked)]
+
+
 def stamped(shown: Envelope) -> dict[str, str]:
     """The stamp's inputs, by project-relative path, with their digests."""
     inputs = shown.model_dump(mode="json", exclude_none=True)["provenance"]["inputs"]
@@ -274,6 +334,42 @@ def test_the_stamp_names_an_invalid_product_record_by_the_bytes_read(
 
     assert shown.status is EnvelopeStatus.error
     assert stamped(shown) == {"design/product.yaml": hashlib.sha256(broken).hexdigest()}
+
+
+def test_a_product_record_that_is_a_link_inside_the_project_is_stamped_as_its_target(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    record = layout.design / "product.yaml"
+    (layout.design / "product.real.yaml").write_bytes(record.read_bytes())
+    record.unlink()
+    record.symlink_to("product.real.yaml")
+
+    shown = call(layout.root)
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.pass_)
+    assert shown.findings == []
+    assert stamped(shown)["design/product.real.yaml"] == hashlib.sha256(record.read_bytes()).hexdigest()
+    assert "design/product.yaml" not in stamped(shown)
+
+
+def test_a_check_folder_that_is_a_link_to_itself_is_one_symlink_finding_and_the_rest_is_verified(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    seal_version(layout, store)
+    loop = layout.root / CHECK.rsplit("/", 1)[0] / "loop"
+    loop.parent.mkdir(parents=True)
+    loop.symlink_to("loop", target_is_directory=True)
+    where = f"{CHECK.rsplit('/', 1)[0]}/loop"
+
+    shown = call(layout.root, {"version": "v1"})
+
+    assert (shown.status, shown.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert payload(shown)["bundles"] == [{"path": V1, "verdict": "pass"}, {"path": where, "verdict": "fail"}]
+    assert [(f.code, f.subject) for f in shown.findings] == [("version.symlink", where)]
+
+
+# --- the core service behind the chain ----------------------------------------------------------------------
 
 
 def test_an_untouched_version_passes_with_no_finding(
