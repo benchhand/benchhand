@@ -41,7 +41,7 @@ from record.selection.test_assess import ready_use_case
 
 from .test_activation_facts import hybrid_flow as hybrid_flow  # noqa: F401 - the fixture
 from .test_obligations import ROUTE_FAIL, _waive
-from .test_transition import PRODUCT, _at, _record, _state
+from .test_transition import PRODUCT, _at, _decide, _record, _state
 
 _ASKED = "Ask the owner in chat about finding route_open"
 
@@ -296,8 +296,10 @@ def test_a_write_on_a_version_lists_the_owners_question(lamp_arm: Path, hybrid_f
 def test_a_request_that_names_a_version_asks_about_that_version_only(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
-    # The version sits on the request, not the call: the question is for v2's finding and not v1's.
+    # The version sits on the request, not the call: the question is for v2's finding and not v1's, though a
+    # decision on v1 makes the call read v1 too.
     _failures(lamp_arm, "v1", "v2")
+    _decide(lamp_arm, 12, "layout_freeze", "approved", version="v1")
 
     result = transition(
         _state(lamp_arm, hybrid_flow), to=Stage.parts, request=TransitionRequest(version="v2")
