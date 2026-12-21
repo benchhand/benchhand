@@ -21,6 +21,7 @@ from typing import Any
 import pytest
 from benchhand_cad_app_freecad.runner import site_folder
 from benchhand_core.providers import residency
+from benchhand_core.providers.connection import Connection
 from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from freecad_stand_in import (
     NAME,
@@ -219,6 +220,14 @@ def test_cancel_after_admission_wait(
         return clock.deadlines
 
     monkeypatch.setattr(residency, "Deadlines", timers)
+    sent: list[str | None] = []  # the outDir of each hook request the host sends, as it sends it
+    send_request = Connection._send_request  # noqa: SLF001 - the host's send path, observed
+
+    def record(connection: Connection, waiter: Any, *rest: Any) -> None:
+        sent.append(waiter.out_dir)
+        send_request(connection, waiter, *rest)
+
+    monkeypatch.setattr(Connection, "_send_request", record)
     world = make_world(timeouts={"cad-app/assembly": 6})
     lease = world.lease()
     release = world.project / "release"
@@ -230,10 +239,14 @@ def test_cancel_after_admission_wait(
         )  # both slots are taken by running jobs
     waiting, waiting_dir = call(world, lease, "slow", "cad-app/assembly")  # called at 0 s, due at 6 s
 
+    # The call has returned, so a host that sent at once would have sent by now: the third waits, unsent.
+    assert str(waiting_dir) not in sent
     clock.advance(3)
+    assert str(waiting_dir) not in sent  # still queued at 3 s
     assert not (waiting_dir / "pid.txt").exists()  # it waits for a slot: nothing of it has started
     release.touch()
     pid = job_pid(waiting_dir)  # admitted at 3 s
+    assert str(waiting_dir) in sent  # the host sent it once a slot freed (the observation sees the real send)
     assert [holder.result(WAIT).coverage for holder in holders] == ["pass", "pass"]
     clock.advance(2.9)
     with pytest.raises(TimeoutError):  # at 5.9 s the deadline from the call hasn't passed
