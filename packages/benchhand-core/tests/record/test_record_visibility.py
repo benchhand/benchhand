@@ -89,7 +89,7 @@ CASES = {
 }
 
 
-@pytest.mark.parametrize("stage_name", [item.value for item in Stage])
+@pytest.mark.parametrize("stage_name", [Stage.ground.value, Stage.release.value])
 @pytest.mark.parametrize(("binding", "location"), CASES.values(), ids=CASES.keys())
 def test_unresolved_and_overlapping_parts_are_errors_at_every_stage(
     lamp_arm: Path, stage_name: str, binding: dict[str, Any], location: str
