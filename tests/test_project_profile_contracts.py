@@ -46,6 +46,15 @@ SCHEMA_ID = f"{CONTRACTS}project/profile.schema.json"
 NAMES = ["project.questions", "project.record_profile", "project.check_profile"]
 NO_PROVIDER = {"warm": True, "warm_reason": "no provider ran"}
 
+# plan.md, Contracts 3: the table of the three descriptors, value for value. None is "no idempotency key".
+READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
+WRITE_HINTS = {"read_only": False, "destructive": False, "idempotent": False, "open_world": False}
+PLAN_TABLE = {
+    "project.questions": ("read", "none", "sync", None, 3, READ_HINTS),
+    "project.record_profile": ("write", "none", "sync", None, 3, WRITE_HINTS),
+    "project.check_profile": ("read", "none", "sync", None, 3, READ_HINTS),
+}
+
 # Each tool's input and payload, as the registry and the catalogue name them.
 CONTRACT_OF = {
     "project.questions": (
@@ -150,6 +159,21 @@ def test_each_descriptor_validates_against_tool_descriptor_and_spec_011s_check(n
 
     assert violations(f"{CONTRACTS}tool/descriptor.schema.json", entry["descriptor"]) == []
     assert check_descriptors([declared], defined_flags(FLAGS_FILE)) == []
+
+
+@pytest.mark.parametrize("name", NAMES)
+def test_each_descriptor_equals_the_plans_table(name: str) -> None:
+    descriptor = _entries()[name]["descriptor"]
+
+    assert (
+        descriptor["access"],
+        descriptor["stage_gate_class"],
+        descriptor["execution_mode"],
+        descriptor.get("idempotency_key"),
+        descriptor["phase"],
+        descriptor["annotations"],
+    ) == PLAN_TABLE[name]
+    assert "flag" not in descriptor
 
 
 @pytest.mark.parametrize("name", NAMES)

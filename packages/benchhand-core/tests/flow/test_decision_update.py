@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.flow import boundary as boundary_module
 from benchhand_core.flow import decisions
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import (
@@ -496,6 +497,35 @@ def test_a_replacement_whose_file_does_not_read_is_refused(lamp_arm: Path) -> No
         "decision.reference"
     ]
     assert tree(lamp_arm) == before
+
+
+@pytest.fixture
+def reads(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The project path of each file the update's snapshot reads, by the boundary or by the update."""
+    read: list[str] = []
+    real = decisions.read_confined
+
+    def spy(root: object, path: str, **bound: int) -> bytes | None:
+        read.append(path)
+        return real(root, path, **bound)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(decisions, "read_confined", spy)
+    monkeypatch.setattr(boundary_module, "read_confined", spy)
+    return read
+
+
+@pytest.mark.parametrize(
+    "update",
+    [DecisionUpdate("DR-003", status="accepted"), DecisionUpdate("DR-003", title="Press-fit pivot pins!")],
+    ids=["status only", "same slug"],
+)
+def test_an_update_that_keeps_the_slug_reads_the_decision_alone(
+    lamp_arm: Path, reads: list[str], update: DecisionUpdate
+) -> None:
+    outcome = update_decision(boundary(lamp_arm), update)
+
+    assert outcome.findings == ()
+    assert set(reads) == {f"{DECISIONS}/{PINS}"}
 
 
 def test_a_rename_that_reads_past_the_byte_cap_is_refused_and_writes_nothing(
