@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
@@ -18,6 +19,11 @@ def _finished(status: JobStatus = JobStatus.succeeded, output: bytes | None = b"
     return FinishedJob(
         job_id="abc123def456", tool="jobs.start", arguments={"kind": "demo"}, status=status, output=output
     )
+
+
+def test_finished_job_cannot_be_changed() -> None:
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        _finished().status = JobStatus.failed  # type: ignore[misc]
 
 
 @pytest.mark.parametrize("status", [JobStatus.interrupted, JobStatus.queued, JobStatus.running])
