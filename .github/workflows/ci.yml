@@ -142,8 +142,9 @@ jobs:
           SPLITS: "6"
           # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
           # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
-          # The files that can make a kernel lock (locks/*/uv.lock) stale: a dependency change or the lock tool itself.
-          KERNEL_LOCK: ^(pyproject\.toml|.*/pyproject\.toml|uv\.lock|locks/.*|tools/kernel_env/.*)$
+          # The files that can make a kernel lock stale: a pyproject.toml (root, package, or a lock project's), uv.lock, the locks and
+          # manifests of providers/kernel, or the lock tool itself (tools/kernel_env).
+          KERNEL_LOCK: ^(pyproject\.toml|.*/pyproject\.toml|uv\.lock|providers/kernel/(locks|manifests)/.*|tools/kernel_env/.*)$
           PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ needs.tier.outputs.heavy }}

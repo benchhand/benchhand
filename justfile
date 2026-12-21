@@ -651,9 +651,10 @@ setup-worktree:
 hooks-install:
     prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-# Run every hook on every file, as CI does, except four: `reuse` has its own CI step (`just reuse`),
-# `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there), and
-# `contracts` and `tests` are CI's `contracts-check` step and `tests` job.
+# Run every hook on every file, as CI does, except five: `reuse` has its own CI step (`just reuse`),
+# `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there),
+# `contracts` and `tests` are CI's `contracts-check` step and `tests` job, and `kernel-lock` is a `lint` step that
+# the plan runs only when a lock input changed (an all-files run would match the root pyproject.toml every time).
 hooks:
-    SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
+    SKIP=gitleaks,reuse,contracts,kernel-lock prek run --all-files --stage pre-commit
     SKIP=tests prek run --all-files --stage pre-push

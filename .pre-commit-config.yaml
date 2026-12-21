@@ -73,7 +73,7 @@ repos:
         entry: just kernel-lock --check
         language: system
         pass_filenames: false
-        files: (^|/)pyproject\.toml$|^uv\.lock$|^locks/|^tools/kernel_env/
+        files: (^|/)pyproject\.toml$|^uv\.lock$|^providers/kernel/(locks|manifests)/|^tools/kernel_env/
       - id: workflows
         name: actionlint, zizmor and pinact (offline)
         entry: just lint-workflows

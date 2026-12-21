@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -199,16 +200,52 @@ def test_a_pull_request_that_renames_a_packaging_file_plans_wheels(
         (("providers/kernel/pyproject.toml",), True),
         (("pyproject.toml",), True),
         (("uv.lock",), True),
-        (("locks/cadquery/uv.lock",), True),
+        (("providers/kernel/locks/cadquery/uv.lock",), True),
+        (("providers/kernel/locks/cadquery/pyproject.toml",), True),
+        (("providers/kernel/manifests/kernel-cadquery.toml",), True),
+        (("providers/kernel/manifests/locks/kernel-cadquery.txt",), True),
         (("tools/kernel_env/lock.py",), True),
         (("docs/a.md",), False),
         (("packages/benchhand-core/src/benchhand_core/a.py",), False),
+        (("providers/kernel/src/benchhand_kernel/a.py",), False),
     ],
 )
 def test_a_pull_request_runs_the_kernel_lock_check_only_when_a_lock_input_changed(
     tmp_path: Path, changed: tuple[str, ...], kernel_lock: bool
 ) -> None:
     assert run_plan(tmp_path, "pull_request", changed=changed)["kernel_lock"] == str(kernel_lock).lower()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "pyproject.toml",
+        "uv.lock",
+        "packages/benchhand-core/pyproject.toml",
+        "providers/kernel/locks/build123d/uv.lock",
+        "providers/kernel/manifests/kernel-build123d.toml",
+        "tools/kernel_env/kernel_env/locks.py",
+        "docs/a.md",
+        "locks/cadquery/uv.lock",
+        "providers/kernel/src/benchhand_kernel/a.py",
+    ],
+)
+def test_the_pre_commit_hook_and_the_plan_select_the_same_lock_inputs(path: str) -> None:
+    hooks = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))["repos"]
+    hook = next(h for repo in hooks for h in repo["hooks"] if h["id"] == "kernel-lock")
+
+    assert bool(re.search(hook["files"], path)) == bool(re.search(plan_step()["env"]["KERNEL_LOCK"], path))
+
+
+def test_just_hooks_leaves_the_kernel_lock_check_to_the_lint_steps_condition() -> None:
+    """An all-files hook run matches the root pyproject.toml, so it would run the check on every pull request."""
+    recipe = next(
+        ln
+        for ln in (ROOT / "justfile").read_text(encoding="utf-8").splitlines()
+        if "--stage pre-commit" in ln
+    )
+
+    assert "kernel-lock" in recipe.split("prek", 1)[0]
 
 
 @pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
