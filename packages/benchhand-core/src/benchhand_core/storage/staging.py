@@ -97,6 +97,9 @@ class StagingError(Exception):
         self.path = path
         self.message = message
         self.action = action
+        self.completed: tuple[CompletedBuild, ...] = ()
+        """The completed builds a listing read before it raised this: their `build.json` was read, so a caller
+        reports them (`build_json_reads`) before it lets the refusal go (FR-051)."""
 
     def finding(self) -> Finding:
         return Finding(
@@ -587,19 +590,23 @@ def completed_builds(layout: ProjectLayout, excluding: str | None = None) -> lis
     """The completed staged builds, by job id. Only a folder named by a `JobId` is judged, so `.seal-*` and
     `.removing-*` folders are never builds; one without a readable `build.json` is incomplete and isn't listed.
     The folder `excluding` is skipped before its `build.json` is read. A `build.json` that resolves outside the
-    project is refused by name (`_completed`)."""
+    project is refused by name (`_completed`), the `StagingError` carrying the builds read before it (`completed`)."""
     if not layout.staging.is_dir():
         return []
     found: list[CompletedBuild] = []
-    for entry in sorted(layout.staging.iterdir()):
-        if entry.name == excluding:
-            continue
-        try:
-            layout.staged_build(entry.name)
-        except ValueError:
-            continue
-        if entry.is_dir() and (build := _completed(layout, entry.name)) is not None:
-            found.append(build)
+    try:
+        for entry in sorted(layout.staging.iterdir()):
+            if entry.name == excluding:
+                continue
+            try:
+                layout.staged_build(entry.name)
+            except ValueError:
+                continue
+            if entry.is_dir() and (build := _completed(layout, entry.name)) is not None:
+                found.append(build)
+    except StagingError as refused:
+        refused.completed = tuple(found)  # the builds read before the refusal still count as read
+        raise
     return found
 
 

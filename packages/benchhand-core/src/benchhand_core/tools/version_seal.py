@@ -83,6 +83,7 @@ from benchhand_core.storage.seal import (
     estimate,
     seal,
 )
+from benchhand_core.storage.staging import StagingError
 from benchhand_core.tools.ports import JobServicePort
 from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
 from benchhand_core.tools.version_reads import refusal, report_reads
@@ -128,8 +129,8 @@ def seconds(found: SealEstimate) -> float:
 def _in_call(layout: ProjectLayout, report: ToolReport) -> bool:
     try:
         found = estimate(layout, _reporter(report))
-    except OSError:
-        return True  # the seal's own policy and walk refuse what the estimate couldn't read
+    except (OSError, StagingError):
+        return True  # the seal's own policy and walk refuse what the estimate couldn't read or refused
     return seconds(found) <= THRESHOLD_SECONDS
 
 

@@ -319,7 +319,11 @@ def _eligible_build(layout: ProjectLayout, reads: Reads = _no_report) -> Complet
     """Step 2: the latest completed staged build whose build digest no label claim names, None when there is none.
     The `build.json` of each completed build the listing read is reported to `reads`: they choose the candidate."""
     claimed = claimed_build_digests(layout)
-    listed = staged_builds_in_order(layout)
+    try:
+        listed = staged_builds_in_order(layout)
+    except StagingError as refused:
+        reads(build_json_reads(layout, refused.completed))  # the manifests read before the refusal were read
+        raise
     reads(build_json_reads(layout, listed))
     eligible = [build for build in listed if build.digest not in claimed]
     return eligible[-1] if eligible else None
@@ -610,6 +614,11 @@ def _judged(
     mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back."""
     try:
         return carry.judge_results(layout, build, label, record_hashes, held.lock)
+    except StagingError as refused:
+        held.reads(
+            build_json_reads(layout, refused.completed)
+        )  # the manifests its listing read before it refused
+        raise
     except Indeterminate as error:
         judged = f"the staged results of build {build.job_id}"
         raise _Refused(*indeterminate(layout, error, judged).findings) from None
