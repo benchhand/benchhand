@@ -115,8 +115,9 @@ repos:
       # `contracts-check`.
       - id: contracts-drift
         name: contracts drift (regenerate, then git status)
-        entry: just contracts-drift
+        entry: just contracts-drift-push
         language: system
         pass_filenames: false
-        files: ^(contracts/|tools/gen/|packages/benchhand-contracts/src/|ui/shared/contracts/|docs/contract/generated/|tools/celcheck/internal/contracts/)
+        # The sources, the generators (the TypeScript one is ui/shared/scripts/), their pins and the outputs.
+        files: ^(contracts/|tools/gen/|ui/shared/|ui/pnpm-lock\.yaml$|packages/benchhand-contracts/src/|docs/contract/generated/|tools/celcheck/internal/contracts/|mise\.(toml|lock)$)
         stages: [pre-push]

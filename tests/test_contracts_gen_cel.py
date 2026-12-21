@@ -37,6 +37,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts import validation
 from benchhand_contracts.finding import Finding
 from benchhand_contracts.models.cel.profile_schema import EnvironmentProfile
 from benchhand_contracts.validation import violations
@@ -96,7 +97,8 @@ from contracts_gen.cel_scopes import (
     load_scope_file,
     proto_json_name,
 )
-from contracts_gen.emit import TSP
+from contracts_gen.emit import TSP, Emitted
+from contracts_gen.generate import generate
 from contracts_gen.sources import (
     CEL_OUT,
     CONTRACTS_DIR,
@@ -1053,13 +1055,12 @@ def test_descriptor_set_types_each_field_by_the_adr_0020_table(
 
 
 @needs_buf
-def test_the_vendored_cel_expr_protos_build_the_committed_descriptor_set_of_the_checked_expression(
+def test_the_vendored_cel_expr_protos_build_the_descriptor_set_of_the_checked_expression(
     tmp_path: Path,
 ) -> None:
     write_cel_expr_descriptor(tmp_path)
 
     built = tmp_path / "cel-expr.binpb"
-    assert built.read_bytes() == (REPO_ROOT / CEL_OUT / "cel-expr.binpb").read_bytes(), "run just contracts"
     names = {
         message.name
         for file in descriptor_pb2.FileDescriptorSet.FromString(built.read_bytes()).file
@@ -1094,10 +1095,6 @@ def test_descriptor_set_of_each_shipped_scope_holds_one_message_per_node_it_reac
         for message in scope.messages:
             fields = _proto_fields(messages[message.full_name])
             assert fields == _expected_fields(message.fields), message.full_name
-        committed = REPO_ROOT / CEL_OUT / descriptor_set.name
-        assert committed.read_bytes() == descriptor_set.read_bytes(), (
-            f"{committed} is stale: run just contracts"
-        )
 
 
 @needs_buf
@@ -1454,19 +1451,17 @@ def test_profile_of_each_shipped_scope_validates_and_holds_its_descriptor_set_ha
 
 
 @needs_buf
-def test_profile_write_reproduces_the_committed_manifests_and_env_yaml_byte_for_byte(tmp_path: Path) -> None:
+def test_profile_write_is_deterministic(tmp_path: Path) -> None:
     scopes = _shipped_scopes()
     settings = _shipped_profile()
     for run in ("first", "second"):
         out = tmp_path / run
         write_descriptor_sets(scopes, out)
         write_profiles(scopes, settings, out)
-        for scope in scopes:
-            for suffix in (PROFILE_SUFFIX, ENV_SUFFIX):
-                name = f"{scope.name}{suffix}"
-                assert (out / name).read_bytes() == (REPO_ROOT / CEL_OUT / name).read_bytes(), (
-                    f"{name} is stale or not deterministic: run just contracts"
-                )
+    for scope in scopes:
+        for suffix in (PROFILE_SUFFIX, ENV_SUFFIX):
+            name = f"{scope.name}{suffix}"
+            assert (tmp_path / "first" / name).read_bytes() == (tmp_path / "second" / name).read_bytes(), name
 
 
 def test_profile_env_yaml_of_each_shipped_scope_is_the_cel_go_env_config_of_its_manifest() -> None:
@@ -1662,20 +1657,15 @@ def _shipped_declarations() -> tuple[dict[str, Any], ...]:
     ).declarations
 
 
-def test_declaration_of_each_shipped_scope_is_its_scope_file_entry_byte_for_byte(tmp_path: Path) -> None:
-    """Each committed ``<scope>.declaration.json`` is what ``write_declarations`` writes from
-    ``contracts/cel/scopes.yaml``, it validates as ``Cel.Scope.ScopeDeclaration``, and no other is packaged."""
+def test_declaration_of_each_shipped_scope_is_its_scope_file_entry(tmp_path: Path) -> None:
+    """``write_declarations`` writes each scope's entry of ``contracts/cel/scopes.yaml`` as a
+    ``Cel.Scope.ScopeDeclaration``. That the packaged files are the written ones is ``contracts-check``'s."""
     declarations = _shipped_declarations()
     write_declarations(declarations, tmp_path)
-    names = [declaration["name"] for declaration in declarations]
-    packaged = sorted(p.name for p in (REPO_ROOT / CEL_OUT).iterdir() if p.name.endswith(DECLARATION_SUFFIX))
-    assert packaged == sorted(f"{name}{DECLARATION_SUFFIX}" for name in names)
     for declaration in declarations:
-        file = f"{declaration['name']}{DECLARATION_SUFFIX}"
-        committed = (REPO_ROOT / CEL_OUT / file).read_bytes()
-        assert (tmp_path / file).read_bytes() == committed, f"{file} is stale: run just contracts"
-        assert json.loads(committed) == declaration
-        assert violations(SCOPE_DECLARATION_SCHEMA_ID, json.loads(committed)) == []
+        written = json.loads((tmp_path / f"{declaration['name']}{DECLARATION_SUFFIX}").read_text())
+        assert written == declaration
+        assert violations(SCOPE_DECLARATION_SCHEMA_ID, written) == []
 
 
 # The Flow.Activation model of each slot the shipped scope file types (spec 001, research R2; 002 FR-044 for the
@@ -1755,3 +1745,42 @@ def test_profile_setting_that_cel_profile_refuses_is_refused_by_the_scope_file_c
     assert [(f.code, f.pointer) for f in refused.value.findings] == [
         (FILE_INVALID, "/profile/options/homogeneous_aggregate_literals")
     ]
+
+
+def test_the_scope_file_is_judged_against_the_fresh_schemas_not_the_packaged_ones(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The generator reads the scope file against the schemas it has just written, so packaged schemas that are
+    missing or malformed, as they are while regenerating, don't stop it."""
+    packaged = tmp_path / "packaged"
+    (packaged / "schemas").mkdir(parents=True)
+    (packaged / "schemas" / "broken.schema.json").write_text("{ not json")
+    monkeypatch.setattr(validation, "files", lambda _package: packaged)
+    monkeypatch.setattr(validation, "_packaged_catalog", None)
+    monkeypatch.setattr(validation, "_compiled", {})
+    fresh = load_contracts(REPO_ROOT / SCHEMAS_OUT)
+    assert load_scope_file(REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME, fresh).scopes
+
+
+def test_a_refused_scope_file_stops_generation_before_it_writes_anything(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    contracts_dir = tmp_path / CONTRACTS_DIR
+    (contracts_dir / SCOPE_FILE_NAME).parent.mkdir(parents=True)
+    scope_file = contracts_dir / SCOPE_FILE_NAME
+    text = (REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME).read_text()
+    assert text.count("pointer: /$defs/GateActivation/properties/gate\n") >= 1
+    scope_file.write_text(
+        text.replace("pointer: /$defs/GateActivation/properties/gate\n", "pointer: /$defs/absent\n", 1)
+    )
+
+    def publish_the_committed_schemas(_contracts_dir: Path, out_dir: Path) -> Emitted:
+        shutil.copytree(REPO_ROOT / SCHEMAS_OUT, out_dir, dirs_exist_ok=True)
+        return Emitted([], {})
+
+    monkeypatch.setattr("contracts_gen.generate.write_published_schemas", publish_the_committed_schemas)
+    tree = tmp_path / "tree"
+    with pytest.raises(ScopeFileRefused) as refused:
+        generate(tree, contracts_dir)
+    assert [f.code for f in refused.value.findings] == [FILE_INVALID]
+    assert not tree.exists()

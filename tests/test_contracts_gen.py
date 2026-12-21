@@ -359,10 +359,6 @@ def test_a_typespec_contract_is_published_under_its_id_with_file_relative_refs(
         "examples": NEW_SCHEMA["examples"],
         "$defs": {"PartNumber": NEW_SCHEMA["$defs"]["PartNumber"]},
     }
-    # The repository's own contracts come out as they are published.
-    for path in sorted((REPO_ROOT / SCHEMAS_OUT).rglob("*.schema.json")):
-        rel_path = path.relative_to(REPO_ROOT / SCHEMAS_OUT)
-        assert (tmp_path / rel_path).read_bytes() == path.read_bytes(), rel_path
 
 
 @needs_node
@@ -1176,7 +1172,9 @@ def test_a_failed_regeneration_leaves_the_previous_outputs_in_place(
     kept.parent.mkdir(parents=True)
     kept.write_text("previous")
 
-    def fail(_out_root: Path, _contracts_dir: Path) -> None:
+    def fail(out_root: Path, _contracts_dir: Path) -> None:
+        (out_root / OUTPUT_DIRS[0]).mkdir(parents=True, exist_ok=True)
+        (out_root / OUTPUT_DIRS[0] / "kept.txt").write_text("partial")
         raise ExampleError("a rejected example")
 
     monkeypatch.setattr("contracts_gen.generate._generate_into", fail)

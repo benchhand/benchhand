@@ -102,7 +102,12 @@ model WidgetPayload {{
 
 @pytest.fixture
 def contracts_dir(tmp_path: Path) -> Path:
-    """The repository's TypeSpec contracts plus the two-tool contract."""
+    """The repository's TypeSpec contracts plus the two-tool contract.
+
+    PR-justified: a test that uses this compiles the whole contract set (about 10 s), because a tool's schemas
+    refer to the envelope, registry and common types. It guards the TypeSpec-to-registry path of every new tool,
+    which nightly would report a day late. A smaller contract set doesn't compile.
+    """
     target = tmp_path / CONTRACTS_DIR
     source = REPO_ROOT / CONTRACTS_DIR
     shutil.copytree(source, target, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
