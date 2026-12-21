@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_core.config.limits import DEPTH_CEILING
 from benchhand_core.record.evidence.reader import read_built_version
 from benchhand_core.record.rules import assembly as assembly_rules
 from benchhand_core.record.rules import assembly_steps
@@ -108,6 +109,14 @@ def test_retained_by_ids_hold_at_their_fixed_bound_and_are_refused_one_past_it()
     assert refusal.message.endswith(
         f"10,001 retained_by ids in total, past the fixed bound of {MAX_RETAINED_BY_IDS:,}"
     )
+
+
+def test_the_depth_limit_is_accepted_up_to_its_ceiling_and_refused_outside_it() -> None:
+    assert SizeLimits.ceiling("max_depth") == DEPTH_CEILING
+    assert SizeLimits(max_depth=DEPTH_CEILING).max_depth == DEPTH_CEILING
+    for value in (DEPTH_CEILING + 1, 0):
+        with pytest.raises(ValueError, match=f"assembly.max_depth must be from 1 to {DEPTH_CEILING}"):
+            SizeLimits(max_depth=value)
 
 
 def test_a_deep_chain_is_refused_without_exhausting_the_stack() -> None:
