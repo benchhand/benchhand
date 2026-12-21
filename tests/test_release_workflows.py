@@ -267,6 +267,28 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
     assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
+# The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
+CANDIDATE_RUN = ["release-candidate.yml", "ci.yml", "release-gate.yml"]
+
+
+@pytest.mark.parametrize("name", CANDIDATE_RUN)
+def test_no_checkout_takes_its_commit_from_an_input_or_a_job_output(name: str) -> None:
+    # CodeQL counts a ref from an input or an output as untrusted; the default ref is the event's github.sha.
+    for job_name, job in workflow(name)["jobs"].items():
+        for checkout in checkouts(job):
+            assert "ref" not in checkout.get("with", {}), f"{name} {job_name}"
+    text = (WORKFLOWS / name).read_text(encoding="utf-8")
+    for line in lines(text):
+        if line.startswith("ref:"):
+            assert "inputs." not in line and "outputs." not in line, f"{name}: {line}"
+
+
+def test_the_release_gate_call_receives_the_validated_tag_and_ci_is_called_with_no_inputs() -> None:
+    assert workflow("ci.yml")[True]["workflow_call"] is None
+    assert "with" not in JOBS["ci"]
+    assert JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
+
+
 def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
     # GitHub checks a called workflow's grants before any job starts, so a job that never runs on a tag push (the
     # nightly check, a selector's merge-queue read) still needs its scopes on the call.
