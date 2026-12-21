@@ -44,7 +44,8 @@ Build steps (spec 015, FR-059): a ``freecad`` environment's key is made by spec 
 its own, a ``BuildSteps`` the resolved build carries. They run inside the partial folder after the files are
 downloaded and before the marker, under the build's lock, deadline and cancel (``StepContext``). A step that raises
 fails the build, which removes its partial folder and writes no marker. The resolved build names the folders the
-steps make (``ResolvedBuild.layout``), and a found folder that lacks one is rebuilt, never reused.
+steps make (``ResolvedBuild.layout``) and the records they write at its root with their exact bytes
+(``ResolvedBuild.records``), and a found folder that lacks one, or holds another record, is rebuilt, never reused.
 
 Not here: the checks of a lock's path and sha256 (T022). The caller reads the lock
 once, checks it and gives its text.
@@ -89,6 +90,7 @@ from benchhand_core.providers.environments.runner import (
 )
 from benchhand_core.providers.environments.store import (
     FILES_FOLDER,
+    RootRecord,
     environments_folder,
     locate_environment,
     write_marker,
@@ -171,11 +173,14 @@ class BuiltEnvironment:
 @dataclass(frozen=True)
 class StepContext:
     """What a build step runs under: the ``uv`` the builder found, the folder tools start in, the build's bounds
-    (its deadline and cancel) and the deadline itself on the monotonic clock."""
+    (its deadline and cancel), the key of the environment it builds and the deadline itself on the monotonic
+    clock."""
 
     uv: str
     cwd: Path
     bounds: Bounds
+    key: EnvironmentKey
+    """The key of the environment being built, which a step may record in the folder."""
     held_fds: tuple[int, ...] = ()
     """The build lock's descriptor: a tool a step starts keeps it open until its group is gone, as the builder's own."""
 
@@ -212,6 +217,9 @@ class ResolvedBuild:
     """The steps of spec 015's build, run in the folder after the files."""
     layout: tuple[str, ...] = ()
     """The folders the steps make, relative to the environment: a folder without one of them isn't reused."""
+    records: tuple[RootRecord, ...] = ()
+    """The files the steps write at the environment's root, with their exact bytes: a folder whose file differs
+    isn't reused."""
 
     def file_refs(self) -> tuple[PinnedFileRef, ...]:
         return tuple(PinnedFileRef(pinned.name, pinned.sha256) for pinned in self.files)
@@ -348,7 +356,11 @@ class EnvironmentBuilder:
         """The finished folder of ``resolved`` when the cache holds one, found without its lock, or None. Builds
         nothing."""
         ready = locate_environment(
-            resolved.key, resolved.file_refs(), cache=self.cache, layout=resolved.layout
+            resolved.key,
+            resolved.file_refs(),
+            cache=self.cache,
+            layout=resolved.layout,
+            records=resolved.records,
         ).found
         if ready is None:
             return None
@@ -470,7 +482,9 @@ class EnvironmentBuilder:
         call.begin()
         call.check()  # a cancelled build never answers, not even with a finished folder
         key = plan.key
-        lookup = locate_environment(key, plan.file_refs(), cache=self.cache, layout=plan.layout)
+        lookup = locate_environment(
+            key, plan.file_refs(), cache=self.cache, layout=plan.layout, records=plan.records
+        )
         if (found := lookup.found) is not None:
             return found.path, False
         for leftover in envs.glob(f"{key}.partial-*"):  # the lock is ours: no other build of the key is live
@@ -480,7 +494,7 @@ class EnvironmentBuilder:
             self._install(plan, partial, call, envs)
             call.check()  # a sync that ended after a bound passed doesn't publish
             final = envs / key.digest
-            _remove(final)  # a folder the marker, layout or file check refused
+            _remove(final)  # a folder the marker, layout, record or file check refused
             partial.rename(final)
         except BaseException:
             _remove(partial)
@@ -495,7 +509,7 @@ class EnvironmentBuilder:
         self._download(plan, partial, call)
         if plan.steps is not None:
             held = () if call.lock_fd is None else (call.lock_fd,)
-            plan.steps(partial, StepContext(self.uv, partial.parent, call.bounds(), held))
+            plan.steps(partial, StepContext(self.uv, partial.parent, call.bounds(), plan.key, held))
         write_marker(partial, plan.key)  # last: a folder without it isn't finished
 
     def _sync(self, plan: ResolvedBuild, partial: Path, call: _Call, envs: Path) -> None:

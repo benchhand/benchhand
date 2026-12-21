@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from pathlib import Path, PurePosixPath
 
 from benchhand_contracts import Finding, violations
@@ -116,11 +116,15 @@ def _walk(top: Path, tree: str) -> Iterator[Path]:
                 yield below / name
 
 
-def snapshot(project: Path, tree: str = "design") -> dict[str, str]:
+def snapshot(
+    project: Path, tree: str = "design", *, leave_out: Collection[str] = frozenset()
+) -> dict[str, str]:
     """The sha256 of every record file below `project`/`tree`, keyed by its POSIX path below the tree and sorted;
-    junk skipped. Raises `TreeRefusedError` for a link or a non-regular file."""
+    junk skipped, and the paths `leave_out` names walked but never read. Raises `TreeRefusedError` for a link or a
+    non-regular file."""
     top = _root(project, tree)
-    files = {relative.as_posix(): _digest(top, tree, relative) for relative in _walk(top, tree)}
+    walked = (relative for relative in _walk(top, tree) if relative.as_posix() not in leave_out)
+    files = {relative.as_posix(): _digest(top, tree, relative) for relative in walked}
     return dict(sorted(files.items()))
 
 

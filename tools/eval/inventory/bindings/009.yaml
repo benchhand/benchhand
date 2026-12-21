@@ -715,7 +715,7 @@
 
 - id: S009-FR-018
   kind: cited
-  test: tests/test_call_path_imports.py::test_no_edge_module_reaches_a_tool_body_outside_the_chain
+  test: packages/benchhand/tests/test_cli_record_migrate.py
   bound_sha256: 87e7995c8e5aaed0688107c9896d7e55d3d67916be1a307b9f4eba9ccb0aeac3
 
 - id: S009-FR-019

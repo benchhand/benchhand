@@ -1034,7 +1034,7 @@ def test_a_hook_that_answers_once_a_bare_exit_has_begun_sends_no_reply(
 
 
 @pytest.mark.parametrize("raises", ["RuntimeError", "SystemExit", "KeyboardInterrupt"])
-@pytest.mark.parametrize("ending", ["end of input", "exit"])
+@pytest.mark.parametrize("ending", ["end of input", "exit", "framing error"])
 def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(
     tmp_path: Path, ending: str, raises: str
 ) -> None:
@@ -1047,6 +1047,9 @@ def test_the_at_exit_functions_run_before_the_exit_even_after_one_fails(
         assert process.reply()["id"] == 1
         if ending == "exit":
             process.send({"jsonrpc": "2.0", "method": "exit"})
+        elif ending == "framing error":
+            process.stdin.write(b"Content-Length: nope\r\n\r\n")
+            process.stdin.flush()
         else:
             process.stdin.close()
         assert process.popen.wait(timeout=1.0) == 1

@@ -19,7 +19,9 @@ whose findings are the recorder's, the skipped option first. The input holds no 
 validation refuses a string where a field takes none before this body runs (FR-082).
 
 ``project.check_profile`` takes no argument. The result is ``ok`` with the verdict ``fail`` when a finding is an
-error and ``pass`` otherwise, and the payload holds the findings in spec 008's order."""
+error and ``pass`` otherwise. The payload holds the findings in spec 008's order (FR-077), and the envelope carries
+the same findings, so its guidance and the audit line's finding codes name them, as every other check tool's do
+(spec 011, FR-043; spec 008, FR-036)."""
 
 from __future__ import annotations
 
@@ -233,6 +235,6 @@ def project_check_profile_body() -> ToolBody:
             mode="json", exclude_none=True
         )
         wire = Verdict.fail if verdict is ProfileVerdict.fail else Verdict.pass_
-        return build(ResultParts(status=EnvelopeStatus.ok, payload=payload, check=[wire]))
+        return build(ResultParts(status=EnvelopeStatus.ok, findings=findings, payload=payload, check=[wire]))
 
     return body
