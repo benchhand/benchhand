@@ -177,6 +177,13 @@ def _fixture(stem: str) -> list[dict[str, Any]]:
     ]
 
 
+@pytest.mark.parametrize(
+    "rel_path", ["record/part-build.schema.json", "kernel/settings.schema.json", "model/diff.schema.json"]
+)
+def test_the_three_new_contracts_of_spec_016_are_provisional(rel_path: str) -> None:
+    assert _schema(rel_path)["x-status"] == "provisional"
+
+
 # ---- every example validates, and every generated invalid fixture is refused ---------------------------
 
 
