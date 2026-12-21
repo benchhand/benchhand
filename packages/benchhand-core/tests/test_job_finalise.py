@@ -6,8 +6,11 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_core.jobs import JobSpec, JobStart
 from benchhand_core.jobs.finalise import FinishedJob
 
 
@@ -21,3 +24,9 @@ def _finished(status: JobStatus = JobStatus.succeeded, output: bytes | None = b"
 def test_finished_job_refuses_a_status_that_is_not_finalised(status: JobStatus) -> None:
     with pytest.raises(ValueError, match=status.value):
         _finished(status)
+
+
+def test_job_start_has_no_default_finaliser(tmp_path: Path) -> None:
+    spec = JobSpec(kind="demo", argv=["true"], cwd=tmp_path)
+    with pytest.raises(TypeError, match="finaliser"):
+        JobStart(tool="jobs.start", arguments={}, spec=spec)  # type: ignore[call-arg]
