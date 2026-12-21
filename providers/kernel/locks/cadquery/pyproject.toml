@@ -9,8 +9,8 @@
 [project]
 name = "kernel-cadquery-lock"
 version = "0.0.0"
-requires-python = "==3.12.*"
-dependencies = ["benchhand-kernel", "cadquery==2.8.0", "cadquery-ocp==7.9.3.1.1", "vtk==9.6.2"]
+requires-python = "==3.15.*"
+dependencies = ["benchhand-kernel", "cadquery==2.8.0", "cadquery-ocp==7.9.3.1.1", "vtk==9.7.2"]
 
 [dependency-groups]
 # benchhand-core lets a kernel suite drive the real host's handshake and artifact check (bead bhn-l181l).

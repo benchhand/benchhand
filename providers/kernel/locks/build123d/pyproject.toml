@@ -9,7 +9,7 @@
 [project]
 name = "kernel-build123d-lock"
 version = "0.0.0"
-requires-python = "==3.12.*"
+requires-python = "==3.15.*"
 dependencies = [
   "benchhand-kernel",
   "build123d==0.13.0",
