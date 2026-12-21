@@ -13,7 +13,6 @@ import sqlite3
 import subprocess
 import sys
 import textwrap
-import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from importlib.resources import files
@@ -118,12 +117,11 @@ def running(pid: int) -> bool:
 
 
 def wait_until(predicate: Callable[[], Any], timeout: float = 10.0) -> bool:
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if predicate():
-            return True
-        time.sleep(0.05)
-    return bool(predicate())
+    """Whether `predicate` became true within `timeout` seconds; a predicate exception propagates."""
+    # Local import: the plain-Python child in test_job_result.py imports this module without pytest's pythonpath.
+    from wait_support import poll  # noqa: PLC0415
+
+    return poll(predicate, timeout)
 
 
 def unkeyed(spec: JobSpec, tool: str = "jobs.start") -> JobStart:

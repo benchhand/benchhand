@@ -723,8 +723,7 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
 
 
 def _release_once_ended(jobs: runner._Jobs, release: threading.Event) -> None:
-    while not jobs._ended:
-        time.sleep(0.005)
+    wait_until(lambda: jobs._ended, 30, what="the exit to end")
     release.set()
 
 
@@ -808,9 +807,7 @@ def test_no_reap_frees_the_watchdogs_id_between_the_check_and_the_signal_to_its_
     monkeypatch.setattr(runner, "_kill_group", signals)
     try:
         job.kill()
-        deadline = time.monotonic() + 30
-        while len(events) < 2 and time.monotonic() < deadline:
-            time.sleep(0.01)
+        wait_until(lambda: len(events) >= 2, 30, what="the reap and the signal")
     finally:
         jobs.finish(job)
 

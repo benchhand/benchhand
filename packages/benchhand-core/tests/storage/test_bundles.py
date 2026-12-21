@@ -471,7 +471,7 @@ def test_each_file_in_nested_folders_is_synced_on_its_writer_before_the_manifest
     def sync(fd: int) -> None:
         name, wrote = _assembly_name(layout, fd), _wrote(fd)
         if name == "x/y/deep.png":
-            time.sleep(0.2)  # real time: makes this the slowest sync, so the order of events is under test
+            time.sleep(0.2)  # delay injection; the order assertions below are the guard
         real(fd)
         done.append(("synced", name, wrote))
 

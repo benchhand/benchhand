@@ -25,7 +25,7 @@ from benchhand_core.providers.connection import HookRequest
 from benchhand_provider.conformance import Timers, load_manifest
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
-from freecad_stand_in import TEST_MANIFEST, assert_gone, make_stand_in
+from freecad_stand_in import TEST_MANIFEST, WAIT, assert_gone, make_stand_in
 from provider_conformance.cli import run_provider
 from wait_support import wait_until
 
@@ -100,7 +100,7 @@ def test_the_host_going_away_mid_job_ends_the_job_and_leaves_no_scratch_folder(
         params = kit.hook_params(session, "cad-app/drawing", "slow")
         session.request("cad-app/drawing", params)
         note = Path(params["outDir"]) / "pid.txt"
-        wait_until(note.exists, what="the job to start")
+        wait_until(note.exists, WAIT, what="the job to start")
         if ending == "exit":
             session.notify("exit")
         else:
