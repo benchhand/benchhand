@@ -7,6 +7,7 @@ IR-085's no-traceback part: no command prints a traceback, and none exits 2 exce
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from collections.abc import Callable
@@ -33,6 +34,7 @@ from benchhand_core.config.load import SETTINGS_RETIRED_KEY
 from benchhand_core.middleware.registry import REGISTRY_FILE
 from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
+from provider_world import CLI_RUN, SYNTHETIC, manifest_text
 from typer.testing import CliRunner
 
 LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
@@ -842,3 +844,31 @@ def test_a_provider_limit_out_of_its_range_refuses_the_command_naming_the_key(
         assert f"{name} is out of range: it must be {minimum} to {ceiling} " in err, err
         assert f"= {value}" not in err
         _write_config(isolated_host, **{layer: ""})
+
+
+def test_provider_start_failure_exits_2(
+    isolated_host: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Spec 009 FR-006, FR-045 and the swap of bhn-mol-rk7c.8: the ``cli`` entry of the core tests' synthetic
+    provider (``provider_world.manifest_text``, which declares ``cli/run``), made unable to start because its
+    interpreter is missing and nothing else changed, gives an ``error`` envelope whose first finding is spec 010's
+    ``infra.provider.spawn_failed``, and the command exits 2. Spec 010's own checks of the failure are
+    ``test_provider_host.py -k failure`` (bhn-mh02)."""
+    unstartable = [
+        str(tmp_path / "no-such-python"),
+        str(SYNTHETIC),
+        json.dumps({"log": "/dev/null", "reply": CLI_RUN}),
+    ]
+    folder = user_config_path(edge_module.APP_NAME) / "fake-prov"
+    folder.mkdir(parents=True)
+    (folder / "benchhand-provider.toml").write_text(
+        manifest_text("fake-prov", command=unstartable), encoding="utf-8"
+    )
+    _write_config(isolated_host, user='[providers]\nmanifests = ["fake-prov/benchhand-provider.toml"]\n')
+
+    status, out, _ = _run_main_split(["fake-prov", "probe", "--json"], capsys)
+
+    envelope = json.loads(out)
+    assert envelope["status"] == "error"
+    assert envelope["findings"][0]["code"] == "infra.provider.spawn_failed"
+    assert status == 2
