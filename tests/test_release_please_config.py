@@ -113,9 +113,24 @@ PR_TITLE = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-title.yml").read
 TITLE_CHECK = PR_TITLE["jobs"]["pr-title"]["with"]
 
 
-def test_the_title_check_allows_the_repo_specific_types_and_checks_a_retitled_pr_again() -> None:
-    assert {"spec", "design"} <= set(TITLE_CHECK["types"].split())
-    assert "edited" in PR_TITLE[True]["pull_request"]["types"]
+def test_the_title_check_allows_the_conventional_types_and_the_spec_and_design_types() -> None:
+    assert set(TITLE_CHECK["types"].split()) == {
+        "feat",
+        "fix",
+        "perf",
+        "refactor",
+        "docs",
+        "chore",
+        "test",
+        "ci",
+        "build",
+        "style",
+        "revert",
+        "spec",
+        "design",
+    }
+    # edited: a retitled PR is checked again. synchronize: every new head gets a verdict of its own.
+    assert {"opened", "edited", "reopened", "synchronize"} <= set(PR_TITLE[True]["pull_request"]["types"])
 
 
 @pytest.mark.parametrize("scope", ["contracts", "011", "spec-017", "contracts_gen", "adr-0020,plan"])
