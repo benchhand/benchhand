@@ -222,12 +222,12 @@ stateDiagram-v2
 
 ## Sources
 
-- Prototype `benchhand/benchhand` at `release.toml` `reference_commit` `412b5d9`:
-  - [`skills/cad-flow/references/flow.md` "Stages, gates, and durable outputs"](https://github.com/benchhand/benchhand/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#stages-gates-and-durable-outputs): the stage order, the stage enum and the gate per stage.
-  - [`skills/cad-flow/references/flow.md` "Gate control"](https://github.com/benchhand/benchhand/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#gate-control): the single human gates, the three steps of a two-gate stage, the L2 light review whose full check "counts as done only after both reviews have returned", the VOID causes and the cascade, and "no consent" on a cancelled or unanswered question.
-  - [`skills/cad-flow/references/flow.md` "Delegation"](https://github.com/benchhand/benchhand/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#delegation): the parts light review, `cad-mech-reviewer` and `cad-dfm-reviewer` in parallel.
-  - [`skills/cad-flow/references/flow.md` "Stage loop and recheck boundary"](https://github.com/benchhand/benchhand/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#stage-loop-and-recheck-boundary): after the freeze, reopen only affected parts and dependents, keep unaffected parts and their evidence, then build a new version and freeze it again.
-  - [`skills/cad-flow/SKILL.md` "Workflow" and "Delegation"](https://github.com/benchhand/benchhand/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/SKILL.md): the stage list in step 3, and the ECO row ("As L3, then as L4").
+- Prototype `benchhand/benchhand-legacy` at `release.toml` `reference_commit` `412b5d9`:
+  - [`skills/cad-flow/references/flow.md` "Stages, gates, and durable outputs"](https://github.com/benchhand/benchhand-legacy/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#stages-gates-and-durable-outputs): the stage order, the stage enum and the gate per stage.
+  - [`skills/cad-flow/references/flow.md` "Gate control"](https://github.com/benchhand/benchhand-legacy/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#gate-control): the single human gates, the three steps of a two-gate stage, the L2 light review whose full check "counts as done only after both reviews have returned", the VOID causes and the cascade, and "no consent" on a cancelled or unanswered question.
+  - [`skills/cad-flow/references/flow.md` "Delegation"](https://github.com/benchhand/benchhand-legacy/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#delegation): the parts light review, `cad-mech-reviewer` and `cad-dfm-reviewer` in parallel.
+  - [`skills/cad-flow/references/flow.md` "Stage loop and recheck boundary"](https://github.com/benchhand/benchhand-legacy/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#stage-loop-and-recheck-boundary): after the freeze, reopen only affected parts and dependents, keep unaffected parts and their evidence, then build a new version and freeze it again.
+  - [`skills/cad-flow/SKILL.md` "Workflow" and "Delegation"](https://github.com/benchhand/benchhand-legacy/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/SKILL.md): the stage list in step 3, and the ECO row ("As L3, then as L4").
 - `docs/design-plan.md`:
   - [Context](../design-plan.md#context): `flow.md` "Gate control" defines PROVISIONAL, APPROVED and VOID.
   - [5. Flow engine and rules (D14)](../design-plan.md#5-flow-engine-and-rules-d14):

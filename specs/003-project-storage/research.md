@@ -73,7 +73,7 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-00
 
 ## R4. The object store and its garbage collection
 
-_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-034 and FR-035. An object is written under a temp name and renamed to its sha256 name. GC holds the project lock (FR-069) and skips an unreferenced object younger than 24 hours. The pins, the link-count rule, the object-store fence and `storage.collect_deferred` below are history._
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-034 and FR-035. An object is written under a temp name and renamed to its sha256 name. GC holds the project lock (FR-069) and skips an unreferenced object younger than 24 hours. The pins, the object-store fence and `storage.collect_deferred` below are history. The link-count rule stays as a safety net (lead decision, 2026-12-21, reversible): ADR-0026 removed the pins, not the guard's safe direction, and collection keeps an object whose link count isn't 1._
 
 - **Decision**:
   - **Layout**: an object is `.benchhand/objects/sha256/<sha256>`, in one flat folder, read-only (mode
