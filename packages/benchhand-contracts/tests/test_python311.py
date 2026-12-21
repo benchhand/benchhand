@@ -63,8 +63,9 @@ def _module_names(source: Path, package: str) -> set[str]:
 
 
 def test_benchhand_contracts_declares_the_python_floor_of_benchhand_provider() -> None:
-    # ruff checks syntax against 3.11, not the metadata a wheel advertises; the provider's own floor is checked in
-    # packages/benchhand-provider/tests/test_runtime.py.
+    # Ruff checks the syntax of the sources it covers against 3.11 (the generated models are excluded in
+    # pyproject.toml; the wheel test below imports every packaged module on 3.11), not the metadata a wheel
+    # advertises. The provider's own floor is checked in packages/benchhand-provider/tests/test_runtime.py.
     contracts = tomllib.loads((PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert contracts["requires-python"] == ">=3.11"
 
