@@ -75,7 +75,7 @@ def test_the_wheel_of_benchhand_sdk_says_mpl_2_0_and_lists_no_dependency(tmp_pat
     assert "Requires-Python: >=3.11" in headers
     assert "Classifier: License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)" in headers
     assert (
-        "Project-URL: Source, https://github.com/benchhand/benchhand-next/tree/main/packages/benchhand-sdk"
+        "Project-URL: Source, https://github.com/benchhand/benchhand/tree/main/packages/benchhand-sdk"
         in headers
     )
     assert [line for line in headers if line.startswith("Requires-Dist:")] == []

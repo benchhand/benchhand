@@ -103,8 +103,8 @@ Before you install a candidate over an earlier build, read the [upgrade notes](u
 Pip and uv skip prereleases unless asked, and these wheels are on no index, so a candidate is always opt-in. Download the wheels, verify one, and install every workspace wheel by path:
 
 ```sh
-gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand-next -p '*.whl' -D bh-rc1
-gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next
+gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand -p '*.whl' -D bh-rc1
+gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand
 cd bh-rc1
 uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
   --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \
@@ -112,6 +112,8 @@ uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
   --with ./benchhand_provider-0.3.0rc1-py3-none-any.whl
 benchhand version
 ```
+
+These commands are for a candidate published after the repository swap. GitHub built and attested rc.1 to rc.4 in `benchhand/benchhand-next`, so their provenance names that repository, and the redirect from the old name doesn't change it. Verify such a wheel against the repository that signed it: `gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next` (or `--signer-repo benchhand/benchhand-next`). The download takes the repository's current name, as above. As of 2026-12-21 this follows from how attestations work. Nobody has smoke-tested it on a real pre-swap wheel.
 
 To run it once without installing, use `uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl` with the same `--with` options, followed by `benchhand version`.
 
@@ -124,6 +126,10 @@ uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl --with ./benchhan
   --with ./benchhand_contracts-0.3.0rc1-py3-none-any.whl --with ./benchhand_provider-0.3.0rc1-py3-none-any.whl \
   python -c 'import sys; from pathlib import Path; from benchhand_core.record.validate import validate; print(validate(Path(sys.argv[1])))' ~/copy-of-project
 ```
+
+## Cutover
+
+As of 2026-12-21, the repository renames run after the rc.4 release run finishes, and the rename PR lands straight after them. Between the renames and that PR, nobody cuts a release and no CI runs on an old ref. Old `main` and the pre-swap candidate refs still pin the prototype lookup to `benchhand/benchhand`, which is the rewrite after the swap. Rerunning a pre-swap tag does not use the corrected pin. Open PRs merge `main` after the rename PR lands.
 
 ## Sign off a candidate
 
@@ -138,7 +144,7 @@ The sign-off is the design plan's review gate. The candidate's cut bead stays op
 candidate = "rc/v0.3.0-rc.1"
 approver = "sjors"
 date = 2026-12-10
-evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
+evidence = ["https://github.com/benchhand/benchhand/pull/190#issuecomment-1"]
 ```
 
 The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. For rc.1 to rc.9, work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).
