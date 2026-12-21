@@ -50,6 +50,7 @@ def state(lamp_arm: Path) -> TransitionState:
     return TransitionState(WriteBoundary(lamp_arm, writer), loaded, cast(FlowCel, host), date(2026, 12, 11))
 
 
+# walltime-justified: each call reads the record from disk and judges the flow with the CEL host, so file reads count
 def test_next_actions_for_the_project(
     state: TransitionState, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
@@ -57,6 +58,7 @@ def test_next_actions_for_the_project(
     assert actions
 
 
+# walltime-justified: each call reads the record from disk and judges the flow with the CEL host, so file reads count
 def test_a_refused_transition(state: TransitionState, bench_arch: str, benchmark: BenchmarkFixture) -> None:
     result = benchmark(transition, state, Stage.specify)
     assert result.status is EnvelopeStatus.refused

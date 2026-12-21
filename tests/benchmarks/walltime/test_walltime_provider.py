@@ -99,6 +99,7 @@ def client(tmp_path: Path) -> Iterator[Client]:
     started.close()
 
 
+# walltime-justified: process spawn plus pipe round trips with the provider, outside the measured Python process
 def test_provider_calls_over_a_started_provider(
     client: Client, tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
@@ -116,6 +117,7 @@ def test_provider_calls_over_a_started_provider(
     assert answered == CALLS
 
 
+# walltime-justified: process spawn plus pipe round trips with the provider, outside the measured Python process
 def test_provider_start_handshake_and_stop(
     tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:

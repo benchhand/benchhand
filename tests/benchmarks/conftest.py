@@ -32,7 +32,13 @@ from bench_support import grow_parts  # noqa: E402
 from record_support import convert  # noqa: E402  # pyright: ignore[reportMissingImports]  (path added above)
 
 SIMULATION_TIMEOUT_SECONDS = 1200
-ARCH = os.environ.get("CODSPEED_BENCH_ARCH", platform.machine())
+# CI sets CODSPEED_BENCH_ARCH to x64 or arm64; a local run maps the machine name to the same two ids.
+ARCH = os.environ.get("CODSPEED_BENCH_ARCH") or {
+    "x86_64": "x64",
+    "amd64": "x64",
+    "aarch64": "arm64",
+    "arm64": "arm64",
+}.get(platform.machine().lower(), platform.machine())
 
 
 def _codspeed_asked(config: pytest.Config) -> bool:

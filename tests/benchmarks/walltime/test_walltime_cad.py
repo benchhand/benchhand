@@ -94,6 +94,7 @@ def model_file(folder: Path, kernel: str) -> Path:
     return path
 
 
+# walltime-justified: native kernel work over seconds, threaded, plus the STEP file write
 def test_cadquery_builds_a_part_and_writes_step(
     tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
@@ -111,6 +112,7 @@ def test_cadquery_builds_a_part_and_writes_step(
     assert step.stat().st_size > 0
 
 
+# walltime-justified: native kernel work over seconds, threaded, plus the STEP file write
 def test_build123d_builds_a_part_and_writes_step(
     tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
@@ -128,6 +130,7 @@ def test_build123d_builds_a_part_and_writes_step(
     assert step.stat().st_size > 0
 
 
+# walltime-justified: native kernel work over seconds, threaded, plus the STEP file write
 def test_freecad_makes_a_part_and_exports_step(
     tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -69,6 +69,7 @@ def staged_project(parent: Path, name: str) -> ProjectLayout:
     return layout
 
 
+# walltime-justified: rename, fsync and directory writes of the seal, which are system calls
 def test_seal_a_staged_build(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
@@ -85,6 +86,7 @@ def test_seal_a_staged_build(
     assert isinstance(outcome, SealOutcome), outcome
 
 
+# walltime-justified: reads every file of the record tree to hash it, so file reads dominate
 def test_hash_the_record_tree(lamp_arm: Path, bench_arch: str, benchmark: BenchmarkFixture) -> None:
     digest = benchmark(tree_sha256, lamp_arm)
     assert len(digest) == 64

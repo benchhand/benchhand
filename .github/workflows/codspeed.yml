@@ -6,15 +6,18 @@
 
 # Uploads the benchmarks of tests/benchmarks to CodSpeed (docs/testing.md, "CodSpeed benchmarks"). It is report-only:
 # keep it out of the ruleset, ci-gate's needs and every required list. A push to main records the baseline, a pull
-# request is compared with it, the schedule runs it nightly, and a dispatch with `macro_test` also runs the wall-time
-# set on the macro runners. A pull request labeled `bench:macro` runs the wall-time set too. It never runs in the merge
-# queue: CodSpeed rejects `merge_group`. The shared workflow stays on its fixed hosted and CodSpeed runners (the upload
+# request is compared with it, and the schedule runs it nightly. The simulation set runs on the CPU simulation and Memory
+# instruments, on x64 and arm64. The wall-time set (tests/benchmarks/walltime, each test with a `walltime-justified:`
+# line) runs on a Gen 1 macro runner on the nightly schedule, on a release-candidate tag, on a pull request labeled
+# `bench:macro`, and on a dispatch with `macro_test`. Every run executes the full simulation set, so the baseline CodSpeed
+# fills from stays complete. It never runs in the merge queue: CodSpeed rejects `merge_group`. The shared workflow stays on its fixed hosted and CodSpeed runners (the upload
 # authenticates with OIDC), so no select-runner job routes it.
 name: codspeed
 
 on:
   push:
     branches: [main]
+    tags: ["rc/v[0-9]*"]
   pull_request:
     types: [opened, synchronize, reopened, labeled]
   schedule:
@@ -25,6 +28,11 @@ on:
         description: Run the wall-time benchmarks on the CodSpeed macro runners too
         type: boolean
         default: false
+      gen:
+        description: Macro runner generation for a dispatch with macro_test, gen2 being x64
+        type: choice
+        options: [gen1, gen2]
+        default: gen1
 
 # A pull request's run is replaced by its next push. A push to main is the baseline and runs to its end. A label
 # other than `bench:macro` gets its own group, so it cannot cancel the benchmark run (the shared workflow skips
@@ -37,7 +45,7 @@ permissions: {}
 
 jobs:
   codspeed:
-    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@323f81349b90b100ba91c9b8b1c1ee91a775f18d # v1.9.1-test-pin of ci-workflows#133; re-pin to the release
+    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@87c2fa6e5c1fa5836fcb4f03acf20912a4473921 # test-pin of ci-workflows#133; re-pin to the release
     permissions:
       contents: read
       id-token: write
@@ -45,8 +53,11 @@ jobs:
       setup: '{"tools": "uv", "install-args": "--all-packages"}'
       python-version-file: .python-version
       command: uv run pytest tests/benchmarks --ignore=tests/benchmarks/walltime --codspeed
+      mode: simulation,memory
       arch: '["x64","arm64"]'
-      macro: both
+      macro: ${{ inputs.gen || 'gen1' }}
+      macro-schedule: "17 3 * * *"
       macro-command: uv run pytest tests/benchmarks/walltime --codspeed
       timeout-minutes: 60
       macro-test: ${{ inputs.macro_test || false }}
+      release: ${{ startsWith(github.ref, 'refs/tags/rc/') }}
