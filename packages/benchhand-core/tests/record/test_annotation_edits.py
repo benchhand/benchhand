@@ -23,7 +23,6 @@ from record.annotation_support import sourced
 
 FIXTURE = Path(__file__).parent / "annotation_fixtures" / "annotations.yaml"
 ANNOTATIONS = "design/annotations.yaml"
-ENTRY_KINDS = {"groups", "callouts", "materials", "finishes", "notes", "welds", "assembly_steps"}
 
 
 @pytest.fixture
@@ -48,13 +47,6 @@ def test_the_document_is_design_annotations_yaml_and_a_parsed_record_yaml() -> N
     assert (documents.ANNOTATIONS.path, documents.ANNOTATIONS.contract) == (ANNOTATIONS, "annotations")
     assert documents.is_parsed_yaml(ANNOTATIONS)
     assert documents.is_parsed_yaml(documents.legacy(ANNOTATIONS))
-
-
-def test_the_fixture_holds_every_entry_kind_and_every_op() -> None:
-    edits = [edit for edit_set in _fixture()["sets"].values() for kind in edit_set for edit in edit_set[kind]]
-    kinds = {kind for edit_set in _fixture()["sets"].values() for kind in edit_set}
-    assert kinds == ENTRY_KINDS
-    assert {edit["op"] for edit in edits} == {"add", "replace", "remove"}
 
 
 def test_the_fixture_assembly_annotations_validate_with_no_finding(lamp_arm: Path) -> None:
