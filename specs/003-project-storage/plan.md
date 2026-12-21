@@ -10,7 +10,7 @@ SPDX-License-Identifier: MPL-2.0
 **Input**: Feature specification from `specs/003-project-storage/spec.md`, owner's list item 18, Phase 2. Clarify
 signed off by the owner on 2026-11-28.
 
-_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 cut of the spec. The spec, research and data model govern. These parts of this plan are history: the `leases` table and block B4 (`leases.py`, `test_leases.py`), the build and seal leases, `fences.py` and the folder and object-store fences, object pins and the link-count guard, the no-follow walks, the private modes of FR-065, the `.partial-<PID>` name and the whole-file `user_version`. The project lock (FR-069), atomic writes and the checks of FR-063 replace them._
+_Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md) and the S2 cut of the spec. The spec, research and data model govern. These parts of this plan are history: the `leases` table and block B4 (`leases.py`, `test_leases.py`), the build and seal leases, `fences.py` and the folder and object-store fences, object pins, the no-follow walks, the private modes of FR-065, the `.partial-<PID>` name and the whole-file `user_version`. The project lock (FR-069), atomic writes and the checks of FR-063 replace them._
 
 ## Summary
 
@@ -330,7 +330,7 @@ What each block holds:
   - the project lock (FR-069), which replaces `fences.py` and the folder fences;
   - `hashing.py`, `objects.py` and `bundles.py` (FR-006 to FR-011, FR-017, FR-018 and FR-032 to FR-036);
   - collection from the manifests, under the project lock, that skips an unreferenced object younger than 24
-    hours (FR-035; the pins and the link-count guard of research R4 are history);
+    hours (FR-035; the pins of research R4 are history, and the link-count guard stays as a safety net, 2026-12-21);
   - `ignore.py`'s TODO removed, with the fixed rule set kept.
 - **B6**: `staging.py` (FR-019's build half, FR-022, FR-054, FR-055, FR-061 and FR-062's trust rows), the complete
   mark that spec 004 reads, and the staged-result writer that the check tools call. Beads

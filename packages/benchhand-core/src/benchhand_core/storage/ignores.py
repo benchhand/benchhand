@@ -57,9 +57,10 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -94,7 +95,9 @@ __all__ = [
     "IgnoresResult",
     "check_tracking",
     "contained_machine",
+    "contained_managed",
     "managed_contents",
+    "managed_reads",
     "read_managed",
     "record_ignored",
     "record_rule_files",
@@ -235,24 +238,61 @@ def _refused() -> Finding:
     )
 
 
-def _stale(machine: Path, choice: SealedBinaries | None) -> list[tuple[str, bytes]]:
-    """Each managed file, by name, that is absent or differs from its content for `choice`, with that content."""
-    return [
-        (name, text)
-        for name, text in managed_contents(choice)
-        if read_managed(machine / name, len(text)) != text
-    ]
+def contained_managed(layout: ProjectLayout) -> dict[str, Path] | IgnoresRefused:
+    """Each managed file by name, resolved inside the project folder: the one path it is read at, so a reader
+    reports the file whose bytes it read (spec 003, FR-051). `IgnoresRefused` when either resolves outside the
+    project folder (FR-063); a path that can't be resolved raises `OSError`."""
+    machine = layout.machine.relative_to(layout.root)
+    try:
+        return {name: inside(layout.root, machine / name) for name in (GITIGNORE, GITATTRIBUTES)}
+    except PathOutsideRootError:
+        return IgnoresRefused(_refused())
+
+
+def managed_reads(layout: ProjectLayout, seen: Mapping[Path, bytes]) -> dict[str, str]:
+    """The managed files `seen`, each by the resolved path it was read at (`contained_managed`), as a
+    project-relative path, with the sha256 of the bytes read there."""
+    top = layout.root.resolve()
+    return {path.relative_to(top).as_posix(): hashlib.sha256(data).hexdigest() for path, data in seen.items()}
+
+
+def _stale(
+    paths: Mapping[str, Path], choice: SealedBinaries | None, seen: dict[Path, bytes] | None = None
+) -> list[tuple[str, bytes]]:
+    """Each managed file, by name, that is absent or differs from its content for `choice`, with that content, read
+    at its resolved path in `paths`. The bytes of each one read are added to `seen` by that path."""
+    stale: list[tuple[str, bytes]] = []
+    for name, text in managed_contents(choice):
+        data = read_managed(paths[name], len(text))
+        if data is not None and seen is not None:
+            seen[paths[name]] = data
+        if data != text:
+            stale.append((name, text))
+    return stale
 
 
 def stale_managed_files(
-    layout: ProjectLayout, choice: SealedBinaries | None = None
+    layout: ProjectLayout,
+    choice: SealedBinaries | None = None,
+    *,
+    reads: Callable[[Mapping[str, str]], None] | None = None,
 ) -> tuple[str, ...] | IgnoresRefused:
     """The names of the managed files `restore_managed_files` would replace for `choice`, and nothing written. When a
-    managed file resolves outside the project folder the result is `IgnoresRefused`, as it is for the restore."""
+    managed file resolves outside the project folder the result is `IgnoresRefused`, as it is for the restore.
+    `reads` is handed each managed file the comparison read, by the project-relative path it resolves to and was
+    read at, with the sha256 of its bytes (spec 003, FR-051); one that is absent, larger than its content or not a
+    regular file gives no complete bytes, so it isn't named."""
     machine = contained_machine(layout)
     if isinstance(machine, IgnoresRefused):
         return machine
-    return tuple(name for name, _ in _stale(machine, choice))
+    paths = contained_managed(layout)
+    if isinstance(paths, IgnoresRefused):
+        return paths
+    seen: dict[Path, bytes] = {}
+    stale = tuple(name for name, _ in _stale(paths, choice, seen))
+    if reads is not None:
+        reads(managed_reads(layout, seen))
+    return stale
 
 
 def restore_managed_files(
@@ -268,7 +308,12 @@ def restore_managed_files(
         return machine
     _make_machine(machine)
     contents = dict(managed_contents(choice))
-    names = [name for name, _ in _stale(machine, choice)] if stale is None else list(stale)
+    if stale is None:
+        paths = contained_managed(layout)
+        if isinstance(paths, IgnoresRefused):
+            return paths
+        stale = [name for name, _ in _stale(paths, choice)]
+    names = list(stale)
     restored: list[str] = []
     for name in names:
         write_atomic(machine / name, contents[name])

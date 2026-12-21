@@ -263,7 +263,7 @@ def copy(run: Run) -> Outcome:
 
 
 def convert(run: Run) -> Outcome:
-    result: Migration = convert_prototype(run.record_copy, run.project, write_refused=True)
+    result: Migration = convert_prototype(run.record_copy, run.project, write_refused=True, scratch=run.work)
     refusals = [f"{finding.code} {finding.path}" for finding in result.refusals]
     if result.status is MigrationStatus.refused:
         run.conversion_refused = "; ".join(refusals) or "a refusal with no finding"
@@ -480,6 +480,22 @@ def _step(run: Run, name: str, action: StepAction, report: Callable[[Step], None
     return expected
 
 
+class WorkFolderRefused(ValueError):
+    """The work folder can't take a run: it exists, or it lies inside the record copy, which a run only reads."""
+
+
+def start(record_copy: Path, work: Path, convert_record: bool) -> Run:
+    """A run on `record_copy` in `work`, which is created last: both paths are resolved and checked before anything is
+    written, so a refused run leaves the record copy and the disk as they were."""
+    source, folder = record_copy.resolve(), work.resolve()
+    if folder.exists():
+        raise WorkFolderRefused(f"the work folder {folder} exists already")
+    if folder == source or source in folder.parents:
+        raise WorkFolderRefused(f"the work folder {folder} lies inside the record copy {source}")
+    folder.mkdir(parents=True)
+    return Run(source, folder, convert_record)
+
+
 def standard_steps() -> tuple[tuple[str, StepAction], ...]:
     """The steps after the first, with their actions: the Phase 2 run. `--through-chain` gives its own list."""
     return tuple((name, ACTIONS[name]) for name in STEPS)
@@ -496,8 +512,7 @@ def run(
     """Every step in order on a copy of `record_copy` under `work`, which must not exist yet; `report` sees each
     step as it ends. The run stops at the first step whose outcome isn't the expected one. `steps` are the steps
     after the first, the standard ones unless the caller gives its own."""
-    work.mkdir(parents=True)
-    state = Run(record_copy.resolve(), work.resolve(), convert_record)
+    state = start(record_copy, work, convert_record)
     first: tuple[str, StepAction] = ("convert", convert) if convert_record else ("copy", copy)
     for name, action in (first, *(standard_steps() if steps is None else steps)):
         if not _step(state, name, action, report):

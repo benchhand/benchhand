@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/tools/agent-task.schema.json",
   "title": "benchhand release-eval agent task (spec 017 FR-021, plan: The agent tasks)",
-  "description": "One task of the agent suite: a prompt in the user's words, a starting project, the scripted user's replies, a turn and a time budget, and the record oracle over the run's tool events and the record after it. A dev-tool format like case-inventory.schema.json (research R7), not a product contract.",
+  "description": "One task of the agent suite: a prompt in the user's words, a starting project, the scripted user's replies, a turn and a time budget, and the record oracle over the run's tool events and the record after it. A dev-tool format (research R7), not a product contract.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "title", "prompt", "project", "replies", "budget", "oracle"],

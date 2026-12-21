@@ -29,3 +29,4 @@
 - [ADR-0028: Kernel providers stay resident and fork a worker per job](0028-resident-kernels-fork-a-worker-per-job.md), accepted 2026-12-13 with the owner's retry rule of 2026-12-14; its Proposed choices are open
 - [ADR-0029: benchhand draws part drawings with its own layer; TechDraw keeps sections, details and bind](0029-own-drawing-layer.md)
 - [ADR-0030: The concept overlay is a scene transform in core; render and viewer only show it](0030-concept-overlay.md), proposed
+- [ADR-0031: The release question is answered by journeys, agent runs and fuzzing; the eval inventory is dropped](0031-release-question-without-inventory.md), amends spec 017
