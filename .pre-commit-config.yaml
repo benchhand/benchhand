@@ -1,11 +1,10 @@
 # Git hooks, run by prek (pinned in mise.toml). `just hooks-install` installs them. CI runs them on every file
-# (`just hooks`) except `reuse`, `gitleaks`, `contracts` and `tests`, which CI covers another way (see `just
+# (`just hooks`) except `reuse`, `gitleaks`, `contracts`, `contracts-drift` and `tests`, which CI covers another way (see `just
 # hooks`). Each hook that checks the project calls the `just` recipe CI calls, so the two can't diverge; the
 # generic ones below are prek's built-in versions of pre-commit-hooks.
 #
 # Pre-commit stays fast (no tests, no type check, no contract regeneration). Pre-push runs pyright, vulture, the
-# unit and API tests and the contract drift check (`just contracts-drift`: regenerate in place, fail on any
-# changed or untracked generated file). What the hooks leave to `just check` and CI: the full test suite, the
+# unit and API tests and the contract drift check (`just contracts-drift-push`: a fresh generation against the tree). What the hooks leave to `just check` and CI: the full test suite, the
 # wheel tests, the UI type check, breaking changes (`just contracts-check`), and, in CI only, the history
 # secret scan and the vulnerability audit. docs/tooling.md maps each check to where it runs.
 default_install_hook_types: [pre-commit, pre-push]
@@ -111,13 +110,13 @@ repos:
         files: ^(packages/|pyproject\.toml|uv\.lock)
         stages: [pre-push]
       # The one check that the committed generated contracts are the generated ones: no test regenerates them to
-      # prove it. It rewrites the generated files in place (about a minute), so it runs on push, and CI runs it as
-      # `contracts-check`.
+      # prove it. It generates into a scratch directory and compares (about a minute), so it never touches the
+      # working tree. It runs on push, and CI runs the same comparison in `contracts-check`.
       - id: contracts-drift
-        name: contracts drift (regenerate, then git status)
+        name: contracts drift (a fresh generation against the tree)
         entry: just contracts-drift-push
         language: system
         pass_filenames: false
         # The sources, the generators (the TypeScript one is ui/shared/scripts/), their pins and the outputs.
-        files: ^(contracts/|tools/gen/|ui/shared/|ui/pnpm-lock\.yaml$|packages/benchhand-contracts/src/|docs/contract/generated/|tools/celcheck/internal/contracts/|mise\.(toml|lock)$)
+        files: ^(contracts/|tools/gen/|ui/shared/|ui/pnpm-lock\.yaml$|pyproject\.toml$|uv\.lock$|packages/benchhand/src/benchhand/flags\.yaml$|packages/benchhand-contracts/src/|docs/contract/generated/|tools/celcheck/internal/contracts/|mise\.(toml|lock)$)
         stages: [pre-push]

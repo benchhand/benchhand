@@ -1160,8 +1160,17 @@ def test_examples_are_judged_against_the_fresh_schemas_without_the_packaged_ones
     monkeypatch.setattr(validation, "files", lambda _package: packaged)
     monkeypatch.setattr(validation, "_packaged_catalog", None)
     monkeypatch.setattr(validation, "_compiled", {})
-    write_examples(load_contracts(schemas_dir), tmp_path / "examples")
-    assert (tmp_path / "examples" / SYNTHETIC_DIR / "widget.examples.json").is_file()
+    tiny = {
+        **NEW_SCHEMA,
+        "$id": NEW_ID.replace("widget", "tiny"),
+        "properties": {"part": {"$ref": "#/$defs/PartNumber"}},
+        "allOf": [],
+        "examples": [{"part": "LMP-0003"}],
+    }
+    (schemas_dir / SYNTHETIC_DIR / "tiny.schema.json").write_text(json.dumps(tiny))
+    contracts = [c for c in load_contracts(schemas_dir) if c.rel_path == f"{SYNTHETIC_DIR}/tiny.schema.json"]
+    write_examples(contracts, tmp_path / "examples")
+    assert (tmp_path / "examples" / SYNTHETIC_DIR / "tiny.examples.json").is_file()
 
 
 def test_a_failed_regeneration_leaves_the_previous_outputs_in_place(

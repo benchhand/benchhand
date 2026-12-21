@@ -534,18 +534,10 @@ contracts-drift: contracts
     echo "contracts: no drift"
     PYTHONPATH=tools/gen uv run python -m contracts_gen bump
 
-# The pre-push hook's drift check. `contracts` replaces each generated directory, so it refuses to start while one
-# holds a change that isn't committed (an edit or an untracked file): the regeneration would erase it.
-contracts-drift-push:
-    #!/usr/bin/env bash
-    set -euo pipefail
-    dirty=$(git status --porcelain --untracked-files=all -- {{generated}})
-    if [ -n "$dirty" ]; then
-        echo "contracts: commit or stash these generated files first; the drift check regenerates them:" >&2
-        echo "$dirty" >&2
-        exit 1
-    fi
-    just contracts-drift
+# The pre-push hook's drift check: a fresh generation in a scratch directory against the tree. It writes nothing
+# to the working tree, so it can't erase an uncommitted file. CI's `contracts-check` runs the same comparison.
+contracts-drift-push: contracts-toolchain contracts-d2 contracts-buf (_need "go")
+    PYTHONPATH=tools/gen uv run python -m contracts_gen check
 
 # Migration evidence (ADR-0017), on demand and not a CI gate: it compares the published schemas with the
 # hand-written ones at the migration base 41598c2, which a later contract change will rightly differ from.
