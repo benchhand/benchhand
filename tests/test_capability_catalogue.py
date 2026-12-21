@@ -28,8 +28,6 @@ from capability_catalogue.render import render_page
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
 BASE = "https://benchhand.github.io/benchhand/contracts/"
-PREVIEW_LINE = "docs/design-plan.md:377"
-"""The plan's preview-hosting line: `preview.serve(kind, target)`, then `preview.stop` and `preview.list`."""
 
 
 def _catalogue() -> dict[str, Any]:
@@ -73,7 +71,7 @@ def _catalogue() -> dict[str, Any]:
                 "phase": 4,
                 "status": "planned",
                 "scope": "baseline",
-                "source": {"kind": "plan", "ref": "docs/design-plan.md:583"},
+                "source": {"kind": "plan", "ref": "docs/design-plan.md#12-build-api-d7"},
                 "owner": ["providers/kernel-cadquery"],
                 "prototype": ["skills/cad-model/scripts/cad_model.py"],
                 "depends_on": ["jobs"],
@@ -195,6 +193,22 @@ def test_a_pointer_anchor_resolves_as_github_renders_it(
     assert (pointer_problem(tmp_path, f"page.md#{anchor}") is None) is resolves
 
 
+def test_a_line_pointer_still_resolves_after_its_file_is_shortened(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text("".join(f"line {n}\n" for n in range(1, 11)), encoding="utf-8")
+    assert pointer_problem(tmp_path, "page.md:10") is None
+    page.write_text("line 1\n", encoding="utf-8")
+    assert pointer_problem(tmp_path, "page.md:10") is None
+    assert pointer_problem(tmp_path, "gone.md:10") == "gone.md:10: no file gone.md"
+
+
+@pytest.mark.parametrize("ref", ["docs/design-plan.md#12-build-api-d7", "docs/design-plan.md:1"])
+def test_a_planned_capability_may_cite_a_heading_anchor_or_a_line(ref: str) -> None:
+    data = _catalogue()
+    data["capabilities"][1]["source"]["ref"] = ref
+    assert _problems(data) == []
+
+
 def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_path: Path) -> None:
     data = _catalogue()
     data["capabilities"][0]["mcp"] = _surface(baseline=[])
@@ -244,26 +258,8 @@ def test_a_name_that_does_not_resolve_is_reported(change: Any, message: str) -> 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (
-            lambda d: d["capabilities"][0].update(evidence=["docs/design-plan.md:99999"]),
-            "docs/design-plan.md has",
-        ),
         (lambda d: d["capabilities"][0].update(evidence=["docs/nowhere.md"]), "no file docs/nowhere.md"),
         (lambda d: d["capabilities"][0].update(evidence=["../outside.md"]), "stays inside the repository"),
-        (
-            lambda d: d["tools"][1]["source"].update(ref="docs/design-plan.md:9"),
-            "docs/design-plan.md:9 doesn't name jobs.status",
-        ),
-        (
-            lambda d: d["tools"][1]["source"].update(kind="design", ref="docs/design-plan.md:9"),
-            "docs/design-plan.md:9 doesn't name jobs.status",
-        ),
-        (
-            lambda d: d["tools"][1].update(
-                name="unrelated.list", source={"kind": "plan", "ref": PREVIEW_LINE}
-            ),
-            f"{PREVIEW_LINE} doesn't name unrelated.list",
-        ),
         (
             lambda d: d["capabilities"][0].update(contracts=["jobs/job.schema.json#/$defs/Nothing"]),
             "has no $defs/Nothing",
@@ -423,7 +419,7 @@ def test_a_retired_gate_or_envelope_value_is_a_schema_violation(
     [
         (
             lambda d: d["capabilities"][1]["source"].update(ref="docs/design-plan.md"),
-            "capability build is planned, and its source docs/design-plan.md needs a path:LINE",
+            "capability build is planned, and its source docs/design-plan.md needs a path:LINE or a path#anchor",
         ),
         (
             lambda d: d["prototype_commands"][0].update(replaced_without_tool="internal", note="x"),
@@ -844,7 +840,8 @@ def test_the_committed_catalogue_lists_version_verify_with_its_contract() -> Non
         "version/verify.schema.json",
         "version/verify.schema.json#/$defs/VersionVerifyPayload",
     )
-    assert tool["source"] == {"kind": "contract", "ref": "contracts/version/verify.tsp:17"}
+    assert tool["source"]["kind"] == "contract"
+    assert tool["source"]["ref"].startswith("contracts/version/verify.tsp")
 
 
 def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:

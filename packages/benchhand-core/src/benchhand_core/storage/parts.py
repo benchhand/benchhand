@@ -26,10 +26,13 @@ The read refuses with `PartsRefusedError`, which carries the findings, and no pa
   a `files` key (`version.file_changed`);
 - a listed output is missing or changed, or a verification finding names the manifest or no path (the findings of
   `verify_bundle_hashing`), or the manifest verified isn't the one read (`version.file_changed`);
-- a named `pn` isn't a part of the version (`version.part_unknown`).
+- a named `pn` isn't a part of the version (`version.part_unknown`);
+- the manifest read for the payload isn't the one the collision check read for its label (`version.file_changed`),
+  so a checkout between the two reads can't give parts the label's claim doesn't cover.
 
 `files_read` maps each project-relative file the read took in to its sha256 (FR-051): the manifest, each file the
-verification hashed, and each claim file and version manifest the collision check read.
+verification hashed, and each claim file and version manifest the collision check read. A refusal carries the files
+read before it as its own `files_read`, so a refused call is stamped with the files that established the refusal.
 """
 
 from __future__ import annotations
@@ -63,11 +66,13 @@ _LEGACY_VERSIONS = "hw/versions"
 
 
 class PartsRefusedError(Exception):
-    """`version.parts` refused: `findings` name why and the next action."""
+    """`version.parts` refused: `findings` name why and the next action, and `files_read` the files read before
+    the refusal, by project-relative path, with their sha256."""
 
     def __init__(self, *findings: Finding) -> None:
         super().__init__(findings[0].message)
         self.findings = findings
+        self.files_read: dict[str, str] = {}
 
 
 @dataclass(frozen=True)
@@ -207,27 +212,42 @@ class _Version:
     digest: str
 
 
-def _collided(layout: ProjectLayout, label: str) -> dict[str, str]:
-    """The files the collision check read; a collision of `label` refuses the read."""
+def _collided(layout: ProjectLayout, label: str, reads: dict[str, str]) -> None:
+    """Add the files the collision check read to `reads`; a collision of `label` refuses the read."""
     check = check_label_collisions_reading(layout)
+    reads.update(check.reads)
     if found := [finding for finding in check.findings if finding.subject == label]:
         raise PartsRefusedError(*found)
-    return check.reads
+
+
+def _checked(label: str, located: _Located, digest: str, reads: dict[str, str]) -> None:
+    """Refuse a sealed version whose manifest, as read for the payload with the sha256 `digest`, isn't the one the
+    collision check read for its label: its claim was checked against those bytes only. Then the manifest is in
+    `reads`. A prototype version has no claim."""
+    path = f"{located.path}/{MANIFEST}"
+    if not located.prototype and reads.get(path) != digest:
+        raise _unreadable(label, located.path, "changed while it was read")
+    reads[path] = digest
 
 
 def _verified(
-    layout: ProjectLayout, read: _Version, keys: set[str], choice: SealedBinaries | None
-) -> tuple[set[str], dict[str, str]]:
-    """The keys of `keys` whose bytes this clone doesn't hold, and each file the verification hashed. Nothing is
-    verified, and nothing hashed, when `keys` is empty. The read refuses on any finding that names no path or the
-    manifest, on an output that is missing or changed, and when the manifest that was verified isn't the manifest
-    that was read."""
+    layout: ProjectLayout,
+    read: _Version,
+    keys: set[str],
+    choice: SealedBinaries | None,
+    reads: dict[str, str],
+) -> set[str]:
+    """The keys of `keys` whose bytes this clone doesn't hold; each file the verification hashed is added to
+    `reads`. Nothing is verified, and nothing hashed, when `keys` is empty. The read refuses on any finding that
+    names no path or the manifest, on an output that is missing or changed, and when the manifest that was verified
+    isn't the manifest that was read."""
     if not keys:
-        return set(), {}
+        return set()
     version = read.located
     manifest_path = f"{version.path}/{MANIFEST}"
     wanted = {f"{version.path}/{key}": key for key in keys}
     verified = verify_bundle_hashing(layout, version.path, choice)
+    reads.update({path: sha256 for path, sha256 in verified.hashed.items() if path != manifest_path})
     absent: set[str] = set()
     refused: list[Finding] = []
     for finding in verified.findings:
@@ -241,7 +261,7 @@ def _verified(
         refused.append(_unreadable(read.label, version.path, "changed while it was read").findings[0])
     if refused:
         raise PartsRefusedError(*refused)
-    return absent, verified.hashed
+    return absent
 
 
 def _selected(
@@ -303,14 +323,30 @@ def read_version_parts(
     """The parts of the sealed version `version`, the latest when it is None, or of the one part `pn`, under the
     storage choice `sealed_binaries` (`None` is the default, `ignored`). Nothing is written. A refusal raises
     `PartsRefusedError`; the module docstring lists them."""
+    reads: dict[str, str] = {}
+    try:
+        return _read(layout, version, pn, sealed_binaries, reads)
+    except PartsRefusedError as refused:
+        refused.files_read = dict(reads)
+        raise
+
+
+def _read(
+    layout: ProjectLayout,
+    version: str | None,
+    pn: str | None,
+    sealed_binaries: SealedBinaries | None,
+    reads: dict[str, str],
+) -> VersionParts:
+    """`read_version_parts`, each file read added to `reads` as it is read."""
     label = version or _latest_label(layout)
-    reads = _collided(layout, label)
+    _collided(layout, label, reads)
     located = _locate(layout, label)
+    digest = hashlib.sha256(located.raw).hexdigest()
+    _checked(label, located, digest, reads)
     manifest = _manifest(label, located)
+    read = _Version(label, located, manifest, digest)
     shown = _selected(label, _part_outputs(label, located, manifest), manifest, pn)
     keys = {key for kept in shown[0].values() for key in kept} | set(shown[1] or ())
-    digest = hashlib.sha256(located.raw).hexdigest()
-    read = _Version(label, located, manifest, digest)
-    absent, hashed = _verified(layout, read, keys, sealed_binaries)
-    payload = _payload(read, shown, absent)
-    return VersionParts(payload, {**reads, f"{located.path}/{MANIFEST}": digest, **hashed})
+    absent = _verified(layout, read, keys, sealed_binaries, reads)
+    return VersionParts(_payload(read, shown, absent), dict(reads))

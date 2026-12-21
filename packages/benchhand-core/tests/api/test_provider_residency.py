@@ -23,6 +23,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import benchhand_core.jobs.process as process_module
@@ -760,15 +761,22 @@ def test_residency_close_kills_the_group_of_a_supervisor_that_stalls_before_it_r
 def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_included(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The close's one deadline is read off a clock the test holds: the kill of the start takes all of it, so the
+    wait for the start that never ends is given what is left, which is nothing. The test asserts the time each
+    step is given, not how long the close took."""
     monkeypatch.setattr(residency_module, "CLOSE_JOIN_SECONDS", 1.5)
+    now = [100.0]
+    monkeypatch.setattr(residency_module, "time", SimpleNamespace(monotonic=lambda: now[0]))
     stuck = threading.Event()
+    kill_given: list[float | None] = []
 
     class SlowKill:
         def signal_kill(self) -> None:
             pass
 
-        def kill(self, timeout: float | None = None) -> int:  # noqa: ARG002 - the Cancellation signature
-            time.sleep(1.5)  # a supervisor slow to die: the kill uses up the deadline
+        def kill(self, timeout: float | None = None) -> int:
+            kill_given.append(timeout)
+            now[0] += 1.5  # a supervisor slow to die: the kill uses up the deadline
             return -9
 
     def start(
@@ -779,16 +787,21 @@ def test_residency_one_deadline_bounds_the_whole_close_the_kill_of_a_start_inclu
         return host_failure(PROVIDER_SPAWN_FAILED, "the start was ended by the test")
 
     managed = ManagedProvider(manifest(resident=True), start)
+    wait_given: list[float | None] = []
+    waited_for = managed._changed.wait_for  # noqa: SLF001
+    monkeypatch.setattr(
+        managed._changed,  # noqa: SLF001
+        "wait_for",
+        lambda predicate, timeout=None: (wait_given.append(timeout), waited_for(predicate, timeout))[1],
+    )
     taker = in_thread(managed.lease)
     assert wait_until(lambda: managed._spawned is not None, WAIT_SECONDS)  # noqa: SLF001 - the start is under way
-    began = time.monotonic()
     managed.close()
-    elapsed = time.monotonic() - began
     stuck.set()
     taker.join(WAIT_SECONDS)
-    assert elapsed < 2.4, (
-        f"close() took {elapsed:.1f} s: the kill and the wait for the start each had a deadline"
-    )
+    assert kill_given == [1.5]  # the kill is given the whole deadline
+    assert wait_given == [0.0, 0.0]  # the waits for the start and for the stops are given none of it
+    assert managed._closed is True  # noqa: SLF001
 
 
 def test_residency_a_close_that_a_queued_calls_callback_runs_doesnt_hold_off_the_stop_it_is_part_of(

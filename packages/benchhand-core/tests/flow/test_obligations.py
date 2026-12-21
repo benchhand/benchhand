@@ -726,6 +726,7 @@ def _validate(name: str, status: str | None, *outcomes: ResultOutcome | str) -> 
         complete=True,
         rows=tuple(_row(o) for o in outcomes),
         kind="validate",
+        check="validate",
         result=status,
     )
 

@@ -191,6 +191,11 @@ class Provider:
         self._highest_id = 0
         """The highest request id received: ids count up and are never reused on a connection (section 8)."""
         self._lock = threading.Lock()
+        self._exiting = False
+        """Set once the provider begins to exit, at ``exit``, end of input or a framing error. No frame is queued
+        from then on: a hook that answers while the at-exit functions run sends nothing, and the host fails its
+        request with ``provider-exited`` (spec 010 FR-023). Frames queued before then remain eligible to be written; the
+        exit doesn't wait to drain them."""
         self._writer: _Writer | None = None
         self._dropped_methods: set[str] = set()
         self._at_exit: list[Callable[[], None]] = []
@@ -238,7 +243,8 @@ class Provider:
         Functions run in the order registered, on a thread of their own, and together have ``AT_EXIT_SECONDS``:
         the provider then exits without waiting for the rest, as the host kills its process group 2 s after
         ``exit`` (FR-022). One that raises anything, ``SystemExit`` included, is logged to standard error and the
-        next runs; the exit status stays the protocol's."""
+        next runs; the exit status stays the protocol's. A hook that answers once the exit has begun sends no reply,
+        and the host fails its request with ``provider-exited`` (FR-023)."""
         self._at_exit.append(fn)
         return fn
 
@@ -306,6 +312,8 @@ class Provider:
         while True:
             status = self._step(stdin)
             if status is not None:
+                with self._lock:
+                    self._exiting = True
                 return status
 
     def _digest_code(self) -> str | None:
@@ -647,8 +655,15 @@ class Provider:
         return body, problem is None
 
     def _put(self, frame: _Frame) -> None:
+        """Queue ``frame``, unless the exit has begun; the caller holds the runtime's lock. A reply dropped then
+        leaves its request unanswered, and settled, so a pending ``shutdown`` doesn't wait for it."""
         assert self._writer is not None
-        self._writer.put(frame)
+        if not self._exiting:
+            self._writer.put(frame)
+        elif frame.call is not None:
+            log.info("the provider is exiting: request %s gets no reply", frame.call.request_id)
+            self._calls.pop(frame.call.request_id, None)
+            frame.call.settled.set()
 
 
 def _common_version(init: InitializeParams) -> int:

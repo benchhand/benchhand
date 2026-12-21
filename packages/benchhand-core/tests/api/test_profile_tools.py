@@ -461,6 +461,15 @@ def test_project_record_profile_answers_ok_with_the_decision_and_each_asked_entr
     assert check_profile(lamp_arm) == []
 
 
+def test_project_record_profile_lists_the_new_decision_in_the_decision_index(lamp_arm: Path) -> None:
+    result = call(lamp_arm, RECORD, {**recorded_input(), "decision": "DR-042"})
+
+    assert result.status is EnvelopeStatus.ok, [found.message for found in result.findings]
+    index = (lamp_arm / "design/decisions/index.md").read_text(encoding="utf-8")
+    rows = [line for line in index.splitlines() if line.startswith("| [DR-042]")]
+    assert [row.split(" | ")[0:3:2] for row in rows] == [["| [DR-042](DR-042-flow-profile.md)", "accepted"]]
+
+
 def test_a_recording_that_conflicts_with_the_record_is_written_and_the_check_reports_the_conflict(
     lamp_arm: Path,
 ) -> None:

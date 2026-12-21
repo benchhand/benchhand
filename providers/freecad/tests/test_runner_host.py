@@ -19,6 +19,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.providers import residency
+from benchhand_core.providers.connection import Connection
+from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
 from freecad_stand_in import (
     NAME,
     WAIT,
@@ -185,30 +188,75 @@ def test_cancel_leaves_sibling_running(world: World) -> None:
     assert survived.result["output"]["sibling"] == pid
 
 
-@pytest.mark.skip(
-    reason="flaky under load: quarantined by bhn-ut22q until PR #828, the deterministic fix, lands"
-)
-def test_cancel_after_admission_wait(make_world: Callable[..., World]) -> None:
-    """Two calls hold both slots for 3 s; a third waits for admission, then runs a job that never ends. The host
-    cancels it at its own 6 s deadline, counted from the call, not from its admission, and the runner answers
-    ``request-cancelled`` only once the job's group is gone."""
+class ManualClock:
+    """A monotonic clock that moves only when the test moves it, for the host's deadline timers."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.deadlines: Deadlines | None = None
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        assert self.deadlines is not None
+        self.now += seconds
+        self.deadlines.wake()
+
+
+def test_cancel_after_admission_wait(
+    make_world: Callable[..., World], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two calls hold both slots; a third waits for admission, then runs a job that never ends. The host cancels
+    it at its own 6 s deadline, counted from the call, not from its admission, and the runner answers
+    ``request-cancelled`` only once the job's group is gone.
+
+    The host's deadline timers run on a clock the test moves: the third job's start, however slow the machine,
+    happens at the admission time the test chose, so the 3 s before the deadline can't run out before the job runs."""
+    clock = ManualClock()
+
+    def timers(policy: DeadlinePolicy) -> Deadlines:
+        clock.deadlines = Deadlines(policy, clock=clock)
+        return clock.deadlines
+
+    monkeypatch.setattr(residency, "Deadlines", timers)
+    sent: list[str | None] = []  # the outDir of each hook request the host sends, as it sends it
+    send_request = Connection._send_request  # noqa: SLF001 - the host's send path, observed
+
+    def record(connection: Connection, waiter: Any, *rest: Any) -> None:
+        sent.append(waiter.out_dir)
+        send_request(connection, waiter, *rest)
+
+    monkeypatch.setattr(Connection, "_send_request", record)
     world = make_world(timeouts={"cad-app/assembly": 6})
     lease = world.lease()
-    holders = [call(world, lease, "sleep", seconds=3)[0] for _ in range(2)]
-    began = time.monotonic()
-    waiting, waiting_dir = call(world, lease, "slow", "cad-app/assembly")
+    release = world.project / "release"
+    started = [world.project / f"held-{number}" for number in range(2)]
+    holders = [call(world, lease, "hold", release=str(release), started=str(each))[0] for each in started]
+    for each in started:
+        wait_until(
+            each.exists, f"the job that holds {each.name} to start"
+        )  # both slots are taken by running jobs
+    waiting, waiting_dir = call(world, lease, "slow", "cad-app/assembly")  # called at 0 s, due at 6 s
 
-    pid = job_pid(waiting_dir)
-    admitted = time.monotonic() - began
+    # The call has returned, so a host that sent at once would have sent by now: the third waits, unsent.
+    assert str(waiting_dir) not in sent
+    clock.advance(3)
+    assert str(waiting_dir) not in sent  # still queued at 3 s
+    assert not (waiting_dir / "pid.txt").exists()  # it waits for a slot: nothing of it has started
+    release.touch()
+    pid = job_pid(waiting_dir)  # admitted at 3 s
+    assert str(waiting_dir) in sent  # the host sent it once a slot freed (the observation sees the real send)
+    assert [holder.result(WAIT).coverage for holder in holders] == ["pass", "pass"]
+    clock.advance(2.9)
+    with pytest.raises(TimeoutError):  # at 5.9 s the deadline from the call hasn't passed
+        waiting.result(0.5)
+    clock.advance(0.2)  # 6.1 s: past the deadline from the call; one counted from the admission is due at 9 s
     outcome = waiting.result(WAIT)
-    answered = time.monotonic() - began
 
-    assert admitted >= 2.5  # it waited for a slot
     assert outcome.failure is not None
     assert outcome.failure.diagnostic == "request-cancelled"
     assert not is_alive(pid)
-    assert 6 <= answered < 8.5  # a fresh full timeout from its admission would end past 9 s
-    assert [holder.result(WAIT).coverage for holder in holders] == ["pass", "pass"]
 
 
 # ---- the job's environment and output (FR-067) ------------------------------------------------------------------

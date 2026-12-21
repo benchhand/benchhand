@@ -354,7 +354,8 @@ A user runs `benchhand mcp --http` for one server that several clients share. Cl
 - **SC-001**: In the conformance run, the `mcp` view equals the expected Phase 3 inventory, and 100% of the calls to its tools give their expected outcome of FR-044, with an envelope that validates against the tool's output schema, an audit entry and a stamp. 0 calls give a protocol error or `tool.not_built`.
 - **SC-002**: The tool list equals the registry's `mcp` view in 100% of runs: 0 `admin` tools listed, 0 tools missing, and every listed schema structurally equal to its parsed bundled schema.
 - **SC-003**: 100% of server starts with a body lacking a descriptor exit non-zero and list no tool.
-- **SC-004**: With warm caches on the CI runner, the server answers `initialize` within 3 s of process start in 95% of 20 runs (estimate, to be measured). With a synthetic warm-up held open, `initialize` and a call that needs no provider both finish before it is released.
+- **SC-004**: The server's `initialize` doesn't wait for provider warm-up or environment builds. With a synthetic warm-up held open, `initialize` and a call that needs no provider both finish before it is released.
+  *Amended 2026-12-20 (bhn-i4rs0).* The earlier text added "within 3 s of process start in 95% of 20 runs". No wall-clock budget is asserted: the held-open warm-up shows the cause.
 - **SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.
 - **SC-006**: Over the conformance run, stdout holds 0 bytes that aren't protocol messages.
 - **SC-007**: Removed (ADR-0026).

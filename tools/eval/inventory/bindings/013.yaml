@@ -579,7 +579,7 @@
 
 - id: S013-FR-030
   kind: cited
-  test: packages/benchhand-core/tests/record/impact/test_sides.py::test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written
+  test: packages/benchhand-core/tests/record/impact/test_compare.py::test_a_material_change_since_a_built_version_is_reported_and_nothing_is_written
   bound_sha256: b5680c00ff4428c89ac12a4128e8761adf120dbe1a876bd6e88c73c97f6d3663
 
 - id: S013-FR-031

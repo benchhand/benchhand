@@ -308,7 +308,7 @@ class ProviderManifestCheck(_Provider):
             return [self._runnable(runnable, [each.source for each in entries])]
         unselected = next((each for each in entries if each.authorization == "unselected"), None)
         if unselected is not None:
-            return [self._unselected()]
+            return [self._unselected(unselected)]
         return [self._refused(entries)]
 
     def _runnable(self, entry: ProviderInspection, sources: Sequence[Source]) -> DoctorCheck:
@@ -320,9 +320,7 @@ class ProviderManifestCheck(_Provider):
         facts = [
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
-            DoctorFact(name="kinds", value=", ".join(entry.kinds)),
-            DoctorFact(name="hooks", value=", ".join(entry.hooks) or "none"),
-            DoctorFact(name="needs", value=_needs_of(entry)),
+            *_declared_facts(entry),
             *_manifest_facts(findings, entry.label, self._places, collision),
         ]
         if not findings:
@@ -330,11 +328,12 @@ class ProviderManifestCheck(_Provider):
         status = CheckStatus.fail if findings[0].severity is Severity.error else CheckStatus.warn
         return self._check(status, fix=findings[0].action or _MANIFEST_FIX, facts=facts)
 
-    def _unselected(self) -> DoctorCheck:
+    def _unselected(self, entry: ProviderInspection) -> DoctorCheck:
         return self._check(
             CheckStatus.skip,
             reason="providers.select doesn't name the provider, so it stays inert.",
             fix=select_fix(self._name),
+            facts=_declared_facts(entry),
         )
 
     def _refused(self, entries: list[ProviderInspection]) -> DoctorCheck:
@@ -491,6 +490,15 @@ class ProviderEnvironmentCheck(_Provider):
             facts=facts,
             warm=warm,
         )
+
+
+def _declared_facts(entry: ProviderInspection) -> list[DoctorFact]:
+    """What the manifest declares, shown whether or not the provider is selected (FR-045)."""
+    return [
+        DoctorFact(name="kinds", value=", ".join(entry.kinds)),
+        DoctorFact(name="hooks", value=", ".join(entry.hooks) or "none"),
+        DoctorFact(name="needs", value=_needs_of(entry)),
+    ]
 
 
 def _needs_of(entry: ProviderInspection) -> str:

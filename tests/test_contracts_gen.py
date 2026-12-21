@@ -1158,6 +1158,7 @@ def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) 
 
 @needs_node
 @needs_buf
+@pytest.mark.timeout(300)  # recorded 111 s in a full run
 def test_generation_validates_fresh_schemas_without_the_packaged_ones(
     contracts_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1175,6 +1176,7 @@ def test_generation_validates_fresh_schemas_without_the_packaged_ones(
 
 @needs_node
 @needs_buf
+@pytest.mark.timeout(400)  # recorded 164 s in a full run
 def test_generation_is_deterministic_and_drift_is_reported(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)

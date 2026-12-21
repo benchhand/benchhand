@@ -270,9 +270,9 @@ class SupervisedProcess:
         self._close_status()
         return True
 
-    def settled(self) -> bool:
-        """Whether the command's outcome is decided: once it exited."""
-        return self.exited()
+    def accept_cancel(self) -> bool:
+        """Accept a cancel while the command runs: its outcome is decided only once it exited."""
+        return not self.exited()
 
     def wait(self, timeout: float) -> int:
         """Wait up to `timeout` seconds for the supervisor to end, and reap it. Returns the command's exit status.

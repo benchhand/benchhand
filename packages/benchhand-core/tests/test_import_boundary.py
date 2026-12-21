@@ -265,32 +265,31 @@ def core_module_importing(tmp_path: Path, statement: str) -> Path:
     return folder
 
 
-@pytest.mark.parametrize(
-    ("statement", "expected"),
-    [
-        ("import OCP", ["OCP: a CAD kernel or FreeCAD"]),
-        ("import build123d", ["build123d: a CAD kernel or FreeCAD"]),
-        ("import cadquery", ["cadquery: a CAD kernel or FreeCAD"]),
-        ("import FreeCAD", ["FreeCAD: a CAD kernel or FreeCAD"]),
-        ("import gmsh", ["gmsh: a CAD kernel or FreeCAD"]),
-        ("import env_stand_in", ["env_stand_in: loaded from a provider environment"]),
-        ("import prebuilt_stand_in", ["prebuilt_stand_in: loaded from a provider environment"]),
-        ("import benchhand_kernel_stand_in", ["benchhand_kernel_stand_in: a built-in provider's package"]),
-        ("import benchhand_kernel", ["benchhand_kernel: a built-in provider's package"]),
-        (
-            "from benchhand_provider import Provider",
-            [
-                "benchhand_provider.cli: the provider runtime, not a module the host shares",
-                "benchhand_provider.context: the provider runtime, not a module the host shares",
-                "benchhand_provider.digest: the provider runtime, not a module the host shares",
-                "benchhand_provider.provider: the provider runtime, not a module the host shares",
-            ],
-        ),
-    ],
-)
-def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(
-    tmp_path: Path, statement: str, expected: list[str]
-) -> None:
+FORBIDDEN_IMPORTS: list[tuple[str, list[str]]] = [
+    ("import OCP", ["OCP: a CAD kernel or FreeCAD"]),
+    ("import build123d", ["build123d: a CAD kernel or FreeCAD"]),
+    ("import cadquery", ["cadquery: a CAD kernel or FreeCAD"]),
+    ("import FreeCAD", ["FreeCAD: a CAD kernel or FreeCAD"]),
+    ("import gmsh", ["gmsh: a CAD kernel or FreeCAD"]),
+    ("import env_stand_in", ["env_stand_in: loaded from a provider environment"]),
+    ("import prebuilt_stand_in", ["prebuilt_stand_in: loaded from a provider environment"]),
+    ("import benchhand_kernel_stand_in", ["benchhand_kernel_stand_in: a built-in provider's package"]),
+    ("import benchhand_kernel", ["benchhand_kernel: a built-in provider's package"]),
+    (
+        "from benchhand_provider import Provider",
+        [
+            "benchhand_provider.cli: the provider runtime, not a module the host shares",
+            "benchhand_provider.context: the provider runtime, not a module the host shares",
+            "benchhand_provider.digest: the provider runtime, not a module the host shares",
+            "benchhand_provider.provider: the provider runtime, not a module the host shares",
+        ],
+    ),
+]
+
+
+def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(tmp_path: Path) -> None:
+    """One probe imports every core module with one extra core module per row of ``FORBIDDEN_IMPORTS``, each of
+    whose imports the boundary must catch: the rows name distinct modules, so the findings are the rows' together."""
     site = tmp_path / "site"
     for name in ("OCP", "build123d", "cadquery", "FreeCAD", "gmsh", "benchhand_kernel_stand_in"):
         stand_in(site, name)
@@ -326,8 +325,15 @@ def test_a_core_module_that_imports_a_forbidden_module_fails_the_boundary(
             ]
         ),
     }
-    loaded = import_core(environ, core_module_importing(tmp_path, statement))
-    assert "benchhand_core._boundary_probe" in loaded
+    probes = tmp_path / "core-extra"
+    probes.mkdir()
+    for index, (statement, _expected) in enumerate(FORBIDDEN_IMPORTS):
+        (probes / f"_boundary_probe_{index}.py").write_text(f"{statement}\n", encoding="utf-8")
+    loaded = import_core(environ, probes)
+    assert {f"benchhand_core._boundary_probe_{index}" for index in range(len(FORBIDDEN_IMPORTS))} <= set(
+        loaded
+    )
+    expected = sorted(problem for _statement, problems in FORBIDDEN_IMPORTS for problem in problems)
     assert loaded_violations(loaded, forbidden_tops(builtin_root), environment_roots(environ)) == expected
 
 
