@@ -232,13 +232,13 @@ Each entry states what was decided, why, and what else was weighed. The plan has
 
 ## R21. The import boundary
 
-- **Decision**: `packages/benchhand-core/tests/test_import_boundary.py` does two things:
-  - it imports every `benchhand_core` module in a fresh interpreter, and fails if `sys.modules` then holds `OCP`, `cadquery`, `build123d`, `FreeCAD`, `FreeCADGui`, `Part`, `gmsh` or any top-level module of a built-in provider's package;
-  - it parses every `benchhand_core` source file, and fails on a static import of those names.
+- **Decision** (amended by bead `bhn-nwazt`, owner decision 2026-12-20): two checks hold the boundary.
+  - `packages/benchhand-core/tests/test_import_boundary.py` imports every `benchhand_core` module in a fresh interpreter, and fails if `sys.modules` then holds `OCP`, `cadquery`, `build123d`, `FreeCAD`, `FreeCADGui`, `Part`, `gmsh`, any top-level module of a built-in provider's package, any module of `benchhand_provider` the host doesn't share, or a module from a provider environment.
+  - The import-linter contracts in `[tool.importlinter]` (`pyproject.toml`), run by `just import-lint` and so by `just check`, fail on a static import of those names from `benchhand_core`. They also keep the packages in their layers and stop the command line reaching a tool body except through the gate (spec 011 FR-022).
 
-  `benchhand_provider` is allowed.
-- **Rationale**: FR-040 and constitution III. The spec 011 plan's lead gap asks for the same kind of guard for its chain.
-- **Alternatives**: import-linter. It isn't in the workspace, and one test does the job.
+  `benchhand_core` may import `benchhand_provider.contract`, `framing` and `errors`, and the conformance kit.
+- **Rationale**: FR-040 and constitution III. The runtime probe sees what a static graph can't (a lazy attribute such as `from benchhand_provider import Provider`, or a module found on a provider environment's path). The contracts see an import in a branch the probe never runs.
+- **Alternatives**: a hand-written `ast` walker. It was the first design (one test did the job); the contracts replace it, rule by rule.
 
 ## R22. No feature flag
 

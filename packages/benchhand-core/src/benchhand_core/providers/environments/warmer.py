@@ -52,7 +52,7 @@ from benchhand_core.providers.environments.builder import (
     WarmState,
 )
 from benchhand_core.providers.environments.key import EnvironmentKey, PinnedFileRef
-from benchhand_core.providers.environments.store import Availability, locate_environment
+from benchhand_core.providers.environments.store import Availability, RootRecord, locate_environment
 
 log = logging.getLogger("benchhand.providers")
 
@@ -129,14 +129,15 @@ class _Lease:
 
 @dataclass(frozen=True)
 class _Outcome:
-    """How a provider's last job ended: its key, pinned files and the folders its build makes when known, and its
-    failure."""
+    """How a provider's last job ended: its key, pinned files, and the folders and root records its build makes when
+    known, and its failure."""
 
     warm_up: WarmState
     key: EnvironmentKey | None
     failure: ProviderFailure | None = None
     files: tuple[PinnedFileRef, ...] = ()
     layout: tuple[str, ...] = ()
+    records: tuple[RootRecord, ...] = ()
 
 
 def _closed_failure() -> EnvironmentBuildFailure:
@@ -466,10 +467,11 @@ class EnvironmentWarmer:
         key = None if resolved is None else resolved.key
         files = () if resolved is None else resolved.file_refs()
         layout = () if resolved is None else resolved.layout
+        records = () if resolved is None else resolved.records
         for name in job.providers:
             if self._by_provider.get(name) is job:
                 del self._by_provider[name]
-            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files, layout)
+            self._outcomes[name] = _Outcome(_state_of(failure), key, failure, files, layout, records)
         self._changed.notify_all()
 
     def _spawn(self, target: Callable[..., None], args: tuple[object, ...], name: str) -> None:
@@ -505,7 +507,11 @@ class EnvironmentWarmer:
         if outcome.key is None:
             return "unavailable"
         ready = locate_environment(
-            outcome.key, outcome.files, cache=self._builder.cache, layout=outcome.layout
+            outcome.key,
+            outcome.files,
+            cache=self._builder.cache,
+            layout=outcome.layout,
+            records=outcome.records,
         ).found
         return "unavailable" if ready is None else ready.availability
 
