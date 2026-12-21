@@ -1414,9 +1414,12 @@ class TestCompileBounds:
         )
         select(monkeypatch, fake_tool(project.root.parent / "tool", stall))
         bound_seconds = celcompile.COMPILE_TIMEOUT_SECONDS
-        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5 if kind == "output" else 0.5)
         wait = celcompile._wait  # noqa: SLF001
-        monkeypatch.setattr(celcompile, "_wait", _timed_from_the_marker(wait, pidfile))
+        if kind == "timeout":
+            bound_the_compile_after(monkeypatch, pidfile)  # the stand-in's version run keeps its own bound
+        else:
+            monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5)
+            monkeypatch.setattr(celcompile, "_wait", _timed_from_the_marker(wait, pidfile))
 
         found = only(refused_load(host, project))
 
@@ -1429,7 +1432,7 @@ class TestCompileBounds:
             time.sleep(0.05)
         assert not _alive(grandchild)  # the child's process group is killed with it
         monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", bound_seconds)
-        monkeypatch.setattr(celcompile, "_wait", wait)
+        monkeypatch.setattr(celcompile, "_wait", wait)  # the real tool's compile has the whole bound again
         select(monkeypatch, celcheck)
         compiler = CountingCompiler()
         load_bundle(host, project.source, compiler=compiler)
