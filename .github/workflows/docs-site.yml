@@ -83,7 +83,10 @@ jobs:
         working-directory: ui
       # Regenerates the schemas, models, types, fixtures and docs/contract/generated, and fails
       # when any of them differs from the commit, so the site never builds from stale generated docs.
+      # A pull request skips it: `lint` in ci.yml runs the same drift check (`just contracts-check`) on every pull
+      # request, so this job would regenerate the whole tree a second time (about 30 s of 4 runs, bead grp-tmu.40.1).
       - name: Contracts match the commit
+        if: github.event_name != 'pull_request'
         run: just contracts-drift
       - run: pnpm install --frozen-lockfile
         working-directory: site
