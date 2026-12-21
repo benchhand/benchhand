@@ -49,10 +49,10 @@ from pathlib import Path
 root, plan = Path(sys.argv[1]), json.loads(sys.argv[2])
 name = plan["crash"]
 
-def crashing(real, at=1):
+def crashing(real):
     def crashed(*args, **kwargs):
         found = real(*args, **kwargs)
-        shown = os.path.basename(str(args[at]))
+        shown = os.path.basename(str(args[1]))
         if shown.startswith(name) if name.endswith("-") else shown == name:
             os._exit(17)
         return found
@@ -62,7 +62,7 @@ os.rename, os.replace, os.link = crashing(os.rename), crashing(os.replace), cras
 """
 """The head of a writer script that is killed by `os._exit` right after its first `os.rename`, `os.replace` or
 `os.link` onto the name `plan["crash"]` (a name ending in `-` is a prefix). It sets `root` and `plan` from its
-arguments; `crashing(real, at=0)` hooks another call, one that names its file in its first argument."""
+arguments."""
 
 _CRASHER = (
     CRASH_HOOK
