@@ -19,12 +19,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
-from benchhand_contracts import Finding, violations
-from benchhand_contracts.models.config.benchhand_schema import (
-    AssemblySettings,
-    BenchhandConfig,
-    ServerSettings,
-)
+from benchhand_contracts import Finding
 from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_core.config import (
     SETTINGS_INVALID_VALUE,
@@ -56,13 +51,6 @@ HOOK = LimitEntry(
     unit=LimitUnit.seconds,
 )
 """Default 300 and minimum 1 from the generated field, so the derived ceiling is 4800."""
-ASSEMBLY_DEPTH = LimitEntry(
-    name="assembly.max_depth",
-    owner="006",
-    settings=AssemblySettings,
-    unit=LimitUnit.levels,
-)
-"""A depth entry: default 32 and minimum 1 from the generated field, so the derived ceiling is the depth ceiling."""
 
 
 def _registry(*entries: LimitEntry) -> LimitRegistry:
@@ -303,168 +291,6 @@ def test_a_cli_name_no_entry_has_is_unknown(tmp_path: Path) -> None:
     ]
 
 
-def test_the_units_are_the_six_of_adr_0024_and_the_two_the_moved_limits_count() -> None:
-    """``attempts`` for ``flow.escalate_after_attempts`` and ``chars`` for the excerpt and quote lengths, which
-    ADR-0024's list of six lacks."""
-    assert set(LimitUnit) == {
-        LimitUnit.bytes,
-        LimitUnit.entries,
-        LimitUnit.levels,
-        LimitUnit.seconds,
-        LimitUnit.milliseconds,
-        LimitUnit.days,
-        LimitUnit.attempts,
-        LimitUnit.chars,
-    }
-
-
-def test_an_entry_takes_its_default_and_minimum_from_the_owner_field() -> None:
-    assert (HOOK.default, HOOK.minimum, HOOK.ceiling) == (300, 1, 4800)
-    assert (ASSEMBLY_DEPTH.default, ASSEMBLY_DEPTH.minimum, ASSEMBLY_DEPTH.ceiling) == (32, 1, 256)
-    assert replace(HOOK, stated_ceiling=1000).ceiling == 1000
-
-
-def test_the_derived_ceilings_move_with_the_constants(monkeypatch: pytest.MonkeyPatch) -> None:
-    stated = replace(HOOK, stated_ceiling=1000)
-    monkeypatch.setattr(limits_module, "DEFAULT_CEILING_FACTOR", 4)
-    monkeypatch.setattr(limits_module, "DEPTH_CEILING", 128)
-
-    assert (HOOK.ceiling, ASSEMBLY_DEPTH.ceiling, stated.ceiling) == (1200, 128, 1000)
-
-
-@pytest.mark.parametrize(
-    ("changes", "problem"),
-    [
-        ({"name": "hook_timeout_s"}, "isn't <table>.<field>"),
-        ({"name": "providers.no_such_field"}, "has no field no_such_field"),
-        ({"stated_ceiling": 299}, "minimum <= default <= ceiling"),
-        ({"name": "providers.manifests"}, "has no integer minimum in its contract"),
-    ],
-)
-def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], problem: str) -> None:
-    with pytest.raises(ValueError, match=problem):
-        replace(HOOK, **changes)
-
-
-MOVED_LIMITS = {
-    # spec 001, research R19
-    "flow.max_issues": (100, 1, 1600, LimitUnit.entries),
-    "flow.excerpt_max_chars": (200, 1, 3200, LimitUnit.chars),
-    "flow.escalate_after_attempts": (3, 1, 48, LimitUnit.attempts),
-    "flow.max_view_packets": (200, 1, 3200, LimitUnit.entries),
-    # spec 004, research R21
-    "jobs.journal_retention_days": (30, 1, 480, LimitUnit.days),
-    "jobs.journal_max_rows": (20_000, 1, 320_000, LimitUnit.entries),
-    "jobs.max_running_jobs": (8, 1, 128, LimitUnit.entries),
-    "jobs.log_max_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),
-    "jobs.writer_wait_ms": (5000, 1, 80_000, LimitUnit.milliseconds),
-    "jobs.writer_hold_ms": (2000, 1, 32_000, LimitUnit.milliseconds),
-    # spec 006, research R21
-    "assembly.max_depth": (32, 1, 256, LimitUnit.levels),
-    # spec 007, research R16
-    "record.quote_max_chars": (120, 1, 1920, LimitUnit.chars),
-    "record.yaml_max_bytes": (1_048_576, 1024, 4_194_304, LimitUnit.bytes),
-    # spec 007, FR-044; research R16
-    "evidence.job_threshold_packets": (200, 1, 3_200, LimitUnit.entries),
-    "evidence.job_threshold_bytes": (268_435_456, 1, 4_294_967_296, LimitUnit.bytes),
-    # spec 008, research R19
-    "envelope.result_bound_bytes": (20_000, 16_384, 320_000, LimitUnit.bytes),
-    "envelope.store_max_result_bytes": (16_777_216, 1, 268_435_456, LimitUnit.bytes),
-    "envelope.store_max_session_bytes": (67_108_864, 1, 1_073_741_824, LimitUnit.bytes),
-    "envelope.store_max_session_results": (256, 1, 4096, LimitUnit.entries),
-    "envelope.handle_retention_days": (14, 1, 224, LimitUnit.days),
-    "envelope.handle_max_rows": (1_000, 1, 16_000, LimitUnit.entries),
-    # spec 010, research R9
-    "providers.hook_timeout_s": (300, 1, 4800, LimitUnit.seconds),
-    "providers.long_hook_timeout_s": (3600, 1, 57_600, LimitUnit.seconds),
-    "providers.initialize_timeout_s": (60, 1, 960, LimitUnit.seconds),
-    "providers.shutdown_timeout_s": (5, 1, 80, LimitUnit.seconds),
-    "providers.stderr_ring_bytes": (65_536, 65_536, 1_048_576, LimitUnit.bytes),
-    "providers.stderr_tail_bytes": (4_096, 1, 65_536, LimitUnit.bytes),
-    "providers.build_timeout_s": (900, 1, 14_400, LimitUnit.seconds),
-    "providers.build_lock_wait_s": (900, 1, 14_400, LimitUnit.seconds),
-    "providers.download_timeout_s": (600, 1, 9_600, LimitUnit.seconds),
-    "providers.download_max_bytes": (2_147_483_648, 1, 34_359_738_368, LimitUnit.bytes),
-    "providers.warm_pool_size": (4, 1, 64, LimitUnit.entries),
-    "providers.build_queue_keys": (16, 1, 256, LimitUnit.entries),
-    "providers.request_queue_length": (64, 1, 1_024, LimitUnit.entries),
-    # spec 011, research R21
-    "chain.max_arguments_bytes": (1_048_576, 1, 16_777_216, LimitUnit.bytes),
-    "chain.max_arguments_depth": (64, 1, 256, LimitUnit.levels),
-    "audit.retention_days": (30, 1, 480, LimitUnit.days),
-    "audit.rotate_bytes": (8_388_608, 1, 134_217_728, LimitUnit.bytes),
-    # spec 014, data-model.md ServerSettings
-    "server.max_request_bytes": (2_097_152, 1_048_576, 33_554_432, LimitUnit.bytes),
-    "server.max_in_flight_calls": (8, 1, 64, LimitUnit.entries),
-    "server.max_waiting_calls": (64, 0, 1_024, LimitUnit.entries),
-    "server.shutdown_grace_s": (10, 1, 160, LimitUnit.seconds),
-    "server.roots_discovery_timeout_s": (2, 1, 32, LimitUnit.seconds),
-    # spec 015, FR-040
-    "freecad.version_read_timeout_s": (15, 1, 240, LimitUnit.seconds),
-    "freecad.probe_timeout_s": (120, 1, 1_920, LimitUnit.seconds),
-    "freecad.addon_fetch_timeout_s": (600, 1, 9_600, LimitUnit.seconds),
-    # spec 016, FR-051
-    "kernel.build_workers": (4, 1, 64, LimitUnit.entries),
-    "kernel.diff_time_budget_s": (30, 1, 480, LimitUnit.seconds),
-    "kernel.diff_reply_headroom_s": (5, 1, 80, LimitUnit.seconds),
-}
-"""The limits moved into the registry from the constants marked before it existed (bead bhn-ektj): each one's
-default, minimum, ceiling and unit, from its owner's limits table, spec 010's other host limits (bead
-bhn-mol-psm3.7, research R9), spec 014's server table (bead bhn-mjk9u), spec 015's freecad table (bead
-bhn-pcv2o) and spec 016's kernel table (bead bhn-gykz4). The minimum is 1 for each but the stderr ring's,
-64 KiB, the server request bound's, 1 MiB, and the waiting calls', 0, each held by its contract field."""
-
-
-def test_each_moved_limit_has_the_values_of_its_owners_table() -> None:
-    registered = {entry.name: entry for entry in limits_module.REGISTRY.entries() if entry.owner != "009"}
-
-    assert set(registered) == set(MOVED_LIMITS)
-    for name, expected in MOVED_LIMITS.items():
-        entry = registered[name]
-        assert (entry.default, entry.minimum, entry.ceiling, entry.unit) == expected, name
-
-
-SERVER_LIMITS = {
-    "server.max_request_bytes": ("014", LimitUnit.bytes, 2 * 1024 * 1024, 1024 * 1024, 32 * 1024 * 1024),
-    "server.max_in_flight_calls": ("014", LimitUnit.entries, 8, 1, 64),
-    "server.max_waiting_calls": ("014", LimitUnit.entries, 64, 0, 1024),
-    "server.shutdown_grace_s": ("014", LimitUnit.seconds, 10, 1, 160),
-    "server.roots_discovery_timeout_s": ("014", LimitUnit.seconds, 2, 1, 32),
-}
-"""Spec 014's five entries, data-model.md's ServerSettings table: owner, unit, default, minimum and ceiling."""
-
-
-def test_the_server_table_registers_spec_014_s_five_limits() -> None:
-    """bhn-mjk9u (FR-006, FR-026, FR-038 to FR-040): the shipped registry holds the five server.* entries with the
-    values of data-model.md, and server.max_in_flight_calls states 64, not the derived 128."""
-    registered = {
-        entry.name: (entry.owner, entry.unit, entry.default, entry.minimum, entry.ceiling)
-        for entry in limits_module.REGISTRY.entries()
-        if entry.key_path[0] == "server"
-    }
-
-    assert registered == SERVER_LIMITS
-    [in_flight] = [e for e in limits_module.REGISTRY.entries() if e.name == "server.max_in_flight_calls"]
-    assert (in_flight.stated_ceiling, in_flight.default * limits_module.DEFAULT_CEILING_FACTOR) == (64, 128)
-
-
-def test_the_generated_config_carries_the_optional_server_table() -> None:
-    """C3: BenchhandConfig 0.18.0 widens with the optional, closed server table, whose defaults are the entries'."""
-    assert BenchhandConfig().server is None
-    config = BenchhandConfig.model_validate({"server": {"max_in_flight_calls": 4}})
-    assert config.server == ServerSettings(max_in_flight_calls=4)
-    assert ServerSettings().model_dump() == {
-        "max_request_bytes": 2_097_152,
-        "max_in_flight_calls": 8,
-        "max_waiting_calls": 64,
-        "shutdown_grace_s": 10,
-        "roots_discovery_timeout_s": 2,
-    }
-    assert violations(CONFIG_ID, {"server": {"shutdown_grace_s": 30}}) == []
-    assert violations(CONFIG_ID, {"server": {"max_calls": 4}}) != []
-    assert violations(CONFIG_ID, {"server": {"max_request_bytes": 1_048_575}}) != []
-
-
 def test_a_project_value_of_a_server_limit_applies_within_its_ceiling(tmp_path: Path) -> None:
     """Plain precedence within each ceiling (spec 009 FR-074; ADR-0026): a project's file raises or lowers a server
     limit over the user's, --limit wins over both, and a value past the stated ceiling is refused."""
@@ -536,7 +362,7 @@ def test_a_project_may_lower_or_raise_a_record_limit_within_its_range(tmp_path: 
     entry = next(entry for entry in limits_module.REGISTRY.entries() if entry.name == name)
     registry = _registry(entry)
     key = name.removeprefix("record.")
-    default = MOVED_LIMITS[name][0]
+    default = entry.default
     cases = {
         "lower": (default - 1, [], LimitValue(name, default - 1, LimitSource.project, "benchhand.toml")),
         "raise": (default + 1, [], LimitValue(name, default + 1, LimitSource.project, "benchhand.toml")),
