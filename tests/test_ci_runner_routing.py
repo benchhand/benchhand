@@ -91,6 +91,7 @@ def run_plan_step(
         **os.environ,
         "SPLITS": step["env"]["SPLITS"],
         "PACKAGING": step["env"]["PACKAGING"],
+        "KERNEL_LOCK": step["env"]["KERNEL_LOCK"],
         "EVENT": event,
         "HEAVY": heavy,
         "HEAVY_REASON": "a test",
@@ -190,6 +191,37 @@ def test_a_pull_request_that_renames_a_packaging_file_plans_wheels(
     plan = json.loads(run_plan(tmp_path, "pull_request", renamed=(renamed,))["plan"])
 
     assert plan["wheels"] is wheels
+
+
+@pytest.mark.parametrize(
+    ("changed", "kernel_lock"),
+    [
+        (("providers/kernel/pyproject.toml",), True),
+        (("pyproject.toml",), True),
+        (("uv.lock",), True),
+        (("locks/cadquery/uv.lock",), True),
+        (("tools/kernel_env/lock.py",), True),
+        (("docs/a.md",), False),
+        (("packages/benchhand-core/src/benchhand_core/a.py",), False),
+    ],
+)
+def test_a_pull_request_runs_the_kernel_lock_check_only_when_a_lock_input_changed(
+    tmp_path: Path, changed: tuple[str, ...], kernel_lock: bool
+) -> None:
+    assert run_plan(tmp_path, "pull_request", changed=changed)["kernel_lock"] == str(kernel_lock).lower()
+
+
+@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
+def test_every_other_event_runs_the_kernel_lock_check(tmp_path: Path, event: str) -> None:
+    assert run_plan(tmp_path, event, changed=("docs/a.md",))["kernel_lock"] == "true"
+
+
+def test_the_lint_job_runs_the_kernel_lock_check_on_the_plans_say_so() -> None:
+    steps = [s for s in JOBS["lint"]["steps"] if "kernel-lock" in s.get("run", "")]
+
+    assert [s["run"] for s in steps] == ["just kernel-lock --check"]
+    assert steps[0]["if"] == "needs.changes.outputs.kernel_lock == 'true'"
+    assert not any("kernel-lock" in s.get("run", "") for s in JOBS["provider-conformance"]["steps"])
 
 
 @pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])

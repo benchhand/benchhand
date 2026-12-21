@@ -121,6 +121,9 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
       # `pr` for a pull request (it leaves out the `heavy` tests) or `full`. The shards read it.
       mode: ${{ steps.plan.outputs.mode }}
+      # 'true' when the run can leave a kernel lock stale: every run but a pull request, and a pull request that
+      # changes a pyproject.toml, uv.lock, locks/ or tools/kernel_env/ (rc.4 failed on a lock #735 left stale).
+      kernel_lock: ${{ steps.plan.outputs.kernel_lock }}
       # 'true' on a heavy-tier run: coverage in the shards, every fuzz example and `provider-conformance`.
       heavy: ${{ steps.plan.outputs.heavy }}
       # The stage of each plan key, for the shared ci-gate (v1.6.0): `fast-gate` checks the fast jobs, and the slow
@@ -139,6 +142,8 @@ jobs:
           SPLITS: "6"
           # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
           # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
+          # The files that can make a kernel lock (locks/*/uv.lock) stale: a dependency change or the lock tool itself.
+          KERNEL_LOCK: ^(pyproject\.toml|.*/pyproject\.toml|uv\.lock|locks/.*|tools/kernel_env/.*)$
           PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ needs.tier.outputs.heavy }}
@@ -158,16 +163,19 @@ jobs:
           if [ "$EVENT" = pull_request ]; then
             full=false
             wheels=false
+            kernel_lock=false
             # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
             # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
             git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
+            if grep -zEq "$KERNEL_LOCK" "$RUNNER_TEMP/changed.txt"; then kernel_lock=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             mode="pr"
             if [ "$HEAVY" != true ]; then SPLITS=3; fi
           else
             full=true
             wheels=true
+            kernel_lock=true
           fi
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
@@ -183,6 +191,7 @@ jobs:
             echo "plan=$plan"
             echo "splits=$SPLITS"
             echo "mode=$mode"
+            echo "kernel_lock=$kernel_lock"
             echo "matrix={\"splits\":[$SPLITS],\"group\":[$groups]}"
             echo "heavy=$heavy"
             echo 'stages={"lint":"fast","wheels":"fast","shards":"fast","tests":"slow","fuzz":"slow","provider-conformance":"slow"}'
@@ -473,8 +482,7 @@ jobs:
         run: just test-gate-run
       - name: CPython 3.12, which the kernel environments' locks name
         run: uv python install 3.12
-      - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
-        run: just kernel-lock --check
+      # `lint` checks the locks against their pyproject.toml files.
       - name: The kernel suites, each in its environment built from its lock
         run: |
           just kernel-test cadquery
@@ -545,6 +553,15 @@ jobs:
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
         working-directory: contracts
+      # The kernel locks (locks/*/uv.lock) against their pyproject.toml files: a static check, which only the heavy
+      # tier's `provider-conformance` job ran, so a dependency change that left a lock stale first failed in a release
+      # candidate (rc.4, #735). It takes about a second; the plan runs it when a lock input changed.
+      - name: CPython 3.12, which the kernel environments' locks name
+        if: needs.changes.outputs.kernel_lock == 'true'
+        run: uv python install 3.12
+      - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
+        if: needs.changes.outputs.kernel_lock == 'true'
+        run: just kernel-lock --check
       # `just reuse` (uvx), not fsfe/reuse-action: a Docker action needs Docker, which the self-hosted pool lacks.
       - name: REUSE compliance
         run: just reuse

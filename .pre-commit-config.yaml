@@ -67,6 +67,13 @@ repos:
         language: system
         pass_filenames: false
         files: \.toml$
+      # Quick (about a second): a dependency change that leaves a kernel lock stale fails here, not in a release candidate.
+      - id: kernel-lock
+        name: kernel locks match their pyproject.toml files
+        entry: just kernel-lock --check
+        language: system
+        pass_filenames: false
+        files: (^|/)pyproject\.toml$|^uv\.lock$|^locks/|^tools/kernel_env/
       - id: workflows
         name: actionlint, zizmor and pinact (offline)
         entry: just lint-workflows

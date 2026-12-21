@@ -62,7 +62,8 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-shard` in CI | | | Yes | `test-shard` jobs |
 | Wheel tests | `test-wheel` | | | Yes | `wheels` job, outside pull requests and on a pull request that changes packaging files |
 | Conformance kit against every built-in provider and the reference provider | `provider-conformance` | | | Yes | `provider-conformance` job, heavy tier |
-| The kernel locks match their `uv.lock` files and the manifests, and the kernel suites pass in their own environments ([providers/kernel/README.md](../providers/kernel/README.md)) | `kernel-lock --check`, `kernel-test` | | | | `provider-conformance` job, heavy tier |
+| The kernel locks match their `uv.lock` files and the manifests ([providers/kernel/README.md](../providers/kernel/README.md)) | `kernel-lock --check` | A change to a `pyproject.toml`, `uv.lock`, `locks/` or `tools/kernel_env/` | | | `lint` job, on every run but a pull request that changes none of those files |
+| The kernel suites pass in their own environments | `kernel-test` | | | | `provider-conformance` job, heavy tier |
 | Dependency vulnerabilities | `audit` | | | | `security` workflow |
 | Prose on changed Markdown | none (`uvx slopvac`) | | | | `lint` job, pull requests only |
 | Release gate, command items ([docs/release/readiness-gate.md](release/readiness-gate.md)) | `release-gate-ci` | | | | `release-gate` workflow: pull requests that change the gate, and every release tag (`release-candidate`) |
