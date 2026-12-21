@@ -26,11 +26,15 @@ CI_GATE = "sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@"
 PLAN = "sjors-agentic/ci-workflows/.github/workflows/plan.yml@"
 NIGHTLY_SINCE = "sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@"
 # The jobs the gate checks, each with its plan key.
-GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
+GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz", "fuzz-mq")
 # Planned only outside pull requests.
 FULL_ONLY = {"shards", "wheels"}
-# The fast stage: `fast-gate` checks these, and every other gated job waits for its verdict.
+# The merge queue runs `fuzz-mq`, beside `lint`; every other event runs `fuzz`, after the fast stage.
+FUZZ_JOBS = {"fuzz", "fuzz-mq"}
+# The fast stage: `fast-gate` checks these, and every other gated job but the merge queue's waits for its verdict.
 FAST = {"lint", "wheels", "shards"}
+# Jobs that start with the fast stage in the merge queue, so they don't wait for `fast-gate`.
+QUEUE_JOBS = {"fuzz-mq"}
 FAST_GATE_PASSED = "needs.fast-gate.outputs.verdict == 'pass'"
 # Planned only when the heavy tier runs (docs/tooling.md); every other gated job runs on every event.
 HEAVY_ONLY = {"provider-conformance"}
@@ -84,6 +88,8 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
     for job in GATED:
         if job in HEAVY_ONLY:
             expected = heavy
+        elif job in FUZZ_JOBS:
+            expected = (event == "merge_group") is (job == "fuzz-mq")
         else:
             expected = event != "pull_request" or job not in FULL_ONLY
         assert plan[job] is expected, (event, heavy, job)
@@ -160,7 +166,7 @@ def test_the_heavy_jobs_follow_the_heavy_output() -> None:
     assert fuzz["env"]["EVENT"] == "${{ github.event_name }}"
     assert upload["if"] == "needs.changes.outputs.heavy == 'true'"
     # A shard with coverage took over 20 minutes on the pool, and one without it hit 20 minutes in the merge queue.
-    for job in ("test-shard", "test-retry"):
+    for job in ("test-shard", "test-shard-mq", "test-retry"):
         assert JOBS[job]["timeout-minutes"] == "${{ needs.changes.outputs.heavy == 'true' && 30 || 35 }}"
     coverage_steps = [
         s
@@ -212,7 +218,8 @@ def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp
     count = int(outputs["splits"])
 
     assert json.loads(outputs["matrix"]) == {"splits": [count], "group": list(range(1, count + 1))}
-    assert JOBS["test-shard"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
+    for job in ("test-shard", "test-shard-mq"):
+        assert JOBS[job]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
     assert count == HEAVY_RUNNERS_PER_ORG
 
 
@@ -269,7 +276,10 @@ def test_lint_runs_hosted_as_soon_as_the_plan_is_in() -> None:
 def test_a_gated_job_follows_the_plan(job: str) -> None:
     key = f"['{job}']" if "-" in job else f".{job}"
 
-    stage = "" if job in FAST else f"{FAST_GATE_PASSED} && "
+    stage = "" if job in FAST | QUEUE_JOBS else f"{FAST_GATE_PASSED} && "
+    if job == "tests":
+        # The verdict waits for `fast-gate`, but a merge group's shards ran without it.
+        stage = f"(github.event_name == 'merge_group' || {FAST_GATE_PASSED}) && "
     # A slow job waits for the fast stage's verdict.
     assert JOBS[job]["if"] == (
         f"${{{{ !cancelled() && {stage}needs.changes.result == 'success' "
@@ -277,12 +287,12 @@ def test_a_gated_job_follows_the_plan(job: str) -> None:
     )
 
 
-@pytest.mark.parametrize("job", ["shards", "wheels", "provider-conformance", "fuzz"])
+@pytest.mark.parametrize("job", ["shards", "wheels", "provider-conformance", "fuzz", "fuzz-mq"])
 def test_the_jobs_that_stay_hosted_start_when_their_stage_allows(job: str) -> None:
     # fuzz runs hosted on purpose: on the pool, test_f02_record_cell[assembly] fails its oracle check in every
     # merge-queue run (#667). provider-conformance with the kernel suites stays hosted (#711).
     assert JOBS[job]["runs-on"] == "ubuntu-latest"
-    assert JOBS[job]["needs"] == ("changes" if job in FAST else ["changes", "fast-gate"])
+    assert JOBS[job]["needs"] == ("changes" if job in FAST | QUEUE_JOBS else ["changes", "fast-gate"])
 
 
 def test_the_shared_gate_needs_the_plan_and_every_gated_job() -> None:
@@ -324,8 +334,8 @@ def test_the_fast_gate_checks_the_fast_jobs_only_and_the_stages_cover_every_plan
 
 def test_no_shard_cancels_the_others_so_a_lost_runner_leaves_them_to_finish() -> None:
     # Fail-fast would cancel the other shards during their tests, and the retry plan never retries those.
-    assert JOBS["test-shard"]["strategy"]["fail-fast"] is False
-    assert JOBS["test-retry"]["strategy"]["fail-fast"] is False
+    for job in ("test-shard", "test-shard-mq", "test-retry"):
+        assert JOBS[job]["strategy"]["fail-fast"] is False
 
 
 def test_the_required_check_needs_the_gate() -> None:
@@ -616,9 +626,9 @@ def test_the_retry_plan_runs_in_the_merge_queue_only_and_reads_the_latest_attemp
 
     assert job["if"] == (
         "${{ !cancelled() && github.event_name == 'merge_group' "
-        '&& contains(fromJSON(\'["failure", "cancelled"]\'), needs.test-shard.result) }}'
+        '&& contains(fromJSON(\'["failure", "cancelled"]\'), needs.test-shard-mq.result) }}'
     )
-    assert job["needs"] == ["changes", "test-shard"]
+    assert job["needs"] == ["changes", "test-shard-mq"]
     assert job["permissions"] == {"actions": "read"}
     assert job["runs-on"] == "ubuntu-latest"
     assert "filter=latest" in fetch["run"] and "--paginate" in fetch["run"]
@@ -628,7 +638,7 @@ def test_the_retry_plan_runs_in_the_merge_queue_only_and_reads_the_latest_attemp
 def test_a_retried_shard_runs_the_same_steps_on_a_hosted_runner() -> None:
     retry = JOBS["test-retry"]
 
-    assert retry["steps"] == JOBS["test-shard"]["steps"]
+    assert retry["steps"] == JOBS["test-shard"]["steps"] == JOBS["test-shard-mq"]["steps"]
     assert retry["runs-on"] == "ubuntu-latest"
     assert retry["needs"] == ["changes", "test-retry-plan"]
     assert retry["if"] == "${{ !cancelled() && needs.test-retry-plan.outputs.retry == 'true' }}"
@@ -641,7 +651,7 @@ def test_a_retried_shard_runs_the_same_steps_on_a_hosted_runner() -> None:
 def run_tests_verdict(first: str, planned: str, retry: str) -> subprocess.CompletedProcess[str]:
     (step,) = JOBS["tests"]["steps"]
     assert step["env"] == {
-        "FIRST": "${{ needs.test-shard.result }}",
+        "FIRST": "${{ github.event_name == 'merge_group' && needs.test-shard-mq.result || needs.test-shard.result }}",
         "RETRY_PLANNED": "${{ needs.test-retry-plan.outputs.retry }}",
         "RETRY": "${{ needs.test-retry.result }}",
     }
@@ -674,7 +684,14 @@ def test_the_tests_verdict_passes_only_on_a_clean_first_run_or_a_planned_retry_t
 def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
     verdict = JOBS["tests"]
 
-    assert verdict["needs"] == ["changes", "fast-gate", "test-shard", "test-retry-plan", "test-retry"]
+    assert verdict["needs"] == [
+        "changes",
+        "fast-gate",
+        "test-shard",
+        "test-shard-mq",
+        "test-retry-plan",
+        "test-retry",
+    ]
     assert verdict["permissions"] == {}
     assert verdict["runs-on"] == "ubuntu-latest"
     assert "test-shard" not in JOBS["ci-gate"]["needs"]
@@ -684,6 +701,28 @@ def test_the_gate_checks_the_tests_verdict_not_the_shards() -> None:
 def test_the_shards_follow_the_plan() -> None:
     # The plan key is the verdict's.
     assert JOBS["test-shard"]["if"] == (
-        f"${{{{ !cancelled() && {FAST_GATE_PASSED} && needs.changes.result == 'success' "
+        f"${{{{ !cancelled() && github.event_name != 'merge_group' && {FAST_GATE_PASSED} "
+        "&& needs.changes.result == 'success' && fromJSON(needs.changes.outputs.plan).tests }}"
+    )
+
+
+def test_the_merge_queues_shards_start_beside_the_fast_stage_and_use_no_selector() -> None:
+    shard = JOBS["test-shard-mq"]
+
+    # A job that `needs` `fast-gate` waits for it even when its `if` skips it, so the queue has jobs of its own.
+    assert shard["needs"] == "changes"
+    assert shard["if"] == (
+        "${{ !cancelled() && github.event_name == 'merge_group' && needs.changes.result == 'success' "
         "&& fromJSON(needs.changes.outputs.plan).tests }}"
     )
+    assert shard["runs-on"] == "ubuntu-latest"
+    assert shard["name"] == JOBS["test-shard"]["name"]
+    assert shard["steps"] == JOBS["test-shard"]["steps"]
+    assert shard["timeout-minutes"] == JOBS["test-shard"]["timeout-minutes"]
+    assert JOBS["fuzz-mq"]["steps"] == JOBS["fuzz"]["steps"]
+    assert JOBS["fuzz-mq"]["timeout-minutes"] == JOBS["fuzz"]["timeout-minutes"]
+
+
+@pytest.mark.parametrize(("job", "slow"), [("fuzz-mq", True), ("fuzz", True)])
+def test_both_fuzz_jobs_are_slow_stage_plan_keys(tmp_path: Path, job: str, slow: bool) -> None:
+    assert json.loads(run_plan(tmp_path, "merge_group")["stages"])[job] == ("slow" if slow else "fast")

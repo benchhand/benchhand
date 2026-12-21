@@ -1500,10 +1500,22 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: In every flow test that leaves a step open, the
-      first next action is that step's call, with `needs_user` true
-      exactly when the step needs the user.
-  bound_sha256: 34aa2a1f9a0c50d9a5227099af6a5345e1d2a5ed23b4a1163a5d4fc49e5bae6c
+    requirement: 'In every flow test that leaves a step open, the
+      first next action is that step''s call, with `needs_user` true
+      exactly when the step needs the user. *Amended 2026-12-20.* The
+      proof is a table of distinct guidance and refusal cases, not
+      every gate state at 100%: the 18 literal guidance rows, and a
+      literal row for each distinct refusal (a missing step, a missing
+      approval or stale view, an open failing finding that asks the
+      owner (FR-070), the human step after a full pass, a
+      provisional or absent full check on the other version, a pending
+      VOID on the old and the new version, a VOID the user asks for,
+      and the holds and the hand edit that offer no step). Each row
+      pins the refusal''s findings and the action''s tool, arguments
+      and `needs_user`, and every emitted transition is replayed once
+      on a fresh copy. The sweep of every target and request shape in
+      each gate state is dropped.'
+  bound_sha256: 29c395404517f4388c87349d152525984391247ef98c1a368399a362d247a03b
 
 - id: S001-SC-008
   kind: simple

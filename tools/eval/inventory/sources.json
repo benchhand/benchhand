@@ -2358,8 +2358,8 @@
         "file": "specs/001-flow-engine-gate-policy/spec.md",
         "line": 630,
         "ref": "SC-007",
-        "text_sha256": "34aa2a1f9a0c50d9a5227099af6a5345e1d2a5ed23b4a1163a5d4fc49e5bae6c",
-        "text": "**SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.",
+        "text_sha256": "29c395404517f4388c87349d152525984391247ef98c1a368399a362d247a03b",
+        "text": "**SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user. *Amended 2026-12-20.* The proof is a table of distinct guidance and refusal cases, not every gate state at 100%: the 18 literal guidance rows, and a literal row for each distinct refusal (a missing step, a missing approval or stale view, an open failing finding that asks the owner (FR-070), the human step after a full pass, a provisional or absent full check on the other version, a pending VOID on the old and the new version, a VOID the user asks for, and the holds and the hand edit that offer no step). Each row pins the refusal's findings and the action's tool, arguments and `needs_user`, and every emitted transition is replayed once on a fresh copy. The sweep of every target and request shape in each gate state is dropped.",
         "spec": "001"
       },
       "report_only": false
@@ -2369,7 +2369,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 631,
+        "line": 633,
         "ref": "SC-008",
         "text_sha256": "258312a265942d3603996aac357711dafe7bb4fb6fa1d15cd3599d1f5a851e58",
         "text": "**SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.",
@@ -2382,7 +2382,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 632,
+        "line": 634,
         "ref": "SC-009",
         "text_sha256": "4a3efe2431b689d6d54c97adec1fbae71fc7b19f42f7495234e2025fb231f836",
         "text": "**SC-009**: After the state database and every cache are deleted, the stage, every gate decision and the policy read back unchanged.",
@@ -2395,7 +2395,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 633,
+        "line": 635,
         "ref": "SC-010",
         "text_sha256": "0972c0b95cf41976430eb4b32ca4e779eaedfb41cf245973d0a2b10e87bd66d7",
         "text": "**SC-010**: Every flow tool's descriptor passes spec 011's descriptor check, and 0 MCP tools change the gate policy.",
@@ -2408,7 +2408,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 634,
+        "line": 636,
         "ref": "SC-011",
         "text_sha256": "c0dbdc1fec59f5da4ecc4f27e41181c02cac01397cea5752efd342e0d073a7c4",
         "text": "**SC-011**: The acceptance test of each register entry this spec closes (IR-001, IR-048, IR-061, IR-083) passes.",
@@ -2421,7 +2421,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 635,
+        "line": 637,
         "ref": "SC-012",
         "text_sha256": "90e35a73581697e507494d41f33aee3cbf2e340de2a5df9b40a2db72d2a20a28",
         "text": "**SC-012**: Across the write-boundary tests, a failure is injected at each point of a record transaction. After each, a fresh read shows the whole write in force or none of it: 0 failures leave a relaxation, a stage move, a gate approval or a frozen marker in force without its decision. Of two or more calls that read the same state, 0 cases write more than one, and 0 recoveries overwrite a file that changed after the caller read it.",
@@ -2434,7 +2434,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 636,
+        "line": 638,
         "ref": "SC-013",
         "text_sha256": "9973d7d1b98ad8a9ae0e7bc5e8fac1907a0bce60713ba82a5351307513573abf",
         "text": "**SC-013** (added 2026-11-30): Replayed under both profiles, 0 of the test project's 36 versions can freeze or issue, and v36 is refused under each.",
@@ -2447,7 +2447,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 637,
+        "line": 639,
         "ref": "SC-014",
         "text_sha256": "0825ad9b6f09a7d45a13d85e56a2538c818a8be7ddfe6c561901b03a7f2fc00b",
         "text": "**SC-014** (added 2026-11-30): 0 failed versions become eligible after a rerun, a waiver or a profile change, and 0 dispositions turn a fail into an accepted result.",
@@ -2460,7 +2460,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 638,
+        "line": 640,
         "ref": "SC-015",
         "text_sha256": "987c555befad099d0fcf9ad327126247ac58a8456cda060d4a153d5cdcaa80aa",
         "text": "**SC-015** (added 2026-11-30): 100% of freezes that miss a check the pinned check list expects are refused, naming the check, and 0 freezes count a smoke sweep as the full sweep.",
@@ -2473,7 +2473,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/001-flow-engine-gate-policy/spec.md",
-        "line": 639,
+        "line": 641,
         "ref": "SC-016",
         "text_sha256": "ac5783beed897caf40a3d6463bf9472b7cb14888a47ad717190c4928c6e90d5d",
         "text": "**SC-016** (added 2026-11-30): 0 record writes hold a phase, and 100% of stale commitments read as stale, with their changed items, until the owner re-confirms them.",
