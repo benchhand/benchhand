@@ -271,12 +271,18 @@ def test_conformant_behaviour_that_looks_like_a_fault_passes(
     ],
 )
 def test_conformant_behaviour_of_a_provider_on_stdio_passes(
-    capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, mode: str, case: str, note: str
 ) -> None:
     # inputs without a manifest: the cases that need a declared hook must still run, not need the manifest
+    wire = _wire(monkeypatch)
     status, out = _kit(capsys, RAW, mode, *RAW_INPUTS_ONLY, only=case)
     assert status == EXIT_PASSED, out
     assert note in out
+    # "1 valid" is printed whatever the mutations did, so read what reached the wire: each invalid example
+    # the case is for, among them the 6 of the declared `cli/run` hook.
+    reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
+    assert reached == _published_invalid_sent_by(case)
+    assert wire.origin_errors == []
 
 
 def test_a_slow_call_that_may_have_finished_on_its_own_leaves_cancel_examples_incomplete(
@@ -529,8 +535,9 @@ class Wire:
 
 
 def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
-    """Record every message the kit makes or encodes, and every frame it writes. A frame that isn't a copy of
-    an example is recorded in `origin_errors` and still forwarded, so the provider judges it as it would."""
+    """Record every message the kit makes or encodes, and every frame it writes. A frame that can't be resolved
+    to a message, or isn't a copy of an example, is recorded in `origin_errors` with its raw bytes and still
+    forwarded, so the provider judges it as it would."""
     wire = Wire()
     tag, dumps, send_bytes = kit_messages._tag, framing.dumps, Session.send_bytes
 
@@ -544,12 +551,13 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
         return dumps(value)
 
     def written(self: Session, raw: bytes, **options: Any) -> None:
-        value = wire.resolve(raw)
-        if value is not None:
-            try:
+        value = None
+        try:
+            value = wire.resolve(raw)
+            if value is not None:
                 _check_origin(value)
-            except AssertionError as error:
-                wire.origin_errors.append(str(error))
+        except AssertionError as error:
+            wire.origin_errors.append(str(error))
         wire.frames.append((raw, value))
         send_bytes(self, raw, **options)
 
@@ -585,6 +593,19 @@ def _published_root_requests() -> set[tuple[str, int]]:
         for index, entry in enumerate(root["invalid"])
         if {"id", "method"} <= set(root["valid"][entry["example"]])
     }
+
+
+def _published_invalid_sent_by(case: str) -> set[tuple[str, int]]:
+    """The invalid examples the named examples case sends: its own messages, and for the hook case the 6 of
+    the declared ``cli/run`` hook's params and input."""
+    sent = {
+        "request-examples": ("Request",),
+        "initialize-examples": ("InitializeParams",),
+        "hook-examples": ("HookParamsBase", *CLI_RUN_OWN),
+        "cancel-examples": ("CancelParams", "Notification"),
+    }[case]
+    root = _published_root_requests() if case == "request-examples" else set()
+    return _published(sent) | root
 
 
 def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(

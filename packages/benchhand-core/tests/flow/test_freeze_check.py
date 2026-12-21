@@ -130,7 +130,7 @@ def _approved_at_analysis(root: Path, flow: LoadedFlow) -> None:
 
 
 @pytest.fixture(scope="module")
-def freeze_record(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, LoadedFlow]:
+def freeze_record(tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The lamp-arm record at the design freeze: approved at analysis by DR-011, then a removal, four changed items,
     a migrated decision and an evidence change, with v2 built from it and sealed under `.benchhand/sealed/`, the one
     place spec 003's freeze precondition finds a version: a prototype folder under `hw/versions/` isn't sealed.
@@ -139,37 +139,27 @@ def freeze_record(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Loade
     base = tmp_path_factory.mktemp("freeze")
     folder = base / "flow"
     shutil.copytree(PROTOTYPE_FLOW, folder)
-    flow = _freeze_flow(folder)
     root = copy_lamp_arm(base, tmp_path_factory)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(store, "parse_yaml", parse_each_text_once_cached)
-        _approved_at_analysis(root, flow)
+        _approved_at_analysis(root, _freeze_flow(folder))
         _delete_interface(root, "IF-005")
         _flip_a_byte(root / INSERT)
         (root / "design/decisions" / "DR-050-migrated.md").write_text(MIGRATED, encoding="utf-8")
         seal_version(root, "v2")
-    return root, flow
+    return root
 
 
 @pytest.fixture
-def freeze_flow(freeze_record: tuple[Path, LoadedFlow]) -> LoadedFlow:
-    """The module's flow with its own gate and edge lists of its own gate and edge objects (a deep copy can't
-    pickle the compiled guard expressions), so a test that edits them in place can't reach another test."""
-    loaded = freeze_record[1]
-    flow = loaded.flow.model_copy(
-        update={
-            "gates": [gate.model_copy() for gate in loaded.flow.gates],
-            "edges": [edge.model_copy() for edge in loaded.flow.edges],
-        }
-    )
-    return replace(loaded, flow=flow)
+def freeze_flow(flow_folder: Path) -> LoadedFlow:
+    return _freeze_flow(flow_folder)
 
 
 @pytest.fixture
-def before_freeze(freeze_record: tuple[Path, LoadedFlow], tmp_path: Path) -> Path:
+def before_freeze(freeze_record: Path, tmp_path: Path) -> Path:
     """A copy of the record at the design freeze, for a test to change."""
     root = tmp_path / "before-freeze"
-    shutil.copytree(freeze_record[0], root)
+    shutil.copytree(freeze_record, root)
     return root
 
 
@@ -327,15 +317,18 @@ def test_the_freeze_refuses_an_entry_its_decision_does_not_confirm_naming_each_a
 
 @pytest.fixture(scope="module")
 def frozen_once(
-    freeze_record: tuple[Path, LoadedFlow], tmp_path_factory: pytest.TempPathFactory
+    freeze_record: Path, tmp_path_factory: pytest.TempPathFactory
 ) -> tuple[Listing, GateDecision]:
     """The listing of the freeze step and the decision, DR-051, that the step wrote on it, made once for the module."""
-    root = tmp_path_factory.mktemp("frozen") / "record"
-    shutil.copytree(freeze_record[0], root)
+    base = tmp_path_factory.mktemp("frozen")
+    root = base / "record"
+    shutil.copytree(freeze_record, root)
+    folder = base / "flow"
+    shutil.copytree(PROTOTYPE_FLOW, folder)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(store, "parse_yaml", parse_each_text_once_cached)
         listed = _listing(root)
-        assert _freeze(root, freeze_record[1]).decision_id == "DR-051"
+        assert _freeze(root, _freeze_flow(folder)).decision_id == "DR-051"
     return listed, _decision(root, "DR-051")
 
 
