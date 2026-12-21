@@ -48,7 +48,7 @@ permissions:
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check) runs before them, in the fast stage. A pull request gets an answer fast and
 # leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and
-# no `shards` or `wheels`. The queue adds `shards` and `wheels` before anything lands. In the queue, a shard stopped
+# no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels` before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
 # the shards for the gate.
 #
@@ -124,7 +124,8 @@ jobs:
     if: ${{ !cancelled() && needs.tier.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: read # the checkout that lists a pull request's changed files
     outputs:
       plan: ${{ steps.plan.outputs.plan }}
       # The one place that sets the shard count: `test-shard` takes its matrix from here, and the `shards` and `check`
@@ -137,15 +138,35 @@ jobs:
       # jobs start only after it passed.
       stages: ${{ steps.plan.outputs.stages }}
     steps:
+      # A pull request's checkout is the merge of its head into the base, so the diff between the merge commit and its
+      # first parent lists the files the pull request changes. Two commits are enough; no other event reads them.
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - id: plan
         env:
           SPLITS: "6"
+          # The files whose change can break a wheel build: the root, package and provider pyproject.toml files, and the
+          # SDK's hatch build hook. A path filter on the trigger would skip the required check, so the plan decides.
+          PACKAGING: ^(pyproject\.toml|packages/[^/]+/pyproject\.toml|providers/[^/]+/pyproject\.toml|packages/[^/]+/hatch_build\.py)$
           EVENT: ${{ github.event_name }}
           HEAVY: ${{ needs.tier.outputs.heavy }}
           HEAVY_REASON: ${{ needs.tier.outputs.heavy-reason }}
         run: |
           set -euo pipefail
-          if [ "$EVENT" = pull_request ]; then full=false; else full=true; fi
+          # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (bead bhn-ci, #674).
+          if [ "$EVENT" = pull_request ]; then
+            full=false
+            wheels=false
+            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+            if grep -Eq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
+            echo "wheels on this pull request: $wheels ($(wc -l < "$RUNNER_TEMP/changed.txt") changed files)"
+          else
+            full=true
+            wheels=true
+          fi
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
@@ -154,7 +175,7 @@ jobs:
             exit 1
           fi
           groups=$(seq -s, 1 "$SPLITS")
-          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$full"',"provider-conformance":'"$heavy"'}'
+          plan='{"lint":true,"tests":true,"fuzz":true,"shards":'"$full"',"wheels":'"$wheels"',"provider-conformance":'"$heavy"'}'
           echo "$plan"
           {
             echo "plan=$plan"
