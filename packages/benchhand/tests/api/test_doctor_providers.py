@@ -9,6 +9,7 @@ providers installed."""
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,18 @@ from benchhand.cli import main
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.providers.environments import builder as builder_module
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
+
+
+@pytest.fixture
+def edge_environ(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Mapping[str, str]:
+    """A PATH with a ``uv`` of the test's own."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    uv = bin_dir / "uv"
+    uv.write_text('#!/bin/sh\necho "uv 0.9.7"\n', encoding="utf-8")
+    uv.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir))
+    return {"PATH": str(bin_dir), "HOME": str(tmp_path)}
 
 
 @pytest.fixture
