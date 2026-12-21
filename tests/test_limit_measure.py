@@ -7,6 +7,7 @@ them (docs/phases/limits-remeasure.md), the scan of a record copy and the report
 
 from __future__ import annotations
 
+import importlib
 import re
 import subprocess
 import time
@@ -25,7 +26,7 @@ from limit_measure.measure import (
     shipped_flows,
     summary,
 )
-from limit_measure.registry import fixed_table, registry_table
+from limit_measure.registry import FIXED, fixed_table, registry_table
 
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasure.md"
 
@@ -35,6 +36,34 @@ def test_the_page_quotes_the_registry_and_the_fixed_constants_as_the_code_has_th
 
     assert registry_table() in page
     assert fixed_table() in page
+
+
+@pytest.mark.parametrize(
+    ("module", "pattern"),
+    [
+        ("recheck.limits", r"RECHECK_[A-Z_]+"),
+        ("record.impact.limits", r"IMPACT_[A-Z_]+"),
+        ("record.rules.assembly", r"MAX_[A-Z_]+"),
+        ("record.formats", r"MAX_[A-Z_]+"),
+        ("jobs.limits", r"(RESULT|JOB_HANDLE)_MAX_BYTES"),
+        ("cel.limits", r"[A-Z_]+"),
+        ("env.limits", r"[A-Z_]+"),
+        ("envelope.builder", r"QUOTE_MAX_CHARS"),
+        ("freecad.limits", r"[A-Z_]+_MAX_BYTES"),
+    ],
+)
+def test_every_numeric_limit_constant_of_a_limits_module_is_in_the_fixed_table(
+    module: str, pattern: str
+) -> None:
+    held = importlib.import_module(f"benchhand_core.{module}")
+    constants = {
+        name
+        for name, value in vars(held).items()
+        if re.fullmatch(pattern, name) and isinstance(value, int | float) and not isinstance(value, bool)
+    }
+    tabled = {item.source.partition(":")[2] for item in FIXED if item.source.startswith(f"{module}:")}
+
+    assert constants - tabled == set()
 
 
 def test_the_scan_measures_a_record_copy_against_the_record_bounds(tmp_path: Path) -> None:
