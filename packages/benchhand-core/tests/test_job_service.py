@@ -517,9 +517,12 @@ def test_a_result_replaced_by_a_directory_is_refused_and_its_descriptor_closed(
         opened.append(fd)
         return fd
 
-    monkeypatch.setattr(service_module.os, "open", recording_open)
-    with pytest.raises(JobNotSucceeded, match="isn't a regular file"):
-        service.read_result(handle.job_id)
+    # Scoped to the call: `os.open` is process-wide, so it must be restored before tmp_path's cleanup opens
+    # directories with `dir_fd=`, which a recorder taking no keywords refuses.
+    with monkeypatch.context() as patched:
+        patched.setattr(service_module.os, "open", recording_open)
+        with pytest.raises(JobNotSucceeded, match="isn't a regular file"):
+            service.read_result(handle.job_id)
     [fd] = opened
     with pytest.raises(OSError):
         os.fstat(fd)

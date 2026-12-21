@@ -18,15 +18,17 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.flow import activation
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot
 from benchhand_core.flow.transition import stage_findings, unapproved_edges
-from benchhand_core.record.evidence.built import BundleKind
+from benchhand_core.record.evidence.built import BuiltVersion, BundleKind
 from benchhand_core.record.evidence.reader import BuiltVersionManifestError, read_built_version
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from record.evidence.conftest import build, build_legacy, host_seal, seal, seal_check
@@ -37,7 +39,7 @@ from .test_transition import flow as flow  # noqa: F401 - the fixture
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 FULL = ".benchhand/sealed/checks/v1/full"
-CAD = ".benchhand/sealed/checks/v1/cad"
+CAD = ".benchhand/sealed/checks/v1/build"
 SNAPSHOT_REQUIREMENTS = ".benchhand/sealed/versions/v1/record/requirements.yaml"
 
 
@@ -240,10 +242,10 @@ def test_a_stale_fast_check_keeps_a_provisional_gate_from_full_passed(
 ) -> None:
     """A stale fast check is refused, and the replay reads it: a passing full check alone no longer promotes the
     gate on that version (review delta1 of bhn-8zr4a, P1)."""
-    sha = build(lamp_arm, carried=("cad", "full"))
+    sha = build(lamp_arm, carried=("build", "full"))
     _decide(lamp_arm, 11, "layout_freeze", "provisional")
     _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
-    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "build", _packet(_record(lamp_arm), "pass"), sha, check="build")
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
 
     _rewrite_result(lamp_arm, CAD, "fail")
@@ -273,10 +275,10 @@ def test_an_approval_on_a_version_with_a_stale_fast_check_is_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow
 ) -> None:
     """Any stale bundle voids an approval on its version, a staged gate's included (review delta1 of bhn-8zr4a)."""
-    sha = build(lamp_arm, carried=("cad",))
+    sha = build(lamp_arm, carried=("build",))
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
-    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "build", _packet(_record(lamp_arm), "pass"), sha, check="build")
     assert _layout_freeze_blocker(lamp_arm, flow) == ("approved", "DR-011", [])
 
     _rewrite_result(lamp_arm, CAD, "fail")
@@ -293,8 +295,8 @@ def test_a_release_approval_on_a_version_with_a_stale_bundle_is_a_pending_void(
 ) -> None:
     """A single-human approval, with no staged gate on its version and no evidence digest to check, is disqualified
     in the replay once a bundle of its version is stale (review delta1 of bhn-8zr4a, P1)."""
-    sha = build(lamp_arm, carried=("cad",))
-    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    sha = build(lamp_arm, carried=("build",))
+    _bundle(lamp_arm, "v1", "build", _packet(_record(lamp_arm), "pass"), sha, check="build")
     _decide(lamp_arm, 11, "release", "approved")
     release = _gates(lamp_arm, flow, None, "v1")["release"]
     assert (release.state, release.decision, release.approved) == ("approved", "DR-011", True)
@@ -353,7 +355,7 @@ def test_an_approval_on_a_version_holding_a_check_its_seal_did_not_carry_is_refu
     refuses the evidence digest the approval would bind, so nothing is recorded (audit G2, bhn-nshgn)."""
     _at(lamp_arm, "intent")
     sha = build(lamp_arm, carried=())
-    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "build", _packet(_record(lamp_arm), "pass"), sha, check="build")
 
     result = _approve_intent(lamp_arm, intent_flow)
 
@@ -374,7 +376,7 @@ def test_a_failing_full_check_replaced_by_a_passing_check_copied_over_it_keeps_i
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
     record = _record(lamp_arm)
     fail, passing = (json.dumps(_packet(record, result)).encode() for result in ("fail", "pass"))
-    host_seal(lamp_arm, {"full": fail, "cad": passing})
+    host_seal(lamp_arm, {"full": fail, "build": passing})
     blocked = ("void", None, [("flow.stage.unapproved", "layout_freeze")])
     assert _layout_freeze_blocker(lamp_arm, flow) == blocked
 
@@ -403,8 +405,8 @@ def test_an_approval_on_a_version_whose_carried_check_is_gone_is_refused_as_evid
     nothing is recorded: the version's `carried` list names it, so it can't drop out of the digest (bhn-nshgn,
     review r1 P1)."""
     _at(lamp_arm, "intent")
-    sha = build(lamp_arm, carried=("cad",))
-    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    sha = build(lamp_arm, carried=("build",))
+    _bundle(lamp_arm, "v1", "build", _packet(_record(lamp_arm), "pass"), sha, check="build")
     damage(lamp_arm / CAD)
 
     result = _approve_intent(lamp_arm, intent_flow)
@@ -421,8 +423,8 @@ def test_an_approval_on_a_version_whose_carried_check_is_gone_is_refused_as_evid
 def _approved_with_a_check(root: Path, flow: LoadedFlow) -> None:
     """The intent gate's approval on v1 built, with a passing cad check sealed to v1 before the approval."""
     _at(root, "intent")
-    sha = build(root, carried=("cad",))
-    _bundle(root, "v1", "cad", _packet(_record(root), "pass"), sha)
+    sha = build(root, carried=("build",))
+    _bundle(root, "v1", "build", _packet(_record(root), "pass"), sha, check="build")
     assert _approve_intent(root, flow).decision_id == "DR-011"
     assert current_evidence_binding(root, _record(root), legacy_record=True).state is BindingState.matched
 
@@ -480,10 +482,10 @@ def test_an_approval_on_a_version_whose_snapshot_was_edited_is_a_pending_void(
 ) -> None:
     """A version whose folder doesn't match its manifest never reads as not built: each of its check bundles is
     stale, so an approval on it is voided and the stage-order blocker stands (audit G3, bhn-2djw3)."""
-    sha = build(lamp_arm, carried=("cad",))
+    sha = build(lamp_arm, carried=("build",))
     _at(lamp_arm, "parts")
     _decide(lamp_arm, 11, "layout_freeze", "approved", transition={"from": "layout", "to": "parts"})
-    _bundle(lamp_arm, "v1", "cad", _packet(_record(lamp_arm), "pass"), sha)
+    _bundle(lamp_arm, "v1", "build", _packet(_record(lamp_arm), "pass"), sha, check="build")
     assert _layout_freeze_blocker(lamp_arm, flow) == ("approved", "DR-011", [])
 
     _flip_a_byte(lamp_arm / SNAPSHOT_REQUIREMENTS)
@@ -576,7 +578,7 @@ def test_the_sealed_snapshot_reads_each_file_once(lamp_arm: Path, monkeypatch: p
 
 
 @pytest.mark.parametrize(
-    ("check", "state"), [("full", "full_passed"), ("cad", "void")], ids=["own", "another"]
+    ("check", "state"), [("full", "full_passed"), ("build", "void")], ids=["own", "another"]
 )
 def test_a_passing_full_check_whose_manifest_names_another_check_is_stale_and_a_pending_void(
     lamp_arm: Path, flow: LoadedFlow, check: str, state: str
@@ -593,6 +595,27 @@ def test_a_passing_full_check_whose_manifest_names_another_check_is_stale_and_a_
 
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == state
     assert _stale_bundles(lamp_arm) == ([] if state == "full_passed" else [(FULL, BundleKind.full)])
+
+
+def test_a_passing_full_check_whose_manifest_changes_after_the_evidence_read_is_not_full_passed(
+    lamp_arm: Path, flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The full bundle's manifest is rewritten between the evidence read, which validated it, and the bundle reread
+    that attributes it: the reread refuses it, so nothing on the version is credited, its full check included,
+    and the provisional gate reads void, as for a stale full check (review of PR #784, P3)."""
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _bundle(lamp_arm, "v1", "full", _packet(_record(lamp_arm), "pass"), sha)
+    manifest = lamp_arm / FULL / "manifest.json"
+
+    def read_then_rewrite(*args: Any, **kwargs: Any) -> BuiltVersion:
+        found = read_built_version(*args, **kwargs)
+        manifest.write_text(manifest.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+        return found
+
+    monkeypatch.setattr(activation, "read_built_version", read_then_rewrite)
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "void"
 
 
 def _resealed_as_no_packet(root: Path, bundle: Path, sha: str) -> None:

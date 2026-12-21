@@ -5,7 +5,9 @@
 """The job runner: each hook call runs its FreeCAD work as one headless job of its own (spec 015, FR-027 to FR-031,
 FR-043, FR-047, FR-062, FR-066 to FR-068; research R8; data-model.md, FreeCAD job).
 
-``run_job(hook, script, params, ctx)`` makes a scratch folder private to the call in the provider's temp folder,
+``run_job(hook, script, params, ctx, environment)`` runs the job in the selected ``freecad`` environment, the built
+folder ``environment`` that holds ``site/``, ``user/`` and ``Mod/`` (FR-023, FR-069): the caller names it, and the
+runner never derives it from where its own code was imported. It makes a scratch folder private to the call in the provider's temp folder,
 outside ``outDir``, and writes a ``JobSpec`` there with a fresh ``run_id`` and a result path in the same folder. It
 starts the watchdog ``job_guard.py`` with ``start_new_session=True``, so the watchdog leads the job's own process
 group and session, and the watchdog starts ``freecadcmd <script>`` in that group. The provider holds the only write
@@ -24,9 +26,10 @@ The runner then reads the result until the first of:
 
 Whichever comes first, the runner stops the job before it returns or raises: ``SIGTERM`` to the watchdog, which ends
 its group with ``SIGTERM``, a fixed grace and ``SIGKILL``, a lingering child included; then the runner reaps the
-watchdog. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL`` to its own group. The runner
-signals only the watchdog and its group, never the provider's group, so the provider and its other calls keep
-running. A valid result found while the job ran is then read once more, with the group gone, and returned only if
+watchdog. A cancel that came while it stopped the job or removed the scratch folder still raises
+``RequestCancelled``, after that cleanup. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL``
+to its own group. The runner signals only the watchdog and its group, never the provider's group, so the provider and
+its other calls keep running. A valid result found while the job ran is then read once more, with the group gone, and returned only if
 that read gives the same result: a job that writes its result in place, against FR-028, can be read part way, and a
 result that went on to pass ``RESULT_MAX_BYTES`` or changed fails the hook. The scratch folder is removed after that
 and before the hook answers, so ``outDir`` holds only what the result lists (FR-068).
@@ -42,7 +45,13 @@ outright leaves its jobs to the watchdog, which ends each group at the pipe's en
 stay in the temp folder.
 
 Every check that a watchdog still runs, and the signal to its group that follows, holds the job's lock, as does
-every reap of it: a reap can't free the watchdog's id, the number of its group, between the two.
+every reap of it: a reap can't free the watchdog's id, the number of its group, between the two. The exit's mark
+that it ended a job is set under that lock too, with the signal, so a call that sees its watchdog ended by the exit
+sees the mark as well.
+
+A hook that answers once the provider's exit has begun, as one can while ``end_jobs`` runs, sends nothing: the
+provider runtime queues no frame after the exit transition, and the host fails the request with ``provider-exited``
+(spec 010 FR-023). A result read before the exit still gives no fresh PASS after it.
 
 A scratch folder is removed as ``tempfile.TemporaryDirectory`` removes its own: a read-only folder in it, such as one
 copied from a read-only user template, is made writable and the removal tried once more. Each folder is opened from
@@ -53,9 +62,10 @@ file in the scratch folder, and reads at most ``RESULT_MAX_BYTES`` (FR-068). A F
 fails the hook like any other invalid one.
 
 The job's environment (FR-067) is the provider's own, which is spec 010's allowlisted provider environment, without
-any ``PYTHON*`` or ``FREECAD*`` variable, and then: ``PYTHONPATH`` at the folder the provider's own packages were
-imported from (the environment's ``site/`` when FreeCAD runs the provider), the job's own FreeCAD user, data and
-temp folders in the scratch folder (FR-069), the job spec's path, and FreeCAD's headless setting. The job's stdin is
+any ``PYTHON*`` or ``FREECAD*`` variable, and then: ``PYTHONPATH`` at the selected environment's ``site/``,
+``PYTHONDONTWRITEBYTECODE=1``, so that an import writes no ``__pycache__`` into the shared ``site/`` or ``Mod/``
+(FR-069), the job's own FreeCAD user, data and temp folders in the scratch folder (FR-069), the job spec's path, and
+FreeCAD's headless setting. The job's stdin is
 ``/dev/null`` and its folder the scratch folder. Its stdout and stderr go to one pipe of the runner's own, never to
 the provider's protocol stream; the runner drains it, keeps the last ``OUTPUT_TAIL_BYTES`` and shows them as written
 in a ``freecad.job_result_invalid`` finding, where the host caps them at its sinks (spec 010 FR-073).
@@ -94,7 +104,6 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import AT_EXIT_SECONDS, Context, ExternalMissing, RequestCancelled
 
-import benchhand_cad_app_freecad
 from benchhand_cad_app_freecad import job_guard
 from benchhand_cad_app_freecad.job_main import JOB_SPEC_VARIABLE, RESULT_ID
 
@@ -121,11 +130,17 @@ which folders it leaves before the provider exits without it."""
 REMOVE_SECONDS = 0.25
 """The last part of ``EXIT_SECONDS``, kept for the removals: the reaps don't wait into it, so a watchdog that isn't
 reaped in time doesn't keep every scratch folder."""
+PROBE_SECONDS = 0.1
+"""The last part of ``EXIT_SECONDS`` that the wait for a pending removal leaves for the check that its folder is gone,
+which is still on the cleanup thread, so the exit's join doesn't end first."""
 SCRATCH_PREFIX = "benchhand-freecad-job-"
 SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
 """FreeCAD's headless setting: Qt draws nowhere."""
 USER_HOME, USER_DATA, USER_TEMP = "FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"
+NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}
+"""An import in a job writes no ``__pycache__``: ``site/`` and ``Mod/`` are shared and never written (FR-069)."""
+SITE_FOLDER, USER_FOLDER, MOD_FOLDER = "site", "user", "Mod"
 _REMOVED_PREFIXES = ("PYTHON", "FREECAD")
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
@@ -149,13 +164,17 @@ ResultRead = ValidResult | str
 """A read of the result: the valid result, or why there is none."""
 
 
-def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> JobResult:
-    """Run ``script`` as the FreeCAD job of ``hook`` with ``params``, and return its result, or a ``failed`` one
-    with ``freecad.job_result_invalid`` when it gave no valid result. Raises ``RequestCancelled`` once the job's
-    group is reaped after a cancel, or when the provider is exiting before the job starts, or its exit ended the job
-    without a valid result, and ``ExternalMissing`` when no ``freecadcmd`` is named or found."""
+def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context and the selected environment
+    hook: str, script: Path, params: HookParamsBase, ctx: Context, environment: Path
+) -> JobResult:
+    """Run ``script`` as the FreeCAD job of ``hook`` with ``params`` in the selected ``freecad`` environment
+    ``environment``, and return its result, or a ``failed`` one with ``freecad.job_result_invalid`` when it gave no
+    valid result. Raises ``RequestCancelled`` once the job's group is reaped after a cancel, when a cancel came
+    before the call returns, including during its cleanup, when the provider is exiting before the job starts, or
+    when its exit ended the job without a valid result; ``ExternalMissing`` when no ``freecadcmd`` is named or
+    found; and ``ValueError`` when ``environment`` isn't a built ``freecad`` environment."""
     program = freecadcmd()
-    spec, job = _JOBS.start(hook, [program, str(script)], params)
+    spec, job = _JOBS.start(hook, [program, str(script)], params, environment)
 
     def read() -> ResultRead:
         return read_result(job.folder / RESULT_FILE, job.folder, spec.run_id)
@@ -166,6 +185,7 @@ def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> Jo
         found = settled(found, read)
     finally:
         _JOBS.finish(job)
+    ctx.raise_if_cancelled()  # a cancel that came after the result, or during the cleanup, still cancels
     if isinstance(found, str):
         if job.ended_by_exit:
             raise RequestCancelled()  # the provider's exit ended the job, not the job itself
@@ -208,40 +228,34 @@ def freecadcmd() -> str:
     return named
 
 
-def site_folder() -> Path:
-    """The folder the provider's own packages were imported from: the environment's ``site/`` when FreeCAD runs the
-    provider. The job imports ``job_main`` and the contracts from it."""
-    return Path(benchhand_cad_app_freecad.__file__).resolve().parent.parent
-
-
-def job_folders(scratch: Path, site: Path) -> dict[str, Path]:
-    """Make the job's own FreeCAD user, data and temp folders in ``scratch`` (FR-069). When ``site`` is a built
-    ``freecad`` environment's ``site/``, beside its ``user/`` and ``Mod/``, the user folder starts as a copy of the
-    ``user/`` template and ``Mod`` in the data folder links to ``Mod/``; nothing in the environment is written."""
+def job_folders(scratch: Path, environment: Path) -> dict[str, Path]:
+    """Make the job's own FreeCAD user, data and temp folders in ``scratch`` (FR-069). ``environment`` is a built
+    ``freecad`` environment: the user folder starts as a copy of its ``user/`` template and ``Mod`` in the data
+    folder links to its ``Mod/``; nothing in the environment is written. Raises ``ValueError`` when ``environment``
+    lacks ``site/``, ``user/`` or ``Mod/``, so a job never runs under a folder that isn't one."""
+    for name in (SITE_FOLDER, USER_FOLDER, MOD_FOLDER):
+        if not (environment / name).is_dir():
+            raise ValueError(f"{environment} isn't a built freecad environment: it has no {name}/ folder")
     user, data, temp = scratch / "user", scratch / "data", scratch / "temp"
-    template, mods = site.parent / "user", site.parent / "Mod"
-    if site.name == "site" and template.is_dir() and mods.is_dir():
-        shutil.copytree(template, user, symlinks=True)
-    else:
-        user.mkdir()
+    shutil.copytree(environment / USER_FOLDER, user, symlinks=True)
     data.mkdir()
     temp.mkdir()
-    if site.name == "site" and mods.is_dir():
-        (data / "Mod").symlink_to(mods, target_is_directory=True)
+    (data / MOD_FOLDER).symlink_to(environment / MOD_FOLDER, target_is_directory=True)
     return {USER_HOME: user, USER_DATA: data, USER_TEMP: temp}
 
 
 def job_environment(
-    environ: Mapping[str, str], folders: Mapping[str, Path], spec_path: Path
+    environ: Mapping[str, str], folders: Mapping[str, Path], spec_path: Path, environment: Path
 ) -> dict[str, str]:
     """The whole environment of the watchdog and the job (FR-067): ``environ`` without any ``PYTHON*`` or
-    ``FREECAD*`` variable, then ``PYTHONPATH``, the job's own folders, its temp folder as ``TMPDIR``, the spec's
-    path and FreeCAD's headless setting."""
+    ``FREECAD*`` variable, then ``PYTHONPATH`` at ``environment``'s ``site/``, ``PYTHONDONTWRITEBYTECODE``, the
+    job's own folders, its temp folder as ``TMPDIR``, the spec's path and FreeCAD's headless setting."""
     kept = {name: value for name, value in environ.items() if not name.startswith(_REMOVED_PREFIXES)}
     own = {name: str(path) for name, path in folders.items()}
     return {
         **kept,
-        "PYTHONPATH": str(site_folder()),
+        "PYTHONPATH": str(environment / SITE_FOLDER),
+        **NO_BYTECODE,
         **own,
         "TMPDIR": own[USER_TEMP],
         JOB_SPEC_VARIABLE: str(spec_path),
@@ -442,17 +456,21 @@ class _Job:
         self._tail.close()
 
     def kill(self) -> None:
-        """``SIGKILL`` to the job's group at once, at the provider's exit. The descriptors stay for ``stop``. A job
-        whose watchdog already ended, such as one its call has stopped, is left as it ended."""
-        if self._kill_running():
-            self.ended_by_exit = True
+        """``SIGKILL`` to the job's group at once, at the provider's exit, marked as the exit's in the same hold of
+        the lock as the signal. The descriptors stay for ``stop``. A job whose watchdog already ended, such as one
+        its call has stopped, is left as it ended."""
+        self._kill_running(by_exit=True)
 
-    def _kill_running(self) -> bool:
-        """``SIGKILL`` to the job's group while its watchdog still runs, and say whether it did."""
+    def _kill_running(self, *, by_exit: bool = False) -> bool:
+        """``SIGKILL`` to the job's group while its watchdog still runs, and say whether it did. ``by_exit`` marks
+        the job as ended by the exit before the lock is released, so no poll sees the watchdog ended without the
+        mark; ``stop``'s own fallback leaves it unmarked."""
         with self._reaping:
             if self._process.poll() is not None:
                 return False
             _kill_group(self._process.pid)
+            if by_exit:
+                self.ended_by_exit = True
             return True
 
     def reap(self, deadline: float) -> None:
@@ -479,7 +497,13 @@ class _Jobs:
     checks that the provider isn't exiting, launches the job and moves it from pending to running, so the exit's
     snapshot holds each job either as running, which it kills, or as pending, whose start then removes its own folder
     and raises ``RequestCancelled``. ``end_all`` marks the exit before it waits for the lock, so a launch it can't
-    wait for sees the mark and kills its own job at once."""
+    wait for sees the mark and kills its own job at once. A launch still starting the watchdog when the provider
+    exits isn't waited for: the watchdog then ends its group at its pipe's end-of-file, as for a provider killed
+    outright, and the exit names the folder as left.
+
+    A call's finish registers its folder as pending too, while it removes the folder without the lock, and leaves it
+    registered when the removal fails, so the exit names a folder a finished call left. A start that fails drops its
+    registration even when it can't remove its folder, so the exit doesn't name that one."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -487,14 +511,20 @@ class _Jobs:
         self._pending: dict[Path, threading.Event] = {}
         self._ended = False
 
-    def start(self, hook: str, command: list[str], params: HookParamsBase) -> tuple[JobSpec, _Job]:
+    def start(
+        self, hook: str, command: list[str], params: HookParamsBase, environment: Path
+    ) -> tuple[JobSpec, _Job]:
         """Make the call's scratch folder in the provider's temp folder, write the job's spec there and start the
-        job in it (FR-068, FR-069). Raises ``RequestCancelled`` when the provider is exiting before the launch."""
+        job in it, under the selected ``environment`` (FR-068, FR-069). Raises ``RequestCancelled`` when the provider is
+        exiting before the launch."""
+        environment = environment.resolve()  # the data folder's link to Mod/ must not depend on the cwd
         folder, settled = self._reserve()
         try:
             spec = _write_spec(folder, hook, params)
-            environment = job_environment(os.environ, job_folders(folder, site_folder()), folder / SPEC_FILE)
-            job = self._launch(command, folder, environment)
+            variables = job_environment(
+                os.environ, job_folders(folder, environment), folder / SPEC_FILE, environment
+            )
+            job = self._launch(command, folder, variables)
         except BaseException:
             remove_scratch(folder)
             with self._lock:
@@ -514,23 +544,30 @@ class _Jobs:
             settled = self._pending[folder] = threading.Event()
         return folder, settled
 
-    def _launch(self, command: list[str], folder: Path, environment: dict[str, str]) -> _Job:
+    def _launch(self, command: list[str], folder: Path, variables: dict[str, str]) -> _Job:
         """Start the job in ``folder`` and move it from pending to running, unless the provider is exiting."""
         with self._lock:
             if self._ended:
                 raise RequestCancelled()
-            job = _Job.start(command, folder, environment)
+            job = _Job.start(command, folder, variables)
             self._running.append(job)
             self._pending.pop(folder).set()
         return job
 
     def finish(self, job: _Job) -> None:
-        """Stop ``job`` and remove its scratch folder, before the hook answers (FR-068)."""
+        """Stop ``job`` and remove its scratch folder, before the hook answers (FR-068). The folder is pending
+        before the job leaves the running ones, so the exit's snapshot holds it in one or the other, and stays
+        pending when its removal fails."""
         job.stop()
         with self._lock:
+            settled = self._pending[job.folder] = threading.Event()
             if job in self._running:
                 self._running.remove(job)
-            remove_scratch(job.folder)
+        gone = remove_scratch(job.folder)
+        if gone:
+            with self._lock:
+                self._pending.pop(job.folder, None)
+        settled.set()
 
     def end_all(self) -> None:
         """Kill every running job, remove its scratch folder and refuse later starts (``end_jobs``), all within
@@ -550,12 +587,7 @@ class _Jobs:
             job.kill()
         for job in running:
             job.reap(deadline - REMOVE_SECONDS)
-        left = _remove_until([job.folder for job in running], deadline)
-        left += [
-            folder
-            for folder, settled in pending.items()
-            if not settled.wait(_left(deadline)) or os.path.lexists(folder)
-        ]
+        left = _settle_until([job.folder for job in running], pending, deadline)
         if left:
             print(
                 f"benchhand-freecad: scratch folders left at exit: {', '.join(map(str, left))}",
@@ -566,24 +598,33 @@ class _Jobs:
 _JOBS = _Jobs()
 
 
-def _remove_until(folders: list[Path], deadline: float) -> list[Path]:
-    """Remove ``folders`` in turn, on a thread of its own, none starting at or past ``deadline``
-    (``time.monotonic``), and return those not removed by then. A removal that outlasts the deadline goes on until
-    the provider exits, but its folder is named as left."""
-    removed: list[Path] = []
+def _settle_until(running: list[Path], pending: dict[Path, threading.Event], deadline: float) -> list[Path]:
+    """Remove the folders of ``running`` jobs and wait for the ``pending`` ones' own removals, all on a thread of
+    its own, and return the folders not confirmed gone by ``deadline`` (``time.monotonic``). Every probe of the
+    filesystem is on that thread, so a stalled one holds the exit no longer than ``deadline``: a folder it hasn't
+    confirmed by then is named as left. A running folder is removed unless its turn comes at or past ``deadline``,
+    and a pending one is waited for until ``PROBE_SECONDS`` before it; either is confirmed gone when it no longer exists, so a folder its
+    call's finish removed meanwhile, even one whose finish hasn't yet said so, isn't named."""
+    confirmed: list[Path] = []
 
-    def remove() -> None:
-        for folder in folders:
-            if time.monotonic() >= deadline:
-                return
-            if remove_scratch(folder):
-                removed.append(folder)
+    def settle() -> None:
+        for folder in running:
+            if time.monotonic() < deadline:
+                gone = remove_scratch(folder)
+            else:
+                gone = not os.path.lexists(folder)
+            if gone:
+                confirmed.append(folder)
+        for folder, settled in pending.items():
+            settled.wait(_left(deadline - PROBE_SECONDS))
+            if not os.path.lexists(folder):
+                confirmed.append(folder)
 
-    worker = threading.Thread(target=remove, name="freecad-job-cleanup", daemon=True)
+    worker = threading.Thread(target=settle, name="freecad-job-cleanup", daemon=True)
     worker.start()
     worker.join(_left(deadline))
-    done = set(removed)
-    return [folder for folder in folders if folder not in done]
+    done = set(confirmed)  # the worker may go on, but only appends: a copy of the list is safe
+    return [folder for folder in [*running, *pending] if folder not in done]
 
 
 def _write_spec(folder: Path, hook: str, params: HookParamsBase) -> JobSpec:

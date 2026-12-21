@@ -23,7 +23,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import Channel, DecisionFrontMatter
 from benchhand_contracts.models.record.policy_schema import Mode
-from benchhand_core.flow.activation import open_profile_findings, record_facts
+from benchhand_core.flow.activation import frozen_sealed, open_profile_findings, record_facts
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.definition import Flow, LoadedFlow
@@ -35,6 +35,7 @@ from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.transition import transition
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import save_decision
+from record.evidence.conftest import build as build_sealed
 from record.evidence.conftest import build_legacy as build
 from record.selection.test_confirm import SELECTION, confirm, publish
 from record.selection.test_confirm import ready as ready  # a fixture
@@ -146,11 +147,18 @@ def test_a_transition_reports_the_relaxation_its_policy_load_ignored(
 def test_a_freeze_on_a_recheck_record_is_no_frozen_record(lamp_arm: Path, cited: str, present: bool) -> None:
     _recheck(lamp_arm)
     write_freeze_decision(lamp_arm, "DR-031")
-    set_flow(lamp_arm, frozen={"version": "v1", "manifest_sha256": SHA, "decision": cited})
+    sha = build_sealed(lamp_arm)
+    set_flow(lamp_arm, frozen={"version": "v1", "manifest_sha256": sha, "decision": cited})
     read = read_evaluation_record(lamp_arm)
     assert read.record is not None, read.findings
+    frozen = frozen_sealed(lamp_arm, read.record)
 
-    assert record_facts(read.record, NoLateFacts(), open_profile_findings(lamp_arm)).frozen.present is present
+    assert (
+        record_facts(
+            read.record, NoLateFacts(), open_profile_findings(lamp_arm), frozen=frozen
+        ).frozen.present
+        is present
+    )
 
 
 # --- the gate policy (flow/policy.py) -----------------------------------------------------------------------

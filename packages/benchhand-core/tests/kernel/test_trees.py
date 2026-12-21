@@ -15,6 +15,7 @@ import pytest
 from benchhand_contracts.models.provider.protocol_schema import ExportTree
 from benchhand_core.kernel.trees import KERNEL_TREE_REFUSED, TreeRefusedError, assembly_tree, part_tree
 from benchhand_core.record.model import Assembly, Part
+from pydantic import ValidationError
 
 MADE, BOUGHT, EXISTING, TOOL, KIT = "LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004", "LMP-0005"
 DIMENSIONS = {
@@ -146,6 +147,52 @@ def test_the_message_validates_against_export_tree() -> None:
 
     assert ExportTree.model_validate(tree.model_dump(mode="json")) == tree
     assert tree.model == "lamp"
+
+
+def test_a_jointed_assembly_s_scene_holds_no_joint_pose_envelope_finding_or_construction_group() -> None:
+    # FR-021: the request carries occurrences and their groups only, so a record with a joint gives the same
+    # scene as one without, and no empty [Joints], [Poses], [Envelopes], [Findings] or [Construction] node.
+    record = lamp().model_dump(mode="json", by_alias=True, exclude_none=True)
+    record["joints"] = [
+        {
+            "id": "J-001",
+            "type": "revolute",
+            "parent": "@desk",
+            "child": "@arm",
+            "axis": [0, 0, 1],
+            "origin": [0, 0, 0],
+            "min": -90,
+            "max": 90,
+            "nominal": 0,
+        }
+    ]
+
+    scene = assembly_tree("lamp", Assembly.model_validate(record), PARTS_FOR_LAMP).model_dump(mode="json")[
+        "scene"
+    ]
+
+    assert [(child["key"], child["label"]) for child in scene["children"]] == [
+        ("group-product", "[Product]"),
+        ("group-context", "[Context]"),
+        ("group-tooling", "[Tooling]"),
+    ]
+    assert scene == assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json")["scene"]
+
+
+@pytest.mark.parametrize(
+    ("place", "member"),
+    [("tree", "views"), ("scene", "markers"), ("scene", "findings")],
+)
+def test_the_message_has_no_member_for_a_saved_view_a_joint_marker_or_a_finding(
+    place: str, member: str
+) -> None:
+    # FR-021: the host builds the request through ExportTree, which refuses content the request can't carry.
+    tree = assembly_tree("lamp", lamp(), PARTS_FOR_LAMP).model_dump(mode="json")
+    holder = tree if place == "tree" else tree["scene"]
+    holder[member] = [{"name": "Section A", "plane": {"origin": [0, 0, 0], "normal": [0, 0, 1]}}]
+
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        ExportTree.model_validate(tree)
 
 
 def test_context_groups_follow_fr_041_s_order_and_reference_and_neighbours_are_hidden() -> None:

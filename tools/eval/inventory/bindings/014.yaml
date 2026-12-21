@@ -1244,12 +1244,12 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: With warm caches on the CI runner, the server answers
-      `initialize` within 3 s of process start in 95% of 20 runs
-      (estimate, to be measured). With a synthetic warm-up held
+    requirement: The server's `initialize` doesn't wait for provider
+      warm-up or environment builds. With a synthetic warm-up held
       open, `initialize` and a call that needs no provider both
-      finish before it is released.
-  bound_sha256: 1e812b1fc50750f193ada01df314d88ed807aa7c342057cdebfb6997cd49cb98
+      finish before it is released. No wall-clock budget is
+      asserted.
+  bound_sha256: a130960721fdfd8d95ec7ef0698ec8f89738f19f36125e80cbcead9c3d5b0a0a
 
 - id: S014-SC-005
   kind: simple
@@ -1262,7 +1262,7 @@
       by the exit deadline of FR-006, and no process of the session
       remains once the supervisors' TERM-to-KILL grace after that
       exit has passed.
-  bound_sha256: 23d591d5301e41336967b64d1e45167412c88fe0bf30f49ee19b34b3e40a691e
+  bound_sha256: 1398f62453d8719fc618c57daa63780f0876353b37b4ed7886050ae1714724ed
 
 - id: S014-SC-006
   kind: simple

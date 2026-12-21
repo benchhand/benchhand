@@ -14,10 +14,12 @@ it does for any provider."""
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import shutil
 import sys
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -25,10 +27,13 @@ from pathlib import Path
 import pytest
 from api.host_support import call_lease
 from api.wheel_support import FIXTURES
+from benchhand_contracts import violations
+from benchhand_contracts.models.provider.environment_record_schema import AddonsRecord
 from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, PinnedFile
 from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.freecad.addons import AddonFailure
 from benchhand_core.freecad.environment import (
+    ADDONS_FILE,
     FreecadEnvironment,
     JobFolders,
     build_freecad_environment,
@@ -46,7 +51,12 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
 )
 from benchhand_core.providers.environments.freecad import FreeCADInterpreter, FreeCADNotFound
-from benchhand_core.providers.environments.store import MARKER_FILE, environments_folder, locate_environment
+from benchhand_core.providers.environments.store import (
+    MARKER_FILE,
+    RootRecord,
+    environments_folder,
+    locate_environment,
+)
 from benchhand_core.providers.manifests import MANIFEST_FILE
 from pydantic import JsonValue
 
@@ -63,6 +73,7 @@ from .test_freecad_addons import (  # noqa: F401 - the fixtures are used by name
 from .test_freecad_lock import LINUX, make_wheel, stand_in, uv, wheels  # noqa: F401
 
 FASTCORE_TAG = "cp311-cp311-manylinux_2_17_x86_64"
+RECORD_ID = "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json"
 PINNED = b"a pinned file\n"
 PINNED_URL = "/files/data.bin"
 
@@ -192,7 +203,9 @@ def test_the_built_environment_holds_both_addons_at_their_commits_and_the_locked
 
     assert built.built is True
     assert built.path == environments_folder(world.builder.cache) / built.key.digest
-    assert sorted(path.name for path in built.path.iterdir()) == ["Mod", MARKER_FILE, "site", "user"]
+    assert sorted(path.name for path in built.path.iterdir()) == sorted(
+        [ADDONS_FILE, MARKER_FILE, "Mod", "site", "user"]
+    )
     assert (built.path / "Mod/FreeCAD_SheetMetal/COMMIT").read_text() == SHEETMETAL[2]
     assert (built.path / "Mod/FreeCAD_Assembly4/COMMIT").read_text() == ASSEMBLY4[2]
     assert (built.path / "Mod/FreeCAD_SheetMetal/InitGui.py").read_text() == "# FreeCAD_SheetMetal\n"
@@ -200,6 +213,181 @@ def test_the_built_environment_holds_both_addons_at_their_commits_and_the_locked
     assert "TAG = 'py3-none-any'" in (built.path / "site/purepkg/__init__.py").read_text()
     assert (built.path / MARKER_FILE).read_text().count(built.key.digest) == 1
     assert world.entries() == [built.key.digest, f"{built.key.digest}.lock"]
+
+
+def test_the_built_environment_records_its_key_and_addons_sorted_by_url_for_the_provider_to_report(
+    world: World,
+) -> None:
+    """The provider's runtime report names the addons from this record (``benchhand_cad_app_freecad``), so it holds
+    each addon's url and commit as ``common/runtime`` has them, sorted by url, whatever the manifest's order, and
+    the key of the build that wrote it, which the provider checks against the marker's."""
+    data = world.serve(SHEETMETAL, ASSEMBLY4)
+
+    built = world.build(world.environment(data))
+
+    assert json.loads((built.path / ADDONS_FILE).read_text()) == {
+        "key": built.key.digest,
+        "addons": [
+            {"url": f"https://github.com/{owner}/{repo}", "commit": commit}
+            for owner, repo, commit in sorted((ASSEMBLY4, SHEETMETAL), key=lambda each: each[1])
+        ],
+    }
+    assert ADDONS_FILE == "addons.json"
+
+
+def test_the_record_is_the_generated_envelope_and_nothing_else(world: World) -> None:
+    """``addons.json`` is an ``AddonsRecord`` of ``contracts/provider/environment-record``: it validates against the
+    published schema and parses into the generated model, whose bytes it equals."""
+    built = world.build(world.environment(world.serve(SHEETMETAL, ASSEMBLY4)))
+    raw = (built.path / ADDONS_FILE).read_bytes()
+
+    assert violations(RECORD_ID, json.loads(raw)) == []
+    parsed = AddonsRecord.model_validate_json(raw)
+    assert parsed.key == built.key.digest
+    assert [addon.url for addon in parsed.addons] == [
+        "https://github.com/" + "/".join(pinned[:2]) for pinned in (ASSEMBLY4, SHEETMETAL)
+    ]
+    assert violations(RECORD_ID, {**json.loads(raw), "extra": 1}) != []
+
+
+MOVED_SHEETMETAL = (SHEETMETAL[0], SHEETMETAL[1], "6d3b7e4f0a1c2b5d8e9f3a4b7c0d1e2f5a6b8c9d")
+
+
+def _no_record(folder: Path, world: World) -> str:
+    """A folder built before the record existed: its marker and folders match, and it has no ``addons.json``."""
+    (folder / ADDONS_FILE).unlink()
+    return f"the environment has no {ADDONS_FILE}"
+
+
+def _another_builds_record(folder: Path, world: World) -> str:
+    """The record of a build of another SheetMetal commit, copied over this one's, as a cache restore could."""
+    other = world.build(world.environment(world.serve(MOVED_SHEETMETAL)))
+    shutil.copyfile(other.path / ADDONS_FILE, folder / ADDONS_FILE)
+    return f"the environment's {ADDONS_FILE} isn't the one its build writes"
+
+
+def _record_of_the_key_with_another_commit(folder: Path, world: World) -> str:
+    """The record still names the key, and lists another commit."""
+    record = json.loads((folder / ADDONS_FILE).read_text())
+    record["addons"][0]["commit"] = MOVED_SHEETMETAL[2]
+    (folder / ADDONS_FILE).write_text(json.dumps(record))
+    return f"the environment's {ADDONS_FILE} isn't the one its build writes"
+
+
+def _record_with_more_bytes(folder: Path, world: World) -> str:
+    (folder / ADDONS_FILE).write_bytes((folder / ADDONS_FILE).read_bytes() + b" ")
+    return f"the environment's {ADDONS_FILE} isn't the one its build writes"
+
+
+def _fifo_record(folder: Path, world: World) -> str:
+    (folder / ADDONS_FILE).unlink()
+    os.mkfifo(folder / ADDONS_FILE)
+    return f"the environment's {ADDONS_FILE} isn't a regular file"
+
+
+def _linked_record(folder: Path, world: World) -> str:
+    """A restored cache whose ``addons.json`` is a link to an in-folder copy with the right bytes: the provider's
+    startup opens the record without following a link, so the folder isn't ready."""
+    (folder / "addons.copy").write_bytes((folder / ADDONS_FILE).read_bytes())
+    (folder / ADDONS_FILE).unlink()
+    (folder / ADDONS_FILE).symlink_to("addons.copy")
+    return f"the environment's {ADDONS_FILE} isn't a regular file"
+
+
+@pytest.mark.parametrize(
+    "spoil",
+    [
+        _no_record,
+        _another_builds_record,
+        _record_of_the_key_with_another_commit,
+        _record_with_more_bytes,
+        _fifo_record,
+        _linked_record,
+    ],
+    ids=["missing", "another build's", "another commit", "longer", "a fifo", "a link"],
+)
+def test_a_ready_environment_whose_addon_record_isnt_its_builds_is_rebuilt_and_never_reused(
+    world: World, spoil: Callable[[Path, World], str]
+) -> None:
+    """The marker, the folders and the pinned files all match, but ``addons.json`` is missing, or isn't the bytes
+    this build writes for its key and addons: the builder's cache hit and the store's lookup refuse the folder,
+    and the next build rebuilds it cold with the right record."""
+    environment = world.environment(world.serve(SHEETMETAL))
+    first = world.build(environment)
+    written = (first.path / ADDONS_FILE).read_bytes()
+    reason = spoil(first.path, world)
+    requests = len(world.server.requests)
+    resolved = resolve_freecad_environment(world.builder, environment)
+
+    assert resolved.records == (RootRecord(ADDONS_FILE, written),)
+    assert world.builder.found(resolved) is None
+    lookup = locate_environment(
+        first.key, (), cache=world.builder.cache, layout=resolved.layout, records=resolved.records
+    )
+    assert lookup.found is None
+    assert [refused.reason for refused in lookup.refused] == [reason]
+
+    again = world.build(environment)
+
+    assert (again.key, again.path, again.built) == (first.key, first.path, True)
+    assert (again.path / ADDONS_FILE).read_bytes() == written
+    assert len(world.server.requests) == requests + 1, "the addon fetched again: a cold build"
+    assert world.build(environment).built is False
+
+
+def test_a_ready_environment_whose_marker_is_a_link_is_rebuilt_and_never_reused(world: World) -> None:
+    """The marker is read as the provider's startup reads it, never through a link: a link to an in-folder copy
+    with the right bytes is refused by the store's lookup and the next build rebuilds the folder."""
+    environment = world.environment(world.serve(SHEETMETAL))
+    first = world.build(environment)
+    (first.path / "marker.copy").write_bytes((first.path / MARKER_FILE).read_bytes())
+    (first.path / MARKER_FILE).unlink()
+    (first.path / MARKER_FILE).symlink_to("marker.copy")
+    resolved = resolve_freecad_environment(world.builder, environment)
+
+    lookup = locate_environment(
+        first.key, (), cache=world.builder.cache, layout=resolved.layout, records=resolved.records
+    )
+
+    assert lookup.found is None
+    assert [refused.reason for refused in lookup.refused] == ["the marker isn't a regular file"]
+    assert world.build(environment).built is True
+    assert (first.path / MARKER_FILE).is_symlink() is False
+
+
+def test_the_lookup_opens_the_marker_and_the_record_by_name_and_needs_no_folder_read_permission(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider's startup opens ``benchhand-environment.json`` and ``addons.json`` by their paths, which needs
+    search permission on the folder and no more. The lookup opens the same two files the same way: no folder is
+    opened (a folder opened for reading needs read permission where there is no ``O_PATH``) and no file through a
+    folder handle, and each is opened without following a link or waiting for a writer."""
+    environment = world.environment(world.serve(SHEETMETAL))
+    first = world.build(environment)
+    resolved = resolve_freecad_environment(world.builder, environment)
+    opened: list[tuple[str, int, int | None]] = []
+    real_open = os.open
+
+    def spy(path: str | Path, flags: int, *args: int, dir_fd: int | None = None) -> int:
+        opened.append((os.fspath(path), flags, dir_fd))
+        return real_open(path, flags, *args, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", spy)
+
+    lookup = locate_environment(
+        first.key, (), cache=world.builder.cache, layout=resolved.layout, records=resolved.records
+    )
+
+    assert lookup.found is not None
+    here = [
+        entry for entry in opened if entry[0].startswith(str(first.path.resolve())) or entry[2] is not None
+    ]
+    assert sorted(Path(path).name for path, _, _ in here) == sorted([ADDONS_FILE, MARKER_FILE])
+    for _, flags, dir_fd in here:
+        assert dir_fd is None
+        assert not flags & os.O_DIRECTORY
+        assert flags & os.O_NOFOLLOW
+        assert flags & os.O_NONBLOCK
 
 
 def test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added(world: World) -> None:

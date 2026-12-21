@@ -44,7 +44,8 @@ between (FR-060, FR-061). The steps follow research R6:
 8. The seal intent, `staging/<job-id>/seal.json` (`Records.SealIntent`): the label, the version digest, the build
    digest and each carried check by kind, subject and staged manifest sha256, written by `write_new` (a synced
    temporary file linked into place, then the folder synced), so it is on the disk before the commit point.
-9. `publish_bundle` renames the version into `sealed/versions/<V>/`, the commit point. A failed sync of the
+9. `publish_bundle` renames the version into `sealed/versions/<V>/`, the commit point, once `settle`, asked
+   immediately before the rename, lets the seal pass it; False there cancels the seal. A failed sync of the
    folders after the rename is the warning `storage.durability_unconfirmed`, and the seal goes on.
 10. `write_label_claim` writes the claim, from the manifest bytes step 8 read.
 11. `carry.publish_carried` publishes each carried result as `sealed/<kind>/<V>/<S>/`, one bundle at a time, from
@@ -88,7 +89,7 @@ from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarr
 from benchhand_core.middleware.digest import canonical_json, canonical_sha256
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
-from benchhand_core.record.store import read_document
+from benchhand_core.record.store import decoded_text, document_from_text, read_bytes
 from benchhand_core.storage import carry
 from benchhand_core.storage.atomic import sync_folder, write_new
 from benchhand_core.storage.bundles import (
@@ -157,6 +158,17 @@ _FULL = frozenset({errno.ENOSPC, errno.EDQUOT})
 _REBUILD = "Run the build again, then seal again."
 # The steps this module runs after the commit point, by the names of `version/seal` recovery_step.
 _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
+
+Reads = Callable[[Mapping[str, str]], None]
+"""Where a seal reports the files it read, each by project-relative path with the sha256 of the bytes read (FR-051),
+as each step reads them: `design/product.yaml` as step 0 read it for the policy, the record files of step 4, the
+outputs of step 5 and `build.json`, and each staged result's manifest and every file of it that step 6 hashed
+(`CarryJudgement.reads`). So a staged build or result the cleanup removes later was reported while it stood, and a
+file read twice is reported with the bytes of each read."""
+
+
+def _no_report(_reads: Mapping[str, str]) -> None:
+    return None
 
 
 @dataclass(frozen=True)
@@ -256,10 +268,14 @@ def _refusals() -> Iterator[None]:
         raise _Refused(_disk_full() if error.errno in _FULL else _write_failed(error)) from None
 
 
-def _policy(layout: ProjectLayout, environ: Mapping[str, str]) -> Any:
-    """Step 0: the product record, once the main line and the labels allow a seal; nothing is written."""
+def _policy(layout: ProjectLayout, environ: Mapping[str, str], reads: Reads) -> Any:
+    """Step 0: the product record, once the main line and the labels allow a seal; nothing is written. Its bytes
+    are reported as read, before they are parsed, so the stamp names the bytes the policy was decided on."""
+    path = documents.PRODUCT.path
     try:
-        product = read_document(layout.root, documents.PRODUCT)
+        data = read_bytes(layout.root, path)
+        reads({path: hashlib.sha256(data).hexdigest()})
+        product = document_from_text(documents.PRODUCT, decoded_text(path, data))
     except RecordError as failure:
         raise _Refused(*failure.findings()) from None
     main_line = check_main_line(
@@ -295,6 +311,43 @@ def _eligible_build(layout: ProjectLayout) -> CompletedBuild | None:
     claimed = claimed_build_digests(layout)
     eligible = [build for build in staged_builds_in_order(layout) if build.digest not in claimed]
     return eligible[-1] if eligible else None
+
+
+@dataclass(frozen=True)
+class SealEstimate:
+    """What a seal would hash, read before it takes the lock from names and sizes alone, never file content: whether
+    an eligible staged build stands, the record's file count and bytes, and the build's `output_bytes`, None when its
+    `build.json` records no size."""
+
+    build: bool
+    record_files: int = 0
+    record_bytes: int = 0
+    output_bytes: int | None = 0
+
+
+def _size(path: Path) -> int:
+    """The size of the regular file `path`, links not followed; 0 for anything else or a file gone."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return 0
+    return found.st_size if path.is_file() and not path.is_symlink() else 0
+
+
+def estimate(layout: ProjectLayout) -> SealEstimate:
+    """The work of a seal now, for a tool that must choose before the work whether it answers in the call (spec 011,
+    FR-011): the latest eligible staged build as step 2 would choose it, and the record as step 4 would walk it. A
+    build or record the walk can't read raises `OSError`; the seal itself then refuses it."""
+    build = _eligible_build(layout)
+    if build is None:
+        return SealEstimate(build=False)
+    paths = record_paths(layout.root)
+    return SealEstimate(
+        build=True,
+        record_files=len(paths),
+        record_bytes=sum(_size(layout.design / path) for path in paths),
+        output_bytes=build.manifest.output_bytes,
+    )
 
 
 @dataclass
@@ -368,11 +421,12 @@ def _without(hashes: Mapping[str, str], left_out: frozenset[str]) -> dict[str, s
 
 
 def _read_record(
-    layout: ProjectLayout, build: CompletedBuild, left_out: frozenset[str]
+    layout: ProjectLayout, build: CompletedBuild, left_out: frozenset[str], reads: Reads
 ) -> tuple[dict[str, bytes], dict[str, str]]:
     """Step 4: each record file's bytes, by its key `record/<path>`, and its sha256 by its project-relative path,
     once the sha256 match the build's inputs; the record-ignored files `left_out` are read and compared on neither
-    side. A file gone since the walk counts as removed."""
+    side. A file gone since the walk counts as removed. The files read are reported to `reads` before the
+    comparison, so a refusal names the bytes it was decided on."""
     files: dict[str, bytes] = {}
     hashes: dict[str, str] = {}
     for path in record_paths(layout.root):  # each file is hashed as read, once
@@ -384,8 +438,10 @@ def _read_record(
             continue
         files[_RECORD + path] = data
         hashes[path] = hashlib.sha256(data).hexdigest()
+    read = {RECORD_ROOT + path: sha256 for path, sha256 in hashes.items()}
+    reads(read)
     check_record_unchanged(_without(build.manifest.inputs, left_out), hashes)
-    return files, {RECORD_ROOT + path: sha256 for path, sha256 in hashes.items()}
+    return files, read
 
 
 def _read_output(build: CompletedBuild, path: str) -> bytes | None:
@@ -470,12 +526,22 @@ def _check_tracking(
 
 @dataclass(frozen=True)
 class _Held:
-    """What a seal holds for its steps: the layout, the project lock and its cancellation."""
+    """What a seal holds for its steps: the layout, the project lock, its cancellation and where it reports what it
+    read."""
 
     layout: ProjectLayout
     lock: ProjectLock
     cancelled: Callable[[], bool]
+    settle: Callable[[], bool]
     environ: Mapping[str, str]
+    reads: Reads
+
+
+def _build_reads(layout: ProjectLayout, build: CompletedBuild) -> dict[str, str]:
+    """Each output step 5 read below the build's `build/`, by project-relative path, with the sha256 its bytes hashed
+    to: `_read_outputs` refuses the seal on any other."""
+    folder = build.folder.relative_to(layout.root).as_posix()
+    return {f"{folder}/{_BUILD}{path}": sha256 for path, sha256 in sorted(build.manifest.outputs.items())}
 
 
 def _check_carried_tracking(held: _Held, carried: tuple[Carried, ...], choice: Any) -> None:
@@ -542,16 +608,21 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
     with the intent written. `_rolled_back` undoes them on any failure."""
     layout, cancelled = held.layout, held.cancelled
     take_results(build, held.lock)
-    record, record_hashes = _read_record(layout, build, left_out)
+    record, record_hashes = _read_record(layout, build, left_out, held.reads)
     texts, binaries = _read_outputs(build)
+    held.reads(_build_reads(layout, build))
+    build_json = _read_build_json(layout, build)
+    manifest_path = layout.staged_build_manifest(build.job_id).relative_to(layout.root).as_posix()
+    held.reads({manifest_path: hashlib.sha256(build_json).hexdigest()})
     judgement = _judged(layout, build, label, record_hashes, held)  # step 6
+    held.reads(judgement.reads)
     _check_carried_tracking(held, judgement.carried, choice)
     staged = attempt.staged = assemble_bundle(
         layout,
         FilesystemObjectStore(layout),
         path=layout.sealed_version(label).relative_to(layout.root).as_posix(),
         kind=BundleKind.versions,
-        files={**record, **texts, BUILD_JSON: _read_build_json(layout, build)},
+        files={**record, **texts, BUILD_JSON: build_json},
         binaries=binaries,
         fields=_version_fields(build, label, judgement.carried),
         cancelled=cancelled,
@@ -563,14 +634,14 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
     return staged, tuple(sorted(RECORD_ROOT + key.removeprefix(_RECORD) for key in record)), judgement
 
 
-def _commit(
-    layout: ProjectLayout, staged: StagedBundle, attempt: _Attempt, cancelled: Callable[[], bool]
-) -> tuple[Finding, ...]:
-    """Step 9: publish the version, the commit point. A failure before the rename is `_rolled_back`'s; an `OSError`
-    after it, which can only be a folder sync, is the warning `storage.durability_unconfirmed`."""
+def _commit(held: _Held, staged: StagedBundle, attempt: _Attempt) -> tuple[Finding, ...]:
+    """Step 9: publish the version, the commit point, once `settle` let the seal pass it, immediately before the
+    rename. A failure before the rename is `_rolled_back`'s; an `OSError` after it, which can only be a folder sync,
+    is the warning `storage.durability_unconfirmed`."""
+    layout = held.layout
     target = layout.root / staged.path
     try:
-        publish_bundle(layout, staged, cancelled=cancelled)
+        publish_bundle(layout, staged, cancelled=lambda: not held.settle())
     except BaseException as error:
         attempt.committed = not staged.folder.exists() and (target / MANIFEST).is_file()
         if attempt.committed and isinstance(error, OSError):
@@ -705,7 +776,7 @@ def _stale(layout: ProjectLayout, choice: Any) -> tuple[str, ...]:
 def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     layout = held.layout
     with _refusals():
-        product = _policy(layout, environ)
+        product = _policy(layout, environ, held.reads)
         choice = product.storage.sealed_binaries if product.storage else None
         recovery = recover(layout, held.lock, choice)  # step 1
         recovered = recovery.versions
@@ -720,7 +791,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     attempt = _Attempt()
     with _rolled_back(held, build, attempt):
         staged, inputs, judgement = _assemble(held, build, label, choice, attempt, left_out)
-        warnings = _commit(layout, staged, attempt, held.cancelled)
+        warnings = _commit(held, staged, attempt)
     completed = _complete(held, _Planned(build, label, choice, judgement.carried, attempt.manifest, stale))
     return SealOutcome(
         version=label,
@@ -740,22 +811,29 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     )
 
 
-def seal(
+def seal(  # noqa: PLR0913 - the project, then each of the seal's hooks by keyword
     layout: ProjectLayout,
     *,
     lock: ProjectLock | None = None,
     cancelled: Callable[[], bool] = lambda: False,
     environ: Mapping[str, str] = os.environ,
+    reads: Reads = _no_report,
+    settle: Callable[[], bool] | None = None,
 ) -> SealOutcome | SealRefused:
     """Seal the latest eligible staged build and the record as the next version, under the project lock: the one
     `lock` passed down, or one taken here for the whole seal. `cancelled` is asked before the commit point only.
+    `settle` is asked once, immediately before the publishing rename: True lets the seal pass its commit point, and
+    False cancels it there (`storage.cancelled`). A job's work answers it in one step with its acceptance of a
+    cancel (`ThreadWork.settle`), so a cancel accepted after it can't discard a published version; the default is
+    `not cancelled()`. `reads` is handed the files the seal read as it reads them (`Reads`).
     A refusal is a `SealRefused`, a failed write before the commit point included. An interrupt before the commit
     point is raised as it is, once the results are handed back."""
     try:
         with contextlib.ExitStack() as stack:
             held = lock if lock is not None else stack.enter_context(ProjectLock.hold(layout.root))
             held.check(layout.root)
-            return _seal(_Held(layout, held, cancelled, environ), environ)
+            gate = settle if settle is not None else (lambda: not cancelled())
+            return _seal(_Held(layout, held, cancelled, gate, environ, reads), environ)
     except StorageBusyError as busy:
         return SealRefused((busy.finding(),))
     except _Refused as refused:

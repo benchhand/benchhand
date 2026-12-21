@@ -647,7 +647,9 @@ seal the same label, merge them, and validate.
     by spec 004's key scalar, with spec 004's replay and conflict rules. The descriptor lands once, with its
     typed key, never before it. Before any work, the seal estimates its hashing from the staged build's
     manifest and the record's size, and by spec 011's FR-011 threshold answers in the call or starts its own
-    job, never through `jobs.start`. The service lands in Phase 2 for the freeze, and the MCP tool in phase 3,
+    job, never through `jobs.start`. A seal with an idempotency key always starts its own job, whatever its
+    estimate, because only the job journal replays a key (spec 004, FR-021, FR-022); the threshold chooses for
+    a seal with no key (lead decision, 2026-12-21, PR #840). The service lands in Phase 2 for the freeze, and the MCP tool in phase 3,
     with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints all to
     false.
 
@@ -922,7 +924,9 @@ seal the same label, merge them, and validate.
 - **SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061
   remain, and every staged build after it remains.
 - **SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the
-  next seal completes it in 100% of 20 runs, with the state database present and with it deleted.
+  next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20
+  (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3
+  carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.
 - **SC-014**: In a seal racing a check result's admission, the seal never takes a half-published
   build, and every eligible result admitted before the take is carried. Each admission either is admitted
   before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound),

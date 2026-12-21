@@ -6,7 +6,7 @@
 
 An environment is a folder named by its complete key, under ``<cache>/envs`` or under ``BENCHHAND_PREBUILT_ENVS``.
 A ready or prebuilt folder is used only when its marker records the same complete key, once, it holds the folders its
-kind's build makes, and each pinned file in its ``files`` folder resolves inside the folder and still hashes to the
+kind's build makes and the exact bytes of each record its build writes at its root, and each pinned file in its ``files`` folder resolves inside the folder and still hashes to the
 sha256 the manifest pins. A folder that fails any of these is not used: the caller rebuilds a cache folder and refuses
 a prebuilt one, which is read-only and never changed. The check runs right before each launch. The cache root is
 ``BENCHHAND_CACHE_DIR``, which must be an absolute path, else the platform's user cache folder (A-3).
@@ -14,6 +14,7 @@ a prebuilt one, which is read-only and never changed. The check runs right befor
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -32,7 +33,6 @@ from benchhand_core.storage.inside import (
     NotRegularFileError,
     PathOutsideRootError,
     inside,
-    read_regular,
 )
 from benchhand_core.storage.state import user_folders
 
@@ -120,12 +120,44 @@ def _unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return dict(pairs)
 
 
+def _read_root_file(folder: Path, name: str, cap: int) -> bytes:
+    """The bytes of ``folder/name``, a regular file of at most ``cap`` bytes. The folder is resolved, as the provider
+    resolves the environment it is given, and the file is opened directly, as the provider opens it
+    (``benchhand_cad_app_freecad.runtime_report``): never through a link, without waiting for a writer, and needing
+    only search permission on the folder, so a folder the provider can open from is one this reads from. A link, a
+    FIFO or a folder is ``NotRegularFileError``, a larger file ``FileOverCapError``. The type and size are those of
+    the open descriptor, so a file swapped in after the open isn't the one judged."""
+    path = folder.resolve() / name
+    try:
+        fd = os.open(path, _PINNED_READ)
+    except OSError as error:
+        if error.errno == errno.ELOOP:  # O_NOFOLLOW met a link
+            raise NotRegularFileError(f"{name}: not a regular file") from None
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise NotRegularFileError(f"{name}: not a regular file")
+        if info.st_size > cap:
+            raise FileOverCapError(path, cap, info.st_size)
+        chunks: list[bytes] = []
+        size = 0
+        while size <= cap and (chunk := os.read(fd, cap + 1 - size)):
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    if size > cap:  # it grew while it was read
+        raise FileOverCapError(path, cap, size)
+    return b"".join(chunks)
+
+
 def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:
     """Why the marker doesn't record ``key``, or None. It is read as a regular file up to its cap, so a FIFO or a
     folder is refused unread, and it must hold exactly one member, ``key``, once: a marker that names a key twice
-    is refused whichever value comes last."""
+    is refused whichever value comes last. A link in its place is refused too."""
     try:
-        raw = read_regular(folder / MARKER_FILE, MAX_MARKER_BYTES)
+        raw = _read_root_file(folder, MARKER_FILE, MAX_MARKER_BYTES)
     except NotRegularFileError:
         return "the marker isn't a regular file"
     except FileOverCapError:
@@ -197,10 +229,46 @@ def _layout_problem(folder: Path, layout: Sequence[str]) -> str | None:
     return None
 
 
+@dataclass(frozen=True)
+class RootRecord:
+    """A file a kind's build writes at the environment's root, ``name``, and the exact bytes it holds: a found
+    folder whose file is missing or holds anything else isn't reused (a ``freecad`` environment's ``addons.json``,
+    spec 015)."""
+
+    name: str
+    content: bytes
+
+
+def _record_problem(folder: Path, record: RootRecord) -> str | None:
+    """Why the folder's ``record.name`` doesn't hold ``record.content``, or None. It is read as a regular file up to
+    the length of the content, so a link, a FIFO or a folder is refused unread and a longer file is refused at once."""
+    try:
+        raw = _read_root_file(folder, record.name, len(record.content))
+    except NotRegularFileError:
+        return f"the environment's {record.name} isn't a regular file"
+    except FileNotFoundError:
+        return f"the environment has no {record.name}"
+    except FileOverCapError:
+        return f"the environment's {record.name} isn't the one its build writes"
+    except OSError:
+        return f"the environment's {record.name} can't be read"
+    if raw != record.content:
+        return f"the environment's {record.name} isn't the one its build writes"
+    return None
+
+
 def _folder_problem(
-    folder: Path, key: EnvironmentKey, files: Sequence[PinnedFileRef], layout: Sequence[str]
+    folder: Path,
+    key: EnvironmentKey,
+    files: Sequence[PinnedFileRef],
+    layout: Sequence[str],
+    records: Sequence[RootRecord],
 ) -> str | None:
     problem = _marker_problem(folder, key) or _layout_problem(folder, layout)
+    for record in records:
+        if problem:
+            break
+        problem = _record_problem(folder, record)
     for pinned in files:
         if problem:
             break
@@ -232,18 +300,20 @@ class Lookup:
     refused: tuple[RefusedEnvironment, ...]
 
 
-def locate_environment(
+def locate_environment(  # noqa: PLR0913 - the key and files, then keyword-only where to look and what it holds
     key: EnvironmentKey,
     files: Sequence[PinnedFileRef],
     *,
     cache: Path,
     prebuilt: Path | None = None,
     layout: Sequence[str] = (),
+    records: Sequence[RootRecord] = (),
 ) -> Lookup:
     """Look for the key's environment, the prebuilt folder first, then the cache's (research R9). A folder is used
     only when its marker records ``key``, it holds each folder of ``layout``, the folders its kind's build makes
-    (a ``freecad`` environment's ``site/``, ``user/``, ``Mod/`` and ``Mod/<addon>`` of each addon, spec 015), and
-    each of ``files`` hashes again to its sha256 (FR-039). Nothing is built, changed or removed here: a refused
+    (a ``freecad`` environment's ``site/``, ``user/``, ``Mod/`` and ``Mod/<addon>`` of each addon, spec 015), each
+    of ``records`` holds exactly its bytes (a ``freecad`` environment's ``addons.json``), and each of ``files``
+    hashes again to its sha256 (FR-039). Nothing is built, changed or removed here: a refused
     cache folder is the builder's to rebuild, a refused prebuilt one stays.
 
     The answer holds only for the moment it is given: the launcher calls this right before it starts the provider,
@@ -256,7 +326,7 @@ def locate_environment(
     for folder, availability in candidates:
         if not folder.is_dir():
             continue
-        problem = _folder_problem(folder, key, files, layout)
+        problem = _folder_problem(folder, key, files, layout, records)
         if problem is None:
             return Lookup(ReadyEnvironment(folder, availability), tuple(refused))
         refused.append(RefusedEnvironment(folder, problem))

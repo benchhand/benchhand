@@ -461,6 +461,9 @@ def test_locked_contracts_wheel_imports_under_freecad_python(tmp_path: Path) -> 
         _run(UV, "build", "--wheel", "--quiet", "--out-dir", dist, folder, cwd=tmp_path, env=env)
     wheels = tuple(WorkspaceWheel.read(path) for path in sorted(dist.glob("*.whl")))
     assert [wheel.name for wheel in wheels] == sorted(WORKSPACE)
+    _run(
+        UV, "python", "install", "3.11", cwd=tmp_path, env=env
+    )  # its own interpreter, whatever ran before it
     python = Path(_run(UV, "python", "find", "3.11", cwd=tmp_path, env=env).strip())
     sha256 = _toml(MANIFEST)["environment"]["lock"]["sha256"]  # type: ignore[index]
     environment = FreecadEnvironment(
