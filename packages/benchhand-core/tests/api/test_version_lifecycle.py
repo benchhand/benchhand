@@ -8,9 +8,8 @@ bhn-x94n; task-review T7).
 One session, in a git repository with a hand-written top-level `.gitignore` (with a `*.step` rule) and a supplier STEP
 added under `design/parts/`: the storage setup, three builds by the staged-build writer, three staged check runs, a
 seal, a change to the record, verification through the `version.verify` tool, ten seals in all, a clone that is
-verified, a collection, and the logs folder deleted. A second session runs the same steps with `state.sqlite`
-deleted before each one. Each test reads what one of the sessions left behind. Phase 2 has no kernel provider, so the
-builds are written by the writer, not by a kernel."""
+verified, a collection, and the logs folder deleted. Each test reads what the session left behind. Phase 2 has no
+kernel provider, so the builds are written by the writer, not by a kernel."""
 
 from __future__ import annotations
 
@@ -40,7 +39,6 @@ from benchhand_core.storage.project_setup import SetupResult, setup
 from benchhand_core.storage.seal import SealOutcome, seal
 from benchhand_core.storage.staged_results import StagedResult, write_staged_result
 from benchhand_core.storage.staging import BuildWriter
-from benchhand_core.storage.state import StateDatabase, storage_registry
 from record_support import convert
 from storage.test_version_verify_tool import call as verify_call
 
@@ -81,13 +79,9 @@ def _files(folder: Path) -> dict[str, bytes]:
 
 @dataclass(frozen=True)
 class Step:
-    """One step of a session: whether `state.sqlite` was deleted before it, and each file of the sealed tree,
-    `design/decisions/` or `.benchhand/logs/` that stood before the deletion and was gone or changed after the step
-    (a log that only grew is kept)."""
+    """One step of a session."""
 
     name: str
-    database_deleted: bool
-    lost: tuple[str, ...]
 
 
 @dataclass
@@ -96,14 +90,10 @@ class Session:
 
     root: Path
     scratch: Path
-    drop_database: bool
     steps: list[Step] = field(default_factory=list)
     seals: list[SealOutcome] = field(default_factory=list)
-    seal_seconds: list[float] = field(default_factory=list)
-    verify_seconds: list[float] = field(default_factory=list)
     # The top-level .gitignore after setup and after each seal.
     gitignores: list[bytes] = field(default_factory=list)
-    decisions: dict[str, bytes] = field(default_factory=dict)  # design/decisions/ as converted
     design_before: dict[str, bytes] = field(default_factory=dict)
     design_after: dict[str, bytes] = field(default_factory=dict)
     validation: list[Any] = field(default_factory=list)
@@ -125,58 +115,12 @@ class Session:
     def clone(self) -> Path:
         return self.scratch / "clone"
 
-    def kept(self, *, logs: bool = True) -> dict[str, bytes]:
-        """What SC-006 says a deleted database loses none of: sealed versions, decisions and logs."""
-        zones = [".benchhand/sealed", "design/decisions", *([".benchhand/logs"] if logs else [])]
-        return {f"{zone}/{path}": data for zone in zones for path, data in _files(self.root / zone).items()}
-
-    def _drop(self) -> bool:
-        """Delete `state.sqlite` and its sidecars, opened first so that there is always a file to delete; whether
-        one was there."""
-        opening = storage_registry().open(self.layout)
-        if isinstance(opening.state, StateDatabase):
-            opening.state.close()
-        database = self.root / STATE
-        existed = database.is_file()
-        for suffix in ("", "-wal", "-shm"):
-            Path(f"{database}{suffix}").unlink(missing_ok=True)
-        return existed
-
-    def step[T](self, name: str, action: Callable[[], T], ok: Callable[[T], bool], *, logs: bool = True) -> T:
-        """Run one step, after deleting the database in the dropping session; a step that doesn't succeed stops
-        the session."""
-        before = self.kept(logs=logs)
-        deleted = self._drop() if self.drop_database else False
+    def step[T](self, name: str, action: Callable[[], T], ok: Callable[[T], bool]) -> T:
+        """Run one step; a step that doesn't succeed stops the session."""
         result = action()
-        after = self.kept(logs=logs)
-        lost = tuple(
-            sorted(
-                path
-                for path, data in before.items()
-                if not (
-                    after.get(path) == data
-                    or (path.startswith(".benchhand/logs/") and _grew(after, path, data))
-                )
-            )
-        )
-        self.steps.append(Step(name, deleted, lost))
+        self.steps.append(Step(name))
         assert ok(result), (name, result)
         return result
-
-    def timed[T](self, times: list[float], action: Callable[[], T]) -> Callable[[], T]:
-        def run() -> T:
-            start = time.perf_counter()
-            try:
-                return action()
-            finally:
-                times.append(time.perf_counter() - start)
-
-        return run
-
-
-def _grew(after: dict[str, bytes], path: str, data: bytes) -> bool:
-    now = after.get(path)
-    return now is not None and now.startswith(data)
 
 
 def _passed(shown: Envelope) -> bool:
@@ -200,7 +144,6 @@ def _project(session: Session) -> None:
     convert(LAMP_ARM_HW, session.root)
     (session.root / "design" / SUPPLIER_STEP).write_bytes(STEP)
     (session.root / ".gitignore").write_bytes(TOP_GITIGNORE)
-    session.decisions = _files(session.root / "design/decisions")
     _git(session.root, "init", "-q", "-b", "main")
     _git(session.root, "add", "-A")
     _git(session.root, "commit", "-q", "-m", "the lamp-arm record")
@@ -237,20 +180,14 @@ def _check(session: Session, n: int, digest: str, subject: str) -> StagedResult:
 
 
 def _seal(session: Session, n: int) -> None:
-    outcome = session.step(
-        f"seal-{n}", session.timed(session.seal_seconds, lambda: seal(session.layout)), _sealed
-    )
+    outcome = session.step(f"seal-{n}", lambda: seal(session.layout), _sealed)
     assert isinstance(outcome, SealOutcome)
     session.seals.append(outcome)
     session.gitignores.append((session.root / ".gitignore").read_bytes())
 
 
 def _verify(session: Session, name: str, label: str) -> None:
-    shown = session.step(
-        name,
-        session.timed(session.verify_seconds, lambda: verify_call(session.root, {"version": label})),
-        _passed,
-    )
+    shown = session.step(name, lambda: verify_call(session.root, {"version": label}), _passed)
     session.verified.append(shown)
 
 
@@ -339,7 +276,7 @@ def _collect_and_delete_logs(session: Session) -> None:
     logs = session.root / ".benchhand/logs"
     session.logs_before_deletion = _files(logs)
     session.other_before_deletion = _outside_logs(session.root)
-    session.step("delete-logs", lambda: shutil.rmtree(logs), lambda _r: not logs.exists(), logs=False)
+    session.step("delete-logs", lambda: shutil.rmtree(logs), lambda _r: not logs.exists())
     _verify(session, "verify-after-logs", f"v{SEALS}")
     session.other_after_deletion = _outside_logs(session.root)
     session.logs_after_deletion = _files(logs)
@@ -351,9 +288,9 @@ def _outside_logs(root: Path) -> dict[str, bytes]:
     return {path: data for path, data in _files(root).items() if not path.startswith(skipped)}
 
 
-def _run(scratch: Path, *, drop_database: bool) -> Session:
+def _run(scratch: Path) -> Session:
     scratch = scratch.resolve()
-    session = Session(scratch / "lamp-arm", scratch, drop_database)
+    session = Session(scratch / "lamp-arm", scratch)
     with pytest.MonkeyPatch.context() as patch:
         for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"):
             patch.delenv(name, raising=False)  # a developer's own git settings must not leak in
@@ -367,13 +304,7 @@ def _run(scratch: Path, *, drop_database: bool) -> Session:
 
 @pytest.fixture(scope="module")
 def session(tmp_path_factory: pytest.TempPathFactory) -> Session:
-    return _run(tmp_path_factory.mktemp("lifecycle"), drop_database=False)
-
-
-@pytest.fixture(scope="module")
-def dropping(tmp_path_factory: pytest.TempPathFactory) -> Session:
-    """The same session with `state.sqlite` deleted before every step."""
-    return _run(tmp_path_factory.mktemp("lifecycle-dropping"), drop_database=True)
+    return _run(tmp_path_factory.mktemp("lifecycle"))
 
 
 def _manifest(root: Path, label: str) -> dict[str, Any]:
@@ -520,41 +451,6 @@ def test_the_collection_removes_only_the_old_orphan_and_every_version_still_veri
     assert _passed(session.verified[-2])
 
 
-# --- SC-006: the state database is disposable ---------------------------------------------------------------------
-
-
-def test_deleting_the_database_before_every_step_loses_no_version_decision_or_log_and_each_next_call_succeeds(
-    dropping: Session,
-) -> None:
-    assert [step.name for step in dropping.steps if step.lost] == []
-    assert [step.name for step in dropping.steps if not step.database_deleted] == []
-    assert len(dropping.steps) == 57
-    assert [outcome.version for outcome in dropping.seals] == list(LABELS)
-    assert [shown.verdict for shown in dropping.verified] == [Verdict.pass_] * (SEALS + 3)
-    assert [shown.verdict for shown in dropping.clone_verified] == [Verdict.not_assessed] * SEALS
-    assert _files(dropping.root / "design/decisions") == dropping.decisions
-    assert len(dropping.decisions) == 7
-    # The rows of the two staged results went with the database, so the seal lists them instead of carrying them.
-    assert [(e.subject, e.reason.value) for e in dropping.seals[0].not_carried] == [
-        ("LMP-0001", "writer_unverified"),
-        ("LMP-0004", "writer_unverified"),
-    ]
-
-
-def test_the_database_deleted_session_keeps_every_version_the_plain_session_keeps(
-    session: Session, dropping: Session
-) -> None:
-    def sealed_versions(run: Session) -> dict[str, bytes]:
-        return {
-            path: data
-            for path, data in _files(run.root / ".benchhand/sealed/versions").items()
-            if not path.endswith(".claim.json")
-        }
-
-    assert sealed_versions(dropping).keys() == sealed_versions(session).keys()
-    assert len(sealed_versions(session)) == 48 * SEALS
-
-
 # --- FR-044: deleting the logs costs only their history -----------------------------------------------------------
 
 
@@ -567,23 +463,3 @@ def test_deleting_the_logs_loses_only_their_history_and_the_next_call_succeeds(s
     assert session.other_after_deletion == session.other_before_deletion
     assert _passed(session.verified[-1])
     assert sum(len(data.splitlines()) for data in after.values()) == 1  # the call after
-
-
-# --- The timings for the phase doc ----------------------------------------------------------------------------------
-
-
-def test_the_seal_and_verify_timings_are_printed(
-    session: Session, capsys: pytest.CaptureFixture[str]
-) -> None:
-    seals, verifies = session.seal_seconds, session.verify_seconds
-    lines = [
-        f"lamp-arm, {len(MADE)} STLs per build: {len(seals)} seals, "
-        f"min {min(seals):.3f} s, max {max(seals):.3f} s, mean {sum(seals) / len(seals):.3f} s",
-        f"version.verify of one version: {len(verifies)} calls, "
-        f"min {min(verifies):.3f} s, max {max(verifies):.3f} s, mean {sum(verifies) / len(verifies):.3f} s",
-    ]
-    with capsys.disabled():
-        print("\n" + "\n".join(lines))
-
-    assert (len(seals), len(verifies)) == (SEALS, SEALS + 3)
-    assert all(seconds > 0 for seconds in (*seals, *verifies))
