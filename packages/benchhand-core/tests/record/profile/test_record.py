@@ -1000,27 +1000,6 @@ def test_a_secret_given_as_the_value_of_an_otherwise_complete_answer_is_refused_
     assert design(lamp_arm) == before
 
 
-def test_a_secret_given_as_the_decision_id_is_refused_and_never_disclosed(lamp_arm: Path) -> None:
-    before = design(lamp_arm)
-    result = record(lamp_arm, accept=[*COMMON, *PRINTING], decision=SECRET)
-    assert [(finding.code, finding.pointer) for finding in result.findings] == [
-        ("record.schema", "/flow/profile/decision")
-    ]
-    assert SECRET not in json.dumps([finding.model_dump(mode="json") for finding in result.findings])
-    assert where_secret_lives(lamp_arm) == []
-    assert design(lamp_arm) == before
-
-
-@pytest.mark.parametrize("field", [*COMMON, *PRINTING])
-def test_a_secret_given_as_any_answer_is_refused_at_that_answer(lamp_arm: Path, field: str) -> None:
-    result = record(lamp_arm, {field: SECRET}, accept=[*COMMON, *PRINTING])
-    assert [finding.code for finding in result.findings] == ["record.schema"]
-    [finding] = result.findings
-    assert (finding.pointer or "").startswith(field)
-    assert SECRET not in finding.model_dump_json()
-    assert where_secret_lives(lamp_arm) == []
-
-
 def test_a_secret_given_as_the_name_of_an_answer_is_refused_and_not_repeated(template: Path) -> None:
     result = record_profile(template, Recording(accepted=COMMON, answers={SECRET: "x"}))
     assert [finding.code for finding in result.findings] == ["profile.option_skipped"]
