@@ -220,6 +220,7 @@ def _published(checksums_url: str, download_url: str) -> str | None:
 
 
 @pytest.mark.freecad_compat
+@pytest.mark.enable_socket  # fetches the published checksum file: runs only in spec 015's compatibility workflow
 def test_list_matches_published_checksums() -> None:
     """FR-063: each entry's sha256 is the one its release publishes at its checksums_url. The freecad-compat
     workflow runs this nightly and on every change to the list; the PR job leaves it out (it uses the network)."""
