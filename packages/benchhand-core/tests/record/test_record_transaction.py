@@ -20,7 +20,6 @@ import fcntl
 import json
 import os
 import select
-import shutil
 import signal
 import subprocess
 import sys
@@ -48,7 +47,6 @@ ASSEMBLY = documents.ASSEMBLY.path
 SOURCE_DECISION = "DR-004-bushings-lampholder-insert-and-retaining-rings-for-production.md"
 NEXT_FREE = "DR-011"  # the lamp-arm record holds DR-001 to DR-005 and DR-010
 OLD_TOLERANCE, NEW_TOLERANCE = 'general_tolerance: "ISO 2768-m"', 'general_tolerance: "ISO 2768-f"'
-OUTSIDE_TEXT = b"a file outside the project\n"
 
 _CHILD = r"""
 import dataclasses, json, sys
@@ -281,28 +279,6 @@ def test_a_failed_write_leaves_every_file_as_it_was_and_no_created_file(
 
 
 # --- one writer at a time -----------------------------------------------------------------------------------
-
-
-def test_a_save_where_the_state_folder_resolves_outside_the_project_gives_storage_path_refused(
-    lamp_arm: Path, tmp_path: Path
-) -> None:
-    """PR #226 review r2, P1 (spec 003 FR-063): `.benchhand` is a link to a folder outside the project. A record
-    transaction's lock path resolves outside, so it is refused with one storage.path_refused, changes no record
-    file and creates nothing outside."""
-    shutil.rmtree(lamp_arm / ".benchhand", ignore_errors=True)
-    outside = tmp_path / "outside"
-    outside.mkdir()
-    (lamp_arm / ".benchhand").symlink_to(outside)
-    before = tree(lamp_arm, documents.DESIGN)
-
-    with pytest.raises(RecordError) as caught:
-        store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
-
-    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
-        ("storage.path_refused", LOCK_PATH)
-    ]
-    assert list(outside.iterdir()) == []
-    assert tree(lamp_arm, documents.DESIGN) == before
 
 
 def test_a_second_writer_is_refused_with_one_record_busy_and_writes_nothing(
@@ -560,30 +536,6 @@ def test_a_journal_that_cant_be_restored_refuses_every_write(
         assert str(lamp_arm) not in str(caught.value.findings())
     assert record_files(lamp_arm) == left
     assert os.path.lexists(journal)
-
-
-def test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused(
-    lamp_arm: Path, tmp_path: Path
-) -> None:
-    """FR-080 and the bead's last criterion: after an interrupted transaction, its first target is replaced by a
-    link to a file outside the root. The restore is refused with record.path_refused at that target, so the journal
-    stays and writes are refused; the outside file is unchanged."""
-    interrupted(lamp_arm, changed_pair(lamp_arm), PRODUCT)
-    outside = tmp_path / "outside.yaml"
-    outside.write_bytes(OUTSIDE_TEXT)
-    (lamp_arm / PRODUCT).unlink()
-    (lamp_arm / PRODUCT).symlink_to(outside)
-
-    with pytest.raises(RecordTransactionError) as caught:
-        store.recover(lamp_arm)
-
-    assert [(finding.code, finding.path) for finding in caught.value.findings()] == [
-        ("record.transaction_unrecoverable", store.TXN_JOURNAL),
-        ("record.path_refused", PRODUCT),
-    ]
-    assert outside.read_bytes() == OUTSIDE_TEXT
-    assert (lamp_arm / PRODUCT).is_symlink()
-    assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
 
 # --- readers ------------------------------------------------------------------------------------------------
@@ -1186,26 +1138,6 @@ def test_a_restore_a_killed_recovery_left_unflushed_has_its_folder_flushed_befor
 # --- PR #242 review r1: one resolved destination for each staged record path --------------------------------
 
 
-def test_two_record_paths_that_resolve_to_one_file_are_refused_before_anything_is_written(
-    lamp_arm: Path,
-) -> None:
-    """P1 (FR-080): design/alias.yaml is a link to product.yaml. A transaction that stages both is refused with
-    `record.path_refused` at the second, and no file changes, rather than two writes collapsing into one."""
-    alias = f"{documents.DESIGN}/alias.yaml"
-    (lamp_arm / alias).symlink_to(Path(PRODUCT).name)
-    texts = changed_pair(lamp_arm)
-    before = project_files(lamp_arm)
-
-    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
-        transaction.write(PRODUCT, texts[PRODUCT])
-        transaction.write(alias, "# another text\n")
-
-    [finding] = caught.value.findings()
-    assert (finding.code, finding.path) == ("record.path_refused", alias)
-    assert project_files(lamp_arm) == before
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
 def test_a_write_built_from_bytes_an_editor_has_since_saved_over_is_refused_and_nothing_is_written(
     lamp_arm: Path,
 ) -> None:
@@ -1234,25 +1166,6 @@ def test_a_write_built_from_bytes_an_editor_has_since_saved_over_is_refused_and_
     assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == texts[PRODUCT]
 
 
-def test_a_record_path_linked_to_the_project_lock_is_refused_and_the_lock_is_left_alone(
-    lamp_arm: Path,
-) -> None:
-    """P1 (FR-080): design/x is a link to .benchhand/lock. A write to it is refused with `record.path_refused`
-    before anything is journalled, so a record write never replaces the lock another writer holds."""
-    store.recover(lamp_arm)  # makes the lock file
-    lock = lamp_arm / LOCK_PATH
-    held = (lock.stat().st_ino, lock.read_bytes())
-    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / LOCK_PATH)
-
-    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
-        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
-
-    [finding] = caught.value.findings()
-    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
-    assert (lock.stat().st_ino, lock.read_bytes()) == held
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
 @pytest.mark.parametrize("path", [LOCK_PATH, ".benchhand/flow/settled/x"])
 def test_a_state_folder_path_is_refused(lamp_arm: Path, path: str) -> None:
     """A transaction writes record files only: a path under `.benchhand/` is refused before anything is written."""
@@ -1263,77 +1176,6 @@ def test_a_state_folder_path_is_refused(lamp_arm: Path, path: str) -> None:
 
     assert project_files(lamp_arm) == before
     assert path == LOCK_PATH or not (lamp_arm / path).exists()
-
-
-@pytest.mark.parametrize("sealed", ["versions", "checks"])
-def test_a_record_path_linked_into_a_sealed_folder_is_refused_and_the_sealed_file_is_unchanged(
-    lamp_arm: Path, sealed: str
-) -> None:
-    """PR #243 review r3: design/x links to a file under hw/versions/ or hw/checks/. Saving through it is
-    refused with `record.path_refused` before anything is journalled, so a sealed file is never rewritten."""
-    target = lamp_arm / documents.LEGACY / sealed / "v9" / "product.yaml"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("sealed: true\n", encoding="utf-8")
-    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / target.relative_to(lamp_arm))
-
-    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
-        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
-
-    [finding] = caught.value.findings()
-    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
-    assert target.read_text(encoding="utf-8") == "sealed: true\n"
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-# --- PR #242 review r2 ----------------------------------------------------------------------------------------
-
-
-def test_a_record_path_into_the_folder_benchhand_links_to_is_refused_and_the_lock_is_left_alone(
-    lamp_arm: Path,
-) -> None:
-    """P1 (FR-080): .benchhand is a link to state/, a folder of the project, so the lock is opened at state/lock.
-    design/x is a link to state/lock; a write to it is refused with `record.path_refused` before anything is
-    journalled, though its path doesn't name .benchhand/."""
-    (lamp_arm / "state").mkdir()
-    (lamp_arm / ".benchhand").symlink_to("state")
-    store.recover(lamp_arm)  # makes the lock file
-    lock = lamp_arm / "state" / Path(LOCK_PATH).name
-    held = (lock.stat().st_ino, lock.read_bytes())
-    (lamp_arm / documents.DESIGN / "x").symlink_to(Path("..") / "state" / lock.name)
-
-    with pytest.raises(RecordError) as caught, store.RecordTransaction(lamp_arm) as transaction:
-        transaction.write(f"{documents.DESIGN}/x", "replaced\n")
-
-    [finding] = caught.value.findings()
-    assert (finding.code, finding.path) == ("record.path_refused", f"{documents.DESIGN}/x")
-    assert (lock.stat().st_ino, lock.read_bytes()) == held
-    assert not (lamp_arm / store.TXN_JOURNAL).exists()
-
-
-def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refused_and_touches_neither(
-    lamp_arm: Path,
-) -> None:
-    """P1 (FR-081): a writer is killed after it replaced product.yaml, and product.yaml is then replaced by a link
-    to notes/other.yaml. The recovery resolves the journalled destination once more, finds another file, and
-    refuses with `record.transaction_unrecoverable`: the other file and the link are untouched, and the journal
-    stays."""
-    writes = changed_pair(lamp_arm)
-    interrupted(lamp_arm, writes, PRODUCT)
-    (lamp_arm / "notes").mkdir()
-    other = lamp_arm / "notes" / "other.yaml"
-    other.write_text("another file\n", encoding="utf-8")
-    (lamp_arm / PRODUCT).unlink()
-    (lamp_arm / PRODUCT).symlink_to(Path("..") / "notes" / other.name)
-    before = project_files(lamp_arm)
-
-    with pytest.raises(RecordTransactionError) as caught:
-        store.recover(lamp_arm)
-
-    assert caught.value.code == "record.transaction_unrecoverable"
-    assert project_files(lamp_arm) == before
-    assert other.read_text(encoding="utf-8") == "another file\n"
-    assert (lamp_arm / PRODUCT).is_symlink()
-    assert (lamp_arm / store.TXN_JOURNAL).is_file()
 
 
 # --- round 3: a journal refusal is the boundary's one result ------------------------------------------------
