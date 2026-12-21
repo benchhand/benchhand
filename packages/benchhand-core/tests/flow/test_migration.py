@@ -937,21 +937,31 @@ def test_a_rewrite_of_a_migrated_decision_keeps_its_migrated_gate_trace_unchange
     assert record_files(root) == before
 
 
-def test_an_update_whose_fields_change_the_trace_is_refused_and_writes_nothing(
-    prototype_migrated: Path,
+@pytest.mark.parametrize(
+    ("decision", "path"),
+    [
+        pytest.param("DR-024", "design/decisions/DR-024-layout-freeze-on-v4.md", id="change-the-trace"),
+        pytest.param(
+            "DR-003", "design/decisions/DR-003-press-fit-pivot-pins.md", id="add-a-trace-to-an-untraced-one"
+        ),
+    ],
+)
+def test_an_update_whose_fields_change_or_add_a_trace_is_refused_and_writes_nothing(
+    prototype_migrated: Path, decision: str, path: str
 ) -> None:
-    """FR-053: the trace is the file's own. A rewrite that names another one is refused; the removal is in
+    """FR-053: the trace is the file's own. A rewrite that names another one, or gives a decision that had none a
+    trace, is refused; the removal is in
     test_a_rewrite_of_a_migrated_decision_keeps_its_migrated_gate_trace_unchanged."""
     before = record_files(prototype_migrated)
 
     outcome = update_decision(
         boundary(prototype_migrated),
-        DecisionUpdate("DR-024", fields={"migrated_gate": {"from": "specify", "to": "concept"}}),
+        DecisionUpdate(decision, fields={"migrated_gate": {"from": "specify", "to": "concept"}}),
     )
 
     assert outcome.decision is None
-    assert [(finding.code, finding.pointer) for finding in outcome.findings] == [
-        (MIGRATED_GATE, "/migrated_gate")
+    assert [(finding.code, finding.path, finding.pointer) for finding in outcome.findings] == [
+        (MIGRATED_GATE, path, "/migrated_gate")
     ]
     assert record_files(prototype_migrated) == before
 
