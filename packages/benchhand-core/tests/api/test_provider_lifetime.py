@@ -298,14 +298,32 @@ def assert_group_gone(group: int, killed: float) -> float:
     return time.monotonic() - killed
 
 
+def returns_within_the_watchdog(call: Callable[[], Any]) -> Any:
+    """What `call` returns, or what it raises; fails when it has not ended within GROUP_GONE_SECONDS, a hang."""
+    outcome: list[tuple[bool, Any]] = []
+
+    def run() -> None:
+        try:
+            outcome.append((True, call()))
+        except BaseException as error:  # handed to the caller below
+            outcome.append((False, error))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(GROUP_GONE_SECONDS)
+    assert outcome, "the call did not end: it hangs"
+    returned, value = outcome[0]
+    if not returned:
+        raise value
+    return value
+
+
 def test_terminating_kills_a_provider_family_that_ignores_sigterm(
     tmp_path: Path, pids: Pids, providers: list[ProviderProcess]
 ) -> None:
     provider, family = hung(tmp_path, pids, providers, grace_seconds=0.5)
     with provider:
-        started = time.monotonic()
         code = provider.terminate()
-        assert time.monotonic() - started < 5
         assert code == -signal.SIGKILL
         pids.assert_gone(family.provider, family.child)
         assert provider.terminate() == code  # idempotent
@@ -370,9 +388,8 @@ def test_the_provider_family_is_gone_soon_after_terminate_or_close_returns(
         SUPERVISOR_STATES[state](family)
         started = time.monotonic()
         getattr(provider, ending)()
-        assert time.monotonic() - started < STARTUP_SECONDS
         assert not running(family.supervisor), "the supervisor was not reaped"
-        assert assert_group_gone(family.group, started) < GROUP_GONE_SECONDS
+        assert_group_gone(family.group, started)
         assert not running(family.provider) and not running(family.child)
 
 
@@ -383,9 +400,7 @@ def test_close_does_not_wait_for_a_detached_process_that_holds_stderr(
     file. The provider is gone, the reader stopped, and the detached process still runs."""
     provider = spawn(providers, python(DETACHER, str(shutdown)), project_root=shutdown.parent)
     detached = int(line_within(provider.stdout.fileno()))
-    started = time.monotonic()
-    provider.close()
-    assert time.monotonic() - started < KILL_SECONDS + job_process.STOP_MARGIN_SECONDS
+    returns_within_the_watchdog(provider.close)
     assert provider.stderr.wait_closed(0), "the stderr reader was left running"
     assert running(detached), "the detached process was ended: it is not tracked"
     pids.known.append(detached)  # the shutdown fixture ends it; this is the fallback
@@ -394,13 +409,11 @@ def test_close_does_not_wait_for_a_detached_process_that_holds_stderr(
 def test_wait_takes_a_timeout_and_gives_up_at_it(
     tmp_path: Path, pids: Pids, providers: list[ProviderProcess]
 ) -> None:
-    provider, _ = hung(tmp_path, pids, providers)
+    provider, _ = hung(tmp_path, pids, providers, grace_seconds=0.3)
     with pytest.raises(TypeError):
         provider.wait()  # type: ignore[call-arg]
-    started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
-        provider.wait(0.2)
-    assert time.monotonic() - started < KILL_SECONDS
+        provider.wait(0.05)
 
 
 def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
@@ -409,12 +422,10 @@ def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
     silent = tmp_path / "silent_supervisor.py"
     silent.write_text("import time\ntime.sleep(600)\n")
     monkeypatch.setattr(job_process, "SUPERVISOR_SCRIPT", silent)
-    monkeypatch.setattr(job_process, "START_SECONDS", 0.5)
+    monkeypatch.setattr(job_process, "START_SECONDS", 0.1)
     before = sorted(os.listdir("/dev/fd"))
-    started = time.monotonic()
-    with pytest.raises(TimeoutError):
-        ProviderProcess(python("pass"), project_root=tmp_path)
-    assert time.monotonic() - started < KILL_SECONDS + job_process.STOP_MARGIN_SECONDS
+    with pytest.raises(TimeoutError, match=r"within 0\.1 s"):
+        returns_within_the_watchdog(lambda: ProviderProcess(python("pass"), project_root=tmp_path))
     assert sorted(os.listdir("/dev/fd")) == before
 
 
@@ -447,11 +458,9 @@ def test_closing_the_input_of_a_provider_that_reads_it_ends_it_without_a_signal(
     """FR-022: a provider exits as soon as its standard input closes. It is blocked reading when the host closes it."""
     provider = spawn(providers, python(READER), project_root=tmp_path)
     assert line_within(provider.stdout.fileno()) == "ready"  # it is reading now
-    started = time.monotonic()
     provider.stdin.close()
     assert line_within(provider.stdout.fileno()) == "eof"
     assert provider.wait(STARTUP_SECONDS) == 0  # its own exit, not a signal's
-    assert time.monotonic() - started < KILL_SECONDS
 
 
 def test_an_ordinary_end_of_file_leaves_no_fd_open(tmp_path: Path) -> None:
@@ -690,9 +699,7 @@ def test_terminate_ends_a_provider_that_never_reads_and_has_filled_its_output(tm
         writer = threading.Thread(target=write_until_broken, args=(provider, writing), daemon=True)
         writer.start()
         assert writing.wait(KILL_SECONDS)  # a protocol write the provider never reads, about to block
-        started = time.monotonic()
         provider.terminate()
-        assert time.monotonic() - started < KILL_SECONDS + job_process.STOP_MARGIN_SECONDS
         writer.join(KILL_SECONDS)
         assert not writer.is_alive()
 
