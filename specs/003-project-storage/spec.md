@@ -699,14 +699,12 @@ seal the same label, merge them, and validate.
   cap set by the length of the rendered content gives no complete bytes to stamp. The seal stamps neither of these. It still
   tries to restore each, and a replacement can fail.
 
-  One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
-  stamp isn't read as covering it, and a follow-up the lead files closes it:
-  - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's
-    writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
-    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it: its
-    inputs name files by path and the sha256 of their bytes (spec 011, FR-049), and a row is not a file. The state
-    database can also lie outside every root (FR-042). Stamping it needs an input kind in spec 011's stamp that
-    isn't a file.
+  `version.seal` also stamps the `staged_results` rows of the state database that it looks up to trust a carried
+  check's writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
+  published manifest's `carried` list: it is an input of the published bundle. A row is no file, and the state
+  database can lie outside every root (FR-042), so the stamp names each row the lookup found in its `state_rows`
+  (spec 011, FR-049), by table and key, with the sha256 of the columns read, whether the row matched or not. A
+  missing row gets no entry, and a state database the seal can't read gives no rows (bead `bhn-kg9rd`).
 - **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
   `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
   constitution V; RULE-08.)

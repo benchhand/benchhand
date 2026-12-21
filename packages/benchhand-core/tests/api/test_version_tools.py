@@ -17,6 +17,7 @@ import errno
 import hashlib
 import json
 import shutil
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -645,6 +646,70 @@ def test_the_seal_stamp_names_the_staged_manifest_and_files_of_each_check_it_car
     stamped = stamped_inputs(wire)
     assert {path: stamped.get(path) for path in check} == check
     assert stamped["design/product.yaml"] == sha(_product())  # the one input the check recorded
+
+
+def _one_staged_check(tmp_path: Path) -> tuple[ProjectLayout, str, str]:
+    """A project with one completed staged build and one check result its writer staged for LMP-0001: the layout,
+    the build digest and the sha256 of the check's staged manifest."""
+    root = tmp_path / "project"
+    (root / "design/parts/LMP-0001").mkdir(parents=True)
+    (root / "design/product.yaml").write_bytes(_product())
+    (root / "design/parts/LMP-0001/part.yaml").write_bytes(PART)
+    layout = ProjectLayout(root.resolve())
+    digest = _build(layout, result=False)
+    return layout, digest, _check(layout, digest, "LMP-0001")
+
+
+def _staged_results_row(digest: str, manifest_sha256: str) -> dict[str, Any]:
+    """The stamp's entry for the LMP-0001 check's `staged_results` row: the digest is of the RFC 8785 bytes of the
+    four columns the seal read, written out by hand."""
+    row = (
+        f'{{"build_digest":"{digest}","kind":"checks","manifest_sha256":"{manifest_sha256}",'
+        '"subject":"LMP-0001"}'
+    )
+    return {
+        "table": "staged_results",
+        "key": {"build_digest": digest, "kind": "checks", "subject": "LMP-0001"},
+        "sha256": sha(row.encode()),
+    }
+
+
+def test_the_seal_stamp_names_the_staged_results_row_it_trusted_with_the_digest_of_the_row(
+    tmp_path: Path,
+) -> None:
+    layout, digest, staged = _one_staged_check(tmp_path)
+
+    wire = call(layout.root, SEAL).to_wire()
+
+    assert [entry["subject"] for entry in wire["payload"]["carried"]] == ["LMP-0001"]
+    assert stamp(wire)["state_rows"] == [_staged_results_row(digest, staged)]
+    conforms(SEAL, wire)
+
+
+def test_the_seal_stamp_names_a_staged_results_row_that_differs_from_the_result_it_left_unverified(
+    tmp_path: Path,
+) -> None:
+    layout, digest, _staged = _one_staged_check(tmp_path)
+    connection = sqlite3.connect(layout.state_database)
+    with connection:
+        connection.execute("UPDATE staged_results SET manifest_sha256 = ?", ("f" * 64,))
+    connection.close()
+
+    wire = call(layout.root, SEAL).to_wire()
+
+    assert [entry["reason"] for entry in wire["payload"]["not_carried"]] == ["writer_unverified"]
+    assert stamp(wire)["state_rows"] == [_staged_results_row(digest, "f" * 64)]
+
+
+def test_a_seal_whose_state_database_was_lost_stamps_no_state_row(tmp_path: Path) -> None:
+    layout, _digest, _staged = _one_staged_check(tmp_path)
+    for name in ("state.sqlite", "state.sqlite-wal", "state.sqlite-shm"):
+        (layout.machine / name).unlink(missing_ok=True)
+
+    wire = call(layout.root, SEAL).to_wire()
+
+    assert [entry["reason"] for entry in wire["payload"]["not_carried"]] == ["writer_unverified"]
+    assert "state_rows" not in stamp(wire)
 
 
 def test_a_refused_seal_s_stamp_names_the_product_record_as_its_policy_read_it(

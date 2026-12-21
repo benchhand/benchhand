@@ -171,10 +171,20 @@ every file of it that step 6 hashed (`CarryJudgement.reads`). Each `build.json` 
 it resolves to inside the project, where it was read. So a staged build or result the cleanup removes later was
 reported while it stood, and a file read twice is reported with the bytes of each read. Not reported, per spec 003
 FR-051's scope note: the final snapshot recheck of step 7 and the label-claim and version-manifest reads that only
-decide a refusal or a build's eligibility; and, not yet stamped, the `staged_results` rows, which are no file."""
+decide a refusal or a build's eligibility."""
+
+Rows = Callable[[Sequence[carry.StateRow]], None]
+"""Where a seal reports the state-database rows it relied on, which are no file (FR-051): each `staged_results` row
+that step 6's trust lookup found for a staged result it judged, whether it matched the result's manifest or not, as
+the judgement looked them up (`CarryJudgement.rows`). A missing row is named by no entry, and a database that can't
+be read gives no rows."""
 
 
 def _no_report(_reads: Mapping[str, str]) -> None:
+    return None
+
+
+def _no_rows(_rows: Sequence[carry.StateRow]) -> None:
     return None
 
 
@@ -553,6 +563,7 @@ class _Held:
     settle: Callable[[], bool]
     environ: Mapping[str, str]
     reads: Reads
+    rows: Rows = _no_rows
 
 
 def _build_reads(layout: ProjectLayout, build: CompletedBuild) -> dict[str, str]:
@@ -613,15 +624,19 @@ def _judged(
     """Step 6: `carry.judge_results`. A read of a staged result that fails after its verification confirms no
     mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back.
     On a refusal, the files it read before it are reported here, before the rollback moves `results.taken` back
-    (FR-051): the staged results it hashed and, for a refused listing, the `build.json` that listing read."""
+    (FR-051): the staged results it hashed and, for a refused listing, the `build.json` that listing read, with the
+    `staged_results` rows it found."""
     read: dict[str, str] = {}
+    rows: list[carry.StateRow] = []
     try:
-        return carry.judge_results(layout, build, label, record_hashes, held.lock, read)
+        return carry.judge_results(layout, build, label, record_hashes, held.lock, read, rows)
     except StagingError as refused:
         held.reads({**read, **build_json_reads(layout, refused.completed)})
+        held.rows(rows)
         raise
     except Indeterminate as error:
         held.reads(read)
+        held.rows(rows)
         judged = f"the staged results of build {build.job_id}"
         raise _Refused(*indeterminate(layout, error, judged).findings) from None
 
@@ -640,6 +655,7 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
     held.reads({build.read_path: hashlib.sha256(build_json).hexdigest()})
     judgement = _judged(layout, build, label, record_hashes, held)  # step 6
     held.reads(judgement.reads)
+    held.rows(judgement.rows)
     _check_carried_tracking(held, judgement.carried, choice)
     staged = attempt.staged = assemble_bundle(
         layout,
@@ -842,6 +858,7 @@ def seal(  # noqa: PLR0913 - the project, then each of the seal's hooks by keywo
     cancelled: Callable[[], bool] = lambda: False,
     environ: Mapping[str, str] = os.environ,
     reads: Reads = _no_report,
+    rows: Rows = _no_rows,
     settle: Callable[[], bool] | None = None,
 ) -> SealOutcome | SealRefused:
     """Seal the latest eligible staged build and the record as the next version, under the project lock: the one
@@ -849,7 +866,8 @@ def seal(  # noqa: PLR0913 - the project, then each of the seal's hooks by keywo
     `settle` is asked once, immediately before the publishing rename: True lets the seal pass its commit point, and
     False cancels it there (`storage.cancelled`). A job's work answers it in one step with its acceptance of a
     cancel (`ThreadWork.settle`), so a cancel accepted after it can't discard a published version; the default is
-    `not cancelled()`. `reads` is handed the files the seal read as it reads them (`Reads`).
+    `not cancelled()`. `reads` is handed the files the seal read as it reads them (`Reads`), and `rows` the
+    state-database rows it relied on (`Rows`).
     A refusal is a `SealRefused`, a failed write before the commit point included. An interrupt before the commit
     point is raised as it is, once the results are handed back."""
     try:
@@ -857,7 +875,7 @@ def seal(  # noqa: PLR0913 - the project, then each of the seal's hooks by keywo
             held = lock if lock is not None else stack.enter_context(ProjectLock.hold(layout.root))
             held.check(layout.root)
             gate = settle if settle is not None else (lambda: not cancelled())
-            return _seal(_Held(layout, held, cancelled, gate, environ, reads), environ)
+            return _seal(_Held(layout, held, cancelled, gate, environ, reads, rows), environ)
     except StorageBusyError as busy:
         return SealRefused((busy.finding(),))
     except _Refused as refused:

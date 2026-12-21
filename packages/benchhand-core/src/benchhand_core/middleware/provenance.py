@@ -8,7 +8,7 @@ On the way out the step builds the stamp from its own allowlist and puts it in t
 on every envelope, refusals and errors included. The stamp names the tool, or for an unknown tool name only the
 sha256 of that name (FR-049); the benchhand version; the tool's input and payload contracts as the registry names
 them; the arguments digest when validation passed; each input the body read through ``CallState.report.open_input``
-or the edge read before the call and reported through ``CallState.report.pre_read_input``, sorted by root and path; each provider the body reported, sorted by name; and ``cached``. It holds no time and no
+or the edge read before the call and reported through ``CallState.report.pre_read_input``, sorted by root and path; each state-database row the body relied on and reported through ``CallState.report.state_row``, which is no file, sorted by table and key and left out when there is none; each provider the body reported, sorted by name; and ``cached``. It holds no time and no
 call id, so equal calls give equal stamps (FR-050).
 
 A provider is stamped with the name and version its host registered, never with what the provider replied
@@ -33,7 +33,7 @@ from benchhand_contracts.models.tool.provenance_schema import ProvenanceProvider
 from benchhand_contracts.provenance import PROVENANCE_SCHEMA_ID
 
 from benchhand_core.middleware import findings as codes
-from benchhand_core.middleware.digest import arguments_digest
+from benchhand_core.middleware.digest import arguments_digest, canonical_json
 from benchhand_core.middleware.step import INPUT_DEF, CacheOutcome, CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Finding, Severity
 
@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from benchhand_core.middleware.registry import ToolSchemas
 
 PROVIDER_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceProvider"
+STATE_ROW_DEF = f"{PROVENANCE_SCHEMA_ID}#/$defs/ProvenanceStateRow"
 PROVIDER_OPTIONAL = frozenset(
     info.alias or name for name, info in ProvenanceProvider.model_fields.items() if not info.is_required()
 )
@@ -134,6 +135,8 @@ class ProvenanceStep:
             "cached": False,
         }
         wire.update(self._tool_fields(call))
+        if rows := _state_rows(call):
+            wire["state_rows"] = rows  # left out when the call reported no row, so such a stamp is unchanged
         return ProvenanceStamp.model_validate(wire)
 
     def _tool_fields(self, call: CallState) -> JsonObject:
@@ -172,6 +175,21 @@ class ProvenanceStep:
             if wire is not None:
                 stamped[registered.name] = wire
         return [stamped[name] for name in sorted(stamped)]
+
+
+def _state_rows(call: CallState) -> list[JsonObject]:
+    """The stamp's entry for each state-database row the call reported, once each, sorted by table, then by the
+    RFC 8785 canonical JSON of its key; a row whose fields break the contract is left out with a warning."""
+    stamped: dict[tuple[str, bytes, str], JsonObject] = {}
+    for reported in call.report.state_rows:
+        key: JsonObject = dict(reported.key)
+        wire: JsonObject = {"table": reported.table, "key": key, "sha256": reported.sha256}
+        failed = _failed_fields(STATE_ROW_DEF, wire)
+        if failed:
+            call.add_finding(_left_out(f"a state row whose {failed} breaks its contract"))
+            continue
+        stamped[(reported.table, canonical_json(key), reported.sha256)] = wire
+    return [stamped[key] for key in sorted(stamped)]
 
 
 def _provider_wire(call: CallState, registered: RegisteredProvider) -> JsonObject | None:

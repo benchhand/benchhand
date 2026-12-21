@@ -56,6 +56,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 )
 from benchhand_contracts.models.version.seal_schema import CarriedEntry, NotCarriedEntry, NotCarriedReason
 
+from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.storage.bundles import (
     MANIFEST,
     MANIFEST_CAP,
@@ -80,6 +81,7 @@ RESULT_FILE_CAP = (
 )  # bytes; a file of a staged result read into its sealed copy, the seal's own bound
 
 _SUBJECT = re.compile(r"[^/\\\x00]+")
+STAGED_RESULTS = "staged_results"  # the state database's table of the rows that let the seal trust a writer
 _CHECK_KINDS = sorted((kind for kind in BundleKind if kind is not BundleKind.versions), key=lambda k: k.value)
 _PLACEHOLDER_DIGEST = "0" * 64  # as long as a version digest, for the size of a manifest that awaits it
 # The manifest fields this module writes itself; every other field of the staged manifest is kept.
@@ -112,14 +114,27 @@ class _Read:
 
 
 @dataclass(frozen=True)
+class StateRow:
+    """A `staged_results` row the judgement looked up and found, which decided whether a staged result is carried
+    or `writer_unverified` (FR-051): its table, its primary key and the sha256 of the RFC 8785 canonical JSON of the
+    columns read, `build_digest`, `kind`, `subject` and `manifest_sha256`."""
+
+    table: str
+    key: Mapping[str, str]
+    sha256: str
+
+
+@dataclass(frozen=True)
 class CarryJudgement:
-    """The seal's judgement: the results it carries and those it doesn't, each sorted by kind, then subject, and the
-    findings of opening the state database."""
+    """The seal's judgement: the results it carries and those it doesn't, each sorted by kind, then subject, the
+    findings of opening the state database, the files it read, and each `staged_results` row it looked up and
+    found, in the order it looked them up."""
 
     carried: tuple[Carried, ...]
     not_carried: tuple[NotCarriedEntry, ...]
     findings: tuple[Finding, ...]
     reads: Mapping[str, str]
+    rows: tuple[StateRow, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -132,19 +147,30 @@ class _Staged:
 
 class _Trust:
     """The `staged_results` rows of one build digest, read once on first use, under the project lock the seal holds.
-    A database that isn't open or can't be read has no rows."""
+    A database that isn't open or can't be read has no rows. Each row a lookup finds is added to `consulted`, as it
+    decides the verdict whether it matches or not."""
 
-    def __init__(self, layout: ProjectLayout, lock: ProjectLock, build_digest: str) -> None:
+    def __init__(
+        self, layout: ProjectLayout, lock: ProjectLock, build_digest: str, consulted: list[StateRow]
+    ) -> None:
         self._layout = layout
         self._lock = lock
         self._build_digest = build_digest
         self._rows: dict[tuple[str, str], str] | None = None
+        self._consulted = consulted
         self.findings: tuple[Finding, ...] = ()
 
     def manifest_sha256(self, kind: BundleKind, subject: str) -> str | None:
         if self._rows is None:
             self._rows = self._load()
-        return self._rows.get((kind.value, subject))
+        found = self._rows.get((kind.value, subject))
+        if found is not None:
+            self._consulted.append(self._row(kind.value, subject, found))
+        return found
+
+    def _row(self, kind: str, subject: str, manifest_sha256: str) -> StateRow:
+        key = {"build_digest": self._build_digest, "kind": kind, "subject": subject}
+        return StateRow(STAGED_RESULTS, key, canonical_sha256({**key, "manifest_sha256": manifest_sha256}))
 
     def _load(self) -> dict[tuple[str, str], str]:
         opening = storage_registry().open(self._layout, project_lock=self._lock)
@@ -322,12 +348,15 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
     record: Mapping[str, str],
     lock: ProjectLock,
     reads: dict[str, str] | None = None,
+    rows: list[StateRow] | None = None,
 ) -> CarryJudgement:
     """Step 6: judge the results the seal took from `build`, and list the results of every other completed build.
     `record` maps each project-relative path of the snapshot to its sha256, and `label` is the version being
-    sealed. Nothing is written and no check is run. Each file read is added to `reads` as it is read, so a caller
-    that passes its own dict still holds the reads made before a refusal or a failed read (FR-051)."""
-    trust = _Trust(layout, lock, build.digest)
+    sealed. Nothing is written and no check is run. Each file read is added to `reads` as it is read, and each
+    `staged_results` row found to `rows` as it is looked up, so a caller that passes its own holds those made
+    before a refusal or a failed read (FR-051)."""
+    rows = [] if rows is None else rows
+    trust = _Trust(layout, lock, build.digest, rows)
     listed: dict[tuple[str, str], Carried | NotCarriedEntry] = {}
     reads = {} if reads is None else reads
     for staged in _staged_results(layout.taken_results(build.job_id)):
@@ -352,6 +381,7 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
         not_carried=tuple(item for item in ordered if isinstance(item, NotCarriedEntry)),
         findings=trust.findings,
         reads=reads,
+        rows=tuple(rows),
     )
 
 

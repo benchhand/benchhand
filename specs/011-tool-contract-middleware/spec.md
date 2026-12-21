@@ -672,6 +672,9 @@ their calls, and compare the envelopes.
     validation refused has no arguments digest;
   - the sha256 of each input file the tool reports it read, by project-relative path, or for a file outside the
     project by its named root and a path relative to that root (FR-065);
+  - each state-database row the tool reports it relied on, which is no file, by its table and primary key, with the
+    sha256 of the RFC 8785 canonical JSON of the columns it read, such as `version.seal`'s `staged_results` rows
+    (spec 003, FR-051). A call that reports no row carries no `state_rows`;
   - each provider the call used, with its name, its version, its code digest when the provider reports one, and
     its runtime report when its process sent one (spec 015, FR-033). A policy provider whose contribution file
     the flow engine applied counts as a provider, not as an input file;
@@ -687,10 +690,10 @@ their calls, and compare the envelopes.
   true, so the two stamps differ only in `cached`. Their envelopes may also differ in the warnings the chain added
   on each call (FR-061). Their audit entries differ in time, call id, duration and those warnings' codes. Time and
   call id go in the audit entry, not in the stamp. (Source: provider protocol, "Reproducible"; analyze C9.)
-- **FR-051**: A tool MUST report each input file it read and each provider it called through the step
-  interface. The provenance step MUST NOT guess inputs from paths, and MUST hash a file only inside the roots of
-  FR-065. For a `seal`, `freeze` or `release` tool, the input digests MUST hash the bytes, never a fingerprint
-  memo. (Source: ADR-0023 §5, the fingerprint memo and IR-191; analyze S2.)
+- **FR-051**: A tool MUST report each input file it read, each state-database row it relied on and each provider
+  it called through the step interface. The provenance step MUST NOT guess inputs from paths, and MUST hash a file
+  only inside the roots of FR-065. For a `seal`, `freeze` or `release` tool, the input digests MUST hash the bytes,
+  never a fingerprint memo. (Source: ADR-0023 §5, the fingerprint memo and IR-191; analyze S2; bead `bhn-kg9rd`.)
 - **FR-052**: The stamp's shape MUST have one source in `contracts/`. Spec 008 MUST place it in the envelope.
   (Source: ADR-0017; owner, 2026-11-28, "the chain produces the envelope but doesn't define it".)
 

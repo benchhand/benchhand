@@ -42,9 +42,9 @@ hashed, so a staged build the seal's cleanup removes is reported while it stands
 change the result (spec 003, FR-051, scope note of 2026-12-21). Two reads are left out of it: the seal's final
 ``snapshot()`` read, whose mismatch refuses with ``version.record_changed`` (the record files that decided it were
 stamped at step 4), and the label-claim files and version manifests that only decide a label collision or a build's
-eligibility. One input is not left out and is not yet stamped, for a follow-up: the ``staged_results`` rows the
-carry-forward judgement trusts, which decide the published manifest's ``carried`` list. A row is no file, and the
-stamp's inputs name files only (spec 011, FR-049).
+eligibility. The ``staged_results`` rows the carry-forward judgement looked up and found, which decide the published
+manifest's ``carried`` list, are no files: each is reported to the call's report as a state row, by its table and
+key with the sha256 of the columns read, and the stamp names it in ``state_rows`` (spec 011, FR-049).
 The seal calls no provider. A sealed version is ``ok`` with the ``VersionSealPayload`` and the seal's
 warnings and infos. A refusal is an envelope with no payload (FR-052): one of a precondition the user resolves (off the
 main line, no main line recorded, a label collision, the project lock held, no staged build to seal) is ``refused``
@@ -57,7 +57,7 @@ from __future__ import annotations
 import contextvars
 import json
 import math
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from benchhand_contracts import Finding
@@ -71,6 +71,7 @@ from benchhand_core.jobs import JobStart, Refused, WorkLaunch, WorkSpec, start_j
 from benchhand_core.middleware import CallState, Envelope, JobServiceUnavailable, ToolBody, ToolReport
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Severity, error
+from benchhand_core.storage.carry import StateRow
 from benchhand_core.storage.git import MAIN_LINE_UNSET, NOT_MAIN_LINE
 from benchhand_core.storage.labels import LABEL_COLLISION
 from benchhand_core.storage.layout import ProjectLayout
@@ -167,6 +168,14 @@ def _reporter(report: ToolReport) -> Callable[[Mapping[str, str]], None]:
     return lambda reads: report_reads(report, reads)
 
 
+def _row_reporter(report: ToolReport) -> Callable[[Sequence[StateRow]], None]:
+    def rows(found: Sequence[StateRow]) -> None:
+        for row in found:
+            report.state_row(row.table, row.key, row.sha256)
+
+    return rows
+
+
 def _job_unavailable(arguments: Mapping[str, Any]) -> Envelope:
     finding = Finding.model_validate(
         {
@@ -206,7 +215,11 @@ class _Sealing:
         """The job's output and exit status; the job's report is frozen however the seal ends."""
         try:
             outcome = seal(
-                self._layout, cancelled=work.cancel.is_set, settle=work.settle, reads=_reporter(self._report)
+                self._layout,
+                cancelled=work.cancel.is_set,
+                settle=work.settle,
+                reads=_reporter(self._report),
+                rows=_row_reporter(self._report),
             )
             wire = envelope_of(outcome).to_wire()
         finally:
@@ -260,7 +273,7 @@ def version_seal_body(*, jobs: JobServicePort) -> ToolBody:
             )
         layout = ProjectLayout(root)
         if arguments.idempotency_key is None and _in_call(layout, call.report):
-            return envelope_of(seal(layout, reads=_reporter(call.report)))
+            return envelope_of(seal(layout, reads=_reporter(call.report), rows=_row_reporter(call.report)))
         return _started(call, layout, jobs)
 
     return body

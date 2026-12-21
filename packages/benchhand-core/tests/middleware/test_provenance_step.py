@@ -360,6 +360,46 @@ def test_a_provider_digest_that_fails_its_pattern_is_left_out_with_field_invalid
     assert "digest-7c1e" not in result.model_dump_json()
 
 
+def reporting_rows(*rows: tuple[str, str]) -> Callable[[CallState], Envelope]:
+    """A body that reports one `staged_results` row per (subject, sha256) of ``rows``, in that order."""
+
+    def body(call: CallState) -> Envelope:
+        for subject, digest in rows:
+            key = {"subject": subject, "kind": "checks", "build_digest": "b" * 64}
+            call.report.state_row("staged_results", key, digest)
+        return ok()
+
+    return body
+
+
+def test_state_rows_are_stamped_once_each_sorted_by_table_then_key(project: Project) -> None:
+    body = reporting_rows(("LMP-0002", "c" * 64), ("LMP-0001", "d" * 64), ("LMP-0002", "c" * 64))
+
+    stamp = stamp_of(chain(body).call(TOOL, encoded({}), context(project)))
+
+    assert stamp["state_rows"] == [
+        {
+            "table": "staged_results",
+            "key": {"build_digest": "b" * 64, "kind": "checks", "subject": "LMP-0001"},
+            "sha256": "d" * 64,
+        },
+        {
+            "table": "staged_results",
+            "key": {"build_digest": "b" * 64, "kind": "checks", "subject": "LMP-0002"},
+            "sha256": "c" * 64,
+        },
+    ]
+
+
+def test_a_state_row_whose_digest_fails_its_pattern_is_left_out_with_field_invalid(project: Project) -> None:
+    result = chain(reporting_rows(("LMP-0001", "row-7c1e"))).call(TOOL, encoded({}), context(project))
+
+    assert "state_rows" not in stamp_of(result)
+    [message] = field_invalid(result)
+    assert "sha256" in message
+    assert "row-7c1e" not in result.model_dump_json()
+
+
 def freecad(report: JsonObject = FREECAD_REPORT) -> RegisteredProvider:
     return RegisteredProvider(
         name="cad-app-freecad",

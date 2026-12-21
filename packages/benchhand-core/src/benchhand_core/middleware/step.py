@@ -40,7 +40,7 @@ from benchhand_core.middleware.descriptors import ToolDescriptor
 from benchhand_core.record.finding import Finding
 
 if TYPE_CHECKING:
-    from collections.abc import Buffer, Callable
+    from collections.abc import Buffer, Callable, Mapping
 
     from benchhand_core.envelope.store import ResultStore
     from benchhand_core.jobs.finalise import ResultFinaliser
@@ -158,6 +158,17 @@ class ReportedInput:
     sha256: str
 
 
+@dataclass(frozen=True)
+class ReportedStateRow:
+    """A state-database row a body reported it relied on, which is no file (FR-049, FR-051): its table, its primary
+    key by column name with each value as text, and the sha256 of the RFC 8785 canonical JSON of the columns it read,
+    key columns included, which the body computed from the row as it read it."""
+
+    table: str
+    key: tuple[tuple[str, str], ...]
+    sha256: str
+
+
 class InputNotReserved(Exception):
     """A job opened an input its starting call didn't report before the start (``ToolReport.open_reserved``). The
     message quotes no path; ``path`` is the contained relative path the job asked for."""
@@ -259,6 +270,8 @@ class ToolReport:
     """The ``chain.provenance.input_outside_roots`` finding of each refused input, which has no digest."""
     providers: list[str] = field(default_factory=list)
     """The registered name of each provider the body reported, in the order it reported them."""
+    state_rows: list[ReportedStateRow] = field(default_factory=list)
+    """Each state-database row the body reported it relied on (``state_row``), in the order it reported them."""
     unstampable: str | None = None
     """Why no honest stamp can be built, set by the edge (a configuration file removed after it was loaded); the
     provenance step then leaves the stamp out with ``chain.provenance.not_stamped`` (FR-034, FR-058)."""
@@ -287,6 +300,14 @@ class ToolReport:
         the provider's version and code digest from what spec 010's host keeps, never from the provider's reply
         (FR-066)."""
         self.providers.append(str(name))
+
+    def state_row(self, table: str, key: Mapping[str, str], sha256: str) -> None:
+        """Report that the call relied on the row of the state database's ``table`` whose primary key is ``key``,
+        each key column by name with its value as text, and whose columns as read hash to ``sha256`` in RFC 8785
+        canonical JSON. Nothing is read here: the provenance step leaves out a row whose fields break the contract,
+        with ``chain.provenance.field_invalid``."""
+        pairs = tuple(sorted((str(column), str(value)) for column, value in key.items()))
+        self.state_rows.append(ReportedStateRow(table=str(table), key=pairs, sha256=str(sha256)))
 
     def open_input(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """Open a reported input inside an allowed root and return its read-only handle, which the body reads and
@@ -391,6 +412,7 @@ class ToolReport:
             copy.deepcopy(self.context, memo),
             [finding.model_copy(deep=True) for finding in self.refusals],
             list(self.providers),
+            list(self.state_rows),
             self.unstampable,
         )
         copied.frozen = self.frozen
