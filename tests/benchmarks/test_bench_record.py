@@ -9,10 +9,11 @@ record is read and its sides are built outside the measured call, so each measur
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
-from bench_support import edit_yaml
+from bench_support import edit_yaml, grow_parts
 from benchhand_core.record import documents
 from benchhand_core.record.impact.compare import compare
 from benchhand_core.record.impact.sides import Side, current_side
@@ -88,10 +89,46 @@ def test_check_the_50_part_documents_against_the_part_contract(
     assert benchmark(check_all) == 50
 
 
+PRINT_SETTINGS = {
+    "infill": {"pattern": "gyroid", "percentage": {"value": 20, "units": "percent"}},
+    "walls": 3,
+    "top_layers": 4,
+    "bottom_layers": 3,
+    "basis": "recommended",
+    "rationale": {"loads": ["arm_weight"], "text": "the plate carries the arm"},
+    "modifiers": [
+        {"id": "boss_solid", "target": {"feature": "boss"}, "reason": "the boss carries the pivot", "walls": 5},
+        {"id": "rim_dense", "target": {"feature": "rim"}, "reason": "the rim takes the clamp", "walls": 4},
+    ],
+}
+
+
+@pytest.fixture
+def printed_parts(lamp_arm: Path) -> RecordRead:
+    """The 50-part record whose every part prints with settings and two modifiers, and whose last part asks for an
+    infill of 120 percent, so the rule has one finding to give."""
+    folder = lamp_arm / "design" / "parts"
+    edit_yaml(
+        folder / "LMP-0001" / "part.yaml",
+        lambda data: data["intent"]["route"][0].update(print_settings=PRINT_SETTINGS),
+    )
+    grow_parts(lamp_arm, 50)
+
+    def too_dense(data: dict[str, Any]) -> None:
+        data["intent"]["route"][0]["print_settings"]["infill"]["percentage"]["value"] = 120
+
+    edit_yaml(folder / "LMP-0050" / "part.yaml", too_dense)
+    found = read_record(lamp_arm)
+    assert not found.errors, found.errors
+    assert len(found.parts) == 50
+    return found
+
+
 def test_check_the_print_settings_of_50_parts(
-    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
+    printed_parts: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
-    assert benchmark(print_settings.check, read.parts) == []
+    findings = benchmark(print_settings.check, printed_parts.parts)
+    assert [(item.code, item.subject) for item in findings] == [("part.print_setting_out_of_range", "LMP-0050")]
 
 
 def test_check_the_drawing_rules_of_50_parts(

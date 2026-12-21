@@ -82,7 +82,7 @@ def test_seal_a_staged_build(
         made += 1
         return (staged_project(tmp_path, f"project-{made}"),), {}
 
-    outcome = benchmark.pedantic(seal, setup=setup)
+    outcome = benchmark.pedantic(seal, setup=setup, warmup_rounds=1, rounds=10)
     assert isinstance(outcome, SealOutcome), outcome
 
 

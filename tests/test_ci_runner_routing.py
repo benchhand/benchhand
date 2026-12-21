@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tomllib
 from pathlib import Path
@@ -322,7 +323,8 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
     # justfile, so the other calls stay on v2.x until the repository moves. It is pinned to a full commit all the same.
     shared = [call for call in uses if call.startswith("sjors-agentic/ci-workflows/")]
     codspeed = [call for call in shared if "/workflows/codspeed.yml@" in call]
-    assert all(len(call.rsplit("@", 1)[1].split()[0]) == 40 for call in codspeed)
+    assert len(codspeed) == 1, codspeed
+    assert re.fullmatch(r"[0-9a-f]{40}", codspeed[0].rsplit("@", 1)[1]), codspeed
     shas = {call.rsplit("@", 1)[1] for call in shared if call not in codspeed}
     assert len(shas) == 1, shas
     (sha,) = shas
