@@ -112,6 +112,16 @@ def test_it_exits_nonzero_when_both_checkers_refuse_an_expression(
     )
 
 
+def test_it_checks_every_file_it_is_given_not_only_the_first(
+    celcheck: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flow = _flow_with(tmp_path, {"void_scope": "stage.nope > 1"})
+    assert _run(celcheck, [SLOTS_FILE, flow], capsys) == (
+        1,
+        "/void_scope (void_scope): both checkers refuse it\n63 expressions, 1 failed\n",
+    )
+
+
 def test_it_exits_nonzero_when_both_checkers_refuse_an_expression_of_the_wrong_type(
     celcheck: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
