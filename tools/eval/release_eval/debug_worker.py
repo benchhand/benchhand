@@ -62,7 +62,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-import benchhand
+import benchhand_core
 from benchhand.cli.edge import Edge, Host, build_edge
 from benchhand.flags import file_provider
 from benchhand_contracts.models.cel.bundle_schema import RuleListKind
@@ -86,11 +86,14 @@ _WRITE_ATOMIC_NAME = _WRITE_ATOMIC.__name__
 
 
 def _host(project: Path, user_config: Path) -> Host:
+    """The edge's host as ``Host.current`` gives it for the packaged inputs: ``package_dir`` is the installed
+    ``benchhand_core`` folder, where the flow and the scope table lie, and the built-in providers' and the CEL
+    profiles' folders are ``Host``'s own defaults."""
     return Host(
         cwd=project,
         user_config_dir=user_config,
         home=None,
-        package_dir=Path(benchhand.__file__).parent,
+        package_dir=Path(benchhand_core.__file__).parent,
         flag_provider=file_provider,
     )
 
