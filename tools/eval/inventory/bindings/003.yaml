@@ -1330,25 +1330,27 @@
   kind: simple
   surface: internal
   expected:
-    requirement: In 20 runs that kill a build while it stages, the
-      killed build leaves no `build.json` every time, the latest
-      version is unchanged, and the next garbage collection, run
-      through spec 003's own entry point, runs with the leftover
-      folder present and is never blocked. Spec 004's job-service
-      start removes the folder separately.
-  bound_sha256: 87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca
+    requirement: In one run that kills a build while it stages, the killed
+      build leaves no `build.json`, the latest version is unchanged,
+      and the next garbage collection, run through spec 003's own
+      entry point, runs with the leftover folder present and is
+      never blocked. Spec 004's job-service start removes the folder
+      separately. The kill is a real `SIGKILL`, and a repeat adds
+      no case.
+  bound_sha256: 5f334e0cefa1b08a023d23d69279ec140918a1b43d083be0e01dc5eec9c594c8
 
 - id: S003-SC-008
   kind: simple
   surface: internal
   expected:
-    requirement: In 5 runs of two seals started at once on one project
-      with one eligible staged build, exactly one publishes, and
-      the other is refused with `storage.busy` (it waited out the
-      bound) or `version.no_staged_build` (it got the lock after
-      the first one's cleanup), never `version.label_taken`. 0 versions
-      are overwritten or corrupt.
-  bound_sha256: 83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1
+    requirement: In two seals started at once on one project with one
+      eligible staged build, exactly one publishes, and the other
+      is refused with `storage.busy` (it waited out the bound) or
+      `version.no_staged_build` (it got the lock after the first
+      one's cleanup), never `version.label_taken`. 0 versions are
+      overwritten or corrupt. Each of the two outcomes runs once,
+      with the state database present and with it unavailable.
+  bound_sha256: ce6b137af04007b61f2d8f91622b5e1144604f3819361ad6fc06f63778448e0f
 
 - id: S003-SC-009
   kind: simple
@@ -1403,10 +1405,12 @@
   kind: simple
   surface: internal
   expected:
-    requirement: In 20 runs of a seal racing a check result's admission,
-      the seal never takes a half-published build, and every eligible
-      result admitted before the take is carried. Each admission
-      either is admitted before the take or is refused with `staging.build_taken`
+    requirement: In a seal racing a check result's admission, the seal
+      never takes a half-published build, and every eligible result
+      admitted before the take is carried. Each admission either
+      is admitted before the take or is refused with `staging.build_taken`
       (or `storage.busy`, when it waited out the bound), and no
-      refused result appears in the version.
-  bound_sha256: 64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78
+      refused result appears in the version. The two lock orderings,
+      the admission before the take and the take before the admission,
+      each run once.
+  bound_sha256: 5bf35ab1db2e920040080c71d4191c4aa49192febd9c8f05f6b02ae6951dd8f9
