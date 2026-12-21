@@ -110,8 +110,8 @@ PRINT_SETTINGS = {
 
 @pytest.fixture
 def printed_parts(lamp_arm: Path) -> RecordRead:
-    """The 50-part record whose every part prints with settings and two modifiers, and whose last part asks for an
-    infill of 120 percent, so the rule has one finding to give."""
+    """The 50-part record whose 40 parts (LMP-0001 and its copies) print with settings and two modifiers, and
+    whose last part asks for an infill of 120 percent, so the rule has one finding to give."""
     folder = lamp_arm / "design" / "parts"
     edit_yaml(
         folder / "LMP-0001" / "part.yaml",
