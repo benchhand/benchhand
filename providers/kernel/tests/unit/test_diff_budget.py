@@ -43,17 +43,18 @@ def _pair(folder: Path, pn: str, sides: str = "ab") -> dict[str, Any]:
     return {"pn": pn, **{side: _geometry(folder, pn, side) for side in sides}}
 
 
-def _serve(base: Path, pairs: list[dict[str, Any]], budget_s: float) -> HookResultBase:
-    """The provider's answer to a diff of ``pairs`` under ``budget_s``, counted from the read."""
+def _serve(base: Path, pairs: list[dict[str, Any]], budget_s: float) -> tuple[HookResultBase, float]:
+    """The provider's answer to a diff of ``pairs`` under ``budget_s``, and the seconds it took from the read."""
     out = base / "out"
     out.mkdir()
     request = KernelDiffInput.model_validate({"operation": "diff", "budget_s": budget_s, "pairs": pairs})
     params = HookParamsBase.model_validate({"projectRoot": str(base), "outDir": str(out), "input": {}})
     ctx = Context(Request(1, out, frozenset(), threading.Event()), lambda *_: None)
     started = time.monotonic()
-    return serve_diff(
+    result = serve_diff(
         request, params, ctx, KERNEL, started, work="diff_work:compare", sys_path=[str(FIXTURES)]
     )
+    return result, time.monotonic() - started
 
 
 def _gone(pid: int, within_s: float = 5.0) -> bool:
@@ -122,7 +123,8 @@ def test_a_running_operation_is_killed_at_the_deadline_and_completed_rows_are_ke
     pool that sent SIGTERM first and waited would show it."""
     sent = _signals_sent(monkeypatch)
     pairs = [_pair(tmp_path, pn) for pn in ("FST-0001", "FST-0003", "SLW-0002")]
-    result = _serve(tmp_path, pairs, 1.0)
+    result, seconds = _serve(tmp_path, pairs, 1.0)
+    assert seconds < 2.0
     assert result.output == {
         "operation": "diff",
         "kernel": {"name": "cadquery", "version": "2.8.0"},
@@ -143,7 +145,8 @@ def test_a_part_no_worker_reached_by_the_deadline_is_unknown_and_never_runs(tmp_
     """Six blocking parts and at most four workers: the two no worker took are unknown with the reason budget, and
     never start."""
     names = [f"SLW-000{number}" for number in range(1, 7)]
-    result = _serve(tmp_path, [_pair(tmp_path, pn) for pn in names], 1.0)
+    result, seconds = _serve(tmp_path, [_pair(tmp_path, pn) for pn in names], 1.0)
+    assert seconds < 2.0
     assert result.output is not None
     assert result.output["rows"] == [_budget_row(pn) for pn in names]
     started = sorted(path.stem for path in tmp_path.glob("*.pid"))
@@ -153,7 +156,7 @@ def test_a_part_no_worker_reached_by_the_deadline_is_unknown_and_never_runs(tmp_
 
 def test_a_failure_on_one_part_is_an_error_row_and_the_diff_goes_on(tmp_path: Path) -> None:
     pairs = [_pair(tmp_path, pn) for pn in ("ERR-0001", "FST-0002", "FST-0003")]
-    result = _serve(tmp_path, pairs, 30.0)
+    result, _ = _serve(tmp_path, pairs, 30.0)
     assert result.output is not None
     assert result.output["rows"] == [
         {"pn": "ERR-0001", "state": "error", "method": "exact", "message": "Opaque"},
@@ -164,7 +167,8 @@ def test_a_failure_on_one_part_is_an_error_row_and_the_diff_goes_on(tmp_path: Pa
 
 def test_a_part_only_one_version_has_is_added_or_removed_and_nothing_runs(tmp_path: Path) -> None:
     pairs = [_pair(tmp_path, "SLW-0002", "b"), _pair(tmp_path, "SLW-0001", "a")]
-    result = _serve(tmp_path, pairs, 30.0)
+    result, seconds = _serve(tmp_path, pairs, 30.0)
+    assert seconds < 1.0
     assert result.output is not None
     assert result.output["rows"] == [
         {"pn": "SLW-0001", "state": "removed"},
@@ -175,7 +179,7 @@ def test_a_part_only_one_version_has_is_added_or_removed_and_nothing_runs(tmp_pa
 
 
 def test_a_diff_that_names_a_part_twice_is_refused(tmp_path: Path) -> None:
-    result = _serve(tmp_path, [_pair(tmp_path, "FST-0001"), _pair(tmp_path, "FST-0001")], 30.0)
+    result, _ = _serve(tmp_path, [_pair(tmp_path, "FST-0001"), _pair(tmp_path, "FST-0001")], 30.0)
     assert result.output is not None
     assert result.output["invalid"] == {
         "code": "kernel.query_invalid",
@@ -187,7 +191,7 @@ def test_an_error_row_makes_the_result_incomplete(tmp_path: Path) -> None:
     """The provider's rows with an error among them answer unknown, and the version diff the host builds from
     them validates only with ``complete`` false."""
     pairs = [_pair(tmp_path, pn) for pn in ("ERR-0001", "FST-0002")]
-    result = _serve(tmp_path, pairs, 30.0)
+    result, _ = _serve(tmp_path, pairs, 30.0)
     assert result.coverage.model_dump(mode="json", exclude_none=True) == {
         "status": "unknown",
         "reason": "1 of 2 parts have no comparison: ERR-0001",
@@ -206,7 +210,7 @@ def test_a_scratch_folder_that_cant_be_made_is_an_error_row_and_the_completed_ro
     is an error, and both FST-0001's finished row and FST-0003's, which runs after, are kept (FR-041)."""
     _disk_full_for(monkeypatch, "NSP-0002", tmp_path / "FST-0001.done")
     pairs = [_pair(tmp_path, pn) for pn in ("FST-0001", "NSP-0002", "FST-0003")]
-    result = _serve(tmp_path, pairs, 30.0)
+    result, _ = _serve(tmp_path, pairs, 30.0)
     assert result.output is not None
     assert result.output["rows"] == [
         _exact("FST-0001", 1),

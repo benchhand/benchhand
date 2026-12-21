@@ -254,6 +254,7 @@ def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_t
         except ProviderFailure as failure:
             raised.append(failure)
 
+    started = time.monotonic()
     starter = threading.Thread(target=start, daemon=True)
     starter.start()
     starter.join(KILLED_SECONDS)
@@ -263,6 +264,7 @@ def test_connection_a_provider_that_stops_reading_mid_handshake_is_killed_when_t
         pytest.fail("start() blocked on its `initialized` write past the initialize timer")
     assert stuck.exists()  # the reply came: it was the write that blocked
     assert [failure.code for failure in raised] == ["infra.provider.timeout"]
+    assert time.monotonic() - started < KILLED_SECONDS
     assert_group_killed(each)
 
 
@@ -1130,8 +1132,10 @@ def test_requests_with_every_slot_taken_and_the_queue_full_the_next_fails_at_onc
     each.connection.start()
     futures = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(8)]
     assert wait_until(lambda: len(hook_ids(each)) == 4)
+    started = time.monotonic()
     with pytest.raises(ProviderFailure) as raised:
         each.connection.call(request_in(8, hold="h8"))
+    assert time.monotonic() - started < 1.0
     assert raised.value.code == "infra.provider.busy"
     assert raised.value.diagnostic == "provider-busy"
     release.release(*(f"h{n}" for n in range(9)))
@@ -1630,9 +1634,11 @@ def test_close_kills_the_group_within_its_deadlines_while_a_hook_write_blocks_on
     caller.start()
     assert writing.wait(WAIT_SECONDS)  # the write holds the write lock and can't finish
     closing = threading.Thread(target=each.connection.close, daemon=True)
+    started = time.monotonic()
     closing.start()
     closing.join(deadlines + 5.0)
     assert not closing.is_alive(), "close() waited for a write the provider never reads"
+    assert time.monotonic() - started < deadlines + 5.0
     assert_group_killed(each)
     caller.join(WAIT_SECONDS)  # the kill broke the pipe, so the blocked write ended too
     assert [failure.code for failure in failures] == ["infra.provider.exited"]
@@ -2142,10 +2148,14 @@ def test_timeout_a_hung_hook_gets_a_cancel_at_its_deadline_and_provider_timeout_
     """The oracle `test_process_lifecycle.py:174`: a timeout ends the whole family before it reports."""
     each = session(release.config(with_child=True), manifest(timeouts={"kernel/build": 1}))
     each.connection.start()
+    started = time.monotonic()
     future = each.connection.call(request_in(1, hold="never"))
     assert wait_until(lambda: cancels(each) == [2], 4.0), each.methods()  # initialize is 1, the hook 2
+    assert 0.9 <= time.monotonic() - started < 2.5
     failure = raised_failure(future)
+    elapsed = time.monotonic() - started
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert 1.0 + GRACE - 0.2 <= elapsed < 1.0 + GRACE + 1.0
     assert each.process.wait(0) != 0  # the group was gone before the failure was reported
     assert wait_until(lambda: not running(each.child_pid()), KILLED_SECONDS), "the provider's child lived"
 
@@ -2157,9 +2167,11 @@ def test_cancel_a_provider_that_honours_the_cancel_ends_the_request_cancelled_an
     each.connection.start()
     future = each.connection.call(request_in(1, hold="never", on_cancel="cancelled"))
     assert wait_until(lambda: "kernel/build" in each.methods())
+    started = time.monotonic()
     assert each.connection.cancel(future)
     failure = raised_failure(future)
     assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
+    assert time.monotonic() - started < 2.0
     assert cancels(each) == [2]
     with pytest.raises(subprocess.TimeoutExpired):
         each.process.wait(0.3)  # the provider was not killed
@@ -2176,9 +2188,12 @@ def test_cancel_a_provider_that_cannot_stop_is_killed_when_the_grace_ends_and_th
     each.connection.start()
     future = each.connection.call(request_in(1, hold="never"))
     assert wait_until(lambda: "kernel/build" in each.methods())
+    started = time.monotonic()
     assert each.connection.cancel(future)
     failure = raised_failure(future)
+    elapsed = time.monotonic() - started
     assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
+    assert GRACE - 0.2 <= elapsed < GRACE + 1.0
     assert each.process.wait(0) != 0
     assert wait_until(lambda: not running(each.child_pid()), KILLED_SECONDS)
 
@@ -2207,9 +2222,11 @@ def test_timeout_a_request_queued_behind_a_full_max_in_flight_whose_deadline_pas
     each = session(config, declared)
     each.connection.start()
     holder = each.connection.call(request_in(1, hold="h1"))
+    started = time.monotonic()
     waiting = each.connection.call(export_in(2, "h2"))
     failure = raised_failure(waiting, 5.0)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert 0.9 <= time.monotonic() - started < 2.5
     release.release("h1", "h2")
     assert holder.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}  # the holder is untouched
     time.sleep(0.3)
@@ -2294,6 +2311,7 @@ def test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_en
         except ProviderFailure as failure:
             raised.append(failure)
 
+    started = time.monotonic()
     caller = threading.Thread(target=call, daemon=True)
     caller.start()
     assert writing.wait(WAIT_SECONDS)
@@ -2302,6 +2320,7 @@ def test_timeout_a_request_whose_frame_still_blocks_when_the_grace_kill_comes_en
     assert [(failure.diagnostic, failure.code) for failure in raised] == [
         ("provider-timeout", "infra.provider.timeout")
     ]  # its own outcome, not the provider-exited of the broken pipe
+    assert 1.0 + grace - 0.2 <= time.monotonic() - started < 1.0 + grace + 2.0
     assert_group_killed(each)
 
 
@@ -2330,10 +2349,12 @@ def test_timeout_a_request_that_waits_for_the_write_lock_behind_a_blocked_frame_
     assert writing.wait(
         WAIT_SECONDS
     )  # the build's partial frame holds the write lock, its deadline 60 s away
+    started = time.monotonic()
     waiting = threading.Thread(target=call, args=("export", export_in(1, "never")), daemon=True)
     waiting.start()
     waiting.join(4.0)
     assert not waiting.is_alive(), "the export waited for the write lock past its deadline"
+    assert 0.9 <= time.monotonic() - started < 2.5
     assert (raised["export"].diagnostic, raised["export"].code) == (
         "provider-timeout",
         "infra.provider.timeout",
@@ -2389,8 +2410,10 @@ def test_timeout_callbacks_of_the_timed_out_and_the_displaced_request_that_wait_
     waited: list[BaseException | None] = []
     other.add_done_callback(lambda _: waited.append(hung.exception(timeout=10.0)))
     hung.add_done_callback(lambda _: waited.append(other.exception(timeout=10.0)))
+    started = time.monotonic()
     own = raised_failure(hung, 1.0 + grace + 3.0)
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
+    assert time.monotonic() - started < 1.0 + grace + 2.0
     displaced = raised_failure(other, 1.0)
     assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
     assert wait_until(lambda: len(waited) == 2, 2.0)
@@ -2401,9 +2424,12 @@ def test_timeout_a_reply_that_arrives_during_the_grace_is_kept(
 ) -> None:
     each = session(release.config(), manifest(timeouts={"kernel/build": 1}))
     each.connection.start()
+    started = time.monotonic()
     future = each.connection.call(request_in(1, hold="never", on_cancel="result", cancel_delay=1.0))
     result = future.result(timeout=GRACE + 3.0)
+    elapsed = time.monotonic() - started
     assert result["coverage"] == {"status": "pass"}
+    assert 1.9 <= elapsed < 3.5  # the cancel at 1 s, the reply 1 s later
     assert cancels(each) == [2]
     time.sleep(GRACE - 1.0 + 0.5)  # past the end of the grace
     with pytest.raises(subprocess.TimeoutExpired):
@@ -2416,10 +2442,12 @@ def test_timeout_a_second_in_flight_request_on_the_killed_provider_fails_provide
     config, declared = two_hooks(release, 4, build=60, export=1)
     each = session(config, declared)
     each.connection.start()
+    started = time.monotonic()
     other = each.connection.call(request_in(1, hold="never"))
     hung = each.connection.call(export_in(2, "never"))
     own = raised_failure(hung)
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
+    assert 1.0 + GRACE - 0.2 <= time.monotonic() - started < 1.0 + GRACE + 1.0
     displaced = raised_failure(other, 1.0)
     assert (displaced.diagnostic, displaced.code) == ("provider-exited", "infra.provider.exited")
 
@@ -2436,11 +2464,13 @@ def test_timeout_a_provider_whose_progress_callback_blocks_is_still_killed_on_ti
         unblock.wait(60.0)
 
     progress = {"jsonrpc": "2.0", "method": "$/progress", "params": {"id": "@id", "fraction": 0.1}}
+    started = time.monotonic()
     future = each.connection.call(request_in(1, hold="never", before_result=[progress]), progress=blocked)
     try:
         assert entered.wait(WAIT_SECONDS)  # the callback is stuck
         failure = raised_failure(future)
         assert failure.diagnostic == "provider-timeout"
+        assert 1.0 + GRACE - 0.2 <= time.monotonic() - started < 1.0 + GRACE + 1.0
         assert cancels(each) == [2]  # the cancel went out though the reader was stuck
         assert each.process.wait(0) != 0
     finally:

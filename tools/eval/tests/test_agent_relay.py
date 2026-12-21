@@ -332,7 +332,9 @@ def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
     monkeypatch.setattr(sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b"")))
     monkeypatch.setattr(sys, "stdout", SimpleNamespace(buffer=io.BytesIO()))
     try:
+        started = time.monotonic()
         code = main(argv)
+        elapsed = time.monotonic() - started
     finally:
         for _ in range(100):
             if held.exists() and held.read_text():
@@ -341,6 +343,7 @@ def test_a_relay_whose_server_stderr_never_reaches_its_end_logs_no_relay_end(
             time.sleep(0.05)
 
     assert code == 0
+    assert elapsed < 10
     assert [entry["kind"] for entry in read_log(paths.log)] == ["relay_start"]
 
 

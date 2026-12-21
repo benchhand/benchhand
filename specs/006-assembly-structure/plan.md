@@ -78,7 +78,7 @@ All test data is synthetic. No test reads the test project.
 **Project Type**: a library change in the uv workspace, with contract changes and generated outputs.
 
 **Performance Goals**: none new. The order checks are linear in the steps times their `retained_by` ids. Validate
-on the synthetic 100-step fixture was timed once by the B4 test and reported in the phase doc. No test times it
+on the synthetic 100-step fixture was formerly timed once by the B4 test and reported in the phase doc. No test times it
 now (the test asserts the finding only), so that figure is historical and an estimate.
 
 **Constraints**:

@@ -17,6 +17,7 @@ round records it."""
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -117,10 +118,12 @@ def test_an_o7_failure_after_a_burst_ends_the_load_run_at_once(
     leak = OracleResult(OracleId.O7, Outcome.failed, "the sentinel leaked", severity="P0")
     monkeypatch.setattr(Sentinel, "judge", lambda self, runs: leak)
 
+    started = time.monotonic()
     judged = run_bursts(job_place, project, concurrency_limit(), 120.0, scratch)
 
     assert len(judged) == 1
     assert judged[0][1][OracleId.O7] is leak
+    assert time.monotonic() - started < 60.0
 
 
 def test_a_burst_that_writes_outside_the_state_folder_fails_o5(job_place: HostPlace, tmp_path: Path) -> None:

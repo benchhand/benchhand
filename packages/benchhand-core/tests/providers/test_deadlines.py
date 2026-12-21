@@ -192,7 +192,7 @@ def test_deadlines_an_action_is_dispatched_once_on_the_provider_deadline_thread(
         fired.append(threading.current_thread().name)
         done.set()
 
-    timers.schedule(0.3, action)
+    timers.schedule(0.0, action)
     assert done.wait(5.0)
     assert fired == ["provider-deadline"]
     timers.close()
