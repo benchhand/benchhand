@@ -56,7 +56,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -218,8 +218,10 @@ class ProviderHost:
 
     @property
     def input_roots(self) -> InputRoots:
-        """The folders of the named roots that place the files of ``input_files``."""
-        return self._input_roots
+        """The folders of the named roots that place the files of ``input_files``: those the host was given, with
+        the ``provider`` folders the provider package folders its discovery verified (``Discovery.packages``), never
+        any given. Runs the discovery when it hasn't run."""
+        return replace(self._input_roots, provider=self.discover().packages)
 
     @property
     def project_root(self) -> Path:
@@ -265,7 +267,7 @@ class ProviderHost:
         provider = next((each for each in discovery.providers if each.name == name), None)
         if provider is None:
             return ProviderLease(None, None, _not_runnable(discovery, name))
-        checked = [*self._settings_files(), manifest_file(provider, self._input_roots)]
+        checked = [*self._settings_files(), manifest_file(provider, self.input_roots)]
         refusal = (
             self._presence_refusal()
             or check_opened(name, inputs, checked, report)
@@ -287,7 +289,8 @@ class ProviderHost:
         return managed.lease(start)
 
     def _settings_files(self) -> list[InputFile]:
-        return [settings_file(read, self._input_roots) for read in self._loaded.reads]
+        roots = self.input_roots
+        return [settings_file(read, roots) for read in self._loaded.reads]
 
     def _presence_refusal(self) -> ProviderFailure | None:
         """``infra.provider.manifest_changed`` when a settings path the loader looked at, or a manifest path
@@ -323,11 +326,12 @@ class ProviderHost:
     def _call_files(self, providers: Sequence[str] | None) -> tuple[InputFile, ...]:
         """``input_files(providers)``, with a refused lock kept, so that its opening fails."""
         discovery = self.discover()
-        files = self._settings_files() + [read_file(each, self._input_roots) for each in discovery.reads]
+        roots = self.input_roots
+        files = self._settings_files() + [read_file(each, roots) for each in discovery.reads]
         for each in (
             item for item in discovery.providers if providers is not None and item.name in providers
         ):
-            lock = lock_file(each, self._input_roots)
+            lock = lock_file(each, roots)
             files += [] if lock is None else [lock]
         return _distinct_files(files, by_owner=True)
 

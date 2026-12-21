@@ -121,3 +121,27 @@ def is_parsed_yaml(path: str) -> bool:
         if path.startswith(f"{folder}/"):
             return _PARSED_YAML.fullmatch(path.removeprefix(f"{folder}/")) is not None
     return False
+
+
+_FIXED_NAMES = "|".join(
+    re.escape(Path(spec.path).name)
+    for spec in (PRODUCT, REQUIREMENTS, INTERFACES, ASSEMBLY, BOM, VERIFICATION, POLICY, TRIALS, ANNOTATIONS)
+)
+_RECORD_DOCUMENT = re.compile(
+    rf"(?:{_FIXED_NAMES}|parts/[^/]+/part\.yaml"
+    rf"|manufacturing/(?:{'|'.join(MANUFACTURING_DOCUMENTS)})\.yaml"
+    r"|manufacturing/guidelines/[^/]+\.yaml|decisions/DR-[^/]*\.md)".casefold()
+)
+
+
+def is_record_document(path: str) -> bool:
+    """Whether the project path `path`, under design/, is a file the record reader opens as a record document: a
+    document of a fixed name, the BOM and the matrix included, a part's `part.yaml`, a manufacturing document, a
+    guideline set or a decision. Any other record file is a supporting file the reader never opens. The names are
+    compared casefolded, as a case-insensitive volume finds `Requirements.yaml` as `requirements.yaml`; on a
+    case-sensitive one that counts a supporting file as a document, which only refuses more."""
+    folded = path.casefold()
+    return (
+        folded.startswith(f"{DESIGN}/")
+        and _RECORD_DOCUMENT.fullmatch(folded.removeprefix(f"{DESIGN}/")) is not None
+    )

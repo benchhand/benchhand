@@ -624,8 +624,10 @@
     given: a finding open on three versions in a row, where only
       the third changed a part it depends on
     when: it is routed
-    then: it counts 1, 1 and 2 attempts.
-  bound_sha256: 613a304a21375cd471dc099e6bfacd9c97eba342e6c1e8ccd0439ee5d81f39b9
+    then: 'each version asks the owner, with no count. Amended
+      2026-12-20 (owner decision): the count of 1, 1 and 2 attempts
+      moves to bead `bhn-mol-g7o.25`.'
+  bound_sha256: daa734cf85f83c2864fe8d91684f6b43f1a1416f3edeb988a2cbb1ce95677708
 
 - id: S001-US12-AS5
   kind: simple
@@ -1406,8 +1408,8 @@
 
 - id: S001-FR-070
   kind: cited
-  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
-  bound_sha256: 0b9bbd7fb02a78855d0b51e3d5d276137536a1f680c7a0ab925c1f358c8e7ae6
+  test: packages/benchhand-core/tests/flow/test_escalation_regressions.py::test_the_owner_is_asked_once_per_open_failing_or_unknown_finding
+  bound_sha256: 5b1283a4e7e2efab46a31a07994ea88c8abceedca1be80248eb62ef8f8b6b845
 
 - id: S001-FR-071
   kind: cited

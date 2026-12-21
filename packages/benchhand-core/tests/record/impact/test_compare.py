@@ -90,6 +90,7 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -1667,18 +1668,65 @@ def test_the_payload_of_a_comparison_within_the_bound_is_whole(lamp_arm: Path) -
 # --- performance (SC, quickstart §8) ----------------------------------------------------------------------------
 
 
-def parts_up_to(root: Path, last: int) -> None:
-    """The lamp arm grown to parts LMP-0001 to LMP-`last`: the new ones copy the base plate, with their own models."""
+def grow_parts(root: Path, total: int) -> None:
+    """The lamp arm grown to ``total`` parts: LMP-0012 up copy the base plate, with their own models."""
     folder = root / "design" / "parts"
-    for number in range(12, last + 1):
+    for number in range(12, total + 1):
         pn = f"LMP-{number:04d}"
         shutil.copytree(folder / "LMP-0001", folder / pn)
         part(root, pn, lambda data, pn=pn: data.update(PN=pn))
         (folder / pn / "model.py").write_text(f"# {pn}\n", encoding="utf-8")
     assembly(
         root,
-        lambda data: data["subassemblies"][0]["parts"].extend(f"LMP-{n:04d}" for n in range(12, last + 1)),
+        lambda data: data["subassemblies"][0]["parts"].extend(f"LMP-{n:04d}" for n in range(12, total + 1)),
     )
+
+
+def one_comparison(root: Path) -> Impact:
+    """Measured as flow.impact will run it: read the current record, read both sides, compare and form the
+    payload."""
+    current = load_record(root)
+    sealed = version_side(root, current, "v1", legacy_record=True)
+    after = current_side(root, current)
+    result = compare(sealed, after)
+    payload(result, reopen(result, sealed, after, shipped_table()))
+    return result
+
+
+def python_calls(root: Path) -> int:
+    """The Python function calls of one comparison: a count that a busy machine doesn't change."""
+    calls = 0
+
+    def count(_frame: object, event: str, _arg: object) -> None:
+        nonlocal calls
+        calls += event == "call"
+
+    one_comparison(root)  # a first run warms the process's caches, which the counted run then finds filled
+    sys.setprofile(count)
+    try:
+        one_comparison(root)
+    finally:
+        sys.setprofile(None)
+    return calls
+
+
+def test_the_cost_of_a_comparison_grows_with_the_parts_not_with_their_square(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """The plan's goal for 50 parts, as a count of function calls, which doesn't move with the host's load:
+    doubling the parts from 25 to 50 must not much more than double the calls, where a quadratic walk over the
+    parts would quadruple them."""
+    half = tmp_path / "half"
+    shutil.copytree(lamp_arm, half)
+    grow_parts(half, 25)
+    grow_parts(lamp_arm, 50)
+    for root in (half, lamp_arm):
+        build(root)
+        other_grade(root)
+
+    calls_25, calls_50 = python_calls(half), python_calls(lamp_arm)
+
+    assert calls_50 / calls_25 < 2.3
 
 
 @dataclass(frozen=True)
@@ -1691,8 +1739,7 @@ class Work:
 
 
 def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Work, Impact]:
-    """One comparison against a sealed v1, as flow.impact runs it: read the current record, read both sides,
-    compare and form the payload. Returns its work and the result. `assembly_texts` counts the calls of the
+    """One comparison against a sealed v1 (`one_comparison`). Returns its work and the result. `assembly_texts` counts the calls of the
     serializer under the cached projection of the assembly (`Canonical`), each of which writes the whole
     assembly. The tree is checked after, so its own reads are not counted."""
     build(root)
@@ -1721,11 +1768,7 @@ def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Work,
         patch.setattr(fp, "digest", counting)
         patch.setattr(fp._Values, "__init__", counting_view)  # noqa: SLF001
         patch.setattr(fp.Canonical, "__init__", counting_text)
-        current = load_record(root)
-        sealed = version_side(root, current, "v1", legacy_record=True)
-        after = current_side(root, current)
-        result = compare(sealed, after)
-        payload(result, reopen(result, sealed, after, shipped_table()))
+        result = one_comparison(root)
     assert tree(root) == snapshot, "the comparison wrote to the project"
     return Work(len(computed), len(views), len(texts)), result
 
@@ -1740,7 +1783,7 @@ def test_the_work_of_one_comparison_grows_by_a_fixed_number_of_digests_per_part(
     for last in (11, 30, 50):
         root = tmp_path / f"parts-{last}"
         shutil.copytree(lamp_arm, root)
-        parts_up_to(root, last)
+        grow_parts(root, last)
         work[last], result = fingerprint_work(root, monkeypatch)
         assert len(load_record(root).parts) == last
     assert result.changed["LMP-0050"] == ("material",)
@@ -1760,7 +1803,7 @@ def test_the_whole_assembly_is_written_once_per_fingerprint_view_and_not_once_pe
     for last in (11, 30, 50):
         root = tmp_path / f"parts-{last}"
         shutil.copytree(lamp_arm, root)
-        parts_up_to(root, last)
+        grow_parts(root, last)
         work[last], _ = fingerprint_work(root, monkeypatch)
     assert work[11].views >= 2
     assert {w.views for w in work.values()} == {work[11].views}

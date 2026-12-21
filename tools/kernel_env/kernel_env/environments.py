@@ -25,7 +25,7 @@ from benchhand_core.providers.environments.builder import BuildRequest, Environm
 from benchhand_core.providers.environments.store import cache_root
 from benchhand_core.providers.manifests import load_manifest
 
-from kernel_env.locks import KERNEL_ROOT, LockError, Suite, folder_packages, project_requires_python
+from kernel_env.locks import KERNEL_ROOT, LockError, Suite, export, folder_packages, project_requires_python
 
 WHEELS_FOLDER = "workspace-wheels"
 """The folder under the cache root that holds each built workspace wheel, under its sha256."""
@@ -82,10 +82,15 @@ def build_wheels(folders: dict[str, Path], store: Path) -> list[Wheel]:
 
 
 def lock_bytes(suite: Suite, root: Path, *, test: bool) -> bytes:
-    """The suite's lock or test lock as committed. A manifest's lock must hash to the manifest's sha256."""
+    """The suite's lock or test lock as committed. A manifest's lock must hash to the manifest's sha256. The
+    standalone suite has no provider, so no committed lock: its bare lock, for the environment that holds build123d
+    and benchhand-sdk and no test tool (FR-050), is its ``uv.lock``'s export without the test group, which the lock
+    check compares the test lock with too."""
+    if not test and suite.manifest is None:
+        return export(suite, root, test=False).encode()
     path = suite.test_lock(root) if test else suite.lock(root)
     if path is None:
-        raise LockError(f"the {suite.name} suite has no provider, so no lock: use its test lock")
+        raise LockError(f"the {suite.name} suite has no lock")
     data = path.read_bytes()
     manifest_path = suite.manifest_path(root)
     if not test and manifest_path is not None:
@@ -112,7 +117,8 @@ def suite_requires_python(suite: Suite, root: Path) -> str:
 
 
 def build_environment(suite: Suite, *, test: bool, root: Path = KERNEL_ROOT) -> Path:
-    """The folder of the suite's environment, built from its lock (or its test lock) and the workspace wheels."""
+    """The folder of the suite's environment, built from its lock (or its test lock) and the workspace wheels. The
+    standalone suite's lock is its bare one: build123d, its dependencies and benchhand-sdk, and nothing else."""
     python = suite_requires_python(suite, root)
     lock = lock_bytes(suite, root, test=test).decode("utf-8")
     cache = cache_root(os.environ)

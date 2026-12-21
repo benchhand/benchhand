@@ -299,8 +299,8 @@ def test_every_step_and_the_body_see_the_context_the_edge_built(tmp_path: Path) 
         benchhand_version="1.2.3",
         surface=Surface.cli,
         user_config_root=tmp_path / "config",
-        package_root=tmp_path / "package",
-        provider_root=tmp_path / "provider",
+        package_roots=(tmp_path / "package",),
+        provider_roots=(tmp_path / "provider",),
     )
 
     recording_chain(log, recording_steps(log)).call(TOOL, encoded(RAW), built)
@@ -308,7 +308,7 @@ def test_every_step_and_the_body_see_the_context_the_edge_built(tmp_path: Path) 
     assert set(log.contexts) == {*INBOUND, "body", *OUTBOUND_BEFORE_CUT, *OUTBOUND_AFTER_CUT, *COMMIT}
     for event, seen in log.contexts.items():
         values = (seen.project_root, seen.session_id, seen.call_id, seen.benchhand_version, seen.surface)
-        roots = (seen.user_config_root, seen.package_root, seen.provider_root)
+        roots = (seen.user_config_root, seen.package_roots[0], seen.provider_roots[0])
         assert values == (tmp_path / "project", "session-1", "call-1", "1.2.3", Surface.cli), event
         assert roots == (tmp_path / "config", tmp_path / "package", tmp_path / "provider"), event
 

@@ -69,9 +69,9 @@ is a second source of a shape.
 
   | Kind | Requires | Allows besides `id`, `kind`, `part` | Forbids |
   |---|---|---|---|
-  | `place` | `into`, `direction`, `acceptance` | `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`, `predecessors`, `instructions` | `edge_distance`, `engagement`, `torque`, `retention`, `closes`, the hold fields |
+  | `place` | `into`, `direction`, `acceptance` | `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`, `consumables`, `verify_joint`, `inspection`, `predecessors`, `instructions` | `edge_distance`, `engagement`, `torque`, `retention`, `closes`, the hold fields |
   | `bench` | `sub_build` | `fixture`, `orientation`, `instructions` | everything else |
-  | `hold` | `duration`, `fixture`, `orientation` | `cure`, `sub_build`, `tools`, `tool_access`, `predecessors`, `instructions` | `into`, `direction`, `path`, `edge_distance`, `retained_by` |
+  | `hold` | `duration`, `fixture`, `orientation` | `cure`, `sub_build`, `tools`, `tool_access`, `consumables`, `verify_joint`, `inspection`, `predecessors`, `instructions` | `into`, `direction`, `path`, `edge_distance`, `retained_by` |
   | the pin's 10 | as today | as today, plus `sub_build` and `instructions` | `retained_by`, the hold fields |
 
 - **Frame**: `direction` and `path` are in the receiving part's model frame (FR-028). The contract's
@@ -115,7 +115,7 @@ Codes are free strings under the `common/finding` pattern, so none needs a contr
 | `assembly.customer_group` | error | an existing part whose context group resolves to `mounting` or `neighbours`, stated or inherited | FR-042 |
 | `assembly.envelope_part_unknown` | error | a `tool_access` `envelope_part` that names no part of the record | FR-053 |
 | `assembly.envelope_conflict` | error | a `tool_access` entry with both `envelope` and `envelope_part` | FR-053 |
-| `assembly.too_large` | error | a count past FR-055's budget; given alone, before the inventory is built | FR-055 |
+| `assembly.too_large` | error | a count or nesting past FR-055's structural budget; given alone, before the inventory is built. Also one error, naming the bound and not the count, when the order walk's per-step states would pass `MAX_STEP_STATE`; that one is given while the order is walked, after the inventory is built. Validate reports it, and evidence fingerprinting runs the same bounded walk and gives no order finding | FR-055 |
 | `assembly.joint_tree` | error | a part that is the child of more than one joint (at the second joint's `child`), or joints that form a parent/child cycle (at the first joint of the cycle); only when every joint end resolves, and the inventory is not refused. A self joint stays `assembly.joint_reference`. Bead bhn-z5nd | FR-058 |
 | `assembly.step_reference` | error | a non-bench step's occurrence reference (its `part`, unless that is read as a unit key, its `into` or a `closes` entry) names no single occurrence of an inventory that isn't refused, so its order is unknown (fail closed); a bench step's unresolved base is `assembly.bench_misplaced` | FR-023 |
 | `assembly.cure_unsourced`, `assembly.hold_short` | as #334 | #334's hold rules | FR-025 |
@@ -146,17 +146,24 @@ record. The implementer keeps a prototype code wherever #333 or #334 has one for
 
 Fingerprint changes are in [research R8](research.md#r8-fingerprints).
 
-## Migrate rows, recorded for a future apply (not built)
+## Migrate rows, registered for a future apply
 
-Migrate is deprecated (owner decision 003-Q4). These rows and the two YAML splices go into the notes of the
-record-migration epic (`bhn-m2vc`) for a future apply that copies `hw/` into `design/` and leaves `hw/`
-untouched. Nothing is added to `record/migrate/rules.py` or `yaml_edit.py` (FR-031, FR-032).
+Migrate is deprecated (owner decision 003-Q4): `apply` and `resume` refuse with `migrate.deprecated`. Main registers
+these rows in `record/migrate/rules.py` for a future apply that copies `hw/` into `design/` and leaves `hw/`
+untouched (FR-031, FR-032). `docs/contract/record-migration.md` lists them.
 
 | Id | Document | Changes | Refuses |
 |---|---|---|---|
-| `assembly-bench-sub-build` | `hw/assembly.yaml` | adds `sub_build` to each `bench` step and to every step of its unit, by the kinds design's membership rule; sets a unit install's `part` to the sub-build id | `migrate.sub_build_nested`, `migrate.sub_build_id_taken` |
-| `assembly-place-retained-by` | `hw/assembly.yaml` | `retained_by: <id>` becomes `[<id>]` | nothing |
-| `assembly-install-place` | `hw/assembly.yaml` | `kind: install` becomes `kind: place` | nothing; validate reports an unretained unit |
+| `assembly-bench-unit` | `hw/assembly.yaml` | adds `sub_build` to each `bench` step and to every step of its unit, by the kinds design's membership rule; keys the unit to a subassembly and sets the installing step's `part` to the key | `migrate.sub_build_nested`, `migrate.sub_build_id_taken` and its other `migrate.sub_build_*` findings |
+| `assembly-bench-sub-build` | `hw/assembly.yaml` | nothing: the file stays unchanged | a `bench` step with no `sub_build` that `assembly-bench-unit` leaves, `migrate.bench_sub_build`; skipped when `assembly-bench-unit` refused the file, whose refusal speaks for it |
+| `assembly-place-retained-by` | `hw/assembly.yaml` | nothing: the file stays unchanged | a `place` step whose `retained_by` is one step id, `migrate.retained_by_scalar`; a step of another kind isn't read |
+
+The hand edits are the remedies for the refusals: the user names the `sub_build` of a bench step and writes a scalar
+`retained_by` as a list. No row `assembly-install-place` exists. A literal `install` fails schema validation, so the
+user writes `kind: place` by hand; validate can report `assembly.place_unretained` for an unretained unit only after
+that edit. The splices are `insert_after` (a key
+added to a mapping) and `replace_text` (a scalar's text replaced) in `record/migrate/yaml_edit.py`. The splice for a
+flow sequence where a scalar was isn't built.
 
 The `fit-limits-mm` row is out of scope (spec, Out of scope).
 
@@ -172,7 +179,10 @@ The `fit-limits-mm` row is out of scope (spec, Out of scope).
   the key never depends on a title (FR-036). It's a frozen dataclass that validate, the evidence
   generator and the BOM rule all read. Its values are the contract's unions, never a second spelling of them.
 - **Size budget** (`record/rules/assembly.py`): FR-055's depth setting and fixed count bounds, counted from the parsed record before any of
-  the entities below is built. A refusal gives `assembly.too_large` and nothing else.
+  the entities below is built. A refusal gives `assembly.too_large` and nothing else. The order walk's
+  `MAX_STEP_STATE` (`record/rules/assembly_steps.py`) is a separate bound, checked lazily while the order is walked;
+  validate reports its error, and neither the resolver nor the `kernel.build` helper checks it (outstanding,
+  2026-12-21).
 - **Envelope placement** (`record/rules/assembly_steps.py`): for each `tool_access` entry, the operated
   occurrence's composed placement in the assembly frame (FR-054), which the Phase 4 access check applies.
 - **`Build`** (`record/rules/assembly_steps.py`): the main build or one sub-build. It holds its key, its base

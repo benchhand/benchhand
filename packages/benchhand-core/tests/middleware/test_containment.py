@@ -8,6 +8,7 @@ climbs out of them refused, and a FIFO or a folder refused without blocking."""
 
 from __future__ import annotations
 
+import dataclasses
 import errno
 import os
 import subprocess
@@ -22,6 +23,7 @@ from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
     check_contained,
+    contained_name,
     open_contained,
 )
 from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS
@@ -45,8 +47,8 @@ def context(roots: dict[str, Path]) -> CallContext:
         benchhand_version="0.0.0",
         surface=Surface.cli,
         user_config_root=roots["user"],
-        package_root=roots["package"],
-        provider_root=roots["provider"],
+        package_roots=(roots["package"],),
+        provider_roots=(roots["provider"],),
     )
 
 
@@ -75,8 +77,105 @@ def test_an_absolute_path_under_a_named_root_is_named_by_that_root(
 ) -> None:
     (roots[name] / "sub").mkdir()
     (roots[name] / "sub" / "b.toml").write_bytes(b"b")
+    # a provider folder is a provider's package, so its files are named from the package's name on
+    path = "provider/sub/b.toml" if root is NamedRoot.provider else "sub/b.toml"
 
-    assert opened(roots[name] / "sub" / "b.toml", context) == (root, "sub/b.toml", b"b")
+    assert opened(roots[name] / "sub" / "b.toml", context) == (root, path, b"b")
+    check_contained(root, path, context)
+
+
+def provider_packages(tmp_path: Path, *packages: str) -> CallContext:
+    """A context whose ``provider`` folders are ``packages``, each ``<site-packages>/<package>`` with a ``m.toml``
+    that holds its own text, and whose project is empty."""
+    folders = []
+    for package in packages:
+        folder = tmp_path / package
+        folder.mkdir(parents=True)
+        (folder / "m.toml").write_text(package)
+        folders.append(folder)
+    (tmp_path / "project").mkdir()
+    return CallContext(
+        project_root=tmp_path / "project",
+        session_id="session",
+        call_id="call-1",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        provider_roots=tuple(folders),
+    )
+
+
+def test_one_relative_path_in_two_provider_packages_gives_two_inputs_and_each_name_finds_its_own_file(
+    tmp_path: Path,
+) -> None:
+    # bead bhn-92fxb: the provider package folders of purelib and platlib each hold m.toml
+    both = provider_packages(tmp_path, "purelib/acme", "platlib/plat")
+
+    assert opened(tmp_path / "purelib/acme/m.toml", both) == (
+        NamedRoot.provider,
+        "acme/m.toml",
+        b"purelib/acme",
+    )
+    assert opened(tmp_path / "platlib/plat/m.toml", both) == (
+        NamedRoot.provider,
+        "plat/m.toml",
+        b"platlib/plat",
+    )
+    check_contained(NamedRoot.provider, "acme/m.toml", both)
+    check_contained(NamedRoot.provider, "plat/m.toml", both)
+    (tmp_path / "platlib/plat/m.toml").unlink()
+    # the name finds platlib's file or none: never purelib's file of the same relative path
+    with pytest.raises(FileNotFoundError):
+        check_contained(NamedRoot.provider, "plat/m.toml", both)
+
+
+def test_a_name_two_provider_packages_hold_a_file_for_is_refused_both_to_open_and_to_look_up(
+    tmp_path: Path,
+) -> None:
+    both = provider_packages(tmp_path, "purelib/acme", "platlib/acme")
+
+    for site in ("purelib", "platlib"):
+        with pytest.raises(InputOutsideRoots) as refused:
+            open_contained(tmp_path / site / "acme" / "m.toml", both)
+        assert refused.value.finding.code == PROVENANCE_INPUT_OUTSIDE_ROOTS
+    with pytest.raises(InputOutsideRoots):
+        check_contained(NamedRoot.provider, "acme/m.toml", both)
+
+
+def test_a_name_two_package_folders_hold_a_file_for_is_refused_and_one_only_one_holds_is_found(
+    tmp_path: Path,
+) -> None:
+    first, second = tmp_path / "benchhand", tmp_path / "builtin"
+    for folder in (first, second):
+        folder.mkdir()
+        (folder / "same.toml").write_text(folder.name)
+    (second / "own.toml").write_text("own")
+    both = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call-1",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        package_roots=(first, second),
+    )
+
+    with pytest.raises(InputOutsideRoots):
+        check_contained(NamedRoot.package, "same.toml", both)
+    with pytest.raises(InputOutsideRoots):
+        open_contained(first / "same.toml", both)
+    assert opened(second / "own.toml", both) == (NamedRoot.package, "own.toml", b"own")
+    check_contained(NamedRoot.package, "own.toml", both)
+
+
+def test_a_provider_name_that_no_provider_package_holds_is_refused(tmp_path: Path) -> None:
+    context = provider_packages(tmp_path, "purelib/acme")
+    (tmp_path / "purelib" / "other").mkdir()
+    (tmp_path / "purelib" / "other" / "m.toml").write_text("other")
+
+    for name in ("other/m.toml", "m.toml", "acme/../other/m.toml"):
+        with pytest.raises(InputOutsideRoots):
+            check_contained(NamedRoot.provider, name, context)
+    with pytest.raises(InputOutsideRoots):
+        open_contained(tmp_path / "purelib" / "other" / "m.toml", context)
 
 
 def test_where_roots_nest_the_project_names_the_file(roots: dict[str, Path], context: CallContext) -> None:
@@ -247,3 +346,20 @@ def test_check_contained_requires_the_exact_path_its_root_names(
     check_contained(NamedRoot.user_config, "real.toml", context)
     with pytest.raises(InputOutsideRoots):
         check_contained(NamedRoot.user_config, "link.toml", context)
+
+
+def test_a_package_folder_moved_away_and_left_as_a_link_is_refused_by_the_name_lookup_as_by_the_open(
+    roots: dict[str, Path], context: CallContext
+) -> None:
+    verified = roots["package"].resolve()
+    context = dataclasses.replace(context, package_roots=(verified,))
+    moved_to = roots["elsewhere"] / "package"
+    verified.rename(moved_to)
+    verified.symlink_to(moved_to)
+    (moved_to / "table.yaml").write_text("rows: []\n")
+
+    with pytest.raises(InputOutsideRoots):
+        open_contained(verified / "table.yaml", context)
+    with pytest.raises(InputOutsideRoots) as refused:
+        contained_name(verified / "table.yaml", context)
+    assert "no longer resolves" in refused.value.finding.message

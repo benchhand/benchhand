@@ -38,7 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
-from benchhand_core.middleware.containment import NamedRoot
+from benchhand_core.middleware.containment import NamedRoot, moved, named_path
 from benchhand_core.providers.diagnostics import (
     PROVIDER_ENVIRONMENT_FAILED,
     ProviderFailure,
@@ -67,25 +67,29 @@ InputKind = Literal["settings", "manifest", "lock"]
 class InputRoots:
     """The folders of the roots a call's context names, as the edge sets them in ``CallContext`` (spec 011,
     FR-065). A file is placed under the first that holds it, in the order the opener tries them: the project, then
-    ``user-config``, ``package`` and ``provider``."""
+    ``user-config``, each folder of ``package`` and each of ``provider``, and named as the opener names it
+    (``named_path``). The ``provider`` folders are the provider package folders discovery verified: the host sets
+    them from its discovery (``ProviderHost.input_roots``)."""
 
     project: Path | None = None
     user_config: Path | None = None
-    package: Path | None = None
-    provider: Path | None = None
+    package: tuple[Path, ...] = ()
+    provider: tuple[Path, ...] = ()
 
     def place(self, real: Path) -> tuple[NamedRoot | None, str]:
         """The root and the ``/``-separated path relative to it that name ``real``, a path with its links already
-        resolved. A file under no root is named by its path as it is, which the opener refuses."""
-        folders = (
-            (None, self.project),
-            (NamedRoot.user_config, self.user_config),
-            (NamedRoot.package, self.package),
-            (NamedRoot.provider, self.provider),
-        )
+        resolved. A file under no root is named by its path as it is, which the opener refuses. The ``package`` and
+        ``provider`` folders are taken as verified, never resolved again: one that has ``moved`` places nothing, and
+        the opener refuses the call before it reads."""
+        folders = [
+            (None, None if self.project is None else self.project.resolve()),
+            (NamedRoot.user_config, None if self.user_config is None else self.user_config.resolve()),
+            *((NamedRoot.package, each) for each in self.package if not moved(each)),
+            *((NamedRoot.provider, each) for each in self.provider if not moved(each)),
+        ]
         for root, folder in folders:
-            if folder is not None and real.is_relative_to(top := folder.resolve()):
-                return root, real.relative_to(top).as_posix()
+            if folder is not None and real.is_relative_to(folder):
+                return root, named_path(root, folder, real)
         return None, str(real)
 
 

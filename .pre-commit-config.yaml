@@ -95,6 +95,13 @@ repos:
         pass_filenames: false
         files: ^(.*\.py|pyproject\.toml)$
         stages: [pre-push]
+      - id: import-lint
+        name: import contracts
+        entry: just import-lint
+        language: system
+        pass_filenames: false
+        files: ^(.*\.py|pyproject\.toml)$
+        stages: [pre-push]
       - id: tests
         name: unit and API tests
         entry: just test-fast

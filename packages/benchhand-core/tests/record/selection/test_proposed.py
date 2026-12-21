@@ -206,21 +206,19 @@ def test_a_designation_identifies_a_catalogue_proposal_without_an_identity(lamp_
     assert bearing.status is Status13.final
 
 
-@pytest.mark.parametrize(
-    "optical, expected",
-    [
-        (None, Status13.conditional),
-        (NOT_APPLICABLE, Status13.conditional),
-        (known("TST clear"), Status13.final),
-    ],
-)
-def test_a_see_through_catalogue_proposal_needs_its_optical_grade(
-    lamp_arm: Path, optical: dict[str, Any] | None, expected: Status13
+@pytest.mark.parametrize("optical", [None, NOT_APPLICABLE, known("TST clear")])
+def test_a_see_through_catalogue_proposal_needs_no_optical_grade(
+    lamp_arm: Path, optical: dict[str, Any] | None
 ) -> None:
+    """The user verifies transparency (spec 013 FR-012), so the purchase's optical grade is not asked for."""
     bearing = catalogue_bearing(**({"optical": optical} if optical is not None else {}))
     bearing["proposed"] = proposed("catalogue", transparency="transparent")
 
-    assert bought_bearing(lamp_arm, bearing).status is expected
+    found = bought_bearing(lamp_arm, bearing)
+
+    assert [e.outcome for e in results(found, "purchase")] == [Outcome.pass_]
+    assert [e.outcome for e in results(found, "see_through")] == [Outcome.unknown]
+    assert found.status is Status13.final
 
 
 def test_a_proposal_does_not_take_a_mandatory_requirement_from_a_rival(lamp_arm: Path) -> None:

@@ -310,6 +310,25 @@ def test_a_field_the_kind_forbids_or_lacks_is_refused(step: dict[str, Any]) -> N
     assert all(pointer.startswith("/operations/0") for pointer in pointers)
 
 
+SHARED_STEP_FIELDS: dict[str, object] = {
+    "consumables": ["Retaining adhesive"],
+    "verify_joint": "J-001",
+    "inspection": "The collar sits flush with the shoulder.",
+}
+
+
+@pytest.mark.parametrize("kind", ["place", "hold"])
+@pytest.mark.parametrize("field", list(SHARED_STEP_FIELDS))
+def test_place_and_hold_each_take_consumables_verify_joint_and_inspection(kind: str, field: str) -> None:
+    """FR-016 and FR-025: the contract allows these three fields on a `place` and on a `hold`, each alone and all
+    together, and still refuses a `bench` step that carries one (FR-021)."""
+    assert _pointers(_steps(_step(kind, **{field: SHARED_STEP_FIELDS[field]}))) == []
+    assert _pointers(_steps(_step(kind, **SHARED_STEP_FIELDS))) == []
+    refused = _pointers(_steps(_step("bench", **{field: SHARED_STEP_FIELDS[field]})))
+    assert refused
+    assert all(pointer.startswith("/operations/0") for pointer in refused)
+
+
 def test_a_place_with_no_retained_by_is_accepted() -> None:
     """FR-019: validate, not the schema, requires retained_by on a product place, so sealed snapshots read."""
     assert _pointers(_steps(_step("place"))) == []

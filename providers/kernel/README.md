@@ -25,7 +25,7 @@ Each lock is exported from a small uv project under `locks/<suite>/`, whose `uv.
 | `build123d` | `locks/build123d/` | `manifests/locks/kernel-build123d.txt`, the manifest's lock | `locks/kernel-build123d.test.txt` |
 | `standalone` | `locks/standalone/` | none | `locks/standalone.test.txt` |
 
-A test lock is its suite's lock plus pytest, from the same `uv.lock`.
+A test lock is its suite's lock plus pytest, from the same `uv.lock`. The CadQuery and build123d test locks add benchhand-core too, so a kernel suite can start the provider through the real host's handshake and artifact check.
 
 The workspace packages, `benchhand-kernel`, `benchhand-provider`, `benchhand-contracts` and `benchhand-sdk`, aren't published yet, so no lock names them. `just kernel-env` builds a wheel of each one the suite needs from this checkout, and adds each wheel to the lock as a direct `file:` pin with its sha256. Spec 010's environment builder then builds the environment from that text, so the environment key covers those wheels too. Once list item 42 publishes the packages, the locks pin them from the index instead.
 
@@ -42,11 +42,11 @@ just kernel-lock --check    # exits 1 when a lock, a test lock, or a manifest's 
 just kernel-env build123d                                    # build kernel-build123d's environment, print its folder
 just kernel-test build123d                                   # its suite, tests/kernel
 just kernel-test cadquery -- providers/kernel/tests/kernel   # named paths
-just kernel-test standalone                                  # tests/standalone
+just kernel-test standalone                                  # tests/standalone, with the bare environment
 just kernel-conformance cadquery                             # the conformance kit's smoke cases, in its environment
 ```
 
-`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest`), with the `conformance-inputs.json` beside the manifest: its registration smoke cases, `initialize` and `coverage`. The typed build, export and inspect cases follow the hooks that serve them. `tests/unit/` needs no kernel and runs in the workspace environment with the other unit tests. The pull request CI job stays kernel-free (`docs/testing.md`), and the `provider-conformance` job runs both kernel suites and the standalone suite.
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest`), with the `conformance-inputs.json` beside the manifest: its registration smoke cases, `initialize` and `coverage`. The typed build, export and inspect cases follow the hooks that serve them. `kernel-test standalone` also builds the bare environment, from the suite's lock without the test group (`uv export` of `locks/standalone/uv.lock`): build123d, its dependencies and a `benchhand-sdk` wheel built from the checkout, with no test tool and no benchhand package. It names the folder in `BENCHHAND_STANDALONE_ENV`, and the suite runs `tests/standalone/part/model.py`, a synthetic released part with its parameters file, in it with no variable a runner would set (FR-050, SC-009). The wheel stands in for the index install until list item 42 publishes the SDK (spec A-11; `bhn-w137b` swaps it). `tests/unit/` needs no kernel and runs in the workspace environment with the other unit tests. The pull request CI job stays kernel-free (`docs/testing.md`), and the `provider-conformance` job runs both kernel suites and the standalone suite.
 
 ## Not built yet
 
