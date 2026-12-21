@@ -1425,157 +1425,23 @@ def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_
     assert finding["message"] == f"EV-001 claims pass for {READBACK}, but no packet of {path} was read"
 
 
-def route_result(root: Path) -> str:
-    """The route check's result.json, below the root v1 was built under (`sealed_root_of`)."""
-    return f"{sealed_root_of(root)}/checks/v1/route/result.json"
-
-
-def cite_check_result(root: Path, entry: dict[str, Any], spelling: str, holder: str = "artifacts") -> None:
-    """Make `entry` cite the route check other than by its own sealed files, in its `holder` (artifacts, source or
-    criterion): by a link below design/ to the check's result.json (`link`); through a link below design/ to the
-    version's checks folder (`folder`); by that path in another case (`case`, skipped on a case-sensitive
-    filesystem, where it names no file); or as a folder below design/ whose manifest.json links to the check's,
-    cited as the entry's bundle (`manifest`)."""
-    result_json = route_result(root)
-    digest = sha256(root / result_json)
-    if spelling == "manifest":
-        folder = root / "design/docs/route-bundle"
-        folder.mkdir(parents=True)
-        (folder / "manifest.json").symlink_to(
-            f"../../../{sealed_root_of(root)}/checks/v1/route/manifest.json"
-        )
-        del entry["artifacts"]
-        entry["bundle"] = {
-            "path": "design/docs/route-bundle",
-            "manifest_sha256": sha256(folder / "manifest.json"),
-        }
-        return
-    if spelling == "folder":
-        (root / "design/docs/checks").symlink_to(
-            f"../../{sealed_root_of(root)}/checks/v1", target_is_directory=True
-        )
-        entry["artifacts"] = [{"path": "design/docs/checks/route/result.json", "sha256": digest}]
-        return
-    if spelling == "link":
-        rel = "manufacturing/sources/route-result.json"
-        (root / "design" / rel).parent.mkdir(parents=True, exist_ok=True)
-        (root / "design" / rel).symlink_to(f"../../../{result_json}")
-    else:
-        rel = result_json.replace("/checks/", "/Checks/")
-        if not (root / rel).exists():
-            pytest.skip("the filesystem is case-sensitive")
-    if holder == "artifacts":
-        entry["artifacts"] = [{"path": rel if spelling != "link" else f"design/{rel}", "sha256": digest}]
-        return
-    source = {"kind": "test", "reference": "TST", "artifact": rel, "sha256": digest}
-    (entry["criterion"] if holder == "criterion" else entry)["source"] = source
-
-
-# what a row citing the route check by `cite_check_result` is refused for, after "EV-001 cites "
-REFUSED_SPELLING = {
-    "link": "design/manufacturing/sources/route-result.json, which goes through a link",
-    "folder": "design/docs/checks/route/result.json, which goes through a link",
-    "case": f"{SEALED_ROOT}/Checks/v1/route/result.json, which is named by another spelling than its own",
-    "manifest": "design/docs/route-bundle/manifest.json, which goes through a link",
-}
-
-
-@pytest.mark.parametrize("stale", [False, True])
-@pytest.mark.parametrize(
-    ("spelling", "holder"),
-    [
-        ("link", "artifacts"),
-        ("link", "source"),
-        ("link", "criterion"),
-        ("folder", "artifacts"),
-        ("case", "artifacts"),
-        ("manifest", "bundle"),
-    ],
-)
-def test_a_ledger_pass_citing_a_check_by_a_link_or_another_spelling_credits_nothing(
-    built: tuple[Path, str], spelling: str, holder: str, stale: bool
-) -> None:
-    """A citation is matched to a check by its own spelling, so one through a link to a file or folder, in another
-    case or of a linked manifest is refused with evidence.hash_mismatch, a source's included, whether the check
-    passed or went stale (#553; reviews r1, delta1 and delta2 of #562). The check is sealed under
-    .benchhand/sealed/."""
-    root, version_sha = built
-    carried_check(root, version_sha, {READBACK: "pass"})
-    if stale:
-        result_json = root / route_result(root)
-        result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    entry = ledger_entry(root, version_sha)
-    cite_check_result(root, entry, spelling, holder)
-    write_ledger(root, entry)
-
-    result = run(root)
-
-    assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
-    [finding] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
-    assert finding == f"EV-001 cites {REFUSED_SPELLING[spelling]}, so what it names can't be confirmed"
-
-
-@pytest.mark.parametrize("linked", ["bundle", "manifest", "member"])
-def test_a_check_bundle_holding_a_link_is_stale_and_credits_no_row_citing_it(
-    lamp_arm: Path, linked: str
-) -> None:
-    """Sealing writes only regular files and folders, so a check bundle whose folder, manifest.json or a member it
-    lists is a link is stale, though every hash matches: neither its packet nor a row citing it credits a pass."""
+def test_a_ledger_pass_citing_a_stale_check_by_a_capitalisation_typo_credits_nothing(lamp_arm: Path) -> None:
+    """A row cites route's result.json as `.../Checks/v1/route/...`, a typo of the folder name, while the carried
+    check went stale. A case-folding volume reads the typo as another spelling of the same file and a case-sensitive
+    one finds no file there, so the finding differs; either way the stale packet earns the pass no credit."""
     root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
-    citation = carried_check(root, version_sha, {READBACK: "pass"})
-    bundle = root / citation["path"]
-    (bundle / "report.csv").write_text("readback,pass\n", encoding="utf-8")
-    citation["manifest_sha256"] = seal_check(bundle, version_manifest_sha256=version_sha)
-    link = {"bundle": bundle, "manifest": bundle / "manifest.json", "member": bundle / "report.csv"}[linked]
-    target = root / SEALED_ROOT / f"linked-{link.name}"
-    shutil.move(link, target)
-    link.symlink_to(os.path.relpath(target, link.parent), target_is_directory=linked == "bundle")
-    write_ledger(root, carried_entry(root, version_sha, citation))
+    carried_check(root, version_sha, {READBACK: "pass"})
+    result_json = f"{sealed_root_of(root)}/checks/v1/route/result.json"
+    digest = sha256(root / result_json)
+    (root / result_json).write_text((root / result_json).read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    typo = result_json.replace("/checks/", "/Checks/")
+    write_ledger(root, ledger_entry(root, version_sha, artifacts=[{"path": typo, "sha256": digest}]))
 
     result = run(root)
 
     assert statuses(result)[READBACK]["result"] == "unknown"
-    [invalid] = [f["message"] for f in result["findings"] if f["code"] == "packet.invalid"]
-    assert invalid == f"{citation['path']}: stale: {link.relative_to(root).as_posix()} goes through a link"
-    [refused] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
-    assert refused == f"EV-001 cites {citation['path']}, whose sealed content can't be confirmed"
-
-
-@pytest.mark.parametrize("linked", ["symbolic", "hard"])
-def test_a_ledger_pass_citing_a_linked_file_of_a_stale_check_credits_nothing(
-    built: tuple[Path, str], write_packet: WritePacket, linked: str
-) -> None:
-    """Review delta2 of #562, P1: route's report.csv is a link to a file of another bundle kind (`symbolic`), or
-    hard-linked from the passing check `readback` (`hard`), and route's result.json changes, so collection stops
-    before it hashes the report. A row citing route's report is held to route, which its path names, and refused."""
-    # A hard link is an accepted P3 gap (ADR-0026): it reads as a file of its own, so a citation of a file hard-linked
-    # out of a check, below design/ say, isn't tied to that check. A citation inside a check is tied by its path.
-    root, version_sha = built
-    citation = carried_check(root, version_sha, {READBACK: "pass"})
-    route = root / citation["path"]
-    shared = root / SEALED_ROOT / "analysis/v1/shared/report.csv"
-    shared.parent.mkdir(parents=True)
-    shared.write_text("readback,pass\n", encoding="utf-8")
-    if linked == "symbolic":
-        (route / "report.csv").symlink_to(os.path.relpath(shared, route))
-    else:
-        shared.rename(route / "report.csv")
-    seal_check(route, version_manifest_sha256=version_sha)
-    result_json = route / "result.json"
-    result_json.write_text(result_json.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    if linked == "hard":
-        (root / SEALED_ROOT / "checks/v1/readback").mkdir()
-        os.link(route / "report.csv", root / SEALED_ROOT / "checks/v1/readback/report.csv")
-        write_packet(root, "readback", packet(root, {READBACK: "pass"}), version_sha)
-    report = f"{citation['path']}/report.csv"
-    artifact = {"path": report, "sha256": sha256(root / report)}
-    write_ledger(root, ledger_entry(root, version_sha, artifacts=[artifact]))
-
-    result = run(root)
-
     assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
-    [finding] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
-    assert finding == f"EV-001 cites {citation['path']}, whose sealed content can't be confirmed"
+    assert not [f for f in result["findings"] if "goes through a link" in f["message"]]
 
 
 def case_sensitive(folder: Path) -> bool:

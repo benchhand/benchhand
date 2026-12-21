@@ -11,6 +11,11 @@ write, and after its write, each with its expected result; then random delays wi
 (bhn-3ca0). A tool still a stub names its bead, and a tool behind a release flag that is off by default names the
 flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
 
+``version.seal`` is the exception: the chain's policy step refuses it on every ordering until spec 001's stage check
+ships (bhn-ibwg), so its body never runs and none of F8's seal cases can observe a seal. One smoke test pins that
+refusal and that the editor's save stays whole; the seal's own orderings are tracked in bhn-ibwg, and its scripted,
+random and two-session cells skip naming it.
+
 ``recheck.stamp`` runs on a stampable seed: the record tests' sealed project, the template record staged at
 intent with v1 built and its gate decision approved (``recheck_support.make_sealed_project``), so every ordering
 reaches its real ``write_atomic``. It stamps the staged tree, so the editor's unstaged save of
@@ -25,12 +30,16 @@ import subprocess
 import threading
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_core.record.model import as_json
 from benchhand_core.record.store import decision_from_text
+from benchhand_core.storage import seal
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.seal import SealOutcome, SealRefused
 from hypothesis import given, settings
 from hypothesis import strategies as st
 from release_eval import concurrent_edits
@@ -73,8 +82,17 @@ def stamped(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
     return None
 
 
+def finding_codes(envelope: Mapping[str, Any] | None) -> list[Any] | None:
+    """The finding codes of ``envelope``, in order; None when it is missing or its ``findings`` aren't a list of
+    findings, which the contract oracle (O3) judges: an intended check gives a mismatch for it, never raises."""
+    findings = None if envelope is None else envelope.get("findings")
+    if not isinstance(findings, list) or not all(isinstance(finding, dict) for finding in findings):
+        return None
+    return [finding.get("code") for finding in findings]
+
+
 def stamped_or_moved(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
-    codes = [finding.get("code") for finding in (envelope or {}).get("findings", [])]
+    codes = finding_codes(envelope)
     if envelope is not None and envelope.get("status") == "refused" and codes == [SNAPSHOT_MOVED]:
         return None
     return stamped(_value, envelope)
@@ -84,6 +102,42 @@ def decided(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
     if envelope is not None and envelope.get("status") != "ok":
         return f"record.write_decision gave {envelope.get('status')}, not ok: {envelope.get('findings')}"
     return None
+
+
+STAGE_UNKNOWN = "chain.policy.stage_unknown"
+
+
+RECORD_CHANGED = "version.record_changed"
+SEAL_BLOCKED = {
+    "version.seal": (
+        "the chain's policy step refuses every seal (chain.policy.stage_unknown) until spec 001's stage check "
+        "ships, so the call never reaches the seal (bhn-ibwg)"
+    ),
+}
+"""The write tools whose scripted, random-interleaving and two-session cells skip, with why. Each is skipped by
+name, never dropped."""
+
+
+def sealed_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    """``version.seal`` is refused by the chain's policy step, which has no stage check yet."""
+    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
+    return (
+        None
+        if got == ("refused", [STAGE_UNKNOWN])
+        else f"version.seal gave {got}, not a {STAGE_UNKNOWN} refusal"
+    )
+
+
+def sealed_or_record_changed(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    """The result a seal must give with the editor's save at any ordering, once the stage check lets it run: the
+    version published, or ``version.record_changed`` first, the record having moved under it. Nothing else keeps the
+    published version and the editor's record file apart."""
+    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
+    if got is not None and got[0] == "ok":
+        return None
+    if got is not None and got[0] == "error" and got[1] and got[1][0] == RECORD_CHANGED:
+        return None
+    return f"version.seal gave {got}, neither ok (published) nor an error with {RECORD_CHANGED} first"
 
 
 SEEDS = {
@@ -111,11 +165,21 @@ SEEDS = {
             Ordering.random: stamped_or_moved,
         },
     ),
+    "version.seal": WriteToolSeed(
+        tool="version.seal",
+        arguments=seed_arguments("version.seal"),
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset({RECORD_CHANGED}),
+        intended={ordering: sealed_or_record_changed for ordering in Ordering},
+    ),
 }
 """Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
 result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
 its conflict finding when the snapshot moved under it. A new decision reads no record file, so the editor's save
-of another one never conflicts with it: the decision is written, and the save stays whole."""
+of another one never conflicts with it: the decision is written, and the save stays whole. The seal, run on the
+sealable seed once the stage check lets it, publishes the version or reports ``version.record_changed`` first,
+whatever the ordering, and the editor's save stays whole. Today the chain's policy step refuses it
+(``chain.policy.stage_unknown``), so those expectations don't run (bhn-ibwg), and one smoke test pins the refusal."""
 WRITTEN = {
     "record.write_decision": [
         ".benchhand/record-txn/generation",
@@ -124,10 +188,19 @@ WRITTEN = {
     ],
     "recheck.stamp": [".benchhand/recheck.json"],
 }
-"""The files each write tool writes through ``write_atomic`` on its seed, which the scripted orderings observe. A
-record transaction creates a new decision file by a link that replaces nothing, so that file is not among them."""
+"""The files each write tool that runs writes through ``write_atomic`` on its seed, which the scripted orderings
+observe. A record transaction creates a new decision file by a link that replaces nothing, so that file is not among
+them."""
 LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
 """Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
+RUNNING_TOOLS = [tool for tool in WRITE_TOOLS if tool not in SEAL_BLOCKED]
+"""The write tools whose scripted orderings run to a result today."""
+
+
+def landed_at(tool: str, ordering: Ordering) -> str:
+    """Where ``ordering``'s save lands for ``tool``: a tool that writes nothing has no first write, so ``during`` lands
+    at the call's return."""
+    return LANDED[ordering] if WRITTEN[tool] or ordering is not Ordering.during else "return"
 
 
 @pytest.fixture(scope="session")
@@ -165,11 +238,16 @@ def stamp_copies(tmp_path: Path, stampable_project: Path) -> ProjectCopies:
     return ProjectCopies.plant(tmp_path, stampable_project)
 
 
+@pytest.fixture
+def seal_copies(tmp_path: Path, sealable_project: Path) -> ProjectCopies:
+    return ProjectCopies.plant(tmp_path, sealable_project)
+
+
 # The scripted orderings (R10)
 
 
 @pytest.mark.parametrize("ordering", SCRIPTED)
-@pytest.mark.parametrize("tool", WRITE_TOOLS)
+@pytest.mark.parametrize("tool", RUNNING_TOOLS)
 def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
     tool: str,
     ordering: Ordering,
@@ -185,13 +263,54 @@ def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
     assert example.judged.failure is None, example.judged.detail
     assert example.envelope is not None
     assert example.envelope["status"] == "ok", example.envelope
-    assert example.landed["at"] == LANDED[ordering]
+    assert example.landed["at"] == landed_at(tool, ordering)
     assert sorted(example.landed["written"]) == WRITTEN[tool]
     assert (
         example.final
         == (stamp_copies.seed / seed.save_path).read_bytes()
         + b"# saved by the editor during the release eval (F8)\n"
     )
+
+
+def test_the_seal_is_refused_by_the_policy_step_until_the_stage_check_ships(
+    debug_worker: DebugWorker, f08_offered: list[str], seal_copies: ProjectCopies
+) -> None:
+    """A policy smoke test, not seal coverage: the refusal is the policy step's, before the seal's body, so no ordering
+    of an editor's save can reach the seal. The save made before the call stays whole. When bhn-ibwg ships, this test
+    changes with the seal's ordering cases."""
+    seed = replace(
+        require_seed("version.seal", f08_offered),
+        intended={ordering: sealed_refusal for ordering in Ordering},
+    )
+    cell = edit_cell("F8/version.seal/policy", seed, debug_worker, seal_copies)
+
+    example = cell.run_example({"ordering": Ordering.before.value}, 1)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.envelope is not None
+    assert (example.envelope["status"], finding_codes(example.envelope)) == ("refused", [STAGE_UNKNOWN])
+    assert example.final == (seal_copies.seed / seed.save_path).read_bytes() + EDITED.encode()
+
+
+def test_the_sealable_seed_s_staged_build_is_eligible_and_a_save_before_the_seal_is_a_record_change(
+    seal_copies: ProjectCopies,
+) -> None:
+    """The seed is a project the seal can publish, so only the stage check keeps it from publishing: the service,
+    called with no stage check in front, publishes ``v1`` from the seed, and the editor's save of a record file
+    first makes it report ``version.record_changed``."""
+    layout = ProjectLayout(seal_copies.work.resolve())
+    save = SEEDS["version.seal"].save_path
+    saved = layout.root / save
+    saved.write_bytes(saved.read_bytes() + EDITED.encode())
+
+    changed = seal.seal(layout)
+
+    assert isinstance(changed, SealRefused), changed
+    assert [finding.code for finding in changed.findings][:1] == [RECORD_CHANGED]
+    seal_copies.reset()
+    published = seal.seal(ProjectLayout(seal_copies.work.resolve()))
+    assert isinstance(published, SealOutcome), published
+    assert published.version == "v1"
 
 
 DECISION = "design/decisions/DR-002-rebaseline-part-mass-targets-from-f3-references.md"
@@ -201,7 +320,7 @@ EDITED = "# saved by the editor during the release eval (F8)\n"
 
 def conflicts_or_builds(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
     status = None if envelope is None else envelope.get("status")
-    codes = [finding.get("code") for finding in (envelope or {}).get("findings", [])]
+    codes = finding_codes(envelope)
     if status == "ok" or (status, codes) == ("refused", [CONFLICT]):
         return None
     return f"record.write_decision gave {status} {codes}, neither ok nor {CONFLICT}"
@@ -439,6 +558,26 @@ def git_staged(project: Path, path: str) -> bytes:
     ).stdout
 
 
+@pytest.mark.parametrize(
+    "check", [stamped_or_moved, sealed_refusal, sealed_or_record_changed, conflicts_or_builds]
+)
+@pytest.mark.parametrize(
+    "envelope",
+    [
+        {"status": "refused"},
+        {"status": "refused", "findings": None},
+        {"status": "refused", "findings": ["x"]},
+    ],
+    ids=["no findings", "findings null", "finding not an object"],
+)
+def test_an_intended_check_gives_a_mismatch_for_a_malformed_envelope_never_raises(
+    check: Any, envelope: dict[str, Any]
+) -> None:
+    """O3 judges the malformed envelope; an ordering's expectation must still return, so ``first_failure`` records
+    the schema violation."""
+    assert check(None, envelope) is not None
+
+
 def test_a_lost_save_with_a_conflict_finding_and_a_kept_save_pass() -> None:
     save = EditorSave("design/a.yaml", b"one\n", b"one\ntwo\n")
 
@@ -479,7 +618,9 @@ def build_f08_run(
             skip_unobserved=True,
         )
 
-    return FuzzRun("F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS), make)
+    return FuzzRun(
+        "F8", frozenset(f"F8/{tool}/interleaving" for tool in SEEDS if tool not in SEAL_BLOCKED), make
+    )
 
 
 @pytest.fixture(scope="session")
@@ -570,6 +711,8 @@ def test_delays_that_ignore_the_call_s_speed_let_saves_land_after_a_fast_call_re
 @pytest.mark.parametrize("tool", WRITE_TOOLS)
 def test_f08_interleaving_cell(tool: str, f08_offered: list[str], f08_run: FuzzRun, round_dir: Path) -> None:
     require_seed(tool, f08_offered)
+    if tool in SEAL_BLOCKED:
+        pytest.skip(f"{tool}: {SEAL_BLOCKED[tool]}")
     cell = f08_run.cell(f"F8/{tool}/interleaving")
 
     cell.generate(random_saves(WINDOWS[cell.cell]))
@@ -593,6 +736,8 @@ def test_f08_two_sessions_on_one_project(
     request: pytest.FixtureRequest,
 ) -> None:
     seed = require_seed(tool, f08_offered)
+    if tool in SEAL_BLOCKED:
+        pytest.skip(f"{tool}: {SEAL_BLOCKED[tool]}")
     lane: Lane = request.getfixturevalue("lane")
     scratch_root: Path = request.getfixturevalue("scratch_root")
     first, second = stdio_caller(lane, scratch_root), stdio_caller(lane, scratch_root)

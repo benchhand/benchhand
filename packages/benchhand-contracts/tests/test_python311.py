@@ -8,7 +8,6 @@ it: a provider loads the generated models under its own interpreter, such as Fre
 
 from __future__ import annotations
 
-import ast
 import os
 import shutil
 import subprocess
@@ -63,22 +62,12 @@ def _module_names(source: Path, package: str) -> set[str]:
     return names
 
 
-def test_no_module_of_benchhand_contracts_uses_syntax_newer_than_python_3_11() -> None:
-    newer = []
-    for path in sorted(SOURCE.rglob("*.py")):
-        try:
-            ast.parse(path.read_text(encoding="utf-8"), str(path), feature_version=(3, 11))
-        except SyntaxError as error:
-            newer.append(f"{path.relative_to(PACKAGE_DIR)}:{error.lineno}: {error.msg}")
-    assert newer == []
-
-
 def test_benchhand_contracts_declares_the_python_floor_of_benchhand_provider() -> None:
+    # Ruff checks the syntax of the sources it covers against 3.11 (the generated models are excluded in
+    # pyproject.toml; the wheel test below imports every packaged module on 3.11), not the metadata a wheel
+    # advertises. The provider's own floor is checked in packages/benchhand-provider/tests/test_runtime.py.
     contracts = tomllib.loads((PACKAGE_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]
-    provider = tomllib.loads((PROVIDER_DIR / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     assert contracts["requires-python"] == ">=3.11"
-    assert provider["requires-python"] == ">=3.11"
-    assert provider["dependencies"] == ["benchhand-contracts", "msgspec>=0.23"]
 
 
 @pytest.mark.wheel

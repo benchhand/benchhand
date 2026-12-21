@@ -72,14 +72,19 @@ OUTCOMES: dict[GitState, tuple[ExpectedOutcome, ExpectedOutcome, ExpectedOutcome
 """The literal result of each call in each git state: the index and HEAD each have their own reads, and a shallow
 clone's HEAD has no parent for the baseline."""
 NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
-"""``version.verify`` in every git state: it reads no git, and the seeded project has no sealed version."""
+"""``version.verify`` and ``version.parts`` in every git state: they read no git, and the seeded project has no sealed
+version."""
+STAGE_UNKNOWN = ExpectedOutcome("refused", ("chain.policy.stage_unknown",))
+"""``version.seal`` in every git state: the chain's policy step refuses it before its body reads git (bhn-ibwg)."""
 COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 
 
 def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
-    if tool == "version.verify":
+    if tool in ("version.verify", "version.parts"):
         return NOT_SEALED
+    if tool == "version.seal":
+        return STAGE_UNKNOWN
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]
     if tool == "recheck.stamp":
         return stamp

@@ -28,7 +28,11 @@ pinact = "5.0.2"
 # Known vulnerabilities in uv.lock and both pnpm lockfiles.
 osv-scanner = "2.7.1"
 # The Vale styles the CI prose gate (uvx slopvac) compiles; without Vale slopvac reports an incomplete check.
+<<<<<<< HEAD
 vale = "3.30.0"
 # The CodSpeed workflow installs only this tool (`tools: uv`) before `uv sync --locked`; CI jobs install theirs from
 # .github/actions/setup-ci.
 uv = "0.14.0"
+=======
+vale = "3.31.0"
+>>>>>>> origin/main

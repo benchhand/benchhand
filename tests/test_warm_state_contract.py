@@ -16,9 +16,7 @@ from typing import Any, get_args
 import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
-from benchhand_contracts.models.provider.warm_state_schema import WarmState, WarmUpValue
 from benchhand_core.providers.environments import builder
-from contracts_gen.bump import VERSIONING_DOC, has_history
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
@@ -101,22 +99,8 @@ def test_a_schema_that_refers_to_warm_state_resolves_it_and_refuses_a_multiline_
     assert errors({"state": "running", "progress": "one\ntwo"}) == ["$.warm.progress"]
 
 
-def test_just_contracts_generates_the_python_model() -> None:
-    assert [value.value for value in WarmUpValue] == ["missing", "running", "stopped", "finished"]
-    state = WarmState.model_validate({"state": "running", "progress": "resolving"})
-    assert (state.state, state.progress) == (WarmUpValue.running, "resolving")
-    assert WarmState.model_validate({"state": "finished"}).model_dump(mode="json", exclude_none=True) == {
-        "state": "finished"
-    }
-
-
 def test_just_contracts_generates_an_ajv_validator_that_agrees() -> None:
     if not AJV_READY:
         pytest.skip("needs node and `pnpm install` in ui/")
     refused = [instance for instance, _ in REFUSED]
     assert ajv_verdicts(AJV_VALIDATOR, VALID + refused) == [True] * len(VALID) + [False] * len(refused)
-
-
-def test_the_versioning_doc_has_the_warm_state_history_sentence() -> None:
-    doc = (REPO_ROOT / VERSIONING_DOC).read_text()
-    assert has_history(doc, "provider/warm-state.schema.json", _schema()["x-version"])

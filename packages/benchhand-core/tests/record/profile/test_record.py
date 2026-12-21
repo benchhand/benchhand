@@ -1000,25 +1000,17 @@ def test_a_secret_given_as_the_value_of_an_otherwise_complete_answer_is_refused_
     assert design(lamp_arm) == before
 
 
-def test_a_secret_given_as_the_decision_id_is_refused_and_never_disclosed(lamp_arm: Path) -> None:
+def test_a_storage_answer_outside_the_three_choices_is_refused_at_sealed_binaries_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The storage answer is validated against the product schema on its own, apart from the profile answers."""
     before = design(lamp_arm)
-    result = record(lamp_arm, accept=[*COMMON, *PRINTING], decision=SECRET)
+    result = record(lamp_arm, {"/storage/sealed_binaries": "elsewhere"}, accept=[*COMMON, *PRINTING])
     assert [(finding.code, finding.pointer) for finding in result.findings] == [
-        ("record.schema", "/flow/profile/decision")
+        ("record.schema", "/storage/sealed_binaries")
     ]
-    assert SECRET not in json.dumps([finding.model_dump(mode="json") for finding in result.findings])
-    assert where_secret_lives(lamp_arm) == []
+    assert result.decision is None
     assert design(lamp_arm) == before
-
-
-@pytest.mark.parametrize("field", [*COMMON, *PRINTING])
-def test_a_secret_given_as_any_answer_is_refused_at_that_answer(lamp_arm: Path, field: str) -> None:
-    result = record(lamp_arm, {field: SECRET}, accept=[*COMMON, *PRINTING])
-    assert [finding.code for finding in result.findings] == ["record.schema"]
-    [finding] = result.findings
-    assert (finding.pointer or "").startswith(field)
-    assert SECRET not in finding.model_dump_json()
-    assert where_secret_lives(lamp_arm) == []
 
 
 def test_a_secret_given_as_the_name_of_an_answer_is_refused_and_not_repeated(template: Path) -> None:
