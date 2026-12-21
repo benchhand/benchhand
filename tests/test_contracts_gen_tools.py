@@ -34,7 +34,7 @@ needs_tsp = pytest.mark.skipif(
     reason="needs node and `pnpm install` in contracts/",
 )
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
 # A directory no real contract uses, so the copied contracts tree can never already have it.
 TOOL_DIR = "generator-tool-test"

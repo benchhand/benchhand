@@ -32,7 +32,7 @@ needs_ajv = pytest.mark.skipif(
     shutil.which("node") is None or not (REPO_ROOT / "ui/shared/node_modules/ajv").is_dir(),
     reason="needs node and `pnpm install` in ui/",
 )
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 REPLACEMENTS: list[Any] = [None, True, 0, -1, 1.5, "", "x", "Bad Name!", "a\n", [], {}, ["x", "x"], "é"]
 SMOKE_CONTRACTS = ["common/check", "common/url", "jobs/tools"]
 MUTANTS_PER_EXAMPLE = 60

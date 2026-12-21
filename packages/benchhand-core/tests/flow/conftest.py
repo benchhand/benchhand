@@ -35,8 +35,8 @@ PROTOTYPE_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "prototype-412b5d9
 HYBRID_FLOW = REPOSITORY / "tests" / "fixtures" / "flow" / "hybrid" / "flow.yaml"
 LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 
-_ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
-_BUNDLE = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+_ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
+_BUNDLE = "https://benchhand.dev/contracts/cel/bundle.schema.json"
 _SLOT_MODELS = {
     ScopeSlot.gate_requirement: "GateActivation",
     ScopeSlot.edge_guard: "EdgeActivation",

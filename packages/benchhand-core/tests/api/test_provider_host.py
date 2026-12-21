@@ -63,7 +63,7 @@ from pydantic import BaseModel
 
 SYNTHETIC = Path(__file__).resolve().parent.parent / "fixtures" / "synthetic_provider.py"
 PROTOCOL_DOC = Path(__file__).resolve().parents[4] / "docs" / "contract" / "provider-protocol.md"
-PROTOCOL_SCHEMA = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+PROTOCOL_SCHEMA = "https://benchhand.dev/contracts/provider/protocol.schema.json"
 UNSAFE = 2**53  # one past the largest integer a message may carry
 BUILD = ("kernel", "build")
 EXPORT = ("kernel", "export")
@@ -2644,7 +2644,7 @@ def test_timeout_initialize_gets_the_timer_of_its_policy_and_a_provider_that_nev
 
 # ---- FR-014 to FR-017, FR-065: the outcome of a hook call
 
-FINDING_SCHEMA = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING_SCHEMA = "https://benchhand.dev/contracts/common/finding.schema.json"
 OUTPUT_INVALID = "infra.provider.output_invalid"
 
 

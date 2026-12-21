@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/kernel.build_assemble.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/kernel.build_assemble.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json#/$defs/AssembleJobInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json#/$defs/AssembleJobInput",
+    "version": "0.2.0"
   },
   "description": "The assemble child's arguments: its parent build job, the provider that assembles and the assemble stage's params, the trees and the verified geometry of every leaf (FR-058, FR-061)",
   "type": "object",

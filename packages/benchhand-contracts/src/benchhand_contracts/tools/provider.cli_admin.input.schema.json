@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/provider.cli_admin.input.schema.json",
-  "x-version": "0.1.1",
+  "$id": "https://benchhand.dev/contracts/tools/provider.cli_admin.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
-    "version": "0.1.1"
+    "id": "https://benchhand.dev/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of provider.cli_admin, which runs a provider's `cli` entry of access admin, from the command line only",
   "type": "object",

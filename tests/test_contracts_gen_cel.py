@@ -301,7 +301,7 @@ def test_canonical_depth_bound_is_the_one_given(encode: Callable[..., object]) -
 # === the rule-scope file and the structural walk (CP-1) ======================================================
 
 FIXTURES = Path(__file__).parent / "fixtures" / "cel" / "scopes"
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 SHAPES_ID = f"{CONTRACTS}test/shapes.schema.json"
 SHAPES = "test/shapes.schema.json"
 PACKAGE = "benchhand.contracts.test.shapes"

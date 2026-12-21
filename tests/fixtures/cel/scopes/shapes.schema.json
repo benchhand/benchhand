@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/test/shapes.schema.json",
+  "$id": "https://benchhand.dev/contracts/test/shapes.schema.json",
   "description": "Fixture for tests/test_contracts_gen_cel.py: one $defs entry per case of the structural walk (ADR-0020, Structural scopes). Each case is a sealed object whose field value holds the shape under test",
   "$defs": {
     "leaf": {

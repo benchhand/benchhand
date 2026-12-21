@@ -74,7 +74,7 @@ The two unit-install findings are not rules of the table. A rule reads one file,
 ## Schema files
 
 - The prototype's `manufacturing.schema.json` (the shared definitions) is now `common.schema.json`. The definitions that the product, drawing and assembly schemas each declared for themselves (`stage`, `decision`, `sha256`, `version`, `process` (now `primary_process`), `pn`, `semantic_id`, `occurrence_ref` and `vector`) live there once. `common.schema.json` adds `revision`, `project_path` and `gate_id`. These schema changes don't change any record document.
-- Every schema's `$id` is `https://benchhand.github.io/benchhand/contracts/record/<name>.schema.json`, and each carries an `x-version`.
+- Every schema's `$id` is `https://benchhand.dev/contracts/record/<name>.schema.json`, and each carries an `x-version`.
 - Findings share one contract, `contracts/common/finding.schema.json`: `code`, `severity` (`error`, `warning` or `info`), `path`, `message`, and optionally `pointer`, `action` and `subject`.
 
 ## Migrate rules

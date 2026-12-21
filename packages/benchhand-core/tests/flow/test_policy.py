@@ -469,7 +469,7 @@ def test_the_key_gates_are_the_four_commitment_gates() -> None:
 
 def test_no_policy_field_sets_a_mode_for_tests(lamp_arm: Path, legacy: Flow) -> None:
     """The contract's fields are the five it has always had, and any other field is refused at load."""
-    contract = schema_at("https://benchhand.github.io/benchhand/contracts/record/policy.schema.json")
+    contract = schema_at("https://benchhand.dev/contracts/record/policy.schema.json")
     assert set(contract["properties"]) == {"policy_version", "default", "decision", "gates", "rigor"}
     _write_policy(lamp_arm, {"policy_version": 1, "mode_override": {"release": "auto"}})
 

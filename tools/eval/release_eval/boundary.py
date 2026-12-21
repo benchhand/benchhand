@@ -48,7 +48,7 @@ from release_eval.oracles import (
 )
 from release_eval.runner import Breach, ContainedRun
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
 READ_TOOL = "recheck.verify"
 """The read tool F2 reads each record through: the one built read tool that reads the whole record."""
 DOCUMENTED_EXIT_CODES = (0,)

@@ -52,7 +52,7 @@ DEFAULT_LIMIT = 16 * 1024 * 1024
 MAX_IN_FLIGHT = {"rejects-fifth": 16, "one-in-flight": 1}.get(MODE, 4)
 VERSIONS = (1, 2) if MODE == "picks-highest" else (1, 1)
 """The protocol range this provider speaks; ``picks-highest`` claims a version 2 and always chooses it."""
-SCHEMA = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/"
+SCHEMA = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/"
 OVERLAP_ACCEPTED = 4
 """In ``rejects-fifth`` the provider declares 16 in flight but takes only this many."""
 BARRIER_SIZE = MAX_IN_FLIGHT

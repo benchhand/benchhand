@@ -4,12 +4,12 @@
   "variables": [
     {
       "name": "record",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/EdgeActivation/properties/record"
     },
     {
       "name": "critique",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/EdgeActivation/properties/critique"
     }
   ],

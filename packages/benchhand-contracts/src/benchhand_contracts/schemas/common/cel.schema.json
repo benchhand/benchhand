@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/common/cel.schema.json",
+  "$id": "https://benchhand.dev/contracts/common/cel.schema.json",
   "title": "benchhand CEL expression types, provisional",
   "description": "Provisional: the CEL expression types (ADR-0014). Every CEL field of every contract refers to CelExpression or CelExpressions here, and that $ref is how the flow interpreter finds them all",
   "x-status": "provisional",
-  "x-version": "0.1.1",
+  "x-version": "0.2.0",
   "examples": [
     "version.fast_checks.all(c, c.status == \"pass\")"
   ],

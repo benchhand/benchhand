@@ -8,13 +8,13 @@ import "../common/check.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/bundle-manifest/")
+@baseUri("https://benchhand.dev/contracts/record/bundle-manifest/")
 namespace Records.BundleManifest;
 
 /** The manifest.json of a sealed bundle under .benchhand/sealed/<kind>/, a version (.benchhand/sealed/versions/<V>/) or a version-bound bundle such as .benchhand/sealed/checks/<V>/<S>/, and of a staged result beside a staged build. A version is identified by its version digest, the sha256 of the raw bytes of this file. That digest is a different value from the build digest, the sha256 of the staged build's build.json in RFC 8785 canonical JSON, even for the copy of build.json a version holds. Every key apart from files is optional, and every other key is accepted unread, so a prototype manifest under hw/ still validates. kind tells the two apart: a manifest that names its kind is a new bundle, and its path must be under .benchhand/sealed/. A manifest without kind is a prototype manifest, and its path may be the hw/ path the prototype's publisher wrote, and only such a path, and only such a manifest may carry a null version_manifest_sha256. That each binaries entry and each part's output names a file of the bundle is a tool rule, not a schema rule */
 @summary("benchhand sealed bundle manifest (manifest.json)")
-@id("https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json")
-@extension("x-version", "2.1.0")
+@id("https://benchhand.dev/contracts/record/bundle-manifest.schema.json")
+@extension("x-version", "3.0.0")
 @extension("if", #{ required: #["kind"] })
 @extension(
   "then",

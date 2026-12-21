@@ -104,8 +104,8 @@ from .sources import CONTRACTS_DIR, SCHEMA_SUFFIX, Contract
 SCOPE_FILE_NAME = "cel/scopes.yaml"
 """The scope file's path below ``contracts/``."""
 SCOPE_FILE = f"{CONTRACTS_DIR}/{SCOPE_FILE_NAME}"
-SCOPE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json"
-PROFILE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/cel/profile.schema.json"
+SCOPE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/scope.schema.json"
+PROFILE_SCHEMA_ID = "https://benchhand.dev/contracts/cel/profile.schema.json"
 PROTO_ROOT = "benchhand.contracts"
 
 # A fixed bound, not a setting.

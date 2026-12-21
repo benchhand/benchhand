@@ -29,7 +29,7 @@ from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE
 from referencing import Registry
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")
 TOOLS = PACKAGE / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -122,8 +122,9 @@ FAILED_RESULTS = {
 }
 
 
-# The version of each contract that isn't at 0.1.0: the stamp requires its transition from 0.2.0.
-VERSION_OF = {"record/recheck-stamp.schema.json": "0.2.0", "record/change-impact.schema.json": "0.2.0"}
+# The version of each contract that isn't at 0.2.0: the stamp requires its transition from 0.2.0, and the
+# 2026-12-21 $id move bumped each one (docs/contract/versioning.md, Version bumps).
+VERSION_OF = {"record/recheck-stamp.schema.json": "0.3.0", "record/change-impact.schema.json": "0.3.0"}
 
 
 def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versions() -> None:
@@ -131,8 +132,8 @@ def test_the_registry_holds_each_tool_with_its_input_and_payload_at_their_versio
 
     for name, (input_contract, payload_contract) in CONTRACT_OF.items():
         entry = entries[name]
-        assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}, name
-        version = VERSION_OF.get(payload_contract, "0.1.0")
+        assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}, name
+        version = VERSION_OF.get(payload_contract, "0.2.0")
         assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": version}, name
         assert (entry["input_schema"], entry["output_schema"]) == (
             f"{name}.input.schema.json",

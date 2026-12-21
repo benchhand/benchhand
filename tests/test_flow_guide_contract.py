@@ -18,7 +18,7 @@ from benchhand_contracts.models.flow import guide_schema
 from benchhand_contracts.models.flow.guide_schema import GuideRequest, GuideTool
 from pydantic import ValidationError
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 GUIDE_ID = f"{CONTRACTS}flow/guide.schema.json"
 GUIDE_TOOL_ID = f"{GUIDE_ID}#/$defs/GuideTool"
 TOOL_NAME_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/ToolName"
@@ -57,7 +57,7 @@ def test_the_guide_contract_is_provisional_at_0_3_1() -> None:
     # the request's stage and the payload's reference marker, and 0.3.1 changes descriptions only (bhn-tu5g8).
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.3.1", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.4.0", "provisional")
     assert not {"x-tool", "x-tool-payload"} & set(schema)
 
 

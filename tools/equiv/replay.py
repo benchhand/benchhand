@@ -28,7 +28,7 @@ from typing import Any
 import benchhand_contracts.validation as validation
 from referencing import Registry, Resource
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 JOB_ID = f"{CONTRACTS}jobs/job.schema.json"
 PUBLISHED = (
     Path(__file__).resolve().parents[2] / "packages/benchhand-contracts/src/benchhand_contracts/schemas"

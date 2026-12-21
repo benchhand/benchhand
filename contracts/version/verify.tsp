@@ -10,7 +10,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/version/verify/")
+@baseUri("https://benchhand.dev/contracts/version/verify/")
 namespace Version.Verify;
 
 const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
@@ -31,8 +31,8 @@ const VersionVerifyTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of version.verify, which re-hashes the sealed bundles of one version, the named one or else the latest sealed one, and writes nothing (spec 003, FR-009 to FR-011, FR-020; ADR-0026, cut 7). The root carries the VersionVerifyTool descriptor, and the payload is VersionVerifyPayload. A project with no version to verify, or a version that isn't sealed, is the envelope's error with the finding version.not_sealed, never a payload */
 @summary("version.verify arguments, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/version/verify.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/version/verify.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", VersionVerifyTool)
 @extension("x-tool-payload", VersionVerifyPayload)

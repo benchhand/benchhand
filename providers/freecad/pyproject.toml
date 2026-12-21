@@ -30,7 +30,7 @@ dependencies = ["benchhand-provider"]
 [project.urls]
 Homepage = "https://github.com/benchhand/benchhand"
 Source = "https://github.com/benchhand/benchhand/tree/main/providers/freecad"
-Documentation = "https://benchhand.github.io/benchhand/"
+Documentation = "https://benchhand.dev/"
 
 [tool.uv.sources]
 benchhand-provider = { workspace = true }

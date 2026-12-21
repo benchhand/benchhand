@@ -51,7 +51,7 @@ from benchhand_core.cel.findings import ACTIVATION_INVALID, eval_finding
 from benchhand_core.cel.profile import EnvironmentProfile
 from benchhand_core.record.finding import Finding
 
-CONTRACTS_BASE = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS_BASE = "https://benchhand.dev/contracts/"
 SCHEMA_SUFFIX = ".schema.json"
 PROTO_ROOT = "benchhand.contracts"
 

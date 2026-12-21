@@ -4,12 +4,12 @@
   "variables": [
     {
       "name": "policy",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/RigorActivation/properties/policy"
     },
     {
       "name": "record",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/RigorActivation/properties/record"
     }
   ],

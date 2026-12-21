@@ -42,7 +42,7 @@ PART = "pn: LMP-0001\ntitle: Arm\n"
 SECRET = "token: not-for-the-record\n"
 PATH_OUTSIDE = "record.path_outside"
 LINKED = "design/ is a link, not the record's folder, so nothing is read through it"
-CONTRACT_BASE = "https://benchhand.github.io/benchhand/contracts/record/read.schema.json"
+CONTRACT_BASE = "https://benchhand.dev/contracts/record/read.schema.json"
 
 
 @dataclass(frozen=True)

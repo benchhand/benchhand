@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand-next/tools/specs/spec.schema.json",
+  "$id": "https://benchhand.dev/tools/specs/spec.schema.json",
   "title": "The front matter of a capability spec under docs/specs/",
   "type": "object",
   "additionalProperties": false,

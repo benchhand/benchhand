@@ -28,7 +28,7 @@ _RELEASES = "releases"
 _MACHINE = ".benchhand"
 _LEGACY_RECORD = "hw"
 
-_CONTRACTS = "https://benchhand.github.io/benchhand/contracts"
+_CONTRACTS = "https://benchhand.dev/contracts"
 _JOB_ID = f"{_CONTRACTS}/jobs/job.schema.json#/$defs/JobId"
 _VERSION = f"{_CONTRACTS}/record/common.schema.json#/$defs/version"
 _SHA256 = f"{_CONTRACTS}/record/common.schema.json#/$defs/sha256"

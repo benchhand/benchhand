@@ -41,9 +41,7 @@ from benchhand_core.storage.inside import NotRegularFileError, PathOutsideRootEr
 PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
 
 _SUBJECT = "record tree"
-_PROJECT_PATH = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
-)
+_PROJECT_PATH = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 
 
 class TreeRefusedError(OSError):

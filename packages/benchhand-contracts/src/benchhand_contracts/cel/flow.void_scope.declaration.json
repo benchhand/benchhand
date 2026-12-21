@@ -4,12 +4,12 @@
   "variables": [
     {
       "name": "stage",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/VoidScopeActivation/properties/stage"
     },
     {
       "name": "voided",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/VoidScopeActivation/properties/voided"
     }
   ],

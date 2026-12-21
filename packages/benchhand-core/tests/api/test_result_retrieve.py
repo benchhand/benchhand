@@ -661,7 +661,7 @@ def test_stamp_unshowable_through_chain(make: Callable[..., Rig], tmp_path: Path
     assert handle is not None
     saved = rig.saved(handle)
     canonical = rfc8785.dumps(dumped(saved.provenance))
-    assert len(canonical) == 34_424
+    assert len(canonical) == 34_392
     parts = rig.parts(sent)
     standins = [item for part in parts for item in part.findings if item.code == PART_UNSHOWABLE]
     assert [(item.subject, item.severity, item.synthetic) for item in standins] == [

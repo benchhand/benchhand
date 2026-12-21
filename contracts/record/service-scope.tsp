@@ -8,13 +8,13 @@ import "./common.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/service-scope/")
+@baseUri("https://benchhand.dev/contracts/record/service-scope/")
 namespace Records.ServiceScope;
 
 /** Provisional: the service-class table, which gives each service class the obligation families a release of that class must resolve, the evidence levels at which they count and may be claimed, and whether the class permits an unvalidated trial or a waiver (IR-049). The one instance ships as package data, benchhand_core/record/evidence/data/service-scope.yaml, and every consumer takes its class list and dispositions from it. A table's class keys are exactly the record's service classes other than unknown; the loader checks that the set is complete, because the schema only refuses a key that is not one */
 @summary("benchhand service-class table (service-scope.yaml), provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/service-scope.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/record/service-scope.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model ServiceScopeTable {
   /** The obligation family prefixes that every class must resolve, whatever its families */

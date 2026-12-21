@@ -35,12 +35,13 @@ Because the default follows `release.toml`, a rename of the repository moves the
 
 ### The schema `$id`s
 
-Every schema's `$id` is `https://benchhand.github.io/benchhand/contracts/<name>` (owner decision, 2026-11-27), and the site serves `<name>` at `/contracts/<name>` below its root.
+Every schema's `$id` is `https://benchhand.dev/contracts/<name>` (owner decision, 2026-12-21, which moved the `$id`s to a domain the project owns; ADR-0017), and the site serves `<name>` at `/contracts/<name>` below its root.
+History: from 2026-11-27 to 2026-12-21 the `$id`s were `https://benchhand.github.io/benchhand/contracts/<name>` (owner decision, 2026-11-27).
 `pnpm test` checks that mapping for every schema, the public tool schemas and the internal tool registry's included: the path of the `$id` below its prefix must be a file under `dist/contracts/` with the schema's own bytes.
 
-The `$id`s resolve only when the site is published at `https://benchhand.github.io/benchhand/`, or when each `$id` URL redirects to the URL where the site serves that schema.
+The `$id`s resolve when the site is published with `DOCS_URL=https://benchhand.dev/`, or when each `$id` URL redirects to the URL where the site serves that schema.
 The JSON Schemas page carries a notice when the configured `DOCS_URL` doesn't serve the schemas at their `$id`s.
-Until then they identify the schemas without locating them. The JSON Schemas page lists where this site serves each one.
+Such a build identifies the schemas without locating them. The JSON Schemas page lists where this site serves each one.
 
 ## Workflows
 

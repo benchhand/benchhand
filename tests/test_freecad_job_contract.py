@@ -16,7 +16,7 @@ from typing import Any
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult, JobSpec
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 JOB_ID = f"{BASE}/provider/freecad-job.schema.json"
 SPEC_ID = f"{JOB_ID}#/$defs/JobSpec"
 RESULT_ID = f"{JOB_ID}#/$defs/JobResult"
@@ -106,6 +106,6 @@ def test_the_result_path_lies_in_the_calls_scratch_folder_outside_out_dir() -> N
 
 def test_versioning_lists_freecad_job_at_0_1_0_provisional() -> None:
     schema = _schema()
-    assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
     text = VERSIONING.read_text(encoding="utf-8")
-    assert re.search(r"`provider/freecad-job\.schema\.json` \(version `0\.1\.0`\) is provisional", text)
+    assert re.search(r"`provider/freecad-job\.schema\.json` \(version `0\.2\.0`\) is provisional", text)

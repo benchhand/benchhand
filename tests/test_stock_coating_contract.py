@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 
-BASE = "https://benchhand.github.io/benchhand/contracts/record/"
+BASE = "https://benchhand.dev/contracts/record/"
 SETUP = f"{BASE}part.schema.json#/$defs/setup"
 STEP = f"{BASE}manufacturing-selection.schema.json#/$defs/step"
 SOURCE = {"kind": "user", "reference": "TST source", "origin": "the TST user"}

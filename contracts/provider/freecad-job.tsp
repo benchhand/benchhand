@@ -9,13 +9,13 @@ import "./protocol.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/provider/freecad-job/")
+@baseUri("https://benchhand.dev/contracts/provider/freecad-job/")
 namespace Provider.FreecadJob;
 
 /** Provisional: the two files that pass between the FreeCAD provider's job runner and a FreeCAD job, a separate freecadcmd process (spec 015, FR-027 to FR-029, FR-048). The runner writes a JobSpec and the job writes a JobResult back, both in the call's scratch folder, and the root is either file. params and result refer to the params and result models that each hook's own spec adds to provider/protocol; this contract adds no hook payload */
 @summary("benchhand FreeCAD job shapes, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/provider/freecad-job.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/provider/freecad-job.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 union FreecadJob {
   JobSpec,
@@ -82,7 +82,7 @@ model JobSpec {
 }
 
 /** What a FreeCAD job writes back. An ok result carries the hook's result and no finding; a failed one carries one finding and no result. The runner refuses a result that isn't complete JSON, fails this contract or carries another run_id (FR-029) */
-@id("https://benchhand.github.io/benchhand/contracts/provider/freecad-job/JobResult.json")
+@id("https://benchhand.dev/contracts/provider/freecad-job/JobResult.json")
 @extension(
   "allOf",
   #[

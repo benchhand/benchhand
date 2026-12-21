@@ -21,7 +21,7 @@ The lead dispatches two read-only units in parallel: a `cad-mech-reviewer` and a
 
 Each gate cites the evidence, never a summary.
 
-```yaml https://benchhand.github.io/benchhand/contracts/common/finding.schema.json
+```yaml https://benchhand.dev/contracts/common/finding.schema.json
 code: part.wall_below_minimum
 severity: error
 message: LMP-0001 wall thickness 0.8 mm is below the 1.2 mm minimum

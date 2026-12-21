@@ -33,7 +33,7 @@ from OCP.gp import gp_Ax2, gp_Dir, gp_Pnt
 from OCP.TopoDS import TopoDS_Compound
 from provider_driver import Result, provider
 
-DIFF_RESULT = "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json"
+DIFF_RESULT = "https://benchhand.dev/contracts/model/diff.schema.json"
 DIFF_ROW = f"{DIFF_RESULT}#/$defs/DiffRow"
 BOSS_V = math.pi * 16 * 5
 ARM_V1 = 70 * 20 * 5 + BOSS_V - math.pi * 9 * 5

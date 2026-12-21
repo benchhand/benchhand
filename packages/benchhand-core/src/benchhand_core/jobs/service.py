@@ -118,7 +118,7 @@ from benchhand_core.storage.layout import ProjectLayout
 
 TERMINAL = frozenset({JobStatus.succeeded, JobStatus.failed, JobStatus.cancelled, JobStatus.interrupted})
 JOB_ID_LENGTH = 12
-JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
+JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
 JOB_HANDLE_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobHandle"
 JOB_FILE_PATH_SCHEMA = f"{JOB_CONTRACT}#/$defs/JobFilePath"
 # The kinds only their own tool starts. Every other kind is started through jobs.start, whose caller can't choose

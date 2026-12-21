@@ -43,7 +43,7 @@ State material and process dependencies as proposals, not as capability or as a 
 
 The variant gate is a single human gate. If the gate asks you to check with the user, ask the user which live variant passes it, and record the user's named choice. Only the user's explicit approval passes the gate. Silence, a preview or an agent verdict is not approval. If the question is cancelled or unanswered, keep the gate open, leave the stage unchanged and stop. If the gate does not ask, select the live variant yourself, record the selection decision with its id and give your reason in chat.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/decision.schema.json
+```yaml https://benchhand.dev/contracts/record/decision.schema.json
 id: DR-006
 kind: gate
 title: Variant B chosen

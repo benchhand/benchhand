@@ -56,7 +56,7 @@ from benchhand_core.middleware import findings as codes
 from job_support import EMPTY_RESULT, rows, wait_until
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
-BUILD_JOBS = "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json"
+BUILD_JOBS = "https://benchhand.dev/contracts/kernel/build-jobs.schema.json"
 BUILD_CALL: dict[str, Any] = {
     "parts": ["LMP-0003", "LMP-0004"],
     "kernel": "build123d",

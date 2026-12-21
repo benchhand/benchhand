@@ -22,7 +22,7 @@ from .checked import ContractRefusal, SchemaCheckedModel
 from .models.tool import audit_schema
 from .validation import ContractViolation
 
-AUDIT_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/audit.schema.json"
+AUDIT_SCHEMA_ID = "https://benchhand.dev/contracts/tool/audit.schema.json"
 
 
 class AuditEntry(SchemaCheckedModel, audit_schema.AuditEntry):

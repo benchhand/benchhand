@@ -7,13 +7,13 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/manufacturing-selection/")
+@baseUri("https://benchhand.dev/contracts/record/manufacturing-selection/")
 namespace Records.ManufacturingSelection;
 
 /** Whole candidate routes compared together: architecture, per-part material profile and complete route with capabilities, an evaluation of every mandatory requirement, the changes each introduces, cost and lead time at quantity, maintenance, evidence confidence, pros, cons and tradeoffs. A mandatory fail eliminates a candidate and an unknown keeps it conditional; preferences rank only feasible candidates. A final recommendation needs the confirming decision; the selection never writes product records */
 @summary("benchhand material, process and architecture selection (design/manufacturing/selection.yaml)")
-@id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-selection.schema.json")
-@extension("x-version", "1.2.0")
+@id("https://benchhand.dev/contracts/record/manufacturing-selection.schema.json")
+@extension("x-version", "2.0.0")
 @extension(
   "allOf",
   #[

@@ -23,7 +23,7 @@ import pytest
 from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 
-ASSEMBLY_ID = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
+ASSEMBLY_ID = "https://benchhand.dev/contracts/record/assembly.schema.json"
 UI_SHARED = Path(__file__).resolve().parents[1] / "ui/shared"
 ASSEMBLY_VALIDATOR = UI_SHARED / "contracts/record/assembly.validate.js"
 ROLES = ["product", "context", "tooling", "kit"]
@@ -191,7 +191,7 @@ def test_the_published_examples_show_an_existing_part_and_the_assembly_structure
     ]
     assert [item["id"] for item in subassemblies if item.get("final_assembly")] == ["final"]
     assert [item["id"] for item in occurrences if item.get("role") == "kit"] == ["ring-spare"]
-    part_id = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+    part_id = "https://benchhand.dev/contracts/record/part.schema.json"
     assert [violations(part_id, part) for part in parts] == [[] for _ in parts]
     assert [violations(ASSEMBLY_ID, document) for document in assemblies] == [[] for _ in assemblies]
 

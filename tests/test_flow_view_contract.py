@@ -31,8 +31,8 @@ from benchhand_contracts.models.flow.view_schema import (
 from benchhand_core.flow.limits import FlowLimits
 from benchhand_core.record.migrate.sealed import upgrade_packet
 
-VIEW_ID = "https://benchhand.github.io/benchhand/contracts/flow/view.schema.json"
-FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
+VIEW_ID = "https://benchhand.dev/contracts/flow/view.schema.json"
+FLOW_ID = "https://benchhand.dev/contracts/flow/flow.schema.json"
 HYBRID_FLOW = Path(__file__).parent / "fixtures/flow/prototype-412b5d9/hybrid-flow.yaml"
 VIEW_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/flow/view.validate.js"
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")

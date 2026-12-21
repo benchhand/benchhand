@@ -17,7 +17,7 @@ from typing import Any
 
 from .validation import schema_at
 
-_NODE = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/ExportTreeNode"
+_NODE = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/ExportTreeNode"
 
 
 @functools.cache

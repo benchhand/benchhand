@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/rules.compile.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/rules.compile.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/rules/compile.schema.json",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/rules/compile.schema.json",
+    "version": "0.2.0"
   },
   "title": "benchhand rules compile arguments, provisional",
   "description": "Provisional: the arguments of rules.compile, which benchhand rules compile runs (spec 009, FR-043). The payload is RulesCompilePayload",

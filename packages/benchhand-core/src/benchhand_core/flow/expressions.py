@@ -23,7 +23,7 @@ from benchhand_contracts import schema_at
 
 from benchhand_core.record.finding import pointer as json_pointer
 
-_CEL_SCHEMA = "https://benchhand.github.io/benchhand/contracts/common/cel.schema.json"
+_CEL_SCHEMA = "https://benchhand.dev/contracts/common/cel.schema.json"
 CEL_EXPRESSION = f"{_CEL_SCHEMA}#/$defs/CelExpression"
 CEL_EXPRESSIONS = f"{_CEL_SCHEMA}#/$defs/CelExpressions"
 

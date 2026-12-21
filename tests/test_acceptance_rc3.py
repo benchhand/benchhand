@@ -52,7 +52,7 @@ from benchhand_contracts.models.tool.registry_schema import ContractReference
 from benchhand_core.middleware import BoundTool, CallContext, Chain, Surface, ToolSchemas
 
 assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 

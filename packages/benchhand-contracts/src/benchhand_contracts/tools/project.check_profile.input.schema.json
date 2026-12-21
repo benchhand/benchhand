@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/project.check_profile.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/project.check_profile.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectCheckProfileInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/project/profile.schema.json#/$defs/ProjectCheckProfileInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of project.check_profile, which takes none: the project is the call context's. The payload is ProfileCheck. Its x-tool-result rule holds an ok result to an envelope verdict, equal to the payload's verdict when the payload is there, and to its payload, unless the result is the chain's fallback for a result over its bound: that keeps the verdict and leaves the payload out, and carries truncated and the fallback's synthetic chain.result.over_bound finding",
   "type": "object",

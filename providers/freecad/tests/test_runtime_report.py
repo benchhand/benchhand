@@ -45,8 +45,8 @@ from freecad_stand_in import (
     make_stand_in,
 )
 
-RECORD_ID = "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json"
-REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
+RECORD_ID = "https://benchhand.dev/contracts/provider/environment-record.schema.json"
+REPORT_ID = "https://benchhand.dev/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 SOURCE = Path(__file__).resolve().parents[1] / "src"
 
 SHEET_METAL = RuntimeAddon(

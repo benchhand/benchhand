@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json",
+  "$id": "https://benchhand.dev/contracts/config/benchhand.schema.json",
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.21.0",
+  "x-version": "0.22.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {

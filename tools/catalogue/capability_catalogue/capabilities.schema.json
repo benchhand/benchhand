@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand-next/tools/catalogue/capabilities.schema.json",
+  "$id": "https://benchhand.dev/tools/catalogue/capabilities.schema.json",
   "title": "benchhand capability catalogue",
   "description": "The shape of docs/architecture/capabilities.yaml: benchhand's capabilities (features), the MCP tools and CLI commands that expose them, the prototype commands they replace, and the open questions they raise. Internal tooling data, read only by tools/catalogue; it is not a product contract (ADR-0017 covers the shapes that cross a product boundary).",
   "type": "object",
@@ -594,7 +594,7 @@
         },
         "access": {
           "description": "The tool's access (spec 011, FR-016).",
-          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/Access"
+          "$ref": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/Access"
         },
         "input": {
           "$ref": "#/$defs/ToolContract"
@@ -605,18 +605,18 @@
         },
         "envelope": {
           "description": "The execution mode (spec 011, FR-011 and FR-016; ADR-0018).",
-          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/ExecutionMode"
+          "$ref": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/ExecutionMode"
         },
         "gate": {
           "description": "The stage-gate class (spec 011, FR-008, FR-016 and FR-017).",
-          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/StageGateClass"
+          "$ref": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/StageGateClass"
         },
         "phase": {
           "$ref": "#/$defs/Phase"
         },
         "flag": {
           "description": "The feature flag that gates the tool, when its descriptor names one (spec 011, FR-015). Its form is the descriptor's.",
-          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/properties/flag"
+          "$ref": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/properties/flag"
         },
         "status": {
           "description": "built: on main. planned: a plan phase or ADR names it. unresolved: a source names it only in an example, and an open question asks whether it exists; it has no phase until that is answered. proposed: no source names it. dropped: not carried over; the note says why.",
@@ -835,7 +835,7 @@
         },
         "access": {
           "description": "The command's access (spec 011, FR-016).",
-          "$ref": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/Access"
+          "$ref": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/Access"
         },
         "role": {
           "description": "Its place under ADR-0001: launcher (starts the server or the preview host), admin (administers the install or the project), dev (development only), provider (mounted from a provider manifest), read-only-adapter (lane 8's proposed ADR-0001 amendment: a read-only command over the same core as an MCP tool).",

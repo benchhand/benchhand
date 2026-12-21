@@ -17,12 +17,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitGetInput",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/config/limits.schema.json#/$defs/LimitGetInput",
+        "version": "0.4.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/config/limits.schema.json",
+        "version": "0.4.0"
       },
       "input_schema": "config.get.input.schema.json",
       "output_schema": "config.get.output.schema.json"
@@ -44,12 +44,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitListInput",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/config/limits.schema.json#/$defs/LimitListInput",
+        "version": "0.4.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/config/limits.schema.json",
+        "version": "0.4.0"
       },
       "input_schema": "config.list.input.schema.json",
       "output_schema": "config.list.output.schema.json"
@@ -71,12 +71,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json#/$defs/LimitSetInput",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/config/limits.schema.json#/$defs/LimitSetInput",
+        "version": "0.4.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/config/limits.schema.json",
+        "version": "0.4.0"
       },
       "input_schema": "config.set.input.schema.json",
       "output_schema": "config.set.output.schema.json"
@@ -98,12 +98,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/server/contracts-describe.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json#/$defs/DescribePayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/server/contracts-describe.schema.json#/$defs/DescribePayload",
+        "version": "0.2.0"
       },
       "input_schema": "contracts.describe.input.schema.json",
       "output_schema": "contracts.describe.output.schema.json"
@@ -125,12 +125,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/env/doctor.schema.json",
+        "version": "0.3.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json#/$defs/DoctorReport",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/env/doctor.schema.json#/$defs/DoctorReport",
+        "version": "0.3.0"
       },
       "input_schema": "env.doctor.input.schema.json",
       "output_schema": "env.doctor.output.schema.json"
@@ -152,12 +152,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json",
-        "version": "0.1.3"
+        "id": "https://benchhand.dev/contracts/env/setup.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json#/$defs/SetupResult",
-        "version": "0.1.3"
+        "id": "https://benchhand.dev/contracts/env/setup.schema.json#/$defs/SetupResult",
+        "version": "0.2.0"
       },
       "input_schema": "env.setup.input.schema.json",
       "output_schema": "env.setup.output.schema.json"
@@ -179,12 +179,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/env/warm.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/env/warm.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/env/warm.schema.json#/$defs/WarmReport",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/env/warm.schema.json#/$defs/WarmReport",
+        "version": "0.2.0"
       },
       "input_schema": "env.warm.input.schema.json",
       "output_schema": "env.warm.output.schema.json"
@@ -206,12 +206,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json",
-        "version": "2.0.0"
+        "id": "https://benchhand.dev/contracts/record/evidence-assessment.schema.json",
+        "version": "3.0.0"
       },
       "input_schema": "evidence.assess.input.schema.json",
       "output_schema": "evidence.assess.output.schema.json"
@@ -233,12 +233,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/EvidenceDigestInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceDigestInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/validation/tools.schema.json",
+        "version": "0.2.0"
       },
       "input_schema": "evidence.digest.input.schema.json",
       "output_schema": "evidence.digest.output.schema.json"
@@ -260,12 +260,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/flow/guide.schema.json",
+        "version": "0.4.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuidePayload",
-        "version": "0.3.1"
+        "id": "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload",
+        "version": "0.4.0"
       },
       "input_schema": "flow.guide.input.schema.json",
       "output_schema": "flow.guide.output.schema.json"
@@ -287,12 +287,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/flow/impact.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/flow/impact.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/record/change-impact.schema.json",
+        "version": "0.3.0"
       },
       "input_schema": "flow.impact.input.schema.json",
       "output_schema": "flow.impact.output.schema.json"
@@ -315,12 +315,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json",
-        "version": "0.1.1"
+        "id": "https://benchhand.dev/contracts/flow/migration.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult",
-        "version": "0.1.1"
+        "id": "https://benchhand.dev/contracts/flow/migration.schema.json#/$defs/MigrationResult",
+        "version": "0.2.0"
       },
       "input_schema": "flow.migrate.input.schema.json",
       "output_schema": "flow.migrate.output.schema.json"
@@ -342,12 +342,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobCancelInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "4.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
+        "version": "5.0.0"
       },
       "input_schema": "jobs.cancel.input.schema.json",
       "output_schema": "jobs.cancel.output.schema.json"
@@ -369,12 +369,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResultInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobResult",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobResult",
+        "version": "0.2.0"
       },
       "input_schema": "jobs.result.input.schema.json",
       "output_schema": "jobs.result.output.schema.json"
@@ -398,12 +398,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStartInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
+        "version": "0.3.0"
       },
       "input_schema": "jobs.start.input.schema.json",
       "output_schema": "jobs.start.output.schema.json"
@@ -425,12 +425,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/tools.schema.json#/$defs/JobStatusInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle",
-        "version": "4.1.0"
+        "id": "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle",
+        "version": "5.0.0"
       },
       "input_schema": "jobs.status.input.schema.json",
       "output_schema": "jobs.status.output.schema.json"
@@ -454,12 +454,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/build.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/build.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/build.schema.json#/$defs/BuildPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/build.schema.json#/$defs/BuildPayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.build.input.schema.json",
       "output_schema": "model.build.output.schema.json"
@@ -482,12 +482,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json#/$defs/DiffInput",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/model/diff.schema.json#/$defs/DiffInput",
+        "version": "0.3.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/model/diff.schema.json",
+        "version": "0.3.0"
       },
       "input_schema": "model.diff.input.schema.json",
       "output_schema": "model.diff.output.schema.json"
@@ -510,12 +510,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/export.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json#/$defs/ExportPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/export.schema.json#/$defs/ExportPayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.export.input.schema.json",
       "output_schema": "model.export.output.schema.json"
@@ -538,12 +538,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InspectInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InspectInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InspectPartsPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InspectPartsPayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.inspect.input.schema.json",
       "output_schema": "model.inspect.output.schema.json"
@@ -566,12 +566,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InterferenceInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InterferenceInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/InterferencePayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/InterferencePayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.interference.input.schema.json",
       "output_schema": "model.interference.output.schema.json"
@@ -594,12 +594,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MassPropsInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MassPropsInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MassPropsPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MassPropsPayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.mass_props.input.schema.json",
       "output_schema": "model.mass_props.output.schema.json"
@@ -622,12 +622,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MeasureInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MeasureInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MeasurePayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MeasurePayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.measure.input.schema.json",
       "output_schema": "model.measure.output.schema.json"
@@ -650,12 +650,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/SectionInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/SectionInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/SectionPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/SectionPayload",
+        "version": "0.2.0"
       },
       "input_schema": "model.section.input.schema.json",
       "output_schema": "model.section.output.schema.json"
@@ -677,12 +677,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectCheckProfileInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/project/profile.schema.json#/$defs/ProjectCheckProfileInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProfileCheck",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/project/profile.schema.json#/$defs/ProfileCheck",
+        "version": "0.2.0"
       },
       "input_schema": "project.check_profile.input.schema.json",
       "output_schema": "project.check_profile.output.schema.json"
@@ -704,12 +704,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/server/project-open.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/server/project-open.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/server/project-open.schema.json#/$defs/ProjectOpenPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/server/project-open.schema.json#/$defs/ProjectOpenPayload",
+        "version": "0.2.0"
       },
       "input_schema": "project.open.input.schema.json",
       "output_schema": "project.open.output.schema.json"
@@ -731,12 +731,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProjectQuestionsInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/project/profile.schema.json#/$defs/ProjectQuestionsInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/ProfileQuestions",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/project/profile.schema.json#/$defs/ProfileQuestions",
+        "version": "0.2.0"
       },
       "input_schema": "project.questions.input.schema.json",
       "output_schema": "project.questions.output.schema.json"
@@ -758,12 +758,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/project/profile.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/project/profile.schema.json#/$defs/RecordedProfile",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/project/profile.schema.json#/$defs/RecordedProfile",
+        "version": "0.2.0"
       },
       "input_schema": "project.record_profile.input.schema.json",
       "output_schema": "project.record_profile.output.schema.json"
@@ -785,12 +785,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
-        "version": "0.1.1"
+        "id": "https://benchhand.dev/contracts/provider/cli.schema.json#/$defs/ProviderCliReadInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "1.5.0"
+        "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
+        "version": "2.0.0"
       },
       "input_schema": "provider.cli.input.schema.json",
       "output_schema": "provider.cli.output.schema.json"
@@ -813,12 +813,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
-        "version": "0.1.1"
+        "id": "https://benchhand.dev/contracts/provider/cli.schema.json#/$defs/ProviderCliAdminInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
-        "version": "1.5.0"
+        "id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult",
+        "version": "2.0.0"
       },
       "input_schema": "provider.cli_admin.input.schema.json",
       "output_schema": "provider.cli_admin.output.schema.json"
@@ -840,12 +840,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/recheck/stamp.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/recheck/stamp.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/record/recheck-stamp.schema.json",
+        "version": "0.3.0"
       },
       "input_schema": "recheck.stamp.input.schema.json",
       "output_schema": "recheck.stamp.output.schema.json"
@@ -867,12 +867,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/recheck/verify.schema.json#/$defs/RecheckVerifyArguments",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/recheck/verify.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/recheck/verify.schema.json",
+        "version": "0.2.0"
       },
       "input_schema": "recheck.verify.input.schema.json",
       "output_schema": "recheck.verify.output.schema.json"
@@ -894,12 +894,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/read.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/record/read.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/read.schema.json#/$defs/RecordReadPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
+        "version": "0.2.0"
       },
       "input_schema": "record.read.input.schema.json",
       "output_schema": "record.read.output.schema.json"
@@ -921,12 +921,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/RecordValidateInput",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
+        "version": "0.3.0"
       },
       "input_schema": "record.validate.input.schema.json",
       "output_schema": "record.validate.output.schema.json"
@@ -948,12 +948,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/record/write-decision.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/record/write-decision.schema.json#/$defs/RecordWriteDecisionPayload",
+        "version": "0.2.0"
       },
       "input_schema": "record.write_decision.input.schema.json",
       "output_schema": "record.write_decision.output.schema.json"
@@ -975,12 +975,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/$defs/RetrievedPart",
+        "version": "0.2.0"
       },
       "input_schema": "result.retrieve.input.schema.json",
       "output_schema": "result.retrieve.output.schema.json"
@@ -1002,12 +1002,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/rules/compile.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/rules/compile.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/rules/compile.schema.json#/$defs/RulesCompilePayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/rules/compile.schema.json#/$defs/RulesCompilePayload",
+        "version": "0.2.0"
       },
       "input_schema": "rules.compile.input.schema.json",
       "output_schema": "rules.compile.output.schema.json"
@@ -1029,12 +1029,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/sdk/describe.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/sdk/describe.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/sdk/describe.schema.json#/$defs/SdkDescription",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/sdk/describe.schema.json#/$defs/SdkDescription",
+        "version": "0.2.0"
       },
       "input_schema": "sdk.describe.input.schema.json",
       "output_schema": "sdk.describe.output.schema.json"
@@ -1056,12 +1056,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/selection/assess.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/selection/assess.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/record/selection-assessment.schema.json",
+        "version": "0.2.0"
       },
       "input_schema": "selection.assess.input.schema.json",
       "output_schema": "selection.assess.output.schema.json"
@@ -1083,12 +1083,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/version/parts.schema.json",
+        "version": "0.3.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json#/$defs/VersionPartsPayload",
-        "version": "0.2.0"
+        "id": "https://benchhand.dev/contracts/version/parts.schema.json#/$defs/VersionPartsPayload",
+        "version": "0.3.0"
       },
       "input_schema": "version.parts.input.schema.json",
       "output_schema": "version.parts.output.schema.json"
@@ -1111,12 +1111,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
-        "version": "0.4.1"
+        "id": "https://benchhand.dev/contracts/version/seal.schema.json",
+        "version": "0.5.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
-        "version": "0.4.1"
+        "id": "https://benchhand.dev/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
+        "version": "0.5.0"
       },
       "input_schema": "version.seal.input.schema.json",
       "output_schema": "version.seal.output.schema.json"
@@ -1138,12 +1138,12 @@
         }
       },
       "input": {
-        "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/version/verify.schema.json",
+        "version": "0.2.0"
       },
       "payload": {
-        "id": "https://benchhand.github.io/benchhand/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
-        "version": "0.1.0"
+        "id": "https://benchhand.dev/contracts/version/verify.schema.json#/$defs/VersionVerifyPayload",
+        "version": "0.2.0"
       },
       "input_schema": "version.verify.input.schema.json",
       "output_schema": "version.verify.output.schema.json"

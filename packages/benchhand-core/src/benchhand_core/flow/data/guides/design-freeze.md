@@ -26,7 +26,7 @@ Only the user's explicit approval opens the way past this gate. Never take appro
 
 After the freeze, a change reopens only the affected parts and their dependents, and keeps the evidence of the rest. Build a new version and freeze its sealed manifest again before another release.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/decision.schema.json
+```yaml https://benchhand.dev/contracts/record/decision.schema.json
 id: DR-040
 kind: gate
 title: Design freeze of v3, on the manifest the user saw

@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/recheck/stamp/")
+@baseUri("https://benchhand.dev/contracts/recheck/stamp/")
 namespace Recheck.Stamp;
 
 const recheckStampTool: Tool.Descriptor.ToolDescriptor = #{
@@ -30,8 +30,8 @@ const recheckStampTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of recheck.stamp, which takes none: it stamps the staged record (spec 013, FR-032, FR-033, FR-039, FR-064). The payload is the written record/recheck-stamp */
 @summary("benchhand recheck.stamp arguments, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/recheck/stamp.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/recheck/stamp.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", recheckStampTool)
 @extension("x-tool-payload", Records.RecheckStamp.RecheckStamp)

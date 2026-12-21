@@ -19,7 +19,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.flow.flow_schema import Flow
 
-FLOW_ID = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
+FLOW_ID = "https://benchhand.dev/contracts/flow/flow.schema.json"
 FIXTURES = Path(__file__).parent / "fixtures/flow/prototype-412b5d9"
 FLOW_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/flow/flow.validate.js"
 COMMITMENT_GATES = {

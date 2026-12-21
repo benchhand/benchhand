@@ -4,7 +4,7 @@
 
 // Each schema's $id must map to a file the built site serves, with the schema's own bytes: the public
 // schemas, the public tool schemas and the internal tool registry's (spec 016, FR-060).
-// The $ids stay at https://benchhand.github.io/benchhand/contracts/ (owner decision, 2026-11-27) and the
+// The $ids are under https://benchhand.dev/contracts/ (owner decision, 2026-12-21; ADR-0017) and the
 // site serves each schema at /contracts/<name> relative to its root, so the path below the $id prefix is
 // the path below dist/contracts/. Run after `pnpm build`.
 import assert from "node:assert/strict";

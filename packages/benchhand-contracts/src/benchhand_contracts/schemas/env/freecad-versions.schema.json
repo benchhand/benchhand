@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/env/freecad-versions.schema.json",
+  "$id": "https://benchhand.dev/contracts/env/freecad-versions.schema.json",
   "title": "benchhand freecad-versions.toml, provisional",
   "description": "Provisional: freecad-versions.toml (spec 015, FR-001 to FR-004; ADR-0005), every FreeCAD version benchhand knows, with its status and the download of each platform. Each version appears once in the list; the loader checks that, because a schema can't (data-model.md, Supported-version list)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "properties": {
     "versions": {

@@ -28,7 +28,7 @@ from benchhand_provider import Context, HookParamsBase, HookResultBase
 from benchhand_provider.context import Request
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
-DIFF_RESULT = "https://benchhand.github.io/benchhand/contracts/model/diff.schema.json"
+DIFF_RESULT = "https://benchhand.dev/contracts/model/diff.schema.json"
 KERNEL = KernelIdentity.model_validate({"name": "cadquery", "version": "2.8.0"})
 
 

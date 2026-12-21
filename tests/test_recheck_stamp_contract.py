@@ -20,7 +20,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import violations
 from benchhand_contracts.models.record.recheck_stamp_schema import RecheckStamp
 
-RECHECK_STAMP_ID = "https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json"
+RECHECK_STAMP_ID = "https://benchhand.dev/contracts/record/recheck-stamp.schema.json"
 RECHECK_STAMP_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/recheck-stamp.validate.js"
 )

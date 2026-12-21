@@ -32,7 +32,7 @@ from benchhand_contracts.models.cel.settings_schema import CelSettings
 from jsonschema import Draft202012Validator
 from pydantic import BaseModel, ValidationError
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 CEL = f"{CONTRACTS}cel/"
 PACKAGE = Path(benchhand_contracts.__file__).parent
 EXAMPLES = PACKAGE / "examples/cel"

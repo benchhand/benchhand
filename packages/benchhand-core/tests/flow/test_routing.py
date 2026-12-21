@@ -25,7 +25,7 @@ from benchhand_core.flow.routing import finding_activity, route_findings
 from .conftest import SyntaxOnlyCel, shipped_rule_lists
 
 _SHIPPED = files("benchhand_core.flow") / "data"
-_ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+_ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
 
 
 def _shipped(name: str) -> Flow:

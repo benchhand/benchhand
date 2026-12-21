@@ -45,8 +45,8 @@ from benchhand_core.config.providers import (
 from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 
-BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/config/benchhand.schema.json"
-PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json"
+BENCHHAND_CONFIG_SCHEMA_ID = "https://benchhand.dev/contracts/config/benchhand.schema.json"
+PROVIDER_SETTINGS_SCHEMA_ID = "https://benchhand.dev/contracts/provider/settings.schema.json"
 
 _SELECT_AT: dict[str, tuple[type[ContractModel], KeyPath]] = {
     BENCHHAND_CONFIG_SCHEMA_ID: (BenchhandConfig, SELECT),

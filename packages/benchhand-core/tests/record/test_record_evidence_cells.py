@@ -22,7 +22,7 @@ from benchhand_core.record.evidence.paths import HOME, OUTSIDE, SCRATCH, PathQue
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.validate import validate
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
 MATRIX = "design/verification.csv"
 HEADER = ["requirement", "method", "criteria", "result", "evidence"]
 SWEEP = "design/checks/sweep.json"

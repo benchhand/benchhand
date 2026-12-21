@@ -27,7 +27,7 @@ from capability_catalogue.coverage import check_prototype_commands
 from capability_catalogue.render import render_page
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
-BASE = "https://benchhand.github.io/benchhand/contracts/"
+BASE = "https://benchhand.dev/contracts/"
 
 
 def _catalogue() -> dict[str, Any]:
@@ -779,7 +779,7 @@ def test_two_cli_entries_claiming_one_descriptor_are_reported(explicit_on_both: 
 def _valid_registry_file(descriptors: list[dict[str, Any]]) -> str:
     """A registry.json the generated registry model accepts: each descriptor gets annotations and contract refs."""
     contract = {
-        "id": "https://benchhand.github.io/benchhand/contracts/tool/x.schema.json",
+        "id": "https://benchhand.dev/contracts/tool/x.schema.json",
         "version": "1.0.0",
     }
     annotations = {"read_only": False, "destructive": False, "idempotent": False, "open_world": False}

@@ -21,7 +21,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.validation import _registry  # the packaged contracts, as the validator reads them
 from jsonschema import Draft202012Validator
 
-PROTOCOL = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+PROTOCOL = "https://benchhand.dev/contracts/provider/protocol.schema.json"
 ITERATIONS = 200
 
 

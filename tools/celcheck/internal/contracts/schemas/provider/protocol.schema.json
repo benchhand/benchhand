@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json",
+  "$id": "https://benchhand.dev/contracts/provider/protocol.schema.json",
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "1.5.0",
+  "x-version": "2.0.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"

@@ -27,9 +27,9 @@ from benchhand_contracts.validation import ContractValidator
 from referencing import Registry, Resource
 from referencing.jsonschema import DRAFT202012
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 MANIFEST_ID = f"{CONTRACTS}provider/manifest.schema.json"
-HOOK_KIND_ID = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/HookKind"
+HOOK_KIND_ID = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/HookKind"
 
 
 def _schema_text(rel_path: str) -> str:
@@ -296,7 +296,7 @@ NOT_THE_ROOT = {
     "a-trailing-space": SETTINGS_ID + " #",
     "two-hashes": SETTINGS_ID + "##",
     "a-root-pointer-slash": SETTINGS_ID + "#/",
-    "an-upper-case-host": SETTINGS_ID.replace("benchhand.github.io", "BENCHHAND.github.io") + "#",
+    "an-upper-case-host": SETTINGS_ID.replace("benchhand.dev", "BENCHHAND.dev") + "#",
     "a-dot-segment": SETTINGS_ID.replace("/provider/", "/provider/./") + "#",
 }
 

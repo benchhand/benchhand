@@ -50,7 +50,7 @@ FAULTY_OPTIONS = [
 FAST = ["--cancel-grace", "1", "--shutdown-timeout", "2"]
 FAST_TIMERS = Timers(cancel_grace=1.0, shutdown=2.0, exit=2.0)
 WAIT = 10.0
-SCHEMA_URL = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+SCHEMA_URL = "https://benchhand.dev/contracts/provider/protocol.schema.json"
 
 
 def _kit(

@@ -38,6 +38,8 @@ CONTRACTS = (
     Path(__file__).resolve().parents[1] / "packages/benchhand-contracts/src/benchhand_contracts/schemas"
 )
 SCHEMAS = sorted(CONTRACTS.rglob("*.schema.json"))
+ROOT = Path(__file__).resolve().parents[1]
+ID_PREFIX = "https://benchhand.dev/contracts/"
 
 
 def _registry() -> Registry:
@@ -53,7 +55,7 @@ def test_schema_is_valid_and_versioned(path: Path) -> None:
     doc = json.loads(path.read_text())
     Draft202012Validator.check_schema(doc)
     assert doc["$schema"] == "https://json-schema.org/draft/2020-12/schema"
-    assert doc["$id"].endswith(str(path.relative_to(CONTRACTS)))
+    assert doc["$id"] == f"{ID_PREFIX}{path.relative_to(CONTRACTS).as_posix()}"
     assert "x-version" in doc
 
 
@@ -179,7 +181,7 @@ def test_a_pattern_the_engines_read_differently_is_outside_the_dialect(pattern: 
 
 # --- provider/manifest 1.1.0: FreeCAD addon pins and the lock (spec 005, FR-031 to FR-033, FR-082) ----------
 
-MANIFEST = "https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json"
+MANIFEST = "https://benchhand.dev/contracts/provider/manifest.schema.json"
 VALIDATORS = Path(__file__).resolve().parents[1] / "ui/shared/contracts"
 
 
@@ -252,10 +254,10 @@ def test_the_manifest_schema_accepts(instance: dict[str, Any]) -> None:
 ADDON = f"{MANIFEST}#/$defs/FreecadAddon"
 ADDON_COMMIT = f"{MANIFEST}#/$defs/GitCommitId/pattern"
 # HttpsUrl is a bare $ref to common/url's https_url, so a violation names that definition.
-URL_SHAPE = "https://benchhand.github.io/benchhand/contracts/common/url.schema.json#/$defs/https_url"
+URL_SHAPE = "https://benchhand.dev/contracts/common/url.schema.json#/$defs/https_url"
 HTTPS_URL = f"{URL_SHAPE}/pattern"
 HTTPS_URL_CONTROL = f"{URL_SHAPE}/not"
-LOCK_PATH = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+LOCK_PATH = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 FREECAD = f"{MANIFEST}#/properties/environment/oneOf/1/properties"
 URL_WITH_CREDENTIALS = (
     "https://user:secret@github.com/shaise/FreeCAD_SheetMetal"  # gitleaks:allow (fake credential)
@@ -373,7 +375,7 @@ MANIFEST_REFUSED = {
     "lock-sha256-too-short": (
         _freecad_lock(sha256="9f2b6c1e"),
         "/environment/lock/sha256",
-        "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/Sha256/pattern",
+        "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/Sha256/pattern",
     ),
     "lock-without-sha256": (
         _without_lock_sha256(),
@@ -422,8 +424,8 @@ def test_the_ajv_manifest_validator_agrees_with_the_schema() -> None:
     ] * len(MANIFEST_REFUSED)
 
 
-PARTS = "https://benchhand.github.io/benchhand/contracts/version/parts.schema.json"
-SEAL = "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json"
+PARTS = "https://benchhand.dev/contracts/version/parts.schema.json"
+SEAL = "https://benchhand.dev/contracts/version/seal.schema.json"
 PARTS_PAYLOAD = f"{PARTS}#/$defs/VersionPartsPayload"
 SEAL_PAYLOAD = f"{SEAL}#/$defs/VersionSealPayload"
 NOT_CARRIED_REASONS = {"other_build", "changed_input", "manifest_unverified", "writer_unverified"}
@@ -667,7 +669,7 @@ def test_a_version_is_never_a_staged_check_the_seal_carries_or_leaves(field: str
 
 # --- record/decision 2.0.0: approval.manifest_sha256 on a gate decision (spec 005, FR-027, FR-028) ----------
 
-DECISION = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
+DECISION = "https://benchhand.dev/contracts/record/decision.schema.json"
 MANIFEST_SHA256 = "3f" * 32
 # The examples record/decision 1.2.1 published, at the stack base of this change (FR-027).
 DECISION_EXAMPLES_BEFORE = ("DR-012", "DR-013", "DR-014", "DR-020", "DR-021", "DR-024", "DR-003", "DR-005")
@@ -748,7 +750,7 @@ def test_a_decision_manifest_hash_that_is_not_a_sha256_is_refused(digest: str) -
     assert [(found.pointer, found.schema_path) for found in violations(DECISION, decision)] == [
         (
             "/approval/manifest_sha256",
-            "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/sha256/pattern",
+            "https://benchhand.dev/contracts/record/common.schema.json#/$defs/sha256/pattern",
         )
     ]
 
@@ -873,9 +875,7 @@ def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_per
 # --- record/manufacturing-capabilities: a calibration's samples and revision (spec 005, FR-018, FR-046) ----
 
 CAPABILITIES = documents.manufacturing("capabilities")
-CAPABILITIES_ID = (
-    "https://benchhand.github.io/benchhand/contracts/record/manufacturing-capabilities.schema.json"
-)
+CAPABILITIES_ID = "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
 CAPABILITY_EXAMPLES = CONTRACTS.parent / "examples/record/manufacturing-capabilities.examples.json"
 DATASHEET = "https://example.invalid/tst-datasheet.pdf"
 
@@ -1033,9 +1033,9 @@ def test_the_ajv_capabilities_validator_agrees_on_each_calibration() -> None:
 
 # --- record/product: the identity group (spec 005, FR-023 to FR-026) and the storage booleans (FR-087) -------
 
-PRODUCT = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
-LINE_PATTERN = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/line/pattern"
-LINE_NOT = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/line/not"
+PRODUCT = "https://benchhand.dev/contracts/record/product.schema.json"
+LINE_PATTERN = "https://benchhand.dev/contracts/record/common.schema.json#/$defs/line/pattern"
+LINE_NOT = "https://benchhand.dev/contracts/record/common.schema.json#/$defs/line/not"
 IDENTITY = {
     "title": "TST bracket",
     "maker": "TST Works",
@@ -1103,10 +1103,6 @@ def test_the_product_schema_refuses_an_identity(
 
 
 # --- record/product 1.4.0: identity.legal_owner, the ISO 7200 title block's legal owner (bhn-aq7de) --------------
-
-
-def test_the_product_schema_is_1_4_0_for_the_legal_owner() -> None:
-    assert json.loads((CONTRACTS / "record/product.schema.json").read_text())["x-version"] == "1.4.0"
 
 
 def test_a_product_identity_takes_a_legal_owner() -> None:

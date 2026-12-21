@@ -440,7 +440,7 @@ def test_a_hand_edit_the_rules_allow_is_no_finding_and_the_engine_reads_it_witho
 def test_the_engine_signs_nothing_the_contract_has_no_signature_field_and_the_approvals_carry_no_manifest_digest(
     run: Run,
 ) -> None:
-    schema = schema_at("https://benchhand.github.io/benchhand/contracts/record/decision.schema.json")
+    schema = schema_at("https://benchhand.dev/contracts/record/decision.schema.json")
     fields = {
         name
         for model in ("gate_decision", "design_decision", "approval")

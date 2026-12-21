@@ -26,7 +26,7 @@ from benchhand_core.middleware.descriptors import (
 )
 from registry_bodies import shipped_bodies
 
-LIMITS_ID = "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json"
+LIMITS_ID = "https://benchhand.dev/contracts/config/limits.schema.json"
 LIST_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitListInput"
 GET_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitGetInput"
 SET_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitSetInput"
@@ -183,8 +183,8 @@ def test_the_payload_of_each_tool_is_the_limit_list() -> None:
     entries = _entries()
 
     for name, input_id in INPUTS.items():
-        assert entries[name]["input"] == {"id": input_id, "version": "0.3.1"}
-        assert entries[name]["payload"] == {"id": LIMITS_ID, "version": "0.3.1"}
+        assert entries[name]["input"] == {"id": input_id, "version": "0.4.0"}
+        assert entries[name]["payload"] == {"id": LIMITS_ID, "version": "0.4.0"}
 
 
 # The descriptors

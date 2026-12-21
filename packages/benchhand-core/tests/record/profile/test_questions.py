@@ -39,7 +39,7 @@ import pytest
 from benchhand_contracts import schema_at
 from benchhand_core.record.profile.questions import QUESTIONS, applicable
 
-PRODUCT = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+PRODUCT = "https://benchhand.dev/contracts/record/product.schema.json"
 
 # The nine project-start questions, ported by hand from reference/skills/cad-flow/tests/test_flow_profile.py:39 to :50.
 ORACLE_QUESTIONS = [

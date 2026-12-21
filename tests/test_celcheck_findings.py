@@ -24,7 +24,7 @@ from benchhand_contracts import violations
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CELCHECK = REPO_ROOT / "tools" / "celcheck"
 CEL_DATA = Path(benchhand_contracts.__file__).parent / "cel"
-FINDING = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING = "https://benchhand.dev/contracts/common/finding.schema.json"
 CEL_FIXTURES = REPO_ROOT / "tests" / "fixtures" / "cel"
 COMPILE_REFUSAL_FOLDERS = ("policy-refusals", "explanations", "yaml-refusals")
 

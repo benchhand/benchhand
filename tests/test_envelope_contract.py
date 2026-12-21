@@ -19,7 +19,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Envelope, violations
 from benchhand_contracts.models.envelope import envelope_schema
 
-ENVELOPE_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
+ENVELOPE_ID = "https://benchhand.dev/contracts/envelope/envelope.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "envelope" / "envelope.validate.js"
 AJV_READY = (
@@ -265,7 +265,7 @@ def _truncated() -> dict[str, Any]:
 
 def test_the_envelope_is_at_0_7_0_provisional() -> None:
     schema = json.loads((files("benchhand_contracts") / "schemas/envelope/envelope.schema.json").read_text())
-    assert (schema["x-version"], schema["x-status"]) == ("0.8.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.9.0", "provisional")
 
 
 def test_the_truncated_example_validates_with_its_counts_and_handle() -> None:

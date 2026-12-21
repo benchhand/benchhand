@@ -115,7 +115,7 @@ Any other notification method from the provider is dropped and logged once. In v
 
 ## 7. Provider manifest
 
-Each provider ships a `benchhand-provider.toml`, validated against the published schema `https://benchhand.github.io/benchhand/contracts/provider/manifest.schema.json`. The host reads the manifest before spawning anything, and `benchhand doctor` checks it without starting the provider.
+Each provider ships a `benchhand-provider.toml`, validated against the published schema `https://benchhand.dev/contracts/provider/manifest.schema.json`. The host reads the manifest before spawning anything, and `benchhand doctor` checks it without starting the provider.
 
 ```toml
 name = "kernel-build123d"

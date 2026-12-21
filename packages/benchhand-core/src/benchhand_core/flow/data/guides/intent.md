@@ -19,7 +19,7 @@ Ask these two questions first. They set the scope of the project, and the rest o
 
 Record both answers as requirements, never as notes or assumptions. A class of equipment needs requirements that say what the members share. A route that is not allowed is a requirement too. If the user does not know, record an open question with an owner, and do not guess.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json
+```yaml https://benchhand.dev/contracts/record/requirements.schema.json
 requirements:
   - id: REQ-008
     text: The product targets one model, the lamp arm, and no other class of equipment.
@@ -79,7 +79,7 @@ If the gate asks you to check with the user, ask the user. Only the user's expli
 
 When the gate asks and you cannot ask, or the question is cancelled or unanswered, that is no consent. Write the open questions and the proposed assumptions in the summary, keep the gate open, leave the stage unchanged, say that work waits for the user, and stop. Never record an assumption as an approval. Never infer approval from silence, a preview, an agent verdict or a release artifact.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/decision.schema.json
+```yaml https://benchhand.dev/contracts/record/decision.schema.json
 id: DR-004
 kind: gate
 title: Intent approved, with the aluminium and printed-polymer route

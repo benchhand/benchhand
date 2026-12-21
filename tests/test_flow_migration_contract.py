@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 MIGRATION_ID = f"{BASE}/flow/migration.schema.json"
 RESULT_ID = f"{MIGRATION_ID}#/$defs/MigrationResult"
 SECTIONS = ("phase", "commitments", "states", "failed_versions", "expected_checks")
@@ -96,5 +96,5 @@ def test_the_descriptor_is_a_write_tool_behind_its_flag() -> None:
         "idempotent": True,
         "open_world": False,
     }
-    assert entry["input"] == {"id": MIGRATION_ID, "version": "0.1.1"}
-    assert entry["payload"] == {"id": RESULT_ID, "version": "0.1.1"}
+    assert entry["input"] == {"id": MIGRATION_ID, "version": "0.2.0"}
+    assert entry["payload"] == {"id": RESULT_ID, "version": "0.2.0"}

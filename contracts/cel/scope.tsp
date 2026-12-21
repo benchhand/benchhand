@@ -8,13 +8,13 @@ import "./profile.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/cel/scope/")
+@baseUri("https://benchhand.dev/contracts/cel/scope/")
 namespace Cel.Scope;
 
 /** Provisional: the rule-scope file, contracts/cel/scopes.yaml (ADR-0020). It declares every rule scope: the variables a CEL expression of the scope sees, each typed by one node of a published schema, and the fields the scope leaves out. The generator validates the file against this contract before it reads any scope, and writes each scope's descriptor set and environment profile manifest from it. profile holds the settings every scope shares. Each scope name appears once */
 @summary("benchhand CEL rule-scope file, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/cel/scope.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/cel/scope.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model RuleScopeFile {
   profile: ProfileSettings;
@@ -52,7 +52,7 @@ model ScopeVariable {
   name: Cel.Profile.VariableName;
 
   /** The published schema's $id */
-  @pattern("^https://benchhand\\.github\\.io/benchhand/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$")
+  @pattern("^https://benchhand\\.dev/contracts/([a-z0-9-]+/)+[a-z0-9-]+\\.schema\\.json$")
   @extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
   schema: string;
 
@@ -114,7 +114,7 @@ union ScopeSlot {
         variables: #[
           #{
             name: "part",
-            schema: "https://benchhand.github.io/benchhand/contracts/record/part.schema.json",
+            schema: "https://benchhand.dev/contracts/record/part.schema.json",
             pointer: "",
           }
         ],
@@ -129,7 +129,7 @@ union ScopeSlot {
         variables: #[
           #{
             name: "decision",
-            schema: "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json",
+            schema: "https://benchhand.dev/contracts/record/decision.schema.json",
             pointer: "/$defs/gate_decision",
           }
         ],

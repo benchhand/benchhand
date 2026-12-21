@@ -39,7 +39,7 @@ from benchhand_core.record.finding import Finding
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 OUTPUT = json.loads(
     files("benchhand_contracts")
     .joinpath("tools/record.validate.output.schema.json")
@@ -565,11 +565,11 @@ def test_marked_lists_are_cut_after_the_findings_and_unmarked_fields_stay_whole(
         view["listing_sha256"],
     )
     assert payload["evidence_blockers"] == view["evidence_blockers"][: len(payload["evidence_blockers"])]
-    assert len(payload["evidence_blockers"]) == 40
+    assert len(payload["evidence_blockers"]) == 41
     assert payload["incomplete_scope"] == []
     assert violations(GATE_VIEW, payload) == []
     assert cut.truncated is not None
-    assert cut.truncated.left_out.payload_bytes == 17_247
+    assert cut.truncated.left_out.payload_bytes == 17_140
     assert size(cut) <= 6_000
     assert saved(store, result.handle).payload == view
 

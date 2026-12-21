@@ -25,7 +25,7 @@ from benchhand_contracts.models.envelope.retrieve_schema import (
 )
 from pydantic import BaseModel, ValidationError
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 REQUEST_ID = f"{BASE}/envelope/retrieve.schema.json"
 PART_ID = f"{REQUEST_ID}#/$defs/RetrievedPart"
 STAMP_ID = f"{BASE}/tool/provenance.schema.json"
@@ -52,7 +52,7 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 
 def test_retrieve_is_at_0_1_0_provisional() -> None:
     schema = _schema()
-    assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
 
 
 def test_the_request_example_validates() -> None:
@@ -324,5 +324,5 @@ def test_the_generated_registry_holds_result_retrieve() -> None:
         # The MCP hints readOnlyHint, destructiveHint, idempotentHint and openWorldHint.
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     }
-    assert entry["input"] == {"id": REQUEST_ID, "version": "0.1.0"}
-    assert entry["payload"] == {"id": PART_ID, "version": "0.1.0"}
+    assert entry["input"] == {"id": REQUEST_ID, "version": "0.2.0"}
+    assert entry["payload"] == {"id": PART_ID, "version": "0.2.0"}

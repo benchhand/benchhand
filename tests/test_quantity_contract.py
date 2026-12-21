@@ -27,7 +27,7 @@ SCHEMAS = PACKAGE / "schemas"
 EXAMPLES = PACKAGE / "examples"
 QUANTITY = json.loads((SCHEMAS / "common/quantity.schema.json").read_text())
 X_UNITS: dict[str, Any] = QUANTITY["$defs"]["units"]["x-units"]
-RECORD_COMMON_ID = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json"
+RECORD_COMMON_ID = "https://benchhand.dev/contracts/record/common.schema.json"
 QUANTITY_SHAPE = {"value", "lower", "upper", "units"}
 
 
@@ -81,7 +81,7 @@ def test_record_common_aliases_give_the_same_verdicts_in_ajv() -> None:
     assert ajv_calls(calls) == [valid for _, _, valid in ALIAS_CASES]
 
 
-PART_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+PART_ID = "https://benchhand.dev/contracts/record/part.schema.json"
 
 
 def _part_with_thickness(units: str) -> dict[str, Any]:

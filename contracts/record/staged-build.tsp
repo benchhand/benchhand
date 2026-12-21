@@ -9,13 +9,13 @@ import "./bundle-manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/staged-build/")
+@baseUri("https://benchhand.dev/contracts/record/staged-build/")
 namespace Records.StagedBuild;
 
 /** Provisional: build.json, the staged build manifest of .benchhand/staging/<job-id>/ and its copy in the version that seals the build. A build writes it last, as its complete mark. The build digest identifies the build: the sha256 of this document in RFC 8785 canonical JSON. It is a different value from a version digest, the sha256 of the raw bytes of a version's manifest.json. A staged build has no version label. Staged builds are ordered by completed_at, then by job_id, and a seal takes the latest. That each binaries entry and each part's output is a key of outputs is a tool rule, not a schema rule */
 @summary("benchhand staged build manifest (build.json), provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/staged-build.schema.json")
-@extension("x-version", "0.2.0")
+@id("https://benchhand.dev/contracts/record/staged-build.schema.json")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model StagedBuildManifest {
   /** The build's job, which names its staging folder */
