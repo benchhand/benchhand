@@ -97,7 +97,12 @@ PRINT_SETTINGS = {
     "basis": "recommended",
     "rationale": {"loads": ["arm_weight"], "text": "the plate carries the arm"},
     "modifiers": [
-        {"id": "boss_solid", "target": {"feature": "boss"}, "reason": "the boss carries the pivot", "walls": 5},
+        {
+            "id": "boss_solid",
+            "target": {"feature": "boss"},
+            "reason": "the boss carries the pivot",
+            "walls": 5,
+        },
         {"id": "rim_dense", "target": {"feature": "rim"}, "reason": "the rim takes the clamp", "walls": 4},
     ],
 }
@@ -128,7 +133,9 @@ def test_check_the_print_settings_of_50_parts(
     printed_parts: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
     findings = benchmark(print_settings.check, printed_parts.parts)
-    assert [(item.code, item.subject) for item in findings] == [("part.print_setting_out_of_range", "LMP-0050")]
+    assert [(item.code, item.subject) for item in findings] == [
+        ("part.print_setting_out_of_range", "LMP-0050")
+    ]
 
 
 def test_check_the_drawing_rules_of_50_parts(
