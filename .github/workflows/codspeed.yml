@@ -57,13 +57,8 @@ jobs:
       arch: '["x64","arm64"]'
       macro: ${{ inputs.gen || 'gen1' }}
       macro-schedule: "17 3 * * *"
-      # CadQuery (OCP 7.9) and build123d (OCP 8.0) cannot share an environment, so each gets its own `--with` overlay
-      # at the versions of providers/kernel/locks, and the rest of the set runs without them. Every pytest process
-      # writes its own result file, and CodSpeed uploads them together. FreeCAD is not provisioned, so its test is not run.
-      macro-command: |
-        uv run pytest tests/benchmarks/walltime --codspeed --ignore=tests/benchmarks/walltime/test_walltime_cad.py
-        uv run --with cadquery==2.8.0 --with cadquery-ocp==7.9.3.1.1 pytest tests/benchmarks/walltime/test_walltime_cad.py --codspeed -k cadquery
-        uv run --with build123d==0.13.0 --with cadquery-ocp-novtk==8.0.1.1.0 pytest tests/benchmarks/walltime/test_walltime_cad.py --codspeed -k build123d
+      # Three pytest processes, one per CAD environment (the script's header says why).
+      macro-command: bash tests/benchmarks/walltime/run.sh
       timeout-minutes: 60
       macro-test: ${{ inputs.macro_test || false }}
       release: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/rc/') }}
