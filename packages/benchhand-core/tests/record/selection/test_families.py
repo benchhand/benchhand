@@ -23,6 +23,7 @@ from benchhand_contracts.models.record.selection_assessment_schema import (
     Status13,
 )
 from benchhand_core.record.selection.rules.families import (
+    FAMILY_OF_KIND,
     ROUTE_FAMILIES,
     candidate_families,
     not_considered,
@@ -127,6 +128,11 @@ def only(fixture: Fixture, *ids: str) -> Fixture:
 
 def families_of(lamp_arm: Path) -> dict[str, set[str]]:
     return {c.id: {f.value for f in candidate_families(c)} for c in rules_context(lamp_arm).candidates}
+
+
+def test_the_route_families_hold_every_member_and_no_route_kind_maps_to_hybrid() -> None:
+    assert set(ROUTE_FAMILIES) == set(RouteFamily)
+    assert set(FAMILY_OF_KIND.values()) <= set(ROUTE_FAMILIES) - {RouteFamily.hybrid}
 
 
 def test_no_feasible_candidate_names_the_route_families_not_yet_considered(lamp_arm: Path) -> None:
