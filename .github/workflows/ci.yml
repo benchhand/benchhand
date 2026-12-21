@@ -480,7 +480,7 @@ jobs:
 
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
-  # the job runs beside the shards, so it adds nothing to the run time. Like `shards`, it runs outside pull requests
+  # the job runs beside the shards, so it adds nothing to the run time. It runs outside pull requests
   # only, on ubuntu-latest.
   # Stays local, like `wheels` and `provider-conformance`: each runs repository recipes no shared block covers.
   shards:

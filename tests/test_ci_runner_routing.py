@@ -58,6 +58,9 @@ def merge_commit(tmp_path: Path, changed: tuple[str, ...], renamed: tuple[tuple[
     repo.mkdir(exist_ok=True)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(repo)]
     subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    # A runner's git has these defaults; a developer's config must not hide the cases the plan step guards against.
+    subprocess.run([*git, "config", "diff.renames", "true"], check=True)
+    subprocess.run([*git, "config", "core.quotePath", "true"], check=True)
     (repo / "README.md").write_text("base\n", encoding="utf-8")
     for old, _ in renamed:
         (repo / old).parent.mkdir(parents=True, exist_ok=True)
