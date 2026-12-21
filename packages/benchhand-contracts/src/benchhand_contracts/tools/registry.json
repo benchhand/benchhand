@@ -164,6 +164,33 @@
     },
     {
       "descriptor": {
+        "name": "env.warm",
+        "title": "Warm the provider environments",
+        "description": "Starts building the missing provider environments in the background, or reuses a warm-up that already runs, and reports each environment's state and progress.",
+        "access": "admin",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+        "phase": 4,
+        "annotations": {
+          "read_only": false,
+          "destructive": false,
+          "idempotent": true,
+          "open_world": true
+        }
+      },
+      "input": {
+        "id": "https://benchhand.github.io/benchhand/contracts/env/warm.schema.json",
+        "version": "0.1.0"
+      },
+      "payload": {
+        "id": "https://benchhand.github.io/benchhand/contracts/env/warm.schema.json#/$defs/WarmReport",
+        "version": "0.1.0"
+      },
+      "input_schema": "env.warm.input.schema.json",
+      "output_schema": "env.warm.output.schema.json"
+    },
+    {
+      "descriptor": {
         "name": "evidence.assess",
         "title": "Assess the evidence",
         "description": "Assesses the evidence of one sealed version: each obligation's status, the per-level facets and staleness. Needs a sealed version; without `version`, reads the latest. A large version runs as a job.",

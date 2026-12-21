@@ -1410,11 +1410,15 @@ class TestCompileBounds:
         flood = "sys.stdout.write('x' * (1_048_576 + 1)); sys.stdout.flush()\n" if kind == "output" else ""
         stall = (
             "import subprocess\n"
-            f"open({str(pidfile)!r}, 'w').write(str(subprocess.Popen(['sleep', '60']).pid))\n"
+            f"open({str(pidfile) + '.part'!r}, 'w').write(str(subprocess.Popen(['sleep', '60']).pid))\n"
+            f"os.replace({str(pidfile) + '.part'!r}, {str(pidfile)!r})\n"
             f"{flood}time.sleep(60)"
         )
         select(monkeypatch, fake_tool(project.root.parent / "tool", stall))
+        bound_seconds = celcompile.COMPILE_TIMEOUT_SECONDS
         monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", 1.5 if kind == "output" else 0.5)
+        wait = celcompile._wait  # noqa: SLF001
+        monkeypatch.setattr(celcompile, "_wait", _timed_from_the_marker(wait, pidfile))
 
         found = only(refused_load(host, project))
 
@@ -1426,6 +1430,8 @@ class TestCompileBounds:
         while time.monotonic() < deadline and _alive(grandchild):
             time.sleep(0.05)
         assert not _alive(grandchild)  # the child's process group is killed with it
+        monkeypatch.setattr(celcompile, "COMPILE_TIMEOUT_SECONDS", bound_seconds)
+        monkeypatch.setattr(celcompile, "_wait", wait)
         select(monkeypatch, celcheck)
         compiler = CountingCompiler()
         load_bundle(host, project.source, compiler=compiler)
@@ -1528,6 +1534,20 @@ class TestCompileBounds:
         loaded = load_bundle(host, project.source, compiler=CountingCompiler())
 
         assert loaded.compiled is not None
+
+
+def _timed_from_the_marker(wait: Callable[..., object], marker: Path) -> Callable[..., object]:
+    """``celcompile._wait`` with the compile's deadline started once the stand-in tool has written ``marker``, so
+    the time its interpreter takes to start, which a loaded host stretches, doesn't count against the bound."""
+
+    def started(process: subprocess.Popen[bytes], deadline: float) -> object:
+        if "compile" in cast("list[str]", process.args):
+            while not marker.exists() and process.poll() is None:
+                time.sleep(0.01)
+            deadline = time.monotonic() + celcompile.COMPILE_TIMEOUT_SECONDS
+        return wait(process, deadline)
+
+    return started
 
 
 def _alive(pid: int) -> bool:

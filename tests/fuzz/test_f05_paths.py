@@ -92,10 +92,6 @@ SEED_RESULTS: dict[str, tuple[str, str | None, Callable[[Path], Any]]] = {
 }
 """What each path-taking tool gives for its seeded path: its status, the note that says what it found there (None
 when it notes nothing), and its payload, read from the project it ran in, with no error finding."""
-EDGE_LAYOUT_FINDINGS = frozenset({"chain.provenance.input_outside_roots"})
-"""What the command-line edge adds to every ``rules.compile`` run, whatever its root: the scope profiles ship in
-``benchhand_contracts``, outside the package root the edge names (``benchhand``'s folder), so the stamp can't name
-them. A known gap of the edge, not of the path, filed with this target's review."""
 PROBE_NAMES = ("dotdot", "absolute", "link")
 
 
@@ -189,11 +185,7 @@ def test_the_valid_seed_path_reaches_the_tool_s_intended_result(
 
     status, code, payload_of = SEED_RESULTS[parameter.tool]
     payload = payload_of(copies.work)
-    errors = [
-        finding["code"]
-        for finding in envelope["findings"]
-        if finding["severity"] == "error" and finding["code"] not in EDGE_LAYOUT_FINDINGS
-    ]
+    errors = [finding["code"] for finding in envelope["findings"] if finding["severity"] == "error"]
     assert (envelope["status"], errors, envelope["payload"]) == (status, [], payload)
     assert code is None or code in finding_codes(envelope)
 

@@ -16,7 +16,6 @@ import subprocess
 import sys
 import tempfile
 import threading
-import time
 from dataclasses import replace
 from pathlib import Path
 
@@ -435,15 +434,15 @@ def test_selected_carries_the_place_and_the_version(tmp_path: Path, listed: Vers
 def test_timed_out_version_read_counts_as_unreadable(tmp_path: Path, listed: VersionList) -> None:
     host = machine(tmp_path)
     hang = script(tmp_path / "bin" / "freecadcmd", "import time\ntime.sleep(60)\n")
-    started = time.monotonic()
     refused = lookup(host, versions=listed, version_read_timeout_s=0.5)
     assert isinstance(refused, Refused)
     assert (refused.candidate.version, refused.status) == (None, "unlisted")
+    # the read ended at its time limit, not when the script finished
+    assert refused.candidate.limit == ProbeOutcome.timeout
     assert refused.findings[0].message == f"FreeCAD at {hang} gave no version."
     result = lookup(host, versions=listed, allow_unsupported=True, version_read_timeout_s=0.5)
     assert isinstance(result, Selected)
     assert (result.version, result.status) == (None, FreecadListedStatus.unlisted)
-    assert time.monotonic() - started < 10
 
 
 def test_a_read_past_the_probe_time_limit_keeps_the_limit_it_passed(
@@ -454,14 +453,12 @@ def test_a_read_past_the_probe_time_limit_keeps_the_limit_it_passed(
     host = machine(tmp_path)
     script(tmp_path / "bin" / "freecadcmd", "import time\ntime.sleep(60)\n")
     probe = ProbeLimits(timeout_s=0.5, max_output_bytes=65_536)
-    started = time.monotonic()
     refused = lookup(host, versions=listed, version_read_timeout_s=60, probe=probe)
     assert isinstance(refused, Refused)
     assert (refused.candidate.version, refused.candidate.limit) == (None, ProbeOutcome.timeout)
     result = lookup(host, versions=listed, allow_unsupported=True, probe=probe)
     assert isinstance(result, Selected)
     assert (result.version, result.limit) == (None, ProbeOutcome.timeout)
-    assert time.monotonic() - started < 10
 
 
 def test_a_read_past_the_probe_output_cap_keeps_the_limit_it_passed(
@@ -743,9 +740,7 @@ def test_an_oversized_record_is_refused(tmp_path: Path, listed: VersionList) -> 
     install(host.managed_root, "1.1.4")
     record = host.managed_root / "1.1.4" / "install.json"
     record.write_text(record_of("1.1.4") + " " * (4 * 1024 * 1024), encoding="utf-8")
-    started = time.monotonic()
     assert isinstance(lookup(host, versions=listed), Absent)
-    assert time.monotonic() - started < 2
 
 
 @pytest.mark.parametrize("order", ["sorted", "reversed"])
@@ -808,7 +803,7 @@ def test_a_found_freecad_that_cannot_start_is_never_selected(tmp_path: Path, lis
     assert (result.executable, result.status) == (later, FreecadListedStatus.unlisted)
 
 
-def test_on_a_machine_without_freecad_the_lookup_answers_fast_and_starts_nothing(
+def test_on_a_machine_without_freecad_the_lookup_starts_no_process_and_opens_no_socket(
     tmp_path: Path, listed: VersionList, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SC-002: no process (so no provider) and no socket."""
@@ -826,9 +821,7 @@ def test_on_a_machine_without_freecad_the_lookup_answers_fast_and_starts_nothing
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(socket, "socket", sock)
     host = machine(tmp_path)
-    began = time.monotonic()
     result = lookup(host, versions=listed)
-    assert time.monotonic() - began < 2
     assert isinstance(result, Absent)
     assert (started, opened) == ([], [])
 

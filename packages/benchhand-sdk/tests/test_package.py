@@ -81,8 +81,19 @@ def test_the_wheel_of_benchhand_sdk_says_mpl_2_0_and_lists_no_dependency(tmp_pat
     assert [line for line in headers if line.startswith("Requires-Dist:")] == []
     assert metadata.split("\n\n", 1)[1].startswith("# benchhand-sdk\n")
     assert "benchhand_sdk-0.0.0.dist-info/licenses/LICENSE" in names
-    shipped = {"benchhand_sdk/__init__.py", "benchhand_sdk/_occ.py", "benchhand_sdk/safe.py"}
-    assert shipped | {"benchhand_sdk/describe.py", "benchhand_sdk/describe.json"} <= set(names)
+    assert {
+        "benchhand_sdk/__init__.py",
+        "benchhand_sdk/_occ.py",
+        "benchhand_sdk/components.py",
+        "benchhand_sdk/describe.json",
+        "benchhand_sdk/describe.py",
+        "benchhand_sdk/fillets.py",
+        "benchhand_sdk/fonts.py",
+        "benchhand_sdk/holes.py",
+        "benchhand_sdk/safe.py",
+        "benchhand_sdk/threads.py",
+        "benchhand_sdk/warnings.py",
+    } <= set(names)
 
 
 def test_benchhand_and_benchhand_kernel_depend_on_benchhand_sdk() -> None:
@@ -113,15 +124,26 @@ def test_an_installed_wheel_lists_the_functions_it_ships_though_the_committed_li
     listed = json.loads(_run(tmp_path, python, "-c", INSTALLED_LISTING, str(PACKAGE.parents[1])))
 
     assert listed == [
+        ["benchhand_sdk.components", "bind"],
+        ["benchhand_sdk.components", "check_points"],
+        ["benchhand_sdk.components", "overlaps"],
+        ["benchhand_sdk.components", "solids"],
+        ["benchhand_sdk.fillets", "fillet_edge"],
+        ["benchhand_sdk.fonts", "font_path"],
         ["benchhand_sdk.guards", "mm3"],
+        ["benchhand_sdk.holes", "bore_walls"],
+        ["benchhand_sdk.holes", "holes"],
         ["benchhand_sdk.report", "collected"],
         ["benchhand_sdk.report", "report"],
         ["benchhand_sdk.report", "reset"],
         ["benchhand_sdk.safe", "safe_cut"],
         ["benchhand_sdk.safe", "safe_fuse"],
         ["benchhand_sdk.safe", "safe_intersect"],
+        ["benchhand_sdk.threads", "printed_thread"],
         ["benchhand_sdk.threads_draft", "printed_thread"],
+        ["benchhand_sdk.warnings", "carry_warnings"],
         ["benchhand_sdk.warnings", "clear"],
+        ["benchhand_sdk.warnings", "collect_warnings"],
         ["benchhand_sdk.warnings", "collecting"],
         ["benchhand_sdk.warnings", "record"],
         ["benchhand_sdk.warnings", "recorded"],

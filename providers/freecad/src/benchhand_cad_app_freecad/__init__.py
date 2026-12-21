@@ -8,34 +8,34 @@
 ``freecadcmd -c "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"``. Importing this package
 imports neither FreeCAD nor the provider runtime: both load when ``main()`` runs.
 
-``main()`` builds the process's runtime report once, before it serves: FreeCAD's version and each of ``addons``, the
-addons the provider's environment holds (FR-033). A FreeCAD whose version can't be read starts no provider: the
-process exits with ``EXIT_NO_RUNTIME`` and the reason on standard error, so no hook runs, and no stamp is made,
-without the version.
+``main(environment)`` builds the process's runtime report once, before it serves: FreeCAD's version and the addons the
+selected ``freecad`` environment holds, read from that environment's own record (FR-033). With no ``environment``
+the provider runs under no built environment and reports no addons. A FreeCAD whose version can't be read, or an
+environment whose addon record can't be read or was written for another environment, starts no provider: the process exits with ``EXIT_NO_RUNTIME`` and the
+reason on standard error, so no hook runs, and no stamp is made, without them.
 """
 
 from __future__ import annotations
 
 import sys
-from collections.abc import Sequence
-from typing import TYPE_CHECKING, NoReturn
-
-if TYPE_CHECKING:
-    from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
+from pathlib import Path
+from typing import NoReturn
 
 EXIT_NO_RUNTIME = 3
 
 
-def main(addons: Sequence[RuntimeAddon] = ()) -> NoReturn:
-    """Serve the provider until the host closes standard input."""
+def main(environment: str | Path | None = None) -> NoReturn:
+    """Serve the provider until the host closes standard input, under the selected ``freecad`` environment
+    ``environment`` when there is one."""
     from benchhand_provider import claim_stdout
 
     claim_stdout()  # first: FreeCAD writes to descriptor 1 when it loads
 
     from benchhand_cad_app_freecad.provider import make_provider
-    from benchhand_cad_app_freecad.runtime_report import RuntimeReporter
+    from benchhand_cad_app_freecad.runtime_report import RuntimeReporter, environment_addons
 
     try:
+        addons = () if environment is None else environment_addons(Path(environment))
         report = RuntimeReporter(addons).report()
     except (ImportError, ValueError) as error:
         print(
