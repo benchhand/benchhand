@@ -20,8 +20,8 @@ import (
 	"cel.dev/cel-go/cel"
 	"go.yaml.in/yaml/v3"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
 )
 
 // The compile tool's half of the supported-profile conformance run (spec 002, FR-035, FR-038; SC-001, SC-006).
