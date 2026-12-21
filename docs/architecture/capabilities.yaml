@@ -40,7 +40,6 @@ doc_corrections:
       `record-migration` flag.
     settled_by:
       - specs/009-cli-setup-doctor/spec.md#functional-requirements
-      - specs/009-cli-setup-doctor/spec.md#functional-requirements
 
 open_questions:
   - id: no-phase
@@ -103,7 +102,6 @@ open_questions:
     pointers:
       - docs/architecture/layers.md#where-the-plan-and-the-code-differ
       - docs/design-plan.md#steps-phased
-      - docs/design-plan.md#steps-phased
   - id: validate-surface
     blocking: true
     owner: project-owner
@@ -128,7 +126,6 @@ open_questions:
     question: Where a project's and a provider's rules bundle lives,
       and how a scope is declared; Phase 2 picks.
     pointers:
-      - docs/adr/0020-cel-rule-pipeline.md#open-items
       - docs/adr/0020-cel-rule-pipeline.md#open-items
   - id: container-launcher-phase
     blocking: true
@@ -239,7 +236,7 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-contracts/src/benchhand_contracts/validation.py#QUOTE_MAX_CHARS
+      - packages/benchhand-contracts/src/benchhand_contracts/validation.py#violations
     owner:
       - packages/benchhand-contracts
     contracts:
@@ -320,7 +317,8 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/store.py#_row_violations
+      - packages/benchhand-core/src/benchhand_core/record/store.py#read_record
+      - packages/benchhand-core/src/benchhand_core/record/store.py#save_record
       - packages/benchhand-core/src/benchhand_core/record/documents.py
     owner:
       - packages/benchhand-core
@@ -402,7 +400,7 @@ capabilities:
       The evidence reader''s in-memory upgrade of sealed v2 snapshots
       uses the same rules and is not behind the flag.'
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py#_validate_copy
+      - packages/benchhand-core/src/benchhand_core/record/migrate/service.py#migrate
       - packages/benchhand/src/benchhand/cli/app.py#record_migrate
       - packages/benchhand/src/benchhand/flags.py#RECORD_MIGRATION
     owner:
@@ -430,8 +428,8 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#_disposition
-      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py#_upgraded_packet
+      - packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess
+      - packages/benchhand-core/src/benchhand_core/record/evidence/reader.py#read_built_version
     note: 'Left out: the stage and selection gates (Phase 2), release
       policy, stamped packets and version acceptance (Phase 4), and
       producer orchestration, which goes to check-orchestration (reference-map
@@ -475,7 +473,7 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - packages/benchhand-core/src/benchhand_core/jobs/service.py#JOB_ID_LENGTH
+      - packages/benchhand-core/src/benchhand_core/jobs/service.py#JobService
       - packages/benchhand-core/src/benchhand_core/jobs/supervisor.py
     note: The scoped run claims and the stray-run report of the prototype's
       process_lifecycle.py are left to Phase 4, with the tools that
@@ -3347,7 +3345,7 @@ capabilities:
     scope: baseline
     evidence:
       - contracts/record/part.tsp#Part
-      - contracts/record/part.tsp#Part
+      - contracts/record/part.tsp#parameter_spec
     note: 'Decision bead bhn-hdy4. Spec 002 adds the CEL rules across
       parameters beside the map (ledger 005-M12), spec 29 compares a
       script''s PARAMS with the record''s defaults, and spec 36 writes the
@@ -4329,7 +4327,7 @@ tools:
       - sweep.py
       - merge_sweeps.py
     note: The envelope contract's pending example is a collision/sweep
-      job (contracts/envelope/envelope.tsp#EnvelopeNextAction).
+      job (contracts/envelope/envelope.tsp#Envelope).
   - name: motion.spot_check
     capability: motion-analysis
     access: read

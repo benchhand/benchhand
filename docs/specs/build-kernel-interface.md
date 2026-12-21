@@ -106,7 +106,7 @@ blocks:
 
 Baseline: pointers checked against `main` at `d5ed596b`.
 
-This is the capability page of Spec Kit spec `specs/016-build-kernel-interface`. Where the two differ, the Spec Kit spec holds the decision. Its plan's blocks map to this page's blocks one to one: K1 is BK-1, K2 is BK-2, K3 is BK-3, K4a is BK-4, K4b is BK-5, K5 is BK-6, K6 is BK-7, K7 is BK-8, K8 is BK-9, and the closing block is BK-10 (`specs/016-build-kernel-interface/plan.md#build-order-and-phases`). Its tasks are beads under the spec's run, and this page restates no task.
+This is the capability page of Spec Kit spec `specs/016-build-kernel-interface`. Where the two differ, the Spec Kit spec holds the decision. Its plan's blocks map to this page's blocks one to one: K1 is BK-1, K2 is BK-2, K3 is BK-3, K4a is BK-4, K4b is BK-5, K5 is BK-6, K6 is BK-7, K7 is BK-8, K8 is BK-9, and the closing block is BK-10 (`specs/016-build-kernel-interface/plan.md#prototype-oracles`). Its tasks are beads under the spec's run, and this page restates no task.
 
 The spec's analyze step amended it, and the amendment is on the spec's branch `specs/016-build-kernel-interface-tasks`, not yet on `main`: it adds FR-064 to FR-073 and rewords FR-005, FR-011 and FR-061, among others. Where a requirement below follows the amended spec, it says so and names the amended FR; the `main` lines it cites hold the earlier plan's wording. The amended spec holds the decision.
 
@@ -153,7 +153,7 @@ Every later stage reads a build: checks, drawings, release and the viewer. The p
 - **REQ-22.** A build123d `model.py` runs standalone on build123d and the `benchhand-sdk` version its header pins from PyPI, refuses a parameter outside its range, and no bundle vendors the SDK. Source: `specs/016-build-kernel-interface/spec.md#functional-requirements`, `specs/016-build-kernel-interface/spec.md#functional-requirements`.
 - **REQ-23.** A build runs one child job per kernel provider and one assembly job under its parent, aggregates their progress, cancels them together and stages only after all finish. Each child has an internal contract and a private descriptor, `kernel.build_parts` or `kernel.build_assemble`, that no surface lists, and a refused job slot fails the build at once. The parent and child job kinds are the spec 004 own-tool kinds `model/build`, `kernel/build_parts` and `kernel/build_assemble`, additive members of `OwnToolJobKind`, so `jobs.start` refuses each with `jobs.kind_requires_own_tool` before anything is journaled, and no input holds an admission field (amended FR-061). The earlier plan gave them an out-of-band admission context instead. Source: `specs/016-build-kernel-interface/spec.md#functional-requirements`, `specs/016-build-kernel-interface/spec.md#functional-requirements`.
 - **REQ-24.** This spec defines no resident worker, `warm` field or fact cache, and the kernel tools leave validation, policy, audit, provenance and caching to spec 011's chain. Source: `specs/016-build-kernel-interface/spec.md#functional-requirements`.
-- **REQ-25.** Until the lamp-arm build passes end to end, the `model.*` tools ship behind the flag `kernel-tools`, off by default, and the closing block removes the flag. Source: `specs/016-build-kernel-interface/plan.md#summary`, `specs/016-build-kernel-interface/plan.md#build-order-and-phases`.
+- **REQ-25.** Until the lamp-arm build passes end to end, the `model.*` tools ship behind the flag `kernel-tools`, off by default, and the closing block removes the flag. Source: `specs/016-build-kernel-interface/plan.md#summary`, `specs/016-build-kernel-interface/plan.md#prototype-oracles`.
 
 ## Interfaces
 
@@ -184,7 +184,7 @@ This spec closes no register entry yet; its blocks' tests are still to be writte
 
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
-| `cadmodel/build.py` `run` | `docs/architecture/prototype-inventory.md#cad-model` | the kernel/build hook (BK-4) and `model.build` (BK-5) | `reference/skills/cad-model/tests/test_runner_parallel.py#BuildJobs`, `reference/skills/cad-model/tests/test_store.py#StoreTests` |
+| `cadmodel/build.py` `run` | `docs/architecture/prototype-inventory.md#cad-model` | the kernel/build hook (BK-4) and `model.build` (BK-5) | `reference/skills/cad-model/tests/test_runner_parallel.py#BuildJobs`, `reference/skills/cad-model/tests/test_runner_parallel.py#ParallelBuilds`, `reference/skills/cad-model/tests/test_store.py#BuildKeyTests` |
 | `run_cadquery.py`, `run_build123d.py` | `docs/architecture/prototype-inventory.md#cad-model` | the two kernel providers (BK-3) | `reference/skills/cad-model/tests/test_scriptenv.py#ScriptEnvTests` |
 | `cadmodel/agreement.py` | `docs/architecture/prototype-inventory.md#cad-model` | the GLB read-back (BK-4) | `reference/skills/cad-model/tests/test_agreement.py#AgreementTests` |
 | `cadmodel/stepfile.py` | `docs/architecture/prototype-inventory.md#cad-model` | the AP242 writer with its fixed header (BK-4) | `reference/skills/cad-model/tests/test_cad_model.py#KernelChecks.test_ap242_header_and_product_names_read_back` |
@@ -193,7 +193,7 @@ This spec closes no register entry yet; its blocks' tests are still to be writte
 | `cadmodel/safe.py` | `docs/architecture/prototype-inventory.md#cad-model` | the SDK's safe edits (BK-2) | `reference/skills/cad-model/tests/test_safe_edits.py#ProbeChecks` |
 | `cadmodel/fillets.py` | `docs/architecture/prototype-inventory.md#cad-model` | the SDK's fillet rule (BK-2) | `reference/skills/cad-model/tests/test_fillets.py#FilletFallbackTests` |
 
-The plan names each ported case and its new home (`specs/016-build-kernel-interface/plan.md#build-order-and-phases`). No prototype code is copied.
+The plan names each ported case and its new home (`specs/016-build-kernel-interface/plan.md#prototype-oracles`). No prototype code is copied.
 
 ## Non-goals
 

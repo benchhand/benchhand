@@ -984,7 +984,7 @@ None.
 - `motion.play` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.simulate` ([motion-analysis](#motion-analysis), catalogue)
 - `motion.spot_check` ([motion-analysis](#motion-analysis), catalogue)
-- `motion.sweep` ([motion-analysis](#motion-analysis), catalogue): The envelope contract's pending example is a collision/sweep job (contracts/envelope/envelope.tsp#EnvelopeNextAction).
+- `motion.sweep` ([motion-analysis](#motion-analysis), catalogue): The envelope contract's pending example is a collision/sweep job (contracts/envelope/envelope.tsp#Envelope).
 - `part.import_step` ([step-import](#step-import), study)
 - `parts.search` ([standards-parts-data](#standards-parts-data), study)
 - `parts.show` ([standards-parts-data](#standards-parts-data), study)
@@ -1099,7 +1099,7 @@ The prototype's emit.py ENVELOPE.json --sarif exported a stored envelope's findi
 
 Phase 2 lists the annotation set as a record contract addition, and Phase 4 lists the annotation-set contract. (existing)
 
-- Pointers: `docs/architecture/layers.md#where-the-plan-and-the-code-differ`, `docs/design-plan.md#steps-phased`, `docs/design-plan.md#steps-phased`
+- Pointers: `docs/architecture/layers.md#where-the-plan-and-the-code-differ`, `docs/design-plan.md#steps-phased`
 - Blocking: yes. Owner: maintainer. Decision needed: Which phase publishes the annotation-set contract, Phase 2 or Phase 4, with the plan and layers.md made to agree.
 - Cited by: [annotation-set](#annotation-set), [documentation-set](#documentation-set)
 
@@ -1123,7 +1123,7 @@ The shipped guideline sets become a package asset when the guideline catalog is 
 
 Where a project's and a provider's rules bundle lives, and how a scope is declared; Phase 2 picks. (existing)
 
-- Pointers: `docs/adr/0020-cel-rule-pipeline.md#open-items`, `docs/adr/0020-cel-rule-pipeline.md#open-items`
+- Pointers: `docs/adr/0020-cel-rule-pipeline.md#open-items`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [cel-rule-pipeline](#cel-rule-pipeline), `benchhand rules compile`
 
@@ -1174,7 +1174,7 @@ The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the
 Settled questions whose old wording is still in a page. The fix belongs in that page.
 
 - `docs/contract/envelope.md#long-calls` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md#11-adaptive-interaction-layer-d8`, `docs/adr/0018-baseline-and-no-forms.md#decision`, `docs/adr/0018-baseline-and-no-forms.md#consequences`, `docs/architecture/data-flow.md#legend`.
-- `docs/architecture/data-flow.md#legend` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md#functional-requirements`, `specs/009-cli-setup-doctor/spec.md#functional-requirements`.
+- `docs/architecture/data-flow.md#legend` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md#functional-requirements`.
 
 ## Capability details
 
@@ -1206,7 +1206,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [contracts-pipeline](#contracts-pipeline)
 - ADRs: ADR-0017
-- Evidence: `packages/benchhand-contracts/src/benchhand_contracts/validation.py#QUOTE_MAX_CHARS`
+- Evidence: `packages/benchhand-contracts/src/benchhand_contracts/validation.py#violations`
 - Prototype: `skills/cad-record/scripts/schema_registry.py`
 
 ### provider-protocol-contract
@@ -1250,7 +1250,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/store.py#_row_violations`, `packages/benchhand-core/src/benchhand_core/record/documents.py`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/store.py#read_record`, `packages/benchhand-core/src/benchhand_core/record/store.py#save_record`, `packages/benchhand-core/src/benchhand_core/record/documents.py`
 - Prototype: `skills/cad-record/layout.json`, `skills/cad-record/scripts/yaml_loader.py`
 
 ### record-validate
@@ -1282,7 +1282,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand record migrate`
 - Depends on: [record-store](#record-store), [record-validate](#record-validate)
 - ADRs: ADR-0015, ADR-0017
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py#_validate_copy`, `packages/benchhand/src/benchhand/cli/app.py#record_migrate`, `packages/benchhand/src/benchhand/flags.py#RECORD_MIGRATION`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/migrate/service.py#migrate`, `packages/benchhand/src/benchhand/cli/app.py#record_migrate`, `packages/benchhand/src/benchhand/flags.py#RECORD_MIGRATION`
 - Note: The code exists behind the record-migration feature flag, off by default (owner 2026-11-27: no migration offered at first release). The evidence reader's in-memory upgrade of sealed v2 snapshots uses the same rules and is not behind the flag.
 
 ### evidence-assessment
@@ -1297,7 +1297,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017, ADR-0019
-- Evidence: `packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#_disposition`, `packages/benchhand-core/src/benchhand_core/record/evidence/reader.py#_upgraded_packet`
+- Evidence: `packages/benchhand-core/src/benchhand_core/record/evidence/assess.py#assess`, `packages/benchhand-core/src/benchhand_core/record/evidence/reader.py#read_built_version`
 - Note: Left out: the stage and selection gates (Phase 2), release policy, stamped packets and version acceptance (Phase 4), and producer orchestration, which goes to check-orchestration (reference-map entry skills/cad-record/scripts/evidence.py). The owner decided on 2026-11-28 that a freeze requires evidence_sha256 and is refused when the assessment refuses (docs/specs/flow-engine.md REQ-24, docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest).
 - Prototype: `skills/cad-record/scripts/evidence.py`, `skills/cad-record/scripts/evidence_paths.py`, `skills/cad-record/scripts/check_packet.py`, `skills/cad-record/scripts/guidelines.py`, `skills/cad-record/scripts/manufacturing_intent.py`, `skills/cad-record/assets/manufacturing/`, `skills/cad-model/scripts/cadmodel/record.py`
 - Open questions: [guideline-asset](#guideline-asset)
@@ -1314,7 +1314,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
-- Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py#JOB_ID_LENGTH`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
+- Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py#JobService`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
 - Note: The scoped run claims and the stray-run report of the prototype's process_lifecycle.py are left to Phase 4, with the tools that run those jobs. Jobs end with the session, and a client that disconnects while the server is still up can still fetch a job's result; the owner decided this on 2026-11-27 (Q2, docs/design/edit-loop-performance.md#decisions). ADR-0023 replaces the per-job JSON store with in-memory jobs and the jobs table of the state database, which job-journal builds.
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
 
@@ -2711,6 +2711,6 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [units-model](#units-model), [record-store](#record-store)
 - ADRs: ADR-0017
-- Evidence: `contracts/record/part.tsp#Part`, `contracts/record/part.tsp#Part`
+- Evidence: `contracts/record/part.tsp#Part`, `contracts/record/part.tsp#parameter_spec`
 - Note: Decision bead bhn-hdy4. Spec 002 adds the CEL rules across parameters beside the map (ledger 005-M12), spec 29 compares a script's PARAMS with the record's defaults, and spec 36 writes the parameters file (ledger 005-M13).
 - Source: plan: `specs/005-record-model-extensions/plan.md#build-order-and-phases`

@@ -126,7 +126,7 @@ The prototype had no MCP server. Its command-line and output-budget tests are or
 | Prototype | Replaced by | Oracle tests |
 |---|---|---|
 | the skill scripts' command-line surface | the tools of the `mcp` view | `reference/skills/cad-model/tests/test_cli_surface.py#CliSurfaceTests` |
-| the skill scripts' output budget | spec 008's bound on the envelope | `reference/skills/cad-model/tests/test_output_budget.py#MeasuredTests` |
+| the skill scripts' output budget | spec 008's bound on the envelope | `reference/skills/cad-model/tests/test_output_budget.py#LampArmTests` |
 
 ## Non-goals
 

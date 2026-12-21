@@ -165,12 +165,12 @@ IR-084 is the plan's `c7q.3` (`docs/design-plan.md#steps-phased`).
 
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
-| `decision_records.py` `write_decision` | `docs/architecture/prototype-inventory.md#cad-record` | the decision writer (AP-1) | `reference/skills/cad-record/tests/test_decision_records.py#WriteTests.test_the_first_record_is_numbered_one_and_named_after_its_title` |
-| `decision_records.py` `regenerate_index` | `docs/architecture/prototype-inventory.md#cad-record` | the writer's index | `reference/skills/cad-record/tests/test_decision_records.py#IndexTests.test_writing_regenerates_an_index_listing_every_record_by_number` |
-| `decision_records.py` `parse_record`, `read_decisions` | `docs/architecture/prototype-inventory.md#cad-record` | the record store's decision reader, on `main` | `reference/skills/cad-record/tests/test_decision_records.py#ReadTests.test_a_written_record_reads_back_equal_to_its_input` |
+| `decision_records.py` `write_decision` | `docs/architecture/prototype-inventory.md#cad-record` | the decision writer (AP-1) | `reference/skills/cad-record/tests/test_decision_records.py#WriteTests` |
+| `decision_records.py` `regenerate_index` | `docs/architecture/prototype-inventory.md#cad-record` | the writer's index | `reference/skills/cad-record/tests/test_decision_records.py#IndexTests` |
+| `decision_records.py` `parse_record`, `read_decisions` | `docs/architecture/prototype-inventory.md#cad-record` | the record store's decision reader, on `main` | `reference/skills/cad-record/tests/test_decision_records.py#ReadTests` |
 | `validate.py` `approval_problem`, `decision_approves` | `docs/architecture/prototype-inventory.md#cad-record` | validate's decision rules, and AP-2 | `reference/skills/cad-record/tests/test_validate.py#ValidateProject.test_a_decision_the_reader_refuses_never_approves_and_names_why`, `reference/skills/cad-record/tests/test_validate.py#ValidateProject.test_a_provisional_decision_never_opens_an_engineering_change` |
 
-The prototype writes MADR 4.0.0 files with a `gate: {from, to}` key. Record version 3 has `kind: gate` instead, and migrate maps the old files (`docs/contract/record-migration.md#decided-defaults`). The blocks port the oracle cases against the version 3 shape.
+The prototype writes MADR 4.0.0 files with a `gate: {from, to}` key. Record version 3 has `kind: gate` instead, and migrate maps the old files (`docs/contract/record-migration.md#decision-record-format`). The blocks port the oracle cases against the version 3 shape.
 
 ## Non-goals
 

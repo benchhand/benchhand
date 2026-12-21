@@ -179,12 +179,12 @@ A contract change here that renames or restructures a prototype field needs a mi
 
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
-| `validate.py` `read_csv` | `docs/architecture/prototype-inventory.md#cad-record` | header-name reading (RV-1) | `reference/skills/cad-record/tests/test_validate.py#ValidateProject.test_requires_verification_row_for_each_requirement_at_release` |
+| `validate.py` `read_csv` | `docs/architecture/prototype-inventory.md#cad-record` | header-name reading (RV-1) | `packages/benchhand-core/tests/record/test_record_validate.py#test_shuffled_columns_and_a_byte_order_mark_read_every_row_and_a_missing_column_is_one_named_finding` |
 | `validate.py` `check_design_rules` | `docs/architecture/prototype-inventory.md#cad-record` | `record/rules/interfaces.py` (RV-4, RV-7, RV-8, RV-9) | `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_the_lamp_example_is_clean_at_parts` |
 | `design_rules.py` `clearance_margins` | `docs/architecture/prototype-inventory.md#cad-record` | RV-8, RV-10 | `reference/skills/cad-record/tests/test_design_rules.py#ClearanceMargin.test_the_global_default_is_a_tenth_of_a_millimetre` |
 | `design_rules.py` `torque_path_findings` | `docs/architecture/prototype-inventory.md#cad-record` | RV-4, RV-5 | `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_an_undeclared_revolute_and_the_fixed_joints_on_its_child_are_reported_in_one_run` |
 | `design_rules.py` `axial_retainer_findings` | `docs/architecture/prototype-inventory.md#cad-record` | RV-7 | `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_fit_without_an_axial_retainer_is_an_error_from_parts_on` |
-| `design_rules.py` `visibility_findings` | `docs/architecture/prototype-inventory.md#cad-record` | RV-9 | `reference/skills/cad-record/tests/test_design_rules.py#VisibilityBindings.test_bindings_resolve_and_carry_their_defaults` |
+| `design_rules.py` `visibility_findings` | `docs/architecture/prototype-inventory.md#cad-record` | RV-9 | `reference/skills/cad-record/tests/test_design_rules.py#VisibilityBindings` |
 
 The reference map leaves `check_motion_cases` and `check_release_readiness` for the Phase 4 motion and release tools (`docs/architecture/reference-map.yaml#skills/cad-record/scripts/validate.py`). They stay out of this spec.
 
@@ -234,7 +234,7 @@ Size M. No dependencies.
 
 **Scope.** Port `torque_path_findings` into `record/rules/interfaces.py`, with its findings, as the oracle tests define them.
 
-**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_an_undeclared_revolute_and_the_fixed_joints_on_its_child_are_reported_in_one_run`, ported against synthetic records. The migrate reference test still passes (REQ-7).
+**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_an_undeclared_revolute_and_the_fixed_joints_on_its_child_are_reported_in_one_run`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_the_engine_crank_reports_its_web_and_flywheel_on_the_first_run`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_an_uncoupled_drive_shaft_flags_every_undeclared_fixed_joint_on_it`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_transmitting_fixed_joint_names_its_torque_path`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_torque_and_retainer_decisions_exist`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_revolute_declared_transmitted_starts_a_drive_train`, ported against synthetic records. The migrate reference test still passes (REQ-7).
 
 ### RV-7: Axial retainers from design_rules.py
 
@@ -242,7 +242,7 @@ Size M. No dependencies.
 
 **Scope.** Port `axial_retainer_findings` into `record/rules/interfaces.py`.
 
-**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_the_lamp_example_is_clean_at_parts`, ported against synthetic records. The migrate reference test still passes (REQ-7).
+**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_the_lamp_example_is_clean_at_parts`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_fit_without_an_axial_retainer_is_an_error_from_parts_on`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_running_fit_needs_no_axial_retainer`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_clearance_fit_cannot_be_held_by_its_own_press_fit`, `reference/skills/cad-record/tests/test_design_rules.py#Retention.test_a_hardware_retainer_names_modelled_occurrences`, ported against synthetic records. The migrate reference test still passes (REQ-7).
 
 ### RV-8: Clearance margins from design_rules.py
 
@@ -250,7 +250,7 @@ Size S. No dependencies.
 
 **Scope.** Port `clearance_margins`, with the product default and the interface override, into `record/rules/interfaces.py`.
 
-**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py#ClearanceMargin.test_the_global_default_is_a_tenth_of_a_millimetre` and `reference/skills/cad-record/tests/test_design_rules.py#SchemaDefaults.test_the_clearance_margin_default_is_the_one_the_rules_apply`, ported against synthetic records. The migrate reference test still passes (REQ-7).
+**Acceptance.** The cases of `reference/skills/cad-record/tests/test_design_rules.py#ClearanceMargin.test_the_global_default_is_a_tenth_of_a_millimetre`, `reference/skills/cad-record/tests/test_design_rules.py#ClearanceMargin.test_an_interface_override_beats_the_product_margin`, `reference/skills/cad-record/tests/test_design_rules.py#ClearanceMargin.test_malformed_margins_raise_instead_of_defaulting`, and `reference/skills/cad-record/tests/test_design_rules.py#SchemaDefaults.test_the_clearance_margin_default_is_the_one_the_rules_apply`, ported against synthetic records. The migrate reference test still passes (REQ-7).
 
 ### RV-9: Visibility bindings from design_rules.py
 

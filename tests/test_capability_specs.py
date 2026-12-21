@@ -590,6 +590,22 @@ def test_a_malformed_fragment_is_a_problem_on_its_line_beside_a_valid_source(rep
     assert problems == [f"{SPECS_DIR}/engine.md:{line}: {span}: an anchor is letters, digits, `-` and `_`"]
 
 
+def test_an_empty_symbol_fragment_is_a_problem_beside_a_valid_source(repo: Repo) -> None:
+    (repo.root / "docs").mkdir(parents=True, exist_ok=True)
+    (repo.root / "docs/gate.py").write_text("class Gate: ...\n", encoding="utf-8")
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#one`, `docs/gate.py#`."
+    assert any("docs/gate.py#: a symbol is letters" in problem for problem in repo.check())
+
+
+@pytest.mark.parametrize(("exists", "problem"), [(True, False), (False, True)])
+def test_a_whole_file_oracle_path_under_reference_must_exist(repo: Repo, exists: bool, problem: bool) -> None:
+    if exists:
+        (repo.root / "reference/tests").mkdir(parents=True)
+        (repo.root / "reference/tests/test_oracle.py").write_text("", encoding="utf-8")
+    repo.bodies["engine"].append("Oracle: `reference/tests/test_oracle.py`.")
+    assert any("no file reference/tests/test_oracle.py" in found for found in repo.check()) is problem
+
+
 def test_a_requirement_whose_only_source_is_an_unresolved_anchor_cites_no_source(repo: Repo) -> None:
     repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decision`."
     assert any("REQ-1 cites no source" in problem for problem in repo.check())

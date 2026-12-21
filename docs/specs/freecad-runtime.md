@@ -118,7 +118,7 @@ RULE-05 (UNKNOWN is never a pass) governs REQ-5 and REQ-15, RULE-08 (malformed i
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
 | `freecad_lookup.py` | `docs/architecture/prototype-inventory.md#cad-analysis` | the lookup and the locator (FC-2) | `reference/skills/cad-flow/tests/test_preflight.py#CadToolLookupTests` |
-| `freecad_runtime.py` | `docs/architecture/prototype-inventory.md#cad-drawings` | the lookup, the job runner and the template listing (FC-2, FC-5, FC-6) | `reference/skills/cad-flow/tests/test_preflight.py#CadToolLookupTests`, `reference/skills/cad-motion/tests/test_freecad_assembly.py#FreecadResultLifecycleTests` |
+| `freecad_runtime.py` | `docs/architecture/prototype-inventory.md#cad-drawings` | the lookup, the job runner and the template listing (FC-2, FC-5, FC-6) | `reference/skills/cad-flow/tests/test_preflight.py#CadToolLookupTests`, `reference/skills/cad-flow/tests/test_preflight.py#FEASolverCheckTests.test_templates_listed_inside_freecad_pass_after_its_mount_is_gone`, `reference/skills/cad-motion/tests/test_freecad_assembly.py#FreecadResultLifecycleTests` |
 
 Research R11 of the Spec Kit spec maps each ported prototype case to a new test name and lists the cases that aren't ported, with their reasons: the setup cases that stop on a missing FreeCAD, the environment cleaner and the drawings spec's golden case. An unmerged local branch holds the version-list contracts, the lookup, the download and the compatibility probe with tests. FC-1 to FC-3 rebase and keep what matches this page, and leave out its ownership and ancestor checks and its custom extractor, which ADR-0026 supersedes.
 

@@ -9,16 +9,21 @@ The name is a code symbol (`Class.method`, a constant, a TypeSpec model), or, in
 path that keys the entry (`IR-044`, `skills/cad-record/scripts/emit.py`). How it resolves depends on the file:
 
 - Python: the standard-library `ast` parses the file and each part of the name must nest in the one before, so
-  `ReadTests.test_x` fails when `test_x` belongs to another class.
-- YAML and JSON: the whole name, dots included, appears as one value.
+  `ReadTests.test_x` fails when `test_x` belongs to another class. A file that does not parse names nothing.
+- YAML and JSON: the file is parsed, and the whole name, dots included, is one entire scalar or key of it, so
+  a word inside a longer note does not count.
 - Any other code file (TypeSpec, TOML): the last part appears as a whole word. The file is not parsed."""
 
 from __future__ import annotations
 
 import ast
+import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 _DATA_SUFFIXES = {".yaml", ".yml", ".json"}
 _Scope = ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -31,11 +36,32 @@ def names_symbol(path: Path, name: str) -> bool:
         try:
             tree = ast.parse(text)
         except SyntaxError:
-            return _last_part_is_word(text, name)
+            return False
         return _nests(tree, name.split("."))
     if path.suffix in _DATA_SUFFIXES:
-        return re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w/-]|\.\w)", text) is not None
+        return _names_scalar(path, text, name)
     return _last_part_is_word(text, name)
+
+
+def _names_scalar(path: Path, text: str, name: str) -> bool:
+    """Whether ``name`` is an entire scalar or mapping key of the parsed YAML or JSON file; an unparsable file names nothing."""
+    try:
+        document = json.loads(text) if path.suffix == ".json" else yaml.safe_load(text)
+    except (ValueError, yaml.YAMLError):
+        return False
+    return name in _scalars(document)
+
+
+def _scalars(node: Any) -> Iterator[str]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield str(key)
+            yield from _scalars(value)
+    elif isinstance(node, list):
+        for item in node:
+            yield from _scalars(item)
+    elif node is not None:
+        yield str(node)
 
 
 def _last_part_is_word(text: str, name: str) -> bool:

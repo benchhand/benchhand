@@ -35,9 +35,11 @@ _SYMBOL_POINTER = re.compile(
     r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(?!md#)[A-Za-z]+)#(?P<anchor>[A-Za-z0-9_][A-Za-z0-9_./-]*)$"
 )
 """A pointer to a symbol of a file that is not Markdown: `path.py#Class.method` (see `file_symbols`)."""
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z]+#[A-Za-z0-9_]")
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z]+#(?:[A-Za-z0-9_]|$)")
 """A span that reads as a pointer, a path then a colon and a digit, a Markdown path then `#` (whatever follows),
-or a path with another extension then `#` and a symbol, whether or not it is a well-formed one."""
+or a path with another extension then `#` and a symbol or nothing, whether or not it is a well-formed one."""
+_ORACLE_PATH = re.compile(r"^reference/[A-Za-z0-9_./-]+\.[A-Za-z]+$")
+"""A whole-file citation of a prototype oracle: a literal path under `reference/`, with no `#`."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -383,6 +385,8 @@ def _deferrals(specs: list[Spec]) -> Iterator[str]:
 
 def pointer_problem(repo_root: Path, span: str) -> str | None:
     """Why `span`, when it reads as a pointer, doesn't resolve; None when it does or doesn't read as one."""
+    if _ORACLE_PATH.match(span):
+        return None if (repo_root / span).is_file() else f"{span}: no file {span}"
     if not _CITATION_SHAPED.match(span):
         return None
     if span.startswith(("/", "~")):
