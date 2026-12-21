@@ -9,12 +9,15 @@ climbs out of them refused, and a FIFO or a folder refused without blocking."""
 from __future__ import annotations
 
 import dataclasses
+import errno
 import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
+from benchhand_core.middleware import containment
 from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
@@ -250,6 +253,20 @@ def test_a_fifo_with_no_writer_is_refused_without_blocking(roots: dict[str, Path
     assert done.stdout.strip() == PROVENANCE_INPUT_OUTSIDE_ROOTS
 
 
+def test_the_handle_reads_the_file_it_opened_after_an_ordinary_replacement(
+    roots: dict[str, Path], context: CallContext
+) -> None:
+    part = roots["project"] / "part.yaml"
+    part.write_bytes(b"opened")
+
+    contained = open_contained("part.yaml", context)
+    with contained.handle as handle:
+        replacement = roots["project"] / "replacement"
+        replacement.write_bytes(b"replaced")
+        replacement.replace(part)
+        assert handle.read() == b"opened"
+
+
 def test_a_relative_path_through_a_link_into_another_root_is_named_by_that_root(
     roots: dict[str, Path], context: CallContext
 ) -> None:
@@ -257,6 +274,61 @@ def test_a_relative_path_through_a_link_into_another_root_is_named_by_that_root(
     (roots["project"] / "config").symlink_to(roots["user"])
 
     assert opened("config/settings.toml", context) == (NamedRoot.user_config, "settings.toml", b"user")
+
+
+def _is_closed(fd: int) -> bool:
+    try:
+        os.fstat(fd)
+    except OSError as error:
+        return error.errno == errno.EBADF
+    return False
+
+
+def test_a_failed_file_object_before_it_takes_the_descriptor_closes_it(
+    roots: dict[str, Path], context: CallContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (roots["project"] / "a.md").write_bytes(b"a")
+    offered: list[int] = []
+
+    def refuse(fd: int, *arguments: Any, **keywords: Any) -> Any:
+        offered.append(fd)
+        raise OSError(errno.ENOMEM, "no file object")
+
+    monkeypatch.setattr(containment, "FileIO", refuse)
+    with pytest.raises(OSError, match="no file object"):
+        open_contained("a.md", context)
+
+    assert len(offered) == 1
+    assert _is_closed(offered[0])
+
+
+def test_a_failure_after_the_file_object_owns_the_descriptor_closes_it_once(
+    roots: dict[str, Path], context: CallContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (roots["project"] / "a.md").write_bytes(b"a")
+    real_close = os.close
+    closed: list[int] = []
+    owned: list[int] = []
+    raws: list[Any] = []
+
+    def refuse_buffer(raw: Any) -> Any:
+        owned.append(raw.fileno())
+        raws.append(raw)
+        raise OSError(errno.ENOMEM, "no buffer")
+
+    def spy_close(fd: int) -> None:
+        closed.append(fd)
+        real_close(fd)
+
+    monkeypatch.setattr(containment, "BufferedReader", refuse_buffer)
+    monkeypatch.setattr(os, "close", spy_close)
+    with pytest.raises(OSError, match="no buffer"):
+        open_contained("a.md", context)
+
+    assert len(owned) == 1
+    assert raws[0].closed
+    assert _is_closed(owned[0])
+    assert owned[0] not in closed, "closed a descriptor its file object owns"
 
 
 def test_a_folder_is_refused(roots: dict[str, Path], context: CallContext) -> None:
