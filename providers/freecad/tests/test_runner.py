@@ -933,6 +933,69 @@ def test_end_jobs_names_a_folder_its_calls_finish_is_still_removing(
     assert list(scratch_in.iterdir()) == []
 
 
+def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The check that a folder is still there is bounded by the exit's deadline too: a lookup that stalls on the
+    filesystem, as the removal checks that its folder is gone, doesn't hold ``end_jobs`` past it, and the folder it couldn't confirm
+    gone is named as left."""
+    probing, release = threading.Event(), threading.Event()
+    lexists = os.path.lexists
+    folder = tmp_path / "a"
+    folder.mkdir()
+
+    def stalls(path: Any) -> bool:
+        if str(path) == str(folder):
+            probing.set()
+            release.wait(3)
+        return lexists(path)
+
+    monkeypatch.setattr(os.path, "lexists", stalls)
+    jobs = runner._Jobs()
+    jobs._running.append(cast(runner._Job, _Killed(folder)))
+    began = time.monotonic()
+    try:
+        jobs.end_all()
+        took = time.monotonic() - began
+    finally:
+        release.set()
+
+    assert probing.is_set()
+    assert took < KIT_EXIT_SECONDS
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
+
+
+def test_end_jobs_omits_a_folder_its_calls_finish_removed_but_has_not_yet_settled(
+    scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A call's finish whose removal is done, but which hasn't yet said so, is parked: the exit waits for it until
+    its deadline, sees the folder gone and names nothing."""
+    removed, release = threading.Event(), threading.Event()
+    remove = runner.remove_scratch
+
+    def parks_after(folder: Path) -> bool:
+        gone = remove(folder)
+        removed.set()
+        release.wait(30)
+        return gone
+
+    jobs = runner._Jobs()
+    _, job = jobs.start("cad-app/drawing", SLEEPS, params_in(scratch_in))
+    monkeypatch.setattr(runner, "remove_scratch", parks_after)
+    finishing = threading.Thread(target=jobs.finish, args=(job,), daemon=True)
+    finishing.start()
+    assert removed.wait(30)
+    began = time.monotonic()
+    jobs.end_all()
+    took = time.monotonic() - began
+    release.set()
+    finishing.join(30)
+
+    assert took < KIT_EXIT_SECONDS
+    assert capsys.readouterr().err == ""
+    assert list(scratch_in.iterdir()) == []
+
+
 def test_end_jobs_names_a_folder_a_finished_call_failed_to_remove(
     scratch_in: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -987,13 +1050,24 @@ def _hook_thread(request_id: int) -> threading.Thread:
 
 
 def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
-    jobs_of: Callable[[str], Path], scratch_in: Path, tmp_path: Path
+    jobs_of: Callable[[str], Path], scratch_in: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """On the wire: the runner has read a job's valid PASS result and is stopping the job when ``exit`` comes without
-    ``shutdown``. ``end_jobs`` kills the job, and the call answers while the at-exit functions run; the provider
-    writes no reply to it after the exit transition, so the host fails it with ``provider-exited`` (spec 010 FR-023),
-    and no scratch folder is left."""
+    """On the wire: the runner has read a job's valid PASS result when ``exit`` comes without ``shutdown``. The hook
+    is parked just after that read and released only once the provider's exit transition is made, and the at-exit
+    functions have run, so no timer decides the order. ``end_jobs`` kills the job, and the call then answers; the
+    provider writes no reply to it after the exit transition, so the host fails it with ``provider-exited`` (spec 010
+    FR-023), and no scratch folder is left."""
     script = jobs_of(PUBLISHES)
+    parked, resume = threading.Event(), threading.Event()
+    await_result = runner.await_result
+
+    def parks_after_read(*args: Any, **kwargs: Any) -> Any:
+        found = await_result(*args, **kwargs)
+        parked.set()
+        assert resume.wait(30), "the hook was never released"
+        return found
+
+    monkeypatch.setattr(runner, "await_result", parks_after_read)
     (tmp_path / "code").mkdir()
     provider = Provider("freecad-exit", "0", code_roots=[tmp_path / "code"])
 
@@ -1026,20 +1100,18 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
                 },
             ),
         )
-        stopped = Path(params.out_dir) / "stopped"
-        deadline = time.monotonic() + 30
-        while not stopped.exists() and time.monotonic() < deadline:
-            time.sleep(0.01)
-        assert stopped.exists(), "the runner never stopped the job"
+        assert parked.wait(30), "the runner never read the job's result"
         hook = _hook_thread(2)
         os.write(in_write, _wire({"jsonrpc": "2.0", "method": "exit"}))
         serving.join(30)
         assert not serving.is_alive()
         provider._run_at_exit()
+        resume.set()
         hook.join(30)
         assert not hook.is_alive()
         assert provider._writer is not None and provider._writer.stop(30)
     finally:
+        resume.set()
         for stream in (stdin, stdout):
             stream.close()
         os.close(in_write)

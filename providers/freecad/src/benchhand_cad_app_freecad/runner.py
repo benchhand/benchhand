@@ -127,6 +127,9 @@ which folders it leaves before the provider exits without it."""
 REMOVE_SECONDS = 0.25
 """The last part of ``EXIT_SECONDS``, kept for the removals: the reaps don't wait into it, so a watchdog that isn't
 reaped in time doesn't keep every scratch folder."""
+PROBE_SECONDS = 0.1
+"""The last part of ``EXIT_SECONDS`` that the wait for a pending removal leaves for the check that its folder is gone,
+which is still on the cleanup thread, so the exit's join doesn't end first."""
 SCRATCH_PREFIX = "benchhand-freecad-job-"
 SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
@@ -494,7 +497,8 @@ class _Jobs:
     outright, and the exit names the folder as left.
 
     A call's finish registers its folder as pending too, while it removes the folder without the lock, and leaves it
-    registered when the removal fails, so the exit names a folder a finished call left."""
+    registered when the removal fails, so the exit names a folder a finished call left. A start that fails drops its
+    registration even when it can't remove its folder, so the exit doesn't name that one."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -572,12 +576,7 @@ class _Jobs:
             job.kill()
         for job in running:
             job.reap(deadline - REMOVE_SECONDS)
-        left = _remove_until([job.folder for job in running], deadline)
-        left += [
-            folder
-            for folder, settled in pending.items()
-            if not settled.wait(_left(deadline)) or os.path.lexists(folder)
-        ]
+        left = _settle_until([job.folder for job in running], pending, deadline)
         if left:
             print(
                 f"benchhand-freecad: scratch folders left at exit: {', '.join(map(str, left))}",
@@ -588,25 +587,33 @@ class _Jobs:
 _JOBS = _Jobs()
 
 
-def _remove_until(folders: list[Path], deadline: float) -> list[Path]:
-    """Remove ``folders`` in turn, on a thread of its own, none starting at or past ``deadline``
-    (``time.monotonic``), and return those not removed by then. A removal that outlasts the deadline goes on until
-    the provider exits, but its folder is named as left. A folder already gone, such as one its call's finish
-    removed meanwhile, isn't."""
-    removed: list[Path] = []
+def _settle_until(running: list[Path], pending: dict[Path, threading.Event], deadline: float) -> list[Path]:
+    """Remove the folders of ``running`` jobs and wait for the ``pending`` ones' own removals, all on a thread of
+    its own, and return the folders not confirmed gone by ``deadline`` (``time.monotonic``). Every probe of the
+    filesystem is on that thread, so a stalled one holds the exit no longer than ``deadline``: a folder it hasn't
+    confirmed by then is named as left. A running folder is removed unless its turn comes at or past ``deadline``,
+    and a pending one is waited for until ``PROBE_SECONDS`` before it; either is confirmed gone when it no longer exists, so a folder its
+    call's finish removed meanwhile, even one whose finish hasn't yet said so, isn't named."""
+    confirmed: list[Path] = []
 
-    def remove() -> None:
-        for folder in folders:
-            if time.monotonic() >= deadline:
-                return
-            if remove_scratch(folder):
-                removed.append(folder)
+    def settle() -> None:
+        for folder in running:
+            if time.monotonic() < deadline:
+                gone = remove_scratch(folder)
+            else:
+                gone = not os.path.lexists(folder)
+            if gone:
+                confirmed.append(folder)
+        for folder, settled in pending.items():
+            settled.wait(_left(deadline - PROBE_SECONDS))
+            if not os.path.lexists(folder):
+                confirmed.append(folder)
 
-    worker = threading.Thread(target=remove, name="freecad-job-cleanup", daemon=True)
+    worker = threading.Thread(target=settle, name="freecad-job-cleanup", daemon=True)
     worker.start()
     worker.join(_left(deadline))
-    done = set(removed)
-    return [folder for folder in folders if folder not in done and os.path.lexists(folder)]
+    done = set(confirmed)  # the worker may go on, but only appends: a copy of the list is safe
+    return [folder for folder in [*running, *pending] if folder not in done]
 
 
 def _write_spec(folder: Path, hook: str, params: HookParamsBase) -> JobSpec:

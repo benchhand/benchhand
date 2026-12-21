@@ -194,7 +194,8 @@ class Provider:
         self._exiting = False
         """Set once the provider begins to exit, at ``exit``, end of input or a framing error. No frame is queued
         from then on: a hook that answers while the at-exit functions run sends nothing, and the host fails its
-        request with ``provider-exited`` (spec 010 FR-023). Frames queued before then are still written."""
+        request with ``provider-exited`` (spec 010 FR-023). Frames queued before then remain eligible to be written; the
+        exit doesn't wait to drain them."""
         self._writer: _Writer | None = None
         self._dropped_methods: set[str] = set()
         self._at_exit: list[Callable[[], None]] = []
