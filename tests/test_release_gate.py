@@ -280,7 +280,7 @@ SIGNED = """
 candidate = "rc/v0.3.0-rc.1"
 approver = "sjors"
 date = 2026-12-10
-evidence = ["https://github.com/benchhand/benchhand-next/issues/1"]
+evidence = ["https://github.com/benchhand/benchhand/issues/1"]
 """
 
 TWO = config(

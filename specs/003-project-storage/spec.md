@@ -551,6 +551,11 @@ seal the same label, merge them, and validate.
   part names. It MUST NOT remove an unreferenced object younger than 24 hours. It MUST work from the
   manifests, not from the object index alone, so this holds with the state database unavailable. (Source:
   ADR-0023 Decision 5 (`objects_index` is derivable), IR-202, plan-review S3, analyze check S3 and ADR-0026.)
+  _Note, 2026-12-21 (lead decision, reversible): ADR-0026 removed the pins, not the link-count guard. Collection
+  still keeps an object whose link count isn't 1, as a safety net that errs on the side of keeping: a bundle's
+  hard link, a staging folder's link or a copy in progress holds the object even when no manifest names it
+  yet. The guard adds no requirement beyond the three above; `storage/collection.py` and
+  `docs/contract/storage.md` apply it._
 - **FR-036**: The object store MUST belong to one project and sit inside it, so that copying the project
   folder copies every object. (Source: ADR-0023 Decision 8.)
 - **FR-037**: A freeze or a release MUST be refused while a cited artifact's bytes are absent, and the refusal
@@ -672,20 +677,31 @@ seal the same label, merge them, and validate.
     else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its
     collision check read, as they decide its refusal.
 
-  Three inputs of `version.seal` are not left out by this note, and are not yet stamped. They are named here so
-  that the stamp isn't read as covering them, and a follow-up the lead files closes each:
-  - the `build.json` of each staged build other than the one sealed. Reading them selects the candidate, and
-    they decide which entry wins when two builds list the same kind and subject (`not_carried` itself is sorted
-    by key). They also give the cleanup fields `staging_removed` and `staging_retained_bytes` that the envelope
-    reports on success. They don't enter the published bundle, but they are inputs of those envelope summaries.
-    (The staged result manifests of those builds are stamped, as the listing read them.)
-  - the managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to
-    restore. They decide `managed_files_restored` in the success envelope. They aren't in the published bundle,
-    and no report names them.
+  `version.seal` stamps these inputs by the sha256 of the raw bytes it read, while each file stands. It names each
+  file by the path that file resolves to inside the project, where the seal read it:
+  - the `build.json` of each completed staged build that a listing reads. The listings select the candidate,
+    choose which entry wins when two builds list the same kind and subject, and give the cleanup fields
+    `staging_removed` and `staging_retained_bytes`. The order of `not_carried` is by key. The carry-forward
+    listing names only the builds other than the sealed one. The seal's choice and its read of the sealed build's
+    outputs name that one;
+  - the managed files (`.gitignore` and `.gitattributes`) that the seal compares to choose which of them to
+    restore. They decide `managed_files_restored`;
+  - both kinds of input as recovery's plan read them, reported before recovery acts. So a seal that only
+    completes an interrupted one stamps what decided its cleanup and its restore;
+  - the `build.json` that the estimate read to choose between an answer in the call and a job. The call's own
+    answer stamps it, a `pending` answer included.
+
+  A managed file that is absent or not a regular file gives no bytes. A read of a managed file that exceeds the
+  length of its content gives no complete bytes. The seal stamps neither, and restores both.
+
+  One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
+  stamp isn't read as covering it, and a follow-up the lead files closes it:
   - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's
     writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
-    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it,
-    because the reports name files read and a row is not one.
+    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it: its
+    inputs name files by path and the sha256 of their bytes (spec 011, FR-049), and a row is not a file. The state
+    database can also lie outside every root (FR-042). Stamping it needs an input kind in spec 011's stamp that
+    isn't a file.
 - **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
   `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
   constitution V; RULE-08.)
