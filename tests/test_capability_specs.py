@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
-from capability_specs.checks import joined_issues, pointer_problem
+from capability_specs.checks import joined_issues
 from capability_specs.cli import REPO_ROOT, run
 from capability_specs.render import waves
 from capability_specs.specs import (
@@ -32,6 +32,8 @@ from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 POINTED = "docs/plan.md"
 """A five-line file the fixture's requirements point into. Its headings are `one` and `Gate decisions`; the
 third heading-like line is in a code fence."""
+CODE_FILE = "pkg/gate.py"
+"""A file that is not Markdown, which a requirement points into by symbol."""
 
 Spec = dict[str, Any]
 
@@ -145,7 +147,7 @@ BODIES = {
     "engine": [
         "# The engine",
         "## Requirements",
-        "- **REQ-1.** The flow loads. Source: `docs/plan.md:2`.",
+        "- **REQ-1.** The flow loads. Source: `docs/plan.md#one`.",
         "- **REQ-2.** A gate holds",
         "  until the user answers (IR-001).",
         "## Blocks",
@@ -155,7 +157,7 @@ BODIES = {
         "",
         "### EN-2: Gates",
         "",
-        "**Scope.** Gates, `docs/plan.md:1-5`. **Acceptance.** A gate test.",
+        "**Scope.** Gates, `docs/plan.md#one`. **Acceptance.** A gate test.",
     ],
     "decisions": [
         "# Decisions",
@@ -193,6 +195,8 @@ class Repo:
         (self.root / POINTED).write_text(
             "# one\n## Gate decisions\n```\n# Not a heading\n```\n", encoding="utf-8"
         )
+        (self.root / CODE_FILE).parent.mkdir(parents=True, exist_ok=True)
+        (self.root / CODE_FILE).write_text("class Gate:\n    def open(self): ...\n", encoding="utf-8")
         (self.root / CATALOGUE_FILE).write_text(yaml.safe_dump(self.catalogue), encoding="utf-8")
         (self.root / REGISTER_FILE).write_text(yaml.safe_dump(self.register), encoding="utf-8")
         for folder, pages in self.speckit.items():
@@ -503,12 +507,14 @@ def test_an_id_that_doesnt_exist_is_a_problem(
 @pytest.mark.parametrize(
     ("pointer", "problem"),
     [
-        ("docs/missing.md:1", "no file docs/missing.md"),
-        ("../outside.md:1", "a pointer stays inside the repository"),
-        ("/abs/plan.md:3", "a pointer is a path relative to the repository"),
-        ("~/plan.md:1", "a pointer is a path relative to the repository"),
-        ("docs/plan.md:4-", "not a `path:line` or `path:first-last` pointer"),
-        ("docs/plan.md:4-2", "the range runs backwards"),
+        ("../outside.md#one", "a pointer stays inside the repository"),
+        ("/abs/plan.md#one", "a pointer is a path relative to the repository"),
+        ("~/plan.md#one", "a pointer is a path relative to the repository"),
+        ("docs/plan.md:4", "a pointer has no line number"),
+        ("docs/plan.md:4-9", "a pointer has no line number"),
+        ("docs/missing.py#Gate", "no file docs/missing.py"),
+        ("pkg/gate.py#Gate.close", "pkg/gate.py has no symbol Gate.close"),
+        ("pkg/gate.py#Gate:open", "a symbol is letters, digits"),
     ],
 )
 def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
@@ -522,19 +528,9 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     assert problem in problems
 
 
-@pytest.mark.parametrize("pointer", ["docs/plan.md:50", "docs/plan.md:40-60"])
-def test_a_line_pointer_past_the_end_of_its_file_is_still_a_source(repo: Repo, pointer: str) -> None:
-    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `{pointer}`."
+def test_a_symbol_of_a_file_that_is_not_markdown_is_a_source(repo: Repo) -> None:
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `pkg/gate.py#Gate.open`."
     assert repo.check() == []
-
-
-def test_shortening_a_cited_file_leaves_its_pointer_resolving(tmp_path: Path) -> None:
-    page = tmp_path / "plan.md"
-    page.write_text("".join(f"line {n}\n" for n in range(1, 11)), encoding="utf-8")
-    assert pointer_problem(tmp_path, "plan.md:8-10") is None
-    page.write_text("line 1\n", encoding="utf-8")
-    assert pointer_problem(tmp_path, "plan.md:8-10") is None
-    assert pointer_problem(tmp_path, "gone.md:8-10") == "gone.md:8-10: no file gone.md"
 
 
 def test_a_heading_anchor_is_a_source_that_survives_the_headings_moving(repo: Repo) -> None:
@@ -561,10 +557,10 @@ def test_a_heading_anchor_that_does_not_resolve_is_a_problem_on_its_line(
 
 
 def _cite_in_engine(repo: Repo, page: str, span: str) -> list[str]:
-    """The problems when REQ-1 cites `docs/plan.md:1` and ``span``, a pointer into docs/anchors.md of ``page``."""
+    """The problems when REQ-1 cites `docs/plan.md#one` and ``span``, a pointer into docs/anchors.md of ``page``."""
     (repo.root / "docs").mkdir(parents=True, exist_ok=True)
     (repo.root / "docs/anchors.md").write_text(page, encoding="utf-8")
-    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `docs/plan.md:1`, `{span}`."
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `docs/plan.md#one`, `{span}`."
     return repo.check()
 
 
@@ -856,15 +852,17 @@ def test_an_invented_design_rule_anywhere_in_the_body_is_a_problem(repo: Repo) -
 
 
 def test_a_bad_pointer_next_to_a_good_source_is_still_a_problem(repo: Repo) -> None:
-    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads (IR-001), `docs/plan.md:2` and `/abs/plan.md:2`."
-    assert "/abs/plan.md:2: a pointer is a path relative to the repository" in "\n".join(repo.check())
+    repo.bodies["engine"][2] = (
+        "- **REQ-1.** The flow loads (IR-001), `docs/plan.md#one` and `/abs/plan.md#one`."
+    )
+    assert "/abs/plan.md#one: a pointer is a path relative to the repository" in "\n".join(repo.check())
 
 
 def test_a_pointer_that_doesnt_resolve_is_no_source(repo: Repo) -> None:
-    repo.bodies["decisions"][2] = "- **REQ-1.** A decision is written, as `docs/gone.md:9` says."
+    repo.bodies["decisions"][2] = "- **REQ-1.** A decision is written, as `docs/gone.md#one` says."
     problems = "\n".join(repo.check())
     assert "REQ-1 cites no source" in problems
-    assert "docs/gone.md:9: no file docs/gone.md" in problems
+    assert "docs/gone.md#one: no file docs/gone.md" in problems
 
 
 def test_a_front_matter_key_given_twice_is_a_problem_that_names_its_line(repo: Repo) -> None:

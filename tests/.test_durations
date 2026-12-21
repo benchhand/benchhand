@@ -16442,8 +16442,6 @@
     "tests/test_flow_activation_contract.py::test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version[built_on1-False]": 0.006109998997999355,
     "tests/test_flow_activation_contract.py::test_the_void_scope_reopens_a_later_stage_built_on_the_voided_version[built_on2-False]": 0.006108457993832417,
     "tests/test_flow_activation_contract.py::test_the_void_scopes_built_on_is_optional_and_the_fixture_guards_it": 0.2308408529497683,
-    "tests/test_flow_citations.py::test_every_anchor_citation_of_flow_md_names_a_heading_of_it": 0.0626449880655855,
-    "tests/test_flow_citations.py::test_no_doc_or_spec_cites_flow_md_by_line_number": 0.12038386811036617,
     "tests/test_flow_contract.py::test_a_changed_or_added_view_item_needs_its_fingerprint[added]": 0.001466826070100069,
     "tests/test_flow_contract.py::test_a_changed_or_added_view_item_needs_its_fingerprint[changed]": 0.0015489800134673715,
     "tests/test_flow_contract.py::test_a_flow_with_stage_checks_and_stage_outputs_validates": 0.03147506108507514,

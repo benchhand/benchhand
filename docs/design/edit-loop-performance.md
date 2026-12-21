@@ -342,6 +342,6 @@ The dependency column lists only the beads that block each other. Work that has 
   - the tool `model.edit_loop`;
   - a note on `jobs.start` about the key semantics;
   - notes on `resident-kernels`, `job-service` and `fact-cache` that cite the decisions Q1, Q2, Q4 and Q6;
-  - a new source kind, `design`, for a name a design note proposes, checked as a path:line pointer like `plan`.
+  - a new source kind, `design`, for a name a design note proposes, checked as a `path#anchor` pointer like `plan`.
 
   The open questions `resident-kernel-fork` (Q1) and `job-outlives-session` (Q2) are removed, with their references, since the catalogue's schema has no decided status.

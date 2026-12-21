@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The cross-reference checks: every name the catalogue uses resolves, and every pointer points at a file, or a
-heading anchor, that exists, in the repository, the reference map and the published contracts. The checker does
-not read or validate a pointer's line number."""
+"""The cross-reference checks: every name the catalogue uses resolves, and every pointer points at a file, a
+heading anchor or a symbol that exists, in the repository, the reference map and the published contracts. A
+pointer has no line number: a line number goes stale when the file gains a line."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from benchhand_contracts.models.tool.registry_schema import ToolRegistry
+from file_symbols import names_symbol
 from md_anchors import section
 from reference_map.entries import load_map
 
@@ -27,7 +28,7 @@ REGISTRY_FILE = "packages/benchhand-contracts/src/benchhand_contracts/tools/regi
 ARCHITECTURE_DIR = "docs/architecture"
 REPO_SOURCES = ("plan", "adr", "contract", "architecture", "code", "design")
 """Source kinds that point into the repository."""
-_LINE = re.compile(r"^(?P<path>[^:#]+)(?::(?P<line>[0-9]+)|#(?P<anchor>[A-Za-z0-9_-]+))?$")
+_POINTER = re.compile(r"^(?P<path>[^:#]+)(?:#(?P<anchor>[A-Za-z0-9_./-]+))?$")
 
 
 def check_catalogue(catalogue: Catalogue, repo_root: Path, registry_file: str | None = None) -> list[str]:
@@ -130,14 +131,14 @@ def _tool_reasons(catalogue: Catalogue) -> Iterator[str]:
 
 
 def _planned_sources(catalogue: Catalogue) -> Iterator[str]:
-    """A planned capability cites the requirement or phase that plans it, by path:LINE or path#anchor."""
+    """A planned capability cites the requirement or phase that plans it, by path#anchor."""
     for item in catalogue.capabilities:
         if item["status"] == "planned":
-            found = _LINE.match(item["source"]["ref"])
-            if not found or found["line"] is None and found["anchor"] is None:
+            found = _POINTER.match(item["source"]["ref"])
+            if not found or found["anchor"] is None:
                 yield (
                     f"capability {item['id']} is planned, and its source {item['source']['ref']} "
-                    "needs a path:LINE or a path#anchor"
+                    "needs a path#anchor"
                 )
 
 
@@ -258,18 +259,23 @@ def _item_pointers(item: dict[str, Any]) -> Iterable[str]:
 
 
 def pointer_problem(repo_root: Path, pointer: str) -> str | None:
-    """Why ``pointer`` (a path, path:LINE or path#anchor) doesn't resolve, or None when it does. The file and an
-    anchor's heading must exist; a line number is not checked against the file's length."""
-    found = _LINE.match(pointer)
+    """Why ``pointer`` (a path or path#anchor) doesn't resolve, or None when it does. The file must exist. An
+    anchor names a heading of a Markdown file, and a symbol (``file_symbols``) of any other file."""
+    found = _POINTER.match(pointer)
     if not found:
-        return f"{pointer} is not a path, path:LINE or path#anchor"
+        return f"{pointer} is not a path or path#anchor (a pointer has no line number)"
     target = repo_root / found["path"]
     if ".." in Path(found["path"]).parts:
         return f"{pointer}: a pointer stays inside the repository"
     if not target.is_file():
         return f"{pointer}: no file {found['path']}"
-    if found["anchor"] is not None and heading_section(target, found["anchor"]) is None:
-        return f"{pointer}: {found['path']} has no heading with the anchor #{found['anchor']}"
+    if found["anchor"] is None:
+        return None
+    if target.suffix == ".md":
+        if heading_section(target, found["anchor"]) is None:
+            return f"{pointer}: {found['path']} has no heading with the anchor #{found['anchor']}"
+    elif not names_symbol(target.read_text(encoding="utf-8"), found["anchor"]):
+        return f"{pointer}: {found['path']} has no symbol {found['anchor']}"
     return None
 
 
@@ -283,8 +289,8 @@ def heading_section(path: Path, anchor: str) -> list[str] | None:
 
 
 def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:
-    """A tool or command whose source points into the repository by heading anchor is named in that section. A line
-    pointer is not read: a line number goes stale when the file gains a line."""
+    """A tool or command whose source points into the repository by heading anchor is named in that section. A
+    symbol anchor into a code file is only checked to exist."""
     for kind, items, named in (
         ("tool", catalogue.tools, tool_named),
         ("CLI command", catalogue.cli, cli_named),
@@ -331,17 +337,17 @@ def tool_named(name: str, line: str) -> bool:
 
 
 def _named_at(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
-    found = _LINE.match(pointer)
-    if not found or found["line"] is None and found["anchor"] is None:
-        return f"its {pointer} needs a path:LINE or a path#anchor"
+    found = _POINTER.match(pointer)
+    if not found or found["anchor"] is None:
+        return f"its {pointer} needs a path#anchor"
     problem = pointer_problem(repo_root, pointer)
     if problem:
         return problem
     target = repo_root / found["path"]
-    if found["anchor"] is not None:
-        section = heading_section(target, found["anchor"]) or []
-        return None if any(named(name, line) for line in section) else f"{pointer} doesn't name {name}"
-    return None
+    if target.suffix != ".md":
+        return None
+    section = heading_section(target, found["anchor"]) or []
+    return None if any(named(name, line) for line in section) else f"{pointer} doesn't name {name}"
 
 
 # --- the generated tool registry (spec 011, FR-015, research R12) ---------------------------------------------
