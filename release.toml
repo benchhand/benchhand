@@ -1,9 +1,9 @@
 # The one place that names the repository (ADR-0015). CI, templates and docs read it.
-# Change `repo` once at the repo swap.
-repo = "benchhand/benchhand-next"
-image = "ghcr.io/benchhand/benchhand-next"
+# The repo swap is done: this repo took the name `benchhand/benchhand`.
+repo = "benchhand/benchhand"
+image = "ghcr.io/benchhand/benchhand"
 
-# The prototype commit (benchhand/benchhand main) whose behaviour this repo follows.
+# The prototype commit (benchhand/benchhand-legacy main, archived at the swap) whose behaviour this repo follows.
 # Advance it after porting the changes that `just reference-changes` lists.
-reference_repo = "benchhand/benchhand"
+reference_repo = "benchhand/benchhand-legacy"
 reference_commit = "412b5d9ae2faa420f909c1f50cc98a696651539f"

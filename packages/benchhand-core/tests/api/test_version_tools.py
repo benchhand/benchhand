@@ -44,9 +44,11 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage import bundles
 from benchhand_core.storage import seal as seal_module
 from benchhand_core.storage.bundles import bundles_naming
+from benchhand_core.storage.ignores import render_gitattributes
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
@@ -355,17 +357,44 @@ def test_a_seal_under_the_threshold_answers_in_the_call_with_its_payload(project
     conforms(SEAL, wire)
 
 
+def _older_manifest_only_build(layout: ProjectLayout) -> bytes:
+    """A completed staged build `job-0`, older than `job-1`, that holds only its `build.json`: job-1's, renamed and
+    moved a minute earlier, as the writer emits it plus a trailing newline, so the sha256 of its raw bytes isn't the
+    sha256 of its canonical form."""
+    document = json.loads((layout.staged_build("job-1") / "build.json").read_bytes())
+    document |= {"job_id": "job-0", "completed_at": "2026-11-28T08:59:00Z"}
+    raw = canonical_json(document) + b"\n"
+    layout.staged_build("job-0").mkdir()
+    (layout.staged_build("job-0") / "build.json").write_bytes(raw)
+    return raw
+
+
 def test_the_seal_stamp_lists_every_file_the_seal_read_with_the_sha256_of_its_bytes(
     project: ProjectLayout,
 ) -> None:
+    """FR-051: each file once per bytes read. The older build's `build.json` is named by its raw bytes, and of the
+    managed files the stale `.gitignore` by the bytes compared before step 12 restored it."""
+    stale = b"# an older managed file\n"
+    (project.machine / ".gitignore").write_bytes(stale)
+    (project.machine / ".gitattributes").write_bytes(render_gitattributes(None))
     read = read_by_the_seal(project)
+    read[".benchhand/staging/job-0/build.json"] = sha(_older_manifest_only_build(project))
+    read[".benchhand/.gitignore"] = sha(stale)
+    read[".benchhand/.gitattributes"] = sha(render_gitattributes(None))
 
     shown = call(project.root, SEAL)
 
     wire = shown.to_wire()
     assert shown.status is EnvelopeStatus.ok
-    assert stamped_inputs(wire) == read
+    assert (wire["payload"]["staging_removed"], wire["payload"]["managed_files_restored"]) == (
+        ["job-0", "job-1"],
+        [".benchhand/.gitignore"],
+    )
+    assert sorted((item["path"], item["sha256"]) for item in stamp(wire)["inputs"]) == sorted(read.items())
     assert sorted(read) == [
+        ".benchhand/.gitattributes",
+        ".benchhand/.gitignore",
+        ".benchhand/staging/job-0/build.json",
         ".benchhand/staging/job-1/build.json",
         ".benchhand/staging/job-1/build/metrics/report.json",
         ".benchhand/staging/job-1/build/parts/LMP-0001.stl",
@@ -389,6 +418,8 @@ def test_a_seal_over_the_threshold_returns_pending_and_its_job_result_is_finalis
     assert pending.job is not None
     assert pending.job.kind == "version/seal"
     assert stamp(started)["providers"] == []
+    build_json = ".benchhand/staging/job-1/build.json"
+    assert stamped_inputs(started) == {build_json: read[build_json]}  # the estimate's read that chose the job
     result = ended(service, pending.job.job_id)
     assert result["status"] == "ok"
     assert result["payload"]["version"] == "v1"

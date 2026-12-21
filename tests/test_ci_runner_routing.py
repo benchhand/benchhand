@@ -431,14 +431,16 @@ def test_the_coverage_step_passes_with_every_shard_file_and_fails_without_a_shar
     assert "shard count is unknown" in unknown.stdout
 
 
+@pytest.mark.parametrize("name", ["benchhand", "benchhand-next"])
 @pytest.mark.parametrize("tree", ["packages", "tools"])
 def test_combining_shards_from_hosted_and_pool_checkouts_reports_each_file_once(
-    tree: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    name: str, tree: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # A pool runner's checkout has another root than a hosted one; a shard may still have run on the pool.
+    # The checkout folder carries the repository name, so both the current and the pre-swap name must map.
     roots = [
-        "/home/runner/work/benchhand-next/benchhand-next",
-        "/actions-runner/_work/benchhand-next/benchhand-next",
+        f"/home/runner/work/{name}/{name}",
+        f"/actions-runner/_work/{name}/{name}",
     ]
     source = tmp_path / tree / "module.py"
     source.parent.mkdir()
