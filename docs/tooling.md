@@ -79,7 +79,7 @@ The overlaps kept, and why:
 
 - Pre-commit and pre-push run part of what `just check` runs, through the same recipe, to report a failure before a push.
 - `test-fast` is the `packages/` part of `test`: the pre-push hook can't wait for `tests/`.
-- `reuse` runs two ways: the REUSE project's hook, and `just reuse`, which runs the version pinned in the `justfile` through `uvx`. The hook installs its own copy of reuse, so the `justfile` pin and the hook's `rev` have to move together. CI doesn't use `fsfe/reuse-action`: it is a Docker action, and the `lint` job can run on the self-hosted runner.
+- `reuse` runs two ways: the REUSE project's hook, and `just reuse`, which runs the version pinned in the `justfile` through `uvx`. The hook installs its own copy of reuse, so the `justfile` pin and the hook's `rev` have to move together. CI doesn't use `fsfe/reuse-action`: it is a Docker action, and a job that needs no Docker should not depend on one.
 - `docs-site` and `release-docs` run `contracts-drift` before they build the site from the generated files. They run on a manual dispatch and on a release tag, where `ci.yml` may not have run.
 
 ## How `just check` runs

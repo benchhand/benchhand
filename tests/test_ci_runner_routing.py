@@ -220,10 +220,13 @@ def test_the_shards_run_hosted_after_the_fast_stage_and_no_job_selects_a_runner(
     # ci-workflows v2.0.0 has no runner selector: a public repository runs every job on ubuntu-latest.
     assert JOBS["test-shard"]["needs"] == ["changes", "fast-gate"]
     assert JOBS["test-shard"]["runs-on"] == "ubuntu-latest"
+    retired = {"select-light", *(f"select-tests-{group}" for group in range(1, 7))}
+    assert not retired & set(JOBS)
     for name, job in JOBS.items():
-        assert "select" not in name, name
         assert "select-runner" not in str(job.get("uses", "")), name
-    text = "\n".join(path.read_text(encoding="utf-8") for path in (ROOT / ".github").rglob("*.yml"))
+    # Every workflow and action file, with either YAML extension.
+    files = [path for path in (ROOT / ".github").rglob("*") if path.suffix in {".yml", ".yaml"}]
+    text = "\n".join(path.read_text(encoding="utf-8") for path in files)
     for leftover in (
         "select-runner",
         "POOL_",
