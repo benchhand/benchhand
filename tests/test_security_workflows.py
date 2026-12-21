@@ -34,6 +34,11 @@ def test_the_local_audit_runs_in_ci_over_all_three_product_lockfiles() -> None:
     }
 
 
+def test_the_shared_dependency_audit_fails_on_an_advisory_of_any_severity() -> None:
+    # It also covers the inputs the local audit does not, such as the Go dependencies of tools/celcheck.
+    assert call("security.yml", "supply-chain")["with"]["severity"] == "low"
+
+
 def test_the_dependency_audit_still_reads_the_product_lockfiles() -> None:
     excluded = call("security.yml", "supply-chain")["with"]["exclude-paths"].split()
 
