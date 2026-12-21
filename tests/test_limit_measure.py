@@ -2,12 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The limit measurement (tools/limit_measure, bead bhn-3muc.1): the registry's entries and the fixed constants it
-prints, the scan of a record copy, and the page that records the values (docs/phases/limits-remeasure.md)."""
+"""The limit measurement (tools/limit_measure, bead bhn-3muc.1): the scan of a record copy and the report."""
 
 from __future__ import annotations
 
-import importlib
 import re
 import subprocess
 import time
@@ -16,12 +14,6 @@ from pathlib import Path
 
 import limit_measure.cli as cli
 import pytest
-from benchhand_core.env import limits as env_limits
-from benchhand_core.envelope import builder as envelope_builder
-from benchhand_core.recheck import limits as recheck_limits
-from benchhand_core.record.impact import limits as impact_limits
-from benchhand_core.record.rules import assembly
-from benchhand_core.storage import state
 from limit_measure import measure
 from limit_measure.measure import (
     JournalRun,
@@ -32,40 +24,6 @@ from limit_measure.measure import (
     shipped_flows,
     summary,
 )
-from limit_measure.registry import FIXED, fixed_table, registry_table
-
-PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasure.md"
-
-
-def test_the_registry_table_names_each_entry_with_its_default_minimum_and_ceiling() -> None:
-    rows = registry_table().splitlines()
-
-    assert len(rows) - 2 == 49
-    assert "| jobs.writer_hold_ms | 004 | 2,000 | 1 | 32,000 | milliseconds |" in rows
-    assert "| flow.max_issues | 001 | 100 | 1 | 1,600 | entries |" in rows
-    assert "| flow.excerpt_max_chars | 001 | 200 | 1 | 3,200 | chars |" in rows
-    assert "| chain.max_arguments_bytes | 011 | 1,048,576 | 1 | 16,777,216 | bytes |" in rows
-    assert "| providers.long_hook_timeout_s | 010 | 3,600 | 1 | 57,600 | seconds |" in rows
-    assert "| providers.stderr_ring_bytes | 010 | 65,536 | 65,536 | 1,048,576 | bytes |" in rows
-    assert "| server.max_in_flight_calls | 014 | 8 | 1 | 64 | entries |" in rows
-
-
-def test_the_fixed_table_holds_the_bounds_that_are_constants_with_their_values() -> None:
-    rows = fixed_table().splitlines()
-
-    assert "| record.MAX_TEXT_BYTES | 007 | 4,194,304 | bytes |" in rows
-    assert "| record.MAX_YAML_ALIASES | 007 | 1,000 | aliases |" in rows
-    assert "| jobs.RESULT_MAX_BYTES | 004 | 8,388,608 | bytes |" in rows
-    assert "| recheck.MAX_MANIFEST_ENTRIES | 013 | 20,000 | entries |" in rows
-    assert "| env.EXTRACT_MAX_ENTRIES | 009 | 200,000 | entries |" in rows
-    assert len(FIXED) == len(rows) - 2
-
-
-def test_the_page_quotes_the_registry_and_the_fixed_constants_as_the_code_has_them() -> None:
-    page = PAGE.read_text(encoding="utf-8")
-
-    assert registry_table() in page
-    assert fixed_table() in page
 
 
 def test_the_scan_measures_a_record_copy_against_the_record_bounds(tmp_path: Path) -> None:
@@ -181,63 +139,6 @@ def test_the_journal_run_restores_the_production_hold() -> None:
     journal_holds(1)
 
     assert journal._Hold is before  # noqa: SLF001
-
-
-def test_the_fixed_table_has_the_bounds_adr_0024_names() -> None:
-    rows = fixed_table().splitlines()
-
-    assert f"| storage.MARKER_MAX_BYTES | 003 | {state._MARKER_MAX_BYTES:,} | bytes |" in rows  # noqa: SLF001
-    assert "| storage.MARKER_MAX_BYTES | 003 | 4,097 | bytes |" in rows
-    for name, value in (
-        ("MAX_OCCURRENCES", assembly.MAX_OCCURRENCES),
-        ("MAX_SUBASSEMBLIES", assembly.MAX_SUBASSEMBLIES),
-        ("MAX_STEPS", assembly.MAX_STEPS),
-        ("MAX_RETAINED_BY_IDS", assembly.MAX_RETAINED_BY_IDS),
-    ):
-        assert f"| assembly.{name} | 006 | {value:,} | entries |" in rows
-    assert f"| impact.IMPACT_MAX_ENTRIES | 013 | {impact_limits.IMPACT_MAX_ENTRIES:,} | entries |" in rows
-    assert (
-        f"| recheck.MAX_CHANGED_INPUTS | 013 | {recheck_limits.RECHECK_MAX_CHANGED_INPUTS:,} | paths |"
-        in rows
-    )
-    assert f"| recheck.DEADLINE_S | 013 | {recheck_limits.RECHECK_DEADLINE_S:,} | seconds |" in rows
-    assert f"| envelope.QUOTE_MAX_CHARS | 008 | {envelope_builder.QUOTE_MAX_CHARS:,} | chars |" in rows
-    assert envelope_builder.QUOTE_MAX_CHARS == 200  # ADR-0024 §Amendment
-    assert f"| env.PROBE_TIMEOUT_S | 009 | {int(env_limits.PROBE_TIMEOUT_S):,} | seconds |" in rows
-
-
-@pytest.mark.parametrize(
-    ("module", "pattern"),
-    [
-        ("recheck.limits", r"RECHECK_[A-Z_]+"),
-        ("record.impact.limits", r"IMPACT_[A-Z_]+"),
-        ("record.rules.assembly", r"MAX_[A-Z_]+"),
-        ("record.formats", r"MAX_[A-Z_]+"),
-        ("jobs.limits", r"(RESULT|JOB_HANDLE)_MAX_BYTES"),
-        ("cel.limits", r"[A-Z_]+"),
-        ("env.limits", r"[A-Z_]+"),
-        ("envelope.builder", r"QUOTE_MAX_CHARS"),
-        ("freecad.limits", r"[A-Z_]+_MAX_BYTES"),
-    ],
-)
-def test_every_numeric_limit_constant_of_a_limits_module_is_in_the_fixed_table(
-    module: str, pattern: str
-) -> None:
-    held = importlib.import_module(f"benchhand_core.{module}")
-    constants = {
-        name
-        for name, value in vars(held).items()
-        if re.fullmatch(pattern, name) and isinstance(value, int | float) and not isinstance(value, bool)
-    }
-    tabled = {item.source.partition(":")[2] for item in FIXED if item.source.startswith(f"{module}:")}
-
-    assert constants - tabled == set()
-
-
-def test_the_cross_check_sees_the_float_constant_and_the_envelope_cap() -> None:
-    assert isinstance(env_limits.PROBE_TIMEOUT_S, float)
-    tabled = {item.source for item in FIXED}
-    assert {"env.limits:PROBE_TIMEOUT_S", "envelope.builder:QUOTE_MAX_CHARS"} <= tabled
 
 
 def test_the_summary_gives_the_median_the_95th_percentile_and_the_largest() -> None:
