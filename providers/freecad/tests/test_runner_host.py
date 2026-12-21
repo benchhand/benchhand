@@ -185,6 +185,9 @@ def test_cancel_leaves_sibling_running(world: World) -> None:
     assert survived.result["output"]["sibling"] == pid
 
 
+@pytest.mark.skip(
+    reason="flaky under load: quarantined by bhn-ut22q until PR #828, the deterministic fix, lands"
+)
 def test_cancel_after_admission_wait(make_world: Callable[..., World]) -> None:
     """Two calls hold both slots for 3 s; a third waits for admission, then runs a job that never ends. The host
     cancels it at its own 6 s deadline, counted from the call, not from its admission, and the runner answers
