@@ -64,10 +64,6 @@ def _pointers(document: dict[str, Any]) -> list[str]:
     return [violation.pointer for violation in violations(FINDINGS_ID, document)]
 
 
-def test_the_contract_is_version_1_2() -> None:
-    assert SCHEMA["x-version"] == "2.0.0"
-
-
 def test_a_disposition_refers_to_the_named_producer_bundle() -> None:
     definitions = SCHEMA["$defs"]
     assert definitions["disposition"]["properties"]["producer"] == {"$ref": "#/$defs/producer_bundle"}

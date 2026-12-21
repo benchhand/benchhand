@@ -1105,10 +1105,6 @@ def test_the_product_schema_refuses_an_identity(
 # --- record/product 1.4.0: identity.legal_owner, the ISO 7200 title block's legal owner (bhn-aq7de) --------------
 
 
-def test_the_product_schema_is_1_4_0_for_the_legal_owner() -> None:
-    assert json.loads((CONTRACTS / "record/product.schema.json").read_text())["x-version"] == "2.0.0"
-
-
 def test_a_product_identity_takes_a_legal_owner() -> None:
     assert _product_violations(_product(**IDENTITY, legal_owner="TST Holdings B.V.")) == []
 

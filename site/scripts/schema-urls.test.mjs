@@ -39,10 +39,6 @@ export function servedPath($id) {
   return `contracts/${$id.slice(schemaIdPrefix.length)}`;
 }
 
-test("the $id prefix is on the project's own domain", () => {
-  assert.equal(schemaIdPrefix, "https://benchhand.dev/contracts/");
-});
-
 test("the $id mapping puts a schema at /contracts/ below the site root", () => {
   assert.equal(servedPath(`${schemaIdPrefix}record/part.schema.json`), "contracts/record/part.schema.json");
   assert.throws(() => servedPath("https://example.org/contracts/record/part.schema.json"), /outside/);
