@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -1328,11 +1328,182 @@ def test_a_build_json_linked_inside_the_project_is_listed_by_the_path_it_was_rea
     assert staging.build_json_reads(layout, listed) == {
         "kept.json": hashlib.sha256(kept.read_bytes()).hexdigest()
     }
+
+
+def test_a_build_json_linked_outside_the_project_is_refused_by_name_never_listed_silently(
+    layout: ProjectLayout,
+) -> None:
+    """FR-063: a `build.json` that resolves outside the project isn't read, and a listing names it
+    (`storage.path_refused`) where it once skipped it; the seal that meets it is refused the same way."""
+    _build(layout, "job-1")
+    marker = layout.staged_build("job-1") / "build.json"
     outside = layout.root.parent / "outside.json"
-    kept.rename(outside)
-    marker.unlink()
+    marker.rename(outside)
     marker.symlink_to(outside)
-    assert staging.completed_builds(layout) == []
+
+    with pytest.raises(StagingError) as raised:
+        staging.completed_builds(layout)
+    refused = seal.seal(layout)
+
+    assert (raised.value.code, raised.value.path) == (
+        "storage.path_refused",
+        ".benchhand/staging/job-1/build.json",
+    )
+    assert isinstance(refused, SealRefused)
+    assert [(f.code, f.path) for f in refused.findings] == [
+        ("storage.path_refused", ".benchhand/staging/job-1/build.json")
+    ]
+    assert not staging.is_complete(layout, "job-1")
+
+
+def _link_outside(layout: ProjectLayout, job_id: str) -> str:
+    """Move the `build.json` of `job_id` outside the project and link it back; the project-relative path of the link."""
+    link = layout.staged_build(job_id) / "build.json"
+    outside = layout.root.parent / f"{job_id}-outside.json"
+    link.rename(outside)
+    link.symlink_to(outside)
+    return link.relative_to(layout.root).as_posix()
+
+
+def _build_json_sha(layout: ProjectLayout, job_id: str) -> str:
+    return hashlib.sha256((layout.staged_build(job_id) / "build.json").read_bytes()).hexdigest()
+
+
+def _after(real: Callable[..., Any], then: Callable[[], None], *, before: bool = False) -> Callable[..., Any]:
+    """`real`, with `then` run after it returns, or before it with `before`: a change that lands between two steps."""
+
+    def wrapped(*args: Any, **kwargs: Any) -> Any:
+        if before:
+            then()
+        found = real(*args, **kwargs)
+        if not before:
+            then()
+        return found
+
+    return wrapped
+
+
+def test_a_refused_listing_keeps_the_digests_of_the_builds_it_read_before_it_refused(
+    layout: ProjectLayout,
+) -> None:
+    """FR-051, FR-063: the listing that meets a `build.json` outside the project has read the earlier ones, and the
+    estimate, which the tool makes before the seal, and the seal's own recovery and listing report them."""
+    _build(layout, "job-0", minute=0, result=False)
+    _build(layout, "job-1", minute=1, result=False)
+    first = {".benchhand/staging/job-0/build.json": _build_json_sha(layout, "job-0")}
+    path = _link_outside(layout, "job-1")
+    estimated: dict[str, str] = {}
+    sealed: dict[str, str] = {}
+
+    with pytest.raises(StagingError) as raised:
+        seal.estimate(layout, estimated.update)
+    refused = _refused(seal.seal(layout, reads=sealed.update))
+
+    assert (raised.value.code, raised.value.path) == ("storage.path_refused", path)
+    assert estimated == first
+    assert [(f.code, f.path) for f in refused.findings] == [("storage.path_refused", path)]
+    assert {key: value for key, value in sealed.items() if key.endswith("/build.json")} == first
+
+
+def test_a_refusal_of_step_6_s_listing_keeps_the_digests_of_the_builds_it_read_before(
+    layout: ProjectLayout,
+) -> None:
+    """FR-051, FR-063: a `build.json` that leaves the project after step 2's listing is refused by step 6's, and the
+    other build it read before that is still reported, as is the staged result of the sealed build it hashed before
+    the listing, while it still stands in `results.taken`. The seal rolls back."""
+    _build(layout, "job-0", minute=0, result=False)
+    _build(layout, "job-1", minute=1, result=False)
+    digest = _build(
+        layout, "job-2", minute=2, result=False
+    )  # the build the seal judges; step 6 lists job-0, job-1
+    check = _check(layout, digest, "LMP-0001", job_id="job-2")
+    taken = ".benchhand/staging/job-2/results.taken/checks/LMP-0001"
+    paths: list[str] = []
+    reads: dict[str, str] = {}
+    standing: list[str] = []
+    edited = layout.staged_build("job-0") / "build.json"
+
+    def report(found: Mapping[str, str]) -> None:
+        reads.update(found)
+        standing.extend(path for path in found if (layout.root / path).is_file())
+
+    def change() -> None:
+        """After step 2 listed them: job-0 gains a byte step 6 reads, and job-1 leaves the project."""
+        edited.write_bytes(edited.read_bytes() + b"\n")
+        paths.append(_link_outside(layout, "job-1"))
+
+    with mock.patch.object(seal, "_eligible_build", _after(seal._eligible_build, change)):
+        refused = _refused(seal.seal(layout, reads=report))
+
+    assert [(f.code, f.path) for f in refused.findings] == [("storage.path_refused", paths[0])]
+    assert reads[".benchhand/staging/job-0/build.json"] == hashlib.sha256(edited.read_bytes()).hexdigest()
+    assert reads[f"{taken}/manifest.json"] == check
+    assert reads[f"{taken}/result.json"] == hashlib.sha256(RESULT).hexdigest()
+    assert {f"{taken}/manifest.json", f"{taken}/result.json"} <= set(standing)
+    assert not layout.sealed_version("v1").exists()
+    assert layout.staged_build("job-2").is_dir()
+
+
+def test_a_path_first_refused_in_the_cleanup_keeps_the_seal_published_with_a_cleanup_warning(
+    layout: ProjectLayout,
+) -> None:
+    """FR-060, FR-063: a `build.json` that leaves the project after the seal's earlier listings and is met by step 13's
+    keeps the version published; the seal succeeds with `storage.cleanup_failed`, naming the path."""
+    _build(layout, "job-0", minute=0, result=False)
+    _build(layout, "job-1", minute=2, result=False)  # sealed; job-2 sorts after it and is the one that leaves
+    _build(layout, "job-2", minute=1, result=False)
+    paths: list[str] = []
+    cleaning = _after(seal.clean_staging, lambda: paths.append(_link_outside(layout, "job-2")), before=True)
+
+    with mock.patch.object(seal, "clean_staging", cleaning):
+        outcome = _sealed(seal.seal(layout))
+
+    failed = [finding for finding in outcome.findings if finding.code == "storage.cleanup_failed"]
+    assert [(f.severity.value, f.path) for f in failed] == [("warning", paths[0])]
+    assert paths[0] in failed[0].message
+    assert outcome.version == "v1"
+    assert (layout.sealed_version("v1") / "manifest.json").is_file()
+    assert outcome.staging_removed == ()
+
+
+def test_the_cleanup_reports_the_builds_it_read_before_it_refused_a_path(layout: ProjectLayout) -> None:
+    """FR-051: the listing of step 13 has read job-0 and job-1 when it refuses job-2, and reports both."""
+    for index, job_id in enumerate(("job-0", "job-1", "job-2")):
+        _build(layout, job_id, minute=index, result=False)
+    read = {
+        f".benchhand/staging/{job}/build.json": _build_json_sha(layout, job) for job in ("job-0", "job-1")
+    }
+    path = _link_outside(layout, "job-2")
+    claim = layout.root / "claim"
+    claim.write_bytes(b"claim")
+    reported: dict[str, str] = {}
+
+    done = cleanup.clean_staging(layout, "job-1", claim, [], reads=reported.update)
+
+    assert reported == read
+    assert [(f.code, f.path) for f in done.findings] == [("storage.cleanup_failed", path)]
+    assert done.removed == ()
+
+
+def test_step_6_never_reads_the_build_json_of_the_build_it_judges(layout: ProjectLayout) -> None:
+    """FR-051: the sealed build's `build.json` was read by step 2, so step 6's listing of the other builds skips its
+    folder before it opens the file; only the other build's `build.json` is opened."""
+    _build(layout, "job-0", minute=0, result=False)
+    _build(layout, "job-1", minute=1, result=False)
+    chosen = staging.latest_staged_build(layout)
+    assert chosen is not None
+    opened: list[str] = []
+    real = os.open
+
+    def recording(path: Any, *args: Any, **kwargs: Any) -> int:
+        if os.fsdecode(path).endswith("/build.json"):
+            opened.append(Path(os.fsdecode(path)).parent.name)
+        return real(path, *args, **kwargs)
+
+    with ProjectLock.hold(layout.root) as lock, mock.patch.object(os, "open", recording):
+        carry.judge_results(layout, chosen, "v1", {}, lock)
+
+    assert opened == ["job-0"]
 
 
 def test_carry_seals_the_checks_of_the_latest_build_byte_for_byte_and_none_of_another(

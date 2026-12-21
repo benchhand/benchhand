@@ -135,6 +135,7 @@ from benchhand_core.storage.recovery import (
 from benchhand_core.storage.staging import (
     BUILD_FOLDER,
     CompletedBuild,
+    StagingError,
     build_json_reads,
     hand_back,
     input_keys_refused,
@@ -270,6 +271,8 @@ def _refusals() -> Iterator[None]:
         raise _Refused(*refused.findings) from None
     except (TreeRefusedError, BundleRefusedError, ObjectStoreRefusedError) as refused:
         raise _Refused(refused.finding) from None
+    except StagingError as refused:
+        raise _Refused(refused.finding()) from None
     except OSError as error:
         raise _Refused(_disk_full() if error.errno in _FULL else _write_failed(error)) from None
 
@@ -316,7 +319,11 @@ def _eligible_build(layout: ProjectLayout, reads: Reads = _no_report) -> Complet
     """Step 2: the latest completed staged build whose build digest no label claim names, None when there is none.
     The `build.json` of each completed build the listing read is reported to `reads`: they choose the candidate."""
     claimed = claimed_build_digests(layout)
-    listed = staged_builds_in_order(layout)
+    try:
+        listed = staged_builds_in_order(layout)
+    except StagingError as refused:
+        reads(build_json_reads(layout, refused.completed))  # the manifests read before the refusal were read
+        raise
     reads(build_json_reads(layout, listed))
     eligible = [build for build in listed if build.digest not in claimed]
     return eligible[-1] if eligible else None
@@ -604,10 +611,17 @@ def _judged(
     layout: ProjectLayout, build: CompletedBuild, label: str, record_hashes: Mapping[str, str], held: _Held
 ) -> CarryJudgement:
     """Step 6: `carry.judge_results`. A read of a staged result that fails after its verification confirms no
-    mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back."""
+    mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back.
+    On a refusal, the files it read before it are reported here, before the rollback moves `results.taken` back
+    (FR-051): the staged results it hashed and, for a refused listing, the `build.json` that listing read."""
+    read: dict[str, str] = {}
     try:
-        return carry.judge_results(layout, build, label, record_hashes, held.lock)
+        return carry.judge_results(layout, build, label, record_hashes, held.lock, read)
+    except StagingError as refused:
+        held.reads({**read, **build_json_reads(layout, refused.completed)})
+        raise
     except Indeterminate as error:
+        held.reads(read)
         judged = f"the staged results of build {build.job_id}"
         raise _Refused(*indeterminate(layout, error, judged).findings) from None
 

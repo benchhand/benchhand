@@ -692,9 +692,12 @@ seal the same label, merge them, and validate.
     completes an interrupted one stamps what decided its cleanup and its restore;
   - the `build.json` that the estimate read to choose between an answer in the call and a job. The call's own
     answer stamps it, a `pending` answer included.
+  - the `build.json` files a listing read before it refused a later one that resolves outside the project
+    (FR-063). The refusal doesn't drop them.
 
   A managed file that is absent or not a regular file gives no bytes. A read of a managed file that exceeds the
-  length of its content gives no complete bytes. The seal stamps neither, and restores both.
+  cap set by the length of the rendered content gives no complete bytes to stamp. The seal stamps neither of these. It still
+  tries to restore each, and a replacement can fail.
 
   One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
   stamp isn't read as covering it, and a follow-up the lead files closes it:
