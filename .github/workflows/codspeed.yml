@@ -45,7 +45,7 @@ permissions: {}
 
 jobs:
   codspeed:
-    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@f4bef53e66ebc4acc0145ebb5ab1a8a236478963 # v1.9.1-test-pin of ci-workflows#133; re-pin to the release
+    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@36d9ea56a6bb1f3bd628e322be4533fdb83c2371 # v1.9.1-test-pin of ci-workflows#133; re-pin to the release
     permissions:
       contents: read
       id-token: write
