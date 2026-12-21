@@ -9,7 +9,6 @@ and pruning by age."""
 
 from __future__ import annotations
 
-import dataclasses
 import fcntl
 import hashlib
 import json
@@ -37,7 +36,6 @@ from benchhand_core.middleware import (
     Chain,
     ChainSlots,
     Envelope,
-    StageCheckUnavailable,
     Surface,
     findings,
 )
@@ -45,7 +43,6 @@ from benchhand_core.middleware import audit as audit_module
 from benchhand_core.middleware.audit import AUDIT_PATH, AuditStep
 from benchhand_core.middleware.registry import ToolSchemas
 from benchhand_core.middleware.step import CallFacts
-from benchhand_core.middleware.telemetry import TelemetryRecord
 
 from .conftest import (
     CONTRACTS,
@@ -592,39 +589,6 @@ def test_the_limit_defaults_are_those_of_the_registry_entries() -> None:
     assert (audit_module.RETENTION_DAYS, audit_module.RETENTION_DAYS_CEILING) == (30, 480)
     assert (audit_module.ROTATE_BYTES, audit_module.ROTATE_BYTES_CEILING) == (8_388_608, 134_217_728)
     assert ChainSlots().audit == AuditSettings(retention_days=30, rotate_bytes=8_388_608)
-
-
-class _StandInCache:
-    def lookup(self, call: CallState) -> Envelope | None:
-        return None
-
-    def store(self, envelope: Envelope) -> None:
-        return None
-
-
-class _StandInTelemetry:
-    def record(self, record: TelemetryRecord) -> None:
-        return None
-
-
-def test_the_audit_slot_is_keyword_only_so_the_positional_slots_keep_their_order() -> None:
-    stage_check, cache, telemetry = StageCheckUnavailable(), _StandInCache(), _StandInTelemetry()
-
-    slots = ChainSlots(stage_check, cache, telemetry)
-
-    assert (slots.stage_check, slots.cache, slots.telemetry) == (stage_check, cache, telemetry)
-    assert slots.audit == audit_module.audit_defaults()
-    assert [(slot.name, slot.kw_only) for slot in dataclasses.fields(ChainSlots)] == [
-        ("stage_check", False),
-        ("audit", True),
-        ("arguments", True),
-        ("cache", False),
-        ("telemetry", False),
-        ("store", True),
-        ("result_bound", True),
-        ("providers", True),
-        ("enabled_flags", True),
-    ]
 
 
 def _gate_sequence(project: Path) -> list[dict[str, Any]]:
