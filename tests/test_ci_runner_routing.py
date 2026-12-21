@@ -390,6 +390,39 @@ def test_every_other_shard_count_reads_the_plan() -> None:
             assert "test-shards-complete 6" not in step.get("run", "")
 
 
+# The shards of a pull request and of a merge group leave out the heavy tests, so the check leaves them out too. A full
+# run runs the heavy tests, so its marks are one empty argument.
+@pytest.mark.parametrize("mode", ["pr", "full"])
+def test_the_shards_job_checks_the_shards_against_the_marks_they_ran_with(tmp_path: Path, mode: str) -> None:
+    step = next(s for s in JOBS["shards"]["steps"] if "test-shards-complete" in s.get("run", ""))
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    log = tmp_path / "just.log"
+    just = bin_dir / "just"
+    # `--evaluate pr_marks` answers with a stand-in expression; any other call is logged with its arguments.
+    just.write_text(
+        '#!/bin/sh\nif [ "$1" = --evaluate ]; then echo "not heavy and not wheel"; fi\n'
+        'printf \'%s|\' "$@" >> "$JUST_LOG"; echo >> "$JUST_LOG"\n',
+        encoding="utf-8",
+    )
+    just.chmod(0o755)
+    env = {
+        **os.environ,
+        "PATH": f"{bin_dir}:{os.environ['PATH']}",
+        "JUST_LOG": str(log),
+        "SPLITS": "3",
+        "MODE": mode,
+    }
+    subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
+
+    calls = [line.removesuffix("|").split("|") for line in log.read_text(encoding="utf-8").splitlines()]
+    final = calls[-1]
+    assert final[:2] == ["test-shards-complete", "3"]
+    # One argument for the marks, whole: the expression has spaces and must not split.
+    assert len(final) == 3
+    assert final[2] == ("not heavy and not wheel" if mode == "pr" else "")
+
+
 def run_coverage_step(tmp_path: Path, count: str, present: list[int]) -> subprocess.CompletedProcess[str]:
     """Run `check`'s coverage step in a scratch directory with a stub `uv`, with the shard files of `present`."""
     step = next(s for s in JOBS["check"]["steps"] if "coverage combine" in s.get("run", ""))
@@ -534,7 +567,7 @@ FAILED_TEST = {"conclusion": "failure", "steps": "failed"}
 
 
 def run_retry_plan(
-    tmp_path: Path, jobs: list[dict[str, Any]]
+    tmp_path: Path, jobs: list[dict[str, Any]], splits: int = 6
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
     step = next(s for s in JOBS["test-retry-plan"]["steps"] if s.get("id") == "classify")
     assert step["env"] == {
@@ -545,7 +578,7 @@ def run_retry_plan(
     jobs_file.write_text("".join(json.dumps(job) + "\n" for job in jobs), encoding="utf-8")
     output = tmp_path / "github-output"
     output.write_text("", encoding="utf-8")
-    env = {**os.environ, "JOBS_FILE": str(jobs_file), "SPLITS": "6", "GITHUB_OUTPUT": str(output)}
+    env = {**os.environ, "JOBS_FILE": str(jobs_file), "SPLITS": str(splits), "GITHUB_OUTPUT": str(output)}
     completed = subprocess.run(
         ["bash", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
     )
@@ -584,6 +617,15 @@ def test_the_merge_queue_retries_every_shard_its_runner_or_time_limit_stopped(
     assert completed.returncode == 0, completed.stdout + completed.stderr
     assert outputs["retry"] == "true"
     assert json.loads(outputs["matrix"]) == {"splits": [6], "group": groups}
+
+
+def test_a_three_shard_merge_group_retries_only_the_shard_its_runner_lost(tmp_path: Path) -> None:
+    jobs = [{**shard_job(g, **(LOST if g == 2 else {})), "name": f"tests ({g}/3)"} for g in (1, 2, 3)]
+    completed, outputs = run_retry_plan(tmp_path, jobs, splits=3)
+
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert outputs["retry"] == "true"
+    assert json.loads(outputs["matrix"]) == {"splits": [3], "group": [2]}
 
 
 @pytest.mark.parametrize(

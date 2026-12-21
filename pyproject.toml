@@ -124,7 +124,7 @@ markers = [
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",
-  "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out",
+  "heavy: listed in tests/heavy-tests.txt, run by the nightly run and release candidates; a pull request and the merge queue leave it out",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "agent: an agent-driven eval task (spec 017); never in CI",

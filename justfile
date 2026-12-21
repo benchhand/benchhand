@@ -308,7 +308,8 @@ shard_seed := "0"
 test-shard group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# One shard of the tests as `test-shard` deals them, without coverage: the merge queue's `test-shard` matrix job.
+# One shard of the tests as `test-shard` deals them, without coverage and with the heavy tests: a run without the heavy
+# tier that is neither a pull request nor a merge group: the nightly run when `main` has no new commit.
 test-shard-no-cov group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
@@ -317,7 +318,7 @@ test-shard-no-cov group splits:
 pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy"
 
 # One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
-# coverage. The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
+# coverage. The merge queue runs it too; the nightly run and a release candidate run `test-shard` instead.
 test-shard-pr group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
@@ -330,9 +331,11 @@ test-shards-complete splits marks:
     work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
     trap 'rm -rf "$work"' EXIT
     # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
-    marks=()
-    if [ -n "{{marks}}" ]; then marks=(-m "{{marks}}"); fi
-    collect() { uv run pytest --collect-only --randomly-seed={{shard_seed}} "${marks[@]}" "$@" | grep '::' | sort; }
+    # `quote` shell-escapes the expression, so quotes inside it survive. An empty array expands to nothing on bash 4.3 too.
+    marks={{quote(marks)}}
+    args=()
+    if [ -n "$marks" ]; then args=(-m "$marks"); fi
+    collect() { uv run pytest --collect-only --randomly-seed={{shard_seed}} ${args[@]+"${args[@]}"} "$@" | grep '::' | sort; }
     collect > "$work/full"
     : > "$work/union"
     for group in $(seq 1 {{splits}}); do

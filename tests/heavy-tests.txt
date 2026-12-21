@@ -1,5 +1,5 @@
-# The tests a pull request leaves out: the `heavy` marker (tools/pytest_env/benchhand_pytest_env.py reads this file).
-# The merge queue, the nightly run and a release candidate run them (docs/testing.md, "Test tiers").
+# The tests a pull request and the merge queue leave out: the `heavy` marker (tools/pytest_env/benchhand_pytest_env.py reads this file).
+# The nightly run and a release candidate run them (docs/testing.md, "Test tiers").
 #
 # One entry per line, then `#` and the reason. An entry is a test file, a function (every parametrised case of it), a
 # class or a full node id. A test of 1 s or more stays off pull requests unless it carries a one-line

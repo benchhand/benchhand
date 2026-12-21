@@ -24,8 +24,8 @@ os.environ.setdefault(
 
 
 # The tests that carry the `heavy` marker, one entry per line in tests/heavy-tests.txt: a test file, a test function
-# (every parametrised case of it) or a class or full node id. A pull request leaves them out (`just test-shard-pr`);
-# the merge queue, the nightly run and a release candidate run them. The list is data, not a decorator, so moving a
+# (every parametrised case of it) or a class or full node id. A pull request and the merge queue leave them out
+# (`just test-shard-pr`); the nightly run and a release candidate run them. The list is data, not a decorator, so moving a
 # test between tiers touches no test file. Each entry carries a reason after `#`.
 HEAVY_LIST = Path(__file__).resolve().parents[2] / "tests" / "heavy-tests.txt"
 
