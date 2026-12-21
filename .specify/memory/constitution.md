@@ -59,6 +59,8 @@
   (owner, 2026-11-28).
 - A freeze MUST carry the evidence digest, and MUST be refused when the evidence assessment
   refuses (owner, 2026-11-28).
+- A gate that counts findings MUST also fail when a document it needs wasn't read or a check
+  was skipped. What a gate didn't read never counts as clean (owner, 2026-12-20; spec 006 retro).
 
 ### VI. The Record Is the Truth; Derived State Is Disposable
 
@@ -135,6 +137,9 @@
   the owner approves before the next phase's work merges.
 - **Decisions:** a decision that is hard to reverse gets an ADR in `docs/adr/`. An owner decision
   is dated and cited where it applies.
+- **Superseding decisions:** when an ADR or owner decision retires a defence or a setting, the
+  spec, quickstart and task text change in the same PR as the code (owner, 2026-12-20; spec 006
+  retro).
 - **Changes:** work is trunk-based on short branches. A PR states its bead, and a `Flag:` line
   when it adds a flag.
 - **Subagents:** each subagent launch names its model. The strongest model does boundary work, a
@@ -157,4 +162,4 @@
   Complexity Tracking table.
 - Reviews check each change against these principles. A violation is a blocking finding.
 
-**Version**: 1.0.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-11-28
+**Version**: 1.1.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-20

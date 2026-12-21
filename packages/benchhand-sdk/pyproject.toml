@@ -37,8 +37,13 @@ Documentation = "https://benchhand.github.io/benchhand/"
 requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
+# The wheel's signature listing is generated at build time by hatch_build.py, in place of the committed
+# describe.json, so a wheel can't ship a listing that differs from its functions (research R15).
 [tool.hatch.build.targets.wheel]
 packages = ["src/benchhand_sdk"]
+exclude = ["src/benchhand_sdk/describe.json"]
+
+[tool.hatch.build.targets.wheel.hooks.custom]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/benchhand_sdk", "README.md", "LICENSE"]
+include = ["src/benchhand_sdk", "hatch_build.py", "README.md", "LICENSE"]

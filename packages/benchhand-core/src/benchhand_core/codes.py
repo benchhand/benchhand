@@ -51,6 +51,8 @@ from benchhand_core.providers.diagnostics import finding_code
 __all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered", "used_codes"]
 
 _OWN: Mapping[str, str] = {
+    # cli: the CLI's own findings about providers (spec 009, FR-053)
+    "cli.provider_name_reserved": "a provider is named like a core command of the CLI, so its cli entries aren't mounted and the core command keeps the name",
     # decisions: the decision files under design/decisions/ and the approvals they record
     "decision.approval_channel": "a gate decision records channel auto where the policy needs a person's approval",
     "decision.approval_missing": "a gate decision has no approval where the policy needs a person's approval",
@@ -132,12 +134,16 @@ _OWN: Mapping[str, str] = {
     "profile.answer_missing": "a project-start question is neither answered nor accepted as its default",
     "profile.conflict": "the project profile turns a check off or light that the record needs, or contradicts it",
     "profile.decision_missing": "the project profile cites no decision",
+    "profile.decision_stale": "the project profile no longer holds the answers its cited decision approved",
     "profile.default_changed": "a profile field marked as its accepted default holds another value",
     "profile.layout_unsupported": "product.yaml has a layout the profile can't be recorded into as text",
     "profile.missing": "the product records no project profile: the project-start questions are unanswered",
     "profile.not_asked": "a project-start question that applies to the product has no asked entry",
     "profile.option_skipped": "an answer is given for a question that doesn't apply to the product",
     "profile.storage_superseded": "the product holds a legacy storage yes or no and no storage.sealed_binaries",
+    "profile.supersede_unsupported": (
+        "the decision a profile recording replaces has front matter it can't mark superseded as text"
+    ),
     # record: reading, validating and writing the record
     "record.busy": "another process holds the record's lock",
     "record.changed_on_disk": "a record file changed on disk after an update read it, so nothing was written",
@@ -194,6 +200,7 @@ _OWN: Mapping[str, str] = {
     "jobs.unknown_kind": "no job kind of that name is registered",
     "jobs.unverifiable": "a job's state can't be verified, so its row stays as written",
     "kernel.artifact_unmatched": "a kernel reply's verified artifacts don't match the outputs the request expected, one for one",
+    "kernel.build_job_mismatch": "a build's child job doesn't match its kind's stage, its coordinator's running parent build of this server or its provider, so it isn't started",
     "kernel.destination_refused": "a kernel request's output destination is outside its fresh request root or shared by two outputs",
     "kernel.output_alias": "two outputs of a kernel request or build have names that differ only in case, so a case-insensitive volume would keep one",
     "kernel.record_refused": "a part's build record doesn't name the staged outputs it was given, or breaks its contract or bound",
@@ -242,6 +249,7 @@ _OWN: Mapping[str, str] = {
     "assembly.order_impossible": "a step comes before its predecessor in the sequence",
     "assembly.part_absent": "a step needs a part that isn't in place",
     "assembly.place_interface_end": "the interface a place step cites doesn't have the placed part at either end",
+    "assembly.place_interface_unknown": "a place step cites an interface id that isn't in the record's interfaces",
     "assembly.place_unretained": "a place step names no step that retains what it places",
     "assembly.predecessor_unknown": "a step names a predecessor that is no operation",
     "assembly.retained_by_not_joining": "retained_by names a step that isn't a later joining step of the place's build",
@@ -508,7 +516,9 @@ _OWN: Mapping[str, str] = {
     "guide.unit_nothing_open": "no open gate or next action concerns a unit's item",
     "guide.unit_unknown": "the record holds no item of the unit's name",
     # ignores: the managed ignore files of the project
+    "ignores.case_collision": "two record paths differ only in case, so the record's own ignore rules can't be judged",
     "ignores.converted": "Git would convert files that a version tracks at checkout",
+    "ignores.record_document_ignored": "the record's own ignore rules exclude a record document the reader opens",
     "ignores.restored": "a managed file differed from its managed content and was restored",
     "ignores.shadowed": "Git ignores files that a version would track, despite the managed exceptions",
     # impact: the impact comparison of two versions
@@ -522,18 +532,31 @@ _OWN: Mapping[str, str] = {
     "jobs.journal_reset": "the jobs in a reset state database were lost to the job journal, or couldn't be checked",
     "jobs.unknown_job": "no job of that id is known",
     # kernel: the kernel tools and their reuse keys (spec 016)
-    "kernel.geometry_mismatch": "an inspection's input file differs from the sha256 the request gives for it, so the provider refused the inspection",
+    "kernel.agreement_unknown": "the check of a part's GLB against its STEP read-back couldn't judge it, so the part passed with agreement unknown",
+    "kernel.assembly_failed": "a model's product or scene file couldn't be written, or doesn't read back as its tree, so the assemble request wrote nothing",
+    "kernel.font_outside_project": "a build's pinned font doesn't resolve beneath the project root, so no part of the request reads it",
+    "kernel.font_refused": "a part's model draws text with no explicit font file, or the request pins no font, so no system font is used",
+    "kernel.font_unusable": "a build's pinned font is missing, unreadable, differs from its sha256 or doesn't load, or a text call names another font file than its verified copy",
+    "kernel.geometry_mismatch": "an input file of a kernel request hashes to another sha256 than the request names",
+    "kernel.glb_disagrees": "a part's GLB doesn't depict the shape its STEP file reads back as, so the part failed and left no output",
+    "kernel.glb_invalid": "a GLB a kernel provider wrote or read has a node, a mesh or an accessor that doesn't hold, so it isn't used",
     "kernel.header_incompatible": "a part's inline header asks for a Python or a pin that the chosen provider's lock doesn't satisfy",
     "kernel.header_invalid": "a part's model.py has no single inline script header that names one kernel",
-    "kernel.input_missing": "an inspection's input file doesn't exist, so the provider refused the inspection",
-    "kernel.input_too_large": "an inspection's input file is over 1 GiB, so the provider refused the inspection without reading it",
-    "kernel.input_unreadable": "an inspection's input file can't be read, isn't a regular file or doesn't read as the shape it should be, so the provider refused the inspection",
+    "kernel.input_missing": "an input file of a kernel request is missing, so nothing that needs it could be judged",
+    "kernel.input_too_large": "an input file of a kernel request is over the 1 GiB bound, so it isn't read",
+    "kernel.input_unreadable": "an input file of a kernel request isn't a regular file, can't be read or doesn't read as the shape it should be",
     "kernel.inventory_refused": "the record's assembly inventory is refused with no finding that names why, so the build checks no completeness and dispatches nothing",
     "kernel.kernel_mismatch": "the kernel a call names isn't the kernel a part's header names",
+    "kernel.manufacture_failed": "a part's manufacturing state is invalid, holds no solid or other solids than the installed state, or its volume is out of tolerance",
+    "kernel.manufacture_refused": "a part's model and its record disagree on a different manufacturing state, so no hook runs",
     "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
+    "kernel.part_stopped": "a part's worker was still running it when the run's deadline passed, so the worker was killed and the part got no result",
+    "kernel.part_unreached": "no worker took a part before the run's deadline, so the part never ran",
     "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
+    "kernel.scratch_failed": "a part's scratch folder couldn't be made, so that part failed alone without running",
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
+    "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",
     "recheck.comparison_incomplete": "a comparison could not read a path, so the stages it affects need a recheck",
@@ -663,20 +686,33 @@ CODES: Mapping[str, str] = {**flow_findings.SUMMARIES, **_OWN}
 # Registered codes with no emission site that names them. A constant of the chain's findings
 # (`middleware/findings.py`) that spec 011 names, and nothing raises. The `provider.<name>` of a
 # protocol error that arrives in a provider's reply: `provider_error_failure` takes the name from `data["code"]`, so
-# no site names it. A part error or an inspection refusal the kernel provider sets (`providers/kernel`, outside this
-# package's scan), which reaches the host in a part's result or an inspection's output. When one gets a site, take it
-# out of this list.
+# no site names it. A code the kernel provider sets (`providers/kernel`, outside this package's scan), which reaches
+# the host in a part's result, an inspection's output, a warning or a coverage reason; `test_codes.py` scans the
+# provider for them. When one gets a site, take it out of this list.
 UNEMITTED: frozenset[str] = frozenset(
     {
         "chain.audit.failed",
         "chain.provenance.failed",
+        "kernel.agreement_unknown",
+        "kernel.assembly_failed",
+        "kernel.font_outside_project",
+        "kernel.font_refused",
+        "kernel.font_unusable",
         "kernel.geometry_mismatch",
+        "kernel.glb_disagrees",
+        "kernel.glb_invalid",
         "kernel.input_missing",
         "kernel.input_too_large",
         "kernel.input_unreadable",
+        "kernel.manufacture_failed",
+        "kernel.manufacture_refused",
         "kernel.model_failed",
+        "kernel.part_stopped",
+        "kernel.part_unreached",
         "kernel.query_invalid",
+        "kernel.scratch_failed",
         "kernel.step_invalid",
+        "kernel.worker_died",
         "provider.input_unsupported",
         "provider.invalid_request",
         "provider.method_not_found",

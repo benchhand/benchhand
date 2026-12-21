@@ -13,10 +13,12 @@ requires-python = "==3.12.*"
 dependencies = ["benchhand-kernel", "cadquery==2.8.0", "cadquery-ocp==7.9.3.1.1", "vtk==9.6.2"]
 
 [dependency-groups]
-test = ["pytest==9.2.0"]
+# benchhand-core lets a kernel suite drive the real host's handshake and artifact check (bead bhn-l181l).
+test = ["pytest==9.2.0", "benchhand-core"]
 
 [tool.uv]
 package = false
 
 [tool.uv.sources]
 benchhand-kernel = { path = "../..", editable = false }
+benchhand-core = { path = "../../../../packages/benchhand-core", editable = false }

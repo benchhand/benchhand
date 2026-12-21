@@ -21,7 +21,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code import-lint"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -229,6 +229,12 @@ lint-workflows-online: (_need "zizmor") (_need "pinact")
 dead-code:
     uv run vulture
 
+# The import contracts of [tool.importlinter] (spec 010 FR-040, spec 011 FR-022): the core reaches no CAD kernel,
+# FreeCAD or provider package, and the edge reaches a tool body only through the gate. No cache: it would write
+# `.import_linter_cache/` into the checkout, which `reuse` flags.
+import-lint:
+    uv run lint-imports --no-cache --no-logo
+
 # Secrets in the staged changes: the pre-commit hook's check. Offline.
 secrets: (_need "gitleaks")
     gitleaks git --pre-commit --staged --redact --no-banner
@@ -341,9 +347,14 @@ test-durations:
 test-fuzz:
     uv run pytest -p no:xdist -m fuzz tests/fuzz
 
+# The corpus replay of every fuzz target alone (spec 017 FR-030): the one item that runs before any generation. A pull
+# request's `fuzz` job runs it.
+test-fuzz-replay:
+    uv run pytest -p no:xdist -m fuzz tests/fuzz/test_f00_replay.py
+
 # The fixed cases of the fuzz targets, serially: the seeds, the matrices, the corpus replay and the harness checks,
-# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A pull
-# request's `fuzz` job runs it; every other CI run runs `test-fuzz`.
+# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A merge group's
+# `fuzz` job runs it; a heavy-tier run runs `test-fuzz`.
 test-fuzz-matrix:
     uv run pytest -p no:xdist -m 'fuzz and not fuzz_generation' tests/fuzz
 

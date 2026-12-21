@@ -496,7 +496,7 @@ export interface KernelBuildAssembleInput {
   ];
 }
 /**
- * One exported model's product and scene trees, from spec 006's resolver (research R14)
+ * One exported model's product and scene trees, from spec 006's resolver (research R14). The trees carry occurrences and the groups that hold them, nothing else: no joint marker, pose, envelope, finding, construction item or saved view, so the assemble stage writes none of them (FR-021)
  */
 export interface ExportTree {
   model: KernelModelName;

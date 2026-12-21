@@ -12,14 +12,23 @@ run still diagnoses the edit that fails.
 
 The warnings are for reading. Nothing in the SDK decides to accept or refuse an edit from them, and they leave the
 Boolean's fuzzy tolerance as it was.
+
+An edit that goes on after a problem, such as a cosmetic fillet the kernel refused (FR-047), logs a warning on a logger
+under ``benchhand_sdk``. :func:`carry_warnings` runs a part's build and adds every such warning, in order, to the
+result's ``warnings`` list, for diagnosis only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+import logging
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from typing import Any
 
-__all__ = ["clear", "collecting", "record", "recorded"]
+__all__ = ["carry_warnings", "clear", "collect_warnings", "collecting", "record", "recorded"]
+
+LOGGER = "benchhand_sdk"
+"""The logger whose records :func:`collect_warnings` takes: the SDK's own, which every SDK module's logger is under."""
 
 LIMIT = 200
 """The most warnings kept for the run; later ones are dropped, so a long run stays bounded."""
@@ -61,3 +70,34 @@ def collecting() -> Iterator[list[str]]:
         yield buffer
     finally:
         _buffers.pop()
+
+
+class _Collector(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(record.getMessage())
+
+
+@contextmanager
+def collect_warnings() -> Iterator[list[str]]:
+    """The messages of every warning the SDK logs inside the block, in order. The list fills as they are logged."""
+    collector = _Collector()
+    logger = logging.getLogger(LOGGER)
+    logger.addHandler(collector)
+    try:
+        yield collector.messages
+    finally:
+        logger.removeHandler(collector)
+
+
+def carry_warnings(build: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+    """``build()``'s result, with a ``warnings`` list of the SDK's warnings logged while it ran. A result with none
+    has no ``warnings`` key."""
+    with collect_warnings() as messages:
+        result = build()
+    if messages:
+        result = {**result, "warnings": [*result.get("warnings", []), *messages]}
+    return result

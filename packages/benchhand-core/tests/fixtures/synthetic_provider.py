@@ -29,7 +29,7 @@ Every body it reads is appended to the file `log` of the config, one per line. T
   the operations once the file `wait_for` exists, and `done` created after them;
 - `hook_error`: an error object that answers each hook instead of a result, once the `setup` operations ran;
 - `hook_output`: keys added to the `output` of each hook result;
-- `child`: a file; a child that sleeps is started and its pid written there;
+- `child`: a file; a child that sleeps is started and its pid written there whole, before anything is read;
 - `release`: a folder; a hook request whose `input.hold` is a name is answered once the file of that name is in
   it, and until then other requests are read and answered;
   A held request's `input` may also say what `$/cancelRequest` does: `on_cancel` is `"cancelled"` (answers
@@ -335,7 +335,8 @@ def term(*_):
     time.sleep(float(sys.argv[2]))
     os._exit(0)
 signal.signal(signal.SIGTERM, term)
-open(sys.argv[1], "w").write(str(os.getpid()))
+open(sys.argv[1] + ".tmp", "w").write(str(os.getpid()))
+os.replace(sys.argv[1] + ".tmp", sys.argv[1])
 time.sleep(600)
 """
 
@@ -350,12 +351,19 @@ def start_slow_helper(marker: Path, cleanup_seconds: float) -> None:
         time.sleep(0.01)
 
 
+def write_whole(path: Path, text: str) -> None:
+    """Write `text` to `path` so that a reader that sees the file sees all of it."""
+    staged = path.with_name(path.name + ".tmp")
+    staged.write_text(text)
+    os.replace(staged, path)
+
+
 def before_reading() -> None:
     if "die" in CONFIG:
         threading.Thread(target=die_when_told, daemon=True).start()
     if "child" in CONFIG:
         child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
-        Path(CONFIG["child"]).write_text(str(child.pid))
+        write_whole(Path(CONFIG["child"]), str(child.pid))
     if "slow_helper" in CONFIG:
         start_slow_helper(Path(CONFIG["helper"]), float(CONFIG["slow_helper"]))
     if FAULT == "stray":

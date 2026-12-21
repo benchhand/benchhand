@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import HookResultBase
 REPORTED = (
     "PYTHONPATH",
     "PYTHONSTARTUP",
+    "PYTHONDONTWRITEBYTECODE",
     "FREECADCMD",
     "FREECAD_USER_HOME",
     "FREECAD_USER_DATA",
@@ -163,13 +164,16 @@ def fifo(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
 
 
 def oversized(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
-    """A complete, valid result padded with spaces past the runner's cap."""
+    """A complete, valid result padded with spaces past the runner's cap, written in place. The runner may read it
+    part way, valid and under the cap, and stop the job then; ``SIGTERM`` waits until the write is done, so the job
+    always leaves the whole oversized result."""
     document = {
         "run_id": spec.run_id,
         "status": "ok",
         "result": {"coverage": {"status": "pass"}, "artifacts": []},
     }
     body = json.dumps(document).encode()
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGTERM})
     write_raw(spec, body + b" " * (RESULT_MAX_BYTES + 1 - len(body)))
     exit_now()
     raise AssertionError("unreachable")
@@ -205,6 +209,23 @@ def environment(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     )
 
 
+def imports(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
+    """Import ``env_marker`` from the environment's ``site/`` and ``addon_marker`` from its ``Mod/Marker/``, as FreeCAD
+    imports an addon of its data folder's ``Mod/``, and say which environment each came from."""
+    sys.path.insert(0, str(Path(os.environ["FREECAD_USER_DATA"]) / "Mod" / "Marker"))
+    import addon_marker  # noqa: PLC0415 - the module is the environment's, found by the job's own path
+    import env_marker  # noqa: PLC0415
+
+    return passed(
+        {
+            "mode": "imports",
+            "site": {"who": env_marker.WHO, "file": env_marker.__file__},
+            "addon": {"who": addon_marker.WHO, "file": addon_marker.__file__},
+            "dont_write_bytecode": sys.dont_write_bytecode,
+        }
+    )
+
+
 def outside(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     return HookResultBase.model_validate(
         {
@@ -230,6 +251,7 @@ MODES: dict[str, Callable[[JobSpec, dict[str, Any]], HookResultBase]] = {
     "segfault": segfault,
     "noisy": noisy,
     "environment": environment,
+    "imports": imports,
     "outside": outside,
 }
 

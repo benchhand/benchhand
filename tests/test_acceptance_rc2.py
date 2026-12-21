@@ -26,6 +26,8 @@ import pytest
 from _rc_wheels import ROOT, UV, install_wheels, ok
 
 CORE_TESTS = ROOT / "packages" / "benchhand-core" / "tests"
+# record_support imports storage_run, a checkout tool the wheels don't hold: the script puts its folder on sys.path.
+STORAGE_RUN = ROOT / "tools" / "storage_run"
 LAMP_ARM_HW = ROOT / "reference" / "examples" / "lamp-arm" / "hw"
 
 pytestmark = [pytest.mark.wheel, pytest.mark.rc2, pytest.mark.skipif(UV is None, reason="needs uv")]
@@ -37,7 +39,7 @@ from pathlib import Path
 
 import benchhand_core
 
-sys.path.insert(0, sys.argv[1])
+sys.path[:0] = [sys.argv[1], sys.argv[5]]
 from record_support import convert
 
 assert not benchhand_core.__file__.startswith(sys.argv[4]), benchhand_core.__file__
@@ -183,7 +185,7 @@ def venv(tmp_path_factory: pytest.TempPathFactory) -> Path:
 def converted(venv: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
     """The lamp-arm record as design/ of a project root, converted once by the installed wheels."""
     root = tmp_path_factory.mktemp("rc2-record")
-    ok(root, venv / "bin" / "python", "-c", CONVERT, CORE_TESTS, LAMP_ARM_HW, root, ROOT)
+    ok(root, venv / "bin" / "python", "-c", CONVERT, CORE_TESTS, LAMP_ARM_HW, root, ROOT, STORAGE_RUN)
     assert (root / "design" / "product.yaml").is_file()
     return root
 

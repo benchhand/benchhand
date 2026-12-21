@@ -67,6 +67,33 @@ NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
 takes no lock, so no damage reaches it."""
 
 
+# The tools whose F6 result no damage changes, with that result.
+UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
+    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
+    # reaches either.
+    "record.read": ExpectedOutcome("ok", ()),
+    "record.write_decision": ExpectedOutcome("ok", ()),
+    # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
+    "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
+    "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
+    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
+    # fail.
+    "record.validate": ExpectedOutcome(
+        "ok",
+        (
+            "decision.transition_undeclared",
+            "decision.approval_missing",
+        ),
+        verdict="fail",
+        path="design/decisions/DR-099-ground-gate.md",
+    ),
+    # The seed's handle names no saved result in a fresh worker, whatever is damaged.
+    "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
+    # sdk.describe lists the SDK's functions and reads nothing from the project tree.
+    "sdk.describe": ExpectedOutcome("ok", ()),
+}
+
+
 def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     """The literal result of a recheck tool on an F6 example, from the damages it names. A content damage to the
     stamp is ``recheck.malformed`` for verify. A temporary file under ``design/`` is a stray file, which fails a
@@ -86,31 +113,15 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
         return ExpectedOutcome("ok", (), verdict="pass")
     if tool == "recheck.stamp":
         return ExpectedOutcome("refused", (STRAY_FILE if stray else NOT_STAGED,))
-    # record.read's seed reads design/product.yaml, and a new decision reads no part file and no stamp, so no damage
-    # reaches either.
-    # The F6 seed tree seals no version, so both evidence tools fail closed before they read a damaged file.
-    if tool in {"evidence.assess", "evidence.digest"}:
-        return ExpectedOutcome("error", ("evidence.version_unknown",))
-    # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
-    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
-    if tool == "record.validate":
-        return ExpectedOutcome(
-            "ok",
-            (
-                "decision.transition_undeclared",
-                "decision.approval_missing",
-                "chain.provenance.input_outside_roots",
-            ),
-            verdict="fail",
-            path="design/decisions/DR-099-ground-gate.md",
-        )
-    if tool in {"record.read", "record.write_decision"}:
-        return ExpectedOutcome("ok", ())
-    if (
-        tool == "result.retrieve"
-    ):  # the seed's handle names no saved result in a fresh worker, whatever is damaged
-        return ExpectedOutcome("refused", ("envelope.handle_unknown",))
+    fixed = UNDAMAGED_OUTCOMES.get(tool)
+    if fixed is not None:
+        return fixed
     raise AssertionError(f"no intended result for {tool}")
+
+
+NO_DAMAGED_RESULT = frozenset({"project.questions", "project.record_profile", "project.check_profile"})
+"""The profile tools of spec 005 (bhn-6bia): bound and offered, but F6 has no intended result for them on a damaged
+tree yet, so each is skipped by name until it has one, never run with none."""
 
 
 def why_not_runnable(tool: str, offered: list[str]) -> str | None:
@@ -126,6 +137,8 @@ def why_not_runnable(tool: str, offered: list[str]) -> str | None:
             pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
     if tool in STUB_BEADS:
         return f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}"
+    if tool in NO_DAMAGED_RESULT:
+        return f"{tool}: bound by bhn-6bia, with no intended result on a damaged tree yet"
     return None
 
 
@@ -319,7 +332,7 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
+def test_only_the_recheck_record_result_sdk_and_version_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
     assert f06_context.families.runnable == {
@@ -327,6 +340,7 @@ def test_only_the_recheck_record_result_and_version_families_run_on_debug_today(
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),
+        "sdk": ("sdk.describe",),
         "version": ("version.verify",),
     }
 
@@ -481,6 +495,27 @@ def fixture_cell(
         f06_expected,
         f06_context.volatile,
     )
+
+
+def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(
+    tmp_path: Path, seed_project: Path
+) -> None:
+    seed = tmp_path / "seed"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    shutil.copytree(seed_project, seed, symlinks=True)
+    files = damaged_files(seed_project)
+    before = TreeDamage(seed, scratch, files)
+    before.prepare(scratch / "first", matrix_input("truncate", "recheck", 0))
+    (seed / "added.txt").write_text("added after the first preparation\n", encoding="utf-8")
+    after = TreeDamage(seed, scratch, files)
+
+    after.prepare(scratch / "second", matrix_input("truncate", "recheck", 0))
+    before.prepare(scratch / "third", matrix_input("truncate", "recheck", 0))
+
+    assert (scratch / "second" / "added.txt").is_file()
+    assert not (scratch / "first" / "added.txt").exists()
+    assert not (scratch / "third" / "added.txt").exists()  # one instance reads its seed once
 
 
 def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_data_loss(

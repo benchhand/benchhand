@@ -99,13 +99,9 @@ STUB_BEADS = {
     "model.mass_props": "bhn-ktmb",
     "model.measure": "bhn-ktmb",
     "model.section": "bhn-ktmb",
-    "project.check_profile": "bhn-6bia",
     "project.open": "bhn-mzzfr",
-    "project.questions": "bhn-6bia",
-    "project.record_profile": "bhn-6bia",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
-    "sdk.describe": "bhn-ktmb",
     "selection.assess": "bhn-299p8",
     "version.parts": "bhn-90es",
     "version.seal": "bhn-mol-9jv.4",
@@ -116,21 +112,23 @@ HIDDEN_PLACEHOLDERS = frozenset({"provider.cli", "provider.cli_admin"})
 FR-062, bhn-st9hf): the chain refuses them as ``chain.dispatch.unknown_tool`` on every surface, admin or not."""
 OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
-EDGE_PACKAGE_GAP = ["chain.provenance.input_outside_roots"]
-"""What the command-line edge adds to a ``record.validate`` run: the packaged flow lies in ``benchhand_core``, outside
-the package root the edge names (``benchhand``'s folder), so the stamp can't name it. The seed's validation consults
-no service-class table, so none is reported. A known gap of the edge, as for ``rules.compile``
-(``test_f05_paths.py``)."""
 BUILT_SEED_RESULTS = {
     "env.doctor": ("ok", []),
     "evidence.assess": ("error", ["evidence.version_unknown"]),
     "evidence.digest": ("error", ["evidence.version_unknown"]),
+    "project.check_profile": (
+        "ok",
+        ["profile.not_asked", "profile.storage_superseded"],
+    ),  # the check's findings, now in the envelope (spec 011 FR-043)
+    "project.questions": ("ok", []),
+    "project.record_profile": ("error", ["profile.answer_missing"] * 9),
     "recheck.verify": ("ok", ["recheck.stamp_missing"]),
     "recheck.stamp": ("refused", ["recheck.decision_not_staged"]),
     "record.read": ("ok", []),
-    "record.validate": ("ok", EDGE_PACKAGE_GAP),
+    "record.validate": ("ok", []),
     "record.write_decision": ("ok", []),
     "result.retrieve": ("refused", ["envelope.handle_unknown"]),
+    "sdk.describe": ("ok", []),
     "version.verify": ("error", ["version.not_sealed"]),
 }
 """The intended status and findings of each built tool's seed on the seeded project, which has no recheck stamp,

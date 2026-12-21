@@ -21,6 +21,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.cel.rules_compile import rules_compile_body
 from benchhand_core.config.tools import config_get_body, config_list_body, config_set_body
 from benchhand_core.env.tools import env_doctor_body
+from benchhand_core.kernel.tools import sdk_describe_body
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.build import BodyFactory, RunInputs
 from benchhand_core.middleware.chain import PlaceholderBody, ToolBody
@@ -31,6 +32,11 @@ from benchhand_core.record.rules import run_limits
 from benchhand_core.tools.evidence_job import JobThresholds
 from benchhand_core.tools.evidence_tools import evidence_assess_body, evidence_digest_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
+from benchhand_core.tools.profile_tools import (
+    project_check_profile_body,
+    project_questions_body,
+    project_record_profile_body,
+)
 from benchhand_core.tools.provider_cli import provider_cli_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
@@ -86,6 +92,16 @@ def _provider_cli(tool: str) -> BodyFactory:
         return provider_cli_body(host)
 
     return factory
+
+
+def _env_doctor(inputs: RunInputs) -> ToolBody:
+    """The ``env.doctor`` body over the run's provider host, the ``providers`` of the edge's inputs, and the CLI's
+    core command names, their ``reserved_names``, which no provider is mounted under (spec 009, FR-053). An edge with
+    no host, such as a run outside a project, gives no provider checks."""
+    host = getattr(inputs, "providers", None)
+    if not isinstance(host, ProviderHost):
+        return env_doctor_body(inputs)
+    return env_doctor_body(inputs, providers=host, reserved=getattr(inputs, "reserved_names", frozenset()))
 
 
 def built_factory(make: Callable[[], ToolBody]) -> BodyFactory:
@@ -144,8 +160,22 @@ _result_retrieve = built_factory(result_retrieve_body)
 """Spec 008's ``result.retrieve`` body. It reads the project and the session from each call's context."""
 
 
+_project_questions = built_factory(project_questions_body)
+"""Spec 005's ``project.questions`` body. It reads the project root from each call."""
+
+_project_record_profile = built_factory(project_record_profile_body)
+"""Spec 005's ``project.record_profile`` body."""
+
+_project_check_profile = built_factory(project_check_profile_body)
+"""Spec 005's ``project.check_profile`` body."""
+
+
 _version_verify = built_factory(version_verify_body)
 """Spec 003's ``version.verify`` body. It reads the project root from each call."""
+
+
+_sdk_describe = built_factory(sdk_describe_body)
+"""Spec 016's ``sdk.describe`` body, ``part-sdk``'s baseline tool. It reads the SDK's signature listing."""
 
 
 BODIES: Mapping[str, BodyFactory] = MappingProxyType(
@@ -154,8 +184,9 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "config.list": config_list_body,
         "config.set": config_set_body,
         "contracts.describe": _placeholder("contracts.describe"),  # STUB(bhn-o6zcf)
-        "env.doctor": env_doctor_body,
+        "env.doctor": _env_doctor,
         "env.setup": _not_built("env.setup"),  # STUB(bhn-wqqi)
+        "env.warm": _not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
         "evidence.assess": _evidence_assess,
         "evidence.digest": _evidence_digest,
         "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)
@@ -166,7 +197,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "jobs.start": _not_built("jobs.start"),  # STUB(bhn-3ca0.1)
         "jobs.status": _not_built("jobs.status"),  # STUB(bhn-3ca0.1)
         # Spec 016's kernel tools: each model.* tool is behind the flag kernel-tools. STUB(bhn-ktmb): each body
-        # lands with its K-block; sdk.describe's with K2.
+        # lands with its K-block.
         "model.build": _not_built("model.build"),  # STUB(bhn-ktmb)
         "model.diff": _not_built("model.diff"),  # STUB(bhn-ktmb)
         "model.export": _not_built("model.export"),  # STUB(bhn-ktmb)
@@ -176,9 +207,9 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "model.measure": _not_built("model.measure"),  # STUB(bhn-ktmb)
         "model.section": _not_built("model.section"),  # STUB(bhn-ktmb)
         "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
-        "project.check_profile": _placeholder("project.check_profile"),  # STUB(bhn-6bia)
-        "project.questions": _placeholder("project.questions"),  # STUB(bhn-6bia)
-        "project.record_profile": _placeholder("project.record_profile"),  # STUB(bhn-6bia)
+        "project.check_profile": _project_check_profile,
+        "project.questions": _project_questions,
+        "project.record_profile": _project_record_profile,
         "provider.cli": _provider_cli("provider.cli"),
         "provider.cli_admin": _provider_cli("provider.cli_admin"),
         "recheck.stamp": _recheck_stamp,
@@ -188,7 +219,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "record.write_decision": _record_write_decision,
         "result.retrieve": _result_retrieve,
         "rules.compile": _rules_compile,
-        "sdk.describe": _not_built("sdk.describe"),  # STUB(bhn-ktmb)
+        "sdk.describe": _sdk_describe,
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
         "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
         "version.seal": _placeholder("version.seal"),  # STUB(bhn-mol-9jv.4)

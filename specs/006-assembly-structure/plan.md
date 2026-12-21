@@ -25,8 +25,8 @@ and scene trees. The plan builds it in this order:
 4. The step-kinds contract and its checks: `place`, `bench`, `hold`, `sub_build`, `retained_by`,
    `instructions`, and the tool envelope that cites a project part and states its frame (FR-053, FR-054).
 5. The assembly evidence: the `not_applicable` rows, the retaining-step staleness and `cad.product_exports`.
-6. Sealed compatibility. Migrate is deprecated (owner decision 003-Q4), so the three migrate rows and the two
-   YAML splices are recorded for a future apply, not built.
+6. Sealed compatibility. Migrate is deprecated (owner decision 003-Q4): `apply` refuses. Main registers
+   `assembly-bench-unit`, `assembly-bench-sub-build` and `assembly-place-retained-by` for a future apply (FR-031).
 
 Blocks 1 to 6 are Phase 2 and run without a kernel. The product and scene files of FR-034 to FR-048, FR-050 and
 FR-052, and the check halves of FR-010, FR-026, FR-053 and FR-054, are Phase 4 acceptance that other specs own
@@ -94,7 +94,7 @@ estimate until measured.
 - No new flag (research R16).
 
 **Scale/Scope**: 57 FRs. Phase 2 covers FR-001 to FR-030, FR-033, FR-049, FR-051, FR-055's record half, FR-057,
-the resolver half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are recorded, not built.
+the resolver half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are the migrate rows and splices that main registers, with `apply` deprecated.
 The synthetic fixtures stay under 100 steps, and FR-055's budget is far above them.
 
 ## Constitution Check (before design)
@@ -189,7 +189,7 @@ below assume this spec lands first.
 | --- | --- | --- | --- | --- |
 | `contracts/record/part.tsp` | `Records.Part` | **B1.** `PartMakeBuy` gains `existing`. An optional `existing` holds `dimensions` in #333's form: ranges with a basis and sources. Optional `purchased_class`, a new union of seven values, is allowed for `buy` only. With `existing`, conditionals forbid `supplier`, `procurement`, `manufacture` and `intent` and require `existing`. | 1.2.0 to 1.3.0 | None. Every record that validates now still validates. The new conditionals gate on the new enum value. |
 | `contracts/record/assembly.tsp` | `Records.Assembly` | **B1.** New unions `role` (`product`, `context`, `tooling`, `kit`) and `context_group` (`mounting`, `existing`, `neighbours`, `reference`). An occurrence gains optional `role` and `context_group`. A subassembly gains optional `role`, `context_group`, `parent`, `placement` and `final_assembly`. | 1.0.0 to 1.1.0 | None: optional properties only. |
-| `contracts/record/assembly.tsp` | `Records.Assembly` | **B4.** `assembly_operation.kind` gains `place`, `bench` and `hold`. `part` accepts a sub-build id. New optional `sub_build`, `retained_by` (a list of step ids or `Records.Common.fact_open`) and `instructions`. New `hold` fields in #334's form: `duration`, `fixture`, `orientation` and `cure`. The per-kind conditionals of the data model are added. `direction`'s description states the receiving part's frame. A `tool_access` entry gains optional `envelope_part`, a part number (FR-053), and the descriptions of `envelope`, `envelope_part` and `approach` state their frames (FR-054). | 1.1.0 to 1.2.0 | None in the schema. The test project's and #334's forms never validated against 1.x. Migrate is deprecated, so the three conversions are recorded for a future apply (FR-031) and applied by hand on the phase-review copy. |
+| `contracts/record/assembly.tsp` | `Records.Assembly` | **B4.** `assembly_operation.kind` gains `place`, `bench` and `hold`. `part` accepts a sub-build id. New optional `sub_build`, `retained_by` (a list of step ids or `Records.Common.fact_open`) and `instructions`. New `hold` fields in #334's form: `duration`, `fixture`, `orientation` and `cure`. The per-kind conditionals of the data model are added. `direction`'s description states the receiving part's frame. A `tool_access` entry gains optional `envelope_part`, a part number (FR-053), and the descriptions of `envelope`, `envelope_part` and `approach` state their frames (FR-054). | 1.1.0 to 1.2.0 | None in the schema. The test project's and #334's forms never validated against 1.x. Migrate is deprecated, so the conversions are registered as rows for a future apply (FR-031) and applied by hand on the phase-review copy, with `install` written as `place` by hand (amended 2026-12-21). |
 
 The breaking-check arguments for the new conditionals and the `part` branch go into
 `docs/contract/versioning.md` (research R2).
@@ -276,7 +276,8 @@ What each block holds, with its tasks:
 - **B6** (FR-031 to FR-033):
   - the sealed-snapshot reads in `test_evidence_upgrade.py`, with the bytes unchanged and no path opened
     (`bhn-y8ap`);
-  - the three migrate rows and the two splices, recorded in the record-migration epic's notes, not built
+  - the migrate rows `assembly-bench-unit`, `assembly-bench-sub-build` and `assembly-place-retained-by`, and the
+    `insert_after` and `replace_text` splices they use (`bhn-7w98`); no row `assembly-install-place`
     (research R12; `bhn-7w98`).
 - **Review gate** (`bhn-956u`): waits on every task above. It runs validate on a `mktemp -d` copy of the test
   project after the documented hand edits. A fail-closed containment check runs on the copy, once a synthetic
@@ -290,7 +291,14 @@ No Phase 2 task waits on these. `bhn-inqx` writes each row's fixture and expecte
 
 | Requirement | Owner | Epic |
 | --- | --- | --- |
-| FR-034 to FR-047, FR-052's file half; SC-002 to SC-005, SC-009's file half; FR-013's node and FR-036's keys in the files; FR-055's refusal before provider dispatch | Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) |
+| FR-034 to FR-040 and FR-042, FR-041's product, `[Context]` and `[Tooling]`, and FR-047's part body, `[Made]`, `[Purchased]`, `[Context]` and `[Tooling]` | Build kernel, spec 29 | `bhn-ktmb` (bead `bhn-cpd`) |
+| FR-045, FR-046 and FR-052 for the definitions, occurrences and groups that the kernel's request holds (spec 016 FR-021, PR #794) | Build kernel, spec 29 | `bhn-ktmb` |
+| SC-002 to SC-005 and SC-009 for that content; FR-013's node and FR-036's keys in the files | Build kernel, spec 29 | `bhn-ktmb` |
+| FR-041's `[Joints]` and `[Poses]` | Motion analysis | the owner's epic, not yet filed |
+| FR-041's and FR-047's `[Envelopes]` and `[Findings]` with FR-043's naming | Checks, spec 31 | `bhn-bqja` |
+| FR-044's saved views, FR-047's section views | Renders and drawings, list item 35 | the owner's epic, not yet filed |
+| FR-041's `[Construction]` | no owner yet | none |
+| FR-055's refusal before provider dispatch: the structural guard is on main in the `kernel.build` helper (`kernel/build.py`); the tool wiring (`model.build` and `model.export` are stubs) and `MAX_STEP_STATE` before dispatch are outstanding (2026-12-21), because the helper doesn't run the order walk | Build kernel, spec 29 | `bhn-ktmb` |
 | FR-010's and FR-012's check halves (the stowed-kit skip included), FR-026's advisory row and measurement, FR-030's pairs, FR-048's scene input, FR-049's producer, FR-053's resolution and FR-054's bounding box | Checks, spec 31 | `bhn-bqja` |
 | FR-039's kit section, FR-048's product input, FR-050 (security S1) with its exact read-back reconciliation, the customer-furnished table, `mates_with` | BOM and release packaging, spec 36 | `bhn-b4an` |
 | FR-027's document freshness (critique C6), the build guide's steps, phantom lines | Product documentation, spec 37 | `bhn-svnu` (bead `bhn-974`) |

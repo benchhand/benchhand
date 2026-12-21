@@ -22,7 +22,7 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   - `record/rules/interfaces.py` and `record/rules/bom.py` (changed) hold #333's interface guard and the BOM
     quantity rule of R10.
   - `record/evidence/` (changed) holds the obligation rows, the record-decided outcomes and the fingerprints.
-  - `record/migrate/` (changed) holds the three rows, the membership rule and the two splices.
+  - `record/migrate/` (changed) holds the rows, the membership rule and the splices.
 - **Why.** The reference map gives `assembly_operations.py` the home `record/rules/assembly.py`, in Phase 2.
   That file already has 267 lines of inventory and joint rules. #334's order module has 493 lines. One file
   for both would be too big to review. So the order checks get their own module beside it, and the map entry
@@ -224,12 +224,17 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   (`assembly-bench-sub-build`, `assembly-place-retained-by`, `assembly-install-place`), the kinds design's
   membership rule and the two YAML splices are recorded in the record-migration epic's notes (`bhn-m2vc`), for a
   future apply that copies `hw/` into `design/` and leaves `hw/` untouched (FR-031, FR-032).
+- **Outcome (amended 2026-12-21).** Main later registered `assembly-bench-unit` (the conversion),
+  `assembly-bench-sub-build` and `assembly-place-retained-by` (refusals) in `record/migrate/rules.py`, with
+  `insert_after` and `replace_text` splices, and no `assembly-install-place`. `apply` stays deprecated. FR-031 and
+  FR-032 state what shipped. This replaces the decision above that built nothing. Outstanding: a prototype
+  `install` step has no row and fails schema validation, so the user writes `place` by hand.
 - **Why.** Spec 003 FR-002 forbids writes under `hw/`, and running apply on a copy doesn't change that
   (critique C1). Sealed snapshots still go through the in-memory upgrade (`migrate/sealed.py`), which checks the
   schema, not the validator. So a snapshot with an unretained `place` still reads (FR-019, FR-033). The upgrade
   takes text and opens no path. Out-of-root and symlink refusal is spec 003's path control (`bhn-kumu`).
 - **Alternatives.** Building the rows behind the `record-migration` flag was rejected: it is code with no
-  supported caller. The phase review applies the three conversions by hand on a temporary copy instead.
+  supported caller. The phase review applies the conversions by hand on a temporary copy, `install` to `place` included.
 
 ## R13. Oracle cases and the pin
 
@@ -329,8 +334,13 @@ follows is the decision as first made, kept for the record.
   parsed record first. Past any of them, validate gives `assembly.too_large` alone, and the resolver gives no
   result. The counts are fixed constants, because the 4 MiB read cap alone doesn't bound the order walk's or the
   inventory's cost on a shallow record. The nesting walk is iterative, so a deep chain
-  can't exhaust the stack. A build or export runs the same check before any provider dispatch, so a refused
-  record reaches no kernel; the Build kernel spec (29) tests that half in Phase 4.
+  can't exhaust the stack. The `kernel.build` helper runs the same check before it calls `dispatch`. The public
+  `model.build` and `model.export` tools are still stubs; the Build kernel spec (29) wires them and tests that half in Phase 4.
+- **Amended 2026-12-21.** The order walk's `MAX_STEP_STATE` (1,000,000 references) is a second, separate bound.
+  It is checked lazily while the order is walked, after the inventory is built, and its message names the
+  bound, not the count. Validate reports its error, and evidence fingerprinting runs the same bounded walk. The
+  resolver and the `kernel.build` helper (`kernel/build.py`) check only the structural bounds above. Outstanding:
+  the tool wiring and enforcing `MAX_STEP_STATE` before dispatch.
 - **Why.** Security S2: a valid record with thousands of nested groups makes the path and build-state work grow
   faster than the record, and truncating a tool result later doesn't bound it. The depth limit is more than
   the nesting of any synthetic fixture. The count settings were retired, and the numbers kept as fixed bounds, because the file's

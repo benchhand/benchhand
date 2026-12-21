@@ -30,6 +30,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import benchhand_core.cel.rules_compile as rules_compile_module
+import benchhand_core.middleware.containment as containment_module
 import benchhand_core.providers.connection as connection_module
 import benchhand_core.providers.discovery as discovery_module
 import benchhand_core.providers.environments.builder as builder_module
@@ -39,11 +41,18 @@ import pytest
 from benchhand_contracts import Finding, ProvenanceStamp, violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.cel.rules_compile import run_rules_compile
 from benchhand_core.config import ConfigPaths, LoadedConfig, load_config
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware import BoundTool, CallState, Chain, ChainSlots, Envelope
 from benchhand_core.middleware.chain import _steps_for
-from benchhand_core.middleware.containment import InputOutsideRoots
+from benchhand_core.middleware.containment import (
+    InputOutsideRoots,
+    NamedRoot,
+    check_contained,
+    open_contained,
+)
+from benchhand_core.middleware.findings import PROVENANCE_INPUT_OUTSIDE_ROOTS
 from benchhand_core.middleware.step import INPUT_DEF, NO_PROVIDER_RAN, CallContext, Surface, ToolReport
 from benchhand_core.providers import InputRoots, PinnedDistribution, ProviderHost
 from benchhand_core.providers.calls import start_provider
@@ -232,15 +241,110 @@ def test_entry_point_manifest_outside_site_packages_is_not_read(
     assert not [path for path in opened if path.endswith("benchhand-provider.toml")]
 
 
-def test_entry_point_manifest_reached_through_a_link_into_the_root_is_followed(
+@pytest.mark.parametrize(
+    ("module", "record"),
+    [
+        ("own_pkg", "own_pkg/benchhand-provider.toml"),  # the RECORD branch
+        ("own_pkg", None),  # the fallback: the folder the manifest was found in is the link
+        ("own_pkg.sub", None),  # the fallback: a link on the way to that folder redirects it
+    ],
+)
+def test_an_entry_points_package_folder_linked_to_a_sibling_package_is_not_read(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch, module: str, record: str | None
+) -> None:
+    # bead bhn-92fxb: the link redirects the package folder and the manifest together, so both resolve into the
+    # sibling, which must not become a provider root
+    register(site, "own-dist", f"own = {module}:main", "unused", None)
+    write_manifest(site / "other_pkg" / "sub", "other")
+    (site / "other_pkg" / "benchhand-provider.toml").write_text(manifest_text("other"))
+    (site / "own_pkg").symlink_to(site / "other_pkg", target_is_directory=True)
+    if record is not None:
+        recorded(site, "own-dist", record)
+    opened: list[str] = []
+    real_open = io.open
+    monkeypatch.setattr(
+        io, "open", lambda file, *a, **k: (opened.append(str(file)), real_open(file, *a, **k))[1]
+    )
+    found = run(tmp_path, site)
+    assert found.providers == ()
+    assert found.packages == ()
+    assert finding(found, "infra.provider.outside_root").subject == "entry point own of own-dist"
+    assert found.reads == ()
+    assert not [path for path in opened if path.endswith("benchhand-provider.toml")]
+
+
+@pytest.mark.parametrize("package", ["inner", "outer_pkg"])
+def test_an_entry_points_package_folder_that_is_or_holds_a_nested_search_root_is_not_read(
+    tmp_path: Path, site: Path, package: str
+) -> None:
+    # bead bhn-92fxb: a search root nested under another is excluded too, and so is a folder above it
+    register(site, "nest-dist", f"nest = {package}:main", package, manifest_text("nest"))
+    recorded(site, "nest-dist", f"{package}/benchhand-provider.toml")
+    nested = site / "inner" if package == "inner" else site / "outer_pkg" / "lib"
+    nested.mkdir(parents=True, exist_ok=True)
+    found = run(tmp_path, site, roots=[site, nested])
+    assert found.providers == ()
+    assert found.packages == ()
+    assert finding(found, "infra.provider.outside_root").subject == "entry point nest of nest-dist"
+    assert found.reads == ()
+
+
+def recorded(site: Path, dist: str, *files: str) -> None:
+    """Give the distribution ``dist`` under ``site`` a ``RECORD`` that lists ``files``, as an installer writes it."""
+    info = site / f"{dist.replace('-', '_')}-1.0.dist-info"
+    (info / "RECORD").write_text("".join(f"{file},,\n" for file in files))
+
+
+def test_an_entry_points_package_folder_is_the_top_level_folder_its_record_lists_the_manifest_under(
     tmp_path: Path, site: Path
 ) -> None:
-    real = tmp_path / "real-package"
-    write_manifest(real, "linked")
-    register(site, "link-dist", "linked = link_pkg:main", "unused", None)
-    (site / "link_pkg").symlink_to(real, target_is_directory=True)
-    found = run(tmp_path, site, roots=[tmp_path])
-    assert names(found) == ["linked"]
+    # bead bhn-92fxb: the provider package folder, the only provider root a call reads or writes under
+    register(site, "deep-dist", "deep = deep_pkg.sub:main", "deep_pkg/sub", manifest_text("deep"))
+    recorded(site, "deep-dist", "deep_pkg/__init__.py", "deep_pkg/sub/benchhand-provider.toml")
+    found = run(tmp_path, site)
+    assert names(found) == ["deep"]
+    assert found.packages == ((site / "deep_pkg").resolve(),)
+
+
+def test_an_entry_points_package_folder_without_a_record_listing_is_the_folder_the_manifest_was_found_in(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "deep-dist", "deep = deep_pkg.sub:main", "deep_pkg/sub", manifest_text("deep"))
+    register(site, "lone-dist", "lone = lone_pkg:main", "lone_pkg", manifest_text("lone"))
+    recorded(site, "lone-dist", "lone_pkg/__init__.py")  # its RECORD doesn't list the manifest
+    found = run(tmp_path, site)
+    assert sorted(names(found)) == ["deep", "lone"]
+    assert sorted(found.packages) == sorted(
+        [(site / "deep_pkg" / "sub").resolve(), (site / "lone_pkg").resolve()]
+    )
+
+
+def test_an_entry_points_manifest_whose_package_folder_is_the_site_packages_folder_itself_is_not_read(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "flat-dist", "flat = flat_pkg:main", "unused", None)
+    (site / "benchhand-provider.toml").write_text(manifest_text("flat"))
+    (site / "flat_pkg").symlink_to(site, target_is_directory=True)
+    recorded(site, "flat-dist", "flat_pkg/benchhand-provider.toml")
+    found = run(tmp_path, site)
+    assert found.providers == ()
+    assert found.packages == ()
+    assert finding(found, "infra.provider.outside_root").subject == "entry point flat of flat-dist"
+    assert found.reads == ()
+
+
+def test_an_entry_points_manifest_that_leads_into_a_package_beside_its_own_is_not_read(
+    tmp_path: Path, site: Path
+) -> None:
+    register(site, "own-dist", "own = own_pkg:main", "own_pkg", None)
+    write_manifest(site / "other_pkg", "other")
+    (site / "own_pkg").mkdir()
+    (site / "own_pkg" / "benchhand-provider.toml").symlink_to(site / "other_pkg" / "benchhand-provider.toml")
+    recorded(site, "own-dist", "own_pkg/benchhand-provider.toml")
+    found = run(tmp_path, site)
+    assert found.providers == ()
+    assert found.packages == ()
+    assert finding(found, "infra.provider.outside_root").subject == "entry point own of own-dist"
 
 
 def test_registered_package_without_a_manifest_is_refused(tmp_path: Path, site: Path) -> None:
@@ -2130,13 +2234,15 @@ def roots_of(tmp_path: Path, site: Path) -> InputRoots:
     return InputRoots(
         project=tmp_path / "project",
         user_config=tmp_path / "user",
-        package=tmp_path / "builtin",
-        provider=site,
+        package=(tmp_path / "builtin",),
+        provider=(site,),
     )
 
 
 def context_of(tmp_path: Path, site: Path) -> CallContext:
-    """The context of one call whose named roots are the same folders as the host's ``InputRoots``."""
+    """The context of one call whose named roots are the same folders as the host's ``InputRoots``: as the edge sets
+    it, its ``provider`` folders are the provider package folders a discovery under ``site`` verifies."""
+    packages = discover(load(tmp_path), builtin_root=tmp_path / "builtin", roots=[site]).packages
     return CallContext(
         project_root=tmp_path / "project",
         session_id="session",
@@ -2144,8 +2250,8 @@ def context_of(tmp_path: Path, site: Path) -> CallContext:
         benchhand_version="0.0.0",
         surface=Surface.cli,
         user_config_root=tmp_path / "user",
-        package_root=tmp_path / "builtin",
-        provider_root=site,
+        package_roots=(tmp_path / "builtin",),
+        provider_roots=packages,
     )
 
 
@@ -2192,6 +2298,42 @@ def all_files(tmp_path: Path, site: Path) -> list[ENTRY]:
         ],
         key=str,
     )
+
+
+def test_a_provider_package_moved_after_discovery_and_left_as_a_link_is_refused_before_any_open_or_walk(
+    tmp_path: Path, site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # bead bhn-92fxb: the canonical package folders discovery verified are the only authority; an update that moves
+    # the package to a checkout outside site-packages and leaves a link must not make the checkout a root
+    register(site, "gamma-dist", "gamma = gamma_pkg:main", "gamma_pkg", manifest_text("gamma"))
+    (site / "gamma_pkg" / "rules").mkdir()
+    host = host_of(tmp_path, site, None, input_roots=roots_of(tmp_path, site))
+    verified = (site / "gamma_pkg").resolve()
+    assert host.input_roots.provider == (verified,)
+    context = dataclasses.replace(context_of(tmp_path, site), provider_roots=host.input_roots.provider)
+    checkout = tmp_path / "checkout" / "gamma_pkg"
+    checkout.parent.mkdir()
+    (site / "gamma_pkg").rename(checkout)
+    (site / "gamma_pkg").symlink_to(checkout, target_is_directory=True)
+
+    def forbidden(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("a file was opened or a folder walked under a moved root")
+
+    monkeypatch.setattr(containment_module, "_open_for_read", forbidden)
+    monkeypatch.setattr(os, "walk", forbidden)
+    monkeypatch.setattr(rules_compile_module, "find_celcheck", forbidden)
+    assert host.input_roots.provider == (verified,)  # the cache, never the new place
+    manifest = checkout / "benchhand-provider.toml"
+    assert host.input_roots.place(manifest)[0] is None
+    for given in (manifest, site / "gamma_pkg" / "benchhand-provider.toml"):
+        with pytest.raises(InputOutsideRoots) as refused:
+            open_contained(given, context)
+        assert refused.value.finding.code == PROVENANCE_INPUT_OUTSIDE_ROOTS
+    with pytest.raises(InputOutsideRoots):
+        check_contained(NamedRoot.provider, "gamma_pkg/benchhand-provider.toml", context)
+    for root in (checkout / "rules", site / "gamma_pkg" / "rules"):
+        envelope = run_rules_compile(str(root), context, ToolReport(context))
+        assert [item.code for item in envelope.findings] == ["rules.compile.root_invalid"]
 
 
 def test_input_files_lists_every_settings_and_manifest_file_read_with_its_root_and_sha256(

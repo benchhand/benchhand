@@ -9,13 +9,22 @@ The report is a ``Common.Runtime.RuntimeReport``. ``RuntimeReporter.report()`` r
 call and gives the same report to every call after it, so a second hook call doesn't read the version again. The
 addons are the ones the provider's environment holds; the report lists them sorted by url.
 
-``main()`` builds it once for the process, before it serves, and ``initialize`` sends it (``provider.py``).
+``environment_addons(environment)`` reads the addons from the selected ``freecad`` environment's ``addons.json``, the
+record its build wrote (``benchhand_core.freecad.environment``), so the report names what that environment holds and
+nothing a caller supplies. The record names the key it was written for, and it is taken only when that is the key
+in the environment's own marker, ``benchhand-environment.json``: a record copied from another build is refused. Both
+files are read as regular files up to a cap, so a FIFO, a folder or an oversized file is refused unread. ``main()`` builds the report once for the process, before it serves, and ``initialize``
+sends it (``provider.py``).
 """
 
 from __future__ import annotations
 
+import json
+import os
+import stat
 import threading
 from collections.abc import Callable, Sequence
+from pathlib import Path
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon, RuntimeReport
@@ -24,6 +33,16 @@ NAME = "freecad"
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 """The published schema of the report. The generated model's patterns don't carry every rule of the contract, such
 as a URL's ban on control characters, so the report is checked against the schema itself."""
+ADDONS_FILE = "addons.json"
+"""The record of an environment's key and addons at its root: ``{"key": <digest>, "addons": [RuntimeAddon, ...]}``."""
+MARKER_FILE = "benchhand-environment.json"
+"""The environment's marker, ``{"key": <digest>}``, that spec 010's builder writes last."""
+MAX_RECORD_BYTES = 2 << 20
+"""The cap of ``addons.json``: it lists the addons of one manifest, itself at most 1 MiB."""
+MAX_MARKER_BYTES = 4096
+"""The cap of the marker, as the builder's store reads it."""
+_READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+"""Never through a link, and a FIFO opens at once instead of waiting for a writer."""
 VERSION_PARTS = 3
 """``FreeCAD.Version()`` starts with the major, minor and patch numbers."""
 
@@ -36,6 +55,62 @@ def freecad_version() -> str:
     if len(parts) < VERSION_PARTS or not all(parts):
         raise ValueError(f"FreeCAD.Version() has no major, minor and patch parts: {parts}")
     return ".".join(parts)
+
+
+def read_capped(path: Path, cap: int) -> bytes:
+    """The bytes of the regular file ``path``, at most ``cap`` of them. A link, a FIFO, a folder, a missing file or
+    one larger than ``cap`` raises ``ValueError``; nothing waits for a writer."""
+    try:
+        fd = os.open(path, _READ_FLAGS)
+    except OSError as error:
+        raise ValueError(f"{path.name} can't be opened: {error.strerror}") from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"{path.name} isn't a regular file")
+        chunks, size = [], 0
+        while chunk := os.read(fd, 64 * 1024):
+            size += len(chunk)
+            if size > cap:
+                raise ValueError(f"{path.name} is over {cap} bytes")
+            chunks.append(chunk)
+        return b"".join(chunks)
+    except OSError as error:
+        raise ValueError(f"{path.name} can't be read: {error.strerror}") from None
+    finally:
+        os.close(fd)
+
+
+def _recorded_key(document: object) -> str:
+    if not isinstance(document, dict) or not isinstance(document.get("key"), str):
+        raise ValueError("it names no key")
+    return document["key"]
+
+
+def _record_addons(raw: bytes, marker_key: str) -> tuple[RuntimeAddon, ...]:
+    document = json.loads(raw)
+    if not isinstance(document, dict) or set(document) != {"key", "addons"}:
+        raise ValueError("it isn't an object of a key and addons")
+    if _recorded_key(document) != marker_key:
+        raise ValueError("it was written for another environment than its marker names")
+    if not isinstance(document["addons"], list):
+        raise ValueError("its addons aren't a list")
+    return tuple(RuntimeAddon.model_validate(entry) for entry in document["addons"])
+
+
+def environment_addons(environment: Path) -> tuple[RuntimeAddon, ...]:
+    """The addons the selected ``freecad`` environment ``environment`` holds, from its ``addons.json``. A missing,
+    unreadable or invalid record, or one whose key isn't the key in the environment's marker, raises ``ValueError``:
+    an environment that names no addons isn't taken to hold none, and another build's addons aren't taken for its
+    own."""
+    path = environment / ADDONS_FILE
+    try:
+        marker_key = _recorded_key(json.loads(read_capped(environment / MARKER_FILE, MAX_MARKER_BYTES)))
+        return _record_addons(read_capped(path, MAX_RECORD_BYTES), marker_key)
+    except (
+        ValueError,
+        RecursionError,
+    ) as error:  # a pydantic ValidationError or a JSON error is a ValueError
+        raise ValueError(f"the environment's addon record {path} can't be read: {error}") from None
 
 
 class RuntimeReporter:
