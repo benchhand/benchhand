@@ -30,7 +30,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import IO, Any, cast
 
 import pytest
 from benchhand_cad_app_freecad import job_main, runner
@@ -977,17 +977,17 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     filesystem, as the removal checks that its folder is gone, doesn't hold ``end_jobs`` past it, and the folder it couldn't confirm
     gone is named as left."""
     probing, release = threading.Event(), threading.Event()
-    lstat = os.lstat
+    is_gone = runner._is_gone
     folder = tmp_path / "a"
     folder.mkdir()
 
-    def stalls(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
-        if str(path) == str(folder):
+    def stalls(path: Path) -> bool:
+        if path == folder:
             probing.set()
             release.wait(3)
-        return lstat(path, *args, **kwargs)
+        return is_gone(path)
 
-    monkeypatch.setattr(os, "lstat", stalls)
+    monkeypatch.setattr(runner, "_is_gone", stalls)
     jobs = runner._Jobs()
     jobs._running.append(cast(runner._Job, _Killed(folder)))
     began = time.monotonic()
@@ -1111,6 +1111,21 @@ def _hook_thread(request_id: int) -> threading.Thread:
     return thread
 
 
+def _close_wire(
+    provider: Provider, in_write: int, stdin: IO[bytes], stdout: IO[bytes], out_read: IO[bytes]
+) -> tuple[bool, bytes]:
+    """Tear down a provider served over pipes, whatever the test did: close the input first, so a serving thread
+    still reading it ends; stop the writer, bounded; close the output's write end, then read what was written and
+    close the read end. Return whether the writer stopped, and the bytes written."""
+    os.close(in_write)
+    stdin.close()
+    writer = provider._writer
+    stopped = writer is None or writer.stop(30)
+    stdout.close()
+    with out_read:
+        return stopped, out_read.read()
+
+
 def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
     jobs_of: Callable[[str], Path],
     scratch_in: Path,
@@ -1150,7 +1165,8 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
     capabilities = {"hooks": ["cad-app"], "features": []}
     initialize = {"protocolVersion": 1, "host": host, "capabilities": capabilities, "limits": {}}
     in_read, in_write = os.pipe()
-    out_read, out_write = os.pipe()
+    out_read_fd, out_write = os.pipe()
+    out_read = os.fdopen(out_read_fd, "rb")
     stdin, stdout = os.fdopen(in_read, "rb"), os.fdopen(out_write, "wb", buffering=0)
     serving = threading.Thread(target=provider._serve, args=(stdin, stdout), daemon=True)
     serving.start()
@@ -1178,16 +1194,11 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
         resume.set()
         hook.join(30)
         assert not hook.is_alive()
-        assert provider._writer is not None and provider._writer.stop(30)
     finally:
         resume.set()
-        os.close(
-            in_write
-        )  # first, so a serving thread still reading stdin ends instead of blocking the close
-        for stream in (stdin, stdout):
-            stream.close()
-    with os.fdopen(out_read, "rb") as written:
-        responses = _responses(written.read())
+        stopped, written = _close_wire(provider, in_write, stdin, stdout, out_read)
+    assert stopped, "the provider's writer did not stop"
+    responses = _responses(written)
 
     assert [(each["id"], "result" in each) for each in responses] == [(1, True)]
     assert list(scratch_in.iterdir()) == []
