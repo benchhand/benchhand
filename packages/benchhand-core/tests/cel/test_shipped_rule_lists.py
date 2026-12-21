@@ -13,7 +13,10 @@ The cases are the prototype's. ``reference/skills/cad-record/tests/test_fail_fas
 
 from __future__ import annotations
 
+import os
 import re
+import shutil
+import subprocess
 from pathlib import Path
 from typing import Any
 
@@ -668,3 +671,115 @@ def test_an_activation_no_choice_names_gives_the_final_default(
     default: object,
 ) -> None:
     assert _run(host, lists, kind, activation).value == default
+
+
+# --- stale bundles (FR-021, SC-007) -----------------------------------------------------------------------------
+
+
+def _need_just_and_go() -> None:
+    if shutil.which("just") and shutil.which("go"):
+        return
+    message = "just and go are needed to run `just cel-bundles-check`: run `mise install`"
+    if os.environ.get("CI"):
+        pytest.fail(message)
+    pytest.skip(message)
+
+
+def _go_caches() -> dict[str, str]:
+    """Go's module and build caches as the real home has them. The package's conftest points HOME at a temporary
+    folder, and `go` would find no module there; read at import, before that."""
+    if not shutil.which("go"):
+        return {}
+    ran = subprocess.run(  # noqa: S603
+        ["go", "env", "GOMODCACHE", "GOCACHE"],  # noqa: S607
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    modcache, _, gocache = ran.stdout.strip().partition("\n")
+    return {"GOMODCACHE": modcache, "GOCACHE": gocache} if ran.returncode == 0 and gocache else {}
+
+
+GO_CACHES = _go_caches()
+
+
+def _just(recipe: str, folder: Path) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(  # noqa: S603
+        ["just", recipe, str(folder)],  # noqa: S607
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        check=False,
+        env={**os.environ, **GO_CACHES},
+    )
+
+
+def _check_bundles(folder: Path) -> subprocess.CompletedProcess[str]:
+    return _just("cel-bundles-check", folder)
+
+
+def _recompile(folder: Path) -> subprocess.CompletedProcess[str]:
+    return _just("cel-bundles-recompile", folder)
+
+
+@pytest.fixture
+def copied(tmp_path: Path) -> Path:
+    folder = tmp_path / "data"
+    folder.mkdir()
+    for stem in STEMS.values():
+        for suffix in (".celpolicy", ".celbundle.json"):
+            shutil.copy(DATA / f"{stem}{suffix}", folder / f"{stem}{suffix}")
+    return folder
+
+
+@pytest.mark.parametrize("stem", STEMS.values())
+def test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check(copied: Path, stem: str) -> None:
+    _need_just_and_go()
+    assert _check_bundles(copied).returncode == 0
+    path = copied / f"{stem}.celpolicy"
+    path.write_text(path.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+    ran = _check_bundles(copied)
+    assert ran.returncode != 0
+    assert f"stale bundle: {copied / (stem + '.celbundle.json')}" in ran.stderr
+    others = [other for other in STEMS.values() if other != stem]
+    assert not any(f"stale bundle: {copied / (other + '.celbundle.json')}" in ran.stderr for other in others)
+
+
+@pytest.mark.parametrize("stem", STEMS.values())
+def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
+    copied: Path, stem: str
+) -> None:
+    # FR-021, FR-041: CI compiles each list with the pinned tool and requires the committed bundle to match byte for
+    # byte. A bundle `verify` would still accept (same content, other bytes) differs from the compile.
+    _need_just_and_go()
+    assert _recompile(copied).returncode == 0
+    bundle = copied / f"{stem}.celbundle.json"
+    bundle.write_bytes(bundle.read_bytes() + b"\n")
+    ran = _recompile(copied)
+    assert ran.returncode != 0
+    assert f"bundle differs from a fresh compile: {bundle}" in ran.stderr
+    others = [other for other in STEMS.values() if other != stem]
+    assert not any(f"fresh compile: {copied / (other + '.celbundle.json')}" in ran.stderr for other in others)
+    assert (copied / f"{stem}.celpolicy").read_bytes() == (DATA / f"{stem}.celpolicy").read_bytes()
+
+
+def test_ci_runs_the_recompile_check() -> None:
+    workflow = (REPO_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+    assert "run: just cel-bundles-recompile" in workflow
+    assert "run: just cel-bundles-check" in workflow
+
+
+def test_just_check_runs_the_bundle_check() -> None:
+    _need_just_and_go()
+    ran = subprocess.run(  # noqa: S603
+        ["just", "--evaluate", "checks"],  # noqa: S607
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+    assert ran.returncode == 0
+    assert "cel-bundles-check" in ran.stdout.split()
