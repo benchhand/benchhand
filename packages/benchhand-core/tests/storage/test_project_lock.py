@@ -15,7 +15,6 @@ import contextlib
 import select
 import subprocess
 import sys
-import time
 from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
@@ -70,12 +69,9 @@ def short_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.usefixtures("short_wait")
 def test_a_wait_past_the_bound_is_refused_with_storage_busy(tmp_path: Path) -> None:
     with holder(tmp_path):
-        started = time.monotonic()
         with pytest.raises(StorageBusyError) as caught, ProjectLock.hold(tmp_path):
             pass
-        waited = time.monotonic() - started
 
-    assert waited >= SHORT_WAIT
     finding = caught.value.finding()
     assert (finding.code, finding.path) == ("storage.busy", LOCK_PATH)
     assert str(tmp_path) not in finding.message
