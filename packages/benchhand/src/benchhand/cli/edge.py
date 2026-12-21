@@ -245,6 +245,9 @@ class EdgeInputs:
     providers: ProviderHost | None = None
     """The run's provider host, whose inspection the CLI mounts the providers' subcommands from and whose lease
     each of them takes (spec 010, FR-051, FR-052). None outside a project: no provider subcommand is mounted."""
+    reserved_names: frozenset[str] = frozenset()
+    """The CLI's core command names (``cli.app.CORE_COMMANDS``), which no provider is mounted under; ``doctor``'s
+    manifest check of a provider named like one shows ``cli.provider_name_reserved`` (spec 009, FR-053)."""
 
     def config(self) -> BenchhandConfig:
         """A copy of the merged configuration."""
@@ -519,6 +522,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         _config=loaded.config,
         session=_one_shot_session(project, given),
         providers=providers,
+        reserved_names=_core_commands(),
     )
     registry, chain = _chain(inputs, host.registry_folder, _slots(limits, providers))
     return Edge(
@@ -536,6 +540,13 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         benchhand_version=version(APP_NAME),
         providers=providers,
     )
+
+
+def _core_commands() -> frozenset[str]:
+    """The CLI's core command names. Read here, not at the top: the app imports this module."""
+    from benchhand.cli.app import CORE_COMMANDS  # noqa: PLC0415
+
+    return CORE_COMMANDS
 
 
 def _provider_host(

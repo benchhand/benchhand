@@ -79,6 +79,7 @@ pythonpath = [
   "tools/replay",
   "tools/release",
   "tools/chain_run",
+  "tools/storage_run",
   "tools/jobs_smoke",
   "tools/cel_smoke",
   "tools/provider_conformance",
@@ -99,7 +100,7 @@ markers = [
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
-  "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; a pull request leaves it out (`just test-fuzz-matrix`)",
+  "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "agent: an agent-driven eval task (spec 017); never in CI",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
@@ -119,7 +120,7 @@ exclude = [
   "packages/benchhand-contracts/src/benchhand_contracts/models",
 ]
 # tools/gen, tools/equiv, tools/map, tools/inventory, tools/issues, tools/anchors, tools/catalogue, tools/specs, tools/replay,
-# tools/release, tools/chain_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
+# tools/release, tools/chain_run, tools/storage_run, tools/jobs_smoke, tools/cel_smoke, tools/provider_conformance, tools/limit_measure, tools/cel_crosscheck, tools/cel_spec, tools/eval, tools/pins and tools/kernel_env are imported by their tests through pytest's pythonpath, not installed.
 extraPaths = [
   "tools/gen",
   "tools/equiv",
@@ -132,6 +133,7 @@ extraPaths = [
   "tools/replay",
   "tools/release",
   "tools/chain_run",
+  "tools/storage_run",
   "tools/jobs_smoke",
   "tools/cel_smoke",
   "tools/provider_conformance",

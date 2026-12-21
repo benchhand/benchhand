@@ -70,6 +70,7 @@ from benchhand_core.storage.ignores import (
     PATH_REFUSED,
     IgnoresRefused,
     check_tracking,
+    record_ignored,
     record_rule_files,
     restore_managed_files,
     stale_managed_files,
@@ -171,13 +172,18 @@ def _branch_to_record(layout: ProjectLayout, data: dict[str, object]) -> str | N
 def _tracking(layout: ProjectLayout, choice: SealedBinaries | None) -> tuple[Finding, ...]:
     """FR-071 at setup: the findings of git's judgement of the next version's `manifest.json` and `build.json` and
     the record files its snapshot would hold, as the seal plans them, with the record's own rule files placed
-    there; a record the snapshot walk refuses is that walk's finding."""
+    there; a record the snapshot walk refuses is that walk's finding. A file the record's own `.gitignore`
+    excludes isn't part of the record, so it isn't planned (`record_ignored`)."""
     version = layout.sealed_version(next_label(layout)).relative_to(layout.root).as_posix()
     record = f"{version}/record"
     try:
-        paths = record_paths(layout.root)
+        walked = record_paths(layout.root)
     except TreeRefusedError as refused:
         return (refused.finding,)
+    left_out = record_ignored(layout, walked)
+    if isinstance(left_out, Finding):
+        return (left_out,)
+    paths = [path for path in walked if path not in left_out]
     planned = [f"{version}/{MANIFEST}", f"{version}/{BUILD_JSON}", *(f"{record}/{path}" for path in paths)]
     return check_tracking(layout, planned, (), choice, placed=record_rule_files(layout, record, paths))
 

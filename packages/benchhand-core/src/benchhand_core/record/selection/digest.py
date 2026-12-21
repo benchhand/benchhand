@@ -38,7 +38,7 @@ DIGEST_SCOPE = (
     "parts.*.intent",
     "parts.*.make_buy",  # a made part can become a buy-to-drawing part on the same route; the recommendation changes
     "parts.*.procurement.mode",  # a catalog buy and a buy to drawing are eligible on different routes
-    "parts.*.transparency",  # an optical requirement's eligibility differs for translucent and transparent (FR-012)
+    "parts.*.transparency",  # a transparent part's see-through result is not assessed, a translucent one's has none (FR-012)
     "parts.*.model_frame",  # an assembly_zero part placed off the identity or repeated refuses the inventory
     # The occurrence-to-part bindings the occurrence resolver reads (FR-053): each explicit occurrence's id and
     # part, and the parts a subassembly lists, which are implicit occurrences. The placements and parent links

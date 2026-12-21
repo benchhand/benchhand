@@ -189,6 +189,27 @@ def overlap_mm3(one: Any, other: Any) -> float:
     return mass_of(shared).volume_mm3 if count_solids(shared) else 0.0
 
 
+def _boolean_volume(kind: str, one: Any, other: Any) -> float:
+    """The volume of the common of ``one`` and ``other``, or of ``one`` cut by ``other``: 0 when the result holds no
+    solid. ``MeasureError`` when OCCT reports the Boolean failed, or gives a negative volume."""
+    from OCP.BRepAlgoAPI import BRepAlgoAPI_Common, BRepAlgoAPI_Cut  # noqa: PLC0415
+
+    operation = BRepAlgoAPI_Common(one, other) if kind == "common" else BRepAlgoAPI_Cut(one, other)
+    if not operation.IsDone():
+        raise MeasureError(f"OCCT couldn't compute the {kind} of the two versions")
+    result = operation.Shape()
+    volume = mass_of(result).volume_mm3 if count_solids(result) else 0.0
+    if volume < 0.0:
+        raise MeasureError(f"OCCT gave the {kind} of the two versions a negative volume, {volume!r} mm3")
+    return volume
+
+
+def partition(a: Any, b: Any) -> tuple[float, float, float]:
+    """The exact partition of two versions of a part, in mm3: the volume both hold (their common), the volume only
+    ``a`` holds (``a`` cut by ``b``) and the volume only ``b`` holds (``b`` cut by ``a``)."""
+    return _boolean_volume("common", a, b), _boolean_volume("cut", a, b), _boolean_volume("cut", b, a)
+
+
 def _plane_frame(origin: Sequence[float], normal: Sequence[float]) -> Any:
     from OCP.gp import gp_Ax3, gp_Dir, gp_Pnt  # noqa: PLC0415
 

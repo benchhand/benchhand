@@ -77,13 +77,12 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
     "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
     # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
-    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
+    # fail.
     "record.validate": ExpectedOutcome(
         "ok",
         (
             "decision.transition_undeclared",
             "decision.approval_missing",
-            "chain.provenance.input_outside_roots",
         ),
         verdict="fail",
         path="design/decisions/DR-099-ground-gate.md",
@@ -496,6 +495,27 @@ def fixture_cell(
         f06_expected,
         f06_context.volatile,
     )
+
+
+def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(
+    tmp_path: Path, seed_project: Path
+) -> None:
+    seed = tmp_path / "seed"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    shutil.copytree(seed_project, seed, symlinks=True)
+    files = damaged_files(seed_project)
+    before = TreeDamage(seed, scratch, files)
+    before.prepare(scratch / "first", matrix_input("truncate", "recheck", 0))
+    (seed / "added.txt").write_text("added after the first preparation\n", encoding="utf-8")
+    after = TreeDamage(seed, scratch, files)
+
+    after.prepare(scratch / "second", matrix_input("truncate", "recheck", 0))
+    before.prepare(scratch / "third", matrix_input("truncate", "recheck", 0))
+
+    assert (scratch / "second" / "added.txt").is_file()
+    assert not (scratch / "first" / "added.txt").exists()
+    assert not (scratch / "third" / "added.txt").exists()  # one instance reads its seed once
 
 
 def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_data_loss(
