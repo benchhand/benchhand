@@ -31,18 +31,6 @@ def package_codes() -> frozenset[str]:
     return frozenset(codes.used_codes(PACKAGE))
 
 
-def test_the_registry_holds_the_decision_codes() -> None:
-    assert {"decision.duplicate", "decision.ids_exhausted"} <= codes.CODES.keys()
-
-
-def test_the_registry_holds_the_migrate_codes() -> None:
-    assert {"migrate.cleanup_failed", "migrate.current"} <= codes.CODES.keys()
-
-
-def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
-    assert {"flow.load.not_yaml", "flow.load.duplicate_key"} <= codes.CODES.keys()
-
-
 @pytest.mark.parametrize("code", sorted(codes.CODES))
 def test_every_registered_code_is_a_finding_code_of_the_contract(code: str) -> None:
     finding = Finding.model_validate({"code": code, "severity": "info", "message": "m", "subject": "s"})

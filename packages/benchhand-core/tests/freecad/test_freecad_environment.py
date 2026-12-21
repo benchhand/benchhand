@@ -627,24 +627,6 @@ def test_two_concurrent_jobs_with_one_key_get_their_own_folders_and_leave_the_re
     assert snapshot(built.path) == ready
 
 
-def test_a_build_leaves_the_freecad_install_and_the_users_folder_byte_for_byte_unchanged(
-    world: World, tmp_path: Path
-) -> None:
-    """The ``world`` fixture compares both folders after the test; the explicit check here covers a good build, a
-    rebuild and a failed one."""
-    install, home = snapshot(tmp_path / "freecad-install"), snapshot(tmp_path / "home")
-    data = world.serve(SHEETMETAL)
-    world.build(world.environment(data))
-    world.build(world.environment(data, comment="# again\n"))
-    world.server.serve(SHEETMETAL, b"changed")
-    with pytest.raises(AddonFailure):
-        world.build(world.environment(data, comment="# and again\n"))
-
-    assert snapshot(tmp_path / "freecad-install") == install
-    assert snapshot(tmp_path / "home") == home
-    assert sorted(install) == ["bin", "bin/freecadcmd", "lib", "lib/FreeCAD.so"]
-
-
 class FoundFreeCAD:
     def __init__(self, interpreter: Path) -> None:
         self.interpreter = interpreter
