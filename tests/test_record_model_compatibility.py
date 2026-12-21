@@ -13,6 +13,8 @@ Scope (lead ruling 2026-12-19, standing rule: breaking contract changes are allo
 - Every record fixture from before the change still validates, so the list of FR-060 cases (a listed unit of the
   wrong dimension, which gives exactly one `record.unit_dimension_mismatch`) is empty. A negative control shows
   that such a case would be caught.
+- The breaking-change check runs over the contracts spec 005 changed. A break that the check reports in another
+  spec's change is out of scope and listed in `OTHER_SPEC_BREAKS`; any other report fails.
 - Other specs also bumped spec 005's contracts (research R17), so a changed contract is *at least* one minor above
   the base, and the 2.0.0 majors that FR-044 names are majors. Each changed contract has valid examples and generated
   conformance fixtures.
@@ -31,6 +33,7 @@ import pytest
 import yaml
 from benchhand_contracts import violations
 from benchhand_core.record.errors import RecordSchemaError
+from contracts_gen.breaking import check_against
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BASE = "50ac97cc"
@@ -61,6 +64,12 @@ Phase 3 (B11) and isn't on main yet, so it isn't here."""
 
 MAJOR_EXCEPTIONS = ("record/manufacturing-capabilities", "record/decision", "record/part")
 """The 2.0.0 majors of FR-044."""
+
+OTHER_SPEC_BREAKS = {"record/assembly": "/$defs/assembly_operation/"}
+"""The breaking-check reports below `contracts/` that belong to another spec, by contract and pointer prefix.
+`git log 50ac97cc..HEAD -- <schema>` and `git log -S` attribute every report on `record/assembly` to spec 006's step
+kinds and roles (`f21bc16d` B1, `9f08e0ec` B4: the new `allOf` conditionals of `assembly_operation`). Spec 005's
+commit on the file (`185dd550`) adds `x-dimension` annotations and the version only."""
 
 LAMP_ARM_MIGRATED = {
     "product": {"/record_version", "/flow/profile"},
@@ -214,6 +223,20 @@ def test_a_changed_contract_has_valid_examples_and_generated_fixtures(rel: str) 
         assert [item for item in examples if violations(schema_id, item)] == [], schema_id
         assert cases[schema_id]["valid"] == examples, f"{schema_id}: the fixtures are not the examples"
     assert set(cases) == set(shapes), rel
+
+
+def test_no_spec_005_contract_has_an_unannounced_breaking_change() -> None:
+    reports = {report.rel_path: report for report in check_against(REPO_ROOT, BASE)}
+    for rel in SPEC_005_CONTRACTS:
+        report = reports.get(f"{rel}.schema.json")
+        if report is None:  # a contract that is new since the base has nothing to break
+            continue
+        unattributed = [
+            change
+            for change in report.changes
+            if not change.pointer.startswith(OTHER_SPEC_BREAKS.get(rel, "\0"))
+        ]
+        assert report.allowed or not unattributed, f"{rel}: {[(c.pointer, c.rule) for c in unattributed]}"
 
 
 def test_each_changed_contract_is_at_least_one_minor_above_the_base() -> None:
