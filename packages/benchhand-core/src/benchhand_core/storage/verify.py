@@ -220,10 +220,10 @@ class _Verification:
                 "Restore the bundle from a copy or a Git checkout.",
             )
             return None
-        data = self._read_manifest()
-        if self._replaced(data):
+        read = self._read_manifest()
+        if self._replaced(read[1] if read else None):
             return None
-        manifest = parse_manifest(data or b"")
+        manifest = parse_manifest(read[0] if read else b"")
         if manifest is None:
             self._add(
                 FILE_CHANGED,
@@ -251,22 +251,23 @@ class _Verification:
             return False
         return True
 
-    def _read_manifest(self) -> bytes | None:
-        """The bytes of `manifest.json`, hashed as read before they are parsed, so a manifest that doesn't parse is
-        stamped too; None where it can't be read. One over the cap is read as absent and left unstamped: it is never
+    def _read_manifest(self) -> tuple[bytes, str] | None:
+        """The bytes of `manifest.json` and their sha256, hashed once as read before they are parsed, so a manifest
+        that doesn't parse is stamped too; None where it can't be read. One over the cap is read as absent and left unstamped: it is never
         read past the cap (ADR-0026)."""
         path = self._folder / MANIFEST
         try:
             data = read_strict(path, MANIFEST_CAP) if self._strict else read_regular(path, MANIFEST_CAP)
         except (Absent, OSError):  # strict, an indeterminate read raises `Indeterminate`
             return None
-        self._hashed[f"{self._bundle}/{MANIFEST}"] = hashlib.sha256(data).hexdigest()
-        return data
+        digest = hashlib.sha256(data).hexdigest()
+        self._hashed[f"{self._bundle}/{MANIFEST}"] = digest
+        return data, digest
 
-    def _replaced(self, data: bytes | None) -> bool:
-        """Whether the manifest read, `data`, isn't the one whose sha256 the caller gave: then it is
+    def _replaced(self, digest: str | None) -> bool:
+        """Whether the manifest read, with sha256 `digest`, isn't the one whose sha256 the caller gave: then it is
         `version.file_changed`, and the bundle is verified no further. An unread manifest is judged by its finding."""
-        if self._expected is None or data is None or hashlib.sha256(data).hexdigest() == self._expected:
+        if self._expected is None or digest is None or digest == self._expected:
             return False
         self._add(
             FILE_CHANGED,

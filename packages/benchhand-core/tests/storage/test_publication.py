@@ -23,7 +23,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from importlib.resources import files
@@ -1526,21 +1526,45 @@ def _stopped(layout: ProjectLayout, kill_at: str) -> None:
         seal.seal(layout)
 
 
+class _StoppedProjects:
+    """Projects with a seal stopped at a boundary of `_stopped`, each built on first use and kept for the module, from
+    copies of one staged project. Their durability syncs are skipped: these tests race a replacement against the
+    recovery reads, and the boundary tests with real killed processes keep the real syncs."""
+
+    def __init__(self, base: Path) -> None:
+        self._base = base
+        self._staged: Path | None = None
+        self._prepared: dict[str, Path] = {}
+
+    def __getitem__(self, kill_at: str) -> Path:
+        if kill_at not in self._prepared:
+            with mock.patch.object(atomic, "_sync", _no_sync):
+                if self._staged is None:
+                    self._staged = _staged_project(self._base / "staged").root
+                layout = _copied({"staged": self._staged}, "staged", self._base / kill_at.replace(":", "-"))
+                _stopped(layout, kill_at)
+            self._prepared[kill_at] = layout.root
+        return self._prepared[kill_at]
+
+
+def _no_sync(fd: int) -> None:
+    """Stands for `atomic._sync`, which every durability sync of the storage layer goes through."""
+
+
 @pytest.fixture(scope="module")
-def stopped(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Path]:
-    """A project for each boundary of `_stopped`, its seal stopped there, prepared once for the module from copies of
-    one staged project."""
-    base = tmp_path_factory.mktemp("stopped")
-    staged = _staged_project(base / "staged").root
-    prepared: dict[str, Path] = {}
-    for kill_at in ("after_publish", "during_carried:1", "during_cleanup"):
-        layout = _copied({"staged": staged}, "staged", base / kill_at.replace(":", "-"))
-        _stopped(layout, kill_at)
-        prepared[kill_at] = layout.root
-    return prepared
+def stopped(tmp_path_factory: pytest.TempPathFactory) -> _StoppedProjects:
+    """Guards the contract that no credit goes to a bundle replaced between recovery's reads, which a PR touching
+    recovery must catch."""
+    return _StoppedProjects(tmp_path_factory.mktemp("stopped"))
 
 
-def _copied(stopped: dict[str, Path], kill_at: str, folder: Path) -> ProjectLayout:
+@pytest.fixture
+def unsynced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The durability syncs skipped for one race test's seal."""
+    monkeypatch.setattr(atomic, "_sync", _no_sync)
+
+
+def _copied(stopped: Mapping[str, Path] | _StoppedProjects, kill_at: str, folder: Path) -> ProjectLayout:
     """A copy at `folder` of the project `stopped` prepared at `kill_at`, for one test to seal."""
     shutil.copytree(stopped[kill_at], folder, symlinks=True)
     return ProjectLayout(folder.resolve())
@@ -1564,8 +1588,9 @@ def _replaced_between_reads(monkeypatch: pytest.MonkeyPatch, layout: ProjectLayo
     return replaced
 
 
+@pytest.mark.usefixtures("unsynced")
 def test_a_version_replaced_between_the_recovery_reads_refuses_the_seal_and_credits_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: dict[str, Path]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
 ) -> None:
     """bhn-r6qay: a committed intent's version replaced after recovery checked its digest is never completed."""
     layout = _copied(stopped, "after_publish", tmp_path / "project")
@@ -1583,8 +1608,9 @@ def test_a_version_replaced_between_the_recovery_reads_refuses_the_seal_and_cred
     assert _tree(layout.staging) == staging
 
 
+@pytest.mark.usefixtures("unsynced")
 def test_an_unclaimed_version_replaced_between_the_recovery_reads_gets_no_claim(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: dict[str, Path]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
 ) -> None:
     """bhn-r6qay: a version folder that no claim or intent names gets no claim from a manifest it no longer holds."""
     layout = _copied(stopped, "after_publish", tmp_path / "project")
@@ -1598,8 +1624,9 @@ def test_an_unclaimed_version_replaced_between_the_recovery_reads_gets_no_claim(
     assert _claims(layout) == []
 
 
+@pytest.mark.usefixtures("unsynced")
 def test_a_version_replaced_between_the_recovery_reads_after_a_kill_in_cleanup_is_not_resumed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: dict[str, Path]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
 ) -> None:
     """bhn-r6qay: a cleanup killed after the intent's removal isn't finished for a version replaced meanwhile."""
     layout = _copied(stopped, "during_cleanup", tmp_path / "project")
@@ -1612,8 +1639,9 @@ def test_a_version_replaced_between_the_recovery_reads_after_a_kill_in_cleanup_i
     assert layout.staged_build_manifest("job-1").is_file()
 
 
+@pytest.mark.usefixtures("unsynced")
 def test_a_staged_check_replaced_between_the_recovery_reads_is_carry_lost(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: dict[str, Path]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
 ) -> None:
     """bhn-r6qay: a staged result replaced after recovery checked its listed sha256 is never carried."""
     layout = _copied(stopped, "after_publish", tmp_path / "project")
@@ -1629,8 +1657,9 @@ def test_a_staged_check_replaced_between_the_recovery_reads_is_carry_lost(
     assert _check_folders(layout, "v1") == ["LMP-0001", "LMP-0003"]
 
 
+@pytest.mark.usefixtures("unsynced")
 def test_a_landed_check_replaced_between_the_recovery_reads_is_check_conflict(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: dict[str, Path]
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stopped: _StoppedProjects
 ) -> None:
     """bhn-r6qay: a carried check at its target replaced after recovery compared its manifest isn't accepted."""
     layout = _copied(stopped, "during_carried:1", tmp_path / "project")
