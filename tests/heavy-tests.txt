@@ -147,7 +147,6 @@ packages/benchhand-core/tests/api/test_version_lifecycle.py::test_three_builds_t
 packages/benchhand-core/tests/cel/test_conformance.py::test_each_list_that_compiles_loads_with_the_explanations_its_case_expects  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/cel/test_conformance.py::test_the_reject_cases_are_refused_at_their_place_and_none_is_evaluated  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/cel/test_rule_lists.py::TestCompileBounds::test_a_tool_that_finishes_just_past_the_deadline_is_refused  # 1.5 s slowest of 1 case
-packages/benchhand-core/tests/cel/test_shipped_rule_lists.py::test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check  # 3.1 s slowest of 4 cases
 packages/benchhand-core/tests/cel/test_shipped_rule_lists.py::test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check  # 6.6 s slowest of 4 cases
 packages/benchhand-core/tests/config/test_config_write.py::test_a_result_over_the_read_cap_is_refused_and_the_file_stays  # 2.8 s slowest of 1 case
 packages/benchhand-core/tests/config/test_limit_owners.py::test_a_fresh_process_resolves_the_owners_limits_without_importing_them  # 1.4 s slowest of 1 case
@@ -290,7 +289,6 @@ packages/benchhand-core/tests/middleware/test_cut_seam.py::test_fallback_bytes_c
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_the_largest_fallback_and_the_reserve_fit_the_least_bound_the_registry_allows  # 2.4 s slowest of 1 case
 packages/benchhand-core/tests/middleware/test_cut_seam.py::test_the_largest_job_handle_fits_the_handle_budget  # 2.4 s slowest of 1 case
 packages/benchhand-core/tests/middleware/test_final_bound.py::test_the_largest_fallback_that_counts_unsaved_findings_still_fits_the_least_bound_with_the_reserve  # 2.3 s slowest of 1 case
-packages/benchhand-core/tests/middleware/test_validation_step.py::test_defs_that_collide_after_normalisation_raise_on_a_generated_module  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/recheck/test_stamp.py::test_a_decision_without_an_evidence_digest_refuses  # 1.0 s slowest of 1 case
 packages/benchhand-core/tests/recheck/test_stamp.py::test_a_pinned_sealed_blob_that_doesnt_read_or_isnt_the_approved_one_refuses_the_packet  # 1.2 s slowest of 3 cases
 packages/benchhand-core/tests/recheck/test_stamp.py::test_an_edit_to_the_working_tree_after_staging_changes_neither_the_stamp_nor_its_verdict  # 1.0 s slowest of 1 case
@@ -1173,8 +1171,6 @@ packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_the_buil
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added  # 1.1 s slowest case
 packages/benchhand-core/tests/freecad/test_freecad_environment.py::test_the_same_inputs_find_the_ready_environment_and_build_nothing  # 1.1 s slowest case
 packages/benchhand-core/tests/middleware/test_audit_step.py::test_two_processes_appending_at_once_leave_only_whole_lines  # 1.0 s slowest case
-packages/benchhand-core/tests/middleware/test_validation_step.py::test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_construction  # 1.3 s slowest case
-packages/benchhand-core/tests/middleware/test_validation_step.py::test_a_root_whose_published_title_reads_as_a_defs_name_is_not_refused  # 1.3 s slowest case
 packages/benchhand-core/tests/middleware/test_validation_step.py::test_a_version_parts_payload_its_schema_accepts_reaches_the_caller_as_given  # 1.2 s slowest case
 packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_invalid_fixture_of_every_input_contract_gives_one_finding_per_violation  # 2.1 s slowest case
 packages/benchhand-core/tests/middleware/test_validation_step.py::test_every_registry_input_root_resolves_to_the_class_of_its_typespec_name  # 3.7 s slowest case
