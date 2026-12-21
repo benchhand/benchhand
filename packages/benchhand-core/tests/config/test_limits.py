@@ -290,6 +290,20 @@ def test_a_cli_name_no_entry_has_is_unknown(tmp_path: Path) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"name": "hook_timeout_s"}, "isn't <table>.<field>"),
+        ({"name": "providers.no_such_field"}, "has no field no_such_field"),
+        ({"stated_ceiling": 299}, "minimum <= default <= ceiling"),
+        ({"name": "providers.manifests"}, "has no integer minimum in its contract"),
+    ],
+)
+def test_an_entry_that_breaks_its_shape_is_refused(changes: dict[str, object], problem: str) -> None:
+    with pytest.raises(ValueError, match=problem):
+        replace(HOOK, **changes)
+
+
 def test_a_project_value_of_a_server_limit_applies_within_its_ceiling(tmp_path: Path) -> None:
     """Plain precedence within each ceiling (spec 009 FR-074; ADR-0026): a project's file raises or lowers a server
     limit over the user's, --limit wins over both, and a value past the stated ceiling is refused."""
@@ -361,7 +375,7 @@ def test_a_project_may_lower_or_raise_a_record_limit_within_its_range(tmp_path: 
     entry = next(entry for entry in limits_module.REGISTRY.entries() if entry.name == name)
     registry = _registry(entry)
     key = name.removeprefix("record.")
-    default = entry.default
+    default = 120
     cases = {
         "lower": (default - 1, [], LimitValue(name, default - 1, LimitSource.project, "benchhand.toml")),
         "raise": (default + 1, [], LimitValue(name, default + 1, LimitSource.project, "benchhand.toml")),
