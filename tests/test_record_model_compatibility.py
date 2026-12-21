@@ -252,3 +252,9 @@ def test_each_changed_contract_is_at_least_one_minor_above_the_base() -> None:
         assert current >= (old[0], old[1] + 1), f"{rel}: {current} is not above {old}"
         if rel in MAJOR_EXCEPTIONS:
             assert current[0] > old[0], f"{rel} takes a major version (FR-044)"
+
+
+def test_versioning_states_the_dimension_rule_boundary_once() -> None:
+    paragraphs = (REPO_ROOT / "docs/contract/versioning.md").read_text().split("\n\n")
+    stating = [text for text in paragraphs if "FR-060" in text and "FR-086" in text and "boundary" in text]
+    assert len(stating) == 1
