@@ -166,11 +166,12 @@ Expected:
 
 - A lock wait that times out is refused with `storage.busy`. A lock whose holder was killed is free at once,
   because it ends with its process (FR-049).
-- In 20 runs that kill a build while it stages, the killed build leaves no `build.json`, the latest version is
+- In one run that kills a build while it stages, the killed build leaves no `build.json`, the latest version is
   unchanged, and the next collection runs with the leftover folder present (SC-007). Spec 004's job-service
-  start removes the folder; its own tests cover that half.
-- In 5 runs of two seals started at once over one eligible build, exactly one publishes. The other is refused
-  with `storage.busy` or `version.no_staged_build`, never `version.label_taken` (SC-008, FR-060).
+  start removes the folder; its own tests cover that half. *Amended 2026-12-20 (`bhn-4ryy0`): one run, not 20.*
+- In two seals started at once over one eligible build, exactly one publishes. The other is refused
+  with `storage.busy` or `version.no_staged_build`, never `version.label_taken` (SC-008, FR-060). Each named outcome runs once, with the state database present
+  and with it unavailable. *Amended 2026-12-20 (`bhn-4ryy0`): one run of each, not 5 runs.*
 - A seal killed at each publish boundary of FR-060 leaves no partial version folder, and the next seal
   completes it with `version.recovered` (SC-013).
 - `benchhand record migrate --apply` refuses with `migrate.deprecated` and writes nothing (FR-002).

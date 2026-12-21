@@ -77,6 +77,12 @@ REFUSALS = {
         CANNOT_CHECK + "a ledger entry cites a bundle manifest by a sha256 the manifest does not read as",
         RESTORE_ACTION,
     ),
+    DigestRefusal.PROTOTYPE_SEALED: (
+        CANNOT_CHECK
+        + "the frozen version was sealed at the prototype's record version (evidence.prototype_sealed), which is "
+        "no longer read",
+        "Build a new version of the current record and record the change through an engineering change.",
+    ),
 }
 UNBUILT = CANNOT_CHECK + "the frozen version is not built or its manifest does not read"
 CHANGED = (

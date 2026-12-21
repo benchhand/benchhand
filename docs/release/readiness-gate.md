@@ -101,7 +101,7 @@ The owner gives these approvals, so the gate reads them from `tools/release/rele
 candidate = "rc/v0.3.0-rc.1"
 approver = "sjors"
 date = 2026-12-10
-evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
+evidence = ["https://github.com/benchhand/benchhand/pull/190#issuecomment-1"]
 ```
 
 A record counts only when `evidence` holds at least one link and each link is `https://`, `approver` isn't empty, and `date` is a TOML date. The gate rejects a key it doesn't know, a file with anything but `[[sign-off]]` tables, and two records of one candidate. A missing or unreadable file fails every sign-off that is due.

@@ -38,6 +38,8 @@ Actors:
 
 - Q: Which read-only subcommands does the CLI carry? → A: All 13 that the catalogue proposes. Each arrives with
   its tool and is generated from its contract. (FR-049)
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: what the 13 subcommands share (read-only, generated from the contract, with its tool) is checked once statically over the full listing. A subcommand with its own behaviour has its own case.
 - Q: Is the container launcher part of this spec? → A: No. `mcp --container`, `install --container`, `doctor
   --clean` and doctor's container checks go to distribution (list item 42), with the image. (Out of scope)
 - Q: Can the agent run setup over MCP? → A: No. `setup` stays a CLI command, and `env.doctor` names `benchhand
@@ -342,6 +344,7 @@ install one whose name matches a core command.
   - `record migrate`, behind the `record-migration` flag;
   - each provider's declared subcommands;
   - the read-only subcommands of FR-049.
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` is removed from this list, and the `record-migration` flag from the shipped flags: the command is deleted and its code kept unexposed (`benchhand_core.record.migrate`). The name `record` stays reserved, so no provider mounts under it.
 
   This list settles the catalogue's open question `cli-command-list`. (Source: ADR-0001 and its amendment;
   design plan D1 and section 7; ADR-0020; the catalogue's `cli` list.) The owner kept `record migrate` on
@@ -352,6 +355,7 @@ install one whose name matches a core command.
   only the bundle of each list it compiles, where spec 002 places it. `config set` MAY write only a
   `benchhand.toml`. (Sources: ADR-0001, constitution I,
   spec 002 clarify 2026-11-28, spec 003 plan Q2, owner 009 Q6 and ADR-0024.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` no longer exists, so it is not among the commands that may write.
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
@@ -422,6 +426,7 @@ install one whose name matches a core command.
   no new apply work, no descriptor and no chain route. A future migration's apply copies `hw/` to `design/` and
   leaves `hw/` untouched; spec 46 owns that, with the migration's descriptor and access. (Source: owner,
   2026-11-27; owner 003-Q4; capability `record-migrate`; spec 011.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* Superseded: `record migrate` and the `record-migration` flag are removed rather than kept behind the flag. The migrate code stays importable and unexposed.
 
 **Doctor**
 
@@ -840,8 +845,12 @@ install one whose name matches a core command.
   carry a finding that names `benchhand setup`.
 - **SC-005**: Across the CLI tests, 0 commands print a traceback on malformed input, and 0 exit 2 for
   anything other than a usage or infrastructure error.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct failure class: malformed input of each kind the parser distinguishes (exit 1, FR-064), a usage error and an infrastructure error (each exit 2); and the negative cases that must not exit 2, an ordinary tool error (first finding not `infra.*`) and a refusal, each exiting 1. An `infra.*` finding makes an error exit 2 only as the first finding, so one case has an `infra.*` finding after another. A command inventory can't prove that distinction, so the full listing of commands is checked once statically for the rest.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
   set `design_freeze` or `release` to `auto` are refused with nothing written.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a `policy set` that sets `design_freeze` to `auto`, one that sets `release` to `auto`, and an MCP tool that tries a gate mode. That no MCP tool changes a gate mode, the default or the rigor is checked once statically over the registered tools.
 - **SC-007**: For every tool of Phase 3 that both the `debug` and the `mcp` surfaces offer, `debug call` and a
   scripted MCP client give the same status, verdict, findings and payload for the same input and project state,
   with per-call metadata such as audit ids, timestamps and durations left out, for results under spec 008's
@@ -857,6 +866,8 @@ install one whose name matches a core command.
 - **SC-012**: The descriptors of FR-054 pass spec 011's descriptor check, and 0 `admin` descriptors are
   registered as MCP tools. Every chained call of an `admin` command leaves an audit entry when the log can be
   written, and spec 011's `chain.audit.not_written` finding when it can't; help and usage errors make 0 calls.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: one chained `admin` call with its audit entry, one with an unwritable log and its `chain.audit.not_written` finding, and, making no call, one help request (returned by the early help branch) and one usage error (rejected on the normal invocation path). The descriptor check and the list of registered MCP tools are full listings, checked once statically.
 - **SC-013**: `config set` on a file with comments leaves every comment and every other key byte for byte. In
   the loader tests, 100% of values above a ceiling or below a minimum are refused, at each of the three layers.
 - **SC-014**: Removed (ADR-0026). `provider trust` and the pins are gone.

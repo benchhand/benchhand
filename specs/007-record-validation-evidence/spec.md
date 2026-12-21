@@ -295,7 +295,7 @@ A maintainer adds a validate rule. The migrated reference records (the lamp arm 
   - a hardware retainer names parts that resolve;
   - a decision it cites exists. Source: REQ-4, `test_design_rules.py:87-125`, `:189-196`.
 - **FR-022**: Validate MUST port the clearance-margin rule. An interface's margin overrides the product's, and a product with none gets 0.1 mm. A malformed margin MUST give a named finding. Validate neither applies a default to it nor raises an exception. Source: REQ-4, RULE-08, `test_design_rules.py:271-296`, `:369`.
-- **FR-023**: Validate MUST port the visibility-binding rule. A binding's window and target parts resolve and don't overlap, and its minimum visible fraction defaults to 0.5. An unresolved, ambiguous or overlapping part is an error at every stage. Source: REQ-4, `test_design_rules.py:329-362`.
+- **FR-023**: Validate MUST port the visibility-binding rule. A binding's window and target parts resolve and don't overlap, and its minimum visible fraction defaults to 0.5. An unresolved, ambiguous or overlapping part is an error, whatever the stage (amended 2026-12-21, owner: the rule has no stage input, so the tests run one early and one late stage). Source: REQ-4, `test_design_rules.py:329-362`.
 - **FR-024**: The clearance-margin rule MUST read its margins from a sealed version's record as well as from the working record, once version snapshots exist. Source: RV-10, `test_design_rules.py:297`, ADR-0023. It waits on the `version-snapshots` capability.
 
 **Every new rule**

@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 const refusedText = listHeader + "    - condition: nothing_here == \"weld\"\n      output: '\"weld-check\"'\n    - output: '\"other\"'\n"

@@ -10,6 +10,7 @@ No product command works on a project yet, so a synthetic command and a syntheti
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import re
@@ -216,7 +217,6 @@ def _lines(text: str) -> list[str]:
 HELP_ENV = {"COLUMNS": "80", "NO_COLOR": "1", "TERM": "dumb"}
 MAIN_HELP = {
     "root": ["--help"],
-    "record-migrate": ["record", "migrate", "--help"],
 }
 
 
@@ -244,7 +244,7 @@ def test_help_is_what_main_printed_before_the_edge(
     assert printed.err == ""
 
 
-@pytest.mark.parametrize("argv", [[], ["record"]], ids=["root", "record"])
+@pytest.mark.parametrize("argv", [[], ["config"]], ids=["root", "config"])
 def test_a_group_given_nothing_shows_its_help_without_edge_diagnostics(
     tmp_path: Path, user_config_dir: Path, capsys: pytest.CaptureFixture[str], argv: list[str]
 ) -> None:
@@ -281,13 +281,12 @@ class CountingProvider(InMemoryProvider):
 
 
 @pytest.mark.usefixtures("user_config_dir")
-def test_main_decides_each_flag_once_per_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """``record migrate`` reads a flag decision; ``main()`` decides each flag once and the command decides none."""
+def test_main_decides_each_flag_once_per_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``main()`` decides each flag once per run, whatever the command."""
     provider = CountingProvider({flag.key: InMemoryFlag("off", {"on": True, "off": False}) for flag in FLAGS})
     monkeypatch.setattr(edge_module, "file_provider", lambda: provider)
-    with pytest.raises(SystemExit) as exited:
-        main(["record", "migrate", "--undo", str(tmp_path)])
-    assert exited.value.code == 1
+    with contextlib.suppress(SystemExit):
+        main(["version"])
     assert provider.evaluations == {flag.key: 1 for flag in FLAGS}
 
 

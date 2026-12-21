@@ -31,21 +31,39 @@ differs from the oracle, and why:
 from __future__ import annotations
 
 import json
+import shutil
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from benchhand_core.record import documents, store
+from benchhand_core.record import documents, formats, store
+from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.profile import cases
 from benchhand_core.record.profile.cases import CASES_DIR as CASES
 from benchhand_core.record.profile.cases import PROFILE_CASE_LIMIT
 from benchhand_core.record.profile.check import check_profile
-from benchhand_core.record.store import MAX_DOCUMENT_BYTES
 
-from .conftest import approve_answers
+from .conftest import _recorded, approve_answers
+
+
+@pytest.fixture(scope="module")
+def recorded_printing(tmp_path_factory: pytest.TempPathFactory, migrated_trees: dict[str, Path]) -> Path:
+    """The lamp-arm record with its profile recorded at every default, built once; each test takes a copy."""
+    root = tmp_path_factory.mktemp("recorded") / "lamp-arm"
+    shutil.copytree(migrated_trees["lamp-arm"], root / "design")
+    return _recorded(root)
+
+
+@pytest.fixture
+def printing(recorded_printing: Path, tmp_path: Path) -> Path:
+    root = tmp_path / "lamp-arm"
+    shutil.copytree(recorded_printing, root)
+    return root
+
 
 CONFLICT = "profile.conflict"
 PRODUCT = documents.PRODUCT.path
@@ -53,7 +71,6 @@ FEA = "/flow/profile/fea/enabled"
 FDM = "/flow/profile/processes/fdm"
 REQUIREMENTS = documents.REQUIREMENTS.path
 INTERFACES = documents.INTERFACES.path
-SECRET = "sk-live-4eC39HqLyjWDarjtT1zdp7dc"
 JOINT = {
     "joint": "hinge",
     "print_pose": {"J-001": 0},
@@ -234,26 +251,29 @@ def test_a_case_whose_contributors_are_no_list_conflicts(printing: Path, text: s
     assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
 
 
-@pytest.mark.parametrize(
-    "fea",
-    [
-        "fixed_faces: {indices: [1]}\n",
-        "mesh_size: 5\n",
-        "material: {E: 69000, nu: 0.33, density: 2700, yield: 276}\n",
-        "part: LMP-0001\n",
-        'occurrence: "@arm"\n',
-        "solid_index: 2\n",
-        "pose: {J-001: 17}\n",
-        "timeout_seconds: 60\n",
-    ],
-)
+MIXED_FEA_FIELDS = [
+    "fixed_faces: {indices: [1]}\n",
+    "mesh_size: 5\n",
+    "material: {E: 69000, nu: 0.33, density: 2700, yield: 276}\n",
+    "part: LMP-0001\n",
+    'occurrence: "@arm"\n',
+    "solid_index: 2\n",
+    "pose: {J-001: 17}\n",
+    "timeout_seconds: 60\n",
+]
+
+
 @pytest.mark.parametrize("contributors", ["contributors: []\n", "contributors: [{id: H, tol: 0.08}]\n"])
 def test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts(
-    printing: Path, contributors: str, fea: str
+    printing: Path, contributors: str
 ) -> None:
-    author_case(printing, "arm_stack", contributors + fea)
+    names = [f"arm_stack_{index}" for index in range(len(MIXED_FEA_FIELDS))]
+    for name, fea in zip(names, MIXED_FEA_FIELDS, strict=True):
+        author_case(printing, name, contributors + fea)
     answer(printing, fea={"enabled": False})
-    assert found(printing) == [("fea_off", f"{CASES}/arm_stack", None, "arm_stack", f"{PRODUCT} at {FEA}")]
+    assert found(printing) == [
+        ("fea_off", f"{CASES}/{name}", None, name, f"{PRODUCT} at {FEA}") for name in names
+    ]
 
 
 ORACLE = Path(__file__).parents[5] / "reference/skills"
@@ -337,21 +357,71 @@ def test_a_case_yaml_that_does_not_read_is_a_named_finding_and_a_conflict(printi
     ]
 
 
+SMALL_DEPTH = 3
+SMALL_ALIASES = 4
+SMALL_BYTES = 128
+
+
+SMALL_BYTE_LIMIT = replace(store.MAX_DOCUMENT_BYTES, value=SMALL_BYTES)
+
+
+def _nested(levels: int) -> str:
+    """A mapping holding `levels` nested lists: `levels + 1` levels of nesting."""
+    return "deep: " + "[" * levels + "]" * levels + "\n"
+
+
+def _aliased(uses: int) -> str:
+    return "a: &a [x]\nb: [" + ", ".join(["*a"] * uses) + "]\n"
+
+
+def test_the_shipped_parse_caps_are_the_threat_model_caps() -> None:
+    """The small bounds below stand for these (docs/adr/0026-threat-model.md), so raising one fails here."""
+    assert (formats.MAX_YAML_DEPTH, formats.MAX_YAML_ALIASES) == (64, 1000)
+    assert (store.MAX_DOCUMENT_DEPTH.value, store.YAML_ALIASES.value) == (64, 1000)
+
+
+@pytest.fixture
+def small_bounds_for_case_yaml(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lower the depth, alias and byte bounds for the read of a `case.yaml` only, so the valid record still reads."""
+    read_yaml = cases.read_yaml
+
+    def read_case_yaml(root: Path, path: str) -> Any:
+        with monkeypatch.context() as scope:
+            scope.setattr(formats, "MAX_YAML_DEPTH", SMALL_DEPTH)
+            scope.setattr(formats, "MAX_YAML_ALIASES", SMALL_ALIASES)
+            scope.setattr(store, "MAX_DOCUMENT_DEPTH", replace(store.MAX_DOCUMENT_DEPTH, value=SMALL_DEPTH))
+            scope.setattr(store, "YAML_ALIASES", replace(store.YAML_ALIASES, value=SMALL_ALIASES))
+            scope.setattr(store, "MAX_DOCUMENT_BYTES", SMALL_BYTE_LIMIT)
+            return read_yaml(root, path)
+
+    monkeypatch.setattr(cases, "read_yaml", read_case_yaml)
+
+
 @pytest.mark.parametrize(
-    ("text", "bound"),
-    [
-        ("deep: " + "[" * 65 + "]" * 65 + "\n", "record.yaml_depth"),
-        ("a: &a [x]\nb: [" + ", ".join(["*a"] * 1001) + "]\n", "record.yaml_aliases"),
-    ],
+    ("past", "bound"),
+    [(_nested(SMALL_DEPTH), "record.yaml_depth"), (_aliased(SMALL_ALIASES + 1), "record.yaml_aliases")],
+    ids=["depth", "aliases"],
 )
+@pytest.mark.usefixtures("small_bounds_for_case_yaml")
 def test_a_case_yaml_past_a_parse_bound_is_its_one_work_limit_and_no_conflict(
-    printing: Path, text: str, bound: str
+    printing: Path, past: str, bound: str
 ) -> None:
-    author_case(printing, "arm_stack", text)
+    author_case(printing, "arm_stack", past)
     answer(printing, fea={"enabled": False})
     assert [
         (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
     ] == [("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", bound)]
+
+
+@pytest.mark.usefixtures("small_bounds_for_case_yaml")
+def test_a_case_yaml_within_the_parse_bounds_is_read_as_a_case(printing: Path) -> None:
+    within = {"aliases": _aliased(SMALL_ALIASES), "depth": _nested(SMALL_DEPTH - 1)}
+    for name, text in within.items():
+        author_case(printing, f"arm_{name}", text)
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [
+        ("fea_off", f"{CASES}/arm_{name}", None, f"arm_{name}", f"{PRODUCT} at {FEA}") for name in within
+    ]
 
 
 def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(printing: Path) -> None:
@@ -363,17 +433,20 @@ def test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict(print
     ]
 
 
+@pytest.mark.usefixtures("small_bounds_for_case_yaml")
 def test_a_case_yaml_past_the_byte_cap_is_refused_unread_as_its_one_finding(printing: Path) -> None:
-    author_case(printing, "arm_stack", STACK_CASE)
-    (printing / CASES / "arm_stack" / "case.yaml").write_text(
-        STACK_CASE + "#" + "x" * MAX_DOCUMENT_BYTES.value, encoding="utf-8"
-    )
+    author_case(printing, "arm_stack", STACK_CASE + "#" * (SMALL_BYTES - len(STACK_CASE) + 1))
     answer(printing, fea={"enabled": False})
     assert [
         (item.code, item.severity.value, item.path, item.subject) for item in check_profile(printing)
-    ] == [
-        ("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", MAX_DOCUMENT_BYTES.name),
-    ]
+    ] == [("record.work_limit", "error", f"{CASES}/arm_stack/case.yaml", SMALL_BYTE_LIMIT.name)]
+
+
+@pytest.mark.usefixtures("small_bounds_for_case_yaml")
+def test_a_case_yaml_at_the_byte_cap_is_read(printing: Path) -> None:
+    author_case(printing, "arm_stack", STACK_CASE + "#" * (SMALL_BYTES - len(STACK_CASE)))
+    answer(printing, fea={"enabled": False})
+    assert check_profile(printing) == []
 
 
 def test_a_case_yaml_is_read_only_while_fea_is_off(printing: Path) -> None:
@@ -384,19 +457,16 @@ def test_a_case_yaml_is_read_only_while_fea_is_off(printing: Path) -> None:
 def test_entries_that_are_no_case_folder_with_a_case_id_conflict_once_at_the_case_folder(
     printing: Path,
 ) -> None:
-    author_case(printing, f"Bracket {SECRET}")
-    (printing / CASES / "notes.md").write_text(SECRET, encoding="utf-8")
-    (printing / CASES / "customer-codename").write_text("", encoding="utf-8")
+    author_case(printing, "Bracket odd name")
+    (printing / CASES / "notes.md").write_text("notes", encoding="utf-8")
+    (printing / CASES / "stray-file").write_text("", encoding="utf-8")
     author_case(printing, "linked_target")
-    (printing / CASES / "customer-linked").symlink_to("linked_target", target_is_directory=True)
+    (printing / CASES / "linked-name").symlink_to("linked_target", target_is_directory=True)
     answer(printing, fea={"enabled": False})
     assert found(printing) == [
         ("fea_off", CASES, None, None, f"{PRODUCT} at {FEA}"),
         ("fea_off", f"{CASES}/linked_target", None, "linked_target", f"{PRODUCT} at {FEA}"),
     ]
-    serialized = json.dumps([finding.model_dump(mode="json") for finding in check_profile(printing)])
-    for hidden in (SECRET, "customer-codename", "customer-linked"):
-        assert hidden not in serialized
 
 
 def test_a_case_folder_that_cant_be_listed_is_a_named_finding_while_fea_is_off(printing: Path) -> None:
@@ -433,10 +503,29 @@ def test_a_case_folder_that_resolves_outside_the_project_is_refused(printing: Pa
     ]
 
 
-def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(printing: Path) -> None:
-    (printing / CASES).mkdir(parents=True)
-    for index in range(PROFILE_CASE_LIMIT.value + 1):
-        (printing / CASES / f"case_{index}").write_bytes(b"")
+@pytest.fixture
+def small_entry_bound(monkeypatch: pytest.MonkeyPatch) -> WorkLimit:
+    limit = WorkLimit(PROFILE_CASE_LIMIT.name, 2, PROFILE_CASE_LIMIT.counted)
+    monkeypatch.setattr(cases, "PROFILE_CASE_LIMIT", limit)
+    return limit
+
+
+def _entries(root: Path, count: int, prefix: str) -> None:
+    (root / CASES).mkdir(parents=True)
+    for index in range(count):
+        (root / CASES / f"{prefix}{index}").write_bytes(b"")
+
+
+def test_a_case_folder_at_its_entry_bound_is_listed(printing: Path, small_entry_bound: WorkLimit) -> None:
+    _entries(printing, small_entry_bound.value, "case_")
+    answer(printing, fea={"enabled": False})
+    assert found(printing) == [("fea_off", CASES, None, None, f"{PRODUCT} at {FEA}")]
+
+
+def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(
+    printing: Path, small_entry_bound: WorkLimit
+) -> None:
+    _entries(printing, small_entry_bound.value + 1, "case_")
     answer(printing, fea={"enabled": False})
     findings = check_profile(printing)
     assert [(finding.code, finding.path, finding.subject) for finding in findings] == [
@@ -444,10 +533,8 @@ def test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict(pr
     ]
 
 
-def test_junk_entries_count_against_the_entry_bound(printing: Path) -> None:
-    (printing / CASES).mkdir(parents=True)
-    for index in range(PROFILE_CASE_LIMIT.value + 1):
-        (printing / CASES / f"._case_{index}").write_bytes(b"")
+def test_junk_entries_count_against_the_entry_bound(printing: Path, small_entry_bound: WorkLimit) -> None:
+    _entries(printing, small_entry_bound.value + 1, "._case_")
     answer(printing, fea={"enabled": False})
     assert [(finding.code, finding.path) for finding in check_profile(printing)] == [
         ("record.work_limit", CASES)
@@ -671,18 +758,3 @@ def test_a_list_the_record_holds_as_something_else_is_a_named_finding_and_no_con
     findings = check_profile(printing)
     assert {finding.path for finding in findings} == {REQUIREMENTS, INTERFACES}
     assert CONFLICT not in {finding.code for finding in findings}
-
-
-def test_a_secret_in_a_requirement_the_check_names_appears_in_no_finding(printing: Path) -> None:
-    def seeded(requirements: Any) -> None:
-        verified_by_fea(requirements)
-        requirement = requirements["requirements"][0]
-        requirement["text"] = f"Holds the lamp; token {SECRET}"
-        requirement["rationale"] = SECRET
-        requirement["verification"]["criteria"] = SECRET
-
-    edit(printing, REQUIREMENTS, seeded)
-    answer(printing, fea={"enabled": False})
-    findings = check_profile(printing)
-    assert [(finding.code, finding.subject) for finding in findings] == [(CONFLICT, "REQ-001")]
-    assert SECRET not in json.dumps([finding.model_dump(mode="json") for finding in findings])

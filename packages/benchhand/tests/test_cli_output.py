@@ -503,7 +503,7 @@ def test_output_table_corrupt_registry_without_json(
 def test_corrupt_registry_prints_no_envelope_for_a_positional_json_of_a_real_command(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    code, out, err = _main(["record", "migrate", "--", "--json"], capsys)
+    code, out, err = _main(["debug", "call", "--", "--json"], capsys)
 
     assert (code, out) == (2, "")
     assert err == f"error {REGISTRY_UNREADABLE}\n"

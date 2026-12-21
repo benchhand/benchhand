@@ -58,7 +58,7 @@ from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.view import RecordView, mapping
 from benchhand_core.record.finding import Finding, error
-from benchhand_core.record.impact.sides import NoSide, Side, current_side
+from benchhand_core.record.impact.sides import NoSide, Side, current_side, record_input
 from benchhand_core.record.model import Record, as_json
 
 __all__ = ["SCOPE_ACTION", "ItemScope", "item_scope", "side_scope", "unreadable_finding"]
@@ -203,6 +203,13 @@ def _causes(side: NoSide | Side) -> tuple[Finding, ...]:
     return side.findings if isinstance(side, NoSide) else side.unread
 
 
+def _design_path(path: str | None) -> str | None:
+    """`path`, as the file of the current record it stands for when it lies in a sealed version's record snapshot: an
+    incomplete item names a design/ path, as the gate view's path allows."""
+    parts = record_input(path) if path is not None else None
+    return path if parts is None else f"{documents.DESIGN}/{'/'.join(parts)}"
+
+
 def _unformed(record: Record, side: NoSide | Side) -> ItemScope:
     """Every subject item the record holds, when no fingerprint can be formed: each part, interface and joint, the
     concept while it holds a selection, and the envelope while it holds a part. A part whose model source doesn't
@@ -210,7 +217,7 @@ def _unformed(record: Record, side: NoSide | Side) -> ItemScope:
     assembly or guideline file, and the scope keeps those findings."""
     causes = _causes(side)
     named = {found.path for found in causes}
-    first = next((found.path for found in causes if found.path is not None), None)
+    first = next((_design_path(found.path) for found in causes if found.path is not None), None)
     keys: list[Key] = [(ApprovedItemKind.part, pn) for pn in record.parts]
     keys += [
         (ApprovedItemKind.interface, ident) for ident in _ids(as_json(record.interfaces).get("interfaces"))

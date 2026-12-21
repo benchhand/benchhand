@@ -20,10 +20,12 @@ from typing import Any
 
 import pytest
 import yaml
+from storage_run import convert as convert_module
 from storage_run import run as storage_run
 from storage_run.cli import main
+from storage_run.collection import run_collection
 from storage_run.convert import convert_prototype
-from storage_run.run import run
+from storage_run.run import WorkFolderRefused, run
 
 LAMP_ARM_HW = Path(__file__).resolve().parents[1] / "reference" / "examples" / "lamp-arm" / "hw"
 ORDER = (
@@ -495,3 +497,44 @@ def test_the_cli_exits_0_when_every_step_gives_its_expected_outcome(
     assert code == 0
     assert len([line for line in printed if ": ok in " in line]) == 1 + len(ORDER)
     assert f"all {1 + len(ORDER)} steps gave the expected outcome" in printed
+
+
+def _tree(root: Path) -> list[tuple[str, int]]:
+    """Every path under `root`, with the modification time of each, to see that a call touched nothing."""
+    return sorted((str(path), path.stat().st_mtime_ns) for path in [root, *root.rglob("*")])
+
+
+@pytest.mark.parametrize("runner", [run, run_collection])
+def test_a_work_folder_inside_the_record_copy_is_refused_before_anything_is_written(
+    tmp_path: Path, runner: Callable[..., Any]
+) -> None:
+    record = make_record(tmp_path)
+    before = _tree(tmp_path)
+
+    with pytest.raises(WorkFolderRefused, match="lies inside the record copy"):
+        runner(record, record / "work" / "deeper", convert_record=False)
+
+    assert _tree(tmp_path) == before
+    assert not (record / "work").exists()
+
+
+def test_the_convert_step_keeps_its_scratch_copy_under_the_work_folder(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
+    work = (tmp_path / "work").resolve()
+    scratches: list[Path] = []
+    real_migrate = convert_module.migrate
+
+    def spy(proto: Path) -> Any:
+        scratches.append(proto.resolve())
+        return real_migrate(proto)
+
+    monkeypatch.setattr(convert_module, "migrate", spy)
+
+    result = run(tmp_path / "hw", work, convert_record=True)
+
+    assert result.steps[0].name == "convert"
+    assert len(scratches) == 1
+    assert work in scratches[0].parents
+    assert not scratches[0].exists()

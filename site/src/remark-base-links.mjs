@@ -4,7 +4,7 @@
 
 // Resolve site and repository links in Markdown, as src/site-link.ts does for components:
 // - a root-relative link gets the site base, so pages write `/reference/` and the built site links to
-//   `/benchhand-next/reference/` (or `/reference/` when DOCS_URL is at a domain root);
+//   `/benchhand/reference/` (or `/reference/` when DOCS_URL is at a domain root);
 // - "repo:docs/design-plan.md" links to the file on GitHub, so the repository name stays in
 //   release.toml (ADR-0015).
 // starlight-links-validator then sees the final URLs and checks them.

@@ -14,7 +14,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 const contractsPackage = "../../packages/benchhand-contracts/src/benchhand_contracts"

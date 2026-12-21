@@ -12,7 +12,7 @@ pnpm --dir site preview    # serve dist/
 
 ## Where the site is published
 
-The site is published on GitHub Pages for `benchhand/benchhand-next`, at `https://benchhand.github.io/benchhand-next/`.
+The site is published on GitHub Pages for `benchhand/benchhand`, at `https://benchhand.github.io/benchhand/`.
 A custom domain comes later.
 
 `site-url.mjs` holds the one config value, the environment variable `DOCS_URL`. It is the full URL of the site root, and the site's origin and base path are both derived from it:
@@ -24,7 +24,7 @@ A custom domain comes later.
 | `http://localhost:4321/` | `http://localhost:4321` | `/` |
 
 The workflows read `DOCS_URL` from a repository variable of the same name, and use the default when it is unset.
-Because the default follows `release.toml`, the repo swap moves the site to `https://benchhand.github.io/benchhand/` without an edit.
+Because the default follows `release.toml`, a rename of the repository moves the site without an edit.
 
 ### Switch to a custom domain
 

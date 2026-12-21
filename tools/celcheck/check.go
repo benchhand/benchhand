@@ -10,9 +10,9 @@ import (
 
 	"cel.dev/cel-go/cel"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/lint"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/lint"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
 )
 
 // checkExpression type-checks one standalone expression in the environment, for the cross-checker gate (FR-036).
