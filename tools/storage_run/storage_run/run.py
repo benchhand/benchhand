@@ -109,6 +109,22 @@ class Step:
     seconds: float
 
 
+@dataclass(frozen=True)
+class ChainCall:
+    """One call through the chain (`--through-chain`): the tool, the envelope's status, verdict and finding codes,
+    whether the wire envelope validates against the tool's bundled output schema, and the job it started. It holds
+    no payload value and no message, so it can't hold a value from the record (constitution X)."""
+
+    step: str
+    tool: str
+    status: str
+    verdict: str | None
+    finding_codes: tuple[str, ...]
+    valid: bool
+    job_id: str | None = None
+    seconds: float = 0.0
+
+
 @dataclass
 class Run:
     """One run's folders and what each step leaves for the next."""
@@ -121,6 +137,7 @@ class Run:
     build_digest: str = ""
     staged: StagedInventory | None = None  # what the seal must publish, read before it runs
     before_edit: bytes = b""
+    calls: list[ChainCall] = field(default_factory=list)  # the calls of `--through-chain`, in order
 
     @property
     def project(self) -> Path:
@@ -140,7 +157,7 @@ class Run:
 
 
 @dataclass(frozen=True)
-class _RunInputs:
+class RunInputs:
     """A run's inputs as the shipped wiring sees them, with no configuration file."""
 
     project_root: Path | None
@@ -191,7 +208,7 @@ def _codes(findings: Any) -> str:
 def _verify(root: Path, call_id: str) -> tuple[Envelope, float]:
     """`version.verify` of v1 through the shipped registry, wiring and chain, and the call's own seconds."""
     _registry, chain = build_chain(
-        _RunInputs(root), defined_flags={flag.key for flag in FLAGS}, enabled_flags=()
+        RunInputs(root), defined_flags={flag.key for flag in FLAGS}, enabled_flags=()
     )
     context = CallContext(
         project_root=root,
@@ -463,19 +480,26 @@ def _step(run: Run, name: str, action: StepAction, report: Callable[[Step], None
     return expected
 
 
+def standard_steps() -> tuple[tuple[str, StepAction], ...]:
+    """The steps after the first, with their actions: the Phase 2 run. `--through-chain` gives its own list."""
+    return tuple((name, ACTIONS[name]) for name in STEPS)
+
+
 def run(
     record_copy: Path,
     work: Path,
     *,
     convert_record: bool,
     report: Callable[[Step], None] = lambda _step: None,
+    steps: tuple[tuple[str, StepAction], ...] | None = None,
 ) -> Run:
     """Every step in order on a copy of `record_copy` under `work`, which must not exist yet; `report` sees each
-    step as it ends. The run stops at the first step whose outcome isn't the expected one."""
+    step as it ends. The run stops at the first step whose outcome isn't the expected one. `steps` are the steps
+    after the first, the standard ones unless the caller gives its own."""
     work.mkdir(parents=True)
     state = Run(record_copy.resolve(), work.resolve(), convert_record)
     first: tuple[str, StepAction] = ("convert", convert) if convert_record else ("copy", copy)
-    for name, action in (first, *((name, ACTIONS[name]) for name in STEPS)):
+    for name, action in (first, *(standard_steps() if steps is None else steps)):
         if not _step(state, name, action, report):
             break
     return state
