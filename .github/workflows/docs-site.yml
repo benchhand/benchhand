@@ -23,12 +23,31 @@ on:
       - "tools/gen/**"
       - "release.toml"
       - ".github/workflows/docs-site.yml"
-  # Deploys run by hand until the owner enables GitHub Pages for the repository.
+  # A merge to main that touches the site or its sources deploys it (bhn-h8mym).
+  push:
+    branches: [main]
+    paths:
+      - "site/**"
+      - "docs/**"
+      # The published schemas, the Python API sources and the CLI feed the site too.
+      - "packages/benchhand-contracts/**"
+      - "packages/benchhand-provider/**"
+      - "packages/benchhand-sdk/**"
+      - "packages/benchhand/**"
+      # The finding code registry, and the scan that fails the build on a code it doesn't hold.
+      - "packages/benchhand-core/**"
+      # The generated contract docs and the drift check read the sources and the generator.
+      - "contracts/**"
+      - "tools/gen/**"
+      - "release.toml"
+      - ".github/workflows/docs-site.yml"
   workflow_dispatch:
 
 concurrency:
   group: docs-site-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a superseded PR run is cancelled. A run on main may be mid-deploy, and a
+  # cancelled deploy would leave the site half published; the `pages` group queues deploys.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -92,7 +111,7 @@ jobs:
           path: site/dist
 
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
