@@ -47,28 +47,65 @@ EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push"
 HEAVY_RUNNERS_PER_ORG = 6
 
 
-def run_plan_step(tmp_path: Path, event: str, heavy: str) -> tuple[subprocess.CompletedProcess[str], Path]:
-    """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output."""
-    (step,) = JOBS["changes"]["steps"]
+def plan_step() -> dict[str, Any]:
+    return next(s for s in JOBS["changes"]["steps"] if s.get("id") == "plan")
+
+
+def merge_commit(tmp_path: Path, changed: tuple[str, ...]) -> Path:
+    """A repository whose HEAD is a merge commit that changes `changed` against its first parent, as a pull
+    request's checkout is."""
+    repo = tmp_path / "checkout"
+    repo.mkdir(exist_ok=True)
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
+    (repo / "README.md").write_text("base\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
+    subprocess.run([*git, "checkout", "-q", "-b", "pr"], check=True)
+    for name in changed or ("docs/note.md",):
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("changed\n", encoding="utf-8")
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-q", "-m", "change"], check=True)
+    subprocess.run([*git, "checkout", "-q", "main"], check=True)
+    subprocess.run([*git, "merge", "-q", "--no-ff", "-m", "merge", "pr"], check=True)
+    return repo
+
+
+def run_plan_step(
+    tmp_path: Path, event: str, heavy: str, changed: tuple[str, ...] = ()
+) -> tuple[subprocess.CompletedProcess[str], Path]:
+    """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output.
+    A pull request's checkout is the merge commit of `changed` into the base."""
+    step = plan_step()
     output = tmp_path / f"github-output-{event}-{heavy or 'empty'}"
     output.write_text("", encoding="utf-8")
     env = {
         **os.environ,
         "SPLITS": step["env"]["SPLITS"],
+        "PACKAGING": step["env"]["PACKAGING"],
         "EVENT": event,
         "HEAVY": heavy,
         "HEAVY_REASON": "a test",
         "GITHUB_OUTPUT": str(output),
+        "RUNNER_TEMP": str(tmp_path),
     }
     completed = subprocess.run(
-        ["bash", "-euo", "pipefail", "-c", step["run"]], env=env, capture_output=True, text=True, check=False
+        ["bash", "-euo", "pipefail", "-c", step["run"]],
+        env=env,
+        cwd=merge_commit(tmp_path, changed),
+        capture_output=True,
+        text=True,
+        check=False,
     )
     return completed, output
 
 
-def run_plan(tmp_path: Path, event: str, heavy: str = "false") -> dict[str, str]:
+def run_plan(
+    tmp_path: Path, event: str, heavy: str = "false", changed: tuple[str, ...] = ()
+) -> dict[str, str]:
     """Run the `changes` plan step and return its step outputs."""
-    completed, output = run_plan_step(tmp_path, event, heavy)
+    completed, output = run_plan_step(tmp_path, event, heavy, changed)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     return dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
 
@@ -101,6 +138,35 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
     assert outputs["heavy"] == ("true" if heavy else "false")
 
 
+@pytest.mark.parametrize(
+    ("changed", "wheels"),
+    [
+        (("pyproject.toml",), True),
+        (("packages/benchhand-core/pyproject.toml", "docs/a.md"), True),
+        (("providers/freecad/pyproject.toml",), True),
+        (("packages/benchhand-sdk/hatch_build.py",), True),
+        (("docs/a.md",), False),
+        (("packages/benchhand-core/src/benchhand_core/pyproject.toml",), False),
+        (("packages/benchhand-core/src/benchhand_core/hatch_build.py",), False),
+        (("uv.lock",), False),
+        (("tests/pyproject.toml.md",), False),
+    ],
+)
+def test_a_pull_request_plans_wheels_only_when_it_changes_a_packaging_file(
+    tmp_path: Path, changed: tuple[str, ...], wheels: bool
+) -> None:
+    plan = json.loads(run_plan(tmp_path, "pull_request", changed=changed)["plan"])
+
+    assert plan["wheels"] is wheels
+    # `shards` stays out of a pull request whatever it changes.
+    assert plan["shards"] is False
+
+
+@pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])
+def test_every_other_event_plans_wheels_whatever_the_diff(tmp_path: Path, event: str) -> None:
+    assert json.loads(run_plan(tmp_path, event, changed=("docs/a.md",))["plan"])["wheels"] is True
+
+
 @pytest.mark.parametrize("heavy", ["false", ""])
 def test_a_release_candidates_run_fails_without_the_heavy_tier(tmp_path: Path, heavy: str) -> None:
     # release-candidate.yml is the only caller that runs ci.yml on a push (a tag push, through workflow_call).
@@ -121,7 +187,11 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
 
 def test_the_plan_step_reads_the_event_and_writes_the_outputs_the_job_publishes() -> None:
     job = JOBS["changes"]
-    (step,) = job["steps"]
+    checkout, step = job["steps"]
+
+    # Only a pull request reads the diff of its merge commit, two commits deep and with no credentials left behind.
+    assert checkout["if"] == "github.event_name == 'pull_request'"
+    assert checkout["with"] == {"fetch-depth": 2, "persist-credentials": False}
 
     assert step["env"]["EVENT"] == "${{ github.event_name }}"
     assert step["env"]["HEAVY"] == "${{ needs.tier.outputs.heavy }}"
@@ -134,7 +204,7 @@ def test_the_plan_step_reads_the_event_and_writes_the_outputs_the_job_publishes(
         "stages": "${{ steps.plan.outputs.stages }}",
     }
     assert job["runs-on"] == "ubuntu-latest"
-    assert job["permissions"] == {}
+    assert job["permissions"] == {"contents": "read"}
     assert job["needs"] == "tier"
     # A failed shared plan leaves `changes` skipped, and ci-gate then fails the run.
     assert job["if"] == "${{ !cancelled() && needs.tier.result == 'success' }}"
