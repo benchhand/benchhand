@@ -986,7 +986,7 @@
       "priority": 2,
       "title": "Swap: move every limit constant marked STUB(bhn-5gsb) into the registry",
       "description": "B13 (ADR-0024, Consequences; research R16). Specs 001 to 011 register their limits in the registry (T047). A task that built a limit before the registry existed kept the default as a constant marked `# STUB(bhn-5gsb)`. Find each marker, add the field to its owner's settings table in `contracts/config/benchhand.tsp` where it is missing, register the entry with the default, minimum and ceiling that the owner's spec lists, and read the value from the registry. No default changes.\n\nRun at the Phase 3 review gate, and again at the Phase 4 gate for the Phase 4 owners.\n\nTests: a repository test finds no `STUB(bhn-5gsb)` marker; `test_limits.py` lists each moved entry with the default, minimum and ceiling of its owner's table (each spec's spec.md or research.md).\n\nFRs: FR-071. Bead bhn-3muc.1 measures the values later.\n\nDelivery: a reviewed PR merged to main with `just check` passing.",
-      "acceptance_criteria": "A repository grep test finds no `STUB(` marker naming T047's bead id; each moved limit appears in `packages/benchhand-core/tests/config/test_limits.py` with the default, minimum and ceiling its owner's spec lists; every default is unchanged; `just check` passes.",
+      "acceptance_criteria": "A repository grep test finds no `STUB(` marker naming T047's bead id; `tests/test_limit_measure.py` compares each moved limit with the default, minimum and ceiling its owner's spec lists; every default is unchanged; `just check` passes.",
       "parent_id": "bhn-mol-rk7c",
       "spec_id": "009-cli-setup-doctor",
       "labels": [
