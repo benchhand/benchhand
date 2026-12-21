@@ -127,7 +127,7 @@ def run_plan(
 
 
 def splits(tmp_path: Path) -> int:
-    return int(run_plan(tmp_path, "merge_group")["splits"])
+    return int(run_plan(tmp_path, "schedule")["splits"])
 
 
 # A candidate's run (push) without the heavy tier fails instead; see the test below.
@@ -221,7 +221,7 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
         ("true", "pull_request", ("pr", "6"), ["test-shard 3 6", "test-fuzz"]),
         ("false", "pull_request", ("pr", "3"), ["test-shard-pr 3 3", "test-fuzz-replay"]),
         ("false", "pull_request", ("full", "6"), ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
-        ("false", "merge_group", ("full", "6"), ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
+        ("false", "merge_group", ("pr", "3"), ["test-shard-pr 3 3", "test-fuzz-matrix"]),
     ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
@@ -257,7 +257,7 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
     [
         # A pull request runs the default tests without the heavy ones, in three shards.
         ("pull_request", ("pr", "3")),
-        ("merge_group", ("full", "6")),
+        ("merge_group", ("pr", "3")),
         ("schedule", ("full", "6")),
     ],
 )
@@ -276,7 +276,7 @@ def test_a_pull_request_with_the_heavy_label_runs_every_test(tmp_path: Path) -> 
 
 
 def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp_path: Path) -> None:
-    outputs = run_plan(tmp_path, "merge_group")
+    outputs = run_plan(tmp_path, "schedule")
     count = int(outputs["splits"])
 
     assert json.loads(outputs["matrix"]) == {"splits": [count], "group": list(range(1, count + 1))}
