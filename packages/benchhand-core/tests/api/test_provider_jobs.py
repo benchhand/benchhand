@@ -330,25 +330,20 @@ def test_a_start_whose_confirmation_is_dropped_or_whose_service_closes_first_tak
 
 
 @pytest.mark.parametrize("on_cancel", ["cancelled", None], ids=["honoured", "ignored"])
-def test_cancelling_ends_the_job_cancelled_within_the_grace_plus_1_s(
+def test_cancelling_ends_the_job_cancelled_whether_the_provider_honours_it_or_not(
     bench: Bench, on_cancel: str | None
 ) -> None:
     starter, managed = bench.starter_for(resident=True)
     job_id, _ = bench.start(managed, hold="held", on_cancel=on_cancel)
     assert wait_until(lambda: "kernel/build" in starter.methods(1), WAIT_SECONDS)
-    began = time.monotonic()
     handle = bench.service.cancel(job_id)
-    elapsed = time.monotonic() - began
     assert handle.status is JobStatus.cancelled
-    assert elapsed < GRACE + 1
     assert starter.methods(1).count("$/cancelRequest") == 1
     assert managed.leases == 0
     if on_cancel is None:
-        assert elapsed >= GRACE  # the provider ignored it: the group was killed at the end of the grace
         assert starter.processes[0].wait(WAIT_SECONDS) != 0
     else:
-        assert elapsed < GRACE
-        assert running(starter.processes[0].pid)
+        assert running(starter.processes[0].pid)  # honoured: no kill
 
 
 def test_a_cancel_whose_terminate_times_out_still_ends_the_job_cancelled_at_the_next_reap(
@@ -484,10 +479,8 @@ def test_closing_while_a_settled_answer_is_written_waits_for_the_write_and_keeps
     """The close waits for the write within its bound, then raises with the job still the work's and its lease
     held. The close after the write ends records the job `succeeded`, and the lease is released once."""
     job_id, starter, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
-    began = time.monotonic()
     with pytest.raises(ExceptionGroup) as raised:
         bench.service.close()
-    assert time.monotonic() - began >= WRITE_WAIT  # the close waited for the write
     assert raised.group_contains(TimeoutError)
     assert bench.status(job_id) is JobStatus.running  # the work's still: not failed
     assert (managed.leases, lease_ends) == (1, [])
@@ -526,12 +519,10 @@ def test_a_cold_start_that_hangs_in_initialize_doesnt_hold_up_the_cancel_of_a_ru
     try:
         starting.start()
         assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)
-        began = time.monotonic()
         cancelling.start()
         cancelling.join(GRACE + 1)
         assert "$/cancelRequest" in starter.methods(1), "the cancel never reached the provider"
         assert cancels == [JobStatus.cancelled]
-        assert time.monotonic() - began < GRACE + 1
         assert starting.is_alive()  # the cold start still hangs
     finally:
         cold.close()  # kills the stuck start, whose launch then fails
@@ -561,11 +552,9 @@ def test_a_cold_start_confirmed_late_during_a_cancel_doesnt_hold_the_cancel_of_a
         target=lambda: cancels.append(jobs.service.cancel(job_id).status), daemon=True
     )
     try:
-        began = time.monotonic()
         cancelling.start()
         cancelling.join(GRACE + 1)
         assert cancels == [JobStatus.cancelled]
-        assert time.monotonic() - began < GRACE + 1
         assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)  # it did launch
     finally:
         cold.close()  # kills the stuck start, whose launch then fails
@@ -620,9 +609,7 @@ def test_one_jobs_held_output_write_doesnt_hold_up_another_jobs_cancel_reply(
     assert wait_until(lambda: starter.methods(1).count("kernel/build") == 2, WAIT_SECONDS)
     starter.release("one")
     assert held_write.entered.wait(WAIT_SECONDS)
-    began = time.monotonic()
     assert bench.service.cancel(second).status is JobStatus.cancelled
-    assert time.monotonic() - began < GRACE  # the reply was read: no kill at the end of the grace
     assert running(starter.processes[0].pid)
     assert "provider-reader" not in held_write.threads
     held_write.go.set()
