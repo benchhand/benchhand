@@ -25,6 +25,7 @@ import tomllib
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+import benchhand_core
 import benchhand_provider
 import pytest
 from benchhand_core.providers import builtin
