@@ -32,6 +32,7 @@ from benchhand_core.freecad import addons, limits
 from benchhand_core.freecad.addons import AddonFailure, install_addons
 from benchhand_core.freecad.lock import FreecadLock, read_lock
 from benchhand_core.providers import sinks
+from benchhand_core.providers.environments import downloads
 from benchhand_core.providers.environments.builder import EnvironmentBuildFailure
 from benchhand_core.providers.environments.store import MARKER_FILE
 
@@ -226,6 +227,43 @@ def test_two_addon_archives_at_their_commits_extract_under_mod(server: Codeload,
     ]
     assert (environment / "Mod/FreeCAD_SheetMetal/InitGui.py").read_bytes() == b"# FreeCAD_SheetMetal\n"
     assert server.requests == [path_of(SHEETMETAL), path_of(ASSEMBLY4)]
+
+
+def test_the_fetch_goes_through_spec_010s_streaming_fetch(
+    server: Codeload, environment: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-059: the archive comes through ``downloads.download_pinned``, with the fixed byte cap and the bounds."""
+    assert addons.download_pinned is downloads.download_pinned
+    calls: list[dict[str, Any]] = []
+
+    def spy(pinned: Any, folder: Path, **bounds: Any) -> None:
+        calls.append({"url": pinned.url, "sha256": pinned.sha256, **bounds})
+        downloads.download_pinned(pinned, folder, **bounds)
+
+    monkeypatch.setattr(addons, "download_pinned", spy)
+    data = codeload(*SHEETMETAL)
+    server.serve(SHEETMETAL, data)
+    cancel = threading.Event()
+
+    install(
+        environment,
+        lock_of((SHEETMETAL, data)),
+        addon(*SHEETMETAL),
+        timeout_s=7.0,
+        cancel=cancel,
+        build_due=99e9,
+    )
+
+    assert calls == [
+        {
+            "url": f"{server.base}{path_of(SHEETMETAL)}",
+            "sha256": sha(data),
+            "timeout_s": 7.0,
+            "max_bytes": 536_870_912,
+            "cancel": cancel,
+            "build_due": 99e9,
+        }
+    ]
 
 
 def test_an_archive_served_with_other_bytes_is_a_digest_mismatch_and_nothing_is_extracted(
