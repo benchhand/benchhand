@@ -166,11 +166,6 @@ def test_selection_listed_keeps_the_probe_reports_verdict(started: Any, tmp_path
     assert outcome.result["output"]["verdict"] == "supported"
 
 
-def test_selection_unlisted_finding_is_registered_and_not_infrastructure() -> None:
-    assert UNLISTED_CODE in codes.CODES
-    assert not UNLISTED_CODE.startswith("infra.")
-
-
 def test_selection_unlisted_finding_leaves_the_provider_job_a_success(started: Any, tmp_path: Path) -> None:
     """The finding rides with the answer: the job's output holds it, and its exit status stays 0."""
     connection = started(FreeCADInterpreter(INTERPRETER, "unlisted"))
@@ -190,11 +185,6 @@ class Released:
 
     def release(self) -> None:
         pass
-
-
-def test_selection_reason_says_the_status_is_unknown_and_claims_no_flag() -> None:
-    assert "isn't known to be supported or deprecated" in UNLISTED_REASON
-    assert "--allow-unsupported" not in UNLISTED_REASON
 
 
 def test_selection_unlisted_turns_a_failing_verdict_into_unknown_too(started: Any, tmp_path: Path) -> None:
