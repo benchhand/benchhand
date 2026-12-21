@@ -318,7 +318,12 @@ def test_every_shared_workflow_call_uses_one_pinned_release() -> None:
         for path in sorted((ROOT / ".github" / "workflows").glob("*.yml"))
         for job in (yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"] or {}).values()
     ]
-    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("sjors-agentic/ci-workflows/")}
+    # codspeed.yml is the one exception: the bench block shipped in v3.0.0, which asks for a Taskfile in place of the
+    # justfile, so the other calls stay on v2.x until the repository moves. It is pinned to a full commit all the same.
+    shared = [call for call in uses if call.startswith("sjors-agentic/ci-workflows/")]
+    codspeed = [call for call in shared if "/workflows/codspeed.yml@" in call]
+    assert all(len(call.rsplit("@", 1)[1].split()[0]) == 40 for call in codspeed)
+    shas = {call.rsplit("@", 1)[1] for call in shared if call not in codspeed}
     assert len(shas) == 1, shas
     (sha,) = shas
     assert len(sha) == 40

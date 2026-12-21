@@ -11,7 +11,7 @@
 # line) runs on a Gen 1 macro runner on the nightly schedule, on a release-candidate tag, on a pull request labeled
 # `bench:macro`, and on a dispatch with `macro_test`. Every run executes the full simulation set, so the baseline CodSpeed
 # fills from stays complete. It never runs in the merge queue: CodSpeed rejects `merge_group`. The shared workflow stays on its fixed hosted and CodSpeed runners (the upload
-# authenticates with OIDC), so no select-runner job routes it.
+# authenticates with OIDC), so no runner-routing job precedes it.
 name: codspeed
 
 on:
