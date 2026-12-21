@@ -744,7 +744,7 @@ def _policy_folders(
     )
     files = [settings_file(read, roots) for read in loaded.reads]
     files += [read_file(read, roots) for read in found.reads]
-    before = len(call.report.inputs)
+    before = call.report.input_count
     try:
         open_inputs(call.report, files)
     except InputOutsideRoots:
@@ -752,7 +752,7 @@ def _policy_folders(
     except ProviderFailure as failure:
         return failure_finding(failure, None)
     opened = list(dict.fromkeys(file.real for file in files))  # open_inputs reports each path once, in order
-    entries = call.report.inputs[before:]
+    entries = call.report.inputs_from(before)
     if len(entries) != len(opened):
         return provider_unreported()
     named = dict(zip(opened, entries, strict=True))

@@ -247,7 +247,7 @@ class StorageSource:
         layout = ProjectLayout(context.root)
         outcome = self._call(layout, context)
         if isinstance(outcome, SetupRefused):
-            return _refused_step(outcome)
+            return _refused_step(outcome, step.id, lambda name: context.display(layout.machine / name))
         if step.id == MANAGED_FILES_STEP:
             return StepDone(tuple(context.display(layout.machine / name) for name in outcome.restored))
         if outcome.main_line is None:
@@ -346,8 +346,12 @@ def _main_line(context: SetupContext, layout: ProjectLayout, branch: str) -> Set
     )
 
 
-def _refused_step(refused: SetupRefused) -> StepOutcome:
-    """A project that changed since the review is a skip with its cause; any other refusal is a failure."""
+def _refused_step(refused: SetupRefused, step_id: str, display: Callable[[str], str]) -> StepOutcome:
+    """A project that changed since the review is a skip with its cause; any other refusal is a failure. The
+    managed-files step still reports the files storage restored before a later write refused: they were written,
+    so the result names them (FR-039)."""
+    if step_id == MANAGED_FILES_STEP and refused.restored:
+        return StepDone(tuple(display(name) for name in refused.restored))
     finding = refused.findings[0]
     if finding.code == SETUP_CHANGED:
         return StepSkipped(finding.message)

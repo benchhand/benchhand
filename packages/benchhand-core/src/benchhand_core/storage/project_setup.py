@@ -116,9 +116,12 @@ class SetupResult:
 
 @dataclass(frozen=True)
 class SetupRefused:
-    """A setup that wrote nothing, except what its own refusal says: the error findings that refused it."""
+    """A setup that wrote nothing, except what its own refusal says: the error findings that refused it, and the
+    managed files it had restored when a later write refused (a product that changed on disk), by name. Each of
+    those restores is atomic and was reviewed; the refusal still names them (FR-039)."""
 
     findings: tuple[Finding, ...]
+    restored: tuple[str, ...] = ()
 
 
 def _refusal(
@@ -237,12 +240,19 @@ def _with_main_line(data: dict[str, object], branch: str) -> str:
 
 
 def _run(layout: ProjectLayout, intent: SetupIntent | None) -> SetupResult | SetupRefused:
-    with record_lock(layout.root) as held:
-        settled_transaction_state(
-            layout.root
-        )  # an unsettled journal refuses before the transaction recovers it
-        with RecordTransaction(layout.root, lock=held) as transaction:
-            return _in_transaction(layout, intent, transaction)
+    outcome: SetupResult | SetupRefused | None = None
+    try:
+        with record_lock(layout.root) as held:
+            settled_transaction_state(
+                layout.root
+            )  # an unsettled journal refuses before the transaction recovers it
+            with RecordTransaction(layout.root, lock=held) as transaction:
+                outcome = _in_transaction(layout, intent, transaction)
+                return outcome
+    except RecordError as failure:
+        # the product write is applied as the transaction exits, after the restores: a conflict there still names them
+        restored = outcome.restored if isinstance(outcome, SetupResult) else ()
+        return SetupRefused(tuple(failure.findings()), restored)
 
 
 def _in_transaction(
@@ -270,7 +280,10 @@ def _in_transaction(
     if update is not None:
         # built from `source`: a save since, during git's tracking judgement among them, refuses the write and
         # keeps the editor's bytes (`record.changed_on_disk`)
-        transaction.write(documents.PRODUCT.path, update, expect=source)
+        try:
+            transaction.write(documents.PRODUCT.path, update, expect=source)
+        except RecordError as failure:
+            return SetupRefused(tuple(failure.findings()), restore.restored)
     return SetupResult(restore.restored, recorded, restore.findings)
 
 

@@ -362,6 +362,10 @@ def test_a_product_saved_during_the_tracking_check_keeps_the_editors_bytes(
 
     assert [finding.code for finding in refusal.findings] == ["record.changed_on_disk"]
     assert product.read_bytes() == saved
+    # the managed files were restored before the conflict, atomically, and the refusal names them (FR-039)
+    assert refusal.restored == _MANAGED
+    assert (project / ".benchhand/.gitignore").read_bytes() == GITIGNORE_IGNORED
+    assert (project / ".benchhand/.gitattributes").is_file()
 
 
 def test_setup_refuses_a_record_with_a_journal_before_it_restores_anything(tmp_path: Path) -> None:

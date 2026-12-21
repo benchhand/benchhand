@@ -517,7 +517,7 @@ class _Run:
         report's entry for the read must be one the stamp carries (``input_wire``), or the list isn't compiled: a
         list named by a valid alias that resolves to a path the stamp can't carry, such as a name with a backslash,
         is ``rules.compile.list_unstampable`` (FR-058)."""
-        before = len(self.report.inputs)
+        before = self.report.input_count
         try:
             text = _Files(source, self.report.open_input).list_bytes(self.target.directory)
         except BundleRefused as refused:
@@ -527,7 +527,7 @@ class _Run:
             place = source.list_place
             self.findings.append(_finding(source, place, COMPILE_FAILED, "the list can't be read"))
             return None
-        entries = self.report.inputs[before:]
+        entries = self.report.inputs_from(before)
         if not entries or any(input_wire(entry)[1] for entry in entries):
             message = "the list resolves to a path the stamp can't name, so it isn't compiled"
             self.findings.append(

@@ -278,7 +278,17 @@ class ToolReport:
     def inputs(self) -> list[ReportedInput]:
         """The inputs opened inside an allowed root, in the order the body opened them, each with the digest of
         the bytes read through its handle so far."""
-        return [item.reported() if isinstance(item, _OpenedInput) else item for item in self._opened]
+        return self.inputs_from(0)
+
+    @property
+    def input_count(self) -> int:
+        """How many inputs the call has opened so far, which counts them without reading any digest."""
+        return len(self._opened)
+
+    def inputs_from(self, start: int) -> list[ReportedInput]:
+        """``inputs`` from the ``start``-th one on, so a caller that opened one file reads only the entries it added
+        (take ``input_count`` first), never every entry of the call."""
+        return [item.reported() if isinstance(item, _OpenedInput) else item for item in self._opened[start:]]
 
     def provider(self, name: str) -> None:
         """Report that the call used the provider registered as ``name``. Only the name is taken: the stamp reads

@@ -1054,7 +1054,7 @@
 - id: S009-FR-058
   kind: cited
   test: packages/benchhand/tests/test_cli_project.py::test_a_config_file_that_could_not_be_parsed_is_stamped_as_read_under_its_root
-  bound_sha256: fb7e9537df6a725054156872e22dc5f4e6ba3e16b33b1d5e464c0fd80b71ea01
+  bound_sha256: 1020964eda5266501ca65305f48ccfe1a15159e6baf4908f0ba905cd2ca816ca
 
 - id: S009-FR-059
   kind: simple
