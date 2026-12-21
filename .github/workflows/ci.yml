@@ -146,14 +146,14 @@ jobs:
         run: |
           set -euo pipefail
           # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
-          # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
-          # (tests/heavy-tests.txt), in three shards: that is about 1,700 of the 9,900 recorded test-seconds, and
-          # most of a shard's wall time is setup. The heavy tier, the merge queue, the nightly run and a release
-          # candidate run every test, the heavy ones included. The merge queue and the nightly run test everything on
-          # purpose: two pull requests that are each green alone can break one another, and only a full run on the
-          # combined tree sees it (#784 with #808, #794 with ADR-0028). No selection by changed package: after the
-          # `heavy` tests are out it saved under 3% of the recorded seconds for a code change, and it risked skipping
-          # a test that reads a file outside its package (docs, specs, manifests).
+          # Which tests run. A pull request and a merge group without the heavy tier run the default tests without the
+          # `heavy` ones (tests/heavy-tests.txt), in three shards: about 1,700 of the 9,900 recorded test-seconds, and
+          # most of a shard's wall time is setup. The heavy tier (the nightly run, a release candidate, a dispatch and
+          # the `ci:heavy` label) runs every test, the heavy ones included. The merge group still runs every default
+          # test on the tree with the pull requests ahead of it: two pull requests that are each green alone can break
+          # one another, and only a run on the combined tree sees it (#784 with #808, #794 with ADR-0028). No selection
+          # by changed package: after the `heavy` tests are out it saved under 3% of the recorded seconds for a code
+          # change, and it risked skipping a test that reads a file outside its package (docs, specs, manifests).
           mode=full
           if [ "$EVENT" = pull_request ]; then
             full=false
@@ -170,6 +170,11 @@ jobs:
             wheels=true
           fi
           if [ "$HEAVY" = true ]; then heavy=true; else heavy=false; fi
+          # The merge group runs the same tests as a pull request; the heavy tests wait for the nightly run.
+          if [ "$EVENT" = merge_group ] && [ "$heavy" != true ]; then
+            mode="pr"
+            SPLITS=3
+          fi
           echo "heavy tier: $heavy ($HEAVY_REASON)"
           # Only release-candidate.yml runs this workflow on a push: a tag push, through workflow_call.
           if [ "$EVENT" = push ] && [ "$heavy" != true ]; then
@@ -424,10 +429,15 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
-      - name: The shards collect the same tests as the full run
+      - name: The shards collect the same tests as one unsplit run with the same marks
         env:
           SPLITS: ${{ needs.changes.outputs.splits }}
-        run: just test-shards-complete "$SPLITS"
+          MODE: ${{ needs.changes.outputs.mode }}
+        run: |
+          # The marks the shards ran with: the pull request marks (no heavy tests) in `pr` mode, none otherwise.
+          marks=""
+          if [ "$MODE" = pr ]; then marks=$(just --evaluate pr_marks); fi
+          just test-shards-complete "$SPLITS" "$marks"
 
   wheels:
     needs: changes

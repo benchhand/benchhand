@@ -321,16 +321,18 @@ pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and
 test-shard-pr group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
-# Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
-# in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
-# shard count the `changes` job of ci.yml sets.
-test-shards-complete splits:
+# Fail unless the `splits` shards together collect exactly the tests one unsplit run of the same selection collects:
+# every test in one shard, none in two. A mismatch would mean a test CI never runs. `marks` is the `-m` expression
+# of the run ("" for none); the `shards` job of ci.yml passes the one the shards ran with.
+test-shards-complete splits marks:
     #!/usr/bin/env bash
     set -euo pipefail
     work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
     trap 'rm -rf "$work"' EXIT
     # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
-    collect() { uv run pytest --collect-only --randomly-seed={{shard_seed}} "$@" | grep '::' | sort; }
+    marks=()
+    if [ -n "{{marks}}" ]; then marks=(-m "{{marks}}"); fi
+    collect() { uv run pytest --collect-only --randomly-seed={{shard_seed}} "${marks[@]}" "$@" | grep '::' | sort; }
     collect > "$work/full"
     : > "$work/union"
     for group in $(seq 1 {{splits}}); do

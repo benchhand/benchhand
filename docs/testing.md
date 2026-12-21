@@ -19,12 +19,12 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 |---|---|---|
 | Pull request | Each push | The default tests without the `heavy` ones, in three shards without coverage; the fuzz corpus replay |
 | Pull request labelled `ci:heavy`, dispatch | On demand | The heavy tier: every test with line coverage, every fuzz example, the `gate_run` tests and the kernel suites |
-| Merge queue | Each merge group | Every default-run test, `heavy` ones included, in the six shards without coverage, on the tree with the pull requests ahead of it; the fixed fuzz cases |
+| Merge queue | Each merge group | The same tests as a pull request (every default test without the `heavy` ones, in three shards without coverage), on the tree with the pull requests ahead of it; the fixed fuzz cases |
 | Nightly, release candidate | `ci.yml` on its schedule, and on a release candidate tag | The heavy tier. A nightly run with no new commit on `main` skips the heavy tier but still runs the workflow's other jobs |
 
 - **No selection by package.** A pull request runs the whole default suite minus the `heavy` tests. A selection by changed package saved under 3% of the recorded seconds once those tests were out, and it risked skipping a test that reads a file outside its package (documentation, specs, manifests).
 - **Heavy tests.** A test of 1 s or more is off pull requests unless it has a one-line `PR-justified:` reason that names the contract it guards and why the nightly run is too late. `tests/heavy-tests.txt` lists the tests a pull request leaves out, one entry per line with its reason, and `tools/pytest_env` marks them `heavy` at collection, so moving a test between tiers edits no test file. Each entry waits for a verdict in this order: is the test needed at all, can it be made faster, then which tier. An entry that no verdict keeps has 48 hours.
-- **Shards.** A pull request without the heavy tier deals its tests over three shards by recorded seconds (`tests/.test_durations`). Every other run, a `ci:heavy` pull request included, uses six.
+- **Shards.** A pull request or merge group without the heavy tier deals its tests over three shards by recorded seconds (`tests/.test_durations`). Every other run, a `ci:heavy` pull request included, uses six.
 
 ## Rules
 
