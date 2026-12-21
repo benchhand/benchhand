@@ -22,16 +22,11 @@ def call(name: str, job: str) -> dict[str, Any]:
 def test_the_local_audit_runs_in_ci_over_all_three_product_lockfiles() -> None:
     # The shared audit passes an advisory scored CVSS 0.0; `just audit` fails on every unwaived finding.
     assert [step.get("run") for step in call("security.yml", "audit")["steps"]][-1] == "just audit"
-    recipe = next(
-        line
-        for line in (WORKFLOWS.parents[1] / "justfile").read_text(encoding="utf-8").splitlines()
-        if line.strip().startswith("osv-scanner scan source")
+    recipe = (WORKFLOWS.parents[1] / "justfile").read_text(encoding="utf-8")
+    assert (
+        "osv-scanner scan source --lockfile uv.lock --lockfile ui/pnpm-lock.yaml --lockfile contracts/pnpm-lock.yaml"
+        in recipe
     )
-    assert {arg for arg in recipe.split() if arg.endswith((".lock", ".yaml"))} == {
-        "uv.lock",
-        "ui/pnpm-lock.yaml",
-        "contracts/pnpm-lock.yaml",
-    }
 
 
 def test_the_shared_dependency_audit_fails_on_an_advisory_of_any_severity() -> None:
