@@ -127,6 +127,12 @@ def load_shipped(directory: Path) -> ShippedGuidelines:
     return ShippedGuidelines(_scan(Layer(directory, "shipped", shipped=True)))
 
 
+def is_guideline_name(name: str) -> bool:
+    """Whether a file named `name` in a guideline folder is a guideline file discovery reads: a *.yaml name but
+    OS or tool junk (`is_junk`)."""
+    return name.endswith(".yaml") and not is_junk(PurePosixPath(name))
+
+
 def _path_files(directory: Path) -> list[_File]:
     """The *.yaml files of `directory` but OS or tool junk (`is_junk`), which is never entered through a link; a
     link among them is refused. OSError when `directory` exists and does not list."""
@@ -151,7 +157,7 @@ def _source_names(tree: FileSource, folder: str) -> list[str]:
         names = tree.names(folder)
     except (FileNotFoundError, LegacyPathRefusedError):
         return []
-    return [name for name in names if name.endswith(".yaml") and not is_junk(PurePosixPath(name))]
+    return [name for name in names if is_guideline_name(name)]
 
 
 def _source_files(tree: FileSource, folder: str) -> list[_File]:

@@ -100,7 +100,9 @@ class Side:
     is the sha256 its record names, and for an in-process record. `guidelines` holds the guideline sets the side
     resolves, whose digests its `source` fingerprints take; None for an in-process record, which has no project
     folder. `unread` names each document of the side that did not read and that the comparison does not prove:
-    the selection document, which no fingerprint reads, and a refused guideline file (FR-070)."""
+    the selection document, which no fingerprint reads, and a refused guideline file (FR-070). `sealed_files`, for
+    a sealed version only, holds the sha256 its checked manifest lists for each file of its record snapshot, by the
+    file's path under design/ (spec 012, FR-024: the files an approval's scope relies on)."""
 
     record: Record
     inventory: Inventory
@@ -110,6 +112,7 @@ class Side:
     unread: tuple[Finding, ...] = ()
     guidelines: GuidelineCatalog | None = None
     snapshot: str | None = None
+    sealed_files: Mapping[str, str] | None = None
 
     def record_view(self, *, guidelines: bool = True) -> RecordView:
         """The record as the fingerprints read it: with its guideline digests (unless `guidelines` is False) and
@@ -385,6 +388,18 @@ def _unloaded(snapshot: str, manifest: Mapping[str, Any], record: Record) -> lis
     ]
 
 
+def _record_files(manifest: Mapping[str, Any]) -> dict[str, str]:
+    """The sha256 `manifest` lists for each file of its record snapshot (`record/<rel>`), by the file's path under
+    design/ (`design/<rel>`)."""
+    listed = manifest.get("files")
+    entries = listed.items() if isinstance(listed, Mapping) else ()
+    return {
+        f"{documents.DESIGN}/{key.removeprefix('record/')}": sha256
+        for key, sha256 in entries
+        if isinstance(key, str) and key.startswith("record/") and isinstance(sha256, str)
+    }
+
+
 def _lost_guidelines(tree: FileSource, sealed: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
     """A `record.missing` finding for each guideline copy the manifest of the sealed version at `sealed` lists
     that its snapshot lacks: the copy is unread, never an empty folder, so the comparison proves no `source`
@@ -427,7 +442,9 @@ def _snapshot_side(
     found = _side(record, version_geometry(dict(data)), since, snapshot)
     if isinstance(found, NoSide):
         return _in_snapshot(snapshot, found.findings, since)
-    found = replace(found, unread=(*found.unread, *_lost_guidelines(tree, sealed, data)))
+    found = replace(
+        found, unread=(*found.unread, *_lost_guidelines(tree, sealed, data)), sealed_files=_record_files(data)
+    )
     folder = f"{snapshot}/{PurePosixPath(*_GUIDELINE_INPUT)}"
     return _with_guidelines(found, tree, folder, copies=True)
 

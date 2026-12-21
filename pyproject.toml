@@ -113,8 +113,9 @@ pythonpath = [
 tmp_path_retention_policy = "failed"
 timeout = 120
 # The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
-# checks run only in spec 015's compatibility workflow.
-addopts = "-q -p benchhand_pytest_env -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat'"
+# checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
+# through a gate tool) run only on their own: `pytest -m gate_run`.
+addopts = "-q -p benchhand_pytest_env -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -125,6 +126,7 @@ markers = [
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",
   "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
+  "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "agent: an agent-driven eval task (spec 017); never in CI",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
   "hard_timeout(waits): the warm-up tests' guard budget, in bounded waits of WAIT_SECONDS (test_provider_environments.py)",

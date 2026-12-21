@@ -5569,8 +5569,8 @@
         "file": "specs/003-project-storage/spec.md",
         "line": 659,
         "ref": "FR-051",
-        "text_sha256": "fb2e5ccd322ca11ffd0d6260754bc1f9924b17aeb016fcef776325045b91127d",
-        "text": "**FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.)",
+        "text_sha256": "d2f61774961ee939263cab6cbbea2698fc6a3cfdd54b60022dd76928211e3009",
+        "text": "**FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.) Scope note (lead decision, 2026-12-21, extending spec 009 FR-058; GPT delta review of #840): the stamp names the files that can change the result, the published bundle and the envelope's summaries alike. Three reads are left out of it, each either a consistency recheck that refuses before anything is produced or a read used solely to refuse or pass a label: - the final `snapshot()` read of `version.seal` (step 7), whose mismatch refuses the seal with `version.record_changed`: the record files that decided the refusal were stamped at step 4; - `version.parts` refuses a manifest read for the payload that isn't the one its collision check read for the label (`version.file_changed`) before it records that second manifest, so the stamp names the first manifest only; - the label-claim files and version manifests that the seal's collision check reads, and the label-claim files that mark a staged build as already sealed. They decide a refusal or the eligibility of a build and nothing else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its collision check read, as they decide its refusal. Three inputs of `version.seal` are not left out by this note, and are not yet stamped. They are named here so that the stamp isn't read as covering them, and a follow-up the lead files closes each: - the `build.json` of each staged build other than the one sealed. Reading them selects the candidate, and they decide which entry wins when two builds list the same kind and subject (`not_carried` itself is sorted by key). They also give the cleanup fields `staging_removed` and `staging_retained_bytes` that the envelope reports on success. They don't enter the published bundle, but they are inputs of those envelope summaries. (The staged result manifests of those builds are stamped, as the listing read them.) - the managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to restore. They decide `managed_files_restored` in the success envelope. They aren't in the published bundle, and no report names them. - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it, because the reports name files read and a row is not one.",
         "spec": "003"
       },
       "report_only": false
@@ -5580,7 +5580,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 661,
+        "line": 689,
         "ref": "FR-052",
         "text_sha256": "7b3d7658b5d4fed99880c9f446940de506d70e5a92b3a0306af8b08f9930b962",
         "text": "**FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011; constitution V; RULE-08.)",
@@ -5593,7 +5593,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 664,
+        "line": 692,
         "ref": "FR-053",
         "text_sha256": "ab848b261f53e127f93ced92dad7754305402567c2c1c0d3c77033a9391a53af",
         "text": "**FR-053**: This spec MUST NOT define validation, stage-check, audit, provenance, cache or telemetry steps of its own: they belong to spec 011's chain. The stage rules for sealing come from spec 001 through that chain's policy step. No requirement here MAY read the audit to decide anything. (Source: spec 011, FR-039, FR-046 and FR-057; spec 001, FR-043 and FR-046.)",
@@ -5606,7 +5606,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 671,
+        "line": 699,
         "ref": "FR-059",
         "text_sha256": "6db3ab0e60918ba501c64d882d1b712e586b509c5148048ee05136957927f7f0",
         "text": "**FR-059**: A sealed version MUST be identified by its version digest: the sha256 of the raw bytes of its `manifest.json`. A carried result's `version_manifest_sha256`, the label claim, the tool payloads, the frozen marker and `approval.manifest_sha256` MUST all use it. It is a different value from the build digest (FR-054), which hashes the staged build manifest in canonical JSON. (Source: plan-review C7; ledger 005-M4.)",
@@ -5619,7 +5619,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 675,
+        "line": 703,
         "ref": "FR-060",
         "text_sha256": "670195c58267b733c7275edeb6c6c32645f33211842a1878936f9e168c4699f9",
         "text": "**FR-060**: A seal MUST hold the project lock (FR-069) from before it checks its policy until its staging cleanup ends, and MUST NOT release and retake it in between. A seal that can't get the lock within the bound is refused with `storage.busy`. Holding the lock, it MUST check its policy before it writes anything: the main line (FR-023) and no unresolved label collision (FR-024). A refusal there MUST leave `sealed/`, staging, the managed files and any interrupted earlier seal unchanged. The seal MUST then complete any interrupted seal (below), and only then choose its build and its label, under the same hold. Its build is the latest eligible completed staged build. A completed staged build whose build digest a label claim names is already sealed and isn't eligible. Its label is the next one. If a claim or version folder already stands at that label, the seal is refused with `version.label_taken`, naming the label; `version.label_taken` is for an occupied label only. Without an eligible build, a call that completed an interrupted seal answers with that version and `version.recovered`, so a retry needs no new build, and any other call answers `version.no_staged_build`. So when two seals race over one eligible build, the first to get the lock publishes, and the other is refused with `storage.busy` when it waits out the bound, or with `version.no_staged_build` when it gets the lock after the first one's cleanup. It publishes in this order, each step atomic: 1. its seal intent, `staging/<job-id>/seal.json`: the label, the version digest, the build digest, and the carried checks it chose, each by kind, subject and the sha256 of its staged manifest. The intent MUST be written to a temporary file, synced, renamed into place, and its folder synced, all before the commit point; 2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the version; after it, the version stands and is immutable. Once the publishing rename succeeds, the version counts as published. `sealed/versions/` MUST then be synced; if that `fsync` fails, the seal still succeeds, with the warning `storage.durability_unconfirmed`, and recovery treats the visible version as committed; 3. its label claim, which is derived from the version folder; 4. each carried check that the intent lists, one bundle at a time; 5. the managed files; 6. the cleanup of staging (FR-058), then garbage collection (FR-068). Before the cleanup discards the intent, the claim and each carried bundle MUST be synced, with their folders. The cleanup removes the staged builds before the sealed one and those that a label claim names, always excluding the build that holds the current intent, and then removes that intent before its build. A staging cleanup failure MUST be the warning `storage.cleanup_failed`, reported apart from a collection failure, and MUST NOT fail the seal. A reader MAY use a version once its folder is published. A missing claim or carried check is not assessed until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the version unpublished and hand the results back (FR-064). After it, the version MUST stay published, and the seal MUST NOT stop for a cancellation before step 5 ends. A failure after the commit point, a full disk included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left. Three failures after the commit point don't give that answer: the `fsync` failure of step 2 is the success warning `storage.durability_unconfirmed`, a staging cleanup failure (step 6) is the warning `storage.cleanup_failed`, and a garbage collection failure (step 6, FR-068) is a collection warning. Recovery MUST run under the project lock (a seal's own recovery runs inside its hold). A live seal holds that lock, so an intent that recovery finds belongs to an abandoned seal, since the lock ends with its process, and this holds without the state database. A recovery that can't take the lock within the bound is refused with `storage.busy`. An abandoned intent is eligible for completion when its version folder and that folder's `manifest.json` exist. Before any replay, the sha256 of that published `manifest.json` MUST equal the version digest the intent records; otherwise recovery answers `version.check_conflict`, naming the version, and changes nothing. Completion MUST hash the version's files against its manifest and write the claim. For each listed check it MUST hash every file of the staged result against its staged manifest, and that manifest against the listed sha256; a match is carried, and anything else is `version.carry_lost`, not assessed. A check already at its target with the same bytes is accepted; with other bytes, recovery refuses with `version.check_conflict`, naming the path. Completion then restores the managed files and cleans up, with `version.recovered`. It MUST NOT judge carry-forward again and MUST NOT need the state database. An abandoned intent with no version published and its staged build still complete comes from a seal stopped before its commit point; it is removed with the hand-back. One with no version published and its build gone is cleaned up, and the seal answers `version.seal_incomplete`, whose next action is a new build. A version with no claim and no intent, because staging was deleted, gets its claim once its files match its manifest, and its missing checks stay not assessed until a check of the sealed version adds them (FR-067). (Source: plan-review C1; analyze check C1, T2 and S4; re-check of `214c601c`, lead rulings 1 to 3; constitution VI.)",
@@ -5632,7 +5632,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 735,
+        "line": 763,
         "ref": "FR-061",
         "text_sha256": "6d565340086dbb666066f77756e7d7fde71b8ec964da860cfb292ecb65e6df05",
         "text": "**FR-061**: Staged builds MUST be ordered by their completion time, then by job id, and that one order MUST serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's staged check results in one atomic step, inside its hold of the project lock (FR-060). A result admitted before that step is judged for carry-forward, and every eligible result admitted before it MUST be carried. A result that would land after it MUST be refused with `staging.build_taken`. A seal that is refused or fails before its commit point MUST hand the results back unchanged; after the commit point, FR-060 applies. The take and each result's admission MUST exclude each other through the project lock (FR-069): the writer admits a result only while it holds that lock, finds the staged build and its `results/` by name, never through a folder handle it opened before, and finds the build still in staging with no seal intent and no label claim naming its build digest. When a seal intent or a label claim names that digest, the result MUST be refused with `staging.build_taken`, even if the seal has since removed the build's folder. The refusal's next action is one sequence: run seal recovery, then check the published version if one exists (FR-067), and retry staging only if the build is still eligible. The next seal can recover and consume the build under the same lock, and a recovery of a seal abandoned before its commit point hands the results back. A build whose folder is gone with no claim naming it is `staging.build_gone`. An admission that can't get the lock within the bound MUST be refused with `storage.busy` and admit nothing. The seal holds the lock from its take through its cleanup, so no result appears between the two, and it judges exactly the results it listed at the take. (Source: plan-review C4; analyze check C4.)",
@@ -5645,7 +5645,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 753,
+        "line": 781,
         "ref": "FR-062",
         "text_sha256": "7c0fdbf43c33bfaa0eb25f3b56af56fb05d996a064b2f49cbf921cbeb848595c",
         "text": "**FR-062**: The seal MUST hash the bytes it writes into the version as it writes them, and the manifest MUST list those hashes. An output whose bytes differ from the staged build manifest MUST refuse the seal with `version.build_changed` and a rebuild as next action. A staged check result MUST be carried only when benchhand's staged-result writer published it: the writer records each result it publishes in the `staged_results` table, and a result with no matching row is not carried, with the reason that its writer can't be confirmed. The trust boundary is the writer: the rule guards against a result that didn't come through it, such as a copy by hand, another tool's output or a stale folder. It doesn't guard against another process of the same user, which could write the table too. Holding the project lock, the writer inserts the row first and then renames the result in, so a writer interrupted between the two leaves a row with no result, which credits nothing, and the seal's take never sees a result whose row is still to come. A lost table costs the checks a rerun, never a false credit. No audit entry is the source of that trust (FR-053). (Source: plan-review S2; analyze check S2; constitution V.)",
@@ -5658,7 +5658,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 765,
+        "line": 793,
         "ref": "FR-063",
         "text_sha256": "e78f02274d4a8ac35498fac0ec16e3046a98a94cd97e18af1b6073340d7f74f4",
         "text": "**FR-063**: Storage MUST refuse, with a named finding, a path that resolves outside the project folder or the state folder. It MUST read only regular files, so a FIFO can't hang a read. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part. A path that breaks a rule MUST give a named finding, never an exception. Each caller passes its own allowed root. The allowed roots, with their access, are: - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, in one record transaction; - `.benchhand/sealed/`, `.benchhand/staging/` and `.benchhand/objects/`: read and write; - `.benchhand/flow/`: not read. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. - `.benchhand/jobs/`: read and write, for spec 004 only: the per-job fence files `<job-id>.fence`, each an `fcntl.flock` lock on an existing regular file. It stays out of git, because the managed `.gitignore` never un-ignores it, and garbage collection neither reads it as a root nor removes anything under it (spec 004, commit `6ff18a37`); - `.benchhand/logs/`: the folder and the storage log files (FR-065); - `.benchhand/lock`: the project lock file (FR-069); - `.benchhand/.gitignore` and `.benchhand/.gitattributes`: the two managed files (FR-026); - `.benchhand/` itself: only to create the folders above; - `hw/`: read, with the `record-migration` flag on. `.benchhand/rules/`, `.benchhand/work/` and `releases/` belong to the specs that produce them. The state database is opened by its path with stdlib `sqlite3`, in WAL mode (FR-039). Storage makes no link, owner, mode or identity check on it or on any other file. The project folder's own path is the user's choice. (Source: plan-review S1; analyze check S1; ADR-0026; CWE-22.)",
@@ -5671,7 +5671,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 790,
+        "line": 818,
         "ref": "FR-064",
         "text_sha256": "cc37dc44f899e5551b9855157e3ca29ac018927915c611af4393b6223ef209e9",
         "text": "**FR-064**: A full disk or a cancellation during a publish, a `put` or a seal before its commit point MUST leave the target unpublished, remove its temp files and give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MAY report the bytes that staging still holds, from sizes it already knows; it MUST NOT walk staging to count them. (Source: plan-review S4; analyze check S4; CWE-703; ADR-0026.) The caps on reads are fixed constants, not settings (ADR-0026 cut 8).",
@@ -5684,7 +5684,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 795,
+        "line": 823,
         "ref": "FR-065",
         "text_sha256": "6bd2ed28fa722bbef3ccdbc23ab054335eb479da98e871ede4ebbdabb37ae340",
         "text": "**FR-065**: A storage finding MUST name a path relative to the project when it is inside it, else the absolute path. It MUST escape control characters in a path or label. Folders and files use the default modes: storage sets no private mode and does no redaction. (Source: plan-review S5; analyze check S5; ADR-0026.)",
@@ -5697,7 +5697,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 799,
+        "line": 827,
         "ref": "FR-066",
         "text_sha256": "d888d17352072e11a1788b82c0cde137f099b60dee6395075f44d143fb1126a7",
         "text": "**FR-066**: A storage setup operation MUST record the current branch as `storage.main_line` in `design/product.yaml` when none is recorded, never overwriting one, and MUST restore the two managed files, reporting what it did. It is a library entry point in Phase 2, which the Phase 2 review gate uses. Spec 009's `benchhand setup` calls it in phase 3. (Source: lead decision 003-Q2; plan-review C5; spec 009, FR-039.)",
@@ -5710,7 +5710,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 804,
+        "line": 832,
         "ref": "FR-067",
         "text_sha256": "6d15ae0c6255b4032e669a181b1fe1c21296962c2a6d9cff43cece9389651831",
         "text": "**FR-067**: A check of a version that is already sealed MUST publish its own version-bound bundle under `sealed/<kind>/<V>/<S>/`, by the bundle rules of FR-008, and is class `none`. When a bundle already stands at that path, the check is refused and the sealed bundle stands. (Source: plan M2; ledger 003-M2; spec 001, FR-044.)",
@@ -5723,7 +5723,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 808,
+        "line": 836,
         "ref": "FR-068",
         "text_sha256": "6a02154e5a75794326a624c03777e97293e56eb34119b2387d3c869b5f9ed0bb",
         "text": "**FR-068**: This spec MUST invoke its own garbage collection: the seal runs it after its cleanup, and a library entry point runs it on request. A collection failure MUST be reported in the seal's result and MUST NOT fail the seal. Spec 004's job-service start removes stale staging folders and doesn't run collection, and no project open runs it either: the seal is its one automatic caller. (Source: plan M5; ledger 003-M5; spec 004, FR-033 to FR-038.)",
@@ -5736,7 +5736,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 813,
+        "line": 841,
         "ref": "FR-069",
         "text_sha256": "d1169cee59f0582401e15fb6d5d4b90b1f1fee8a485acc883f3405851cb312ae",
         "text": "**FR-069**: One project lock, an exclusive `fcntl.flock` on `.benchhand/lock`, MUST be held across each mutating step listed in FR-045, a record transaction and a flow write. A wait over 10 s MUST refuse with `storage.busy`. A CAD run and an ordinary reader take no lock. A reader of several record files checks the journal and then the transaction generation before and after, and reads again once (005 FR-081). A failure to take the lock that isn't contention (for example, a file system with no advisory locks) MUST refuse without changing anything; `storage.busy` is reserved for the wait timeout. A seal holds the lock from its policy check through its staging cleanup (FR-060). A standalone staged build publication, check result admission, GC or staging cleanup holds it for that one operation. The held lock is passed down as a value, so a nested step never takes it again. Processes of the previous release don't honour this lock: the user stops them before the first run of a build that contains it (ADR-0026, decision 5). (Source: analyze check C4, S2, S3 and S8; spec 001, FR-061; ADR-0026.)",
@@ -5749,7 +5749,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 824,
+        "line": 852,
         "ref": "FR-070",
         "text_sha256": "eb2af3a6bf4c0d560f96a8218ad825d7cfd77c08a2b326eb38cbe1fcefd1af1e",
         "text": "**FR-070**: Removed (ADR-0026). The flow commit folders, `.benchhand/flow/.lock` and the flow swap are gone. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. No build owns or reads `.benchhand/flow/` any more.",
@@ -5762,7 +5762,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 827,
+        "line": 855,
         "ref": "FR-071",
         "text_sha256": "7aabe7bcf4bda12130ce2872458235a3cc0bb0b2265b1c12860e379f611c6005",
         "text": "**FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a sealed text path ignored despite the managed exceptions. A file that the record's own ignore rules exclude is not part of the record: the snapshot leaves it out, and FR-071 applies only to rules from outside the record. Only a file the record reader never opens may be left out: setup and the seal MUST refuse with `ignores.record_document_ignored` when a record rule excludes a record document, its name compared casefolded, such as `requirements.yaml` or `Requirements.yaml`, a part's `part.yaml`, a decision or a guideline set. Git judges the record's own `.gitignore` files alone, in an isolated scratch repository, in and outside git alike (FR-017), and only for a record with no two paths that differ only in case (FR-019). FR-071 still applies to a rule outside the record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule excludes isn't placed. (Source: PR #200; ADR-0026; owner decision, 2026-12-19, option A, bhn-nsrm.)",
@@ -5775,7 +5775,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 838,
+        "line": 866,
         "ref": "FR-072",
         "text_sha256": "dcf36cbba89fb66db037bbcfb0f6fe339b9a1c6a0933d09c88c721a0d383e8ab",
         "text": "**FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list when it assembles the version, so the version digest covers it and a completed seal keeps it after its intent is removed (FR-060). Verification MUST check each listed bundle where it should stand, and MUST report one whose folder is gone, or is a file, as `version.file_missing` on its `manifest.json`, never as a pass. A manifest without `carried`, such as a prototype manifest or one sealed before this requirement, lists none; verification still verifies the check folders that stand. (Source: owner decision, 2026-12-14, bhn-grlr9; `record/bundle-manifest` 2.1.0.)",
@@ -5788,7 +5788,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 894,
+        "line": 922,
         "ref": "SC-001",
         "text_sha256": "5339069d2b2c292535f41af212357536381e56cd601f27d94f7dad87db3800e5",
         "text": "**SC-001**: On the lamp-arm fixture after 3 builds, 3 check runs and 1 seal, `design/` gains 0 files, and a listing of `design/` is the same size as before the runs.",
@@ -5801,7 +5801,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 896,
+        "line": 924,
         "ref": "SC-002",
         "text_sha256": "379eb2b0f46474714199ec737b20d7c99f68d51b88d7f99c2efd74f6ba0d7820",
         "text": "**SC-002**: On a fresh clone with the default storage choice, 100% of sealed versions verify their text, and 100% of absent binaries are reported as not assessed, with 0 reported as pass.",
@@ -5814,7 +5814,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 898,
+        "line": 926,
         "ref": "SC-003",
         "text_sha256": "26d14715d4c5652961049508780285aaa7712de1c78ba7d3702181a1d25532dd",
         "text": "**SC-003**: Across setup and 10 seals, the user's top-level `.gitignore` changes by 0 bytes. With the default storage choice, git offers 0 files under `.benchhand/` other than the sealed text, the files of each version's record snapshot and the two managed files, and a fresh clone verifies 100% of record snapshot files, a supplier STEP included.",
@@ -5827,7 +5827,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 902,
+        "line": 930,
         "ref": "SC-004",
         "text_sha256": "fda9404f9a20232178d5a5c4b9d3335225ff37162ad216ecb40a6578378ccfa5",
         "text": "**SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written into a sealed folder afterwards stales 0 versions.",
@@ -5840,7 +5840,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 904,
+        "line": 932,
         "ref": "SC-005",
         "text_sha256": "feeb0d04f89a162cbdbe0136b040de4647377cde82d51dc8cf4941b7f86a733a",
         "text": "**SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.",
@@ -5853,7 +5853,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 905,
+        "line": 933,
         "ref": "SC-006",
         "text_sha256": "ab29e099a032f37b49c8c0a484ad8986f2734c351dd2cbcf6411a92f027d152b",
         "text": "**SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or logs are lost, and the next call of an operation that doesn't need the job journal succeeds.",
@@ -5866,7 +5866,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 907,
+        "line": 935,
         "ref": "SC-007",
         "text_sha256": "87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca",
         "text": "**SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.",
@@ -5879,7 +5879,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 911,
+        "line": 939,
         "ref": "SC-008",
         "text_sha256": "83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1",
         "text": "**SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt.",
@@ -5892,7 +5892,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 915,
+        "line": 943,
         "ref": "SC-009",
         "text_sha256": "937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99",
         "text": "**SC-009**: After a merge that brings two different seals of one label, validation reports the collision every time, and 0 versions are overwritten.",
@@ -5905,7 +5905,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 917,
+        "line": 945,
         "ref": "SC-010",
         "text_sha256": "a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc",
         "text": "**SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest names.",
@@ -5918,7 +5918,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 919,
+        "line": 947,
         "ref": "SC-011",
         "text_sha256": "8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00",
         "text": "**SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte, 0 checks are rerun, and 0 checks of another build are carried.",
@@ -5931,7 +5931,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 921,
+        "line": 949,
         "ref": "SC-012",
         "text_sha256": "3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d",
         "text": "**SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061 remain, and every staged build after it remains.",
@@ -5944,7 +5944,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 923,
+        "line": 951,
         "ref": "SC-013",
         "text_sha256": "4e4105e940ed7bf991bc145615e7897fe0d7b76bd00cbba419e8f610653e3df0",
         "text": "**SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20 (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3 carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.",
@@ -5957,7 +5957,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 925,
+        "line": 953,
         "ref": "SC-014",
         "text_sha256": "64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78",
         "text": "**SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version.",
@@ -21156,8 +21156,8 @@
         "file": "specs/012-decisions-approvals/spec.md",
         "line": 442,
         "ref": "FR-024",
-        "text_sha256": "febd5ccee0fea926ee10d4757f143944f71d365ac86b64a2146f0252e3995f86",
-        "text": "**FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the approval MUST record an explicit empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3).",
+        "text_sha256": "6263164e6a36a42e4c442905ef06280d06d8636cca9c05adb72d1b6a7d75c5f2",
+        "text": "**FR-024**: Each human-gate approval MUST record the items it approved, each with its kind, id and fingerprint at approval time, and `gate_decision` MUST refer to `ApprovalScope` for it: a minor bump. The approval MUST cover every item of the kinds `concept`, `envelope`, `interface`, `joint`, `part`, `requirement`, `verification`, `variant` and `scores` (FR-058) that exists in the record at the approved version; the request names no items, and the user approves the gate as a whole. When no such item exists, the approval MUST record an explicit empty scope (FR-057). An approval whose record differs from the named version's sealed snapshot in a file its scope relies on MUST be refused with `approval.scope_version_mismatch`, naming each differing path and writing nothing. Those files are product.yaml's use case without its status and decision (the values the fingerprints read), requirements.yaml, interfaces.yaml, assembly.yaml, each part.yaml and the capabilities, materials and selection documents, compared by value; each part's model source; each project guideline file (a `*.yaml` file guideline discovery reads); and each file a record document cites. A cited file the snapshot doesn't hold differs while it exists now. A version the prototype sealed under hw/ holds no cited file, so each one it doesn't hold differs, and its finding says the record needs a new version. The decisions, the ledgers and the rest of product.yaml are not among them, so an approval's own decision and stage move never refuse a second approval on the same version. An approval whose scope is also incomplete is refused with `approval.scope_incomplete` first (FR-069), and these findings follow its own. Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`, `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`, owner 2026-12-03 (Q3), review r1 of PR #442 and review r1 of PR #783 (bead `bhn-3jiwa`), owner 2026-12-16 (legacy hw/ is not migrated).",
         "spec": "012"
       },
       "report_only": false
@@ -21167,7 +21167,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 448,
+        "line": 459,
         "ref": "FR-025",
         "text_sha256": "20acba857eadd27c1b9026901e7a48f3423cef83a4590e2d7d0ed73e77318fef",
         "text": "**FR-025**: An item's fingerprint MUST be computed by the one shared function `digest()` in `benchhand_core.record.evidence.fingerprints` (plan D6). For a concept, envelope, interface, joint or part it is `digest()` over the evidence service's per-domain fingerprints of that item, taken unchanged: the record's values per domain, with each relied-on file's SHA-256 under its path, and no modification time. Changed bytes and a moved file each change it. Source: REQ-9, `record/evidence/fingerprints.py:223-228`, `:513`, owner 2026-12-03 (Q3).",
@@ -21180,7 +21180,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 453,
+        "line": 464,
         "ref": "FR-026",
         "text_sha256": "07a46c20de40a4b401a54edb87da521403fd5c8eefe9eaefe590f677399bef7e",
         "text": "**FR-026**: Making the fingerprint also cover the digest of the code that computed the evidence is NOT this spec's. It goes to `evidence-assessment` with a compatibility review. Source: REQ-9, owner 2026-11-28.",
@@ -21193,7 +21193,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 455,
+        "line": 466,
         "ref": "FR-027",
         "text_sha256": "06bc95c24050564c1d29be77b6d9526797735c01a6c472ef0d6db3614bb976b7",
         "text": "**FR-027**: An approval's optional `manifest_sha256` sits beside the approval scope and is spec 005's (FR-027 to FR-030, capability `decision-manifest-hash`). This spec MUST keep the approval-scope contract open to it and MUST NOT define it. Source: D-31, `docs/design-plan.md:689`, spec 005.",
@@ -21206,7 +21206,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 461,
+        "line": 472,
         "ref": "FR-028",
         "text_sha256": "66c5344f7c30afc91c5fed4f02f0b1f20074f75c61d471e362eb14844a0cefc7",
         "text": "**FR-028**: The engine MUST compute each approved item's `ApprovedItemState` from the record as read from disk: `approved` while its fingerprint matches the one recorded at approval, `changed_since_approval` otherwise, and `removed` when the item is no longer in the record (FR-056). A restored fingerprint returns an approval item to `approved`; that holds for approval scopes only, and spec 001's commitments keep their own sticky invalidation (FR-055). The fingerprint recorded at approval is the one in the item's baseline (FR-066), and an item that can't be fingerprinted is `unreadable` (FR-069). Source: REQ-10, ADR-0019 §2, `docs/contract/flow.md#approval-scope`, review round 1. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): `approved` while the fingerprint matches holds only when the selector adds nothing; an item the selector picks is `changed_since_approval`.",
@@ -21219,7 +21219,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 470,
+        "line": 481,
         "ref": "FR-029",
         "text_sha256": "91b893c5b955cddf29a3e88d120f728e2dcda3129115f2d1fe468758db350f4b",
         "text": "**FR-029**: A change MUST NOT move the stage or `flow.stage`, and MUST NOT change the state of the other approved items or the validity of their evidence. Source: REQ-10, ADR-0019 §2. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the other items keep their state only when the selector added none of them.",
@@ -21232,7 +21232,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 475,
+        "line": 486,
         "ref": "FR-030",
         "text_sha256": "a1fa4f01e9f77c479c8442d834a51049c3ab7edc6a33d42b6ef35f38173bb36f",
         "text": "**FR-030**: `reapproval_scope`, a CEL expression in `flow.yaml`, MUST select the approved items a change affects, and the flow loader MUST check it at start. Source: REQ-11, ADR-0014, ADR-0019, D14.",
@@ -21245,7 +21245,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 477,
+        "line": 488,
         "ref": "FR-031",
         "text_sha256": "91a3b234fcc1f9e5ee9a86956ef7e9d5754d92a44918e310eeae9fc34b3c6364",
         "text": "**FR-031**: An item of any of the nine kinds of FR-058 that the record holds now and its baseline's scope doesn't list, such as a new requirement or a first chosen `variant`, MUST NOT be a change to an approval. It MUST go through the current stage's checks and show at the next gate as an addition, and no earlier stage reopens. No kind is an exception. Source: REQ-12, ADR-0019 §4. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C6, checklist approvals CHK007): additions cover all nine kinds.",
@@ -21258,7 +21258,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 483,
+        "line": 494,
         "ref": "FR-032",
         "text_sha256": "98a6cce42f925d1702d3fdd0a69b79cca7e43da2f5b91337413beceb078ecdb4",
         "text": "**FR-032**: `gate_decision` MUST gain `evidence_sha256`, the evidence assessment's canonical digest at the decision, optional in the contract and always filled by the writer: a minor bump. Source: REQ-19, owner 2026-11-28.",
@@ -21271,7 +21271,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 485,
+        "line": 496,
         "ref": "FR-033",
         "text_sha256": "5146c04f9f1e9a8ecaaf7b23fbdc057b5c87781428ae87298ad7bfad4d36deae",
         "text": "**FR-033**: An approval MUST bind to its gate, transition, version and `evidence_sha256`. An approval whose evidence digest no longer matches, after a reread from disk, MUST NOT authorise the advance, and FR-068 says what the unconfirmed list and the items show. Source: REQ-13, IR-060. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-002, checklist approvals CHK008): the digest governs the advance and the fingerprints govern the item states.",
@@ -21284,7 +21284,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 494,
+        "line": 505,
         "ref": "FR-034",
         "text_sha256": "398a552362a951d0c792597908dd832789b8f04df00725803de736ff11192ae5",
         "text": "**FR-034**: The next human gate MUST list each `changed_since_approval` item with a diff of its values against the approved ones, and each addition (FR-031). The gate packet's \"changed since approval\" section on screen is the `gate-packet` capability's; this spec supplies the items and the diffs. Source: REQ-14, ADR-0019 §3, `docs/design-plan.md:563`.",
@@ -21297,7 +21297,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 498,
+        "line": 509,
         "ref": "FR-035",
         "text_sha256": "b347263c548d76acfa17502470e3267f53b5f2d6e542d527cda68b069c2fb7b6",
         "text": "**FR-035**: Approving that gate MUST re-approve the listed items with their current fingerprints in the new decision, and each re-approved item MUST name its baseline decision in `reapproves` (FR-066). Source: REQ-14, ADR-0019 §3. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C5, checklist approvals CHK012): the citation is per item, of its baseline.",
@@ -21310,7 +21310,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 503,
+        "line": 514,
         "ref": "FR-036",
         "text_sha256": "4c9fb07f2d87a58626aca57ec5466fafe99c903696e18057f2676b780789e060",
         "text": "**FR-036**: A freeze MUST be refused while any approved item is `changed_since_approval`, `unreadable` or an unconfirmed `removed`, or an evidence blocker (FR-068) is listed, after the entries its own decision confirms (this spec's FR-061), and the refusal MUST name each such item with `approval.unconfirmed`. Source: REQ-15, ADR-0019 §3, spec 001 FR-024 (removed there, owned here). Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, security review SEC-002 and SEC-003): unreadable items and evidence blockers refuse too, and the freeze decision confirms more than removals.",
@@ -21323,7 +21323,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 511,
+        "line": 522,
         "ref": "FR-037",
         "text_sha256": "cc76a7a333342e5b2b3144d7a592e6b25061d8c1e22fae9dc741b00301799ea8",
         "text": "**FR-037**: A service MUST list the unconfirmed items, so `release-packaging` can refuse a release in Phase 4. Source: REQ-15, `docs/specs/decisions-approvals.md` Non-goals.",
@@ -21336,7 +21336,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 513,
+        "line": 524,
         "ref": "FR-038",
         "text_sha256": "0123086b407c6afec875123b28d5013fc82af345998aa8d558575a22439864da",
         "text": "**FR-038**: A flow test MUST show that a change to one approved item reopens only that item's approval, and that the next gate shows its diff. Source: REQ-16, `docs/design-plan.md:620`.",
@@ -21349,7 +21349,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 518,
+        "line": 529,
         "ref": "FR-039",
         "text_sha256": "98594ca84d20f8ba493017b8eedfc88f4317811d119b63895756a7a82738d6cb",
         "text": "**FR-039**: After a reload, the engine MUST find the migrated record's former gate approvals from the gate-key trace of FR-053, from the record alone, and MUST treat each as covering no items. It MUST NOT treat one as covering the whole stage. Source: REQ-17, ADR-0019 amendment 2026-11-27, `docs/contract/record-migration.md:137`, owner 003-Q4 (migrate deprecated), lead ruling D5. Lead ruling 2026-12-17 (bead `bhn-4no4a`, spec 012 review-gate finding F2): for the stage-order check of `flow.transition` only (spec 001 FR-018), a migrated gate approval that the trace finds passes the gate of the edge its trace names, so a migrated record past its first gate reaches its next human gate card. It still covers no items, stays unconfirmed until the next human gate's approval confirms it (FR-041), and a freeze stays refused until then (FR-042). An approval that the trace doesn't find, or a gate whose edge its trace doesn't name, still refuses with `flow.stage.unapproved`.",
@@ -21362,7 +21362,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 528,
+        "line": 539,
         "ref": "FR-040",
         "text_sha256": "73903c04d3243ddc2988c0a2a6d22f9c5a5544925099a7d9f317aaa04f83bdc4",
         "text": "**FR-040**: The next human gate's gate card MUST list those decisions, and only those, in its \"migrated decisions\" section. FR-064 governs the rest of the card. Source: REQ-17, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`). Superseded by FR-064 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): \"only those\" covers the migrated decisions section, not the whole card.",
@@ -21375,7 +21375,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 533,
+        "line": 544,
         "ref": "FR-041",
         "text_sha256": "34cc600e0cebf8e74561705570167b35ecf67ef567064a4c4eb32801077607b5",
         "text": "**FR-041**: The user's approval at that gate through `flow.transition` MUST confirm them, and the decision it writes MUST list the migrated decisions it confirmed in its `confirms` field (FR-046). Source: REQ-17, owner 2026-11-28, owner 2026-12-03 (Q1).",
@@ -21388,7 +21388,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 536,
+        "line": 547,
         "ref": "FR-042",
         "text_sha256": "c6305dd41fe1b7a739f8d3657cebd7f8b82b5c9fc5f1cadee8ec6c267e175c98",
         "text": "**FR-042**: A freeze MUST be refused while any migrated decision is unconfirmed, and the refusal MUST name each one. The unconfirmed-items service (FR-037) MUST list them too. Source: REQ-18, owner 2026-11-28 (`docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions`).",
@@ -21401,7 +21401,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 542,
+        "line": 553,
         "ref": "FR-043",
         "text_sha256": "5c404c10188bc3da470e50a275d7b3b0898f82474bc485a1a424d52b6f42c8b2",
         "text": "**FR-043**: This spec MUST define no MCP tool and no CLI command of its own. `flow.transition` is spec 001's tool, declared as a spec 011 descriptor whose input contract is FR-001's request. Its input validation, policy check, audit, provenance, cache and telemetry are spec 011's. FR-013's update is a library service of the writer. Source: spec 001 FR-052, spec 011, brief (owner 2026-11-28), owner 2026-12-03 (Q5).",
@@ -21414,7 +21414,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 546,
+        "line": 557,
         "ref": "FR-044",
         "text_sha256": "79c5383af0fd61758f83b5df2669413c837adeffcfe4d23fc2f73fa92088fc08",
         "text": "**FR-044**: Every refusal of the writer and the engine steps in this spec MUST be a finding with a stable code, the path and field it concerns, and a `next_actions` entry where a step can fix it, in spec 008's envelope. FR-072 names the codes. Source: RULE-05, constitution I and V, spec 008.",
@@ -21427,7 +21427,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 549,
+        "line": 560,
         "ref": "FR-045",
         "text_sha256": "ade413f68d7ffe587349428408020d1dff4e1d56a1340028317eff9155b73c19",
         "text": "**FR-045**: The engine MUST NOT sign decisions or prevent a direct edit of `hw/decisions/`; validate reports a hand edit the contract or these rules refuse. Source: `docs/design-plan.md:176` (guidance, not security), D3, spec 001 FR-018.",
@@ -21440,7 +21440,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 555,
+        "line": 566,
         "ref": "FR-046",
         "text_sha256": "6ade7550dd2fc40f98e7f338c3ea276160e6514088fe65ebc6e1b79e5a12f0b2",
         "text": "**FR-046**: `gate_decision` MUST gain an optional `confirms`, with the name, shape and meaning of `design_decision.confirms`: the migrated decisions the approval confirms. It is a minor bump. The freeze check (FR-042) and the unconfirmed-items service (FR-037) MUST read `confirms` on a decision of either kind. Source: REQ-17, owner 2026-12-03 (Q1).",
@@ -21453,7 +21453,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 559,
+        "line": 570,
         "ref": "FR-047",
         "text_sha256": "5b3cb5e5d17d8276008e0303374ec1354d5f85530d75a1b6196867895e34e155",
         "text": "**FR-047**: The record contract MUST allow an `approval` on a `void` gate decision, a loosening and a minor bump. Validate MUST report a `void` with an approval through channel `auto`. The writer MUST fill the approval on a VOID the user named and MUST leave it out on the engine's own VOIDs. Source: REQ-2, REQ-3, `docs/design-plan.md:176`, owner 2026-12-03 (Q2).",
@@ -21466,7 +21466,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 563,
+        "line": 574,
         "ref": "FR-048",
         "text_sha256": "a77e92cf5a6a1fd093bf6c75b9b3e6ff07f902664b2309d5df306fb176f53a19",
         "text": "**FR-048**: The evidence service MUST gain `concept`, `envelope` and `joint` subjects, so every `ApprovedItemKind` has fingerprints. This is spec 007's work. Every existing subject's fingerprint MUST stay byte-identical, so REQ-9's compatibility review isn't triggered. AP-5's fingerprint work for those three kinds waits on spec 007's subject work. Source: ADR-0019 §1, REQ-9, owner 2026-12-03 (Q3).",
@@ -21479,7 +21479,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 567,
+        "line": 578,
         "ref": "FR-049",
         "text_sha256": "11e305dc86fed469eef3fef425e22119d5d8ad0b21aa2737b4030ab3a65d9223",
         "text": "**FR-049**: The item fingerprint (FR-025) MUST be one shared computation that this spec's approval scopes and spec 001's commitment bases both use, and the unconfirmed-items service (FR-037) MUST be the one list that spec 001's freeze reads. The approval scope stays whole, over the widened kinds of FR-058 (plan D6), and each commitment derives its named subset from its gate decision's scope (FR-060). Each spec keeps its own staleness rule (FR-055). Spec 001 adopts the shared function and the kinds in its task `bhn-o0p6`. Spec 001's re-confirmation act and its commitment records stay spec 001's. Source: ADR-0019, spec 001 FR-069 and FR-075, owner 2026-12-03 (Q4), review round 1.",
@@ -21492,7 +21492,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 573,
+        "line": 584,
         "ref": "FR-050",
         "text_sha256": "856b6e53193917a7d447948edcb6683b7c12389000557ed3d2e4de9abb298193",
         "text": "**FR-050**: A design-decision tool (write and update design decisions) is deferred to the Phase 3 typed record operations spec, epic `bhn-32ac`, which owns it as bead `bhn-qnui` (owner, 2026-12-03). The catalogue MUST list it as `record.write_decision` under `record-ops`, planned for Phase 3, with that owner. It will wrap FR-005's writer and FR-013's update. Source: IR-214, owner 2026-12-03 (Q5, and the record-ops ruling).",
@@ -21505,7 +21505,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 580,
+        "line": 591,
         "ref": "FR-051",
         "text_sha256": "d0f75092a030aee59a76bb65b1981704058d6ba8a24cf32d636a2ee646d8bd10",
         "text": "**FR-051**: `gate_decision` MUST gain two optional decision ids that the engine fills: `relaxation`, the decision that set a gate's mode other than `ask` under a key-gates policy, and `accepts_intervals`, the decision that accepts the unproved between-sample intervals of FR-011. The full-check packet MUST stay in `evidence`. Validate MUST report a citation that names no decision, a decision that doesn't approve, or, for `accepts_intervals`, one on another version. It is a minor bump. Source: spec 001 FR-016 and FR-032, REQ-4, lead ruling D3.",
@@ -21518,7 +21518,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 585,
+        "line": 596,
         "ref": "FR-052",
         "text_sha256": "4be69760e02cd35b6d15fb76af61209941a6255061f484c40e0a3d99ee443469",
         "text": "**FR-052**: A policy change MUST be recorded as a `design_decision` with a new optional `policy` scope: the policy file's sha256 before and after the change. It follows the pattern of `commits` and `accepts`: only a decision with this scope authorises a policy change, and only the one it names. It is a minor bump. Source: spec 001 FR-030, lead ruling D4.",
@@ -21531,7 +21531,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 589,
+        "line": 600,
         "ref": "FR-053",
         "text_sha256": "82dba852adb2fed2524aeaa8816349aee94db8ef418253cf02b7d6f67c01555d",
         "text": "**FR-053**: `design_decision` MUST gain an optional trace of the prototype gate key, `migrated_gate {from, to}`, which keeps a migrated gate approval findable after a reload (FR-039). Only `record migrate` writes it, an exception to spec 001 FR-018 and FR-061 (the engine as the normal writer, through the write boundary) that `docs/contract/record-migration.md` documents. The engine only reads it. Any other write that adds, changes or removes the trace MUST be refused: a new decision or an update through the boundary with `flow.write.migrated_gate`, and a record-store save with `decision.migrated_gate`. A write that keeps the trace unchanged, such as a retitle, MUST succeed, and the decision stays unconfirmed until a decision confirms it (FR-041). It is a minor bump. Source: REQ-17, ADR-0019 amendment 2026-11-27, lead ruling D5, lead ruling on `bhn-snsr` Q4 (2026-12-03). Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-007, checklist data CHK006): an update that keeps the trace is allowed.",
@@ -21544,7 +21544,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 602,
+        "line": 613,
         "ref": "FR-054",
         "text_sha256": "1bb262f345a188bfaa8fbb9622f1a026de3cacdaaa150402e23b647ea887fe5f",
         "text": "**FR-054**: The release gate, which sits on no edge (spec 001 FR-057), MUST be recorded as a gate decision with `gate: release`, `stage: release` and no `transition`. The writer MUST accept a new gate decision without a transition only for that gate, and refuses one for any other gate (FR-016). Validate MUST accept the release decision. A stored gate decision without a transition for another gate, a legacy one in the 2.0.0 shape, loads with FR-063's warning and never authorises an edge. Source: spec 001 FR-057, RULE-35, review round 1. Superseded by FR-063 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): validate warns on a legacy decision without a transition, and only new writes are refused.",
@@ -21557,7 +21557,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 611,
+        "line": 622,
         "ref": "FR-055",
         "text_sha256": "ddc64f1ca4070ab209aba0eeba0e76c8f2fcef5c9a6dd64daf19ec433c159758",
         "text": "**FR-055**: Each spec MUST keep its own staleness rule. An approval item returns to `approved` when its fingerprint matches again (FR-028). A spec 001 commitment stays invalidated after a byte restore until the owner re-confirms (spec 001 FR-069), which is deliberate. This spec MUST NOT change that rule. Until spec 001's task `bhn-o0p6` lands, its commitments keep their current basis items and hashes. Source: spec 001 FR-069, ADR-0019, review round 1, lead ruling D6.",
@@ -21570,7 +21570,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 616,
+        "line": 627,
         "ref": "FR-056",
         "text_sha256": "7671b418172dcd577efc2356d50e76597a7b02630b4e4315a72014b12879272a",
         "text": "**FR-056**: An approved item that is no longer in the record MUST have state `removed`, with no current fingerprint. It MUST count as unconfirmed (FR-037) and block a freeze (FR-036). The next human gate MUST list it as a removal, and approving that gate MUST confirm the removal explicitly in the new decision, which cites the original. The confirmed removal MUST clear the freeze blocker. A removal that no effective decision later than the item's baseline lists in `removes` (FR-059, FR-066) is unconfirmed, and the next human gate lists it and confirms it (FR-064). When that next human gate is a freeze, this spec's FR-061 orders it. Migration never produces `removed`. Source: ADR-0019 §2 and §3, REQ-15, review round 1, lead ruling D7. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, checklist approvals CHK013): an ordinary gate lists and confirms, and doesn't refuse.",
@@ -21583,7 +21583,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 626,
+        "line": 637,
         "ref": "FR-057",
         "text_sha256": "f8e575efbd2d825b21c3e9a5a76ff5a91bc00576ba929024439f4e1fb7b2b4f6",
         "text": "**FR-057**: `ApprovalScope.items` MUST accept an empty list, which loosens `@minItems(1)` (`contracts/flow/flow.tsp:314`): a minor bump of `flow/flow`. A human-gate approval whose approved version holds no item of the kinds of FR-058 MUST record `scope` with an empty `items` list. A decision with an empty scope covers no items and needs no confirmation. A decision with no `scope` key is unscoped, a migrated or legacy decision (FR-039), and MUST stay distinguishable from it in validate, the item states and the unconfirmed list. Source: REQ-8, ADR-0019, review round 1.",
@@ -21596,7 +21596,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 635,
+        "line": 646,
         "ref": "FR-058",
         "text_sha256": "67996011e488aebfa4f693938828248efb2bf9605adc6ba1f612378092c80acf",
         "text": "**FR-058**: `ApprovedItemKind` MUST gain `requirement`, `verification`, `variant` and `scores` beside `concept`, `envelope`, `interface`, `joint` and `part`. The ids follow spec 001's basis items: a requirement id for `requirement` and `verification`, `chosen` for `variant`, and a candidate id for `scores`. Their fingerprint is `digest()` over the item's value as spec 001's basis gives it. The change rides B1's single bump; there is no second bump. Source: owner 2026-12-03 (Q4), spec 001 FR-068 and FR-069, lead ruling D6.",
@@ -21609,7 +21609,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 640,
+        "line": 651,
         "ref": "FR-059",
         "text_sha256": "0232cc884d1d4275a068ac7be2ae00055b0e7d9283e987e7b87349151343ca7e",
         "text": "**FR-059**: `ApprovedItemStatus` MUST gain `removed` and `unreadable` (FR-069), and `ApprovedItemState.fingerprint` MUST be required except when the status is `removed` or `unreadable`, which have none. `ApprovedItem` MUST gain an optional `reapproves`, its baseline decision (FR-066). `gate_decision` MUST gain an optional `removes`, the `{kind, id}` of each removal the approval confirms. All ride B1's single bump of their file. Source: FR-056, lead ruling D7. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, security review SEC-003, critique C5): `unreadable` and `reapproves` added.",
@@ -21622,7 +21622,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 651,
+        "line": 662,
         "ref": "FR-060",
         "text_sha256": "b1e206f48efac06037da528d0316aeba1a987f6fd63a42e056d63f60004fc4bc",
         "text": "**FR-060**: A commitment's basis MUST be the named subset of its gate decision's approval scope that spec 001 FR-068 gives it, with each item's fingerprint taken from the scope: the brief, its `requirement` and `verification` items; the approach, `variant`, `scores` and `interface` items. A change to an item outside a commitment's subset, such as an interface edit, MUST NOT invalidate it; it still changes that item's state in the scope (FR-028). Freeze and issue keep their sealed-file bindings (spec 001 FR-069), which the scope doesn't replace. Source: spec 001 FR-068 and FR-069, lead ruling D6, review round 2.",
@@ -21635,7 +21635,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 657,
+        "line": 668,
         "ref": "FR-061",
         "text_sha256": "c570929d366ca856bb637f276bb166a9e2a265473e30f2aa6ae20d9fe0c0fbf7",
         "text": "**FR-061**: A freeze step MUST list every unconfirmed entry of FR-064, and the approving freeze decision MUST confirm every entry it listed, as FR-064 requires, in the same transaction as the freeze: changed items re-approved in its `scope`, removals in its `removes`, migrated decisions in its `confirms`, and an evidence blocker by its own `evidence_sha256`. Before the freeze check looks at what remains unconfirmed, it MUST apply the confirmations of the draft approval, the decision the step is about to write. It then checks what remains: any entry the decision doesn't confirm, and any `unreadable` item, still refuses it (FR-036, FR-042, FR-069). An entry the owner wasn't shown MUST NOT be confirmed (FR-065). One test MUST cover the order: an item approved at analysis and deleted before design freeze, a second, changed item, and a migrated decision are all confirmed by the same freeze decision, and the freeze goes through, with no human gate between. An entry that appeared after the listing refuses it with `approval.view_stale`. Source: ADR-0019 §3, REQ-15, review round 2, review r1 of PR #330. Superseded by analyze 2026-12-10 (bead `bhn-px53.speckit.analyze`, critique C1, checklist approvals CHK014): the freeze confirms what it listed, not only removals, so a freeze that is the next human gate can pass. Review r1 of PR #330 made its \"MAY confirm\" a MUST, matching FR-064, and put the three entries in one test.",
@@ -21648,7 +21648,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 679,
+        "line": 690,
         "ref": "FR-062",
         "text_sha256": "bf7107331467fbed93c609577133cd60f1b12bb0e69d7e1bdbaa0727fb553e4b",
         "text": "**FR-062**: The engine MUST resolve a request's target in this order. Source: critique C2, checklist API CHK002, reviews r1 and r2 of PR #330. 1. **The release gate.** The edgeless release gate (FR-054) is the one target that sits on no edge, and the one exception to edge selection. A request with `to: release` at stage `release` MUST run as spec 001's release step (spec 001 FR-057) and never go through edge selection. The request MUST accept spec 001's release marker, `decision: {gate: release, status: approved}`, the one `decision` value besides `void`, so spec 001's release next action passes request validation unchanged (`specs/001-flow-engine-gate-policy/spec.md:215`, `:519`). FR-062 keeps the release target, not the old one-call approval: the release approval needs `listing_sha256` like every human-gate approval (FR-065). A release approval without it MUST be refused with `approval.view_stale` and the fresh `gate_view`, so the caller replays once (FR-073). A test MUST send the exact action of spec 001: it passes request validation, is refused with the fresh view, and its replay with the fresh digest passes. 2. **A recorded step.** An approval of a staged gate's human step, a repeat of its provisional step (FR-023) and a user-named VOID (FR-010) MUST resolve against the recorded gate, transition and version first, when the gate's provisional decision on the request's `version` is recorded and has already advanced the stage. A request whose `to` equals the recorded transition's `to` resolves to that step. A request whose `to` names another stage has no recorded step and goes to step 3. In the hybrid fixture, once `layout_freeze`'s provisional step has moved `layout → parts`, its approval, its repeat and its VOID resolve to `layout_freeze` and `layout → parts`, not to the edge that leaves `parts`, which belongs to another gate. A provisional request without `to` is ambiguous when at least one recorded step matches it and more than one candidate matches in all. A candidate is either a repeat of a step already recorded on this version, or the first call for a gate on an edge that leaves the current stage, and a version that has advanced through several staged edges has one recorded candidate per step. An ambiguous request MUST carry `to`. Without it, the request MUST be refused with `flow.transition.target_ambiguous`, naming every candidate edge and writing nothing. A request that matches no recorded step is not covered here: step 3 selects among outgoing edges and gives its own refusal. Once `to` is given, the recorded step comes first as above. In the hybrid fixture, after `layout → parts` on version `v3`, a provisional request for `v3` with `to: parts` returns the existing `layout_freeze` decision and writes nothing. One with `to: detail` starts the `parts` gate's step on `parts → detail`, and one without `to` is refused. After `v3` has also moved `parts → detail`, a provisional request for `v3` without `to` is refused naming `layout → parts`, `parts → detail` and `detail → bom`. With `to: detail` it returns the recorded `parts → detail` decision, and with `to: bom` it starts the `detail` gate's step. B5 tests these requests. 3. **Outgoing-edge selection**, only for a request with no recorded step. The candidates are the flow's declared edges that leave the current stage. With one candidate, `to` MAY be omitted and selects it. With two or more, `to` MUST name one, and a request without it MUST be refused with `decision.target_ambiguous`, writing nothing, with one `next_actions` entry per candidate stage. A `to` that names neither the recorded step nor a candidate MUST be refused with `decision.transition_undeclared` (FR-016). A test MUST cover each recorded-step call after the stage advanced, on the hybrid fixture's `layout_freeze`: the approval (B9), the repeat (B5) and the VOID (B2).",
@@ -21661,7 +21661,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 720,
+        "line": 731,
         "ref": "FR-063",
         "text_sha256": "79f0786cc0b79c986e9df9510b46b80850792cb9b4f4dcb2277240d75b275f13",
         "text": "**FR-063**: A gate decision for a gate on an edge that has no `transition`, as every gate decision written in the `record/decision` 2.0.0 shape has, MUST still load. Validate MUST report it as one warning, `decision.transition_missing`, naming the decision and its gate. It keeps its status in the gate's history and MUST authorise no transition: the engine MUST NOT infer its edge from its gate name, and an advance that needs that gate's approval needs a new decision with its transition. The writer still refuses a new gate decision without a transition (FR-016). Source: critique C3.",
@@ -21674,7 +21674,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 726,
+        "line": 737,
         "ref": "FR-064",
         "text_sha256": "280d761a05060a9bd8cdfef1e82d40fe681f2640a955a6284e1d8d3c158c9d8b",
         "text": "**FR-064**: Every human gate MUST list every unconfirmed entry of FR-037: each `changed_since_approval` and `unreadable` item, each unconfirmed removal, each unconfirmed migrated decision and each evidence blocker (FR-068). A person's approval of that gate MUST confirm every entry it listed in its own decision: changed items re-approved in `scope` (FR-035), removals in `removes`, migrated decisions in `confirms`, and an evidence blocker by its own `evidence_sha256`. A human gate MUST NOT refuse because an entry is unconfirmed, except that a freeze checks what remains (FR-061), the release refusal reads the list (FR-037), and an `unreadable` item or an `incomplete_scope` entry refuses an approval (FR-069). It refuses a stale view (FR-065) and a missing evidence digest (FR-068). The gate card's \"migrated decisions\" section holds the migrated decisions alone (FR-040). A decision through channel `auto` confirms nothing, and every entry stays listed for the next gate with a person's approval. Source: critique C1, checklist approvals CHK013 and CHK014.",
@@ -21687,7 +21687,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 736,
+        "line": 747,
         "ref": "FR-065",
         "text_sha256": "17f3d01607236a8ccb276f1c684c31f1e48c3f373fd4a1fefce8338fb49289d0",
         "text": "**FR-065**: The gate listing of FR-034, published as a `GateView` (FR-073), MUST carry `listing_sha256`, the sha256 of the canonical JSON (FR-025's `digest()`) of the whole view the user sees, every section included, with only `listing_sha256` itself left out. The view holds the gate id, the resolved transition `{from, to}` (none on the edgeless release gate), the version, the evidence digest (FR-068) and four typed sections that match the card: - `items`: each item `{kind, id, status, baseline?, fingerprint?, diff, truncated}`, with status `changed`, `added`, `removed` or `unreadable`. `baseline` is `{decision, version, fingerprint}`, the item's baseline decision (FR-066) with its version and fingerprint. It is present on a `changed`, `removed` and `unreadable` item and absent on an `added` one, which has no baseline, and no value is ever made up for it. `fingerprint` is the current fingerprint, absent on a `removed` or `unreadable` item. `diff` is the item's rendered diff as text, inline, so the caller needs no other source: baseline values against current values, an added or removed item against nothing, and for an `unreadable` item the file that doesn't read. Each `diff` is cut at a per-item cap that is a constant, so one record gives one view and one digest, and `truncated` is true when it was cut. - `migrated_decisions`: each unconfirmed migrated decision (FR-040, FR-042), by its id and its gate-key trace. - `evidence_blockers`: each evidence blocker (FR-068), by the decision it names and that decision's stored `evidence_sha256`. - `incomplete_scope`: each never-approved item that can't be fingerprinted (FR-069). A request that approves a human gate MUST carry the `listing_sha256` of the view the user saw. Inside the write boundary's lock span the engine MUST rebuild the view from the record as read there and compare the two digests. A request without it, or with one that differs, MUST be refused with `approval.view_stale`, writing nothing, and the refusal carries the fresh view and its digest (FR-073). Tests MUST cover an edit of an approved item after the view and before the request, a newly removed item, a newly listed migrated decision, a request for another edge through the same gate, a baseline that changed while the item's current fingerprint stayed the same, an `added` item that hashes with no baseline, and a change to the `migrated_decisions` list alone that changes the digest. Source: security review SEC-001, reviews r1 and r2 of PR #330.",
@@ -21700,7 +21700,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 762,
+        "line": 773,
         "ref": "FR-066",
         "text_sha256": "9411db688b905a898f747799fdd32ea88cca51a2b104766c8604c81bd6789294",
         "text": "**FR-066**: An effective decision is a gate decision with status `approved` that no `void` withdraws, or a design decision with status `accepted`. Only an effective gate decision with a person's approval (channel `chat` or `app`), or an accepted design decision, confirms anything. Its `scope`, `removes` and `confirms` count. Those of a provisional, void, rejected, superseded or `auto` decision don't. An approved item's baseline is the highest-numbered such decision whose scope lists it: its state (FR-028) compares with that scope's fingerprint, and its diff (FR-034) with that decision's version. Each item a decision re-approves MUST name its baseline in `reapproves`, and an item approved for the first time has none. A `removes` entry confirms a removal only when its decision is later than the item's baseline, so an item that came back and was re-approved needs its next removal confirmed again. Source: critique C5, security review SEC-005, checklist approvals CHK012.",
@@ -21713,7 +21713,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 771,
+        "line": 782,
         "ref": "FR-067",
         "text_sha256": "da47ea488092261f06064ca2d871cb99f8cb24dacaad5cd786754542710e8614",
         "text": "**FR-067**: `reapproval_scope` MUST be checked and evaluated over the activation model that B1 adds to `contracts/flow/activation.tsp` (lead ruling 002-M11, bead `bhn-8pg19`). It has two variables: `item`, one approved item `{kind, id, fingerprint}` of the nine kinds, and `change`, a message whose `items` holds the `{kind, id}` of each item whose fingerprint differs from its baseline. It gives a `bool`, true when the change affects the item. An item's own fingerprint governs its state: an item whose fingerprint differs is `changed_since_approval` whatever the selector gives. The selector only adds: an item whose fingerprint matches is `changed_since_approval` when the selector gives true for it. An evaluation error for an item MUST make that item `changed_since_approval`, with the finding `approval.selector_failed` naming the expression and the item. Without a `reapproval_scope`, only the item's own fingerprint counts. The selector MUST run once per approval and once per gate view, over every approved item in scope, also when `change.items` is empty. An item it picked returns to `approved` once it gives false for the item and the item's fingerprint matches, as when the change that set it is undone. FR-028's fingerprint-only state, FR-029's \"the other approved items keep their state\" and SC-005's \"exactly 1 item\" hold only when the selector added no item. Tests MUST cover that restore and an evaluation error with an empty `change.items`. Source: critique C4, security review SEC-002, checklists API CHK005 and approvals CHK006, review r1 of PR #330.",
@@ -21726,7 +21726,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 786,
+        "line": 797,
         "ref": "FR-068",
         "text_sha256": "ef210ab0deb0e32381565295365d9c3d79eb2b9209d573e7a76ec5a4f069bf1c",
         "text": "**FR-068**: The evidence digest governs the advance and the item fingerprints govern the item states. When the `evidence_sha256` of the highest-numbered effective decision with a person's approval no longer matches the assessment's canonical digest after a reread, FR-033 applies, and the unconfirmed-items service MUST list an evidence blocker, `approval.evidence_changed`, naming the decision, whether or not an item's fingerprint changed. Items whose fingerprints changed are `changed_since_approval` by FR-028, and the stage stays (FR-029). The evidence mismatch itself changes no item's state. FR-067 still governs the selector's additions, and both can come from the same reread: an item the selector picks on that reread is `changed_since_approval` by FR-067, and the blocker is listed by this FR. A test MUST cover both on one reread. A freeze and the release refusal MUST refuse while the blocker is listed. The next human gate lists it, and that gate's approval, which records the current digest, clears it (FR-064). When spec 007 gives no current digest, as for a failed read (spec 007 FR-041 and FR-044: no partial digest), an approval MUST be refused with `approval.evidence_unavailable`, writing nothing, and the gate view has no `evidence_sha256`. Two cases stay apart: a decision with no stored `evidence_sha256`, a legacy one in the 2.0.0 shape, is accepted with FR-063's warning and gives no blocker; a decision whose stored digest was checked and matched gives no blocker and no warning. Source: security review SEC-002, checklist approvals CHK008, reviews r1 and r2 of PR #330.",
@@ -21739,7 +21739,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 801,
+        "line": 812,
         "ref": "FR-069",
         "text_sha256": "a4ff5112c086050c60b354ec60e7cdbeb874422d4aaa5602d0e12159273bc52f",
         "text": "**FR-069**: An item the record holds whose fingerprint can't be computed, because a file it relies on doesn't read or its kind has no evidence subject yet (FR-048, bead `bhn-og48l`), MUST NOT be left out, or read as `approved` or as `removed`, and it gets the finding `approval.item_unreadable` naming the item and the path. An item with a baseline (FR-066) has state `unreadable`, with no fingerprint, and counts as unconfirmed (FR-037). An item that was never approved has no baseline, so it MUST NOT appear in `ApprovedItemState` with a made-up one. It goes in the gate view's separate `incomplete_scope` list, `{kind, id, path?}`. A human-gate approval MUST be refused with `approval.scope_incomplete`, naming each item and writing nothing, while an approved item is `unreadable` or `incomplete_scope` isn't empty. Once the file reads again, or its producer is available, the item's state follows FR-028 or it becomes an addition (FR-031), and the approval can be written. Tests MUST cover a refused first approval with an item in `incomplete_scope`, and its recovery once the producer is available. Source: security review SEC-003, checklist approvals CHK003, review r1 of PR #330.",
@@ -21752,7 +21752,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 812,
+        "line": 823,
         "ref": "FR-070",
         "text_sha256": "d5e677dfdf59858a9365eb6065bdd4e705adafb9efcd72bfed62d89a0216113f",
         "text": "**FR-070**: The fast checks of FR-021 are the set `version.provisional_checks` of spec 001's activation (spec 001 FR-014): the checks the pinned `checks_by_iteration` list selects for the staged gate. While that set isn't derived, the step MUST be refused with `approval.provisional_checks_unknown`. An empty set requires no check. Each check of the set MUST have a result in `version.fast_checks` that passed and is current. A check with no result, a failed one or a stale one MUST be refused with `approval.provisional_check`, naming it in `next_actions`. A repeat returns the existing provisional decision only while no `void` withdraws it and its set still passes and is current. A repeat after an input changed is refused as above. A repeat after a `void` on the same gate and version MUST be refused with `approval.provisional_voided`, naming the VOID. Source: security review SEC-004, checklist approvals CHK018.",
@@ -21765,7 +21765,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 821,
+        "line": 832,
         "ref": "FR-071",
         "text_sha256": "743334e7b4b8c0b2f14cd1ac110a94f09976f83c95934d5dcd9a5d8147ae5c46",
         "text": "**FR-071**: A retitle's link rewrites outside `hw/decisions/` MUST publish in the decision's record transaction (plan D1). A refused retitle MUST leave every document it would rewrite byte-identical. After an interrupted publish, the transaction's recovery MUST give one of three outcomes. It gives matching file names, links and index, with the whole retitle or none of it. If a linked document was edited after the partial publish, recovery MUST instead leave the journal and every file untouched and refuse writes with `record.recovery_conflict`, naming the paths (spec 005 FR-081, `specs/005-record-model-extensions/spec.md:813-818`). A linked document edited after the retitle read it, and caught before publication, MUST give `flow.write.conflict` and keep the editor's change. No second journal or lock is added. Source: security review SEC-006, checklist data CHK008, review r1 of PR #330.",
@@ -21778,10 +21778,10 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 830,
+        "line": 841,
         "ref": "FR-072",
-        "text_sha256": "0cc3309c08db3cba15b42b2b95b21b254a99d6c05ff3a4734ee7600c2c77e65b",
-        "text": "**FR-072**: The new refusals and findings MUST use these codes, and the list holds only the codes the writer, validate and the engine steps produce. Input-shape errors are caught before the writer runs: an invalid request channel (`form` or `auto`) and a blank `by` or `quote` (FR-002) break the request contract, and spec 011's validation step refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062), `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063), `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032), `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051), `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update that turns a decision into another kind). The existing `decision.approval_missing`, `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`, `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and `approval.item_unreadable` (FR-069), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042), `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request). Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of PR #330. Superseded by bead `bhn-xuc` (AP-4, lead ruling 2026-12-12): FR-020's two refusals, a provisional step without `version` and one with an `approval`, get the codes `approval.provisional_version_missing` and `approval.provisional_approval_given`.",
+        "text_sha256": "82696115749ce91877e5e9eeafc9fdc3a78358d3df4dd25aa88ad15d8157f2e6",
+        "text": "**FR-072**: The new refusals and findings MUST use these codes, and the list holds only the codes the writer, validate and the engine steps produce. Input-shape errors are caught before the writer runs: an invalid request channel (`form` or `auto`) and a blank `by` or `quote` (FR-002) break the request contract, and spec 011's validation step refuses them with `chain.validation.argument_invalid` and the argument's JSON Pointer (spec 011 FR-035). Writer and validate: `decision.target_ambiguous` (FR-062), `decision.transition_undeclared` (FR-016, FR-062), `decision.transition_missing` (the writer's refusal of FR-016 and validate's warning of FR-063), `decision.evidence_digest_missing` (the writer's refusal of a gate decision with no evidence digest, FR-032), `decision.void_unmatched` (FR-010), `decision.void_auto` (FR-047), `decision.intervals_version` (FR-051), `decision.policy_scope` (FR-052), `decision.migrated_gate` (FR-053) and `flow.write.kind_changed` (an update that turns a decision into another kind). The existing `decision.approval_missing`, `decision.reference`, `decision.not_approving`, `flow.write.migrated_gate`, `flow.write.conflict` and `record.recovery_conflict` (FR-071) keep their meaning. Engine steps: `approval.provisional_version_missing` and `approval.provisional_approval_given` (FR-020), `approval.provisional_checks_unknown`, `approval.provisional_check` and `approval.provisional_voided` (FR-070), `approval.scope_incomplete` and `approval.item_unreadable` (FR-069), `approval.scope_version_mismatch` (FR-024), `approval.view_stale` (FR-065), `approval.unconfirmed` (FR-036, FR-042), `approval.evidence_changed` and `approval.evidence_unavailable` (FR-068), `approval.selector_failed` (FR-067) and `flow.transition.target_ambiguous` (FR-062, an ambiguous provisional request). Each boundary has its test in the row that owns it. B1's request-contract test refuses the four shape errors against the `TransitionRequest` schema that spec 011's validation applies. The real `flow.transition` chain test of those four cases is spec 001's, in bead `bhn-mol-g7o.16` under spec 001's B11, which creates the tool. Each writer, validate or engine code has its test in its own row. Source: checklist API CHK006, reviews r1 and r2 of PR #330. Superseded by bead `bhn-xuc` (AP-4, lead ruling 2026-12-12): FR-020's two refusals, a provisional step without `version` and one with an `approval`, get the codes `approval.provisional_version_missing` and `approval.provisional_approval_given`.",
         "spec": "012"
       },
       "report_only": false
@@ -21791,7 +21791,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 856,
+        "line": 867,
         "ref": "FR-073",
         "text_sha256": "3c7a68348cee409309b71a48879f98739e862da148ad9098ec42375aa1d01db5",
         "text": "**FR-073**: The gate view MUST reach the caller through named contract surfaces. B1 adds `GateView` to `flow/flow`, `{gate, transition?, version, items, migrated_decisions, evidence_blockers, incomplete_scope, evidence_sha256?, listing_sha256}` (FR-065), and spec 001's `TransitionPayload` gains an optional `gate_view`, a `GateView`. That field is spec 001's, in bead `bhn-mol-g7o.16`, and `common/finding` doesn't change. Spec 001's human-gate next action, the `flow.transition` call with `needs_user` true that already names the transition to replay, MUST carry the view's `listing_sha256` in its `arguments`. The `flow.transition` result that offers it MUST carry the view in `gate_view`. The `approval.view_stale` refusal MUST carry the fresh view in `gate_view` and a replay next action whose `arguments` hold the fresh `listing_sha256`, so a chat caller can show the view again and replay it in one more call. This is a 0.x break of the provisional `flow/flow` request, which `docs/contract/versioning.md` announces with B1's bump. An approval that omits the digest is refused, and the refusal gives the digest. So a caller that sends only the approval, as spec 001's callers do today (spec 001 FR-013, FR-057), needs one replay. That includes the release next action of the stage check, which carries no view (FR-062 step 1). B9's service test MUST show the view, an edit after it, the refusal with the fresh view, the replay with the fresh digest, and the approval passing. The same sequence through the real `flow.transition` tool, with the view in `TransitionPayload.gate_view`, is bead `bhn-mol-g7o.16`'s test. A `GateView` can outgrow the chat surface even with each `diff` capped. Under spec 008's ordinary cut, next actions stay whole and only lists that a contract marks for slicing are cut (spec 008 FR-037, FR-039). On retrieval, an item or unmarked field that can't fit even in an empty part is replaced in that retrieved part with `envelope.part_unshowable`, and the part is lossy (spec 008 FR-049). So `items`, `migrated_decisions`, `evidence_blockers` and `incomplete_scope` MUST be marked for bounded retrieval under spec 008. Each item keeps its inline `diff`. A caller MUST assemble the whole view before it asks the user to approve, and MUST NOT offer the approval replay from a partial view. When a section can't be retrieved whole, the caller shows what it has and offers no approval. The engine can't see what the caller displayed. It returns `approval.view_stale` when the digest is missing or doesn't match the view it rebuilds (FR-065), and its other refusals, such as FR-069's, still apply, so the no-replay rule binds the caller. The chain case of a view that is too large, cut on the first call and then fetched whole before the approval, is bead `bhn-mol-g7o.16`'s test. Source: reviews r1, r2 and r3 of PR #330.",
@@ -21804,7 +21804,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 915,
+        "line": 926,
         "ref": "SC-001",
         "text_sha256": "e016ca4c373d7a1a4b70428902b96f7f8504ff84f2509648fb790214abb0f520",
         "text": "**SC-001**: In the flow end-to-end test, 100% of decision files are written by the writer; 0 are written by hand or by the agent.",
@@ -21817,7 +21817,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 917,
+        "line": 928,
         "ref": "SC-002",
         "text_sha256": "cd3d2e8b71b8f08bc6ea890d01fa65e7995cf6c075051aaadfead33bb9f32828",
         "text": "**SC-002**: 100% of the ported oracle write, numbering and index cases of `test_decision_records.py` pass against the version 3 shape, and every refused write leaves `hw/decisions/` byte-identical.",
@@ -21830,7 +21830,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 919,
+        "line": 930,
         "ref": "SC-003",
         "text_sha256": "0abcfde7ab9583b6a2e625de9d731706c4f584f19251f58e77be1af70bbc0e2c",
         "text": "**SC-003**: 100% of written gate decisions carry `evidence_sha256`, every one except the edgeless release decision (FR-054) carries its transition, and every human-gate approval carries its approval scope.",
@@ -21843,7 +21843,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 921,
+        "line": 932,
         "ref": "SC-004",
         "text_sha256": "1315040c178d82f9d3e2894bde546282f3b1f41ae2509d696d32c70704213fc8",
         "text": "**SC-004**: 0 provisional decisions are written for a version with a failing or stale fast check, and a repeated step writes 0 files.",
@@ -21856,7 +21856,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 923,
+        "line": 934,
         "ref": "SC-005",
         "text_sha256": "7afc1d5489b780a682714cfa49598dec2a01a804d042de9606b0a107bad219ee",
         "text": "**SC-005**: In the REQ-16 flow test, with no `reapproval_scope` adding items, changing 1 of N approved items marks exactly 1 item `changed_since_approval`, and `flow.stage` is unchanged. Superseded by FR-067 (bead `bhn-px53.speckit.analyze`, review r1 of PR #330): the count holds only when the selector adds nothing.",
@@ -21869,7 +21869,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 927,
+        "line": 938,
         "ref": "SC-006",
         "text_sha256": "301522af18686769837bb109a01d481656230ecc6e09fe5f3228ffe1418a3188",
         "text": "**SC-006**: 0 freezes go through while an item or a migrated gate approval is unconfirmed, and every refusal names each unconfirmed item.",
@@ -21882,7 +21882,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 929,
+        "line": 940,
         "ref": "SC-007",
         "text_sha256": "b33351e5c7e7fcc0b3d65f5d519759f1ece5606112f3b801eb7352e099802812",
         "text": "**SC-007**: After a retitle, 0 links in the record or the index point at the old file name, and after a rewrite the decision keeps its number.",
@@ -21895,7 +21895,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 931,
+        "line": 942,
         "ref": "SC-008",
         "text_sha256": "57b266a53dd95f939f9d1fd3ba8dc321e36ebcb95fc5d66f87358cb80b27f538",
         "text": "**SC-008**: The IR-060, IR-081, IR-084, IR-214 and IR-240 tests named in `docs/specs/decisions-approvals.md` pass.",
@@ -21908,7 +21908,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 932,
+        "line": 943,
         "ref": "SC-009",
         "text_sha256": "a612d0df89d6e867b1de9cf6fc5a003915b22af02a7ec2d7cae5106bb4c0f441",
         "text": "**SC-009**: Every contract change is recorded by the contract check with the bump this spec names: minor for `record/decision`, and the provisional rule for `flow/flow`.",
@@ -21921,7 +21921,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/012-decisions-approvals/spec.md",
-        "line": 934,
+        "line": 945,
         "ref": "SC-010",
         "text_sha256": "5c307b341ec8b9c0fd5056f796a81dcddea823d19bf05ebc1660e0d5f02c4dc1",
         "text": "**SC-010**: A migrated reference record still validates after every contract change in this spec.",

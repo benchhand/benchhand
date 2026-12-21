@@ -45,7 +45,7 @@ from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import DIFF_CAP, Listing
-from benchhand_core.flow.snapshot import Sealed, sealed_snapshot, unsealed_items
+from benchhand_core.flow.snapshot import Sealed, mismatched_paths, sealed_snapshot
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
 from benchhand_core.record.model import Record
 from record.evidence.conftest import build_legacy as build
@@ -69,6 +69,7 @@ from .test_item_states import INTERFACES, _edit_interface, _read
 from .test_migration import prototype_migrated as prototype_migrated  # noqa: F401 - the fixture
 from .test_unconfirmed import CONFIRMING_GATE, _approved_synthetic, _remove_interface
 
+REQUIREMENTS = "design/requirements.yaml"
 IF_002 = "7093eaa6946761ea3c10906bc8f4e8f46e3c7536e4d55869e70bed3887ba2552"
 IF_002_EDITED = "ec38e714d88bb402d7c9c99718200069b8cd3ed794783f54a2c0f299b3f1a2ab"
 IF_001 = "cdc63265f1e2ca01c7258f8699f1dca2ff7fe0a1cc489e7c6f416169a916d8c3"
@@ -101,7 +102,7 @@ def _context(  # noqa: PLR0913 - the context of one request, each keyword its ow
     )
     decisions = [d.front for d in record.decisions.values() if isinstance(d.front, GateDecision)]
     sealed = sealed_snapshot(root, record, version, legacy_record=legacy)
-    unsealed = unsealed_items(sealed, record, scope) if isinstance(sealed, Sealed) else ()
+    mismatched = mismatched_paths(root, _dropped(sealed), record, scope) if isinstance(sealed, Sealed) else ()
     return RequestContext(
         flow,
         _policy(root, flow),
@@ -111,7 +112,16 @@ def _context(  # noqa: PLR0913 - the context of one request, each keyword its ow
         DAY,
         scope=scope,
         listing=listing,
-        unsealed=unsealed,
+        mismatched=mismatched,
+    )
+
+
+def _dropped(sealed: Sealed) -> Sealed:
+    """`sealed` with the requirements of its requirements.yaml dropped in process, as `_read` drops them from the
+    record: the synthetic record's requirements are none on both sides."""
+    held = sealed.documents[REQUIREMENTS]
+    return dataclasses.replace(
+        sealed, documents={**sealed.documents, REQUIREMENTS: {**held, "requirements": []}}
     )
 
 
@@ -156,7 +166,7 @@ def approved(tmp_path: Path, hybrid: Flow) -> Path:
 def _unchecked(context: RequestContext) -> RequestContext:
     """`context` with no comparison against the version's sealed snapshot, as before the writer made one: a way to
     record an approval whose version never held its values."""
-    return dataclasses.replace(context, unsealed=())
+    return dataclasses.replace(context, mismatched=())
 
 
 def _candidate(ident: str) -> dict[str, Any]:
@@ -397,9 +407,9 @@ def test_an_approval_on_a_version_that_does_not_hold_its_values_is_refused_and_a
 
     refusal = _refusal(_context(approved, hybrid), on_v3, approved)  # v3 was sealed before the edit
 
-    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.evidence_unavailable", "/version")
-    assert [(f.code, f.subject) for f in refusal.related] == [
-        ("approval.evidence_unavailable", "interface:IF-002")
+    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.scope_version_mismatch", "/version")
+    assert [(f.code, f.path) for f in refusal.related] == [
+        ("approval.scope_version_mismatch", "design/interfaces.yaml")
     ]
     build(approved, "v4")
     second = _approve(approved, hybrid, _view(approved, hybrid, "v4"), "v4")
@@ -427,16 +437,16 @@ def test_an_approval_on_a_version_built_from_another_model_source_is_refused_tho
     model = approved / "design/parts/PRT-0001/model.py"
     model.write_text("# the part as built\n", encoding="utf-8")
     build(approved, "v4")
-    assert _context(approved, hybrid, version="v4").unsealed == ()  # v4 holds this model source
+    assert _context(approved, hybrid, version="v4").mismatched == ()  # v4 holds this model source
     model.write_text("# the part edited after the build\n", encoding="utf-8")  # no evidence cites it
     fresh = _view(approved, hybrid, "v4")
     request = _request(to="concept", version="v4", approval=APPROVAL, listing_sha256=fresh.listing_sha256)
 
     refusal = _refusal(_context(approved, hybrid, version="v4"), request, approved)
 
-    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.evidence_unavailable", "/version")
-    assert [(f.code, f.pointer, f.subject) for f in refusal.related] == [
-        ("approval.evidence_unavailable", "/version", "part:PRT-0001")
+    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.scope_version_mismatch", "/version")
+    assert [(f.code, f.path) for f in refusal.related] == [
+        ("approval.scope_version_mismatch", "design/parts/PRT-0001/model.py")
     ]
     build(approved, "v5")
     second = _approve(approved, hybrid, _view(approved, hybrid, "v5"), "v5")
@@ -502,18 +512,18 @@ def test_a_decision_through_channel_auto_on_a_version_that_does_not_hold_its_val
 
     refusal = _refusal(_context(approved, hybrid, Stage.detail), _request(to="bom", version="v3"), approved)
 
-    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.evidence_unavailable", "/version")
-    assert [(f.code, f.subject) for f in refusal.findings()[1:]] == [
-        ("approval.evidence_unavailable", "interface:IF-002"),
-        ("approval.evidence_unavailable", "interface:IF-003"),
+    assert (refusal.finding.code, refusal.finding.pointer) == ("approval.scope_version_mismatch", "/version")
+    assert [(f.code, f.path) for f in refusal.findings()[1:]] == [
+        ("approval.scope_version_mismatch", "design/interfaces.yaml")
     ]
 
 
 def test_one_card_with_items_from_two_baseline_decisions_records_both(approved: Path, hybrid: Flow) -> None:
     held = (approved / INTERFACES).read_text(encoding="utf-8")
     _remove_interface(approved, "IF-001")
+    build(approved, "v4")  # the version the second approval decides on holds the removal
     second = _approve(
-        approved, hybrid, _view(approved, hybrid)
+        approved, hybrid, _view(approved, hybrid, "v4"), "v4"
     )  # DR-002 lists IF-002 and the part, not IF-001
     assert (second.id, [r.id for r in second.removes or ()]) == ("DR-002", ["IF-001"])
     (approved / INTERFACES).write_text(held, encoding="utf-8")
@@ -521,10 +531,10 @@ def test_one_card_with_items_from_two_baseline_decisions_records_both(approved: 
         approved, "IF-001", "Sits firmly."
     )  # IF-001 is back, changed: its baseline is still DR-001
     _edit_interface(approved, "IF-002", "Grips the shaft harder.")  # IF-002's baseline is DR-002
-    build(approved, "v4")  # the version the third approval decides on holds both edits
+    build(approved, "v5")  # the version the third approval decides on holds both edits
 
-    view = _view(approved, hybrid, "v4")
-    third = _approve(approved, hybrid, view, "v4")
+    view = _view(approved, hybrid, "v5")
+    third = _approve(approved, hybrid, view, "v5")
 
     assert [(i.id, i.status.value, i.baseline.decision if i.baseline else None) for i in view.items] == [
         ("IF-001", "changed", "DR-001"),
@@ -610,14 +620,11 @@ def test_an_edit_or_a_removal_after_the_view_is_refused_as_stale_with_the_fresh_
     arguments = replay.arguments or {}
     assert arguments == {"to": "concept", "version": "v3", "listing_sha256": fresh.listing_sha256}
     again = TransitionRequest.model_validate({**arguments, "approval": APPROVAL})
-    if (
-        how == "edit"
-    ):  # v3 doesn't hold the edit, so the replay is refused until a version that holds it is built
-        unsealed = _refusal(_context(approved, hybrid), again, approved)
-        assert unsealed.finding.code == "approval.evidence_unavailable"
-        return
-    made = decision_for_request(_context(approved, hybrid), again)
-    assert isinstance(made.front, GateDecision) and made.front.status.value == "approved"
+    # v3 holds neither the edit nor the removal, so the replay is refused until a version that holds it is built
+    mismatch = _refusal(_context(approved, hybrid), again, approved)
+    assert [(f.code, f.path) for f in mismatch.related] == [
+        ("approval.scope_version_mismatch", "design/interfaces.yaml")
+    ]
 
 
 def test_the_first_scoped_approval_lists_every_item_it_records_and_an_edit_of_uncited_text_makes_it_stale(
