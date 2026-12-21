@@ -2,15 +2,16 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The validate step of spec 006's review gate (tasks.graph.json T020), run as written on a project with no record.
+"""The validate step of spec 006's review gate (tasks.graph.json T020), run as written on copies of the lamp-arm record.
 
-The gate fails closed: a record validate never read fails the run, where it once returned success (bead
-bhn-tc9w8)."""
+The gate fails closed: every error-severity finding fails it except the allowed `decision.reference`, so a record
+validate never read and an assembly document that fails its schema both fail the run (bead bhn-tc9w8)."""
 
 from __future__ import annotations
 
 import json
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -47,3 +48,18 @@ def test_t020_validate_gate_fails_a_record_validate_never_read(tmp_path: Path) -
     result = _run_gate(project)
 
     assert (result.returncode, result.stdout) == (1, "1\n")
+
+
+def test_t020_validate_gate_passes_the_lamp_arm_record_under_hw_and_fails_it_once_its_assembly_is_schema_invalid(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """The record is read as the prototype's hw/ with no design/, as the test project lies."""
+    project = tmp_path / "project"
+    shutil.copytree(lamp_arm / "design", project / "hw")
+
+    valid = _run_gate(project)
+    assembly = project / "hw" / "assembly.yaml"
+    assembly.write_text(assembly.read_text(encoding="utf-8") + "unknown_field: 1\n", encoding="utf-8")
+    invalid = _run_gate(project)
+
+    assert [(valid.returncode, valid.stdout), (invalid.returncode, invalid.stdout)] == [(0, "0\n"), (1, "1\n")]
