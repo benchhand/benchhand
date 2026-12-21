@@ -424,6 +424,26 @@ def test_validate_reports_a_hand_edit_the_contract_refuses(run: Run, tmp_path: P
     assert found and all(severity == "error" for _, severity in found)
 
 
+# --- FR-043: no tool and no command of this spec --------------------------------------------------------------
+
+
+def test_spec_012_adds_no_mcp_tool_and_no_cli_command_to_the_capability_catalogue() -> None:
+    repo = Path(__file__).resolve().parents[4]
+    catalogue = yaml.safe_load((repo / "docs/architecture/capabilities.yaml").read_text(encoding="utf-8"))
+    spec_012 = {"decision-records", "scoped-reapproval", "decision-manifest-hash"}
+
+    live = [
+        (kind, entry["name"])
+        for kind in ("tools", "cli")
+        for entry in catalogue[kind]
+        if entry["capability"] in spec_012 and entry["status"] != "dropped"
+    ]
+
+    assert live == []
+    transition_tool = next(t for t in catalogue["tools"] if t["name"] == "flow.transition")
+    assert transition_tool["capability"] == "flow-engine"
+
+
 def test_a_hand_edit_the_rules_allow_is_no_finding_and_the_engine_reads_it_without_a_signature_to_break(
     run: Run, tmp_path: Path
 ) -> None:
