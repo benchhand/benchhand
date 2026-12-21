@@ -123,7 +123,7 @@ def build_version(root: Path, folder: str, record_version: int, *, legacy: bool 
 
     below = sealed_root(folder, legacy=legacy)
     record, sealed = root / folder, root / below
-    snapshot(record, sealed, "v1")
+    snapshot(record, sealed, "v1", cited=False)  # the golden case's snapshot holds the record documents only
     models = sorted((record / "parts").glob("*/model.py"))
     parts = {path.parent.name: {"source_sha256": _sha(path)} for path in models}
     version_sha = _seal(sealed / "versions/v1", version="v1", parts=parts, **_version_fields(below))

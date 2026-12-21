@@ -225,7 +225,20 @@ def test_a_removal_after_the_listing_is_stale_and_is_never_confirmed_until_a_fre
         request=_approval_request(listing_sha256=stale.gate_view.listing_sha256),
     )
 
-    assert (replay.status, replay.decision_id) == (EnvelopeStatus.ok, "DR-051")
+    # v2 still holds IF-004, so the replay on it is refused until a version that holds the deletion is sealed.
+    assert (replay.status, replay.decision_id) == (EnvelopeStatus.refused, None)
+    assert [(f.code, f.path) for f in replay.findings[1:]] == [
+        ("approval.scope_version_mismatch", "design/interfaces.yaml")
+    ]
+    assert _project(before_freeze) == before
+    seal_version(before_freeze, "v3")
+    fresh = transition(state, version="v3", request=_approval_request())
+    assert fresh.gate_view is not None
+    on_v3 = transition(
+        state, version="v3", request=_approval_request(listing_sha256=fresh.gate_view.listing_sha256)
+    )
+
+    assert (on_v3.status, on_v3.decision_id) == (EnvelopeStatus.ok, "DR-051")
     removed = _decision(before_freeze, "DR-051").removes or ()
     assert [(r.kind.value, r.id) for r in removed] == [("interface", "IF-004"), ("interface", "IF-005")]
 

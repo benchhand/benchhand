@@ -55,6 +55,7 @@ from benchhand_contracts.models.record.decision_schema import CommitmentKind
 from benchhand_core.flow.basis import scope_items
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
+from benchhand_core.record.evidence.built import FileState
 from benchhand_core.record.evidence.view import RecordView, mapping
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.impact.sides import NoSide, Side, current_side
@@ -105,6 +106,9 @@ class ItemScope:
     causes: tuple[Finding, ...] = ()
     # PN -> sha256 of the model source each part item's fingerprint read, None for a part with none (FR-066).
     models: Mapping[str, str | None] = field(default_factory=dict)
+    # design path -> the state of each file the record cites as the fingerprints read it (`Side.files`), so the
+    # version check judges the bytes the scope fingerprinted (spec 012, FR-024); empty when the side read none.
+    files: Mapping[str, FileState] = field(default_factory=dict)
 
     def scope(self) -> ApprovalScope:
         """The approval scope a decision records; an empty one covers no items (FR-057)."""
@@ -242,7 +246,7 @@ def side_scope(record: Record, side: Side | NoSide) -> ItemScope:
     kept = {key: value for key, value in found.items() if key not in relying}
     scope = _scope(values, kept, ItemScope((), _incomplete(relying, relying)))
     parts = (item.id for item in scope.items if item.kind is ApprovedItemKind.part)
-    return replace(scope, models={pn: side.geometry.get(pn) for pn in parts})
+    return replace(scope, models={pn: side.geometry.get(pn) for pn in parts}, files=dict(side.files or {}))
 
 
 def item_scope(root: Path, record: Record) -> ItemScope:

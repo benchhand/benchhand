@@ -145,9 +145,9 @@ def test_a_human_gate_approval_on_a_version_built_before_an_edit_is_refused_and_
     result = _approve_intent(lamp_arm, intent_flow)
 
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
-        ("approval.evidence_unavailable", "/version", None),
-        ("approval.evidence_unavailable", "/version", f"interface:{data['interfaces'][0]['id']}"),
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [
+        ("approval.scope_version_mismatch", "design/decisions", "/version"),
+        ("approval.scope_version_mismatch", "design/interfaces.yaml", None),
     ]
     assert result.next_actions
     assert _project(lamp_arm) == before
@@ -246,6 +246,9 @@ def test_an_approval_whose_relied_on_file_does_not_read_is_refused_and_passes_on
         ("approval.scope_incomplete", DECISIONS, None),
         ("approval.item_unreadable", INSERT, "joint:J-009"),
         ("approval.item_unreadable", INSERT, "part:LMP-0010"),
+        # v1's snapshot holds the file, so the approval also differs from it there (FR-024, after FR-069's refusal)
+        ("approval.scope_version_mismatch", DECISIONS, None),
+        ("approval.scope_version_mismatch", INSERT, None),
     ]
     assert _project(lamp_arm) == before
     shutil.move(kept, lamp_arm / INSERT)
@@ -528,8 +531,13 @@ def test_a_refused_guideline_file_names_itself_on_each_incomplete_item_and_keeps
     assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
     found = [(f.code, f.path) for f in refused.findings]
     assert found[0] == ("approval.scope_incomplete", DECISIONS)
-    assert set(found[1:-1]) == {("approval.item_unreadable", GUIDELINE)}
-    assert found[-1] == ("intent.guideline", GUIDELINE)
+    assert set(found[1:-3]) == {("approval.item_unreadable", GUIDELINE)}
+    # the guideline file v1's snapshot doesn't hold follows FR-069's refusal (FR-024)
+    assert found[-3:] == [
+        ("intent.guideline", GUIDELINE),
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", GUIDELINE),
+    ]
     assert _project(lamp_arm) == before
 
 
@@ -552,7 +560,11 @@ def test_a_refused_assembly_inventory_names_its_file_on_each_incomplete_item_and
 
     assert refused.status is EnvelopeStatus.refused and refused.decision_id is None
     causes = [(f.code, f.path) for f in scope.causes]
-    assert [(f.code, f.path) for f in refused.findings][-len(causes) :] == causes
+    mismatch = [
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", "design/assembly.yaml"),
+    ]
+    assert [(f.code, f.path) for f in refused.findings][-len(causes) - 2 :] == [*causes, *mismatch]
     assert _project(lamp_arm) == before
 
 

@@ -673,6 +673,7 @@
 - id: S012-FR-024
   kind: simple
   surface: mcp
+  test: packages/benchhand-core/tests/flow/test_scope_version.py
   expected:
     requirement: 'Each human-gate approval MUST record the items
       it approved, each with its kind, id and fingerprint at approval
@@ -683,10 +684,30 @@
       that exists in the record at the approved version; the request
       names no items, and the user approves the gate as a whole.
       When no such item exists, the approval MUST record an explicit
-      empty scope (FR-057). Source: REQ-8, ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`,
+      empty scope (FR-057). An approval whose record differs from
+      the named version''s sealed snapshot in a file its scope relies
+      on MUST be refused with `approval.scope_version_mismatch`, naming
+      each differing path and writing nothing. Those files are
+      product.yaml''s use case without its status and decision,
+      requirements.yaml, interfaces.yaml, assembly.yaml, each part.yaml
+      and the capabilities, materials and selection documents, compared
+      by value; each part''s model source; each project guideline file
+      (a `*.yaml` file guideline discovery reads); and each file a
+      record document cites. A cited file the snapshot doesn''t hold
+      differs while it exists now. A version the prototype sealed
+      under hw/ holds no cited file, so each one it doesn''t hold
+      differs, and its finding says the record needs a new version.
+      The decisions, the ledgers and the rest of product.yaml are
+      not among them, so an approval''s own decision and stage move
+      never refuse a second approval on the same version. An approval
+      whose scope is also incomplete is refused with `approval.scope_incomplete`
+      first (FR-069), and these findings follow its own. Source: REQ-8,
+      ADR-0019 §1, `docs/contract/flow.md#decided-2026-11-27-one-transition-tool`,
       `docs/contract/flow.md#decided-2026-11-28-stages-key-gates-and-the-freeze-digest`,
-      owner 2026-12-03 (Q3).'
-  bound_sha256: febd5ccee0fea926ee10d4757f143944f71d365ac86b64a2146f0252e3995f86
+      owner 2026-12-03 (Q3), review r1 of PR #442 and review r1 of
+      PR #783 (bead `bhn-3jiwa`), owner 2026-12-16 (legacy hw/ is
+      not migrated).'
+  bound_sha256: 6263164e6a36a42e4c442905ef06280d06d8636cca9c05adb72d1b6a7d75c5f2
 
 - id: S012-FR-025
   kind: cited
@@ -1285,8 +1306,8 @@
 
 - id: S012-FR-072
   kind: cited
-  test: packages/benchhand-core/tests/flow/test_decision_request.py::test_an_approval_through_a_channel_that_is_no_person_is_refused_before_anything_is_written
-  bound_sha256: 0cc3309c08db3cba15b42b2b95b21b254a99d6c05ff3a4734ee7600c2c77e65b
+  test: packages/benchhand-core/tests/flow/test_scope_version.py::test_the_refusal_names_each_differing_path_the_scope_relies_on_and_writes_nothing
+  bound_sha256: 82696115749ce91877e5e9eeafc9fdc3a78358d3df4dd25aa88ad15d8157f2e6
 
 - id: S012-FR-073
   kind: simple
