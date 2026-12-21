@@ -259,6 +259,32 @@ def test_a_host_config_with_a_shell_tool_or_a_project_hook_on_blocks_its_runs(
     assert not list((root / "raw").iterdir())
 
 
+def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only_sandbox() -> None:
+    run = RunPaths(Path("/scratch/round/agents/A06/claude/run-1"))
+    mcp_config = "/scratch/round/agents/A06/claude/run-1/home/mcp.json"
+    benchhand_only = [
+        "--mcp-config",
+        mcp_config,
+        "--strict-mcp-config",
+        "--tools",
+        "",
+        "--allowedTools",
+        "mcp__benchhand",
+        "--setting-sources",
+        "user",
+    ]
+
+    for argv in (
+        PROFILES["claude"].launch(run, "Get the concept approved."),
+        PROFILES["claude"].resume(run, "Approved: go with this concept."),
+    ):
+        start = argv.index("--mcp-config")
+        assert argv[start : start + len(benchhand_only)] == benchhand_only
+
+    codex_resume = PROFILES["codex"].resume(run, "Yes.")
+    assert codex_resume[codex_resume.index("--sandbox") + 1] == "read-only"
+
+
 def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
