@@ -266,7 +266,7 @@ def test_a_version_manifest_lists_the_check_bundles_it_carries_by_kind_and_subje
     assert [(item.kind.value, item.subject) for item in manifest.carried] == [("analysis", "assembly")]
     assert BundleManifest.model_validate({**_version_example(), "carried": []}).carried == []
     assert BundleManifest.model_validate(_prototype_render_bundle()).carried is None
-    assert _schema()["x-version"] == "2.1.0"
+    assert _schema()["x-version"] == "3.0.0"
     for bad in (
         {"kind": "versions", "subject": "v1"},
         {"kind": "checks", "subject": ".."},

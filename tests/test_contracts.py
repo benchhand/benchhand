@@ -1123,7 +1123,7 @@ def test_the_product_schema_refuses_an_identity(
 
 
 def test_the_product_schema_is_1_4_0_for_the_legal_owner() -> None:
-    assert json.loads((CONTRACTS / "record/product.schema.json").read_text())["x-version"] == "1.4.0"
+    assert json.loads((CONTRACTS / "record/product.schema.json").read_text())["x-version"] == "2.0.0"
 
 
 def test_a_product_identity_takes_a_legal_owner() -> None:

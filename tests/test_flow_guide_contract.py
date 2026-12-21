@@ -57,7 +57,7 @@ def test_the_guide_contract_is_provisional_at_0_3_1() -> None:
     # the request's stage and the payload's reference marker, and 0.3.1 changes descriptions only (bhn-tu5g8).
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.3.1", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GUIDE_ID, "0.4.0", "provisional")
     assert not {"x-tool", "x-tool-payload"} & set(schema)
 
 

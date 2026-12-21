@@ -143,7 +143,7 @@ def _ok(payload: dict[str, Any], verdict: str | None = None) -> dict[str, Any]:
 def test_the_contract_is_published_at_0_1_0_provisional() -> None:
     schema = json.loads((PACKAGE / "schemas" / "project" / "profile.schema.json").read_text())
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.1.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.2.0", "provisional")
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -181,8 +181,8 @@ def test_each_tool_registers_its_project_profile_input_and_payload(name: str) ->
     entry = _entries()[name]
     input_contract, payload_contract = CONTRACT_OF[name]
 
-    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}
-    assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": "0.1.0"}
+    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}
+    assert entry["payload"] == {"id": CONTRACTS + payload_contract, "version": "0.2.0"}
     assert (entry["input_schema"], entry["output_schema"]) == (
         f"{name}.input.schema.json",
         f"{name}.output.schema.json",
@@ -583,4 +583,4 @@ def test_spec_011s_catalogue_check_passes_with_the_three_entries_in_the_descript
 def test_versioning_lists_project_profile_at_0_1_0_provisional() -> None:
     text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
 
-    assert "\n`project/profile.schema.json` (version `0.1.0`) is provisional." in text
+    assert "\n`project/profile.schema.json` (version `0.2.0`) is provisional." in text

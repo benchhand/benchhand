@@ -1095,7 +1095,7 @@ def test_jobs_job_4_0_0_puts_the_journal_entry_in_place_of_the_run_record() -> N
     and digest (bhn-5qa). 4.1.0 adds spec 016's three build kinds to OwnToolJobKind and changes none of this."""
     schema = json.loads((REPO_ROOT / SCHEMAS_OUT / "jobs" / "job.schema.json").read_text())
     defs = schema["$defs"]
-    assert schema["x-version"] == "4.1.0"
+    assert schema["x-version"] == "5.0.0"
     assert schema["oneOf"] == [{"$ref": "#/$defs/JobJournalEntry"}, {"$ref": "#/$defs/JobHandle"}]
     assert "JobRecord" not in defs
     assert {"idempotencyKey", "inputsDigest"} <= set(defs["JobHandle"]["required"])

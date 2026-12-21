@@ -87,7 +87,7 @@ def test_the_examples_validate(contract: str) -> None:
 def test_each_contract_is_provisional_at_0_1_0() -> None:
     for contract in ("freecad-versions", "freecad-install", "freecad-probe"):
         schema = json.loads((CONTRACTS / "schemas" / "env" / f"{contract}.schema.json").read_text())
-        assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional"), contract
+        assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional"), contract
 
 
 def test_a_list_entry_with_each_status_validates_candidate_included() -> None:
@@ -270,4 +270,4 @@ def test_versioning_lists_the_three_contracts_at_0_1_0_provisional() -> None:
         encoding="utf-8"
     )
     for contract in ("freecad-versions", "freecad-install", "freecad-probe"):
-        assert f"`env/{contract}.schema.json` (version `0.1.0`) is provisional" in text, contract
+        assert f"`env/{contract}.schema.json` (version `0.2.0`) is provisional" in text, contract

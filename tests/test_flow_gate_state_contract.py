@@ -27,7 +27,7 @@ def _schema() -> dict[str, Any]:
 def test_the_gate_state_contract_is_provisional_at_0_1_0() -> None:
     schema = _schema()
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GATE_STATE_ID, "0.1.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (GATE_STATE_ID, "0.2.0", "provisional")
 
 
 @pytest.mark.parametrize("state", STATES)

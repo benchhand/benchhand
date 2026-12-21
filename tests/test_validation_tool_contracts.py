@@ -100,7 +100,7 @@ def _bundle(name: str, side: str) -> ContractValidator:
 def test_the_contract_is_published_at_0_1_0_provisional() -> None:
     schema = json.loads((PACKAGE / "schemas" / "validation" / "tools.schema.json").read_text())
 
-    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.1.0", "provisional")
+    assert (schema["$id"], schema["x-version"], schema["x-status"]) == (SCHEMA_ID, "0.2.0", "provisional")
     assert sorted(schema["$defs"]) == ["EvidenceAssessInput", "EvidenceDigestInput", "RecordValidateInput"]
 
 
@@ -155,7 +155,7 @@ def test_each_tool_registers_its_validation_tools_input_and_its_payload(name: st
     entry = _entries()[name]
     input_contract, payload_contract = CONTRACT_OF[name]
 
-    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.1.0"}
+    assert entry["input"] == {"id": CONTRACTS + input_contract, "version": "0.2.0"}
     assert entry["payload"] == {
         "id": CONTRACTS + payload_contract,
         "version": _published_version(payload_contract),
@@ -227,4 +227,4 @@ def test_spec_011s_catalogue_check_passes_for_the_three_entries() -> None:
 def test_versioning_lists_validation_tools_at_0_1_0_provisional() -> None:
     text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
 
-    assert "\n`validation/tools.schema.json` (version `0.1.0`) is provisional." in text
+    assert "\n`validation/tools.schema.json` (version `0.2.0`) is provisional." in text

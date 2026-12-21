@@ -762,7 +762,7 @@ class Test_design_parameters:  # named so that `-k design_parameters` selects th
 
     def test_part_rules_contract(self) -> None:
         part = schema_at(PART_SCHEMA)
-        assert part["x-version"] == "2.1.0"
+        assert part["x-version"] == "3.0.0"
         assert part["properties"]["parameter_rules"] == {
             "type": "object",
             "additionalProperties": {"$ref": "#/$defs/parameter_rule"},

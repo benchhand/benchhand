@@ -61,7 +61,7 @@ def _schema() -> dict[str, Any]:
 def test_provider_warm_state_is_published_with_the_four_warm_up_values() -> None:
     schema = _schema()
     assert schema["$id"] == WARM_STATE_ID
-    assert (schema["x-version"], schema["x-status"]) == ("0.1.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
     assert schema["required"] == ["state"]
     assert sorted(schema["properties"]) == ["progress", "state"]
     assert schema["$defs"]["WarmUpValue"]["enum"] == ["missing", "running", "stopped", "finished"]

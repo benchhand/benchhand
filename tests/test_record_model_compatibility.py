@@ -41,6 +41,9 @@ BASE = "50ac97cc"
 
 PACKAGE = "packages/benchhand-contracts/src/benchhand_contracts"
 CONTRACTS_URL = "https://benchhand.dev/contracts/"
+BASE_CONTRACTS_URL = "https://benchhand.github.io/benchhand/contracts/"
+"""The `$id` prefix at `BASE`, until 2026-12-21 (ADR-0017, amendment of 2026-12-21): a base fixture's `schema_id`
+names the same contract below `CONTRACTS_URL`."""
 LAMP_ARM = "reference/examples/lamp-arm/hw"
 
 SPEC_005_CONTRACTS = (
@@ -133,8 +136,9 @@ def test_every_pre_change_conformance_fixture_still_validates() -> None:
     checked = 0
     for path, case in _fixture_cases():
         for index, instance in enumerate(case["valid"]):
-            found = violations(case["schema_id"], instance)
-            assert found == [], f"{path} {case['schema_id']} valid[{index}]: {found[0]}"
+            schema_id = case["schema_id"].replace(BASE_CONTRACTS_URL, CONTRACTS_URL, 1)
+            found = violations(schema_id, instance)
+            assert found == [], f"{path} {schema_id} valid[{index}]: {found[0]}"
             checked += 1
     assert checked == 35
 

@@ -265,7 +265,7 @@ def _truncated() -> dict[str, Any]:
 
 def test_the_envelope_is_at_0_7_0_provisional() -> None:
     schema = json.loads((files("benchhand_contracts") / "schemas/envelope/envelope.schema.json").read_text())
-    assert (schema["x-version"], schema["x-status"]) == ("0.8.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == ("0.9.0", "provisional")
 
 
 def test_the_truncated_example_validates_with_its_counts_and_handle() -> None:

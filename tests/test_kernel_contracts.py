@@ -1474,12 +1474,12 @@ def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date
 def test_the_versioning_doc_lists_the_five_tool_contracts_at_0_1_0() -> None:
     doc = VERSIONING.read_text(encoding="utf-8")
     for contract in ("model/build", "model/export", "model/inspect", "sdk/describe"):
-        assert f"`{contract}.schema.json` (version `0.1.0`) is provisional." in doc
+        assert f"`{contract}.schema.json` (version `0.2.0`) is provisional." in doc
         assert (
             _schema(f"{contract}.schema.json")["x-version"],
             _schema(f"{contract}.schema.json")["x-status"],
         ) == (
-            "0.1.0",
+            "0.2.0",
             "provisional",
         )
     assert "`model/diff.schema.json` 0.1.0 also holds `DiffInput`" in doc
@@ -1514,10 +1514,10 @@ def _child(name: str) -> dict[str, Any]:
 
 
 def test_build_jobs_is_provisional_at_0_1_0_and_jobs_job_is_4_1_0() -> None:
-    assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.1.0", "provisional")
-    assert _schema("jobs/job.schema.json")["x-version"] == "4.1.0"
+    assert (_build_jobs()["x-version"], _build_jobs()["x-status"]) == ("0.2.0", "provisional")
+    assert _schema("jobs/job.schema.json")["x-version"] == "5.0.0"
     doc = VERSIONING.read_text(encoding="utf-8")
-    assert "`kernel/build-jobs.schema.json` (version `0.1.0`) is provisional." in doc
+    assert "`kernel/build-jobs.schema.json` (version `0.2.0`) is provisional." in doc
     assert "`jobs/job.schema.json` 4.1.0 adds three members to `OwnToolJobKind`" in doc
     assert "`JobKind` admits `_` for the same reason" in doc
 
@@ -1752,8 +1752,8 @@ def test_build_jobs_each_descriptor_has_execution_mode_job_and_the_flag_kernel_t
             4,
         )
         assert "idempotency_key" not in descriptor
-        assert entry["input"] == {"id": input_id, "version": "0.1.0"}
-        assert entry["payload"] == {"id": BUILD_JOBS, "version": "0.1.0"}
+        assert entry["input"] == {"id": input_id, "version": "0.2.0"}
+        assert entry["payload"] == {"id": BUILD_JOBS, "version": "0.2.0"}
         assert ToolDescriptor.model_validate(descriptor).name == name
 
 
@@ -1783,8 +1783,8 @@ def test_build_jobs_the_internal_registry_loads_on_its_own_with_the_schemas_of_e
     )
     for name, input_id in CHILD_TOOLS.items():
         schemas = registry.schemas(name)
-        assert schemas.input_schema["x-contract"] == {"id": input_id, "version": "0.1.0"}
-        assert schemas.output_schema["x-payload"] == {"id": BUILD_JOBS, "version": "0.1.0"}
+        assert schemas.input_schema["x-contract"] == {"id": input_id, "version": "0.2.0"}
+        assert schemas.output_schema["x-payload"] == {"id": BUILD_JOBS, "version": "0.2.0"}
         example = _child(input_id.rpartition("/")[2])
         assert list(Draft202012Validator(schemas.input_schema).iter_errors(example)) == []
 

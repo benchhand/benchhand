@@ -82,8 +82,8 @@
       "examples": [
         {
           "schema_id": "https://benchhand.dev/contracts/record/common.schema.json",
-          "version": "2.0.0",
-          "digest": "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
+          "version": "3.0.0",
+          "digest": "4408602628e6e993d2061b354421d009b8aebcd0a8f1e722eb03b2e14e4b52ee",
           "values": [
             "ground",
             "intent",
