@@ -20,8 +20,8 @@ extend-exclude = [
   "docs/architecture/prototype-inventory.json",
   # Written by `just eval-inventory` from the specs, the register and reference/; its edge-case ids end in hash digits.
   "tools/eval/inventory/sources.json",
-  # Written by release-please on each candidate (ADR-0027); its commit links hold short SHAs such as 6ba5342.
-  "CHANGELOG.md",
+  # Written by release-please on each candidate (ADR-0027); its commit links hold short SHAs that typos misreads.
+  "/CHANGELOG.md",
   # Lockfiles and recorded agent transcripts.
   "uv.lock",
   "mise.lock",
