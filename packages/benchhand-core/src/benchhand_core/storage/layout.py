@@ -176,8 +176,7 @@ class ProjectLayout:
         return self.objects / "pins"
 
     def object_pin(self, holder: str, sha256: str) -> Path:
-        # STUB(research R4:74): the holder is a process identity, which has no contract yet, so only the
-        # one-component guard keeps it inside pins/.
+        # The one-component guard keeps the holder inside pins/.
         return self.object_pins / _component(holder, "a pin holder") / _sha256(sha256)
 
     @property
