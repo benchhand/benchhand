@@ -290,7 +290,7 @@ def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:
     ):
         for item in items:
             if item["source"]["kind"] in REPO_SOURCES:
-                problem = _named_at_source(repo_root, item["source"]["ref"], item["name"], named)
+                problem = _named_at(repo_root, item["source"]["ref"], item["name"], named)
                 if problem:
                     yield f"{kind} {item['name']}: {problem}"
 
@@ -329,7 +329,7 @@ def tool_named(name: str, line: str) -> bool:
     return False
 
 
-def _named_at_source(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
+def _named_at(repo_root: Path, pointer: str, name: str, named: Callable[[str, str], bool]) -> str | None:
     found = _LINE.match(pointer)
     if not found or found["line"] is None and found["anchor"] is None:
         return f"its {pointer} needs a path:LINE or a path#anchor"
