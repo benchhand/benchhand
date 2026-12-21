@@ -285,6 +285,17 @@ def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only
     assert codex_resume[codex_resume.index("--sandbox") + 1] == "read-only"
 
 
+@pytest.mark.parametrize(
+    ("host", "model"),
+    [("claude", "claude-sonnet-5-5"), ("codex", "gpt-6.2-sol"), ("pi", "openai/gpt-6.2-sol")],
+)
+def test_each_host_launch_and_resume_select_the_model_the_spec_names(host: str, model: str) -> None:
+    run = RunPaths(Path("/scratch/round/agents/A06") / host / "run-1")
+
+    for argv in (PROFILES[host].launch(run, "Go."), PROFILES[host].resume(run, "Yes.")):
+        assert argv[argv.index("--model") + 1] == model
+
+
 def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
