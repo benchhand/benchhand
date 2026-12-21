@@ -21,13 +21,6 @@
     "tests/fixtures/**"
   ],
   "postUpdateOptions": ["gomodTidy"],
-  "logLevelRemap": [
-    {
-      "description": "Record the JSON-API error behind a pypi no-result lookup at info level, so the hosted run's log shows it (renovatebot discussion #48967).",
-      "matchMessage": "Looking up pypi simple dependency via fallback",
-      "newLogLevel": "info"
-    }
-  ],
   "customManagers": [
     {
       "customType": "regex",
