@@ -1847,14 +1847,9 @@ def _fresh(
 def _asked(call: TransitionState, result: FlowResult) -> FlowResult:
     """`result` with the owner's question for each finding of the call's version that goes to chat, the ones its
     `_load` derived, after its own next actions and each with no gate and its version (`with_escalations`; FR-040,
-    FR-070): a refusal and a write alike. After its findings it shows, as information, the engine's notice of each
-    row out of scope on that version, or on every version the call read when it names none (`_scope_notices`;
-    FR-020, FR-021). An error, or a call whose record didn't read, lists none."""
+    FR-070): a refusal and a write alike. An error, or a call whose record didn't read, lists none."""
     if result.status is EnvelopeStatus.error or call.context is None:
         return result
-    noticed = _scope_notices(call.context, _requested(call))
-    if noticed:
-        result = dataclasses.replace(result, findings=(*result.findings, *noticed))
     given = zip(result.next_actions, result.origins, result.bindings, strict=True)
     own = tuple(GateAction(action, gate, version) for action, gate, version in given)
     actions = with_escalations(own, call.context, _requested(call))
@@ -1866,6 +1861,19 @@ def _asked(call: TransitionState, result: FlowResult) -> FlowResult:
         origins=tuple(found.gate for found in actions),
         bindings=tuple(found.version for found in actions),
     )
+
+
+def _noticed(call: TransitionState, result: FlowResult) -> tuple[Finding, ...]:
+    """The engine's information notice of each row out of scope on the call's version, or on every version the call
+    read when it names none (`_scope_notices`; FR-020, FR-021): they come last in a result, after its findings and
+    any refresh's. An error, or a call whose record didn't read, has none."""
+    if result.status is EnvelopeStatus.error or call.context is None:
+        return ()
+    return _scope_notices(call.context, _requested(call))
+
+
+def _with_notices(result: FlowResult, notices: tuple[Finding, ...]) -> FlowResult:
+    return dataclasses.replace(result, findings=(*result.findings, *notices)) if notices else result
 
 
 def _scope_notices(context: GateContext, version: str | None) -> tuple[Finding, ...]:
@@ -1882,20 +1890,22 @@ def _file_failure(failure: FlowFileError | RecordTooLargeError) -> FlowResult:
 
 def _once(
     state: TransitionState, to: Stage | None, version: str | None, request: TransitionRequest | None
-) -> FlowResult:
-    """One run of the steps on a fresh copy of `state`, under the project lock. A lock wait that runs out, or a
-    record journal that can't settle, is the result with status `error`, before any file is read."""
+) -> tuple[FlowResult, tuple[Finding, ...]]:
+    """One run of the steps on a fresh copy of `state`, under the project lock, and the call's scope notices, which
+    the caller puts after the result's findings (`_noticed`). A lock wait that runs out, or a record journal that
+    can't settle, is the result with status `error`, before any file is read."""
     call = _fresh(state, to, version, request)
     try:
         with call.boundary.write([PRODUCT]) as session:
             call.session = session
             result = _asked(call, _run(call))
             findings = (*call.notes, *result.findings)
-            return dataclasses.replace(result, findings=findings, records=session.state.records)
+            result = dataclasses.replace(result, findings=findings, records=session.state.records)
+            return result, _noticed(call, result)
     except JournalRefusedError as refusal:
-        return FlowResult(EnvelopeStatus.error, None, findings=tuple(refusal.findings()))
+        return FlowResult(EnvelopeStatus.error, None, findings=tuple(refusal.findings())), ()
     except (FlowFileError, RecordTooLargeError) as failure:
-        return _file_failure(failure)
+        return _file_failure(failure), ()
 
 
 def check_transition(
@@ -1923,7 +1933,9 @@ def _check(
     call = _fresh(state, to, version, request, vetting)
     try:
         result = _preflight(call)
-        return result if result is None or vetting else _asked(call, result)
+        if result is None or vetting:
+            return result
+        return _with_notices(_asked(call, result), _noticed(call, result))
     except (FlowFileError, RecordTooLargeError) as failure:
         return _file_failure(failure)
 
@@ -2010,8 +2022,10 @@ def transition(
     written under the write boundary's lock. The call is judged on the record its pending VOIDs leave, and a call
     that every step allows writes those VOIDs and its own step in one record transaction (FR-017). Its result, a
     refusal or a write, lists the owner's question for each finding of `version` that goes to chat after its own
-    next actions (`_asked`; FR-040, FR-070)."""
-    return _refreshed(state, _once(state, to, version, request))
+    next actions (`_asked`; FR-040, FR-070), then the engine's out-of-scope notices, after the findings of a
+    selection refresh too (`_noticed`)."""
+    result, notices = _once(state, to, version, request)
+    return _with_notices(_refreshed(state, result), notices)
 
 
 def _refreshed(state: TransitionState, result: FlowResult) -> FlowResult:
