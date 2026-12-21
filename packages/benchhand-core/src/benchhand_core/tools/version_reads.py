@@ -26,6 +26,8 @@ __all__ = ["REMOVED", "refusal", "report_reads", "storage_choice"]
 
 REMOVED = "a file the call read was removed before it was reported"
 """Why a call whose read file is gone at its report has no stamp."""
+NOT_REOPENED = "a file the call read couldn't be opened again to report it"
+"""Why a call whose read file can't be opened at its report, for another reason than its absence, has no stamp."""
 
 
 def storage_choice(call: CallState, layout: ProjectLayout) -> SealedBinaries | None:
@@ -50,7 +52,9 @@ def _target(layout: ProjectLayout, path: str) -> str:
 
 def report_reads(report: ToolReport, reads: Mapping[str, str]) -> None:
     """Report each project file read, by its project-relative path, with the sha256 of the bytes read. A refused
-    one is kept as the report's refusal; one gone since its read leaves the call unstamped."""
+    one is kept as the report's refusal; one gone since its read, or that can't be opened again, leaves the call
+    unstamped. The report is best-effort: it never raises an `OSError`, so a fault of its own reopen never replaces
+    the outcome of the service that read the file, a refusal included (FR-051)."""
     for path, sha256 in sorted(reads.items()):
         try:
             report.pre_read_input(None, path, sha256=sha256)
@@ -58,6 +62,8 @@ def report_reads(report: ToolReport, reads: Mapping[str, str]) -> None:
             continue
         except FileNotFoundError:
             report.unstampable = REMOVED
+        except OSError:
+            report.unstampable = NOT_REOPENED
 
 
 def refusal(tool: str, findings: Sequence[Finding], refused: Collection[str]) -> Envelope:

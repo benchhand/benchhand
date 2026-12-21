@@ -321,13 +321,15 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
     label: str,
     record: Mapping[str, str],
     lock: ProjectLock,
+    reads: dict[str, str] | None = None,
 ) -> CarryJudgement:
     """Step 6: judge the results the seal took from `build`, and list the results of every other completed build.
     `record` maps each project-relative path of the snapshot to its sha256, and `label` is the version being
-    sealed. Nothing is written and no check is run."""
+    sealed. Nothing is written and no check is run. Each file read is added to `reads` as it is read, so a caller
+    that passes its own dict still holds the reads made before a refusal or a failed read (FR-051)."""
     trust = _Trust(layout, lock, build.digest)
     listed: dict[tuple[str, str], Carried | NotCarriedEntry] = {}
-    reads: dict[str, str] = {}
+    reads = {} if reads is None else reads
     for staged in _staged_results(layout.taken_results(build.job_id)):
         reads[_manifest_path(layout, staged)] = staged.manifest_sha256
         verdict = _verdict(layout, build, staged, record, trust, reads)

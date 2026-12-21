@@ -611,15 +611,17 @@ def _judged(
     layout: ProjectLayout, build: CompletedBuild, label: str, record_hashes: Mapping[str, str], held: _Held
 ) -> CarryJudgement:
     """Step 6: `carry.judge_results`. A read of a staged result that fails after its verification confirms no
-    mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back."""
+    mismatch, so the seal refuses with `version.seal_incomplete`, naming the path and the errno, and rolls back.
+    On a refusal, the files it read before it are reported here, before the rollback moves `results.taken` back
+    (FR-051): the staged results it hashed and, for a refused listing, the `build.json` that listing read."""
+    read: dict[str, str] = {}
     try:
-        return carry.judge_results(layout, build, label, record_hashes, held.lock)
+        return carry.judge_results(layout, build, label, record_hashes, held.lock, read)
     except StagingError as refused:
-        held.reads(
-            build_json_reads(layout, refused.completed)
-        )  # the manifests its listing read before it refused
+        held.reads({**read, **build_json_reads(layout, refused.completed)})
         raise
     except Indeterminate as error:
+        held.reads(read)
         judged = f"the staged results of build {build.job_id}"
         raise _Refused(*indeterminate(layout, error, judged).findings) from None
 

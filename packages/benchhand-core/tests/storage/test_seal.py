@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from datetime import UTC, datetime
 from importlib.resources import files
 from pathlib import Path
@@ -1409,13 +1409,23 @@ def test_a_refusal_of_step_6_s_listing_keeps_the_digests_of_the_builds_it_read_b
     layout: ProjectLayout,
 ) -> None:
     """FR-051, FR-063: a `build.json` that leaves the project after step 2's listing is refused by step 6's, and the
-    other build it read before that is still reported. The seal rolls back."""
+    other build it read before that is still reported, as is the staged result of the sealed build it hashed before
+    the listing, while it still stands in `results.taken`. The seal rolls back."""
     _build(layout, "job-0", minute=0, result=False)
     _build(layout, "job-1", minute=1, result=False)
-    _build(layout, "job-2", minute=2, result=False)  # the build the seal judges; step 6 lists job-0 and job-1
+    digest = _build(
+        layout, "job-2", minute=2, result=False
+    )  # the build the seal judges; step 6 lists job-0, job-1
+    check = _check(layout, digest, "LMP-0001", job_id="job-2")
+    taken = ".benchhand/staging/job-2/results.taken/checks/LMP-0001"
     paths: list[str] = []
     reads: dict[str, str] = {}
+    standing: list[str] = []
     edited = layout.staged_build("job-0") / "build.json"
+
+    def report(found: Mapping[str, str]) -> None:
+        reads.update(found)
+        standing.extend(path for path in found if (layout.root / path).is_file())
 
     def change() -> None:
         """After step 2 listed them: job-0 gains a byte step 6 reads, and job-1 leaves the project."""
@@ -1423,10 +1433,13 @@ def test_a_refusal_of_step_6_s_listing_keeps_the_digests_of_the_builds_it_read_b
         paths.append(_link_outside(layout, "job-1"))
 
     with mock.patch.object(seal, "_eligible_build", _after(seal._eligible_build, change)):
-        refused = _refused(seal.seal(layout, reads=reads.update))
+        refused = _refused(seal.seal(layout, reads=report))
 
     assert [(f.code, f.path) for f in refused.findings] == [("storage.path_refused", paths[0])]
     assert reads[".benchhand/staging/job-0/build.json"] == hashlib.sha256(edited.read_bytes()).hexdigest()
+    assert reads[f"{taken}/manifest.json"] == check
+    assert reads[f"{taken}/result.json"] == hashlib.sha256(RESULT).hexdigest()
+    assert {f"{taken}/manifest.json", f"{taken}/result.json"} <= set(standing)
     assert not layout.sealed_version("v1").exists()
     assert layout.staged_build("job-2").is_dir()
 
