@@ -155,12 +155,6 @@ def call(root: Path, tool: str, arguments: Any = None, *, raw: bytes | None = No
     return chain.call(tool, body, context)
 
 
-def finding_codes(result: Envelope) -> list[str]:
-    """The codes of the result's findings, and of the findings of a `project.check_profile` payload."""
-    payload = wire(result).get("payload") or {}
-    return [*codes(result), *(found["code"] for found in payload.get("findings", []))]
-
-
 def wire(result: Envelope) -> dict[str, Any]:
     return result.model_dump(mode="json", by_alias=True, exclude_none=True)
 
@@ -373,6 +367,27 @@ def test_project_check_profile_on_a_defective_record_is_ok_with_the_verdict_fail
     assert payload["findings"] == [found.model_dump(mode="json", exclude_none=True) for found in expected]
 
 
+def test_a_failing_check_names_its_findings_in_the_envelope_and_the_audit_line(defective: Path) -> None:
+    """The verdict `fail` isn't a silent one: the envelope's findings and the audit entry's finding codes hold the
+    codes the payload holds (spec 011 FR-043; spec 005 FR-077), so a reader of either sees what failed."""
+    result = call(defective, CHECK, {})
+
+    expected = ["profile.decision_stale", "profile.not_asked", "profile.conflict"]
+    assert (result.status, result.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert codes(result) == expected
+    assert [found["code"] for found in wire(result)["payload"]["findings"]] == expected
+    (entry,) = entries_in(defective / AUDIT_PATH)
+    assert entry["finding_codes"] == expected
+
+
+def test_a_passing_check_has_no_finding_in_the_envelope_or_the_audit_line(printing: Path) -> None:
+    result = call(printing, CHECK, {})
+
+    assert (result.status, result.verdict, codes(result)) == (EnvelopeStatus.ok, Verdict.pass_, [])
+    (entry,) = entries_in(printing / AUDIT_PATH)
+    assert entry["finding_codes"] == []
+
+
 def test_project_check_profile_on_a_clean_record_is_ok_with_the_verdict_pass_and_no_finding(
     printing: Path,
 ) -> None:
@@ -444,6 +459,28 @@ def test_project_record_profile_answers_ok_with_the_decision_and_each_asked_entr
     product = yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8"))
     assert product["flow"]["profile"]["decision"] == "DR-011"
     assert check_profile(lamp_arm) == []
+
+
+def test_a_recording_that_conflicts_with_the_record_is_written_and_the_check_reports_the_conflict(
+    lamp_arm: Path,
+) -> None:
+    """A conflict of FR-009 is the check's finding, not a reason for the recorder to refuse: FR-003 refuses an answer
+    missing or given twice (and FR-005 a decision id that exists or is malformed), while a conflict depends on the
+    requirements, parts and cases, which change after the recording. The prototype's `record` wrote critique `light`
+    with FEA on too. So critique `light` beside FEA's default (on) is recorded, and the next check fails with
+    `profile.conflict`."""
+    recorded = call(lamp_arm, RECORD, answers(critique={"value": "light"}))
+
+    assert (recorded.status, codes(recorded)) == (EnvelopeStatus.ok, [])
+    product = yaml.safe_load((lamp_arm / PRODUCT).read_text(encoding="utf-8"))
+    assert product["flow"]["profile"]["critique"] == "light"
+
+    checked = call(lamp_arm, CHECK, {})
+
+    assert (checked.status, checked.verdict) == (EnvelopeStatus.ok, Verdict.fail)
+    assert codes(checked) == ["profile.conflict"]
+    (conflict,) = wire(checked)["payload"]["findings"]
+    assert (conflict["code"], conflict["severity"]) == ("profile.conflict", "error")
 
 
 def test_project_record_profile_takes_the_decision_id_the_call_gives(lamp_arm: Path) -> None:
@@ -650,7 +687,7 @@ def test_profile_tools_on_project() -> None:
     }
     for tool, result in results.items():
         verdict = None if result.verdict is None else result.verdict.value
-        print(f"{tool}: status={result.status.value} verdict={verdict} findings={finding_codes(result)}")  # noqa: T201
+        print(f"{tool}: status={result.status.value} verdict={verdict} findings={codes(result)}")  # noqa: T201
 
     assert results[QUESTIONS].status is EnvelopeStatus.ok
     assert results[RECORD].status in (EnvelopeStatus.ok, EnvelopeStatus.error)

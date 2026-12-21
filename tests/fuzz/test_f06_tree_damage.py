@@ -497,6 +497,27 @@ def fixture_cell(
     )
 
 
+def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(
+    tmp_path: Path, seed_project: Path
+) -> None:
+    seed = tmp_path / "seed"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    shutil.copytree(seed_project, seed, symlinks=True)
+    files = damaged_files(seed_project)
+    before = TreeDamage(seed, scratch, files)
+    before.prepare(scratch / "first", matrix_input("truncate", "recheck", 0))
+    (seed / "added.txt").write_text("added after the first preparation\n", encoding="utf-8")
+    after = TreeDamage(seed, scratch, files)
+
+    after.prepare(scratch / "second", matrix_input("truncate", "recheck", 0))
+    before.prepare(scratch / "third", matrix_input("truncate", "recheck", 0))
+
+    assert (scratch / "second" / "added.txt").is_file()
+    assert not (scratch / "first" / "added.txt").exists()
+    assert not (scratch / "third" / "added.txt").exists()  # one instance reads its seed once
+
+
 def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_data_loss(
     debug_worker: DebugWorker, tmp_path: Path, seed_project: Path, f06_context: TreeContext
 ) -> None:
