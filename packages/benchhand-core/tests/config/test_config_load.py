@@ -31,6 +31,7 @@ from benchhand_contracts.models.provider.settings_schema import (
 from benchhand_core.config import (
     REGISTRY,
     SETTINGS_INVALID_VALUE,
+    SETTINGS_OUTSIDE_ROOTS,
     SETTINGS_PARSE_ERROR,
     SETTINGS_UNKNOWN_KEY,
     SETTINGS_UNREADABLE,
@@ -557,6 +558,49 @@ def test_a_missing_file_is_not_read(tmp_path: Path) -> None:
     assert [layer.sha256 for layer in loaded.layers] == [_sha256(project)]
 
 
+OUTSIDE_LINKS = {
+    "user file, dangling": ("user", False),
+    "project file, dangling": ("project", False),
+}
+OUTSIDE_WORDING = {
+    "user": ("~/.config/benchhand/benchhand.toml", "~/.config/benchhand"),
+    "project": ("benchhand.toml", "the project folder"),
+}
+
+
+@pytest.mark.parametrize("link", OUTSIDE_LINKS.values(), ids=OUTSIDE_LINKS.keys())
+def test_a_config_link_out_of_its_folder_is_refused_before_it_is_read(
+    tmp_path: Path, link: tuple[str, bool]
+) -> None:
+    """Review round 2, P1-2, fail closed: the loader refuses the file as it refuses an unreadable one, with one
+    finding and no read or layer, so its settings take their defaults with that finding, never silently. A
+    dangling link is refused too, never taken for a missing file."""
+    which, target_exists = link
+    paths = _paths(tmp_path, user="long_hook_timeout_s = 7200\n" if which == "project" else None)
+    file = paths.user_file if which == "user" else paths.project_file
+    assert file is not None
+    target = tmp_path / "dotfiles" / "benchhand.toml"
+    target.parent.mkdir()
+    if target_exists:
+        target.write_text("hook_timeout_s = 600\n", encoding="utf-8")
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.symlink_to(target)
+
+    loaded = _load(paths)
+
+    display, root = OUTSIDE_WORDING[which]
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.message) == (
+        SETTINGS_OUTSIDE_ROOTS,
+        f"{display}: leads outside {root}, so it isn't read",
+    )
+    assert finding.action == f"replace the link with the file, or move it inside {root}"
+    assert "dotfiles" not in finding.model_dump_json()
+    assert loaded.config.hook_timeout_s == 300
+    assert [read.in_project for read in loaded.reads] == ([False] if which == "project" else [])
+    assert [layer.in_project for layer in loaded.layers] == ([False] if which == "project" else [])
+
+
 def test_a_config_link_inside_its_folder_is_read(tmp_path: Path) -> None:
     paths = _paths(tmp_path)
     assert paths.user_file is not None
@@ -575,6 +619,40 @@ def test_a_config_link_inside_its_folder_is_read(tmp_path: Path) -> None:
 
 
 # --- PR #184 round 4: only an entry lstat proves absent is a missing file ---------------------------------------
+
+IN_ROOT_DANGLING = {
+    "user folder": ("user", "folder"),
+}
+
+
+@pytest.mark.parametrize("link", IN_ROOT_DANGLING.values(), ids=IN_ROOT_DANGLING.keys())
+def test_a_dangling_link_inside_its_folder_is_unreadable_never_a_missing_file(
+    tmp_path: Path, link: tuple[str, str]
+) -> None:
+    """PR #184 review r4, P1, fail closed (spec 009, FR-061, FR-063): a dangling link whose target would lie inside
+    the folder that holds it passes the containment check, then its open finds no file. That is no missing file:
+    the entry is there, so the loader refuses it with settings.unreadable and the errno's name, naming the file by
+    its display label alone, and never quotes the link's target. `folder` is the user's configuration folder as a
+    dangling link, so the file's own entry can't be found and the folder's link is what is there."""
+    which, at = link
+    paths = _paths(tmp_path, user="long_hook_timeout_s = 7200\n" if which == "project" else None)
+    file = paths.user_file if which == "user" else paths.project_file
+    assert file is not None
+    if at == "file":
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.symlink_to("gone-settings.toml")
+    else:
+        file.parent.parent.mkdir(parents=True, exist_ok=True)
+        file.parent.symlink_to("gone-folder", target_is_directory=True)
+
+    loaded = _load(paths)
+
+    display = OUTSIDE_WORDING[which][0]
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.message) == (SETTINGS_UNREADABLE, f"{display}: can't be read (ENOENT)")
+    assert "gone-" not in finding.model_dump_json()
+    assert str(tmp_path) not in finding.model_dump_json()
+    assert [read.in_project for read in loaded.reads] == ([False] if which == "project" else [])
 
 
 def test_a_file_whose_folders_are_missing_is_a_missing_file_with_no_finding(tmp_path: Path) -> None:
