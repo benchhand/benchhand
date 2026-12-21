@@ -1279,12 +1279,15 @@ def test_residency_close_from_a_raw_futures_done_callback_hands_off_and_returns_
     closed = threading.Event()
 
     def close_from_the_future(_: Any) -> None:
+        began = time.monotonic()
         managed.close()
+        seen["elapsed"] = time.monotonic() - began
         seen["threads"] = [thread.name for thread in threading.enumerate()]
         closed.set()
 
     future.add_done_callback(close_from_the_future)
     starter.release("held")
     assert closed.wait(WAIT_SECONDS)
+    assert seen["elapsed"] < 1.0, f"the callback's close took {seen['elapsed']:.1f} s"
     assert "provider-host-close" in seen["threads"]
     assert wait_until(lambda: not alive(starter.processes[0]), WAIT_SECONDS)

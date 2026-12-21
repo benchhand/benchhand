@@ -197,6 +197,21 @@ def test_an_assessed_refresh_runs_the_assessment_once_on_the_current_record(
     assert calls == [current_digest(assessed)]
 
 
+def test_one_refresher_assesses_again_after_each_later_edit_of_an_input(assessed: Path) -> None:
+    """FR-002: the refresher doesn't take its own last write for the current state of the inputs."""
+    refresher = make(assessed)
+    for revision in (2, 3, 4):
+        document(
+            assessed,
+            PROFILE_REVISION,
+            lambda data, revision=revision: data["profiles"][0].update(revision=revision),
+        )
+        result = refresher.refresh()
+
+        assert result.kind is RefreshKind.ASSESSED
+        assert selection_data(assessed)["assessment"]["input_sha256"] == current_digest(assessed)
+
+
 def test_a_reopened_choice_is_never_restamped_by_a_later_refresh(confirmed: Path) -> None:
     change_input(confirmed)
     before = tree(confirmed)
