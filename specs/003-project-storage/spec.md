@@ -551,6 +551,11 @@ seal the same label, merge them, and validate.
   part names. It MUST NOT remove an unreferenced object younger than 24 hours. It MUST work from the
   manifests, not from the object index alone, so this holds with the state database unavailable. (Source:
   ADR-0023 Decision 5 (`objects_index` is derivable), IR-202, plan-review S3, analyze check S3 and ADR-0026.)
+  _Note, 2026-12-21 (lead decision, reversible): ADR-0026 removed the pins, not the link-count guard. Collection
+  still keeps an object whose link count isn't 1, as a safety net that errs on the side of keeping: a bundle's
+  hard link, a staging folder's link or a copy in progress holds the object even when no manifest names it
+  yet. The guard adds no requirement beyond the three above; `storage/collection.py` and
+  `docs/contract/storage.md` apply it._
 - **FR-036**: The object store MUST belong to one project and sit inside it, so that copying the project
   folder copies every object. (Source: ADR-0023 Decision 8.)
 - **FR-037**: A freeze or a release MUST be refused while a cited artifact's bytes are absent, and the refusal
