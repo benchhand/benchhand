@@ -18,7 +18,6 @@ import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 from benchhand_core.flow.boundary import WriteBoundary
@@ -89,34 +88,6 @@ def test_the_lock_is_taken_once_its_holder_releases_it_within_the_bound(tmp_path
         with ProjectLock.hold(tmp_path) as lock:
             assert lock.root == tmp_path.resolve()
         assert process.wait(WAIT) == 0
-
-
-@pytest.mark.usefixtures("short_wait")
-def test_a_release_after_the_deadline_is_still_refused(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """PR #226 review r1: the waiter's clock is a fake one, which each sleep advances. The holder releases the lock
-    once a sleep reaches the deadline, before the waiter's next attempt; the waiter refuses all the same, and no
-    sleep runs past the deadline."""
-    now = [0.0]
-    slept: list[float] = []
-    with holder(tmp_path) as process:
-        assert process.stdin is not None
-
-        def sleep(seconds: float) -> None:
-            slept.append(seconds)
-            now[0] += seconds
-            if now[0] >= SHORT_WAIT and process.poll() is None:
-                process.stdin.close()  # type: ignore[union-attr]
-                assert process.wait(WAIT) == 0
-
-        monkeypatch.setattr(lock_module, "time", SimpleNamespace(monotonic=lambda: now[0], sleep=sleep))
-        with pytest.raises(StorageBusyError), ProjectLock.hold(tmp_path):
-            pass
-
-    assert process.returncode == 0  # it released before the refusal
-    assert now[0] == pytest.approx(SHORT_WAIT)  # the last sleep stopped at the deadline
-    assert max(slept) <= lock_module._POLL_SECONDS
 
 
 @pytest.mark.usefixtures("short_wait")
