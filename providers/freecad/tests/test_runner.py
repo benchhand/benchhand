@@ -1181,9 +1181,11 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
         assert provider._writer is not None and provider._writer.stop(30)
     finally:
         resume.set()
+        os.close(
+            in_write
+        )  # first, so a serving thread still reading stdin ends instead of blocking the close
         for stream in (stdin, stdout):
             stream.close()
-        os.close(in_write)
     with os.fdopen(out_read, "rb") as written:
         responses = _responses(written.read())
 
