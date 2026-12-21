@@ -20,7 +20,7 @@ import { gfmFromMarkdown } from "mdast-util-gfm";
 import { gfm } from "micromark-extension-gfm";
 import { visit } from "unist-util-visit";
 
-import { base, repoRoot, repoUrl, schemaIdPrefix, site } from "../site-url.mjs";
+import { base, repoRoot, repoUrl, schemaIdPrefix, schemaSources, site } from "../site-url.mjs";
 import { contractsIndexPage } from "./section-indexes.mjs";
 
 const siteRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -205,8 +205,8 @@ function write(dest, content) {
   writeFileSync(file, content);
 }
 
-// Serve every published schema under public/contracts/, so each is at /contracts/<name> below the
-// site root. Its $id is at schemaIdPrefix; the schema-URL test checks the mapping between the two.
+// Serve every published schema under public/contracts/, at the path of its $id below schemaIdPrefix,
+// so each is at /contracts/<name> below the site root. The schema-URL test checks the built site.
 function syncSchemas() {
   // The site serves a schema at its `$id` only when the site root is the `$id` prefix's parent.
   const servedPrefix = new URL("contracts/", `${site}${base}`).href;
@@ -222,15 +222,19 @@ function syncSchemas() {
           "",
         ];
   const rows = [];
-  for (const file of listFiles(schemasSource, true).filter((f) => f.endsWith(".schema.json")).sort()) {
-    const rel = path.posix.relative(schemasSource, file);
+  const served = new Set();
+  for (const file of schemaSources.flatMap((dir) => listFiles(dir, true)).filter((f) => f.endsWith(".schema.json"))) {
+    const schema = JSON.parse(readFileSync(path.join(repoRoot, file), "utf8"));
+    if (!schema.$id.startsWith(schemaIdPrefix)) throw new Error(`${file}: $id ${schema.$id} is outside ${schemaIdPrefix}`);
+    const rel = schema.$id.slice(schemaIdPrefix.length);
+    if (served.has(rel)) throw new Error(`${file}: another schema is already served at /contracts/${rel}`);
+    served.add(rel);
     const outFile = path.join(siteRoot, "public/contracts", rel);
     mkdirSync(path.dirname(outFile), { recursive: true });
     cpSync(path.join(repoRoot, file), outFile);
-    const schema = JSON.parse(readFileSync(outFile, "utf8"));
-    if (!schema.$id.startsWith(schemaIdPrefix)) throw new Error(`${file}: $id ${schema.$id} is outside ${schemaIdPrefix}`);
-    rows.push(`| [\`${rel}\`](/contracts/${rel}) | \`${schema.$id}\` |`);
+    rows.push([rel, `| [\`${rel}\`](/contracts/${rel}) | \`${schema.$id}\` |`]);
   }
+  rows.sort(([a], [b]) => (a < b ? -1 : 1));
   write(
     "reference/contracts/schemas.md",
     [
@@ -241,13 +245,13 @@ function syncSchemas() {
       "  order: 1",
       "---",
       "",
-      `The published JSON Schemas, copied from [\`${schemasSource}\`](${repoUrl}/tree/main/${schemasSource}).`,
+      `The published JSON Schemas, copied from ${schemaSources.map((dir) => `[\`${dir}\`](${repoUrl}/tree/main/${dir})`).join(", ")}.`,
       `This site serves each one at \`/contracts/<name>\` below its root, which is the path of its \`$id\` below \`${schemaIdPrefix}\`.`,
       "",
       ...idNotice,
       "| Schema, served by this site | `$id` |",
       "|---|---|",
-      ...rows,
+      ...rows.map(([, row]) => row),
       "",
     ].join("\n"),
   );

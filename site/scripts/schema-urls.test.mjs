@@ -2,7 +2,8 @@
 //
 // SPDX-License-Identifier: MPL-2.0
 
-// Each published schema's $id must map to a file the built site serves, with the schema's own bytes.
+// Each schema's $id must map to a file the built site serves, with the schema's own bytes: the public
+// schemas, the public tool schemas and the internal tool registry's (spec 016, FR-060).
 // The $ids stay at https://benchhand.github.io/benchhand/contracts/ (owner decision, 2026-11-27) and the
 // site serves each schema at /contracts/<name> relative to its root, so the path below the $id prefix is
 // the path below dist/contracts/. Run after `pnpm build`.
@@ -12,17 +13,33 @@ import path from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { base, repoRoot, schemaIdPrefix, site } from "../site-url.mjs";
+import { base, repoRoot, schemaIdPrefix, schemaSources, site } from "../site-url.mjs";
 
-const schemasDir = path.join(repoRoot, "packages/benchhand-contracts/src/benchhand_contracts/schemas");
+const contractsPackage = path.join(repoRoot, "packages/benchhand-contracts/src");
 const dist = fileURLToPath(new URL("../dist", import.meta.url));
 
-const schemaFiles = readdirSync(schemasDir, { recursive: true })
-  .filter((file) => file.endsWith(".schema.json"))
-  .map((file) => path.join(schemasDir, file));
+const schemaFilesUnder = (dir) =>
+  readdirSync(dir, { recursive: true })
+    .filter((file) => file.endsWith(".schema.json"))
+    .map((file) => path.join(dir, file));
 
-test("there are published schemas to check", () => {
-  assert.ok(schemaFiles.length > 0, `no *.schema.json under ${schemasDir}`);
+const schemaFiles = schemaSources.flatMap((dir) => schemaFilesUnder(path.join(repoRoot, dir)));
+
+test("there are schemas to check", () => {
+  assert.ok(schemaFiles.length > 0, `no *.schema.json under ${schemaSources.join(", ")}`);
+});
+
+test("every schema file of the contracts package is in a served folder", () => {
+  assert.deepEqual(schemaFilesUnder(contractsPackage).filter((file) => !schemaFiles.includes(file)), []);
+});
+
+test("the internal tool registry's schemas are among those checked", () => {
+  const internal = schemaFiles.filter((file) => file.endsWith("kernel.build_assemble.input.schema.json"));
+  assert.equal(internal.length, 1);
+  assert.equal(
+    JSON.parse(readFileSync(internal[0], "utf8")).$id,
+    `${schemaIdPrefix}tools/kernel.build_assemble.input.schema.json`,
+  );
 });
 
 // The path of a schema below the site root: the $id with its prefix removed, under contracts/.

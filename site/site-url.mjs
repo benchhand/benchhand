@@ -31,3 +31,13 @@ export const base = `/${docsUrl.pathname.replace(/^\/+|\/+$/g, "")}/`.replace(/^
 // decision, 2026-11-27). The site serves each schema at `contracts/<name>` below its root, so a
 // site hosted at this URL, or at a domain that redirects to it, resolves them.
 export const schemaIdPrefix = "https://benchhand.github.io/benchhand/contracts/";
+
+// The repo-relative folders whose *.schema.json files the site serves. Each file is served at the path
+// of its `$id` below `schemaIdPrefix`, so the folders need not mirror that path: the public tool
+// schemas and the internal registry's (spec 016, FR-060) both have `$id`s under `tools/`. An internal
+// tool's schemas are internal because no surface lists its descriptor, not because they are secret.
+export const schemaSources = [
+  "packages/benchhand-contracts/src/benchhand_contracts/schemas",
+  "packages/benchhand-contracts/src/benchhand_contracts/tools",
+  "packages/benchhand-contracts/src/benchhand_contracts/internal_tools",
+];
