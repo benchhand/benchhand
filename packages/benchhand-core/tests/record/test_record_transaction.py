@@ -524,11 +524,13 @@ def _folder_without_a_manifest(journal: Path) -> None:
     journal.mkdir()
 
 
-@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode")
 @pytest.mark.parametrize(
     "spoil",
     [
-        _unreadable_journal,
+        pytest.param(
+            _unreadable_journal,
+            marks=pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file whatever its mode"),
+        ),
         _garbled_journal,
         _journal_of_another_format,
         _earlier_copy_of_another_length,
@@ -632,14 +634,12 @@ def test_a_transaction_that_commits_after_the_first_file_gives_one_state_of_the_
 ) -> None:
     """The bead's sixth criterion: after the reader's first file, a transaction changes product.yaml and
     requirements.yaml and commits. The read gives the old pair or the new pair, never one of each."""
-    old = pair_of(store.read_record(lamp_arm))
     texts = changed_pair(lamp_arm)
     after_first_file(monkeypatch, lambda n: commit(lamp_arm, texts) if n == 1 else None)
 
     read = store.read_record(lamp_arm)
 
     assert read.errors == []
-    assert pair_of(read) in (old, ("ISO 2768-f", "changed"))
     assert pair_of(read) == ("ISO 2768-f", "changed")  # the second pass read the committed state
 
 
@@ -648,7 +648,6 @@ def test_a_transaction_that_only_starts_after_the_first_file_gives_it_open_or_th
 ) -> None:
     """The bead's seventh criterion: after the reader's first file, a writer thread writes its journal, bumps the
     generation and stops, holding the lock. The read gives record.transaction_open or the old pair, never a mix."""
-    old = pair_of(store.read_record(lamp_arm))
     texts = changed_pair(lamp_arm)
     started, release = threading.Event(), threading.Event()
     real = store._bump_generation
@@ -677,11 +676,9 @@ def test_a_transaction_that_only_starts_after_the_first_file_gives_it_open_or_th
             thread.join(WAIT)
 
     assert results == [None]
-    if transaction_codes(read):
-        assert transaction_codes(read) == ["record.transaction_open"] and len(read.errors) == 1
-    else:
-        assert pair_of(read) == old
     assert transaction_codes(read) == ["record.transaction_open"]  # the second pass found the journal
+    assert len(read.errors) == 1
+    assert read.product is None and read.requirements is None
 
 
 def test_a_transaction_that_commits_on_every_pass_gives_one_read_inconsistent_and_no_validity(
@@ -781,29 +778,21 @@ def test_a_save_that_meets_a_live_flow_transaction_is_refused_with_one_record_bu
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """SC-017 (PR #184 review r1, medium): a child holds a transaction of product.yaml, a flow effect target,
-    mid-way, with the project lock and its journal. A save of another file in a thread here waits out the lock's
+    mid-way, with the project lock and its journal. A save of another file here waits out the lock's
     bound, here shortened, and is refused with exactly one record.busy; it changes no record file and no
     transaction state, and the child then commits."""
     short_lock_wait(monkeypatch)
     writes = {PRODUCT: changed_pair(lamp_arm)[PRODUCT]}
-    results: list[Any] = []
-
-    def save() -> list[Any]:
-        return store.save_document_text(
-            lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n"
-        )
 
     with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": PRODUCT}) as process:
         assert _line(process) == "stopped\n"
         before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-        thread = run_in_thread("saver", save, results)
-        thread.join(WAIT)
+        with pytest.raises(RecordError) as refused:
+            store.save_document_text(lamp_arm, documents.ASSEMBLY, (lamp_arm / ASSEMBLY).read_text() + "\n")
         after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         assert finish(process).startswith("committed")
 
-    assert not thread.is_alive()
-    assert len(results) == 1 and isinstance(results[0], RecordError)
-    assert codes(results[0]) == ["record.busy"]
+    assert codes(refused.value) == ["record.busy"]
     assert after == before
     assert (lamp_arm / PRODUCT).read_text(encoding="utf-8") == writes[PRODUCT]
 
@@ -937,27 +926,21 @@ def test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_
     lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """PR #184 review r2, medium (bhn-6rao): a child holds a record transaction of assembly.yaml mid-way, with the
-    project lock and its journal. A publication through the real write boundary in a thread here waits out the
+    project lock and its journal. A publication through the real write boundary here waits out the
     lock's bound, here shortened, and is refused with exactly one storage.busy naming the lock; it publishes
     nothing and changes no file. The child then commits."""
     short_lock_wait(monkeypatch)
     writes = {ASSEMBLY: (lamp_arm / ASSEMBLY).read_text(encoding="utf-8") + "\n"}
-    results: list[Any] = []
-
-    def publish() -> tuple[WriteOutcome, dict[str, bytes | None], list[str]]:
-        return boundary_write(lamp_arm, (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n")
 
     with writer(lamp_arm, {"kind": "writes", "writes": writes, "stop_after": ASSEMBLY}) as process:
         assert _line(process) == "stopped\n"
         before = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
-        thread = run_in_thread("boundary", publish, results)
-        thread.join(WAIT)
+        outcome, _, settled = boundary_write(
+            lamp_arm, (lamp_arm / PRODUCT).read_text(encoding="utf-8") + "# flow\n"
+        )
         after = tree(lamp_arm, documents.DESIGN) | tree(lamp_arm, store.TXN_FOLDER)
         assert finish(process).startswith("committed")
 
-    assert not thread.is_alive()
-    assert len(results) == 1 and isinstance(results[0], tuple), results
-    outcome, _, settled = results[0]
     assert not outcome.written
     assert [(finding.code, finding.path) for finding in outcome.findings] == [("storage.busy", LOCK_PATH)]
     assert settled == ["storage.busy"]
