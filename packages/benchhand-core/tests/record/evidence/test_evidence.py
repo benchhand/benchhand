@@ -1401,12 +1401,11 @@ def test_a_ledger_pass_citing_a_file_of_no_check_bundle_below_the_checks_folder_
     assert finding["message"] == f"EV-001 claims pass for {READBACK}, but no packet of {path} was read"
 
 
-def test_a_ledger_pass_citing_a_stale_check_by_a_capitalisation_typo_credits_nothing(
-    built: tuple[Path, str],
-) -> None:
-    """A row cites route's result.json as `.../Checks/v1/route/...`, a typo of the folder name, while the check went
-    stale. Whether or not the volume folds case, it earns no credit for the pass."""
-    root, version_sha = built
+def test_a_ledger_pass_citing_a_stale_check_by_a_capitalisation_typo_credits_nothing(lamp_arm: Path) -> None:
+    """A row cites route's result.json as `.../Checks/v1/route/...`, a typo of the folder name, while the carried
+    check went stale. A case-folding volume reads the typo as another spelling of the same file and a case-sensitive
+    one finds no file there, so the finding differs; either way the stale packet earns the pass no credit."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     carried_check(root, version_sha, {READBACK: "pass"})
     result_json = f"{sealed_root_of(root)}/checks/v1/route/result.json"
     digest = sha256(root / result_json)
@@ -1418,7 +1417,6 @@ def test_a_ledger_pass_citing_a_stale_check_by_a_capitalisation_typo_credits_not
 
     assert statuses(result)[READBACK]["result"] == "unknown"
     assert "EV-001 cad_valid pass" not in statuses(result)[READBACK]["reasons"]
-    assert "evidence.unverified_bundle" in codes(result)
     assert not [f for f in result["findings"] if "goes through a link" in f["message"]]
 
 
