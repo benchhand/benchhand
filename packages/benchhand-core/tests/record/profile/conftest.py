@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 
 import pytest
@@ -49,13 +50,30 @@ def _recorded(root: Path) -> Path:
     return root
 
 
+@pytest.fixture(scope="session")
+def recorded_projects(
+    migrated_trees: dict[str, Path], tmp_path_factory: pytest.TempPathFactory
+) -> dict[str, Path]:
+    """Each reference record with its profile recorded, once per session; tests take a copy."""
+    base = tmp_path_factory.mktemp("recorded-profile")
+    projects = {}
+    for name in ("lamp-arm", "template"):
+        shutil.copytree(migrated_trees[name], base / name / "design")
+        projects[name] = _recorded(base / name)
+    return projects
+
+
 @pytest.fixture
-def printing(lamp_arm: Path) -> Path:
+def printing(tmp_path: Path, recorded_projects: dict[str, Path]) -> Path:
     """The lamp-arm record, whose parts plan FDM, with its profile recorded at every default."""
-    return _recorded(lamp_arm)
+    root = tmp_path / "lamp-arm"
+    shutil.copytree(recorded_projects["lamp-arm"], root)
+    return root
 
 
 @pytest.fixture
-def machining(template: Path) -> Path:
+def machining(tmp_path: Path, recorded_projects: dict[str, Path]) -> Path:
     """The project template, which plans no FDM, with its profile recorded at every default."""
-    return _recorded(template)
+    root = tmp_path / "template"
+    shutil.copytree(recorded_projects["template"], root)
+    return root
