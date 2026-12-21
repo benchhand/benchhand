@@ -10,7 +10,6 @@
 # First list (2026-12-21): every function with a case of 1 s or more in `just test-durations` on main at 73d0ee86,
 # run with xdist on a loaded host. The seconds are the slowest case's; they are an upper bound for a CI runner's.
 packages/benchhand-contracts/tests/test_validation.py::test_a_deep_instance_with_a_shared_leaf_is_walked_and_a_cycle_at_its_bottom_is_refused  # 2.2 s slowest of 1 case
-packages/benchhand-core/tests/api/test_chain_acceptance.py::test_the_chains_overhead_per_call_is_reported  # 4.5 s slowest of 1 case
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_carried_manifest_replaced_after_the_start_does_not_change_the_jobs_digest  # 2.5 s slowest of 1 case
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_digest_that_cannot_form_gives_the_same_findings_on_both_paths  # 2.2 s slowest of 2 cases
 packages/benchhand-core/tests/api/test_evidence_assess_job.py::test_a_manifest_listing_over_200_packets_returns_pending_before_any_payload_is_read  # 1.4 s slowest of 2 cases
@@ -1331,7 +1330,7 @@ packages/benchhand-core/tests/record/selection/test_quality.py::test_one_failing
 packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_changed_selection_input_reopens_the_confirmed_choice  # 1.0 s slowest case
 packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_colour_change_keeps_a_confirmed_selection_current  # 1.1 s slowest case
 packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_commit_that_is_installed_but_unconfirmed_is_assessed_with_the_durability_finding  # 1.0 s slowest case
-packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_refresh_after_a_changed_input_runs_under_500_ms  # 1.1 s slowest case
+packages/benchhand-core/tests/record/selection/test_refresh.py::test_one_refresher_assesses_again_after_each_later_edit_of_an_input  # 1.2 s slowest case
 packages/benchhand-core/tests/record/selection/test_refresh.py::test_a_refresh_refused_on_a_record_that_fails_its_schema_has_no_currency_fact_and_a_repeat_assesses  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_annotation_edits.py::test_the_fixture_assembly_annotations_validate_with_no_finding  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_annotations.py::test_a_bare_pn_of_one_explicit_placement_has_its_occurrences_identity_and_its_parts  # 1.6 s slowest case

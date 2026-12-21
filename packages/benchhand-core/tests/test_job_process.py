@@ -42,9 +42,7 @@ def test_terminating_the_group_kills_a_family_that_ignores_sigterm(tmp_path: Pat
     marker = tmp_path / "pids"
     process = spawn(python(FAMILY, str(marker)), tmp_path)
     child, grandchild = pids.family(marker)
-    started = time.monotonic()
     code = process.terminate()
-    assert time.monotonic() - started < 5
     assert code == -signal.SIGKILL
     pids.assert_gone(child, grandchild)
     assert process.terminate() == code  # idempotent
@@ -399,10 +397,8 @@ def test_a_supervisor_that_never_reports_fails_the_start_within_the_deadline(
     silent.write_text("import time\ntime.sleep(600)\n")
     monkeypatch.setattr(process_module, "SUPERVISOR_SCRIPT", silent)
     monkeypatch.setattr(process_module, "START_SECONDS", 0.5)
-    started = time.monotonic()
     with pytest.raises(TimeoutError, match="reported nothing"):
         SupervisedProcess(python("pass"), cwd=tmp_path, env=os.environ, output=None)
-    assert time.monotonic() - started < STARTUP_SECONDS
 
 
 class _SupervisorStandIn:

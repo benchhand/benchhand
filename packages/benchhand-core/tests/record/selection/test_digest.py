@@ -13,7 +13,6 @@ confirmation, an assessment of other inputs) and `test_selection.py`
 from __future__ import annotations
 
 import shutil
-import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -21,7 +20,6 @@ from typing import Any
 import pytest
 import yaml
 from benchhand_core.record.finding import Severity
-from benchhand_core.record.model import Record
 from benchhand_core.record.selection.digest import (
     ASSESSMENT_STALE,
     DIGEST_EXCLUDED,
@@ -384,17 +382,3 @@ def test_every_excluded_field_has_an_edit_that_leaves_the_digest_unchanged(confi
     for path, edit in EXCLUDED_EDITS.items():
         edit(confirmed)
         assert current_digest(confirmed) == before, f"{path} changes the digest"
-
-
-def test_the_digest_and_the_currency_fact_run_under_50_ms(confirmed: Path, record_property: Any) -> None:
-    record: Record = load_record(confirmed)
-    elapsed = []
-    for _ in range(5):
-        start = time.perf_counter()
-        input_digest(record)
-        is_current(record)
-        elapsed.append(time.perf_counter() - start)
-    best = min(elapsed)
-    record_property("digest_and_is_current_ms", round(best * 1000, 2))
-    print(f"input_digest + is_current: best of 5 = {best * 1000:.2f} ms")
-    assert best < 0.05

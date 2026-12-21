@@ -142,7 +142,7 @@ uv run python gate.py "$W/copy"   # the snippet of "The strict gate", with its i
 
 ## Timings and the lamp-arm result
 
-- **100-step validate:** measured at about 0.15 s, then 0.18 s twice on reruns, on this Mac. `test_validate_on_a_hundred_step_record_is_timed` in `tests/record/test_assembly_steps.py` measures and prints the time without a bound. Three runs give the range; no budget applies.
+- **100-step validate:** measured at about 0.15 s, then 0.18 s twice on reruns, on this Mac. `test_validate_on_a_hundred_step_record_finds_nothing_in_its_operations` in `tests/record/test_assembly_steps.py` checks the findings and no longer times the call. Three runs gave the range; no budget applies.
 - **Validate on the edited copy:** about 1 s wall, including start-up.
 - **Lamp-arm:** `test_the_lamp_arm_record_validates_with_no_findings` passes (exit 0). The public record gains no finding (`quickstart.md` section 7).
 

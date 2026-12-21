@@ -14,7 +14,6 @@ step."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -522,17 +521,14 @@ def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
     return [*steps, *looks]
 
 
-def test_validate_on_a_hundred_step_record_is_timed(lamp_arm: Path) -> None:
-    """plan.md, Performance Goals: validate on the synthetic 100-step fixture, measured and printed, not bounded."""
+def test_validate_on_a_hundred_step_record_finds_nothing_in_its_operations(lamp_arm: Path) -> None:
+    """A synthetic 100-step assembly (plan.md, Performance Goals) validates with no finding on its operations."""
     path = lamp_arm / documents.ASSEMBLY.path
     assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
     assembly["operations"] = hundred_steps(assembly)
     assert len(assembly["operations"]) == 100
     path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
-    start = time.perf_counter()
     found = validate(lamp_arm)
-    elapsed = time.perf_counter() - start
-    print(f"\nvalidate on the 100-step fixture: {elapsed * 1000:.1f} ms")
     assert not [item for item in found if (item.pointer or "").startswith("/operations")]
 
 

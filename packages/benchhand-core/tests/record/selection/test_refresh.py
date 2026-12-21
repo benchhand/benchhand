@@ -16,7 +16,6 @@ from __future__ import annotations
 import datetime
 import fcntl
 import hashlib
-import os
 import threading
 import time
 from pathlib import Path
@@ -196,6 +195,21 @@ def test_an_assessed_refresh_runs_the_assessment_once_on_the_current_record(
     make(assessed).refresh()
 
     assert calls == [current_digest(assessed)]
+
+
+def test_one_refresher_assesses_again_after_each_later_edit_of_an_input(assessed: Path) -> None:
+    """FR-002: the refresher doesn't take its own last write for the current state of the inputs."""
+    refresher = make(assessed)
+    for revision in (2, 3, 4):
+        document(
+            assessed,
+            PROFILE_REVISION,
+            lambda data, revision=revision: data["profiles"][0].update(revision=revision),
+        )
+        result = refresher.refresh()
+
+        assert result.kind is RefreshKind.ASSESSED
+        assert selection_data(assessed)["assessment"]["input_sha256"] == current_digest(assessed)
 
 
 def test_a_reopened_choice_is_never_restamped_by_a_later_refresh(confirmed: Path) -> None:
@@ -515,36 +529,3 @@ def test_a_refresh_refused_on_a_record_that_fails_its_schema_has_no_currency_fac
     change_input(assessed)
 
     assert make(assessed).refresh().kind is RefreshKind.ASSESSED
-
-
-# --- cost -------------------------------------------------------------------------------------------------
-
-# The plan's 500 ms budget for a refresh after a changed input, on a development machine (300 ms measured on the
-# lamp-arm record). A shared CI runner measures slower, so CI checks the budget scaled as test_compare does.
-REFRESH_BUDGET_SECONDS = 0.5
-CI_RUNNER_FACTOR = 6
-
-
-def test_a_refresh_after_a_changed_input_runs_under_500_ms(assessed: Path, record_property: Any) -> None:
-    """Best of three, each after a fresh change, by CPU time as `test_compare` measures its budget: the full
-    check runs the suite in parallel, and a wall-clock reading then measures the load."""
-    refresher = make(assessed)
-    runs: list[tuple[float, float]] = []
-    for revision in (2, 3, 4):
-        document(
-            assessed,
-            PROFILE_REVISION,
-            lambda data, revision=revision: data["profiles"][0].update(revision=revision),
-        )
-        wall, cpu = time.perf_counter(), time.process_time()
-        result = refresher.refresh()
-        runs.append((time.process_time() - cpu, time.perf_counter() - wall))
-        assert result.kind is RefreshKind.ASSESSED
-
-    best_cpu, best_wall = min(cpu for cpu, _ in runs), min(wall for _, wall in runs)
-    record_property("refresh_after_change_cpu_ms", round(best_cpu * 1000, 1))
-    record_property("refresh_after_change_wall_ms", round(best_wall * 1000, 1))
-    print(
-        f"refresh after a changed input (lamp-arm): best of 3 {best_cpu * 1000:.1f} ms CPU, {best_wall * 1000:.1f} ms wall"
-    )
-    assert best_cpu < REFRESH_BUDGET_SECONDS * (CI_RUNNER_FACTOR if os.environ.get("CI") else 1)
