@@ -5,6 +5,7 @@
 // The public URL of the site and the repository it documents, read by astro.config.mjs,
 // the sync script and the schema-URL test.
 import { readFileSync } from "node:fs";
+import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const repoRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -31,3 +32,32 @@ export const base = `/${docsUrl.pathname.replace(/^\/+|\/+$/g, "")}/`.replace(/^
 // decision, 2026-11-27). The site serves each schema at `contracts/<name>` below its root, so a
 // site hosted at this URL, or at a domain that redirects to it, resolves them.
 export const schemaIdPrefix = "https://benchhand.github.io/benchhand/contracts/";
+
+// The repo-relative folders whose *.schema.json files the site serves. Each file is served at the path
+// of its `$id` below `schemaIdPrefix`, so the folders need not mirror that path: the public tool
+// schemas and the internal registry's (spec 016, FR-060) both have `$id`s under `tools/`. An internal
+// tool's schemas are internal because no surface lists its descriptor, not because they are secret.
+export const schemaSources = [
+  "packages/benchhand-contracts/src/benchhand_contracts/schemas",
+  "packages/benchhand-contracts/src/benchhand_contracts/tools",
+  "packages/benchhand-contracts/src/benchhand_contracts/internal_tools",
+];
+
+// The path below the site's contracts/ folder at which a schema is served: its `$id` below
+// `schemaIdPrefix`. A path that isn't canonical (an empty, `.` or `..` segment, a backslash or a leading
+// `/`) could resolve outside contracts/, so it fails. `served` maps each destination already taken to
+// the file that took it, and a second schema for the same destination fails.
+export function schemaServedPath(file, $id, served, destRoot = "/contracts") {
+  if (typeof $id !== "string" || !$id.startsWith(schemaIdPrefix)) {
+    throw new Error(`${file}: $id ${$id} is outside ${schemaIdPrefix}`);
+  }
+  const rel = $id.slice(schemaIdPrefix.length);
+  if (rel.startsWith("/") || rel.includes("\\") || rel.split("/").some((s) => s === "" || s === "." || s === "..")) {
+    throw new Error(`${file}: $id ${$id} has a path that isn't canonical`);
+  }
+  const dest = path.posix.resolve(destRoot, rel);
+  if (!dest.startsWith(`${destRoot}/`)) throw new Error(`${file}: $id ${$id} resolves outside ${destRoot}`);
+  if (served.has(dest)) throw new Error(`${file}: $id ${$id} is already served at ${dest} by ${served.get(dest)}`);
+  served.set(dest, file);
+  return rel;
+}

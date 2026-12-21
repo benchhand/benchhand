@@ -36,7 +36,7 @@ Because the default follows `release.toml`, a rename of the repository moves the
 ### The schema `$id`s
 
 Every schema's `$id` is `https://benchhand.github.io/benchhand/contracts/<name>` (owner decision, 2026-11-27), and the site serves `<name>` at `/contracts/<name>` below its root.
-`pnpm test` checks that mapping for every schema: the path of the `$id` below its prefix must be a file under `dist/contracts/` with the schema's own bytes.
+`pnpm test` checks that mapping for every schema, the public tool schemas and the internal tool registry's included: the path of the `$id` below its prefix must be a file under `dist/contracts/` with the schema's own bytes.
 
 The `$id`s resolve only when the site is published at `https://benchhand.github.io/benchhand/`, or when each `$id` URL redirects to the URL where the site serves that schema.
 The JSON Schemas page carries a notice when the configured `DOCS_URL` doesn't serve the schemas at their `$id`s.
@@ -65,7 +65,7 @@ slopvac lints them, with the repository's `slopvac.toml`.
 | Script | Writes | From |
 |---|---|---|
 | `scripts/sync-docs.mjs` | `src/content/docs/reference/contracts/` | `docs/contract/*.md` and `docs/contract/generated/**` |
-| | `public/contracts/` and `reference/contracts/schemas.md` | the published schemas in `packages/benchhand-contracts/src/benchhand_contracts/schemas/` |
+| | `public/contracts/` and `reference/contracts/schemas.md` | the schemas in `packages/benchhand-contracts/src/benchhand_contracts/` `schemas/`, `tools/` and `internal_tools/`, each at the path of its `$id` |
 | `scripts/python-api.mjs` | `src/content/docs/reference/python-api/` | griffe's dump of `benchhand_contracts`, `benchhand_provider` and `benchhand_sdk` |
 | `scripts/cli-reference.mjs` | `src/content/docs/reference/cli.md` | Typer's `utils docs` on `benchhand.cli` |
 | `scripts/codes-reference.mjs` | `src/content/docs/reference/codes.md` | the finding code registry, `benchhand_core/codes.py` |
