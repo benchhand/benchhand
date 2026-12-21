@@ -1000,6 +1000,19 @@ def test_a_secret_given_as_the_value_of_an_otherwise_complete_answer_is_refused_
     assert design(lamp_arm) == before
 
 
+def test_a_storage_answer_outside_the_three_choices_is_refused_at_sealed_binaries_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The storage answer is validated against the product schema on its own, apart from the profile answers."""
+    before = design(lamp_arm)
+    result = record(lamp_arm, {"/storage/sealed_binaries": "elsewhere"}, accept=[*COMMON, *PRINTING])
+    assert [(finding.code, finding.pointer) for finding in result.findings] == [
+        ("record.schema", "/storage/sealed_binaries")
+    ]
+    assert result.decision is None
+    assert design(lamp_arm) == before
+
+
 def test_a_secret_given_as_the_name_of_an_answer_is_refused_and_not_repeated(template: Path) -> None:
     result = record_profile(template, Recording(accepted=COMMON, answers={SECRET: "x"}))
     assert [finding.code for finding in result.findings] == ["profile.option_skipped"]
