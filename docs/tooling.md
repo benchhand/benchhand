@@ -58,6 +58,7 @@ Each check is defined once, as a `just` recipe. Each layer calls that recipe; no
 | TypeScript types | `typecheck-ui` (in `typecheck`) | | | Yes | `lint` job |
 | Contract format, compile, schema lint | `contracts-validate` | A contract or generated file | | In `contracts-check` | `lint` job, in `contracts-check` |
 | Contract drift and breaking changes | `contracts-check` | | | Yes | `lint` job |
+| Generated contracts match their sources (regenerate in place, then `git status`) | `contracts-drift` | | A change under `contracts/`, `tools/gen/` or a generated directory | | `lint` job, as `contracts-check`; `docs-site` and `release-docs` |
 | Unit and API tests (`packages/`) | `test-fast` | | A change under `packages/`, `pyproject.toml` or `uv.lock` | In `test` | `test-shard` jobs, in `test-shard` and `test-shard-no-cov` |
 | Every test, the committed function map, inventory, issue register, catalogue and specs included | `test`, or `test-shard` in CI | | | Yes | `test-shard` jobs |
 | Wheel tests | `test-wheel` | | | Yes | `wheels` job, outside pull requests and on a pull request that changes packaging files |
@@ -93,7 +94,6 @@ An injected failure of each kind, one at a time on a scratch branch, failed `jus
 |---|---|---|
 | An unused import in `tools/gen/contracts_gen/__init__.py` | `lint` | 89 s |
 | `broken: int = "not an int"` in `benchhand_core/__init__.py` | `typecheck` | 95 s |
-| A changed drift label in `contracts_gen/generate.py` | `test` (`test_generation_is_deterministic_and_drift_is_reported`) | 95 s |
 | A hand edit to `docs/contract/generated/envelope/envelope.md` | `contracts-check` (`changed docs/contract/generated/envelope/envelope.md`) | 94 s |
 
 ## Timings

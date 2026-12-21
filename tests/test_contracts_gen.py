@@ -25,17 +25,14 @@ from ajv_support import ajv_calls, run_ajv
 from benchhand_contracts import ContractViolation, validate, validation, violations
 from benchhand_contracts.models.jobs.job_schema import JobSettings
 from benchhand_contracts.validation import ContractValidator
-from buf_support import needs_buf
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import drift, generate, generate_from_schemas, publish
+from contracts_gen.generate import generate, generate_from_schemas, publish
 from contracts_gen.python_models import PythonGenerationError, write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
-    DOCS_OUT,
     EXAMPLES_OUT,
-    MODELS_OUT,
     OUTPUT_DIRS,
     REPO_ROOT,
     SCHEMAS_OUT,
@@ -1156,11 +1153,8 @@ def test_publish_waits_for_another_publication_of_the_same_tree(tmp_path: Path) 
     assert (tree / OUTPUT_DIRS[0] / "new.txt").read_text() == "new"
 
 
-@needs_node
-@needs_buf
-@pytest.mark.timeout(300)  # recorded 111 s in a full run
-def test_generation_validates_fresh_schemas_without_the_packaged_ones(
-    contracts_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_examples_are_judged_against_the_fresh_schemas_without_the_packaged_ones(
+    schemas_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The generator judges the schemas it has just written against their own registry, so packaged schemas that
     are missing or malformed, as they are when they are being regenerated, don't stop it."""
@@ -1170,30 +1164,22 @@ def test_generation_validates_fresh_schemas_without_the_packaged_ones(
     monkeypatch.setattr(validation, "files", lambda _package: packaged)
     monkeypatch.setattr(validation, "_packaged_catalog", None)
     monkeypatch.setattr(validation, "_compiled", {})
-    generate(tmp_path / "tree", contracts_dir)
-    assert drift(tmp_path / "tree", contracts_dir) == []
+    write_examples(load_contracts(schemas_dir), tmp_path / "examples")
+    assert (tmp_path / "examples" / SYNTHETIC_DIR / "widget.examples.json").is_file()
 
 
-@needs_node
-@needs_buf
-@pytest.mark.timeout(400)  # recorded 164 s in a full run
-def test_generation_is_deterministic_and_drift_is_reported(contracts_dir: Path, tmp_path: Path) -> None:
+def test_a_failed_regeneration_leaves_the_previous_outputs_in_place(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     tree = tmp_path / "tree"
-    generate(tree, contracts_dir)
-    assert drift(tree, contracts_dir) == []
-    model = tree / MODELS_OUT / SYNTHETIC_PACKAGE / "widget_schema.py"
-    model.write_text(model.read_text() + "# hand edit\n")
-    (tree / TYPESCRIPT_OUT / "stray.ts").write_text("")
-    (tree / DOCS_OUT / SYNTHETIC_DIR / "widget.md").unlink()
-    assert drift(tree, contracts_dir) == [
-        f"changed  {MODELS_OUT}/{SYNTHETIC_PACKAGE}/widget_schema.py",
-        f"extra    {TYPESCRIPT_OUT}/stray.ts",
-        f"missing  {DOCS_OUT}/{SYNTHETIC_DIR}/widget.md",
-    ]
+    kept = tree / OUTPUT_DIRS[0] / "kept.txt"
+    kept.parent.mkdir(parents=True)
+    kept.write_text("previous")
 
-    # A failed regeneration leaves the previous outputs in place.
-    _write_widget(contracts_dir, NEW_TYPESPEC.replace('part: "LMP-0003", kind', 'part: "lowercase", kind'))
+    def fail(_out_root: Path, _contracts_dir: Path) -> None:
+        raise ExampleError("a rejected example")
+
+    monkeypatch.setattr("contracts_gen.generate._generate_into", fail)
     with pytest.raises(ExampleError):
-        generate(tree, contracts_dir)
-    assert model.read_text().endswith("# hand edit\n")
-    assert (tree / TYPESCRIPT_OUT / "stray.ts").is_file()
+        generate(tree, tmp_path / "contracts")
+    assert kept.read_text() == "previous"

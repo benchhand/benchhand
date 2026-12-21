@@ -15,9 +15,8 @@ from typing import Any
 
 import pytest
 from benchhand_contracts import violations
-from buf_support import needs_buf
-from contracts_gen.emit import TSP, TypeSpecError, compile_bundle
-from contracts_gen.generate import drift, generate
+from contracts_gen.emit import TSP, TypeSpecError, compile_bundle, write_published_schemas
+from contracts_gen.generate import generate_from_schemas
 from contracts_gen.normalise import LiftedTool, NormaliseError, lift_tools
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -115,6 +114,21 @@ def contracts_dir(tmp_path: Path) -> Path:
     return target
 
 
+@pytest.fixture(autouse=True)
+def _without_typescript_and_docs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The registry reads the generated models, not the TypeScript or the reference docs, which need the UI and
+    diagram toolchains."""
+    for writer in ("write_typescript", "write_docs"):
+        monkeypatch.setattr(f"contracts_gen.generate.{writer}", lambda *_args, **_kwargs: None)
+
+
+def _generate(tree: Path, contracts_dir: Path) -> None:
+    """Compile ``contracts_dir`` and generate the models and the tool registry into ``tree``."""
+    schemas_dir = tree / SCHEMAS_OUT
+    emitted = write_published_schemas(contracts_dir, schemas_dir)
+    generate_from_schemas(schemas_dir, tree, emitted.tools, emitted.root_names)
+
+
 def _write_tool(contracts_dir: Path, source: str) -> None:
     (contracts_dir / TOOL_DIR / "widget.tsp").write_text(source)
 
@@ -138,11 +152,9 @@ def _descriptor_version() -> str:
 
 
 @needs_tsp
-@needs_buf
-@pytest.mark.timeout(300)  # recorded 136 s in a full run
 def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
-    generate(tree, contracts_dir)
+    _generate(tree, contracts_dir)
     registry_file = tree / TOOLS_OUT / "registry.json"
     registry = json.loads(registry_file.read_text())
     widgets = _widgets(registry)
@@ -184,11 +196,6 @@ def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, 
     widget = published[tree / SCHEMAS_OUT / TOOL_DIR / "widget.schema.json"]
     assert set(widget["$defs"]) == {"WidgetGetArguments", "WidgetPayload"}
 
-    # The drift check covers the registry.
-    assert drift(tree, contracts_dir) == []
-    registry_file.write_text(registry_file.read_text().replace("widget.get", "widget.read"))
-    assert drift(tree, contracts_dir) == [f"changed  {TOOLS_OUT}/registry.json"]
-
 
 @needs_tsp
 @pytest.mark.parametrize(
@@ -215,12 +222,11 @@ def test_a_descriptor_failing_its_checks_fails_generation(contracts_dir: Path, t
     with pytest.raises(
         ToolRegistryError, match=r"tool\.read_destructive contracts/generator-tool-test/widget"
     ):
-        generate(tree, contracts_dir)
+        _generate(tree, contracts_dir)
     assert not (tree / TOOLS_OUT).exists()
 
 
 @needs_tsp
-@needs_buf
 def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
@@ -235,14 +241,13 @@ def test_a_new_descriptor_field_is_checked_in_the_run_that_adds_it(
         TOOL_TYPESPEC.replace(WIDGET_GET, WIDGET_GET.replace("phase: 3,", 'phase: 3,\n  audience: "agent",')),
     )
     tree = tmp_path / "tree"
-    generate(tree, contracts_dir)
+    _generate(tree, contracts_dir)
     registry = json.loads((tree / TOOLS_OUT / "registry.json").read_text())
     assert _widgets(registry)[0]["descriptor"]["audience"] == "agent"
     assert not list(tree.rglob("__pycache__"))
 
 
 @needs_tsp
-@needs_buf
 def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     contracts_dir: Path, tmp_path: Path
 ) -> None:
@@ -252,7 +257,7 @@ def test_a_renamed_descriptor_model_is_found_in_the_run_that_renames_it(
     for path in sources:
         path.write_text(re.sub(r"\bToolDescriptor\b", "RenamedDescriptor", path.read_text()))
     tree = tmp_path / "tree"
-    generate(tree, contracts_dir)
+    _generate(tree, contracts_dir)
     model = (tree / MODELS_OUT / "tool" / "descriptor_schema.py").read_text()
     assert "class RenamedDescriptor(" in model
     assert "ToolDescriptor" not in model

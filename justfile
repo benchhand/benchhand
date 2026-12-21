@@ -637,9 +637,9 @@ setup-worktree:
 hooks-install:
     prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-# Run every hook on every file, as CI does, except four: `reuse` has its own CI step (`just reuse`),
+# Run every hook on every file, as CI does, except five: `reuse` has its own CI step (`just reuse`),
 # `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there), and
-# `contracts` and `tests` are CI's `contracts-check` step and `tests` job.
+# `contracts`, `contracts-drift` and `tests` are CI's `contracts-check` step and `tests` job.
 hooks:
     SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
-    SKIP=tests prek run --all-files --stage pre-push
+    SKIP=tests,contracts-drift prek run --all-files --stage pre-push

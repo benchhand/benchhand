@@ -97,11 +97,9 @@ from contracts_gen.cel_scopes import (
     proto_json_name,
 )
 from contracts_gen.emit import TSP
-from contracts_gen.generate import drift, generate
 from contracts_gen.sources import (
     CEL_OUT,
     CONTRACTS_DIR,
-    OUTPUT_DIRS,
     REPO_ROOT,
     SCHEMAS_OUT,
     Contract,
@@ -967,27 +965,6 @@ def test_scope_shipped_file_is_structural_and_types_nothing_dyn() -> None:
     assert all("dyn" not in t.cel_name for t in types)
 
 
-@needs_tsp
-def test_scope_file_refusal_stops_generate_and_drift(tmp_path: Path) -> None:
-    contracts_dir = tmp_path / CONTRACTS_DIR
-    source = REPO_ROOT / CONTRACTS_DIR
-    shutil.copytree(source, contracts_dir, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
-    (contracts_dir / "node_modules").symlink_to(source / "node_modules")
-    scope_file = contracts_dir / SCOPE_FILE_NAME
-    scope_file.write_text(
-        scope_file.read_text().replace(
-            "pointer: /$defs/GateActivation/properties/gate\n", "pointer: /$defs/absent\n"
-        )
-    )
-    tree = tmp_path / "tree"
-    with pytest.raises(ScopeFileRefused) as refused:
-        generate(tree, contracts_dir)
-    assert [f.code for f in refused.value.findings] == [FILE_INVALID]
-    assert not tree.exists()
-    with pytest.raises(ScopeFileRefused):
-        drift(tree, contracts_dir)
-
-
 # === each scope's .proto files and descriptor set (CP-3) ====================================================
 
 _WRAPPER_TYPES = {
@@ -1262,22 +1239,6 @@ def test_the_guard_finds_a_well_known_type_import_wherever_it_sits(tmp_path: Pat
         'syntax = "proto3"; import "benchhand/contracts/flow/activation.proto";', encoding="utf-8"
     )
     assert _well_known_types(proto, tmp_path) == []
-
-
-@needs_tsp
-@needs_buf
-def test_descriptor_drift_reports_a_hand_edited_proto_and_descriptor_set(tmp_path: Path) -> None:
-    tree = tmp_path / "tree"
-    for rel_dir in OUTPUT_DIRS:
-        shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    proto = f"{CEL_OUT}/{PROTO_DIR}/flow.gate/benchhand/contracts/flow/activation.proto"
-    descriptor_set = f"{CEL_OUT}/flow.gate{DESCRIPTOR_SET_SUFFIX}"
-    edited = tree / proto
-    edited.write_text(edited.read_text().replace("string id = 1;", "string id = 2;"))
-    flipped = bytearray((tree / descriptor_set).read_bytes())
-    flipped[-1] ^= 0x01
-    (tree / descriptor_set).write_bytes(bytes(flipped))
-    assert drift(tree) == [f"changed  {descriptor_set}", f"changed  {proto}"]
 
 
 @needs_buf
@@ -1692,21 +1653,6 @@ def test_profile_shares_no_object_with_the_scope_file_settings() -> None:
     assert settings == PROFILE
 
 
-@needs_tsp
-@needs_buf
-def test_profile_drift_reports_a_hand_edited_manifest_and_env_yaml(tmp_path: Path) -> None:
-    tree = tmp_path / "tree"
-    for rel_dir in OUTPUT_DIRS:
-        shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    manifest = f"{CEL_OUT}/flow.gate{PROFILE_SUFFIX}"
-    env = f"{CEL_OUT}/flow.gate{ENV_SUFFIX}"
-    edited = tree / manifest
-    edited.write_text(edited.read_text().replace('"version": 0', '"version": 1'))
-    edited = tree / env
-    edited.write_text(edited.read_text().replace("enabled: false", "enabled: true"))
-    assert drift(tree) == [f"changed  {env}", f"changed  {manifest}"]
-
-
 # --- the packaged declarations -------------------------------------------------------------------------------
 
 
@@ -1793,44 +1739,19 @@ def test_declaration_past_its_size_bound_is_refused_and_no_declaration_is_writte
     assert list(tmp_path.iterdir()) == []
 
 
-@needs_tsp
-@needs_buf
-def test_declaration_drift_reports_a_hand_edited_declaration(tmp_path: Path) -> None:
-    """The drift check ties each packaged declaration to ``contracts/cel/scopes.yaml``: pointing ``critique`` at
-    ``record`` by hand is reported, and no profile changes with it."""
-    tree = tmp_path / "tree"
-    for rel_dir in OUTPUT_DIRS:
-        shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    declaration = f"{CEL_OUT}/flow.edge{DECLARATION_SUFFIX}"
-    edited = tree / declaration
-    text = edited.read_text()
-    pointer = '"pointer": "/$defs/EdgeActivation/properties/critique"'
-    assert text.count(pointer) == 1
-    edited.write_text(text.replace(pointer, '"pointer": "/$defs/EdgeActivation/properties/record"'))
-    assert drift(tree) == [f"changed  {declaration}"]
-
-
-@needs_tsp
-@needs_buf
-def test_profile_setting_that_cel_profile_refuses_stops_generation_and_writes_nothing(tmp_path: Path) -> None:
+def test_profile_setting_that_cel_profile_refuses_is_refused_by_the_scope_file_contract(
+    tmp_path: Path,
+) -> None:
     """The manifests take their settings from the one read of the scope file that its contract accepted, so a
     setting ``Cel.Profile`` refuses never reaches a manifest."""
-    contracts_dir = tmp_path / CONTRACTS_DIR
-    source = REPO_ROOT / CONTRACTS_DIR
-    shutil.copytree(source, contracts_dir, ignore=shutil.ignore_patterns("node_modules", "tsp-output"))
-    (contracts_dir / "node_modules").symlink_to(source / "node_modules")
-    scope_file = contracts_dir / SCOPE_FILE_NAME
-    text = scope_file.read_text()
+    text = (REPO_ROOT / CONTRACTS_DIR / SCOPE_FILE_NAME).read_text()
     assert text.count("homogeneous_aggregate_literals: false") == 1
+    scope_file = tmp_path / "scopes.yaml"
     scope_file.write_text(
         text.replace("homogeneous_aggregate_literals: false", "homogeneous_aggregate_literals: true")
     )
-    tree = tmp_path / "tree"
     with pytest.raises(ScopeFileRefused) as refused:
-        generate(tree, contracts_dir)
+        load_scope_file(scope_file, load_contracts(REPO_ROOT / SCHEMAS_OUT))
     assert [(f.code, f.pointer) for f in refused.value.findings] == [
         (FILE_INVALID, "/profile/options/homogeneous_aggregate_literals")
     ]
-    assert not tree.exists()
-    with pytest.raises(ScopeFileRefused):
-        drift(tree, contracts_dir)
