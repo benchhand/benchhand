@@ -45,7 +45,13 @@ outright leaves its jobs to the watchdog, which ends each group at the pipe's en
 stay in the temp folder.
 
 Every check that a watchdog still runs, and the signal to its group that follows, holds the job's lock, as does
-every reap of it: a reap can't free the watchdog's id, the number of its group, between the two.
+every reap of it: a reap can't free the watchdog's id, the number of its group, between the two. The exit's mark
+that it ended a job is set under that lock too, with the signal, so a call that sees its watchdog ended by the exit
+sees the mark as well.
+
+A hook that answers once the provider's exit has begun, as one can while ``end_jobs`` runs, sends nothing: the
+provider runtime queues no frame after the exit transition, and the host fails the request with ``provider-exited``
+(spec 010 FR-023). A result read before the exit still gives no fresh PASS after it.
 
 A scratch folder is removed as ``tempfile.TemporaryDirectory`` removes its own: a read-only folder in it, such as one
 copied from a read-only user template, is made writable and the removal tried once more. Each folder is opened from
@@ -124,6 +130,9 @@ which folders it leaves before the provider exits without it."""
 REMOVE_SECONDS = 0.25
 """The last part of ``EXIT_SECONDS``, kept for the removals: the reaps don't wait into it, so a watchdog that isn't
 reaped in time doesn't keep every scratch folder."""
+PROBE_SECONDS = 0.1
+"""The last part of ``EXIT_SECONDS`` that the wait for a pending removal leaves for the check that its folder is gone,
+which is still on the cleanup thread, so the exit's join doesn't end first."""
 SCRATCH_PREFIX = "benchhand-freecad-job-"
 SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
@@ -447,17 +456,21 @@ class _Job:
         self._tail.close()
 
     def kill(self) -> None:
-        """``SIGKILL`` to the job's group at once, at the provider's exit. The descriptors stay for ``stop``. A job
-        whose watchdog already ended, such as one its call has stopped, is left as it ended."""
-        if self._kill_running():
-            self.ended_by_exit = True
+        """``SIGKILL`` to the job's group at once, at the provider's exit, marked as the exit's in the same hold of
+        the lock as the signal. The descriptors stay for ``stop``. A job whose watchdog already ended, such as one
+        its call has stopped, is left as it ended."""
+        self._kill_running(by_exit=True)
 
-    def _kill_running(self) -> bool:
-        """``SIGKILL`` to the job's group while its watchdog still runs, and say whether it did."""
+    def _kill_running(self, *, by_exit: bool = False) -> bool:
+        """``SIGKILL`` to the job's group while its watchdog still runs, and say whether it did. ``by_exit`` marks
+        the job as ended by the exit before the lock is released, so no poll sees the watchdog ended without the
+        mark; ``stop``'s own fallback leaves it unmarked."""
         with self._reaping:
             if self._process.poll() is not None:
                 return False
             _kill_group(self._process.pid)
+            if by_exit:
+                self.ended_by_exit = True
             return True
 
     def reap(self, deadline: float) -> None:
@@ -484,7 +497,13 @@ class _Jobs:
     checks that the provider isn't exiting, launches the job and moves it from pending to running, so the exit's
     snapshot holds each job either as running, which it kills, or as pending, whose start then removes its own folder
     and raises ``RequestCancelled``. ``end_all`` marks the exit before it waits for the lock, so a launch it can't
-    wait for sees the mark and kills its own job at once."""
+    wait for sees the mark and kills its own job at once. A launch still starting the watchdog when the provider
+    exits isn't waited for: the watchdog then ends its group at its pipe's end-of-file, as for a provider killed
+    outright, and the exit names the folder as left.
+
+    A call's finish registers its folder as pending too, while it removes the folder without the lock, and leaves it
+    registered when the removal fails, so the exit names a folder a finished call left. A start that fails drops its
+    registration even when it can't remove its folder, so the exit doesn't name that one."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
@@ -536,12 +555,19 @@ class _Jobs:
         return job
 
     def finish(self, job: _Job) -> None:
-        """Stop ``job`` and remove its scratch folder, before the hook answers (FR-068)."""
+        """Stop ``job`` and remove its scratch folder, before the hook answers (FR-068). The folder is pending
+        before the job leaves the running ones, so the exit's snapshot holds it in one or the other, and stays
+        pending when its removal fails."""
         job.stop()
         with self._lock:
+            settled = self._pending[job.folder] = threading.Event()
             if job in self._running:
                 self._running.remove(job)
-            remove_scratch(job.folder)
+        gone = remove_scratch(job.folder)
+        if gone:
+            with self._lock:
+                self._pending.pop(job.folder, None)
+        settled.set()
 
     def end_all(self) -> None:
         """Kill every running job, remove its scratch folder and refuse later starts (``end_jobs``), all within
@@ -561,12 +587,7 @@ class _Jobs:
             job.kill()
         for job in running:
             job.reap(deadline - REMOVE_SECONDS)
-        left = _remove_until([job.folder for job in running], deadline)
-        left += [
-            folder
-            for folder, settled in pending.items()
-            if not settled.wait(_left(deadline)) or os.path.lexists(folder)
-        ]
+        left = _settle_until([job.folder for job in running], pending, deadline)
         if left:
             print(
                 f"benchhand-freecad: scratch folders left at exit: {', '.join(map(str, left))}",
@@ -577,24 +598,33 @@ class _Jobs:
 _JOBS = _Jobs()
 
 
-def _remove_until(folders: list[Path], deadline: float) -> list[Path]:
-    """Remove ``folders`` in turn, on a thread of its own, none starting at or past ``deadline``
-    (``time.monotonic``), and return those not removed by then. A removal that outlasts the deadline goes on until
-    the provider exits, but its folder is named as left."""
-    removed: list[Path] = []
+def _settle_until(running: list[Path], pending: dict[Path, threading.Event], deadline: float) -> list[Path]:
+    """Remove the folders of ``running`` jobs and wait for the ``pending`` ones' own removals, all on a thread of
+    its own, and return the folders not confirmed gone by ``deadline`` (``time.monotonic``). Every probe of the
+    filesystem is on that thread, so a stalled one holds the exit no longer than ``deadline``: a folder it hasn't
+    confirmed by then is named as left. A running folder is removed unless its turn comes at or past ``deadline``,
+    and a pending one is waited for until ``PROBE_SECONDS`` before it; either is confirmed gone when it no longer exists, so a folder its
+    call's finish removed meanwhile, even one whose finish hasn't yet said so, isn't named."""
+    confirmed: list[Path] = []
 
-    def remove() -> None:
-        for folder in folders:
-            if time.monotonic() >= deadline:
-                return
-            if remove_scratch(folder):
-                removed.append(folder)
+    def settle() -> None:
+        for folder in running:
+            if time.monotonic() < deadline:
+                gone = remove_scratch(folder)
+            else:
+                gone = not os.path.lexists(folder)
+            if gone:
+                confirmed.append(folder)
+        for folder, settled in pending.items():
+            settled.wait(_left(deadline - PROBE_SECONDS))
+            if not os.path.lexists(folder):
+                confirmed.append(folder)
 
-    worker = threading.Thread(target=remove, name="freecad-job-cleanup", daemon=True)
+    worker = threading.Thread(target=settle, name="freecad-job-cleanup", daemon=True)
     worker.start()
     worker.join(_left(deadline))
-    done = set(removed)
-    return [folder for folder in folders if folder not in done]
+    done = set(confirmed)  # the worker may go on, but only appends: a copy of the list is safe
+    return [folder for folder in [*running, *pending] if folder not in done]
 
 
 def _write_spec(folder: Path, hook: str, params: HookParamsBase) -> JobSpec:
