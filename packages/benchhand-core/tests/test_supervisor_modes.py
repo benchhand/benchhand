@@ -344,6 +344,7 @@ class Ended:
         (b"started\n", None),
         (b"error 2 No such file or directory\n", (2, "No such file or directory")),
         (b"", ("the supervisor ended with status 3 before it started program",)),
+        (b"error 0 none\n", ("the supervisor ended with status 3 before it started program",)),
     ],
 )
 def test_a_job_start_report_is_parsed_into_started_or_the_error(
