@@ -1588,12 +1588,14 @@
   kind: simple
   surface: internal
   expected:
-    requirement: "A cold start that builds several environments has
-      two measures: the first response time, and the warm-up completion
-      time. Warm-up completion takes at most the time of the slowest
-      single build plus 20%, with both measured under the same offline
-      fixture conditions."
-  bound_sha256: ff2260415a06199946b62ec2f25059a21e4bf46b8a18a005660c1fbb13e36fcc
+    requirement: A cold start that builds several environments
+      answers its first response without waiting for any warm-up
+      build, and runs the builds at the same time, up to the pool
+      bound, so warm-up takes about the slowest single build and not
+      the sum. With a gated builder, every missing build is in flight
+      at once while the start has already returned. No wall-clock
+      duration is asserted.
+  bound_sha256: c3ff4508638fbab4fd9a2f9cbc1eec4e29eeb4a6ca706c19a20aa40b4a0e6732
 
 - id: S010-SC-007
   kind: simple

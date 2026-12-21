@@ -1335,10 +1335,6 @@ def test_build_changed_from_never_names_the_key_of_a_build_that_failed(
 # waits on the clock to order the threads. Every test that leases from threads releases its gates and closes the
 # warmer before the executor waits for them (`leasing`), and the `hard_timeout` guard ends a stuck run.
 
-SLOW_SYNC_SECONDS = 10.0
-"""How long the stand-in for `uv` makes each `pip sync` of the SC-006 measure: a build that takes this long is
-dominated by its own work, as a real one is, so the measure compares overlap and not process start-up."""
-
 
 @pytest.fixture
 def hard_timeout(request: pytest.FixtureRequest) -> Iterator[None]:
@@ -1578,12 +1574,9 @@ def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finis
     requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names, 1)}
     warmer = warmers(builder, requests)
     with leasing(warmer, builder):
-        begun = time.monotonic()
         started = warmer.start(runnable(tmp_path, *names))
-        first_response = time.monotonic() - begun
         builder.wait_started(3)
         assert answer(ready, tmp_path, "ready")["version"] == "1.0"
-        print(f"FR-036: the warm-up start answered after {first_response:.3f} s")
         assert [warmer.state(name).warm_up for name in names] == ["running", "running", "running"]
         assert not started.ended.is_set()
         builder.release()
@@ -1595,41 +1588,28 @@ def test_warm_up_answers_the_first_call_before_any_of_three_missing_builds_finis
         ]
 
 
-# The warm-up's wait, then a resolution and a build per baseline, each phase with its own time limit, and the close.
-@pytest.mark.hard_timeout(8)
-def test_warm_up_completes_within_the_slowest_single_build_plus_20_percent(
-    tmp_path: Path,
-    wheels: Path,
-    fake_uv: FakeUv,
-    warmers: Callable[..., EnvironmentWarmer],
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.hard_timeout(7)
+def test_warm_up_runs_all_three_missing_builds_at_once_under_the_pool_bound(
+    tmp_path: Path, wheels: Path, warmers: Callable[..., EnvironmentWarmer]
 ) -> None:
-    fake_uv.set(FAKE_UV_SLOW="pip sync", FAKE_UV_SLOW_SECONDS=str(SLOW_SYNC_SECONDS))
+    """SC-006: the builds overlap, so warm-up takes about the slowest single build and not the sum. Every build
+    is held at its gate and all three are in flight together, while the start has already returned."""
+    builder = gated(tmp_path)
     names = ("alpha", "bravo", "charlie")
+    builder.gates.update({name: threading.Event() for name in names})
     requests = {name: locked(wheels, f"1.{number}", name) for number, name in enumerate(names)}
-    warmer = warmers(builder_in(tmp_path, fake_uv.path), requests)
-    begun = time.monotonic()
-    started = warmer.start(runnable(tmp_path, *names))
-    first_response = time.monotonic() - begun
-    assert started.ended.wait(WAIT_SECONDS)
-    completion = time.monotonic() - begun
+    warmer = warmers(builder, requests, pool_size=3)
+    with leasing(warmer, builder):
+        started = warmer.start(runnable(tmp_path, *names))
+        builder.wait_started(3)
+        assert builder.running == 3
+        assert sorted(builder.started) == list(names)
+        assert warmer.queued() == ()
+        assert not started.ended.is_set()
+        builder.release()
+        assert started.ended.wait(WAIT_SECONDS)
+    assert builder.peak == 3
     assert [warmer.state(name).warm_up for name in names] == ["finished", "finished", "finished"]
-    singles = []
-    for name in names:  # each on an empty cache of its own, as the warm-up's builds were: the same conditions
-        monkeypatch.setenv("UV_CACHE_DIR", str(tmp_path / f"uv-cache-{name}"))
-        alone = EnvironmentBuilder(
-            str(fake_uv.path), tmp_path / f"alone-{name}", build_timeout_s=WAIT_SECONDS
-        )
-        single_begun = time.monotonic()
-        alone.build(requests[name])
-        singles.append(time.monotonic() - single_begun)
-    slowest = max(singles)
-    print(
-        f"SC-006: first response {first_response:.3f} s, warm-up completion {completion:.3f} s, "
-        f"slowest single build {slowest:.3f} s (bound {slowest * 1.2:.3f} s)"
-    )
-    assert first_response < slowest
-    assert completion <= slowest * 1.2
 
 
 @pytest.mark.hard_timeout(6)

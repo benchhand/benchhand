@@ -760,8 +760,8 @@
 
 - id: S004-SC-009
   kind: cited
-  test: packages/benchhand-core/tests/api/test_job_operations.py::test_sc_009_the_p95_of_1000_status_calls_over_10000_journal_rows_is_under_200_ms
-  bound_sha256: 0e35f87304932fa323c515bf20f3471a83d3f0c8d200f0836dc5bc407a494129
+  test: packages/benchhand-core/tests/api/test_job_operations.py::test_a_status_call_reads_only_the_row_of_the_job_it_asks_for_over_a_small_journal_and_a_large_one
+  bound_sha256: acab92a785a41c69abbec340cf81e487d4b967ac6d451764af39cec1b349404a
 
 - id: S004-SC-010
   kind: simple

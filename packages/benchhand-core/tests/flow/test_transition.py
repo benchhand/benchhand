@@ -81,12 +81,13 @@ from benchhand_core.flow.transition import (
     transition,
     unapproved_edges,
 )
-from benchhand_core.record.errors import RecordReadError
+from benchhand_core.record.errors import RecordReadError, WorkLimit
 from benchhand_core.record.evidence.built import BundleKind
 from benchhand_core.record.evidence.obligations import required_checks
 from benchhand_core.record.evidence.view import view
 from benchhand_core.record.finding import warning
 from benchhand_core.record.model import Decision, Record, as_json
+from benchhand_core.record.profile import check as profile_check
 from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan, SelectionRefresh
 from benchhand_core.record.store import PROFILE_PART_FILES, decision_from_text, render_new_decision
@@ -1157,20 +1158,28 @@ def _parts_up_to(root: Path, count: int) -> None:
     assert len(list(parts.glob("*/part.yaml"))) == count
 
 
-@pytest.mark.parametrize("count", [PROFILE_PART_FILES.value, PROFILE_PART_FILES.value + 1])
+SMALL_PART_BOUND = (
+    14  # the lamp-arm record holds 11 parts; the real bound of 2,000 is pinned in record/test_work_limits
+)
+
+
+@pytest.mark.parametrize("count", [SMALL_PART_BOUND, SMALL_PART_BOUND + 1])
 def test_the_part_file_bound_refuses_the_edge_out_of_specify(
-    ready: Path, shipped_flow: LoadedFlow, count: int
+    ready: Path, shipped_flow: LoadedFlow, count: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Past spec 005's part-file bound the profile check judges no part and gives one `record.work_limit`, which
     refuses the edge to concept and writes nothing (FR-083); at the bound it reads every part, and the edge isn't
-    refused for it."""
+    refused for it. The bound is a small one, set where the profile check reads it; record/test_work_limits holds
+    the real 2,000."""
+    bound = WorkLimit(PROFILE_PART_FILES.name, SMALL_PART_BOUND, PROFILE_PART_FILES.counted)
+    monkeypatch.setattr(profile_check, "PROFILE_PART_FILES", bound)
     state = _at_specify(ready, shipped_flow)
     _parts_up_to(ready, count)
     before = _project(ready)
 
     result = transition(state)
 
-    if count > PROFILE_PART_FILES.value:
+    if count > SMALL_PART_BOUND:
         _refused_with(result, stage="specify")
         assert result.reason == SPECIFY_REFUSED
         assert [(f.code, f.path, f.subject) for f in result.findings] == [

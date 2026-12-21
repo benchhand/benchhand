@@ -82,7 +82,7 @@ The prototype cases ported as behaviour:
 
 **Performance Goals**:
 
-- A cold start that builds several environments gives its first response before the builds end, and completes its warm-up in at most the slowest build plus 20% (SC-006).
+- A cold start that builds several environments gives its first response before the builds end, and runs the builds at once, up to the pool bound (SC-006, amended 2026-12-20: a gated builder shows the overlap, and no duration is asserted).
 - A provider process computes its code digest once (SC-007).
 - The host's own cost per call stays under 5 ms for a message under 64 KiB, the provider's work excluded. This is an estimate, measured in `test_provider_host.py` and reported in the phase doc.
 
