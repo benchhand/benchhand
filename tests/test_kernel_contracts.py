@@ -1166,6 +1166,28 @@ def _examples_of(schema_id: str) -> list[Any]:
     return copy.deepcopy((schema["$defs"][name] if name else schema)["examples"])
 
 
+@pytest.mark.parametrize(
+    ("name", "access", "mode"),
+    [
+        ("model.build", "write", "sync-or-job"),
+        ("model.export", "write", "sync-or-job"),
+        ("model.measure", "read", "sync"),
+        ("model.section", "read", "sync-or-job"),
+        ("model.mass_props", "read", "sync"),
+        ("model.interference", "read", "sync-or-job"),
+        ("model.inspect", "read", "sync-or-job"),
+        ("model.diff", "read", "sync-or-job"),
+        ("sdk.describe", "read", "sync"),
+    ],
+)
+def test_each_kernel_descriptor_has_its_access_execution_mode_and_flag(
+    name: str, access: str, mode: str
+) -> None:
+    descriptor = _registry_entries()[name]["descriptor"]
+    assert (descriptor["access"], descriptor["execution_mode"]) == (access, mode)
+    assert descriptor.get("flag") == (None if name == "sdk.describe" else "kernel-tools")
+
+
 @pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
 def test_each_tools_example_input_validates_against_its_bundled_input_schema(name: str) -> None:
     entry = _registry_entries()[name]
