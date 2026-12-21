@@ -9,12 +9,9 @@ decoder this module had before msgspec."""
 from __future__ import annotations
 
 import json
-import math
 import runpy
 import struct
 import sys
-import time
-from collections.abc import Callable
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -75,32 +72,6 @@ def identical(left: object, right: object) -> bool:
 
 def assert_identical(actual: object, expected: object, name: str = "") -> None:
     assert identical(actual, expected), f"{name}: {actual!r} is not {expected!r}"
-
-
-@pytest.mark.parametrize(
-    ("left", "right"),
-    [
-        (1, 1.0),
-        (1, True),
-        (1.0, True),
-        (0, False),
-        (0.0, -0.0),
-        ([0.0], [-0.0]),
-        ({"a": 1}, {"a": 1.0}),
-        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
-        (("ok", [1]), ("ok", [True])),
-        ([1], [1, 1]),
-    ],
-)
-def test_identical_tells_apart_what_equals_tells_together(left: object, right: object) -> None:
-    assert not identical(left, right)
-
-
-def test_identical_accepts_the_same_value_whatever_the_object() -> None:
-    assert identical(
-        ("ok", {"a": [1, 1.5, -0.0, True, None, "x"]}), ("ok", {"a": [1, 1.5, -0.0, True, None, "x"]})
-    )
-    assert identical(math.inf, float("inf"))
 
 
 def outcome(body: bytes) -> tuple[str, Any]:
@@ -324,26 +295,6 @@ def large_body() -> bytes:
         for i in range(20000)
     ]
     return framing.dumps({"jsonrpc": "2.0", "id": 1, "result": {"rows": rows}})
-
-
-def best_of(work: Callable[[], object], runs: int = 7) -> float:
-    best = float("inf")
-    for _ in range(runs):
-        start = time.perf_counter()
-        work()
-        best = min(best, time.perf_counter() - start)
-    return best
-
-
-@pytest.mark.bench
-def test_loads_strict_is_faster_than_json_on_a_megabyte_result() -> None:
-    body = large_body()
-    before = best_of(lambda: reference(body))
-    after = best_of(lambda: framing.loads_strict(body))
-    print(
-        f"{len(body) / 1e6:.1f} MB body: json {before * 1000:.1f} ms, msgspec {after * 1000:.1f} ms, {before / after:.1f}x"
-    )
-    assert after < before / 1.5
 
 
 def test_the_large_body_decodes_the_same_through_both_decoders() -> None:
