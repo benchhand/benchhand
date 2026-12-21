@@ -70,13 +70,14 @@ def make_edge(
     """Build an edge as ``main()`` does, from ``argv`` of ``app`` in the current working directory. ``bodies``, when
     given, replace the wiring's body factories for the test, as the edge can't take bodies itself (FR-060)."""
 
-    def make(
+    def make(  # noqa: PLR0913 - the argv, then each part of the host a test may replace
         argv: Sequence[str] = (),
         *,
         app: typer.Typer = cli_app,
         provider: Callable[[], FeatureProvider] = file_provider,
         bodies: Mapping[str, BodyFactory] | None = None,
         registry_folder: Path | None = None,
+        provider_dir: Path | None = None,
     ) -> Edge:
         host = Host(
             cwd=Path.cwd(),
@@ -86,6 +87,7 @@ def make_edge(
             flag_provider=provider,
             registry_folder=REGISTRY_FOLDER if registry_folder is None else registry_folder,
             environ=edge_environ,
+            provider_dirs=() if provider_dir is None else (provider_dir,),
         )
         if bodies is not None:
             monkeypatch.setattr(wiring, "BODIES", MappingProxyType(dict(bodies)))

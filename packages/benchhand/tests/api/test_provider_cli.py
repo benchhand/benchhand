@@ -24,7 +24,6 @@ import subprocess
 import sys
 import sysconfig
 from collections.abc import Iterator
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +42,6 @@ from benchhand_contracts import ProvenanceStamp
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.cel import rules_compile
 from benchhand_core.cel.rules_compile import run_rules_compile
-from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.middleware import (
     CallContext,
     Chain,
@@ -63,7 +61,7 @@ from benchhand_core.middleware.containment import (
 )
 from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
-from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers import ProviderHost
 from benchhand_core.providers import builtin as builtin_package
 from benchhand_core.providers import discovery as discovery_module
 from benchhand_core.providers.environments.builder import (
@@ -76,15 +74,11 @@ from benchhand_core.providers.environments.key import EnvironmentKey
 from benchhand_core.providers.findings import STDERR_LABEL
 from benchhand_core.providers.manifests import MANIFEST_FILE, load_manifest
 from benchhand_core.tools.provider_cli import provider_cli_body
+from provider_world import CLI_RUN, SYNTHETIC, World, manifest_text, world
 from typer.testing import CliRunner
 
-SYNTHETIC = (
-    Path(__file__).resolve().parents[3] / "benchhand-core" / "tests" / "fixtures" / "synthetic_provider.py"
-)
 FLAGS = defined_flags(Path(benchhand.__file__).parent / "flags.yaml")
 DIGEST = "ab" * 32
-CLI_RUN = {"hooks": [{"kind": "cli", "id": "run"}]}
-"""The ``initialize`` reply keys that make the synthetic provider declare ``cli/run``."""
 
 
 @pytest.fixture(autouse=True)
@@ -94,120 +88,6 @@ def private_state(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(name, str(tmp_path / "home" / name.lower()))
     for name in ("BENCHHAND_STATE_DIR", "BENCHHAND_CACHE_DIR", "BENCHHAND_PREBUILT_ENVS"):
         monkeypatch.delenv(name, raising=False)
-
-
-def manifest_text(  # noqa: PLR0913  (each keyword is one line of the manifest)
-    name: str,
-    *,
-    access: str = "read",
-    config: dict[str, Any] | None = None,
-    command: list[str] | None = None,
-    environment: str = 'kind = "system"',
-    resident: bool = False,
-) -> str:
-    """A manifest of one ``cli`` entry, ``probe``, whose provider is the synthetic one run with ``config``."""
-    given = {"log": "/dev/null", "reply": CLI_RUN, **(config or {})}
-    program = command or [sys.executable, str(SYNTHETIC), json.dumps(given)]
-    return "\n".join(
-        [
-            f'name = "{name}"',
-            'version = "1.2.3"',
-            'kinds = ["cli"]',
-            f"command = {json.dumps(program)}",
-            f"resident = {str(resident).lower()}",
-            "",
-            "[protocol]",
-            "min = 1",
-            "max = 1",
-            "",
-            "[[hooks]]",
-            'kind = "cli"',
-            'id = "run"',
-            "",
-            "[[cli]]",
-            'name = "probe"',
-            'summary = "Checks the provider"',
-            f'access = "{access}"',
-            "",
-            "[environment]",
-            environment,
-            "",
-            "[needs]",
-            "freecad = false",
-            "chromium = false",
-            "network = false",
-            "",
-        ]
-    )
-
-
-@dataclass
-class World:
-    """A project, a user folder with a ``benchhand.toml`` that lists each provider, and the host over them."""
-
-    root: Path
-    providers: dict[str, Path]
-
-    @property
-    def project(self) -> Path:
-        return self.root / "project"
-
-    @property
-    def user(self) -> Path:
-        return self.root / "user"
-
-    def roots(self) -> InputRoots:
-        return InputRoots(
-            project=self.project,
-            user_config=self.user,
-            package=(self.root / "builtin",),
-            provider=(self.root / "site",),
-        )
-
-    def host(self, extra: str = "", **options: Any) -> ProviderHost:
-        loaded = load_config(
-            ConfigPaths(
-                user_file=self.user / "benchhand.toml",
-                project_file=self.project / "benchhand.toml",
-                home=self.root / "home",
-            )
-        )
-        return ProviderHost(
-            loaded,
-            project_root=self.project,
-            builtin_root=self.root / "builtin",
-            roots=[self.root / "site"],
-            input_roots=self.roots(),
-            **options,
-        )
-
-    def context(self, call_id: str = "call-1", surface: Surface = Surface.cli) -> CallContext:
-        roots = self.roots()
-        return CallContext(
-            project_root=roots.project,
-            session_id="session",
-            call_id=call_id,
-            benchhand_version="0.0.0",
-            surface=surface,
-            user_config_root=roots.user_config,
-            package_roots=roots.package,
-            provider_roots=roots.provider,
-        )
-
-
-def world(root: Path, manifests: dict[str, str], settings: str = "") -> World:
-    """The providers ``manifests`` (by name) listed by the user's ``benchhand.toml``, whose ``[providers]`` table
-    also holds the lines of ``settings``."""
-    for folder in ("project", "builtin", "site", "user"):
-        (root / folder).mkdir(exist_ok=True)
-    paths: dict[str, Path] = {}
-    for name, text in manifests.items():
-        (root / "user" / name).mkdir(parents=True, exist_ok=True)
-        paths[name] = root / "user" / name / "benchhand-provider.toml"
-        paths[name].write_text(text)
-    listing = json.dumps([f"{name}/benchhand-provider.toml" for name in manifests])
-    (root / "user" / "benchhand.toml").write_text(f"[providers]\n{settings}\nmanifests = {listing}\n")
-    return World(root, paths)
 
 
 def tool_chain(host: ProviderHost, cache: Path) -> Any:
@@ -1199,6 +1079,7 @@ def test_mount_a_provider_named_doctor_is_never_mounted_so_doctor_probe_is_a_usa
     code, out, err = cli(["doctor", "probe", "--json"], capsys)
     assert code == 2
     assert err.startswith("Usage: benchhand doctor"), err
+    assert "unexpected extra argument" in err.lower(), err
     assert out == ""
     assert attempts == []
     assert chain_calls == []
