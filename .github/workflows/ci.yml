@@ -46,8 +46,8 @@ permissions:
 # PRs labelled `e2e`. Add a step only when it catches a failure that matters.
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
-# the `test-shard` matrix, and `lint` (one step per check) runs before them, in the fast stage. A pull request gets an answer fast and
-# leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz corpus replay only, and
+# the `test-shard` matrix, and `lint` (one step per check) runs beside them, in the fast stage. A pull request gets an answer fast and
+# leaves the slower jobs to the queue (bead bhn-3ea2p): three shards without the `heavy` tests, the fuzz corpus replay only, and
 # no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels`
 # before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
@@ -617,8 +617,8 @@ jobs:
         run: just lint-workflows-online
 
   # The fast stage (ci-workflows v1.6.0, docs/ci-gate.md#stages): `lint`, `wheels` and `shards`, each a few minutes.
-  # The slow jobs (the shards, `fuzz` and `provider-conformance`) need its `pass` verdict, so a
-  # fast failure stops the run before they take a runner. It ignores a draft, so the jobs still run on one.
+  # Only `provider-conformance` needs its `pass` verdict, so a fast failure stops it before it takes a runner; the
+  # shards and `fuzz` start beside `lint`. It ignores a draft, so the jobs still run on one.
   fast-gate:
     if: ${{ always() }}
     needs: [changes, lint, wheels, shards]

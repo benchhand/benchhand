@@ -24,7 +24,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 
 - **No selection by package.** A pull request runs the whole default suite minus the `heavy` tests. A selection by changed package saved under 3% of the recorded seconds once those tests were out, and it risked skipping a test that reads a file outside its package (documentation, specs, manifests).
 - **Heavy tests.** A test of 1 s or more is off pull requests unless it has a one-line `PR-justified:` reason that names the contract it guards and why the nightly run is too late. `tests/heavy-tests.txt` lists the tests a pull request leaves out, one entry per line with its reason, and `tools/pytest_env` marks them `heavy` at collection, so moving a test between tiers edits no test file. Each entry waits for a verdict in this order: is the test needed at all, can it be made faster, then which tier. An entry that no verdict keeps has 48 hours.
-- **Shards.** A pull request deals its tests over three shards by recorded seconds (`tests/.test_durations`). Every other run uses six.
+- **Shards.** A pull request without the heavy tier deals its tests over three shards by recorded seconds (`tests/.test_durations`). Every other run, a `ci:heavy` pull request included, uses six.
 
 ## Rules
 

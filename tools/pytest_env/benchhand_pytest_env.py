@@ -9,6 +9,7 @@ pyright resolve the tests' `from conftest import ...` to it."""
 from __future__ import annotations
 
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -32,8 +33,23 @@ HEAVY_LIST = Path(__file__).resolve().parents[2] / "tests" / "heavy-tests.txt"
 def _heavy_entries() -> frozenset[str]:
     if not HEAVY_LIST.exists():
         return frozenset()
-    lines = (line.split("#", 1)[0].strip() for line in HEAVY_LIST.read_text(encoding="utf-8").splitlines())
-    return frozenset(line for line in lines if line)
+    entries = set()
+    for line in HEAVY_LIST.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#"):
+            continue
+        # The reason follows whitespace and `#`; a `#` inside a node id (a parameter) has no whitespace before it.
+        entry = re.split(r"\s+#", line, maxsplit=1)[0].strip()
+        if entry:
+            entries.add(entry)
+    return frozenset(entries)
+
+
+def is_heavy(node: str, entries: frozenset[str]) -> bool:
+    """Whether `node` or an enclosing function, class or file is an entry."""
+    # The node id without its parameters (which may hold `::`), then each enclosing prefix (class, file).
+    stripped = node.split("[", 1)[0].split("::")
+    candidates = {node} | {"::".join(stripped[: i + 1]) for i in range(len(stripped))}
+    return bool(candidates & entries)
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
@@ -42,10 +58,5 @@ def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
         return
     heavy = pytest.mark.heavy
     for item in items:
-        node = item.nodeid
-        parts = node.split("::")
-        # The node id without its parameters, then each enclosing prefix (class, file).
-        stripped = [parts[0], *parts[1:-1], parts[-1].split("[", 1)[0]]
-        candidates = {node} | {"::".join(stripped[: i + 1]) for i in range(len(stripped))}
-        if candidates & entries:
+        if is_heavy(item.nodeid, entries):
             item.add_marker(heavy)

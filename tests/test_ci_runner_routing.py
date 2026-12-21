@@ -216,16 +216,16 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
 
 
 @pytest.mark.parametrize(
-    ("heavy", "event", "mode", "recipes"),
+    ("heavy", "event", "mode_and_splits", "recipes"),
     [
-        ("true", "pull_request", "pr", ["test-shard 3 6", "test-fuzz"]),
-        ("false", "pull_request", "pr", ["test-shard-pr 3 6", "test-fuzz-replay"]),
-        ("false", "pull_request", "full", ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
-        ("false", "merge_group", "full", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
+        ("true", "pull_request", ("pr", "6"), ["test-shard 3 6", "test-fuzz"]),
+        ("false", "pull_request", ("pr", "3"), ["test-shard-pr 3 3", "test-fuzz-replay"]),
+        ("false", "pull_request", ("full", "6"), ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
+        ("false", "merge_group", ("full", "6"), ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
     ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
-    tmp_path: Path, heavy: str, event: str, mode: str, recipes: list[str]
+    tmp_path: Path, heavy: str, event: str, mode_and_splits: tuple[str, str], recipes: list[str]
 ) -> None:
     shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
@@ -235,6 +235,7 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
     just = bin_dir / "just"
     just.write_text('#!/bin/sh\necho "$*" >> "$JUST_LOG"\n', encoding="utf-8")
     just.chmod(0o755)
+    mode, splits = mode_and_splits
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
@@ -243,7 +244,7 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         "MODE": mode,
         "EVENT": event,
         "GROUP": "3",
-        "SPLITS": "6",
+        "SPLITS": splits,
     }
     for step in (shard, fuzz):
         subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
