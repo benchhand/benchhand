@@ -343,22 +343,24 @@ class Edge:
     call of a tool in ``PROVIDER_AUTHORITY``, so ``rules compile`` can stamp a registered policy provider's manifest
     and lists outside a project too, and the same discovery decides its policy folders (spec 009, FR-043, FR-058)."""
 
-    def provider_roots(self, tool: str | None = None) -> tuple[Path, ...]:
+    def provider_roots(self, tool: str | None = None, surface: Surface = Surface.cli) -> tuple[Path, ...]:
         """The folders of the ``provider`` root of a call of ``tool``: the provider package folders the run's host
         discovered and verified (``ProviderHost.input_roots``), the folders its files are placed under. Outside a
-        project, which has no host, those of ``discovered`` for a tool in ``PROVIDER_AUTHORITY``, and none for any
-        other: such a call reads no provider manifest. Asking runs the discovery, which starts nothing (spec 010,
-        FR-074)."""
+        project, which has no host, those of ``discovered`` for a tool in ``PROVIDER_AUTHORITY`` that ``surface``
+        offers, and none for any other: such a call reads no provider manifest, and an admin tool asked on ``debug``
+        is refused before any discovery runs. Asking runs the discovery, which starts nothing (spec 010, FR-074)."""
         if self.providers is not None:
             return self.providers.input_roots.provider
         if tool not in PROVIDER_AUTHORITY or self.discovered is None:
+            return ()
+        if tool not in self.registry.view(surface):
             return ()
         return self.discovered().packages
 
     def context(self, surface: Surface = Surface.cli, tool: str | None = None) -> CallContext:
         """The context of one call of ``tool`` from this run, with its own call id, on ``surface``: ``cli`` for a
         command, and ``debug`` for ``debug call``, which calls as an MCP client does. ``tool`` decides the
-        ``provider`` root outside a project (``provider_roots``)."""
+        ``provider`` root outside a project, with ``surface`` (``provider_roots``)."""
         return CallContext(
             project_root=self.project_root,
             session_id=self.session_id,
@@ -367,7 +369,7 @@ class Edge:
             surface=surface,
             user_config_root=self.user_config_root,
             package_roots=self.package_roots,
-            provider_roots=self.provider_roots(tool),
+            provider_roots=self.provider_roots(tool, surface),
             state_dir=self.state_dir,
         )
 

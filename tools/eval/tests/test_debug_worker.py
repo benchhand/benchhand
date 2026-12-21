@@ -10,11 +10,13 @@ from __future__ import annotations
 
 import gc
 import importlib.util
+import json
 import weakref
 from pathlib import Path
 from types import ModuleType
 
 import pytest
+from benchhand_core.providers import discovery
 
 WORKER_FILE = Path(__file__).parents[1] / "release_eval" / "debug_worker.py"
 
@@ -75,3 +77,44 @@ def test_a_project_served_again_keeps_its_edge_and_is_dropped_last(
     serve(worker, edges, projects[8:10], user_config)
     assert list(edges) == [*projects[3:8], projects[0], *projects[8:10]]
     assert projects[0] in edges and projects[1] not in edges
+
+
+def test_an_admin_tool_on_the_default_debug_surface_is_refused_before_any_provider_manifest_is_read(
+    worker: ModuleType, projects: list[Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Outside a project the worker serves ``rules.compile`` on its default ``debug`` surface, which offers no admin
+    tool. Dispatch refuses it, so its body never runs and could report no read: the call opens no provider manifest,
+    not even one the user's settings list outside every root of the call (spec 010, FR-074)."""
+    user_config = tmp_path / "user-config"
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "benchhand-provider.toml").write_text(
+        'name = "acme-policy"\nversion = "1.0.0"\nkinds = ["policy"]\ncommand = ["python", "provider.py"]\n'
+        '[protocol]\nmin = 1\nmax = 1\n[[hooks]]\nkind = "policy"\nid = "evaluate"\n'
+        '[environment]\nkind = "system"\n[needs]\nfreecad = false\nchromium = false\nnetwork = false\n'
+    )
+    (user_config / "providers").mkdir(parents=True)
+    (user_config / "providers" / "acme").symlink_to(elsewhere)
+    (user_config / "benchhand.toml").write_text(
+        '[providers]\nmanifests = ["providers/acme/benchhand-provider.toml"]\n'
+    )
+    reads: list[Path] = []
+    real_read = discovery.read_manifest
+
+    def recorded(path: Path) -> object:
+        reads.append(path)
+        return real_read(path)
+
+    monkeypatch.setattr(discovery, "read_manifest", recorded)
+    request = {
+        "op": "call",
+        "project": str(projects[0]),
+        "tool": "rules.compile",
+        "arguments": json.dumps({"root": str(projects[0])}),
+    }
+
+    reply = worker._reply(request, {}, user_config, worker._cel_host())
+
+    envelope = reply["envelope"]
+    assert [finding["code"] for finding in envelope["findings"]] == ["chain.dispatch.admin_refused"]
+    assert reads == []
