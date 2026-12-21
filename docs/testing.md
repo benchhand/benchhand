@@ -11,6 +11,7 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 | API | One public surface end to end in-process: an MCP tool call through the server, or a provider through the protocol host with a fake provider | `packages/*/tests/api/` | Every PR, and nightly on `main` |
 | Wheel | A built wheel installs in a fresh venv and runs outside the checkout | `packages/*/tests/`, marked `wheel` | Every CI run except a pull request (the merge queue, nightly, dispatch, release candidates), and a pull request that changes packaging files (a `pyproject.toml` or `packages/*/hatch_build.py`), as its own job (`just test-wheel`); the default `pytest` run skips them |
 | Kernel | A kernel provider's own suite, with its real kernel: `providers/kernel/tests/kernel/` for CadQuery and build123d, `providers/kernel/tests/standalone/` for build123d and benchhand-sdk alone | `providers/kernel/tests/` | In CI's heavy tier (docs/tooling.md): the `provider-conformance` job, nightly, on demand, on PRs labelled `ci:heavy` and in every release candidate's run, each in its environment built from its lock (`just kernel-test cadquery\|build123d\|standalone`) |
+| Benchmark | Fixed small inputs on the public APIs, measured by CodSpeed and never asserting a time | `tests/benchmarks/` | Report only, in `codspeed.yml`: on a push to `main`, on every PR, nightly and on demand. The default `pytest` run collects none of them |
 | End to end | The lamp-arm project from GROUND to RELEASE through MCP, with real kernels and FreeCAD | `tests/e2e/` | Planned, not yet built: nightly on `main`, and on PRs labelled `e2e` |
 
 ## Rules
@@ -21,3 +22,13 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 - Prefer one API test that drives a real path over several unit tests that each mock a neighbour.
 - A test that needs FreeCAD, a CAD kernel or Chromium belongs with the end-to-end tests, unless it's a provider's own conformance test.
 - Keep the PR run fast: one environment sync per job, the tests split across parallel shards, and no matrix unless a check really needs another OS.
+
+## CodSpeed benchmarks
+
+`tests/benchmarks/` holds the benchmarks that [CodSpeed](https://codspeed.io) measures. They record how the code performs and never fail on a time. The `codspeed.yml` workflow uploads them and CodSpeed compares each pull request with `main`. The check is report only: no ruleset or `ci-gate` job needs it.
+
+- **Simulation set.** `tests/benchmarks/test_bench_*.py` runs on CodSpeed's instruction-counting simulation, on x64 and arm64: flow transitions and next actions, the record read and validation, the assembly walk, the impact comparison, the storage seal, CEL checks and evaluation, the middleware chain and contract validation. Each benchmark calls a public entry point on a small fixed input. Setup happens in fixtures, outside the measured call.
+- **Wall-time set.** `tests/benchmarks/walltime/` runs on CodSpeed's macro runners (Gen 1 arm64 and Gen 2 x64): a provider round trip through the echo provider, and a part built and exported to STEP with CadQuery, build123d and FreeCAD. No kernel is in `uv.lock`, and FreeCAD can't be installed from PyPI, so each of those benchmarks skips where its library isn't importable. Run one with its kernel through `uv run --with cadquery pytest tests/benchmarks/walltime --codspeed`, or `--with build123d==0.13.0 --with cadquery-ocp-novtk==8.0.1.1.0`.
+- **Not in the normal run.** The folder's `conftest.py` collects nothing unless pytest gets `--codspeed`, so `uv run pytest` sees the same tests as before. Run the simulation set with `uv run pytest tests/benchmarks --ignore=tests/benchmarks/walltime --codspeed`.
+- **Names.** A benchmark takes the `bench_arch` fixture, so its name carries the architecture that ran it. CodSpeed then doesn't flag one benchmark that two architectures ran.
+- **Wall-time budgets.** The `bench` marker (`just bench`) still holds the plan's wall-time budgets, which assert a time on a quiet machine. A CodSpeed benchmark replaces such a check only where CodSpeed's comparison is the better guard.
