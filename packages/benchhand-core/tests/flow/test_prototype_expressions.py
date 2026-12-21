@@ -68,17 +68,24 @@ def _celcheck(celcheck: Path, scope: str, expression: str) -> tuple[int, list[di
 type HoldsOn = Callable[[ScopeSlot, str, dict[str, Any]], bool]
 
 
-@pytest.fixture
+@pytest.fixture(scope="module")
 def holds_on(host: CelHost, celcheck: Path) -> HoldsOn:
     """Whether an expression holds on an activation. The compile tool accepts it verbatim first (`celcheck check`,
     the tool CI and an author run), then the host checks it in the slot's scope and evaluates it: the evaluation
-    gives a bool and no UNKNOWN."""
+    gives a bool and no UNKNOWN. The tool's verdict and the host's program depend on the expression and its slot
+    alone, so each pair is checked once and evaluated on every activation."""
+    programs: dict[tuple[ScopeSlot, str], Any] = {}
+
+    def program_of(slot: ScopeSlot, expression: str) -> Any:
+        if (slot, expression) not in programs:
+            assert _celcheck(celcheck, SCOPES[slot], expression) == (0, [])
+            checked = host.check(slot, expression)
+            assert checked.program is not None, [issue.message for issue in checked.issues]
+            programs[slot, expression] = host.program(checked.program.scope, checked.program)
+        return programs[slot, expression]
 
     def holds_on(slot: ScopeSlot, expression: str, activation: dict[str, Any]) -> bool:
-        assert _celcheck(celcheck, SCOPES[slot], expression) == (0, [])
-        checked = host.check(slot, expression)
-        assert checked.program is not None, [issue.message for issue in checked.issues]
-        evaluation = host.eval(host.program(checked.program.scope, checked.program), activation)
+        evaluation = host.eval(program_of(slot, expression), activation)
         assert evaluation.unknown is None, evaluation.unknown
         assert isinstance(evaluation.value, bool), evaluation.value
         return evaluation.value
@@ -339,10 +346,10 @@ STAGES += ("bom", "analysis", "critique", "reconcile", "design_freeze", "release
 STAGE_ORDER = {"entries": {name: index for index, name in enumerate(STAGES)}}
 
 
-def _prototype_fidelity(celcheck: Path, tmp_path: Path) -> tuple[CelHost, Any]:
-    """The fixture's fidelity list, compiled by the tool as a provider's list and loaded by the host."""
-    root, file = tmp_path / "fidelity", RULE_FILES[RuleListKind.fidelity]
-    root.mkdir()
+@pytest.fixture(scope="module")
+def prototype_fidelity(celcheck: Path, tmp_path_factory: pytest.TempPathFactory) -> tuple[CelHost, Any]:
+    """The fixture's fidelity list, compiled by the tool as a provider's list and loaded by the host, once."""
+    root, file = tmp_path_factory.mktemp("fidelity"), RULE_FILES[RuleListKind.fidelity]
     (root / file).write_bytes((PROTOTYPE_FLOW / file).read_bytes())
     manifest = Path(str(PACKAGED_PROFILES)) / "rule_list.fidelity.profile.json"
     done = subprocess.run(  # noqa: S603
@@ -373,11 +380,11 @@ def _prototype_fidelity(celcheck: Path, tmp_path: Path) -> tuple[CelHost, Any]:
     ],
 )
 def test_the_prototype_fidelity_list_gives_the_value_of_each_output(
-    celcheck: Path, tmp_path: Path, stage: str, fidelity: str
+    prototype_fidelity: tuple[CelHost, Any], stage: str, fidelity: str
 ) -> None:
     # F1 at layout, F2 at parts, F3 from detail on, and the final F0: each output, as the evaluated value. A list
     # that gave "none" for any stage, as a fall-through list's no-match value, would give another value here.
-    host, loaded = _prototype_fidelity(celcheck, tmp_path)
+    host, loaded = prototype_fidelity
     result = evaluate_rule_list(host, loaded, {"stage": stage, "stage_order": STAGE_ORDER})
     assert (result.value, result.unknown) == (fidelity, None)
 

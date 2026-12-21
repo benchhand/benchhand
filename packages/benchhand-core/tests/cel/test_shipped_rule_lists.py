@@ -724,20 +724,27 @@ def _recompile(folder: Path) -> subprocess.CompletedProcess[str]:
     return _just("cel-bundles-recompile", folder)
 
 
-@pytest.fixture
-def copied(tmp_path: Path) -> Path:
-    folder = tmp_path / "data"
-    folder.mkdir()
+@pytest.fixture(scope="module")
+def pristine_bundles(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The shipped lists and bundles in a folder of the module, which both the bundle check and the recompile
+    accept: that control runs once, and each test edits its own copy."""
+    _need_just_and_go()
+    folder = tmp_path_factory.mktemp("pristine")
     for stem in STEMS.values():
         for suffix in (".celpolicy", ".celbundle.json"):
             shutil.copy(DATA / f"{stem}{suffix}", folder / f"{stem}{suffix}")
+    assert _check_bundles(folder).returncode == 0
+    assert _recompile(folder).returncode == 0
     return folder
+
+
+@pytest.fixture
+def copied(pristine_bundles: Path, tmp_path: Path) -> Path:
+    return Path(shutil.copytree(pristine_bundles, tmp_path / "data"))
 
 
 @pytest.mark.parametrize("stem", STEMS.values())
 def test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check(copied: Path, stem: str) -> None:
-    _need_just_and_go()
-    assert _check_bundles(copied).returncode == 0
     path = copied / f"{stem}.celpolicy"
     path.write_text(path.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
     ran = _check_bundles(copied)
@@ -753,8 +760,6 @@ def test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check(
 ) -> None:
     # FR-021, FR-041: CI compiles each list with the pinned tool and requires the committed bundle to match byte for
     # byte. A bundle `verify` would still accept (same content, other bytes) differs from the compile.
-    _need_just_and_go()
-    assert _recompile(copied).returncode == 0
     bundle = copied / f"{stem}.celbundle.json"
     bundle.write_bytes(bundle.read_bytes() + b"\n")
     ran = _recompile(copied)
