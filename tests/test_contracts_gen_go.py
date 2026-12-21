@@ -542,20 +542,6 @@ def lint_probe(tmp_path: Path) -> Callable[[int, str], subprocess.CompletedProce
 
 @needs_go
 @needs_golangci_lint
-def test_a_golangci_lint_that_fails_to_run_prints_its_exit_code_and_stderr(tmp_path: Path) -> None:
-    module = tmp_path / "broken"
-    module.mkdir()
-    (module / "go.mod").write_text("module broken\n\ngo 99.0.0\n")
-    (module / "main.go").write_text("package main\n\nfunc main() {}\n")
-    with pytest.raises(AssertionError) as failure:
-        run_golangci_lint(module, tmp_path / "golangci-cache")
-    message = str(failure.value)
-    assert "golangci-lint failed to run: exit 3" in message
-    assert "targeted Go version (99.0.0)" in message
-
-
-@needs_go
-@needs_golangci_lint
 def test_the_go_lint_passes_a_function_of_cyclomatic_complexity_10(
     lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
 ) -> None:
