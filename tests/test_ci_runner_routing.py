@@ -51,18 +51,24 @@ def plan_step() -> dict[str, Any]:
     return next(s for s in JOBS["changes"]["steps"] if s.get("id") == "plan")
 
 
-def merge_commit(tmp_path: Path, changed: tuple[str, ...]) -> Path:
-    """A repository whose HEAD is a merge commit that changes `changed` against its first parent, as a pull
-    request's checkout is."""
+def merge_commit(tmp_path: Path, changed: tuple[str, ...], renamed: tuple[tuple[str, str], ...] = ()) -> Path:
+    """A repository whose HEAD is a merge commit that changes `changed` and renames each (old, new) pair of
+    `renamed` against its first parent, as a pull request's checkout is."""
     repo = tmp_path / "checkout"
     repo.mkdir(exist_ok=True)
     git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-C", str(repo)]
     subprocess.run([*git, "init", "-q", "-b", "main"], check=True)
     (repo / "README.md").write_text("base\n", encoding="utf-8")
+    for old, _ in renamed:
+        (repo / old).parent.mkdir(parents=True, exist_ok=True)
+        (repo / old).write_text("a file that a rename moves\n", encoding="utf-8")
     subprocess.run([*git, "add", "-A"], check=True)
     subprocess.run([*git, "commit", "-q", "-m", "base"], check=True)
     subprocess.run([*git, "checkout", "-q", "-b", "pr"], check=True)
-    for name in changed or ("docs/note.md",):
+    for old, new in renamed:
+        (repo / new).parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run([*git, "mv", old, new], check=True)
+    for name in changed or (() if renamed else ("docs/note.md",)):
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text("changed\n", encoding="utf-8")
     subprocess.run([*git, "add", "-A"], check=True)
@@ -73,10 +79,15 @@ def merge_commit(tmp_path: Path, changed: tuple[str, ...]) -> Path:
 
 
 def run_plan_step(
-    tmp_path: Path, event: str, heavy: str, changed: tuple[str, ...] = ()
+    tmp_path: Path,
+    event: str,
+    heavy: str,
+    changed: tuple[str, ...] = (),
+    renamed: tuple[tuple[str, str], ...] = (),
 ) -> tuple[subprocess.CompletedProcess[str], Path]:
     """Run the `changes` plan step the way a runner does for `event`, with the shared plan's `heavy` output.
-    A pull request's checkout is the merge commit of `changed` into the base."""
+    A pull request's checkout is the merge commit of `changed` and `renamed` into the base; no other event has a
+    checkout, so it runs in an empty directory."""
     step = plan_step()
     output = tmp_path / f"github-output-{event}-{heavy or 'empty'}"
     output.write_text("", encoding="utf-8")
@@ -90,10 +101,15 @@ def run_plan_step(
         "GITHUB_OUTPUT": str(output),
         "RUNNER_TEMP": str(tmp_path),
     }
+    if event == "pull_request":
+        cwd = merge_commit(tmp_path, changed, renamed)
+    else:
+        cwd = tmp_path / f"empty-{event}"
+        cwd.mkdir(exist_ok=True)
     completed = subprocess.run(
         ["bash", "-euo", "pipefail", "-c", step["run"]],
         env=env,
-        cwd=merge_commit(tmp_path, changed),
+        cwd=cwd,
         capture_output=True,
         text=True,
         check=False,
@@ -102,10 +118,14 @@ def run_plan_step(
 
 
 def run_plan(
-    tmp_path: Path, event: str, heavy: str = "false", changed: tuple[str, ...] = ()
+    tmp_path: Path,
+    event: str,
+    heavy: str = "false",
+    changed: tuple[str, ...] = (),
+    renamed: tuple[tuple[str, str], ...] = (),
 ) -> dict[str, str]:
     """Run the `changes` plan step and return its step outputs."""
-    completed, output = run_plan_step(tmp_path, event, heavy, changed)
+    completed, output = run_plan_step(tmp_path, event, heavy, changed, renamed)
     assert completed.returncode == 0, completed.stdout + completed.stderr
     return dict(line.split("=", 1) for line in output.read_text(encoding="utf-8").splitlines())
 
@@ -148,6 +168,7 @@ def test_the_plan_leaves_the_full_only_jobs_out_of_a_pull_request_and_the_heavy_
         (("docs/a.md",), False),
         (("packages/benchhand-core/src/benchhand_core/pyproject.toml",), False),
         (("packages/benchhand-core/src/benchhand_core/hatch_build.py",), False),
+        (("packages/café/pyproject.toml",), True),
         (("uv.lock",), False),
         (("tests/pyproject.toml.md",), False),
     ],
@@ -160,6 +181,23 @@ def test_a_pull_request_plans_wheels_only_when_it_changes_a_packaging_file(
     assert plan["wheels"] is wheels
     # `shards` stays out of a pull request whatever it changes.
     assert plan["shards"] is False
+
+
+@pytest.mark.parametrize(
+    ("renamed", "wheels"),
+    [
+        # A rename away from a configured build hook or pyproject.toml breaks the wheel build: the old path counts.
+        (("packages/benchhand-sdk/hatch_build.py", "packages/benchhand-sdk/build.py"), True),
+        (("packages/benchhand-core/pyproject.toml", "packages/benchhand-core/pyproject.old"), True),
+        (("docs/a.md", "docs/b.md"), False),
+    ],
+)
+def test_a_pull_request_that_renames_a_packaging_file_plans_wheels(
+    tmp_path: Path, renamed: tuple[str, str], wheels: bool
+) -> None:
+    plan = json.loads(run_plan(tmp_path, "pull_request", renamed=(renamed,))["plan"])
+
+    assert plan["wheels"] is wheels
 
 
 @pytest.mark.parametrize("event", ["merge_group", "schedule", "workflow_dispatch"])

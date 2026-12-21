@@ -157,13 +157,15 @@ jobs:
           HEAVY_REASON: ${{ needs.tier.outputs.heavy-reason }}
         run: |
           set -euo pipefail
-          # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (bead bhn-ci, #674).
+          # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
           if [ "$EVENT" = pull_request ]; then
             full=false
             wheels=false
-            git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
-            if grep -Eq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
-            echo "wheels on this pull request: $wheels ($(wc -l < "$RUNNER_TEMP/changed.txt") changed files)"
+            # NUL-separated, so git doesn't quote a path with non-ASCII characters; `--no-renames` lists the old path of
+            # a rename too, so renaming a build hook away from its configured name still plans `wheels`.
+            git diff --name-only --no-renames -z HEAD^1 HEAD > "$RUNNER_TEMP/changed.txt"
+            if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
+            echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
           else
             full=true
             wheels=true
@@ -478,7 +480,7 @@ jobs:
 
   # The shards together must run exactly the tests a full run collects. pytest-split deals out whatever it
   # collects, so a bad split would drop a test without failing any shard. Collection only: no tests run, and
-  # the job runs beside the shards, so it adds nothing to the run time. Like `wheels`, it runs outside pull requests
+  # the job runs beside the shards, so it adds nothing to the run time. Like `shards`, it runs outside pull requests
   # only, on ubuntu-latest.
   # Stays local, like `wheels` and `provider-conformance`: each runs repository recipes no shared block covers.
   shards:
