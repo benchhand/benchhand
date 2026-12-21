@@ -23,8 +23,10 @@ import yaml
 from benchhand.cli import main
 from benchhand.cli.edge import APP_NAME, CONFIG_FILE, Edge
 from benchhand_core.middleware import findings as codes
+from benchhand_core.providers import builtin as builtin_providers
 from benchhand_core.record.migrate import MigrationStatus, migrate
 from platformdirs import user_config_path
+from provider_world import manifest_text
 
 MakeEdge = Callable[..., Edge]
 
@@ -240,33 +242,187 @@ FEA_OFF_PROFILE = {
 }
 
 
+def _manifests(tmp_path: Path, user_config_dir: Path, version: str = "1.2.3") -> tuple[Path, Path]:
+    """Two provider manifests: ``installed`` in the edge's site folder, a package a test registers as a distribution
+    to put it under the ``provider`` root, and ``listed`` beside the user's file, which its ``benchhand.toml`` lists
+    by a relative path."""
+    installed = tmp_path / "site" / "installed" / "benchhand-provider.toml"
+    listed = user_config_dir / "listed" / "benchhand-provider.toml"
+    for file in (installed, listed):
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(manifest_text(file.parent.name).replace('"1.2.3"', f'"{version}"'), encoding="utf-8")
+    return installed, listed
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
 def test_doctor_stamp_inputs(
     tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """FR-058: the stamp lists ``benchhand.toml`` under ``user-config`` and, in a project call, the project's
-    ``design/product.yaml`` (which holds the profile that gates FEA) under the project root, each with the digest of
-    the bytes read. The FEA check read the same product: its profile turns FEA off."""
-    user = b"[chain]\nmax_arguments_depth = 10\n"
+    ``design/product.yaml`` (which holds the profile that gates FEA) under the project root, and each provider
+    manifest the provider checks read under the root the host places it in (an installed one under ``provider``),
+    each with the digest of the bytes read. The FEA check read the same product: its profile turns FEA off."""
+    installed, listed = _manifests(tmp_path, user_config_dir)
+    # only a provider package that a distribution of the site registers is under the ``provider`` root (FR-046): a
+    # manifest merely pinned by an absolute path in the site folder lies under no root
+    info = tmp_path / "site" / "installed_dist-1.0.dist-info"
+    info.mkdir()
+    (info / "METADATA").write_text("Metadata-Version: 2.1\nName: installed-dist\nVersion: 1.0\n")
+    (info / "entry_points.txt").write_text("[benchhand.providers]\ninstalled-dist = installed:main\n")
+    (info / "RECORD").write_text("installed/__init__.py,,\ninstalled/benchhand-provider.toml,,\n")
+    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    user = (
+        b'[chain]\nmax_arguments_depth = 10\n\n[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
     (user_config_dir / CONFIG_FILE).write_bytes(user)
     project = _project(tmp_path / "project", FEA_OFF_PROFILE)
     product = (project / "design" / "product.yaml").read_bytes()
+    # the built-in freecad provider ships with the package, so its manifest is a provider check's input as well
+    shipped = (Path(builtin_providers.__file__).parent / "freecad" / "benchhand-provider.toml").read_bytes()
     monkeypatch.chdir(project)
 
-    envelope = make_edge(["doctor"]).call("env.doctor", b"{}")
+    edge = make_edge(["doctor"], provider_dir=tmp_path / "site")
+    envelope = edge.call("env.doctor", b"{}")
+    assert edge.providers is not None
+    edge.providers.close()
     stamped = envelope.provenance
     assert stamped is not None
     assert [item.model_dump(mode="json", exclude_none=True) for item in stamped.inputs] == [
-        {"path": "design/product.yaml", "sha256": hashlib.sha256(product).hexdigest()},
-        {"root": "user-config", "path": CONFIG_FILE, "sha256": hashlib.sha256(user).hexdigest()},
+        {"path": "design/product.yaml", "sha256": _sha(product)},
+        {
+            "root": "package",
+            "path": "providers/builtin/freecad/benchhand-provider.toml",
+            "sha256": _sha(shipped),
+        },
+        {
+            "root": "provider",
+            "path": "installed/benchhand-provider.toml",
+            "sha256": _sha(installed.read_bytes()),
+        },
+        {"root": "user-config", "path": CONFIG_FILE, "sha256": _sha(user)},
+        {
+            "root": "user-config",
+            "path": "listed/benchhand-provider.toml",
+            "sha256": _sha(listed.read_bytes()),
+        },
     ]
     assert envelope.payload is not None
-    fea = _checks(envelope.payload)["fea.solver"]
-    assert (fea["status"], fea["reason"]) == ("skip", "The project's profile doesn't enable FEA.")
+    checks = _checks(envelope.payload)
+    assert (checks["fea.solver"]["status"], checks["fea.solver"]["reason"]) == (
+        "skip",
+        "The project's profile doesn't enable FEA.",
+    )
+    assert checks["provider.manifest.installed"]["status"] == "pass"
+    assert checks["provider.manifest.listed"]["status"] == "pass"
 
     monkeypatch.chdir(tmp_path / "work")
-    outside = make_edge(["doctor"]).call("env.doctor", b"{}").provenance
+    outside = make_edge(["doctor"], provider_dir=tmp_path / "site").call("env.doctor", b"{}").provenance
     assert outside is not None
     assert [item.path for item in outside.inputs] == [CONFIG_FILE]
+
+
+def test_doctor_stamp_changes_with_a_manifests_version(
+    tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-058: a manifest whose version changes changes the doctor's report, so it changes the stamp's inputs too:
+    the manifest's entry carries the new bytes' digest."""
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+
+    def doctor() -> tuple[dict[str, Any], list[dict[str, str]]]:
+        edge = make_edge(["doctor"])
+        envelope = edge.call("env.doctor", b"{}")
+        assert edge.providers is not None and envelope.payload is not None and envelope.provenance is not None
+        edge.providers.close()
+        facts = {
+            fact["name"]: fact["value"]
+            for fact in _checks(envelope.payload)["provider.manifest.listed"]["facts"]
+        }
+        return facts, [item.model_dump(mode="json", exclude_none=True) for item in envelope.provenance.inputs]
+
+    _installed, listed = _manifests(tmp_path, user_config_dir, "1.2.3")
+    before_facts, before = doctor()
+    before_digest = _sha(listed.read_bytes())
+    _manifests(tmp_path, user_config_dir, "1.2.4")
+    after_facts, after = doctor()
+
+    assert (before_facts["version"], after_facts["version"]) == ("1.2.3", "1.2.4")
+    entry = {"root": "user-config", "path": "listed/benchhand-provider.toml"}
+    assert {**entry, "sha256": before_digest} in before
+    assert {**entry, "sha256": _sha(listed.read_bytes())} in after
+    assert before != after
+
+
+def test_a_second_doctor_call_after_a_manifest_changed_carries_no_stamp(
+    tmp_path: Path, machine: Path, make_edge: MakeEdge, user_config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """FR-058: discovery runs once per session, so after a listed manifest's version changed, a second doctor call on
+    the same edge reads new bytes that discovery never validated. Its provider check reports the change, and the call
+    carries no stamp rather than credit the old manifest's digest."""
+    (user_config_dir / CONFIG_FILE).write_text(
+        '[providers]\nmanifests = ["listed/benchhand-provider.toml"]\n'
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+    _manifests(tmp_path, user_config_dir, "1.2.3")
+    edge = make_edge(["doctor"])
+    assert edge.providers is not None
+    try:
+        first = edge.call("env.doctor", b"{}")
+        _manifests(tmp_path, user_config_dir, "1.2.4")
+        second = edge.call("env.doctor", b"{}")
+    finally:
+        edge.providers.close()
+
+    assert first.provenance is not None
+    assert "listed/benchhand-provider.toml" in [item.path for item in first.provenance.inputs]
+    assert second.provenance is None
+    assert codes.PROVENANCE_NOT_STAMPED in [finding.code for finding in second.findings]
+    assert second.payload is not None
+    check = _checks(second.payload)["provider.manifest.listed"]
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], facts["code"]) == ("fail", "infra.provider.manifest_changed")
+
+
+def test_a_collision_message_names_no_losing_absolute_pin(
+    tmp_path: Path,
+    machine: Path,
+    user_config_dir: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """FR-065: a built-in provider wins over a user-listed one of the same name, pinned by an absolute path under
+    the home folder. The collision's message names the kinds of the sources, and ``doctor --json`` holds no part of
+    the home folder's path anywhere."""
+    home = Path.home()  # the test's own, set by ``private_user_state``
+    builtin = tmp_path / "builtin"
+    (builtin / "dup").mkdir(parents=True)
+    (builtin / "dup" / "benchhand-provider.toml").write_text(manifest_text("dup"), encoding="utf-8")
+    monkeypatch.setattr(builtin_providers, "__file__", str(builtin / "__init__.py"))
+    pinned = home / "pins" / "dup" / "benchhand-provider.toml"
+    pinned.parent.mkdir(parents=True)
+    pinned.write_text(manifest_text("dup"), encoding="utf-8")
+    pin = json.dumps(str(pinned))
+    (user_config_dir / CONFIG_FILE).write_text(
+        f'[providers]\nmanifests = [{{ path = {pin}, sha256 = "{"0" * 64}" }}]\n', encoding="utf-8"
+    )
+    monkeypatch.chdir(_project(tmp_path / "project"))
+
+    _code, out, _err = _run(["doctor", "--json"], capsys)
+
+    check = _checks(json.loads(out)["payload"])["provider.manifest.dup"]
+    facts = {fact["name"]: fact["value"] for fact in check["facts"]}
+    assert (check["status"], facts["source"], facts["code"]) == ("warn", "builtin", "provider.name_collision")
+    assert facts["message"] == (
+        "the provider name dup is used by more than one source (built-in, user-listed): "
+        "the built-in one is used and the others are refused"
+    )
+    assert str(home) not in out
+    assert str(home.resolve()) not in out
 
 
 def test_doctor_reads_product_yaml_under_the_record_yaml_limit(

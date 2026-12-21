@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import HookResultBase
 REPORTED = (
     "PYTHONPATH",
     "PYTHONSTARTUP",
+    "PYTHONDONTWRITEBYTECODE",
     "FREECADCMD",
     "FREECAD_USER_HOME",
     "FREECAD_USER_DATA",
@@ -213,6 +214,23 @@ def environment(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     )
 
 
+def imports(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
+    """Import ``env_marker`` from the environment's ``site/`` and ``addon_marker`` from its ``Mod/Marker/``, as FreeCAD
+    imports an addon of its data folder's ``Mod/``, and say which environment each came from."""
+    sys.path.insert(0, str(Path(os.environ["FREECAD_USER_DATA"]) / "Mod" / "Marker"))
+    import addon_marker  # noqa: PLC0415 - the module is the environment's, found by the job's own path
+    import env_marker  # noqa: PLC0415
+
+    return passed(
+        {
+            "mode": "imports",
+            "site": {"who": env_marker.WHO, "file": env_marker.__file__},
+            "addon": {"who": addon_marker.WHO, "file": addon_marker.__file__},
+            "dont_write_bytecode": sys.dont_write_bytecode,
+        }
+    )
+
+
 def outside(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     return HookResultBase.model_validate(
         {
@@ -238,6 +256,7 @@ MODES: dict[str, Callable[[JobSpec, dict[str, Any]], HookResultBase]] = {
     "segfault": segfault,
     "noisy": noisy,
     "environment": environment,
+    "imports": imports,
     "outside": outside,
 }
 

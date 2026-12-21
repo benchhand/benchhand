@@ -51,6 +51,8 @@ from benchhand_core.providers.diagnostics import finding_code
 __all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered", "used_codes"]
 
 _OWN: Mapping[str, str] = {
+    # cli: the CLI's own findings about providers (spec 009, FR-053)
+    "cli.provider_name_reserved": "a provider is named like a core command of the CLI, so its cli entries aren't mounted and the core command keeps the name",
     # decisions: the decision files under design/decisions/ and the approvals they record
     "decision.approval_channel": "a gate decision records channel auto where the policy needs a person's approval",
     "decision.approval_missing": "a gate decision has no approval where the policy needs a person's approval",
@@ -514,7 +516,9 @@ _OWN: Mapping[str, str] = {
     "guide.unit_nothing_open": "no open gate or next action concerns a unit's item",
     "guide.unit_unknown": "the record holds no item of the unit's name",
     # ignores: the managed ignore files of the project
+    "ignores.case_collision": "two record paths differ only in case, so the record's own ignore rules can't be judged",
     "ignores.converted": "Git would convert files that a version tracks at checkout",
+    "ignores.record_document_ignored": "the record's own ignore rules exclude a record document the reader opens",
     "ignores.restored": "a managed file differed from its managed content and was restored",
     "ignores.shadowed": "Git ignores files that a version would track, despite the managed exceptions",
     # impact: the impact comparison of two versions
@@ -546,8 +550,11 @@ _OWN: Mapping[str, str] = {
     "kernel.manufacture_failed": "a part's manufacturing state is invalid, holds no solid or other solids than the installed state, or its volume is out of tolerance",
     "kernel.manufacture_refused": "a part's model and its record disagree on a different manufacturing state, so no hook runs",
     "kernel.model_failed": "a part's model, its kernel or its STEP write raised, so the part failed and left no output",
+    "kernel.part_stopped": "a part's worker was still running it when the run's deadline passed, so the worker was killed and the part got no result",
+    "kernel.part_unreached": "no worker took a part before the run's deadline, so the part never ran",
     "kernel.query_invalid": "an inspection names a part, occurrence or face the request doesn't hold, or a plane or placement that isn't one, or asks for a measurement the kernel couldn't finish",
     "kernel.reuse_unkeyed": "no environment key covers a kernel provider's code, so nothing it built is reused",
+    "kernel.scratch_failed": "a part's scratch folder couldn't be made, so that part failed alone without running",
     "kernel.step_invalid": "a part's STEP file reads back as an invalid shape, or with another number of solids than its record declares, so the part failed and left no output",
     "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
     # recheck: the recheck of a record against its stamp
@@ -700,7 +707,10 @@ UNEMITTED: frozenset[str] = frozenset(
         "kernel.manufacture_failed",
         "kernel.manufacture_refused",
         "kernel.model_failed",
+        "kernel.part_stopped",
+        "kernel.part_unreached",
         "kernel.query_invalid",
+        "kernel.scratch_failed",
         "kernel.step_invalid",
         "kernel.worker_died",
         "provider.input_unsupported",

@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from benchhand_cad_app_freecad.runner import site_folder
 from benchhand_core.providers import residency
 from benchhand_core.providers.connection import Connection
 from benchhand_core.providers.deadlines import DeadlinePolicy, Deadlines
@@ -28,6 +27,7 @@ from freecad_stand_in import (
     WAIT,
     World,
     assert_gone,
+    default_environment,
     host_over,
     is_alive,
     make_stand_in,
@@ -262,11 +262,15 @@ def test_cancel_after_admission_wait(
 # ---- the job's environment and output (FR-067) ------------------------------------------------------------------
 
 
-def test_job_environment(make_world: Callable[..., World], monkeypatch: pytest.MonkeyPatch) -> None:
-    """A ``PYTHONPATH``, a ``PYTHONSTARTUP`` or a ``FREECAD_USER_HOME`` of the server's doesn't reach the job."""
+def test_job_environment(
+    make_world: Callable[..., World], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A ``PYTHONPATH``, a ``PYTHONSTARTUP`` or a ``FREECAD_USER_HOME`` of the server's doesn't reach the job, and
+    ``PYTHONPATH`` is the selected environment's ``site/``, whatever the server's ``PYTHONDONTWRITEBYTECODE`` is."""
     monkeypatch.setenv("PYTHONPATH", "/fixture/server-pythonpath")
     monkeypatch.setenv("PYTHONSTARTUP", "/fixture/server-startup.py")
     monkeypatch.setenv("FREECAD_USER_HOME", "/fixture/server-freecad-home")
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "")
     world = make_world()
 
     outcome = outcome_of(world, world.lease(), "environment")
@@ -276,8 +280,9 @@ def test_job_environment(make_world: Callable[..., World], monkeypatch: pytest.M
     output = outcome.result["output"]
     scratch = output["scratch"]
     assert output["env"] == {
-        "PYTHONPATH": str(site_folder()),
+        "PYTHONPATH": f"{default_environment(tmp_path)}/site",
         "PYTHONSTARTUP": None,
+        "PYTHONDONTWRITEBYTECODE": "1",
         "FREECADCMD": None,
         "FREECAD_USER_HOME": f"{scratch}/user",
         "FREECAD_USER_DATA": f"{scratch}/data",

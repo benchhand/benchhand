@@ -727,10 +727,14 @@
   expected:
     requirement: The build MUST write a product file and a scene
       file for each exported model, an assembly or a single part.
-      GLB files MUST hold the same occurrences. Both follow spec
-      006 FR-034 to FR-047 and FR-052, and the assembly request
-      of FR-058 writes them.
-  bound_sha256: 0bfa13a5e5679fa0151e4050c5b2d12a8678820ae160e1cb297e25a3a8297638
+      GLB files MUST hold the same occurrences. The assembly request
+      of FR-058 writes them and carries the occurrences and the groups
+      that hold them, nothing else, so both follow spec 006 for that
+      content. The request has no member for joint markers, poses,
+      envelopes, findings, construction or saved views, so no file
+      holds an empty group, a marker or a view in their place, and the
+      result lists only the files written.
+  bound_sha256: 57f988685ea52c904ae1b163e043ac22a004c73ac926d9600a4856dd9b72b65f
 
 - id: S016-FR-022
   kind: simple
