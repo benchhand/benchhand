@@ -1191,6 +1191,7 @@ def test_each_kernel_descriptor_has_its_access_execution_mode_and_flag(
 @pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
 def test_each_tools_example_input_validates_against_its_bundled_input_schema(name: str) -> None:
     entry = _registry_entries()[name]
+    assert entry["input"]["id"] == TOOL_CONTRACTS[name][0]
     bundled = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
     examples = _examples_of(TOOL_CONTRACTS[name][0])
     assert examples, name
