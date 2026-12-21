@@ -19,6 +19,7 @@ import importlib
 from collections.abc import Iterator
 from pathlib import Path
 
+import pytest
 from benchhand_core.config import LimitEntry
 from benchhand_core.config.limit_owners import LIMIT_OWNERS
 
@@ -122,3 +123,35 @@ def test_the_scan_finds_each_spelling_of_the_tuple() -> None:
 
     assert [_defines_entry_tuple(ast.parse(source)) for source in forms] == [True] * len(forms)
     assert [_defines_entry_tuple(ast.parse(source)) for source in others] == [False] * len(others)
+
+
+@pytest.mark.parametrize(
+    ("module", "owner", "names"),
+    [
+        (
+            "benchhand_core.freecad.limits",
+            "015",
+            {"freecad.version_read_timeout_s", "freecad.probe_timeout_s", "freecad.addon_fetch_timeout_s"},
+        ),
+        (
+            "benchhand_core.kernel.limits",
+            "016",
+            {"kernel.build_workers", "kernel.diff_time_budget_s", "kernel.diff_reply_headroom_s"},
+        ),
+        (
+            "benchhand_core.record.limits",
+            "007",
+            {
+                "record.quote_max_chars",
+                "record.yaml_max_bytes",
+                "evidence.job_threshold_packets",
+                "evidence.job_threshold_bytes",
+            },
+        ),
+    ],
+)
+def test_a_spec_owns_its_limit_names_in_a_listed_module(module: str, owner: str, names: set[str]) -> None:
+    assert module in LIMIT_OWNERS
+    limits = importlib.import_module(module).LIMITS
+
+    assert {entry.name for entry in limits if entry.owner == owner} == names
