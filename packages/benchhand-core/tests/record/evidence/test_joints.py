@@ -20,12 +20,16 @@ test_record_obligations_come_from_the_record (the press_base_pin row of the lamp
 
 from __future__ import annotations
 
+import functools
 import re
+import shutil
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+import pytest
 from benchhand_core.record.evidence import joints as joints_module
 from benchhand_core.record.evidence.assess import _part_of as part_of_inventory
 from benchhand_core.record.evidence.joints import (
@@ -572,10 +576,26 @@ def judged(lamp_arm: Path, row: PathRow) -> JointResult:
     return next(iter(results.values()))
 
 
-def test_every_joint_path_emits_its_literal_outcome_code_subject_and_text(lamp_arm: Path) -> None:
+@pytest.fixture(scope="module")
+def path_results(
+    tmp_path_factory: pytest.TempPathFactory, migrated_trees: dict[str, Path]
+) -> dict[str, JointResult]:
+    """Each row of `PATHS` judged once, over one lamp-arm record, for every test that reads the table's results."""
+    root = tmp_path_factory.mktemp("joint-paths") / "lamp-arm"
+    shutil.copytree(migrated_trees["lamp-arm"], root / "design")
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(
+            sys.modules[__name__], "load_record", functools.cache(load_record)
+        )  # one read for every row
+        return {name: judged(root, row) for name, row in PATHS.items()}
+
+
+def test_every_joint_path_emits_its_literal_outcome_code_subject_and_text(
+    path_results: dict[str, JointResult],
+) -> None:
     """One row per path of joints.py: each emits exactly this outcome and these findings."""
     for name, row in PATHS.items():
-        found = judged(lamp_arm, row)
+        found = path_results[name]
         assert (found.result, [(f.code, f.subject, f.text) for f in found.findings]) == row.expected, name
         if found.result != "pass":
             assert found.reason == "; ".join(text for _, _, text in row.expected[1]), name
@@ -603,12 +623,11 @@ def assert_quotes_no_record_value(text: str) -> None:
     assert not any(word in text for word in FIXTURE_WORDS), text
 
 
-def test_no_emitted_joint_text_quotes_a_value_of_the_record(lamp_arm: Path) -> None:
+def test_no_emitted_joint_text_quotes_a_value_of_the_record(path_results: dict[str, JointResult]) -> None:
     """Every reason and every finding text of every path, in the table and the ledger case below, holds no digit
     and none of the operation, part, material, source or reason words the fixtures give."""
     scanned = 0
-    for row in PATHS.values():
-        found = judged(lamp_arm, row)
+    for found in path_results.values():
         for text in (found.reason, *(f.text for f in found.findings)):
             assert_quotes_no_record_value(text)
             scanned += 1
