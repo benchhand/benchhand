@@ -157,6 +157,17 @@ def test_sealed_has_one_folder_per_bundle_kind(tmp_path: Path) -> None:
         "docsets",
     }
     assert {folder.parent for folder in folders} == {layout.machine / "sealed"}
+    assert {kind.name: layout.sealed(kind).name for kind in BundleKind} == {
+        "versions": "versions",
+        "checks": "checks",
+        "analysis": "analysis",
+        "motion": "motion",
+        "drawings": "drawings",
+        "renders": "renders",
+        "captures": "captures",
+        "concept": "concept",
+        "docsets": "docsets",
+    }
 
 
 def test_no_hw_path_unless_legacy_record(tmp_path: Path) -> None:
