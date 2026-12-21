@@ -1570,8 +1570,9 @@
     requirement: When the server is killed outright with a hung provider that has a
       child process, zero processes of that provider's group are still
       running once the supervisor's TERM, grace period and KILL of FR-024
-      have run, over 20 runs.
-  bound_sha256: 690492c570c486c3698b7e00e9f66efb0de3907b295529fddc2400dd03569d45
+      have run, in one run. One run with a real SIGKILL and the whole-group
+      check.
+  bound_sha256: f95828d493142afd4ed41ddce5eea9362816701eb92757fdc6770742541043ec
 
 - id: S010-SC-004
   kind: simple

@@ -5868,8 +5868,8 @@
         "file": "specs/003-project-storage/spec.md",
         "line": 935,
         "ref": "SC-007",
-        "text_sha256": "87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca",
-        "text": "**SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.",
+        "text_sha256": "5f334e0cefa1b08a023d23d69279ec140918a1b43d083be0e01dc5eec9c594c8",
+        "text": "**SC-007**: In one run that kills a build while it stages, the killed build leaves no `build.json`, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run, not 20. The kill is a real `SIGKILL`, and a repeat adds no case.*",
         "spec": "003"
       },
       "report_only": false
@@ -5879,10 +5879,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 939,
+        "line": 940,
         "ref": "SC-008",
-        "text_sha256": "83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1",
-        "text": "**SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt.",
+        "text_sha256": "ce6b137af04007b61f2d8f91622b5e1144604f3819361ad6fc06f63778448e0f",
+        "text": "**SC-008**: In two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt. Each of the two outcomes runs once, with the state database present and with it unavailable. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run of each named outcome, not 5 runs.*",
         "spec": "003"
       },
       "report_only": false
@@ -5892,7 +5892,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 943,
+        "line": 946,
         "ref": "SC-009",
         "text_sha256": "937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99",
         "text": "**SC-009**: After a merge that brings two different seals of one label, validation reports the collision every time, and 0 versions are overwritten.",
@@ -5905,7 +5905,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 945,
+        "line": 948,
         "ref": "SC-010",
         "text_sha256": "a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc",
         "text": "**SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest names.",
@@ -5918,7 +5918,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 947,
+        "line": 950,
         "ref": "SC-011",
         "text_sha256": "8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00",
         "text": "**SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte, 0 checks are rerun, and 0 checks of another build are carried.",
@@ -5931,7 +5931,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 949,
+        "line": 952,
         "ref": "SC-012",
         "text_sha256": "3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d",
         "text": "**SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061 remain, and every staged build after it remains.",
@@ -5944,7 +5944,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 951,
+        "line": 954,
         "ref": "SC-013",
         "text_sha256": "4e4105e940ed7bf991bc145615e7897fe0d7b76bd00cbba419e8f610653e3df0",
         "text": "**SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20 (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3 carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.",
@@ -5957,10 +5957,10 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 953,
+        "line": 958,
         "ref": "SC-014",
-        "text_sha256": "64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78",
-        "text": "**SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version.",
+        "text_sha256": "5bf35ab1db2e920040080c71d4191c4aa49192febd9c8f05f6b02ae6951dd8f9",
+        "text": "**SC-014**: In a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version. The two lock orderings, the admission before the take and the take before the admission, each run once. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): the two named lock orderings, not 20 runs.*",
         "spec": "003"
       },
       "report_only": false
@@ -18296,8 +18296,8 @@
         "file": "specs/010-provider-runtime/spec.md",
         "line": 424,
         "ref": "SC-003",
-        "text_sha256": "690492c570c486c3698b7e00e9f66efb0de3907b295529fddc2400dd03569d45",
-        "text": "**SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running once the supervisor's TERM, grace period and KILL of FR-024 have run, over 20 runs. *Amended 2026-12-20 (bhn-92cn8).* The earlier text looked 10 s after the kill. The supervisor's grace period is the timer; the 10 s was an estimate of how long the cleanup takes.",
+        "text_sha256": "f95828d493142afd4ed41ddce5eea9362816701eb92757fdc6770742541043ec",
+        "text": "**SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running once the supervisor's TERM, grace period and KILL of FR-024 have run, in one run with a real SIGKILL and the whole-group check. *Amended 2026-12-20 (bhn-92cn8).* The earlier text looked 10 s after the kill. The supervisor's grace period is the timer; the 10 s was an estimate of how long the cleanup takes. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision).* One run, not 20 runs.",
         "spec": "010"
       },
       "report_only": false
@@ -18307,7 +18307,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 426,
+        "line": 427,
         "ref": "SC-004",
         "text_sha256": "4790187da28ca6bdb957587da013cbfd8467a252d4d7e9b75a69dd3e2d2b8a36",
         "text": "**SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.",
@@ -18320,7 +18320,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 427,
+        "line": 428,
         "ref": "SC-005",
         "text_sha256": "b471821d60cfcec0453afb20e25ea81448ef678f2b74a51d783765a797af8438",
         "text": "**SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.",
@@ -18333,7 +18333,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 428,
+        "line": 429,
         "ref": "SC-006",
         "text_sha256": "c3ff4508638fbab4fd9a2f9cbc1eec4e29eeb4a6ca706c19a20aa40b4a0e6732",
         "text": "**SC-006**: A cold start that builds several environments answers its first response without waiting for any warm-up build, and runs the builds at the same time, up to the pool bound (FR-036, FR-075), so warm-up takes about the slowest single build and not the sum. A test shows it with a gated builder: every missing build is in flight at once while the start has already returned. No wall-clock duration is asserted. *Amended 2026-12-20 (bhn-i4rs0).* The earlier text bounded warm-up completion at the slowest single build plus 20% and measured the first response time.",
@@ -18346,7 +18346,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 430,
+        "line": 431,
         "ref": "SC-007",
         "text_sha256": "5ecacbb8d8e96f405f627795f6c54ee531e1f94d59687bf89d57ad094136c288",
         "text": "**SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.",
@@ -18359,7 +18359,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 431,
+        "line": 432,
         "ref": "SC-008",
         "text_sha256": "83dad4df053a940bc0626b0fa889a248f65ac2eac06a97047a0411d2a8df0e1f",
         "text": "**SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.",
@@ -18372,7 +18372,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 432,
+        "line": 433,
         "ref": "SC-009",
         "text_sha256": "6de638016f018b34911d1ac4053050f7c67b693e5a3f8a292503538331cd63b4",
         "text": "**SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.",
@@ -18385,7 +18385,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 433,
+        "line": 434,
         "ref": "SC-010",
         "text_sha256": "79d9186526484f5949d1499a4ae94c3f36362aaa5b427090f6a4e24972f0d9f1",
         "text": "**SC-010**: Cancelling a provider-backed job sends `$/cancelRequest` for its request and ends the job `cancelled`, both when the provider honours the cancel and when it ignores it. The provider's reply during the cancel grace period ends the request with no kill, and with no reply the host kills the provider's process group when the grace period ends (FR-020, FR-049). The job is `cancelled` once the answer is written and the work is reaped, which follows the reply or the kill; the grace period times the reply and the kill, not the job's status. *Amended 2026-12-20 (bhn-92cn8).* The earlier text said \"within the cancel grace period plus 1 s\" for both. The grace period is the protocol's timer and stays, for the reply and the kill; the 1 s was an estimate of the host's own overhead, and no duration for the job's status is part of the criterion.",
@@ -18398,7 +18398,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 435,
+        "line": 436,
         "ref": "SC-011",
         "text_sha256": "b6c6cf31f1a456902b5f3a9b8f2e421456b5e8a7a16f12d63f671a9cddede5da",
         "text": "**SC-011**: A provider that is written without the runtime package passes the same kit cases as the reference provider.",
@@ -18411,7 +18411,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 436,
+        "line": 437,
         "ref": "SC-012",
         "text_sha256": "188177192800319ae62973aacfbbbd363827a315803de5f928a29da4095ed2c3",
         "text": "**SC-012**: A message that breaks the schema, in either direction, is refused with its schema path in 100% of the kit's invalid examples.",
@@ -18424,7 +18424,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 437,
+        "line": 438,
         "ref": "SC-013",
         "text_sha256": "150e9463e2dcd303ded021aa930bf83c5bc26c40c3fab8fb5942f88e95203a8c",
         "text": "**SC-013**: Every provider subcommand of the built-in providers leaves the design record, the sealed output, the releases and the flow state byte for byte unchanged.",
@@ -18437,7 +18437,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/010-provider-runtime/spec.md",
-        "line": 438,
+        "line": 439,
         "ref": "SC-014",
         "text_sha256": "1e9a45254c343a4487dece8531d8d6186c7a943b6834fed725c685153d81d6bf",
         "text": "**SC-014**: A pinned upstream file whose bytes differ from its manifest sha256 is refused in 100% of builds, and its provider's hooks report UNKNOWN.",
@@ -25056,8 +25056,8 @@
         "file": "specs/014-mcp-server/spec.md",
         "line": 359,
         "ref": "SC-005",
-        "text_sha256": "08d31e4e899b8c68703b94f5e1f621174e8e54b9c2574e5f9995f9eb61e57582",
-        "text": "**SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, across 20 runs of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed.",
+        "text_sha256": "1398f62453d8719fc618c57daa63780f0876353b37b4ed7886050ae1714724ed",
+        "text": "**SC-005**: After end of input, SIGTERM, SIGINT or SIGHUP with a running job and provider, no process of the session remains 15 s later with the default limits and no blocked call, in one run of each. With a blocked call or job operation, the server exits by the exit deadline of FR-006, and no process of the session remains once the supervisors' TERM-to-KILL grace after that exit has passed. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): one run each of end of input, SIGTERM, SIGINT and SIGHUP, not 20 runs of each; the code isn't built yet.*",
         "spec": "014"
       },
       "report_only": false
@@ -25067,7 +25067,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 360,
+        "line": 361,
         "ref": "SC-006",
         "text_sha256": "a492350a9970648530810d9c7207591cbce462477db71082a9f80ca3f3f49f8f",
         "text": "**SC-006**: Over the conformance run, stdout holds 0 bytes that aren't protocol messages.",
@@ -25080,7 +25080,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 361,
+        "line": 362,
         "ref": "SC-007",
         "text_sha256": "3bdbf125c9b8fc340c904b9caa352c741a2953bddbb8351e88e42fd99014700b",
         "text": "**SC-007**: Removed (ADR-0026).",
@@ -25093,7 +25093,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 362,
+        "line": 363,
         "ref": "SC-008",
         "text_sha256": "cd23bc8eaad4a0db86bdc6e7eb04ef8eb0404bd7eac83e9ebba3753fcf9ae8a1",
         "text": "**SC-008**: The jobs scenarios of User Story 4 pass: a dropped call and a reconnect fetch status and result by id, and a cancel from a second connection ends the job. In Phase 3 the job is started through spec 004's job service; the `jobs.start` replay scenario passes in Phase 4.",
@@ -25106,7 +25106,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 363,
+        "line": 364,
         "ref": "SC-009",
         "text_sha256": "a92e40b76495b0a0b20e773158924369b45dff5c992b1cc54efff8cf1c31c777",
         "text": "**SC-009**: Each resource and prompt's content equals its baseline tool's result for the same project under the comparison of FR-060 in 100% of the cases tested, a success, a refusal and a cut result among them, and each read has its own audit entry and stamp.",
@@ -25119,7 +25119,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/014-mcp-server/spec.md",
-        "line": 364,
+        "line": 365,
         "ref": "SC-010",
         "text_sha256": "7180302f83db256314580564eac995750837142574b534a70fec4a4432f899d3",
         "text": "**SC-010**: A scripted client on the chat-only profile goes from `flow.guide` through one record write to one `flow.transition` with `channel: chat`, through MCP tools only (FR-061).",
@@ -26525,8 +26525,8 @@
         "file": "specs/015-freecad-runtime/spec.md",
         "line": 357,
         "ref": "SC-003",
-        "text_sha256": "09d239b63d9e216a74af36b94b48113d3955ca6a2ce628b112789b781eea49d8",
-        "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted, and zero processes of a job's group remain 5 s after its hook returns, over 20 runs. After each reaped job, the provider answers its next request.",
+        "text_sha256": "01fccf94fec7e630243f63da0496cf7063076497d823dc84968a5aba76fd3573",
+        "text": "**SC-003**: Across the ported runner cases, zero stale or partial results are accepted. Over 3 jobs in a row on one provider, zero processes of a job's group remain 5 s after each hook returns, and after the third cleanup the provider answers a further request on the same lease. *Amended 2026-12-20 (bead `bhn-4ryy0`, owner decision): 3 jobs in a row, not 20 runs; the ported fault cases stay separate tests.*",
         "spec": "015"
       },
       "report_only": false
