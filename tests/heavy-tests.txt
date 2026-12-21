@@ -147,6 +147,7 @@ packages/benchhand-core/tests/api/test_version_lifecycle.py::test_three_builds_t
 packages/benchhand-core/tests/cel/test_conformance.py::test_each_list_that_compiles_loads_with_the_explanations_its_case_expects  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/cel/test_conformance.py::test_the_reject_cases_are_refused_at_their_place_and_none_is_evaluated  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/cel/test_rule_lists.py::TestCompileBounds::test_a_tool_that_finishes_just_past_the_deadline_is_refused  # 1.5 s slowest of 1 case
+packages/benchhand-core/tests/cel/test_shipped_rule_lists.py::test_a_bundle_that_differs_from_a_fresh_compile_fails_the_recompile_check  # 3.1 s slowest of 4 cases
 packages/benchhand-core/tests/cel/test_shipped_rule_lists.py::test_editing_a_shipped_list_without_recompiling_fails_the_bundle_check  # 6.6 s slowest of 4 cases
 packages/benchhand-core/tests/config/test_config_write.py::test_a_result_over_the_read_cap_is_refused_and_the_file_stays  # 2.8 s slowest of 1 case
 packages/benchhand-core/tests/config/test_limit_owners.py::test_a_fresh_process_resolves_the_owners_limits_without_importing_them  # 1.4 s slowest of 1 case
@@ -1476,6 +1477,7 @@ tests/test_release_workflows.py::test_a_rerun_replaces_the_install_notes_instead
 tests/test_release_workflows.py::test_the_draft_step_adopts_release_pleases_draft_and_appends_the_install_pointer  # 1.4 s slowest case
 tests/test_validation_engine_agreement.py::test_every_pattern_of_every_contract_matches_as_ecmascript_does  # 9.1 s slowest case
 tests/test_validation_engine_agreement.py::test_python_and_ajv_agree_on_every_fixture_and_mutation_of_every_contract  # 59.1 s slowest case
+tests/test_validation_engine_agreement.py::test_python_and_ajv_give_the_expected_verdict_to_the_first_fixtures_of_every_contract  # 0.8 s slowest case
 tools/eval/tests/test_agent_relay.py::test_a_credential_shaped_tool_name_reaches_neither_log_entry_of_its_call  # 1.6 s slowest case
 tools/eval/tests/test_agent_relay.py::test_a_traceback_on_the_server_s_stderr_is_logged_as_a_crash_without_its_text  # 1.5 s slowest case
 tools/eval/tests/test_agent_relay.py::test_the_relay_logs_a_provider_host_trace_line_from_the_server_s_stderr  # 1.4 s slowest case
