@@ -787,12 +787,14 @@ def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refus
     }
 
 
-def _sealed_at_record_version(layout: ProjectLayout, version: int) -> None:
-    """Put v4's sealed product.yaml at `record_version`, list its new sha256 in the manifest and claim the new
-    manifest, as a seal of a record at that version would leave it."""
+def _sealed_at_record_version(layout: ProjectLayout, version: int, padding: int = 0) -> None:
+    """Put v4's sealed product.yaml at `record_version` (past `padding` bytes of YAML comments), list its new sha256
+    in the manifest and claim the new manifest, as a seal of a record at that version would leave it."""
     folder = layout.root / ".benchhand/sealed/versions/v4"
     product = folder / "record/product.yaml"
-    product.write_text(f"id: lamp\nrecord_version: {version}\n", encoding="utf-8")
+    product.write_text(
+        f"id: lamp\nrecord_version: {version}\n" + "# pad\n" * (padding // 6), encoding="utf-8"
+    )
     manifest = folder / "manifest.json"
     fields = json.loads(manifest.read_text(encoding="utf-8"))
     fields["files"]["record/product.yaml"] = sha(product.read_bytes())
@@ -817,6 +819,41 @@ def test_a_version_sealed_at_a_prototype_record_version_lists_no_parts(
     assert wire["findings"][0]["path"] == ".benchhand/sealed/versions/v4/record/product.yaml"
     assert "payload" not in wire
     conforms(PARTS, wire)
+
+
+def _refused_with(versioned: ProjectLayout, code: str) -> None:
+    shown = call(versioned.root, PARTS)
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert [f["code"] for f in wire["findings"]] == [code]
+    assert wire["findings"][0]["path"] == ".benchhand/sealed/versions/v4/record/product.yaml"
+    assert "payload" not in wire
+    conforms(PARTS, wire)
+
+
+def test_a_listed_snapshot_past_the_text_cap_lists_no_parts(versioned: ProjectLayout) -> None:
+    """The product matches its manifest but can't be classified: no payload, not an `ok` with no version."""
+    _sealed_at_record_version(versioned, 2, padding=5 * 1024 * 1024)
+
+    _refused_with(versioned, "evidence.snapshot_unreadable")
+
+
+def test_a_listed_snapshot_that_is_missing_lists_no_parts(versioned: ProjectLayout) -> None:
+    (versioned.root / ".benchhand/sealed/versions/v4/record/product.yaml").unlink()
+
+    _refused_with(versioned, "evidence.snapshot_unreadable")
+
+
+def test_a_snapshot_that_leads_outside_the_project_is_refused_unread(
+    versioned: ProjectLayout, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("record_version: 3\n", encoding="utf-8")
+    product = versioned.root / ".benchhand/sealed/versions/v4/record/product.yaml"
+    product.unlink()
+    product.symlink_to(outside)
+
+    _refused_with(versioned, "storage.path_refused")
 
 
 def test_a_version_sealed_at_the_current_record_version_still_lists_its_parts(

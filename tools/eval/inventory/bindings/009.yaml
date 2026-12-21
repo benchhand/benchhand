@@ -589,8 +589,10 @@
   expected:
     requirement: No command MAY move the flow or write a gate decision
       except through `debug call`, which goes through the server's
-      tools. Only `policy set`, `record migrate` and `debug call`
-      MAY write under the project's record folder, and `setup` MAY
+      tools. Only `policy set` and `debug call`
+      MAY write under the project's record folder (`record migrate`
+      no longer exists, so it is not among the commands that may
+      write), and `setup` MAY
       write only the main line of FR-039. `rules compile` MUST write
       only the bundle of each list it compiles, where spec 002 places
       it. `config set` MAY write only a `benchhand.toml`.
@@ -715,7 +717,7 @@
 
 - id: S009-FR-018
   kind: cited
-  test: packages/benchhand/tests/test_cli_record_migrate.py
+  test: packages/benchhand/tests/test_cli_help.py::test_record_migrate_is_no_command
   bound_sha256: 148b52b6a580c3a38d920542b547149659f317b08e62fccc145b90f448d49c2c
 
 - id: S009-FR-019

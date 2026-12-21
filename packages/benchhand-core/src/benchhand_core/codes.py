@@ -462,6 +462,7 @@ _OWN: Mapping[str, str] = {
     "evidence.result_mismatch": "an entry claims a pass that the packet of the check it cites doesn't show",
     "evidence.scope_table_refused": "the shipped service-class table is malformed or unreadable, so every obligation stays in scope",
     "evidence.scratch_path": "an evidence path is in scratch space, not the record",
+    "evidence.snapshot_unreadable": "a version lists a record snapshot whose product.yaml is missing, past the text cap or not YAML, so whether the prototype sealed it can't be told; it forms no evidence digest and lists no parts",
     "evidence.staleness_not_computed": "the staleness of the evidence can't be computed for a version",
     "evidence.subject": "an entry is about another subject than its obligation",
     "evidence.uncited_artifact": "an artifact of a bundle isn't cited by its result",

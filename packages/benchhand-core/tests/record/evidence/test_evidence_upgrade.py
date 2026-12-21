@@ -306,6 +306,50 @@ def test_a_v2_snapshot_under_the_sealed_root_forms_no_digest_at_either_level(lam
     assert "evidence.staleness_not_computed" in codes(result)
 
 
+def _padded_product_of(root: Path, *, record_version: int, comment_bytes: int) -> None:
+    """The sealed product.yaml of v1 at `record_version`, padded with YAML comments to past `comment_bytes`, the
+    manifest listing its new hash."""
+    product = root / SEALED_VERSION / "record/product.yaml"
+    text = product.read_text(encoding="utf-8").replace(
+        "record_version: 3", f"record_version: {record_version}"
+    )
+    product.write_text(text + "# pad\n" * (comment_bytes // 6 + 1), encoding="utf-8")
+    manifest = root / SEALED_VERSION / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"]["record/product.yaml"] = sha256(product)
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def test_a_v2_product_past_the_record_limit_is_still_refused_as_prototype_sealed(lamp_arm: Path) -> None:
+    """A sealed product.yaml between the 1 MiB record limit and the 4 MiB text cap still names its version, so the
+    prototype snapshot blocks both digests."""
+    build(lamp_arm)
+    _padded_product_of(lamp_arm, record_version=2, comment_bytes=2 * 1024 * 1024)
+
+    refused = version_digest(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert (refused.digest, refused.refusal) == (None, DigestRefusal.PROTOTYPE_SEALED)
+    result = dumped(lamp_arm)
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence.prototype_sealed" in codes(result)
+
+
+def test_a_listed_product_past_the_text_cap_forms_no_digest_at_either_level(lamp_arm: Path) -> None:
+    """A listed product.yaml past the 4 MiB text cap can't be classified: no acceptance digest forms at either
+    level, and the assessment names it (`evidence.snapshot_unreadable`)."""
+    build(lamp_arm)
+    _padded_product_of(lamp_arm, record_version=2, comment_bytes=5 * 1024 * 1024)
+
+    refused = version_digest(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert (refused.digest, refused.refusal) == (None, DigestRefusal.UNFORMED)
+    result = dumped(lamp_arm)
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
+    [gap] = [f for f in result["findings"] if f["code"] == "evidence.snapshot_unreadable"]
+    assert gap["path"] == f"{SEALED_VERSION}/record/product.yaml"
+
+
 def test_a_carried_v2_packet_is_refused_as_packet_unupgradable(migrated_v2: Path, tmp_path: Path) -> None:
     root = rebuilt(migrated_v2, tmp_path, 2)
     on_disk = (root / SEALED_PACKET / "result.json").read_bytes()

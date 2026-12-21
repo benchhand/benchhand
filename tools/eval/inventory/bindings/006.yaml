@@ -349,11 +349,19 @@
 - id: S006-US7-AS1
   kind: simple
   surface: mcp
+  test: packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_snapshot_is_refused_as_prototype_sealed_and_its_bytes_are_untouched
   expected:
     given: a sealed assembly written before `retained_by` existed,
-      with a `place` step and no `retained_by`
-    when: it is read through the in-memory upgrade
-    then: it reads with no error and its bytes don't change.
+      with a `place` step and no `retained_by`, in a snapshot sealed
+      at the prototype's record_version 1 or 2
+    when: the evidence reader reads it (the shipped read; the in-memory
+      upgrade is no longer part of it)
+    then: it refuses the snapshot with `evidence.prototype_sealed`,
+      which refuses the acceptance too, so `evidence.assess`, `evidence.digest`
+      and the evidence anchor form no digest over it, and its bytes
+      don't change. The scenario's original outcome, a read with no
+      error, holds only for the kept rule (`migrate.sealed`) run directly,
+      which no case here runs.
   bound_sha256: 0ec76e4ca6b9d36d385c63a4521bfe7a3f837b6a36c0449f5606facc0e8a1c84
 
 # `migrate.sub_build_id_taken` is proved by the next test of that file,

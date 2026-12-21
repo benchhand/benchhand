@@ -664,7 +664,7 @@
 
 - id: S003-FR-002
   kind: cited
-  test: packages/benchhand/tests/test_cli_project.py::test_help_is_what_main_printed_before_the_edge
+  test: packages/benchhand-core/tests/api/test_version_tools.py::test_a_prototype_only_project_reads_nothing_under_hw
   bound_sha256: a9c419a05200de751ec1bffe0688620a982b17a724d3effc18a8a2e7b7e6ef32
 
 - id: S003-FR-003
@@ -684,7 +684,7 @@
 
 - id: S003-FR-005
   kind: cited
-  test: packages/benchhand-core/tests/storage/test_layout.py::test_no_hw_path_unless_legacy_record
+  test: packages/benchhand-core/tests/api/test_version_tools.py::test_a_version_sealed_at_a_prototype_record_version_lists_no_parts
   bound_sha256: a94e16a1a9e514c964948b49dd9f5c1d2a697ab6f7c565e76664c2e874cd8c62
 
 - id: S003-FR-006

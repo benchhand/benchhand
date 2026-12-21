@@ -27,7 +27,9 @@ The read refuses with `PartsRefusedError`, which carries the findings, and no pa
 - a listed output is missing or changed, or a verification finding names the manifest or no path (the findings of
   `verify_bundle_hashing`), or the manifest verified isn't the one read (`version.file_changed`);
 - the version's sealed `record/product.yaml`, when its manifest lists one, doesn't match the manifest, or is at a
-  record version the prototype wrote (`evidence.prototype_sealed`); a manifest that lists no snapshot reads;
+  record version the prototype wrote (`evidence.prototype_sealed`), or resolves outside the project
+  (`storage.path_refused`), or is missing, past the text cap or not YAML (`evidence.snapshot_unreadable`); a
+  manifest that lists no snapshot reads;
 - a named `pn` isn't a part of the version (`version.part_unknown`);
 - the manifest read for the payload isn't the one the collision check read for its label (`version.file_changed`),
   so a checkout between the two reads can't give parts the label's claim doesn't cover.
@@ -52,9 +54,9 @@ from benchhand_contracts.models.version.parts_schema import PartOutput, SealedPa
 from pydantic import ValidationError
 
 from benchhand_core.record.errors import SOURCE_VERSIONS
-from benchhand_core.record.formats import FormatError, parse_yaml
-from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
-from benchhand_core.storage.inside import read_regular
+from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
+from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP, PATH_REFUSED
+from benchhand_core.storage.inside import FileOverCapError, PathOutsideRootError, inside, read_regular
 from benchhand_core.storage.labels import check_label_collisions_reading, taken_labels
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.legacy import LegacyPathRefusedError, legacy_tree
@@ -64,6 +66,7 @@ from benchhand_core.storage.verify import BYTES_ABSENT, FILE_CHANGED, FILE_MISSI
 NOT_SEALED = "version.not_sealed"
 PART_UNKNOWN = "version.part_unknown"
 PROTOTYPE_SEALED = "evidence.prototype_sealed"
+SNAPSHOT_UNREADABLE = "evidence.snapshot_unreadable"
 
 _BUILD = "build/"
 _SNAPSHOT_PRODUCT = "record/product.yaml"
@@ -208,22 +211,48 @@ def _part_outputs(label: str, located: _Located, manifest: BundleManifest) -> di
     return listed
 
 
+def _snapshot_unreadable(label: str, path: str, why: str) -> PartsRefusedError:
+    return _refusal(
+        SNAPSHOT_UNREADABLE,
+        label,
+        f"The manifest of {label} lists {path}, which {why}, so whether the prototype sealed it can't be told.",
+        "Restore the version from a copy or a Git checkout.",
+        path,
+    )
+
+
 def _snapshot_version(
     layout: ProjectLayout, label: str, located: _Located, manifest: BundleManifest, reads: dict[str, str]
 ) -> object:
     """The `record_version` of the version's sealed product.yaml, None when the manifest lists no snapshot (a read of
-    the manifest alone stays valid), the document doesn't parse or it names no version. The file read must be the
-    one the manifest lists, by its sha256, so the version checked is the one the seal covers."""
+    the manifest alone stays valid) or the document names no version. The path is resolved inside the project before
+    it is read (`PATH_REFUSED` when it leaves it), and the file read must be the one the manifest lists, by its
+    sha256, so the version checked is the one the seal covers. A listed product that is missing, can't be read,
+    is past the text cap or doesn't parse refuses (`SNAPSHOT_UNREADABLE`)."""
     listed = manifest.files.get(_SNAPSHOT_PRODUCT)
     if listed is None:
         return None
     path = f"{located.path}/{_SNAPSHOT_PRODUCT}"
     try:
-        raw = read_regular(layout.sealed_version(label) / _SNAPSHOT_PRODUCT, MANIFEST_CAP)
-    except FileNotFoundError:
-        return None  # a missing file is the verification's finding, where an output is read
+        resolved = inside(layout.root, path)
+    except PathOutsideRootError:
+        raise _refusal(
+            PATH_REFUSED,
+            label,
+            f"{escaped(path)} resolves outside the project, so the parts of {label} can't be read.",
+            "Name a bundle below the project folder.",
+            path,
+        ) from None
     except OSError:
-        raise _unreadable(label, located.path, f"lists {_SNAPSHOT_PRODUCT}, which can't be read") from None
+        raise _snapshot_unreadable(label, path, "can't be resolved") from None
+    try:
+        raw = read_regular(resolved, MAX_TEXT_BYTES)
+    except FileNotFoundError:
+        raise _snapshot_unreadable(label, path, "is missing") from None
+    except FileOverCapError:
+        raise _snapshot_unreadable(label, path, "is past the text cap") from None
+    except OSError:
+        raise _snapshot_unreadable(label, path, "can't be read") from None
     digest = hashlib.sha256(raw).hexdigest()
     reads[path] = digest
     if digest != listed:
@@ -237,7 +266,7 @@ def _snapshot_version(
     try:
         found = parse_yaml(raw.decode("utf-8"))
     except (FormatError, UnicodeDecodeError):
-        return None
+        raise _snapshot_unreadable(label, path, "doesn't parse as YAML") from None
     return found.get("record_version") if isinstance(found, dict) else None
 
 

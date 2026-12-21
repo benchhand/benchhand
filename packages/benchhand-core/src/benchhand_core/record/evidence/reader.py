@@ -691,13 +691,16 @@ def _snapshot_document(snapshot: _Snapshot, rel: str, contract: str, model: type
     return document_from_text(documents.DocumentSpec(rel, contract, "yaml", model), snapshot.text(rel))
 
 
-def _refuse_prototype_snapshot(product_text: str) -> None:
+def _refuse_prototype_snapshot(product_text: str, *, strict: bool = False) -> None:
     """SnapshotUpgradeError, with the `evidence.prototype_sealed` gap, when the snapshot's product.yaml says the
-    snapshot was built at a record version the prototype wrote (`SOURCE_VERSIONS`)."""
+    snapshot was built at a record version the prototype wrote (`SOURCE_VERSIONS`). A text that doesn't parse
+    passes (the read of product.yaml names it), or with `strict` raises its FormatError."""
     try:
         found = parse_yaml(product_text)
     except FormatError:
-        return  # the read of product.yaml names it
+        if strict:
+            raise
+        return
     version = found.get("record_version") if isinstance(found, dict) else None
     if isinstance(version, bool) or version not in SOURCE_VERSIONS:
         return
@@ -713,21 +716,40 @@ def _refuse_prototype_snapshot(product_text: str) -> None:
     raise SnapshotUpgradeError("product.yaml", _PROTOTYPE_SEALED, (gap,))
 
 
-def _prototype_gaps(tree: FileReader, snapshot: str) -> tuple[Finding, ...]:
+SNAPSHOT_UNREADABLE = "evidence.snapshot_unreadable"
+_SNAPSHOT_PRODUCT = "record/product.yaml"
+
+
+def _unreadable_snapshot(path: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": SNAPSHOT_UNREADABLE,
+            "severity": "error",
+            "path": path,
+            "message": "the version lists a record snapshot whose product.yaml is missing, past the read cap or "
+            "does not parse, so whether the prototype sealed it can't be told",
+        }
+    )
+
+
+def _prototype_gaps(tree: FileReader, snapshot: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
     """The `PROTOTYPE_SEALED` gap, at its path under the snapshot folder `snapshot`, when the version's snapshot was
-    sealed at a record version the prototype wrote; none when it holds no snapshot or its product.yaml does not
-    read (the staleness read names that). The check every digest and assessment makes before it forms anything over
-    the version."""
+    sealed at a record version the prototype wrote; the `SNAPSHOT_UNREADABLE` gap when the `manifest` lists the
+    snapshot's product.yaml and it can't be told (missing, past the text cap or not YAML); none when the manifest
+    lists no snapshot. product.yaml is read at the fixed text cap, as the seal verified it, so a product past the
+    record's own byte limit still names its version. The check every digest and assessment makes before it forms
+    anything over the version."""
+    path = f"{snapshot}/product.yaml"
+    listed = _SNAPSHOT_PRODUCT in (manifest.get("files") or {})
     try:
-        if tree.kind(snapshot) != "folder":
-            return ()
-        _refuse_prototype_snapshot(_Snapshot(tree, snapshot).text("product.yaml"))
+        data = tree.read(path, MAX_TEXT_BYTES)
+        _refuse_prototype_snapshot(decoded_text("product.yaml", data), strict=listed)
     except SnapshotUpgradeError as refused:
         return tuple(
             gap.model_copy(update={"path": f"{snapshot}/{gap.path}"}) for gap in refused.upgrade_gaps
         )
-    except (RecordError, OSError):
-        return ()
+    except (RecordError, OSError, FormatError):
+        return (_unreadable_snapshot(path),) if listed else ()
     return ()
 
 
@@ -1171,8 +1193,9 @@ def _version_digest(
     check bundle's listed files, and `sealed_folder` the version folder, unless the caller passed it checked."""
     checked = checked_folder(source, version)
     manifest, version, root = checked.manifest, checked.version, checked.root
-    if _prototype_gaps(checked.snapshot, f"{root}/versions/{version}/record"):
-        return VersionDigest(refusal=DigestRefusal.PROTOTYPE_SEALED)
+    if gaps := _prototype_gaps(checked.snapshot, f"{root}/versions/{version}/record", manifest.data):
+        sealed = any(gap.code == PROTOTYPE_SEALED for gap in gaps)
+        return VersionDigest(refusal=DigestRefusal.PROTOTYPE_SEALED if sealed else DigestRefusal.UNFORMED)
     if _checks_refused(source, root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
@@ -1287,7 +1310,7 @@ def _built_version(
             *unread_models,
             *_unlisted(guidelines),
             *_unlisted(built_guidelines),
-            *_prototype_gaps(checked.snapshot, snapshot),
+            *_prototype_gaps(checked.snapshot, snapshot, manifest.data),
         ),
         files=files,
         path_verdicts=verdicts,
