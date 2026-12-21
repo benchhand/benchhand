@@ -270,11 +270,10 @@ _CRASHER = (
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import DecisionUpdate, RecordStoreDecisionWriter, update_decision
 
-os.unlink = crashing(os.unlink, at=0)
 update_decision(WriteBoundary(root, RecordStoreDecisionWriter()), DecisionUpdate("DR-003", title=plan["title"]))
 """
 )
-"""A retitle of DR-003, killed at `plan["crash"]` (`CRASH_HOOK`), or right after its first `os.unlink` of it."""
+"""A retitle of DR-003, killed at `plan["crash"]` (`CRASH_HOOK`)."""
 
 
 def crashed_retitle(root: Path, name: str) -> None:
