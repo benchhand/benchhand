@@ -20,4 +20,5 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 - Don't test generated code, third-party libraries, or a mock against itself.
 - Prefer one API test that drives a real path over several unit tests that each mock a neighbour.
 - A test that needs FreeCAD, a CAD kernel or Chromium belongs with the end-to-end tests, unless it's a provider's own conformance test.
+- A test can't open a network socket: pytest-socket blocks them for the default run (`--disable-socket`, in the pytest addopts), except Unix sockets, which the providers and jobs use. A test that needs loopback, such as one that serves a stub HTTPS server to a download, opts in with `@pytest.mark.enable_socket`. A module of such tests can opt in as a whole from its `conftest.py` (`packages/benchhand-core/tests/conftest.py` lists them), and a server fixture can request `socket_enabled`. Don't open a connection to another host.
 - Keep the PR run fast: one environment sync per job, the tests split across parallel shards, and no matrix unless a check really needs another OS.

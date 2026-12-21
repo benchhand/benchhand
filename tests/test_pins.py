@@ -360,7 +360,7 @@ class Stub:
 
 
 @pytest.fixture
-def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Stub]:
+def stub(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, socket_enabled: None) -> Iterator[Stub]:
     if shutil.which("openssl") is None:
         pytest.skip("openssl is needed to make the stub server's certificate")
     cert, key = tmp_path / "cert.pem", tmp_path / "key.pem"
