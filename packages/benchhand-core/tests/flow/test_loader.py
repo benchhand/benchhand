@@ -887,13 +887,15 @@ def test_an_unsupported_record_version_leaves_the_other_files_checked(lamp_arm: 
     product.write_text(product.read_text(encoding="utf-8").replace("record_version: 3", "record_version: 99"))
     requirements = lamp_arm / "design" / "requirements.yaml"
     text = requirements.read_text(encoding="utf-8")
-    requirements.write_text(text.replace("requirements:", "stray_field: 1\nrequirements:", 1))
+    stray_value = "stray-value-4f7c1e"
+    requirements.write_text(text.replace("requirements:", f"stray_field: {stray_value}\nrequirements:", 1))
     read = read_evaluation_record(lamp_arm)
     assert {(finding.code, finding.path) for finding in read.findings} >= {
         ("record.version_unsupported", "design/product.yaml"),
         ("record.schema", "design/requirements.yaml"),
     }
     assert all("99" not in finding.message for finding in read.findings)
+    assert all(stray_value not in finding.message for finding in read.findings)  # FR-064
 
 
 def test_a_decision_file_name_with_a_backslash_is_named_by_its_folder(lamp_arm: Path) -> None:
