@@ -13,7 +13,12 @@ kept bytes stay whole, and the ``jobs.result`` call that sends them is the one t
 envelope as RFC 8785 canonical JSON.
 
 The worker's output is the tool's payload as JSON (lead decision on bhn-zjg6). Outbound validation checks it
-against the tool's output schema. The finaliser refuses these cases, each with status ``error``:
+against the tool's output schema. A body that starts a job whose success has findings of its own, such as a seal's
+``storage.durability_unconfirmed`` warning, asks for a *success report* (``CallState.job_finaliser``'s
+``success_report``): a succeeded job's output is then one JSON object holding only ``payload``, the tool's payload
+(an object), and optionally ``findings``, an array of contract findings, which the ``ok`` envelope keeps, in severity
+order and without ``after_cut``, as a failure report's are. Output of such a job that isn't a success report is
+not used. The finaliser refuses these cases, each with status ``error``:
 
 - a job whose tool or arguments digest differs from the start's, with ``chain.job.mismatch``;
 - a job with no output, or output that isn't a payload, with ``chain.job.output_invalid``. A payload is one JSON
@@ -70,11 +75,19 @@ class ChainResultFinaliser:
     returns the first call's bytes and runs nothing. The job service drops the finaliser once it has kept the
     result, so those bytes aren't held in memory after the file is written (bhn-3rzy)."""
 
-    def __init__(self, start: CallState, finish: FinalisePass, report: ToolReport | None = None) -> None:
+    def __init__(
+        self,
+        start: CallState,
+        finish: FinalisePass,
+        report: ToolReport | None = None,
+        *,
+        success_report: bool = False,
+    ) -> None:
         """The finaliser of the job the body of ``start`` starts, over the chain's ``finish`` pass. With
         ``report``, the job's own report, the result is stamped from it and not from ``start``'s (as
-        ``CallState.job_finaliser`` says). Raises ``RuntimeError`` for a call with no descriptor or no validated
-        arguments, whose body never runs."""
+        ``CallState.job_finaliser`` says). With ``success_report``, a succeeded job's output is a success report
+        (the module says so). Raises ``RuntimeError`` for a call with no descriptor or no validated arguments,
+        whose body never runs."""
         if start.descriptor is None or start.arguments is None:
             raise RuntimeError("only a call whose arguments passed validation can start a job")
         self._descriptor = start.descriptor.model_copy(deep=True)
@@ -83,6 +96,7 @@ class ChainResultFinaliser:
         # the live report, which the chain freezes as the body returns, or the job's, which the job freezes as it ends
         self._report = start.report if report is None else report
         self._finish = finish
+        self._success_report = success_report
         self._kept: dict[str, bytes] = {}
 
     @property
@@ -109,7 +123,7 @@ class ChainResultFinaliser:
         call.report = self._held_report()
         if self._matches(finished):
             call.arguments = copy.deepcopy(dict(finished.arguments))
-            call.envelope = _envelope_of(finished)
+            call.envelope = _envelope_of(finished, success_report=self._success_report)
         else:
             message = (
                 f"The job {finished.job_id} is not the job this call of {self._descriptor.name} started."
@@ -136,8 +150,9 @@ class ChainResultFinaliser:
         return report
 
 
-def _envelope_of(finished: FinishedJob) -> Envelope:
-    """The envelope the builder makes of the job's output, or the refusal of FR-062 that the output gives."""
+def _envelope_of(finished: FinishedJob, *, success_report: bool) -> Envelope:
+    """The envelope the builder makes of the job's output, or the refusal of FR-062 that the output gives. With
+    ``success_report``, a succeeded job's output is a success report."""
     status = finished.status.value
     if finished.output is None:
         message = f"The job {finished.job_id} ended {status} with no output."
@@ -145,9 +160,10 @@ def _envelope_of(finished: FinishedJob) -> Envelope:
     payload = _payload_of(finished.output)
     if finished.status is not JobStatus.succeeded:
         return _failed(finished, payload)
-    if not isinstance(payload, _NotPayload):
+    parts = None if isinstance(payload, _NotPayload) else _succeeded(payload, success_report=success_report)
+    if parts is not None:
         try:
-            return build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
+            return build(parts)
         except ValueError:
             pass  # a ContractRefusal: the output isn't a payload the envelope can hold
     message = f"The job {finished.job_id} wrote output that isn't one JSON value the tool's result can hold."
@@ -174,6 +190,24 @@ def _failed(finished: FinishedJob, output: JsonValue | _NotPayload) -> Envelope:
         pass  # a ContractRefusal: the report doesn't fit the envelope
     message = f"The job {finished.job_id} ended {status}, so its output is not used."
     return _refused(codes.JOB_NOT_SUCCEEDED, message)
+
+
+def _succeeded(output: JsonValue, *, success_report: bool) -> ResultParts | None:
+    """The ``ok`` result of a succeeded job's output: the output as the payload, or with ``success_report`` the
+    payload and findings of a success report; None when the output isn't one."""
+    if not success_report:
+        return ResultParts(status=EnvelopeStatus.ok, payload=output)
+    if not isinstance(output, dict) or not output.keys() <= {"findings", "payload"}:
+        return None
+    detail = output.get("payload")
+    listed = output.get("findings", [])
+    if not isinstance(detail, dict) or not isinstance(listed, list):
+        return None
+    try:
+        findings = [_reported(item) for item in listed]
+    except ValueError:  # a ContractRefusal: an item isn't a contract finding
+        return None
+    return ResultParts(status=EnvelopeStatus.ok, findings=findings, payload=detail)
 
 
 def _failure_report(output: JsonValue) -> tuple[list[Finding], JsonValue] | None:

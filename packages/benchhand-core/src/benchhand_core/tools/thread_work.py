@@ -8,7 +8,13 @@ that starts its own job: ``evidence.assess`` and ``version.seal``.
 ``start_thread`` starts ``run`` on a daemon thread. ``run`` returns the job's output, written atomically to the job's
 output file before the work counts as exited, and its exit status. Anything ``run`` raises ends the work with status
 1 and no output, logged. ``terminate`` sets the work's ``cancel`` event, which ``run`` may ask, and waits up to its
-grace for the work to end."""
+grace for the work to end.
+
+Work with a commit point, such as a seal's publishing rename, asks ``settle`` immediately before it: under the work's
+own lock it either finds a cancel the service accepted, and the work stops before its commit point, or settles the
+work, whose outcome is then its own. The service's ``accept_cancel`` takes the same lock, so a cancel is accepted
+only before the work settled and the work settles only before a cancel was accepted: a cancel that comes after the
+commit point leaves the job its own result."""
 
 from __future__ import annotations
 
@@ -44,7 +50,10 @@ class ThreadWork:
         self._name = name
         self._done = threading.Event()
         self.cancel = threading.Event()
-        """Set by ``terminate``: the work may stop early when it asks it."""
+        """Set by ``accept_cancel`` and ``terminate``: the work may stop early when it asks it."""
+        self._gate = threading.Lock()
+        self._settled = False
+        self._accepted = False
         self._status = WORK_FAILED
         self._thread: threading.Thread | None = None
 
@@ -74,8 +83,24 @@ class ThreadWork:
     def exited(self) -> bool:
         return self._done.is_set()
 
-    def settled(self) -> bool:
-        return self._done.is_set()
+    def settle(self) -> bool:
+        """The work's commit point: True when it settles the work, whose outcome no cancel changes from then on;
+        False when the service accepted a cancel first, so the work stops before its commit point."""
+        with self._gate:
+            if self._accepted:
+                return False
+            self._settled = True
+            return True
+
+    def accept_cancel(self) -> bool:
+        """Accept a cancel unless the work settled or ended (``JobWork.accept_cancel``); an accepted one sets
+        ``cancel``."""
+        with self._gate:
+            if self._settled or self._done.is_set():
+                return False
+            self._accepted = True
+            self.cancel.set()
+            return True
 
     def terminate(self, grace_seconds: float) -> int:
         """Ask the work to stop, wait up to `grace_seconds` for it and return its status. Raises ``WaitTimedOut``

@@ -5556,8 +5556,8 @@
         "file": "specs/003-project-storage/spec.md",
         "line": 636,
         "ref": "FR-050",
-        "text_sha256": "010eb6f0b7046374d29f4a7075c5143b84ae4708d99fe3b9475ae9f5dd82ae5b",
-        "text": "**FR-050**: Each tool this spec owns MUST be declared by a spec 011 tool descriptor, with its input and payload contracts in TypeSpec under `contracts/`. Its result MUST be the envelope. This spec owns: - `version.parts`: read the parts of a sealed version, each with the outputs its staged build listed for it, and the assembly-wide outputs apart (FR-054). Access `read`, class `none`, mode `sync`, no idempotency key, phase 3, no flag. Its annotations are read-only, idempotent, not destructive and not open-world. Its precondition is a sealed version. A prototype version, whose manifest lists no outputs per part, gives its parts with no outputs; - `version.seal`: seal the latest staged build and the authored record as a new version `vN` (FR-016), carrying forward that build's check results. Its preconditions are a completed staged build whose recorded record inputs match the record, the main line (FR-023) and no unresolved label collision (FR-024). Access `write`, class `seal`, mode `sync-or-job`, idempotency key field `idempotency_key`, typed by spec 004's key scalar, with spec 004's replay and conflict rules. The descriptor lands once, with its typed key, never before it. Before any work, the seal estimates its hashing from the staged build's manifest and the record's size, and by spec 011's FR-011 threshold answers in the call or starts its own job, never through `jobs.start`. The service lands in Phase 2 for the freeze, and the MCP tool in phase 3, with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints all to false. (Source: spec 011, FR-001 to FR-017, FR-023 and FR-057; owner decision, 2026-11-28, the separate seal; the catalogue's `version.parts` entry. Also edit-loop design note, gain 5, for the key's field name, and plan-review C3 and C6.)",
+        "text_sha256": "2108a458611b4442a515c048f1226098752f3a406924a269df6887ed00063d59",
+        "text": "**FR-050**: Each tool this spec owns MUST be declared by a spec 011 tool descriptor, with its input and payload contracts in TypeSpec under `contracts/`. Its result MUST be the envelope. This spec owns: - `version.parts`: read the parts of a sealed version, each with the outputs its staged build listed for it, and the assembly-wide outputs apart (FR-054). Access `read`, class `none`, mode `sync`, no idempotency key, phase 3, no flag. Its annotations are read-only, idempotent, not destructive and not open-world. Its precondition is a sealed version. A prototype version, whose manifest lists no outputs per part, gives its parts with no outputs; - `version.seal`: seal the latest staged build and the authored record as a new version `vN` (FR-016), carrying forward that build's check results. Its preconditions are a completed staged build whose recorded record inputs match the record, the main line (FR-023) and no unresolved label collision (FR-024). Access `write`, class `seal`, mode `sync-or-job`, idempotency key field `idempotency_key`, typed by spec 004's key scalar, with spec 004's replay and conflict rules. The descriptor lands once, with its typed key, never before it. Before any work, the seal estimates its hashing from the staged build's manifest and the record's size, and by spec 011's FR-011 threshold answers in the call or starts its own job, never through `jobs.start`. A seal with an idempotency key always starts its own job, whatever its estimate, because only the job journal replays a key (spec 004, FR-021, FR-022); the threshold chooses for a seal with no key (lead decision, 2026-12-21, PR #840). The service lands in Phase 2 for the freeze, and the MCP tool in phase 3, with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints all to false. (Source: spec 011, FR-001 to FR-017, FR-023 and FR-057; owner decision, 2026-11-28, the separate seal; the catalogue's `version.parts` entry. Also edit-loop design note, gain 5, for the key's field name, and plan-review C3 and C6.)",
         "spec": "003"
       },
       "report_only": false
@@ -5567,7 +5567,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 657,
+        "line": 659,
         "ref": "FR-051",
         "text_sha256": "fb2e5ccd322ca11ffd0d6260754bc1f9924b17aeb016fcef776325045b91127d",
         "text": "**FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.)",
@@ -5580,7 +5580,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 659,
+        "line": 661,
         "ref": "FR-052",
         "text_sha256": "7b3d7658b5d4fed99880c9f446940de506d70e5a92b3a0306af8b08f9930b962",
         "text": "**FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011; constitution V; RULE-08.)",
@@ -5593,7 +5593,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 662,
+        "line": 664,
         "ref": "FR-053",
         "text_sha256": "ab848b261f53e127f93ced92dad7754305402567c2c1c0d3c77033a9391a53af",
         "text": "**FR-053**: This spec MUST NOT define validation, stage-check, audit, provenance, cache or telemetry steps of its own: they belong to spec 011's chain. The stage rules for sealing come from spec 001 through that chain's policy step. No requirement here MAY read the audit to decide anything. (Source: spec 011, FR-039, FR-046 and FR-057; spec 001, FR-043 and FR-046.)",
@@ -5606,7 +5606,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 669,
+        "line": 671,
         "ref": "FR-059",
         "text_sha256": "6db3ab0e60918ba501c64d882d1b712e586b509c5148048ee05136957927f7f0",
         "text": "**FR-059**: A sealed version MUST be identified by its version digest: the sha256 of the raw bytes of its `manifest.json`. A carried result's `version_manifest_sha256`, the label claim, the tool payloads, the frozen marker and `approval.manifest_sha256` MUST all use it. It is a different value from the build digest (FR-054), which hashes the staged build manifest in canonical JSON. (Source: plan-review C7; ledger 005-M4.)",
@@ -5619,7 +5619,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 673,
+        "line": 675,
         "ref": "FR-060",
         "text_sha256": "670195c58267b733c7275edeb6c6c32645f33211842a1878936f9e168c4699f9",
         "text": "**FR-060**: A seal MUST hold the project lock (FR-069) from before it checks its policy until its staging cleanup ends, and MUST NOT release and retake it in between. A seal that can't get the lock within the bound is refused with `storage.busy`. Holding the lock, it MUST check its policy before it writes anything: the main line (FR-023) and no unresolved label collision (FR-024). A refusal there MUST leave `sealed/`, staging, the managed files and any interrupted earlier seal unchanged. The seal MUST then complete any interrupted seal (below), and only then choose its build and its label, under the same hold. Its build is the latest eligible completed staged build. A completed staged build whose build digest a label claim names is already sealed and isn't eligible. Its label is the next one. If a claim or version folder already stands at that label, the seal is refused with `version.label_taken`, naming the label; `version.label_taken` is for an occupied label only. Without an eligible build, a call that completed an interrupted seal answers with that version and `version.recovered`, so a retry needs no new build, and any other call answers `version.no_staged_build`. So when two seals race over one eligible build, the first to get the lock publishes, and the other is refused with `storage.busy` when it waits out the bound, or with `version.no_staged_build` when it gets the lock after the first one's cleanup. It publishes in this order, each step atomic: 1. its seal intent, `staging/<job-id>/seal.json`: the label, the version digest, the build digest, and the carried checks it chose, each by kind, subject and the sha256 of its staged manifest. The intent MUST be written to a temporary file, synced, renamed into place, and its folder synced, all before the commit point; 2. the version folder, `sealed/versions/<V>/`, which is the commit point: before it, no reader sees the version; after it, the version stands and is immutable. Once the publishing rename succeeds, the version counts as published. `sealed/versions/` MUST then be synced; if that `fsync` fails, the seal still succeeds, with the warning `storage.durability_unconfirmed`, and recovery treats the visible version as committed; 3. its label claim, which is derived from the version folder; 4. each carried check that the intent lists, one bundle at a time; 5. the managed files; 6. the cleanup of staging (FR-058), then garbage collection (FR-068). Before the cleanup discards the intent, the claim and each carried bundle MUST be synced, with their folders. The cleanup removes the staged builds before the sealed one and those that a label claim names, always excluding the build that holds the current intent, and then removes that intent before its build. A staging cleanup failure MUST be the warning `storage.cleanup_failed`, reported apart from a collection failure, and MUST NOT fail the seal. A reader MAY use a version once its folder is published. A missing claim or carried check is not assessed until it lands, never pass. Before the commit point, a failure, a full disk or a cancellation MUST leave the version unpublished and hand the results back (FR-064). After it, the version MUST stay published, and the seal MUST NOT stop for a cancellation before step 5 ends. A failure after the commit point, a full disk included, MUST answer `version.seal_incomplete`, naming the version, which stands, and the steps left. Three failures after the commit point don't give that answer: the `fsync` failure of step 2 is the success warning `storage.durability_unconfirmed`, a staging cleanup failure (step 6) is the warning `storage.cleanup_failed`, and a garbage collection failure (step 6, FR-068) is a collection warning. Recovery MUST run under the project lock (a seal's own recovery runs inside its hold). A live seal holds that lock, so an intent that recovery finds belongs to an abandoned seal, since the lock ends with its process, and this holds without the state database. A recovery that can't take the lock within the bound is refused with `storage.busy`. An abandoned intent is eligible for completion when its version folder and that folder's `manifest.json` exist. Before any replay, the sha256 of that published `manifest.json` MUST equal the version digest the intent records; otherwise recovery answers `version.check_conflict`, naming the version, and changes nothing. Completion MUST hash the version's files against its manifest and write the claim. For each listed check it MUST hash every file of the staged result against its staged manifest, and that manifest against the listed sha256; a match is carried, and anything else is `version.carry_lost`, not assessed. A check already at its target with the same bytes is accepted; with other bytes, recovery refuses with `version.check_conflict`, naming the path. Completion then restores the managed files and cleans up, with `version.recovered`. It MUST NOT judge carry-forward again and MUST NOT need the state database. An abandoned intent with no version published and its staged build still complete comes from a seal stopped before its commit point; it is removed with the hand-back. One with no version published and its build gone is cleaned up, and the seal answers `version.seal_incomplete`, whose next action is a new build. A version with no claim and no intent, because staging was deleted, gets its claim once its files match its manifest, and its missing checks stay not assessed until a check of the sealed version adds them (FR-067). (Source: plan-review C1; analyze check C1, T2 and S4; re-check of `214c601c`, lead rulings 1 to 3; constitution VI.)",
@@ -5632,7 +5632,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 733,
+        "line": 735,
         "ref": "FR-061",
         "text_sha256": "6d565340086dbb666066f77756e7d7fde71b8ec964da860cfb292ecb65e6df05",
         "text": "**FR-061**: Staged builds MUST be ordered by their completion time, then by job id, and that one order MUST serve the seal's choice of the latest build and its cleanup (FR-058). The seal MUST take the chosen build's staged check results in one atomic step, inside its hold of the project lock (FR-060). A result admitted before that step is judged for carry-forward, and every eligible result admitted before it MUST be carried. A result that would land after it MUST be refused with `staging.build_taken`. A seal that is refused or fails before its commit point MUST hand the results back unchanged; after the commit point, FR-060 applies. The take and each result's admission MUST exclude each other through the project lock (FR-069): the writer admits a result only while it holds that lock, finds the staged build and its `results/` by name, never through a folder handle it opened before, and finds the build still in staging with no seal intent and no label claim naming its build digest. When a seal intent or a label claim names that digest, the result MUST be refused with `staging.build_taken`, even if the seal has since removed the build's folder. The refusal's next action is one sequence: run seal recovery, then check the published version if one exists (FR-067), and retry staging only if the build is still eligible. The next seal can recover and consume the build under the same lock, and a recovery of a seal abandoned before its commit point hands the results back. A build whose folder is gone with no claim naming it is `staging.build_gone`. An admission that can't get the lock within the bound MUST be refused with `storage.busy` and admit nothing. The seal holds the lock from its take through its cleanup, so no result appears between the two, and it judges exactly the results it listed at the take. (Source: plan-review C4; analyze check C4.)",
@@ -5645,7 +5645,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 751,
+        "line": 753,
         "ref": "FR-062",
         "text_sha256": "7c0fdbf43c33bfaa0eb25f3b56af56fb05d996a064b2f49cbf921cbeb848595c",
         "text": "**FR-062**: The seal MUST hash the bytes it writes into the version as it writes them, and the manifest MUST list those hashes. An output whose bytes differ from the staged build manifest MUST refuse the seal with `version.build_changed` and a rebuild as next action. A staged check result MUST be carried only when benchhand's staged-result writer published it: the writer records each result it publishes in the `staged_results` table, and a result with no matching row is not carried, with the reason that its writer can't be confirmed. The trust boundary is the writer: the rule guards against a result that didn't come through it, such as a copy by hand, another tool's output or a stale folder. It doesn't guard against another process of the same user, which could write the table too. Holding the project lock, the writer inserts the row first and then renames the result in, so a writer interrupted between the two leaves a row with no result, which credits nothing, and the seal's take never sees a result whose row is still to come. A lost table costs the checks a rerun, never a false credit. No audit entry is the source of that trust (FR-053). (Source: plan-review S2; analyze check S2; constitution V.)",
@@ -5658,7 +5658,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 763,
+        "line": 765,
         "ref": "FR-063",
         "text_sha256": "e78f02274d4a8ac35498fac0ec16e3046a98a94cd97e18af1b6073340d7f74f4",
         "text": "**FR-063**: Storage MUST refuse, with a named finding, a path that resolves outside the project folder or the state folder. It MUST read only regular files, so a FIFO can't hang a read. A manifest key or path MUST be relative, with no `..`, no empty part and no absolute part. A path that breaks a rule MUST give a named finding, never an exception. Each caller passes its own allowed root. The allowed roots, with their access, are: - `design/`: read, where the storage setup writes only `design/product.yaml` (FR-066), and spec 001's flow write boundary writes its effect targets, `product.yaml`, `policy.yaml` and `decisions/`, in one record transaction; - `.benchhand/sealed/`, `.benchhand/staging/` and `.benchhand/objects/`: read and write; - `.benchhand/flow/`: not read. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. - `.benchhand/jobs/`: read and write, for spec 004 only: the per-job fence files `<job-id>.fence`, each an `fcntl.flock` lock on an existing regular file. It stays out of git, because the managed `.gitignore` never un-ignores it, and garbage collection neither reads it as a root nor removes anything under it (spec 004, commit `6ff18a37`); - `.benchhand/logs/`: the folder and the storage log files (FR-065); - `.benchhand/lock`: the project lock file (FR-069); - `.benchhand/.gitignore` and `.benchhand/.gitattributes`: the two managed files (FR-026); - `.benchhand/` itself: only to create the folders above; - `hw/`: read, with the `record-migration` flag on. `.benchhand/rules/`, `.benchhand/work/` and `releases/` belong to the specs that produce them. The state database is opened by its path with stdlib `sqlite3`, in WAL mode (FR-039). Storage makes no link, owner, mode or identity check on it or on any other file. The project folder's own path is the user's choice. (Source: plan-review S1; analyze check S1; ADR-0026; CWE-22.)",
@@ -5671,7 +5671,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 788,
+        "line": 790,
         "ref": "FR-064",
         "text_sha256": "cc37dc44f899e5551b9855157e3ca29ac018927915c611af4393b6223ef209e9",
         "text": "**FR-064**: A full disk or a cancellation during a publish, a `put` or a seal before its commit point MUST leave the target unpublished, remove its temp files and give a named refusal. After a seal's commit point, FR-060 applies. The seal's result MAY report the bytes that staging still holds, from sizes it already knows; it MUST NOT walk staging to count them. (Source: plan-review S4; analyze check S4; CWE-703; ADR-0026.) The caps on reads are fixed constants, not settings (ADR-0026 cut 8).",
@@ -5684,7 +5684,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 793,
+        "line": 795,
         "ref": "FR-065",
         "text_sha256": "6bd2ed28fa722bbef3ccdbc23ab054335eb479da98e871ede4ebbdabb37ae340",
         "text": "**FR-065**: A storage finding MUST name a path relative to the project when it is inside it, else the absolute path. It MUST escape control characters in a path or label. Folders and files use the default modes: storage sets no private mode and does no redaction. (Source: plan-review S5; analyze check S5; ADR-0026.)",
@@ -5697,7 +5697,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 797,
+        "line": 799,
         "ref": "FR-066",
         "text_sha256": "d888d17352072e11a1788b82c0cde137f099b60dee6395075f44d143fb1126a7",
         "text": "**FR-066**: A storage setup operation MUST record the current branch as `storage.main_line` in `design/product.yaml` when none is recorded, never overwriting one, and MUST restore the two managed files, reporting what it did. It is a library entry point in Phase 2, which the Phase 2 review gate uses. Spec 009's `benchhand setup` calls it in phase 3. (Source: lead decision 003-Q2; plan-review C5; spec 009, FR-039.)",
@@ -5710,7 +5710,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 802,
+        "line": 804,
         "ref": "FR-067",
         "text_sha256": "6d15ae0c6255b4032e669a181b1fe1c21296962c2a6d9cff43cece9389651831",
         "text": "**FR-067**: A check of a version that is already sealed MUST publish its own version-bound bundle under `sealed/<kind>/<V>/<S>/`, by the bundle rules of FR-008, and is class `none`. When a bundle already stands at that path, the check is refused and the sealed bundle stands. (Source: plan M2; ledger 003-M2; spec 001, FR-044.)",
@@ -5723,7 +5723,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 806,
+        "line": 808,
         "ref": "FR-068",
         "text_sha256": "6a02154e5a75794326a624c03777e97293e56eb34119b2387d3c869b5f9ed0bb",
         "text": "**FR-068**: This spec MUST invoke its own garbage collection: the seal runs it after its cleanup, and a library entry point runs it on request. A collection failure MUST be reported in the seal's result and MUST NOT fail the seal. Spec 004's job-service start removes stale staging folders and doesn't run collection, and no project open runs it either: the seal is its one automatic caller. (Source: plan M5; ledger 003-M5; spec 004, FR-033 to FR-038.)",
@@ -5736,7 +5736,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 811,
+        "line": 813,
         "ref": "FR-069",
         "text_sha256": "d1169cee59f0582401e15fb6d5d4b90b1f1fee8a485acc883f3405851cb312ae",
         "text": "**FR-069**: One project lock, an exclusive `fcntl.flock` on `.benchhand/lock`, MUST be held across each mutating step listed in FR-045, a record transaction and a flow write. A wait over 10 s MUST refuse with `storage.busy`. A CAD run and an ordinary reader take no lock. A reader of several record files checks the journal and then the transaction generation before and after, and reads again once (005 FR-081). A failure to take the lock that isn't contention (for example, a file system with no advisory locks) MUST refuse without changing anything; `storage.busy` is reserved for the wait timeout. A seal holds the lock from its policy check through its staging cleanup (FR-060). A standalone staged build publication, check result admission, GC or staging cleanup holds it for that one operation. The held lock is passed down as a value, so a nested step never takes it again. Processes of the previous release don't honour this lock: the user stops them before the first run of a build that contains it (ADR-0026, decision 5). (Source: analyze check C4, S2, S3 and S8; spec 001, FR-061; ADR-0026.)",
@@ -5749,7 +5749,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 822,
+        "line": 824,
         "ref": "FR-070",
         "text_sha256": "eb2af3a6bf4c0d560f96a8218ad825d7cfd77c08a2b326eb38cbe1fcefd1af1e",
         "text": "**FR-070**: Removed (ADR-0026). The flow commit folders, `.benchhand/flow/.lock` and the flow swap are gone. Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. No build owns or reads `.benchhand/flow/` any more.",
@@ -5762,7 +5762,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 825,
+        "line": 827,
         "ref": "FR-071",
         "text_sha256": "7aabe7bcf4bda12130ce2872458235a3cc0bb0b2265b1c12860e379f611c6005",
         "text": "**FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a sealed text path ignored despite the managed exceptions. A file that the record's own ignore rules exclude is not part of the record: the snapshot leaves it out, and FR-071 applies only to rules from outside the record. Only a file the record reader never opens may be left out: setup and the seal MUST refuse with `ignores.record_document_ignored` when a record rule excludes a record document, its name compared casefolded, such as `requirements.yaml` or `Requirements.yaml`, a part's `part.yaml`, a decision or a guideline set. Git judges the record's own `.gitignore` files alone, in an isolated scratch repository, in and outside git alike (FR-017), and only for a record with no two paths that differ only in case (FR-019). FR-071 still applies to a rule outside the record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule excludes isn't placed. (Source: PR #200; ADR-0026; owner decision, 2026-12-19, option A, bhn-nsrm.)",
@@ -5775,7 +5775,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/003-project-storage/spec.md",
-        "line": 836,
+        "line": 838,
         "ref": "FR-072",
         "text_sha256": "dcf36cbba89fb66db037bbcfb0f6fe339b9a1c6a0933d09c88c721a0d383e8ab",
         "text": "**FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list when it assembles the version, so the version digest covers it and a completed seal keeps it after its intent is removed (FR-060). Verification MUST check each listed bundle where it should stand, and MUST report one whose folder is gone, or is a file, as `version.file_missing` on its `manifest.json`, never as a pass. A manifest without `carried`, such as a prototype manifest or one sealed before this requirement, lists none; verification still verifies the check folders that stand. (Source: owner decision, 2026-12-14, bhn-grlr9; `record/bundle-manifest` 2.1.0.)",
@@ -5788,7 +5788,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 892,
+        "line": 894,
         "ref": "SC-001",
         "text_sha256": "5339069d2b2c292535f41af212357536381e56cd601f27d94f7dad87db3800e5",
         "text": "**SC-001**: On the lamp-arm fixture after 3 builds, 3 check runs and 1 seal, `design/` gains 0 files, and a listing of `design/` is the same size as before the runs.",
@@ -5801,7 +5801,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 894,
+        "line": 896,
         "ref": "SC-002",
         "text_sha256": "379eb2b0f46474714199ec737b20d7c99f68d51b88d7f99c2efd74f6ba0d7820",
         "text": "**SC-002**: On a fresh clone with the default storage choice, 100% of sealed versions verify their text, and 100% of absent binaries are reported as not assessed, with 0 reported as pass.",
@@ -5814,7 +5814,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 896,
+        "line": 898,
         "ref": "SC-003",
         "text_sha256": "26d14715d4c5652961049508780285aaa7712de1c78ba7d3702181a1d25532dd",
         "text": "**SC-003**: Across setup and 10 seals, the user's top-level `.gitignore` changes by 0 bytes. With the default storage choice, git offers 0 files under `.benchhand/` other than the sealed text, the files of each version's record snapshot and the two managed files, and a fresh clone verifies 100% of record snapshot files, a supplier STEP included.",
@@ -5827,7 +5827,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 900,
+        "line": 902,
         "ref": "SC-004",
         "text_sha256": "fda9404f9a20232178d5a5c4b9d3335225ff37162ad216ecb40a6578378ccfa5",
         "text": "**SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written into a sealed folder afterwards stales 0 versions.",
@@ -5840,7 +5840,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 902,
+        "line": 904,
         "ref": "SC-005",
         "text_sha256": "feeb0d04f89a162cbdbe0136b040de4647377cde82d51dc8cf4941b7f86a733a",
         "text": "**SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.",
@@ -5853,7 +5853,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 903,
+        "line": 905,
         "ref": "SC-006",
         "text_sha256": "ab29e099a032f37b49c8c0a484ad8986f2734c351dd2cbcf6411a92f027d152b",
         "text": "**SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or logs are lost, and the next call of an operation that doesn't need the job journal succeeds.",
@@ -5866,7 +5866,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 905,
+        "line": 907,
         "ref": "SC-007",
         "text_sha256": "87596b5abc7dcf771a8aa378cb25e8b41795499763da2e21ff519b3ba2fb0fca",
         "text": "**SC-007**: In 20 runs that kill a build while it stages, the killed build leaves no `build.json` every time, the latest version is unchanged, and the next garbage collection, run through spec 003's own entry point, runs with the leftover folder present and is never blocked. Spec 004's job-service start removes the folder separately.",
@@ -5879,7 +5879,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 909,
+        "line": 911,
         "ref": "SC-008",
         "text_sha256": "83db00de64c106e47a705f5271043c66d021ea2fc3763fe40e55917b74ad75b1",
         "text": "**SC-008**: In 5 runs of two seals started at once on one project with one eligible staged build, exactly one publishes, and the other is refused with `storage.busy` (it waited out the bound) or `version.no_staged_build` (it got the lock after the first one's cleanup), never `version.label_taken`. 0 versions are overwritten or corrupt.",
@@ -5892,7 +5892,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 913,
+        "line": 915,
         "ref": "SC-009",
         "text_sha256": "937f66c61d0194865d744e9bb11c52d45d68cce0d4e2ed1092e2389b6183bb99",
         "text": "**SC-009**: After a merge that brings two different seals of one label, validation reports the collision every time, and 0 versions are overwritten.",
@@ -5905,7 +5905,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 915,
+        "line": 917,
         "ref": "SC-010",
         "text_sha256": "a1a75b41c33b1a647fc44c0081d27b4e024c6be660d8b6ef8f31c2fe293121fc",
         "text": "**SC-010**: A garbage collection run with the object index deleted removes 0 objects that a sealed manifest names.",
@@ -5918,7 +5918,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 917,
+        "line": 919,
         "ref": "SC-011",
         "text_sha256": "8c2412c16668325743b0cf9c7b17d4ffd49ef8108e2108f6e28cf08136121b00",
         "text": "**SC-011**: When the agent seals after N checks of the latest staged build, all N are sealed byte for byte, 0 checks are rerun, and 0 checks of another build are carried.",
@@ -5931,7 +5931,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 919,
+        "line": 921,
         "ref": "SC-012",
         "text_sha256": "3e2751b990e9a91c4403778c1692a9dc006d46a9e3930fef5e4f6f92fd657d2d",
         "text": "**SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061 remain, and every staged build after it remains.",
@@ -5944,7 +5944,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 921,
+        "line": 923,
         "ref": "SC-013",
         "text_sha256": "0fce9ba6b7dcdfe599bda3c46b60a1dcdd441e911e6c2088067adeb541284eef",
         "text": "**SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the next seal completes it in 100% of 20 runs, with the state database present and with it deleted.",
@@ -5957,7 +5957,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/003-project-storage/spec.md",
-        "line": 923,
+        "line": 925,
         "ref": "SC-014",
         "text_sha256": "64daca1c2ba750df6f518b048e3e09e2eb2773692e0ed9954d9a4e180b0a0b78",
         "text": "**SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published build, and every eligible result admitted before the take is carried. Each admission either is admitted before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound), and no refused result appears in the version.",
@@ -19856,8 +19856,8 @@
         "file": "specs/011-tool-contract-middleware/spec.md",
         "line": 771,
         "ref": "FR-062",
-        "text_sha256": "1ba214c54d01b80243afa4c79d8b6e1a8453ebaec857f4e1fce42413196179f3",
-        "text": "**FR-062**: The chain MUST implement spec 004's `ResultFinaliser` protocol, `finalise(finished: FinishedJob) -> bytes`. `FinishedJob` is spec 004's: the job id, the tool name, the validated call arguments, the final status (`succeeded`, `failed` or `cancelled`) and the worker's output, or none. The chain MUST build one finaliser for each job start, from the starting call, and the tool body MUST pass it in spec 004's `JobStart`. That finaliser holds the starting call's context, its descriptor, its arguments digest and its tool report. So the job service passes only `FinishedJob`. `finalise` MUST: - refuse a `FinishedJob` whose tool name or arguments digest differ from the ones it holds, with status `error` and `chain.job.mismatch`; - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the tool's result, gives status `error` with `chain.job.output_invalid`. Output in which any object repeats a member name is refused the same way, because a decode that keeps the last one would hide a worker's mistake. Output whose arrays and objects nest deeper than 64 levels, the outermost counting as one, is refused the same way, before the envelope is built: a fixed cap, so the outbound pass can't exhaust the stack (lead decision on bhn-zjg6, 2026-12-08); - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29). The one exception is a *failure report*: output that is one JSON object holding only `findings`, a non-empty array of contract findings, and optionally `payload`, an object. A `payload` of `null` is not an object, so it is not a failure report, and a report without `payload` is. The envelope then keeps the report's findings and its payload. Findings are in severity order, as the builder sorts any envelope, and keep the worker's order within a severity. `chain.job.not_succeeded` is an error the finaliser adds after the worker's own, so it follows the worker's errors and comes before its warnings and infos. The chain removes `after_cut` from the worker's findings, because only the chain sets it (FR-028). The payload is checked against the tool's output schema as any payload is. The job's status stays `failed` or `cancelled`, so spec 004's keyed retry starts a fresh run (spec 004 FR-024, FR-028). Output that is not a failure report is unused, as above (bhn-rv7g0; spec 016 critique C1); - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut: the kept bytes stay whole, and the `jobs.result` call that sends them is cut (lead decision on bhn-zjg6, 2026-11-29); - return the envelope as RFC 8785 canonical JSON, so that spec 004's result digest is the sha256 of the bytes; - on a second call for the same job, return the first call's bytes and run no step again; - never raise: a failure inside gives the outcome of FR-061. A job's inputs are the files the body reported before it started the job. A provider job's providers come from spec 010's host. Each moment of a job MUST be defined: - **start**: the starting call's `pending` envelope carries that tool's stamp and has its own audit entry with the job id; - **completion**: the finalised envelope is validated against that tool's output schema, carries that tool's stamp, and writes one audit entry with the job id; - **lookup**: `jobs.result` is its own call through the chain, with its own descriptor, stamp and audit entry for each lookup. Its payload nests the finalised envelope unchanged (spec 004, lead decision 004-Q4). Spec 004 keeps the bytes, and every lookup returns them unchanged; - **restart**: a job that a restart interrupted is never finalised. No completion entry is written for it, and `jobs.result` answers as spec 004 says. (Source: ADR-0018; spec 004, research R10 and FR-049; analyze C3, ledger 004-M3 and verify 2026-11-28.)",
+        "text_sha256": "292e3c7bcd34ab3f3d1f5be67e0f71dc28b1f2c8053435895217cb1d60c28bc4",
+        "text": "**FR-062**: The chain MUST implement spec 004's `ResultFinaliser` protocol, `finalise(finished: FinishedJob) -> bytes`. `FinishedJob` is spec 004's: the job id, the tool name, the validated call arguments, the final status (`succeeded`, `failed` or `cancelled`) and the worker's output, or none. The chain MUST build one finaliser for each job start, from the starting call, and the tool body MUST pass it in spec 004's `JobStart`. That finaliser holds the starting call's context, its descriptor, its arguments digest and its tool report. So the job service passes only `FinishedJob`. `finalise` MUST: - refuse a `FinishedJob` whose tool name or arguments digest differ from the ones it holds, with status `error` and `chain.job.mismatch`; - build the envelope from the worker's output with spec 008's builder; no output, or output that isn't the tool's result, gives status `error` with `chain.job.output_invalid`. Output in which any object repeats a member name is refused the same way, because a decode that keeps the last one would hide a worker's mistake. Output whose arrays and objects nest deeper than 64 levels, the outermost counting as one, is refused the same way, before the envelope is built: a fixed cap, so the outbound pass can't exhaust the stack (lead decision on bhn-zjg6, 2026-12-08). A body MAY ask its finaliser for a *success report* instead, so a job's success keeps the tool's own warnings and infos, such as spec 003's `storage.durability_unconfirmed`: a succeeded job's output is then one JSON object holding only `payload`, the tool's payload, an object, and optionally `findings`, an array of contract findings, which the `ok` envelope keeps in severity order without `after_cut`. Output of such a job that isn't a success report gives `chain.job.output_invalid` (lead decision, 2026-12-21, PR #840); - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29). The one exception is a *failure report*: output that is one JSON object holding only `findings`, a non-empty array of contract findings, and optionally `payload`, an object. A `payload` of `null` is not an object, so it is not a failure report, and a report without `payload` is. The envelope then keeps the report's findings and its payload. Findings are in severity order, as the builder sorts any envelope, and keep the worker's order within a severity. `chain.job.not_succeeded` is an error the finaliser adds after the worker's own, so it follows the worker's errors and comes before its warnings and infos. The chain removes `after_cut` from the worker's findings, because only the chain sets it (FR-028). The payload is checked against the tool's output schema as any payload is. The job's status stays `failed` or `cancelled`, so spec 004's keyed retry starts a fresh run (spec 004 FR-024, FR-028). Output that is not a failure report is unused, as above (bhn-rv7g0; spec 016 critique C1); - run the outbound steps and commit once, with the held context and descriptor, and without spec 008's cut: the kept bytes stay whole, and the `jobs.result` call that sends them is cut (lead decision on bhn-zjg6, 2026-11-29); - return the envelope as RFC 8785 canonical JSON, so that spec 004's result digest is the sha256 of the bytes; - on a second call for the same job, return the first call's bytes and run no step again; - never raise: a failure inside gives the outcome of FR-061. A job's inputs are the files the body reported before it started the job. A provider job's providers come from spec 010's host. Each moment of a job MUST be defined: - **start**: the starting call's `pending` envelope carries that tool's stamp and has its own audit entry with the job id; - **completion**: the finalised envelope is validated against that tool's output schema, carries that tool's stamp, and writes one audit entry with the job id; - **lookup**: `jobs.result` is its own call through the chain, with its own descriptor, stamp and audit entry for each lookup. Its payload nests the finalised envelope unchanged (spec 004, lead decision 004-Q4). Spec 004 keeps the bytes, and every lookup returns them unchanged; - **restart**: a job that a restart interrupted is never finalised. No completion entry is written for it, and `jobs.result` answers as spec 004 says. (Source: ADR-0018; spec 004, research R10 and FR-049; analyze C3, ledger 004-M3 and verify 2026-11-28.)",
         "spec": "011"
       },
       "report_only": false
@@ -19867,7 +19867,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 817,
+        "line": 822,
         "ref": "FR-063",
         "text_sha256": "cbdff23a6d6e50162f7473f9cdcb7338f0b0ae7c03f324dbf673b76fadda6564",
         "text": "**FR-063**: On the MCP surface, the chain MUST call spec 008's cut after the outbound provenance step, and before the outbound audit, policy and validation steps and the commit. The budget the chain passes MUST be spec 008's bound less a fixed reserve. The reserve holds the most the later steps can add: one finding from each of the outbound audit, policy and validation steps, and the commit's audit and cache warnings. The chain's finding messages are fixed strings, so the reserve is a constant. A cut result MUST validate, keep its status and the verdict of the whole result, and carry a retrieve handle whose outcomes FR-029 defines. On the command line, where nothing is cut, the chain MUST call spec 008's `refresh_guidance()` at the same point, after the outbound provenance step (spec 008 FR-036). When the parts spec 008 keeps whole don't fit the budget, or an `error` result's first finding doesn't fit beside them, the chain MUST send a fallback. It holds the status, the verdict, `warm` and `warm_reason`, `truncated`, the retrieve handle and its next action, the stamp, and one `chain.result.over_bound` finding that counts the left-out findings by severity. As far as the budget allows, that finding's message also names the left-out findings by code, in their order, each with its count and its first three paths, then one path, then none, so a fail can still say why (bead bhn-s8kp4). The left-out findings are the saved result's, then the findings the steps after the cut added that the fallback doesn't show. The summary in its shortest form takes the place of the last such findings shown, which it then names; it is left out when it doesn't fit even with none of them shown. That finding is an error when a left-out finding is one. It carries `synthetic: true`, and its action names the retrieve call, so spec 008's join leaves it out (spec 008 FR-039). The fallback always carries the handle. When the save failed, the retrieve call answers as FR-029 says. The rest stays in the saved result that the handle returns, so no finding is dropped (FR-029). The fallback MUST also carry every field that the envelope contract requires for its status, so that it always validates: - `refused`: a reason and at least one next action. The retrieve action is the next action. The tool's reason is kept when it fits `FALLBACK_REASON_BYTES`. A longer one stays in the saved result, and the fallback carries a fixed reason that points to the retrieve action; - `pending`: the job handle, kept whole, and the job follow-up call (`jobs.status` or `jobs.result` with the job id, `needs_user` false) among the next actions (spec 008 FR-006). The largest job handle the job contract accepts MUST serialise to at most `JOB_HANDLE_MAX_BYTES` in RFC 8785 form, an estimate of 11 KiB. That holds only once the contract bounds every string and timestamp in the handle (plan, A8). Its timestamps must be UTC, with `Z` and at most three fractional digits, and each string needs a maximum length. Today a timestamp accepts any number of fractional digits, so no allowance holds, and the bounded pending fallback waits on that contract change; - `error`: at least one finding. The `chain.result.over_bound` finding is that finding, so an `error` result never shows zero findings. When the stamp keeps the fallback over the budget, the stamp also stays in the saved result, and the fallback carries the warning `chain.provenance.stamp_saved` in its place (FR-048). The fallback generates that warning itself, so it carries `synthetic: true`, and spec 008's exact join leaves it out (spec 008 FR-039). Each part the fallback holds is then fixed or has a stated maximum: `warm_reason` is at most 200 characters (spec 008 FR-003), the retrieve action holds the 32-character handle of FR-058's input contract, and the job follow-up action holds the job id of at most 64 characters. The reserve counts those maxima, so the fallback always fits (research R17). The command line prints the whole result (spec 008, owner 008-Q3). (Source: spec 008, FR-003, FR-006 and FR-037 to FR-053; lead decision 008-Q2, analyze C4 and verify 2026-11-28; lead amendment for 008, after the approval packet.)",
@@ -19880,7 +19880,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 868,
+        "line": 873,
         "ref": "FR-064",
         "text_sha256": "dd13fd6eb295ac8b07aa2dbbed8c822284bcc8c5b9f94acc40da3e048df368f7",
         "text": "**FR-064**: Before validation, the chain MUST look up the tool for the call's surface and refuse what that surface may not dispatch. Surfaces `mcp` and `debug` leave out `admin` descriptors, and `cli` includes them (spec 009, FR-046). The chain MUST refuse: - an unknown tool name, with status `error` and `chain.dispatch.unknown_tool`; - an `admin` descriptor on surface `mcp` or `debug`, with status `error` and `chain.dispatch.admin_refused`, whose action names the command to run. A request that a provider forwards never has surface `cli`. The edge code sets the surface in the call context. A client never sets it. A process that runs as the user can still run the command line itself, so this guides the agent and proves no human presence (ADR-0003). (Source: constitution I; ADR-0003; analyze S1; ledger 009-M7.)",
@@ -19893,7 +19893,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 878,
+        "line": 883,
         "ref": "FR-065",
         "text_sha256": "2677528895d9f720d1a239ec180cfda9e3f527c5253790c64b1530247ee38157",
         "text": "**FR-065**: A file that a tool or a provider report names MUST resolve inside an allowed root and be a regular file. The allowed roots are the project folder for a call with a project, and the named roots `user-config`, `package` and `provider`, whose folders the edge sets in the call context. The chain: 1. resolves the path and checks that the result lies inside a root; 2. checks that the resolved path is a regular file, by `stat`, before it opens the file for reading. An open of a FIFO would block, so the check MUST NOT wait for the opened descriptor. A body MUST read a reported input only through the file handle that the step interface returns for it, and the stamp's digest MUST be of the bytes read through that handle. A file under a named root is stamped by that root's name and a path relative to it. A path outside every root, or a file that isn't regular, MUST give a finding `chain.provenance.input_outside_roots` that names the path as given. It MUST NOT produce a digest or an outside path. (Source: analyze S2, ledger 009-M2 and verify 2026-11-28; PR #9 review; ADR-0026.)",
@@ -19906,7 +19906,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 883,
+        "line": 888,
         "ref": "FR-066",
         "text_sha256": "624229779484865e3d2ece3b74ce0b79f8ef29fbc271ef52ec50a730c4a76eee",
         "text": "**FR-066**: Each output MUST take its fields from its own allowlist, and copy no other value: - the audit entry: the fields of FR-043, codes and digests only, and no free text; - the stamp: the fields of FR-049. A provider's name and version come from the manifest that spec 010's host registered, never from the provider's own reply, and its code digest must match the sha256 pattern. Each path is the contained relative path of FR-065. A value that fails its contract pattern or length is left out with the warning `chain.provenance.field_invalid`; - telemetry: the tool name, access, class, status, finding codes, duration and `cached`, and no paths or digests. An unknown tool name MUST be recorded as `unknown_tool: true`, with no name and no hash. Arguments MUST be digested, never copied. The arguments digest is a plain sha256, so that the audit, the stamp and spec 004's journal agree (ledger 004-Q5). No tool input contract MAY carry a credential: credentials reach providers from the environment. The chain scans, masks and replaces no value. (Source: constitution X; analyze S3; ADR-0026, cut 11.)",
@@ -19919,7 +19919,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 889,
+        "line": 894,
         "ref": "FR-067",
         "text_sha256": "5cb7d13218f7ddccbd2df839cb7815aa2751229a66b8016e257019ba0b22a893",
         "text": "**FR-067**: The chain MUST accept arguments only as a JSON object in the I-JSON domain (RFC 7493): no duplicate keys, no NaN or infinity, integers within ±2^53, and valid Unicode strings. The chain MUST provide the one strict parser, and every edge MUST use it to parse a request's arguments once. The parser returns plain JSON objects and arrays, the form the contract validator checks. The validated arguments are that value. The policy step gets that same object, and no step MAY change it after validation. Two serialisations come from it: - the body's typed model is built in strict JSON mode from the RFC 8785 bytes of the whole object, the idempotency key field included, so the model adds, drops and converts no value; - the digest is the sha256 of the RFC 8785 bytes of the object less the idempotency key field (FR-049). A call with an idempotency key MUST give the body that key. A value outside the domain MUST give `chain.validation.argument_not_json`, with the pointer of the value and the input contract's `$id` as its schema path. (Source: analyze S4; ledger 008-M7; RFC 8785.)",
@@ -19932,7 +19932,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 902,
+        "line": 907,
         "ref": "FR-068",
         "text_sha256": "9d1ac4fef8fb8ea90c4363b4ba3e412b0dee4adee7eb007bd63b30e35b627e64",
         "text": "**FR-068**: The audit MUST be stated, in the docs and the phase doc, as best-effort local history. Each entry MUST be one line of JSON, one per call, written by the generated model, with control characters escaped. An append that fails or writes part of a line MUST add `chain.audit.not_written`. Two processes that append at once MUST each leave whole lines. Before each append, the step MUST check the file's last byte, from the file and not from its own memory. When the file doesn't end in a newline, a torn tail from any process or an earlier run, the append MUST start with one. The partial line then stays one unreadable line and never joins the next entry. The check and the append MUST happen under one exclusive lock on the file, held for that one write. The step MUST take that lock without waiting: when another process holds it, the step MUST write no entry and add `chain.audit.not_written`, so the best-effort audit never stalls the tool. There is no lock wait setting (`audit.lock_wait_ms` is retired, ADR-0026). (Source: owner, 2026-11-28, analyze S5; ADR-0003; ADR-0026.)",
@@ -19945,7 +19945,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 903,
+        "line": 908,
         "ref": "FR-069",
         "text_sha256": "f01e199c00e6e96a050d1a698e2521996b650de5e1d0db3722124f7450dce51b",
         "text": "**FR-069**: The chain MUST refuse arguments over its byte bound, default 1 MiB (registry entry `chain.max_arguments_bytes`; ceiling 16 MiB), or nested deeper than its depth bound, default 64 levels (registry entry `chain.max_arguments_depth`; ceiling 256), before validation, with `chain.validation.arguments_too_large`. Spec 24 MUST set the request and concurrency budgets, and spec 008 the saved-result budgets. The chain MUST pass `result.retrieve` the call's project and session from the call context, so that spec 008 can refuse a handle from another project or session. Spec 008 owns the handle's scope, its limits and the refusals. (Source: analyze S6; CWE-400; CWE-770.) Each number here is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. Every layer follows plain precedence within the ceiling (009 FR-071, FR-072, FR-074; ADR-0024, amendment). Research R21 lists the entries.",
@@ -19958,7 +19958,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 909,
+        "line": 914,
         "ref": "FR-070",
         "text_sha256": "cffd3ca31eb661579483f5bc9937a6a808d32f377ccbc3626127e76c290c33b8",
         "text": "**FR-070**: Loading the registry MUST refuse to start the chain when: - `registry.json` fails its contract; - a bundled schema is missing; - a bundled schema's `$id` or version differs from its registry entry; - a body is bound to no entry, or an entry has no body. A `contracts-check` test MUST prove that each bundled schema has no external `$ref`. A smoke test MUST install the built packages into a clean environment and load the registry there. (Source: analyze S7; ADR-0026.)",
@@ -19971,7 +19971,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 916,
+        "line": 921,
         "ref": "FR-071",
         "text_sha256": "2654759eb28570b90a1eb816e127b349777cac4cba2b49a7f73660380b33f7c4",
         "text": "**FR-071**: The audit MUST rotate by UTC day and at its size limit, default 8 MiB (registry entry `audit.rotate_bytes`; ceiling 128 MiB), whichever comes first. It MUST prune files older than the retention, default 30 days (registry entry `audit.retention_days`; ceiling 480), at chain start and at each rotation. A write or prune that fails MUST add `chain.audit.not_written`, and the tool's outcome MUST stay. There is no byte budget (ADR-0024, amendment). (Source: analyze S8; ADR-0026.) Research R21 lists the entries.",
@@ -19984,7 +19984,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 945,
+        "line": 950,
         "ref": "SC-001",
         "text_sha256": "9488361ee704fb0b790f783427421d46cd101519a15e7b09ae82c738522886c9",
         "text": "**SC-001**: Loading the registry with a body that lacks a descriptor is refused in 100% of Phase 2 test runs. In Phase 3, spec 24 shows the same for a server start.",
@@ -19997,7 +19997,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 947,
+        "line": 952,
         "ref": "SC-002",
         "text_sha256": "2435b04840cd09ecd730828e4d204c177ba499c869a583b3e042e15bd41e1e58",
         "text": "**SC-002**: Across the conformance run, one malformed call per registered tool, generated from its input contract's invalid variants, gives an envelope with status `error` and at least one named finding, with 0 crashes and 0 protocol errors.",
@@ -20010,7 +20010,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 950,
+        "line": 955,
         "ref": "SC-003",
         "text_sha256": "22f1fbd1e425d93413920910f821fe71bef244a43a32c410c92fb37feaa0c872",
         "text": "**SC-003**: The catalogue check reports 0 disagreements between built tools and their descriptors, and 0 writing tools without a stage-gate class.",
@@ -20023,7 +20023,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 952,
+        "line": 957,
         "ref": "SC-004",
         "text_sha256": "b5dbf45a2f398ab4a3b90857fb49f41d00693c7049cef2694dc6d86b73370e2e",
         "text": "**SC-004**: Across every stage of the shipped flow, 0 building or checking calls are refused for the stage, and 100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether called directly or started as a job.",
@@ -20036,7 +20036,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 955,
+        "line": 960,
         "ref": "SC-005",
         "text_sha256": "fc290692e3a28c2d00a200b53b758258433844c817d4475c14b9757b4efa4a60",
         "text": "**SC-005**: 100% of envelopes in the conformance run carry a provenance stamp. Every pair of identical calls on unchanged inputs carries equal stamps. A cache hit's stamp equals the miss's stamp except for `cached`, and the two envelopes differ only there and in the chain's warnings.",
@@ -20049,7 +20049,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 958,
+        "line": 963,
         "ref": "SC-006",
         "text_sha256": "f61ed452da8c77ea57504a80ba957d50979a21e51b93ab8b0f87dc0595e7f1a2",
         "text": "**SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence comes out the same as with the audit present.",
@@ -20062,7 +20062,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 960,
+        "line": 965,
         "ref": "SC-007",
         "text_sha256": "ebde0db3348af17367d8f63ff61205d81234f2ee8d70941c5899b7bf1347b2b7",
         "text": "**SC-007**: Each row of FR-061's table, made to fail on each kind of call in its \"Reached on\" column, gives the row's outcome in 100% of cases. Each failure but telemetry's is named in the envelope, and telemetry's is named in the chain log. An audit or provenance failure after a successful write keeps status `ok`.",
@@ -20075,7 +20075,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 964,
+        "line": 969,
         "ref": "SC-008",
         "text_sha256": "621a22eebbd37e04e6e98d3482916c850e0c9206bc978ef20f0319c7131734e4",
         "text": "**SC-008**: A tool author adds a new tool by declaring its descriptor and writing its body, with no line of validation, stage check, audit or provenance code of their own.",
@@ -20088,7 +20088,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 966,
+        "line": 971,
         "ref": "SC-009",
         "text_sha256": "ffa2988cfdaca4b758fba92e2cdca722fcd207d3866120fb2bc4fb953f9212e9",
         "text": "**SC-009**: Removed (ADR-0026).",
@@ -20101,7 +20101,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 967,
+        "line": 972,
         "ref": "SC-010",
         "text_sha256": "debe27d43fa7ce7129fd633db11f5236f14e71583b3ac493244204aebdc0e0fa",
         "text": "**SC-010**: Removed (ADR-0026).",
@@ -20114,7 +20114,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 968,
+        "line": 973,
         "ref": "SC-011",
         "text_sha256": "f61182139e5e41797c4ee0d3f80ecf6c11554f0cd3d71a1fa2159f5a0cca2068",
         "text": "**SC-011**: In a long-lived run, audit files older than the retention are pruned, and 100% of tool outcomes are unchanged.",
@@ -20127,7 +20127,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/011-tool-contract-middleware/spec.md",
-        "line": 969,
+        "line": 974,
         "ref": "SC-012",
         "text_sha256": "b59c37ee5cfbb9d43130a9f30443cd90367dd9dc478e99183719f65fdb558a6e",
         "text": "**SC-012**: In the cut-seam test, 100% of oversized results validate, fit under spec 008's bound after the chain's additions, keep the whole result's verdict and return the rest through `result.retrieve`. A handle whose save failed answers `envelope.handle_not_saved`, and one dropped at the session limits answers `envelope.handle_expired`.",

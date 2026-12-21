@@ -647,7 +647,9 @@ seal the same label, merge them, and validate.
     by spec 004's key scalar, with spec 004's replay and conflict rules. The descriptor lands once, with its
     typed key, never before it. Before any work, the seal estimates its hashing from the staged build's
     manifest and the record's size, and by spec 011's FR-011 threshold answers in the call or starts its own
-    job, never through `jobs.start`. The service lands in Phase 2 for the freeze, and the MCP tool in phase 3,
+    job, never through `jobs.start`. A seal with an idempotency key always starts its own job, whatever its
+    estimate, because only the job journal replays a key (spec 004, FR-021, FR-022); the threshold chooses for
+    a seal with no key (lead decision, 2026-12-21, PR #840). The service lands in Phase 2 for the freeze, and the MCP tool in phase 3,
     with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints all to
     false.
 

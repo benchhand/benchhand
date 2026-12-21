@@ -13,10 +13,13 @@ job tests run the real ``JobService``."""
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
+import shutil
 import subprocess
 import sys
+import threading
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from importlib.resources import files
@@ -41,19 +44,22 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.storage import bundles
+from benchhand_core.storage import seal as seal_module
 from benchhand_core.storage.bundles import bundles_naming
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.tools import version_parts, version_seal
+from benchhand_core.tools.thread_work import ThreadWork
 from job_support import EMPTY_RESULT, wait_until
 from middleware.test_audit_step import entries_in
 from middleware.test_policy_step import STAND_IN_CODE, ShippedFlowStandIn
 from recheck_support import FLAGS_FILE
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
-from storage.test_parts import seal_version
-from storage.test_seal import PART, _build, _product
+from storage.test_parts import PROTOTYPE_PROJECT, seal_version
+from storage.test_seal import PART, _build, _check, _product
 from storage.test_version_verify_tool import _RunInputs, write_product
 
 from api.chain_jobs import completion_entry, start_job
@@ -84,20 +90,21 @@ class Port:
         return operation(self.service)
 
 
-def call(
+def call(  # noqa: PLR0913 - the call, then the run's job service, stage and flags by keyword
     root: Path,
     tool: str,
     raw: bytes = b"{}",
     *,
     jobs: JobServicePort | None = None,
     stage: Stage = Stage.layout,
+    flags: tuple[str, ...] = (),
 ) -> Envelope:
     """`tool` through the shipped registry, wiring and chain, at `stage` of the shipped flow, with `jobs` as the
-    run's job service (none when None)."""
+    run's job service (none when None) and `flags` the flags the edge turned on."""
     inputs = _RunInputs(root, jobs=jobs or NoJobService())
     slots = ChainSlots(stage_check=ShippedFlowStandIn(stage))
     _registry, chain = build_chain(
-        inputs, defined_flags=defined_flags(FLAGS_FILE), enabled_flags=(), slots=slots
+        inputs, defined_flags=defined_flags(FLAGS_FILE), enabled_flags=flags, slots=slots
     )
     context = CallContext(
         project_root=root,
@@ -435,6 +442,144 @@ def test_a_seal_key_another_job_holds_with_other_inputs_is_refused(
     conforms(SEAL, wire)
 
 
+def test_a_cancel_after_the_seal_published_keeps_its_result_and_a_retry_with_the_key_seals_nothing_more(
+    project: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published, stopping = threading.Event(), threading.Event()
+    claim, terminate = seal_module.write_label_claim, ThreadWork.terminate
+
+    def claimed(*args: Any, **kwargs: Any) -> Any:
+        """Step 10, held until the job service has decided the cancel and asks the work to stop."""
+        published.set()
+        assert stopping.wait(60)
+        return claim(*args, **kwargs)
+
+    def stopped(work: ThreadWork, grace_seconds: float) -> int:
+        stopping.set()
+        return terminate(work, grace_seconds)
+
+    monkeypatch.setattr(seal_module, "write_label_claim", claimed)
+    monkeypatch.setattr(ThreadWork, "terminate", stopped)
+    keyed = json.dumps({"idempotency_key": KEY}).encode()
+    with JobService(project.root, grace_seconds=60) as service:
+        first = call(project.root, SEAL, keyed, jobs=Port(service))
+        assert first.job is not None
+        assert published.wait(60)  # the version stands: the seal is past its commit point
+
+        cancelled = service.cancel(first.job.job_id)
+        _build(project, "job-2", minute=1)  # a new build, which a fresh seal would seal as v2
+        again = call(project.root, SEAL, keyed, jobs=Port(service))
+
+        assert again.job is not None
+        assert (cancelled.status, again.job.job_id) == (JobStatus.succeeded, first.job.job_id)
+        delivered = job_result(service, first.job.job_id)
+        assert isinstance(delivered, Delivered)
+        assert (delivered.payload.result["status"], delivered.payload.result["payload"]["version"]) == (
+            "ok",
+            "v1",
+        )
+    assert versions(project.root) == ["v1"]
+
+
+@pytest.mark.usefixtures("over_threshold")
+def test_a_seal_job_s_success_keeps_the_seal_s_warnings_and_infos(
+    project: ProjectLayout, service: JobService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    synced = bundles.sync_folder
+
+    def unsynced_versions(folder: Path) -> None:
+        if folder == project.sealed_root / "versions":
+            raise OSError(errno.EIO, "Input/output error")
+        synced(folder)
+
+    monkeypatch.setattr(bundles, "sync_folder", unsynced_versions)
+
+    pending = call(project.root, SEAL, jobs=Port(service))
+
+    assert pending.job is not None
+    result = ended(service, pending.job.job_id)
+    assert result["status"] == "ok"
+    assert [(f["code"], f["severity"]) for f in result["findings"]] == [
+        ("storage.durability_unconfirmed", "warning"),
+        ("ignores.restored", "info"),
+        ("ignores.restored", "info"),
+    ]
+    assert result["payload"]["version"] == "v1"
+    conforms(SEAL, result)
+
+
+def test_a_keyed_seal_with_no_job_service_is_refused_with_a_retry_that_keeps_its_key(
+    project: ProjectLayout,
+) -> None:
+    shown = call(project.root, SEAL, json.dumps({"idempotency_key": KEY}).encode())
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.refused
+    assert wire["findings"][0]["code"] == "version.job_unavailable"
+    assert [(action["tool"], action["arguments"]) for action in wire["next_actions"]] == [
+        (SEAL, {"idempotency_key": KEY})
+    ]
+    assert versions(project.root) == []
+    conforms(SEAL, wire)
+
+
+def test_the_seal_stamp_names_the_staged_manifest_and_files_of_each_check_it_carries(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    (root / "design/parts/LMP-0001").mkdir(parents=True)
+    (root / "design/product.yaml").write_bytes(_product())
+    (root / "design/parts/LMP-0001/part.yaml").write_bytes(PART)
+    layout = ProjectLayout(root.resolve())
+    digest = _build(layout, result=False)
+    staged = _check(layout, digest, "LMP-0001")
+    results = layout.staged_build("job-1") / "results/checks/LMP-0001"
+    check = {
+        f".benchhand/staging/job-1/results.taken/checks/LMP-0001/{path.name}": sha(path.read_bytes())
+        for path in results.iterdir()
+    }
+
+    shown = call(layout.root, SEAL)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.ok
+    assert [(entry["subject"], entry["staged_manifest_sha256"]) for entry in wire["payload"]["carried"]] == [
+        ("LMP-0001", staged)
+    ]
+    assert sorted(check) == [
+        ".benchhand/staging/job-1/results.taken/checks/LMP-0001/manifest.json",
+        ".benchhand/staging/job-1/results.taken/checks/LMP-0001/result.json",
+    ]
+    stamped = stamped_inputs(wire)
+    assert {path: stamped.get(path) for path in check} == check
+    assert stamped["design/product.yaml"] == sha(_product())  # the one input the check recorded
+
+
+def test_a_refused_seal_s_stamp_names_the_product_record_as_its_policy_read_it(
+    project: ProjectLayout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    product = project.design / "product.yaml"
+    before = product.read_bytes()
+    recover = seal_module.recover
+
+    def saved_after_the_policy(*args: Any, **kwargs: Any) -> Any:
+        """An ordinary save of the product record between the policy's read and the snapshot's."""
+        product.write_bytes(before + b"# saved\n")
+        return recover(*args, **kwargs)
+
+    monkeypatch.setattr(seal_module, "recover", saved_after_the_policy)
+
+    shown = call(project.root, SEAL)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert wire["findings"][0]["code"] == "version.record_changed"
+    stamped = {(item["path"], item["sha256"]) for item in stamp(wire)["inputs"]}
+    assert {sha256 for path, sha256 in stamped if path == "design/product.yaml"} == {
+        sha(before),  # as the policy read it
+        sha(product.read_bytes()),  # as the snapshot read it, which refused the seal
+    }
+    assert versions(project.root) == []
+
+
 def test_the_seal_audit_log_holds_one_record_for_the_success_and_one_for_each_refusal(
     project: ProjectLayout,
 ) -> None:
@@ -613,3 +758,45 @@ def test_the_parts_audit_log_holds_one_record_for_the_call_and_one_for_each_refu
         stamp(shown.to_wire()) for shown in (read, unknown, invalid)
     ]
     assert_no_provider_and_no_arguments(invalid.to_wire())
+
+
+def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refusal(
+    versioned: ProjectLayout,
+) -> None:
+    root = versioned.root
+    claims = versioned.sealed(BundleKind.versions)
+    [claim] = claims.glob("v4.*.claim.json")
+    manifest = root / ".benchhand/sealed/versions/v4/manifest.json"
+    unknown = call(root, PARTS, json.dumps({"pn": "LMP-0009"}).encode())
+    other = {"version": "v4", "manifest_sha256": "c" * 64, "build_digest": "b" * 64}
+    second = claims / f"v4.{'c' * 12}.claim.json"
+    second.write_text(json.dumps(other))
+
+    collided = call(root, PARTS)
+
+    assert (unknown.status, collided.status) == (EnvelopeStatus.error, EnvelopeStatus.refused)
+    product = {"design/product.yaml": sha((root / "design/product.yaml").read_bytes())}
+    of = {path.relative_to(root).as_posix(): sha(path.read_bytes()) for path in (claim, manifest)}
+    assert stamped_inputs(unknown.to_wire()) == {**product, **of}
+    assert stamped_inputs(collided.to_wire()) == {
+        **product,
+        **of,
+        second.relative_to(root).as_posix(): sha(second.read_bytes()),
+    }
+
+
+def test_with_the_record_migration_flag_a_prototype_only_project_lists_its_parts(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    shutil.copytree(PROTOTYPE_PROJECT / "hw", root / "hw")
+    manifest = root / "hw/versions/v1/manifest.json"
+
+    shown = call(root, PARTS, flags=("record-migration",))
+    unflagged = call(root, PARTS)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.ok
+    assert (wire["payload"]["version"], wire["payload"]["path"]) == ("v1", "hw/versions/v1")
+    assert [part["pn"] for part in wire["payload"]["parts"]] == ["FXT-0001"]
+    assert stamped_inputs(wire)["hw/versions/v1/manifest.json"] == sha(manifest.read_bytes())
+    conforms(PARTS, wire)
+    assert unflagged.status is EnvelopeStatus.error

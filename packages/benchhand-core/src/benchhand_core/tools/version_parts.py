@@ -7,8 +7,8 @@
 It runs ``storage.parts.read_version_parts`` in the call's project, for the version the call names or the latest
 one, and the one part ``pn`` when it names one, under the storage choice of ``design/product.yaml``. It holds no lock
 and changes nothing. Every file the read took in is reported through the call's ``ToolReport`` with the sha256 of the
-bytes read, so the stamp names it (FR-051): ``design/product.yaml`` and the service's ``files_read``. It calls no
-provider.
+bytes read, so the stamp names it (FR-051): ``design/product.yaml`` and the service's ``files_read``, a refusal's
+included. It calls no provider.
 
 A read is ``ok`` with the ``VersionPartsPayload`` as the payload. Every refusal is an envelope with no payload
 (FR-052): a label collision, a precondition the user resolves, is ``refused`` with its finding's message as the reason
@@ -17,8 +17,10 @@ and its action as the next action; any other refusal of the parts service (``ver
 findings, the first actionable one first. A file that can't be read for another reason is ``version.read_failed``,
 naming only its errno, so no storage error is raised to the chain. A call with no project is an ``error``.
 
-The prototype's sealed history under ``hw/`` is never read: the record-migration flag doesn't reach a tool body yet,
-so the body reads as with the flag off, its default."""
+With the ``record-migration`` flag the edge turned on (``CallFacts.enabled_flags``), the prototype's sealed history
+under ``hw/`` is read where it lies (FR-005), and a prototype-only project, one with ``hw/`` and no ``design/``, has
+no product record to read: its read takes the default storage choice. With the flag off nothing under ``hw/`` is
+read."""
 
 from __future__ import annotations
 
@@ -43,6 +45,8 @@ __all__ = ["READ_FAILED", "TOOL", "version_parts_body"]
 
 TOOL = "version.parts"
 READ_FAILED = "version.read_failed"
+RECORD_MIGRATION = "record-migration"
+"""The flag that reads the prototype's sealed history under ``hw/`` (spec 003, FR-005)."""
 
 _NO_PROJECT = "the call names no project, so there is no sealed version to read"
 _REFUSED = frozenset({LABEL_COLLISION})
@@ -61,6 +65,13 @@ def _read_failed(failure: OSError) -> Finding:
     )
 
 
+def _prototype_only(layout: ProjectLayout) -> bool:
+    """Whether the project is the prototype's alone, read with the record-migration flag: ``hw/`` and no
+    ``design/``."""
+    legacy = layout.legacy_root
+    return legacy is not None and legacy.is_dir() and not layout.design.is_dir()
+
+
 def _error(findings: list[Finding]) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
 
@@ -75,15 +86,16 @@ def version_parts_body() -> ToolBody:
         root = call.context.project_root
         if root is None:
             return _error([error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT)])
-        layout = ProjectLayout(root)
+        layout = ProjectLayout(root, legacy_record=RECORD_MIGRATION in call.facts.enabled_flags)
         try:
-            choice = storage_choice(call, layout)
+            choice = None if _prototype_only(layout) else storage_choice(call, layout)
             found = read_version_parts(
                 layout, version=arguments.version, pn=arguments.pn, sealed_binaries=choice
             )
         except RecordError as failure:
             return _error(failure.findings())
         except PartsRefusedError as refused:
+            report_reads(call.report, refused.files_read)
             return refusal(TOOL, refused.findings, _REFUSED)
         except OSError as failure:
             return _error([_read_failed(failure)])

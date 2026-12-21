@@ -18,17 +18,22 @@ build or the record seals in the call, whose own policy and walk then refuse wha
   tool's descriptor, never through ``jobs.start`` (spec 004, FR-048), and the call answers ``pending``. A keyed seal
   always goes through the job service, as only its journal keeps a key: so the same key replays the job it started
   and a key that another job's inputs hold is refused, by spec 004's rules (FR-021, FR-022), and a key without a
-  journal is refused (FR-025). A run with no job service refuses a seal that needs one with
-  ``version.job_unavailable``, rather than run it in the call.
+  journal is refused (FR-025). This is spec 003 FR-050's rule (note of 2026-12-21). A run with no job service
+  refuses a seal that needs one with ``version.job_unavailable``, rather than run it in the call; its next action
+  repeats the call's arguments, the key included (spec 004, FR-025).
 
 The job runs the seal on a thread of this process and reports each file it reads to the job's own ``ToolReport``,
 which it freezes as it ends, so the chain's finaliser stamps the job's result from it, once (spec 011, FR-062). Its
-output is the payload; a refused seal is a failure report of its findings. Cancelling the job stops a seal before its
-commit point only.
+output is a success report, the payload with the seal's findings, so a job's success keeps its warnings; a refused
+seal is a failure report of its findings. Cancelling the job stops a seal before its commit point only: the seal
+asks the work's ``settle`` immediately before its publishing rename, which the job service's acceptance of a cancel
+excludes, so a cancel accepted first stops the seal there, and one that comes after leaves the job its own result,
+which a retry with its key replays.
 
-Every file the seal reads is reported with the sha256 of the bytes it read (FR-051), as it reads them: each record
-file, each output of the staged build and its ``build.json``, so a staged build the seal's cleanup removes is reported
-while it stands. The seal calls no provider. A sealed version is ``ok`` with the ``VersionSealPayload`` and the seal's
+Every file the seal reads is reported with the sha256 of the bytes it read (FR-051), as it reads them:
+``design/product.yaml`` as the policy read it, each record file, each output of the staged build and its
+``build.json``, and each staged result's manifest and the files of it the carry-forward judgement hashed, so a staged
+build the seal's cleanup removes is reported while it stands. The seal calls no provider. A sealed version is ``ok`` with the ``VersionSealPayload`` and the seal's
 warnings and infos. A refusal is an envelope with no payload (FR-052): one of a precondition the user resolves (off the
 main line, no main line recorded, a label collision, the project lock held, no staged build to seal) is ``refused``
 with its first finding's message as the reason and its action as the next action; any other, such as
@@ -41,6 +46,7 @@ import contextvars
 import json
 import math
 from collections.abc import Callable, Mapping
+from typing import Any
 
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
@@ -148,7 +154,7 @@ def _reporter(report: ToolReport) -> Callable[[Mapping[str, str]], None]:
     return lambda reads: report_reads(report, reads)
 
 
-def _job_unavailable() -> Envelope:
+def _job_unavailable(arguments: Mapping[str, Any]) -> Envelope:
     finding = Finding.model_validate(
         {
             "code": JOB_UNAVAILABLE,
@@ -159,7 +165,7 @@ def _job_unavailable() -> Envelope:
             "action": _JOBS,
         }
     )
-    step = EnvelopeNextAction(tool=TOOL, arguments={}, reason=_JOBS, needs_user=True)
+    step = EnvelopeNextAction(tool=TOOL, arguments=dict(arguments), reason=_JOBS, needs_user=True)
     return build(
         ResultParts(
             status=EnvelopeStatus.refused,
@@ -186,12 +192,14 @@ class _Sealing:
     def _run(self, work: ThreadWork) -> tuple[bytes | None, int]:
         """The job's output and exit status; the job's report is frozen however the seal ends."""
         try:
-            outcome = seal(self._layout, cancelled=work.cancel.is_set, reads=_reporter(self._report))
+            outcome = seal(
+                self._layout, cancelled=work.cancel.is_set, settle=work.settle, reads=_reporter(self._report)
+            )
             wire = envelope_of(outcome).to_wire()
         finally:
             self._report.freeze()
         if wire["status"] == EnvelopeStatus.ok.value:
-            return json.dumps(wire["payload"]).encode(), 0
+            return json.dumps({"payload": wire["payload"], "findings": wire.get("findings", [])}).encode(), 0
         return json.dumps({"findings": wire["findings"]}).encode(), WORK_FAILED
 
 
@@ -203,12 +211,12 @@ def _started(call: CallState, layout: ProjectLayout, jobs: JobServicePort) -> En
         tool=TOOL,
         arguments=call.arguments,
         spec=WorkSpec(kind=JOB_KIND, launcher=work.launch),
-        finaliser=call.job_finaliser(report),
+        finaliser=call.job_finaliser(report, success_report=True),
     )
     try:
         outcome = jobs.run(lambda service: start_job(service, start))
     except JobServiceUnavailable:
-        return _job_unavailable()
+        return _job_unavailable(call.arguments)
     if isinstance(outcome, Refused):
         reason = outcome.finding.message if outcome.status is EnvelopeStatus.refused else None
         return build(

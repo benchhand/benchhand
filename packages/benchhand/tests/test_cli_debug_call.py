@@ -52,6 +52,8 @@ SURFACE_NAMES = [
     "result.retrieve",
     "sdk.describe",
     "selection.assess",
+    "version.parts",
+    "version.seal",
     "version.verify",
 ]
 """The tools the ``debug`` surface offers: every registered tool except the admin ones, and except ``provider.cli``,
