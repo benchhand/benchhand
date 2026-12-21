@@ -1202,6 +1202,7 @@ def test_each_tools_example_input_validates_against_its_bundled_input_schema(nam
 @pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
 def test_each_tools_example_payload_validates_against_its_payload_contract(name: str) -> None:
     payload_id = TOOL_CONTRACTS[name][1]
+    assert _registry_entries()[name]["payload"]["id"] == payload_id
     examples = _examples_of(payload_id)
     assert examples, name
     assert [_paths(payload_id, example) for example in examples] == [[] for _ in examples]
