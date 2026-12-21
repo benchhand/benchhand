@@ -236,24 +236,6 @@ def test_the_placeholder_still_satisfies_the_body_check_of_the_shipped_registry(
 
 
 @pytest.mark.parametrize("surface", list(Surface))
-def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
-    surface: Surface, tmp_path: Path
-) -> None:
-    """Its descriptor ships before its body (bhn-mol-9jv.4), so the shipped registry neither lists nor runs it."""
-    assert isinstance(wiring.BODIES["version.seal"](Inputs()), PlaceholderBody)
-    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert registry.schemas("version.seal").input.id
-    assert "version.seal" not in registry.view(surface)
-    result = chain.call(
-        "version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface)
-    )
-    assert result.status == EnvelopeStatus.error
-    assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
-    assert "tool.not_built" not in [finding.code for finding in result.findings]
-
-
-@pytest.mark.parametrize("surface", list(Surface))
 def test_provider_cli_and_cli_admin_are_hidden_placeholders_listed_on_no_surface(surface: Surface) -> None:
     """Spec 014, FR-062: the Phase 3 tool list holds no unbuilt tool (bhn-st9hf)."""
     for tool in ("provider.cli", "provider.cli_admin"):

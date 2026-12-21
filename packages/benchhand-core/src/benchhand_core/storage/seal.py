@@ -158,6 +158,15 @@ _REBUILD = "Run the build again, then seal again."
 # The steps this module runs after the commit point, by the names of `version/seal` recovery_step.
 _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 
+Reads = Callable[[Mapping[str, str]], None]
+"""Where a seal reports the files it read, each by project-relative path with the sha256 of the bytes read (FR-051):
+the record files of step 4, the outputs of step 5 and `build.json`, as each step reads them, so a staged build the
+cleanup removes later was reported while it stood."""
+
+
+def _no_report(_reads: Mapping[str, str]) -> None:
+    return None
+
 
 @dataclass(frozen=True)
 class SealOutcome:
@@ -295,6 +304,43 @@ def _eligible_build(layout: ProjectLayout) -> CompletedBuild | None:
     claimed = claimed_build_digests(layout)
     eligible = [build for build in staged_builds_in_order(layout) if build.digest not in claimed]
     return eligible[-1] if eligible else None
+
+
+@dataclass(frozen=True)
+class SealEstimate:
+    """What a seal would hash, read before it takes the lock from names and sizes alone, never file content: whether
+    an eligible staged build stands, the record's file count and bytes, and the build's `output_bytes`, None when its
+    `build.json` records no size."""
+
+    build: bool
+    record_files: int = 0
+    record_bytes: int = 0
+    output_bytes: int | None = 0
+
+
+def _size(path: Path) -> int:
+    """The size of the regular file `path`, links not followed; 0 for anything else or a file gone."""
+    try:
+        found = path.lstat()
+    except OSError:
+        return 0
+    return found.st_size if path.is_file() and not path.is_symlink() else 0
+
+
+def estimate(layout: ProjectLayout) -> SealEstimate:
+    """The work of a seal now, for a tool that must choose before the work whether it answers in the call (spec 011,
+    FR-011): the latest eligible staged build as step 2 would choose it, and the record as step 4 would walk it. A
+    build or record the walk can't read raises `OSError`; the seal itself then refuses it."""
+    build = _eligible_build(layout)
+    if build is None:
+        return SealEstimate(build=False)
+    paths = record_paths(layout.root)
+    return SealEstimate(
+        build=True,
+        record_files=len(paths),
+        record_bytes=sum(_size(layout.design / path) for path in paths),
+        output_bytes=build.manifest.output_bytes,
+    )
 
 
 @dataclass
@@ -470,12 +516,21 @@ def _check_tracking(
 
 @dataclass(frozen=True)
 class _Held:
-    """What a seal holds for its steps: the layout, the project lock and its cancellation."""
+    """What a seal holds for its steps: the layout, the project lock, its cancellation and where it reports what it
+    read."""
 
     layout: ProjectLayout
     lock: ProjectLock
     cancelled: Callable[[], bool]
     environ: Mapping[str, str]
+    reads: Reads
+
+
+def _build_reads(layout: ProjectLayout, build: CompletedBuild) -> dict[str, str]:
+    """Each output step 5 read below the build's `build/`, by project-relative path, with the sha256 its bytes hashed
+    to: `_read_outputs` refuses the seal on any other."""
+    folder = build.folder.relative_to(layout.root).as_posix()
+    return {f"{folder}/{_BUILD}{path}": sha256 for path, sha256 in sorted(build.manifest.outputs.items())}
 
 
 def _check_carried_tracking(held: _Held, carried: tuple[Carried, ...], choice: Any) -> None:
@@ -543,7 +598,12 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
     layout, cancelled = held.layout, held.cancelled
     take_results(build, held.lock)
     record, record_hashes = _read_record(layout, build, left_out)
+    held.reads(record_hashes)
     texts, binaries = _read_outputs(build)
+    held.reads(_build_reads(layout, build))
+    build_json = _read_build_json(layout, build)
+    manifest_path = layout.staged_build_manifest(build.job_id).relative_to(layout.root).as_posix()
+    held.reads({manifest_path: hashlib.sha256(build_json).hexdigest()})
     judgement = _judged(layout, build, label, record_hashes, held)  # step 6
     _check_carried_tracking(held, judgement.carried, choice)
     staged = attempt.staged = assemble_bundle(
@@ -551,7 +611,7 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
         FilesystemObjectStore(layout),
         path=layout.sealed_version(label).relative_to(layout.root).as_posix(),
         kind=BundleKind.versions,
-        files={**record, **texts, BUILD_JSON: _read_build_json(layout, build)},
+        files={**record, **texts, BUILD_JSON: build_json},
         binaries=binaries,
         fields=_version_fields(build, label, judgement.carried),
         cancelled=cancelled,
@@ -746,16 +806,18 @@ def seal(
     lock: ProjectLock | None = None,
     cancelled: Callable[[], bool] = lambda: False,
     environ: Mapping[str, str] = os.environ,
+    reads: Reads = _no_report,
 ) -> SealOutcome | SealRefused:
     """Seal the latest eligible staged build and the record as the next version, under the project lock: the one
     `lock` passed down, or one taken here for the whole seal. `cancelled` is asked before the commit point only.
+    `reads` is handed the files the seal read as it reads them (`Reads`).
     A refusal is a `SealRefused`, a failed write before the commit point included. An interrupt before the commit
     point is raised as it is, once the results are handed back."""
     try:
         with contextlib.ExitStack() as stack:
             held = lock if lock is not None else stack.enter_context(ProjectLock.hold(layout.root))
             held.check(layout.root)
-            return _seal(_Held(layout, held, cancelled, environ), environ)
+            return _seal(_Held(layout, held, cancelled, environ, reads), environ)
     except StorageBusyError as busy:
         return SealRefused((busy.finding(),))
     except _Refused as refused:
