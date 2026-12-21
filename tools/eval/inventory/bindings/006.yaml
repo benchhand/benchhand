@@ -777,11 +777,14 @@
   bound_sha256: 98d18299c194a0ff3c93aa292b6bd920e35f52aebc075ca460e71680ddf182de
 
 # Proved here: after a conversion refusal (`migrate.unsupported_layout`) the dry run reports no
-# `migrate.bench_sub_build` for the unkeyed bench step, a scalar `retained_by` is refused, and
-# `assembly.place_unretained` follows the hand edit to `place`. Not proved by this test: `migrate.deprecated` on
+# `migrate.bench_sub_build` for the unkeyed bench step, and a scalar `retained_by` is refused. The test starts with
+# `place` steps and never supplies `kind: install`, so it doesn't prove the `install` -> `place` hand edit. Not
+# proved by this test: `migrate.deprecated` on
 # `apply` and `resume` (`test_migrate_service.py::test_apply_resume_and_undo_refuse_as_deprecated_and_write_nothing`),
 # the refusal on a `place` step only (`test_migrate_hand_edits.py::test_a_scalar_retained_by_names_no_id_and_is_refused_on_a_place_step_only`),
-# and the absence of a row `assembly-install-place`, which no test asserts.
+# the rejection of a literal `install` kind (`tests/test_assembly_contract.py::test_an_unknown_step_kind_is_refused`,
+# lines 286-287), and the manual `install` -> `place` transition (`docs/phases/phase-2-assembly-structure.md`, lines
+# 98-104); no test asserts the absence of a row `assembly-install-place`.
 - id: S006-FR-031
   kind: simple
   surface: mcp
@@ -1014,16 +1017,17 @@
   test: tests/test_assembly_contract.py::test_the_published_descriptions_name_each_frame
   bound_sha256: 6ebb6eacf3a3aefa81bcbde4d4d46a051b1cb3e9230c3fecc71b3c96a5fadc7e
 
-# The new text is the order walk's `MAX_STEP_STATE`, proved here: validate gives one `assembly.too_large` before the
-# state that would pass the bound is made. The structural caps (counts, nesting, the resolver's refusal) stay
+# The new text is the order walk's `MAX_STEP_STATE`, proved here: validate gives one `assembly.too_large`, and no
+# snapshot past the bound is returned (the spy records each successful return of `snapshot`, so it doesn't prove
+# that the over-budget snapshot is never allocated). The structural caps (counts, nesting, the resolver's refusal) stay
 # proved by `packages/benchhand-core/tests/record/test_assembly_budget.py`, and the build preflight's refusal
 # of a count past its bound by `packages/benchhand-core/tests/kernel/test_build.py`; a binding takes one test. No
-# test covers a `MAX_STEP_STATE` check in the resolver or the preflight, because main has none (outstanding,
-# 2026-12-21).
+# test covers a `MAX_STEP_STATE` check in the resolver or the `kernel.build` helper, because main has none, and the
+# `model.build` and `model.export` tools are stubs (outstanding, 2026-12-21).
 - id: S006-FR-055
   kind: cited
   test: packages/benchhand-core/tests/record/test_step_state_budget.py::test_a_record_at_the_caps_whose_states_would_pass_the_bound_is_refused_before_they_are_made
-  bound_sha256: 22bed214ff3ca7a168105bc4e11c6bf941543d94d58c63c8ef98333519c82879
+  bound_sha256: c248ce037bb7466e28058bcf6b38154806aa5a7e7ba61b7ce6d52b2847c3deef
 
 - id: S006-FR-056
   kind: simple
@@ -1156,12 +1160,16 @@
   expected:
     requirement: 'A copy of the test project''s record, in a `mktemp -d` folder,
       validates with 0 assembly errors after the documented hand
-      edits. They include the conversion and the two refusals FR-031
-      lists, and the manual edit of each `kind: install` step to
-      `kind: place`, which no migration row performs. The original
-      record and every sealed snapshot of the fixtures keep their
-      bytes, and every sealed snapshot still reads.'
-  bound_sha256: 3048f17a47b968689c0160565cb405d555e07445899447a2d06cd053d336ba44
+      edits. They include the manual edit of each `kind: install`
+      step to `kind: place`, which no migration row performs, and the
+      remedies for the two refusals FR-031 lists: the user names the
+      `sub_build` of a bench step and writes a scalar `retained_by`
+      of a `place` step as a list. Each is a hand edit that remedies
+      a refusal or the conversion `assembly-bench-unit` describes, and
+      no migration row runs. The original record and every sealed
+      snapshot of the fixtures keep their bytes, and every sealed
+      snapshot still reads.'
+  bound_sha256: bfac69b8941c415033a02c743f954d86ff443a8bea6b7840b6bf225a5f09be95
 
 - id: S006-SC-007
   kind: simple

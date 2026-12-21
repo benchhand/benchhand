@@ -334,12 +334,13 @@ follows is the decision as first made, kept for the record.
   parsed record first. Past any of them, validate gives `assembly.too_large` alone, and the resolver gives no
   result. The counts are fixed constants, because the 4 MiB read cap alone doesn't bound the order walk's or the
   inventory's cost on a shallow record. The nesting walk is iterative, so a deep chain
-  can't exhaust the stack. A build or export runs the same check before any provider dispatch, so a record past
-  these bounds reaches no kernel; the Build kernel spec (29) tests that half in Phase 4.
+  can't exhaust the stack. The `kernel.build` helper runs the same check before it calls `dispatch`. The public
+  `model.build` and `model.export` tools are still stubs; the Build kernel spec (29) wires them and tests that half in Phase 4.
 - **Amended 2026-12-21.** The order walk's `MAX_STEP_STATE` (1,000,000 references) is a second, separate bound.
-  It is checked lazily while validate walks the order, after the inventory is built, and its message names the
-  bound, not the count. The resolver and the build preflight (`kernel/build.py`) check only the structural
-  bounds above. Outstanding: enforcing `MAX_STEP_STATE` before dispatch.
+  It is checked lazily while the order is walked, after the inventory is built, and its message names the
+  bound, not the count. Validate reports its error, and evidence fingerprinting runs the same bounded walk. The
+  resolver and the `kernel.build` helper (`kernel/build.py`) check only the structural bounds above. Outstanding:
+  the tool wiring and enforcing `MAX_STEP_STATE` before dispatch.
 - **Why.** Security S2: a valid record with thousands of nested groups makes the path and build-state work grow
   faster than the record, and truncating a tool result later doesn't bound it. The depth limit is more than
   the nesting of any synthetic fixture. The count settings were retired, and the numbers kept as fixed bounds, because the file's

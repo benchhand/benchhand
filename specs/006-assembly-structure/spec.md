@@ -92,10 +92,14 @@ outstanding, and the FRs it changes say the same.
 - **Joint tree (FR-058).** Shipped: the suppression order of `assembly.joint_tree` (a refused inventory, a joint
   end that resolves to no occurrence, a joint that is its own parent, a second parent) is stated as the validator
   gives it.
-- **Limits (FR-055).** Shipped: validate, the resolver and the build preflight (`kernel/build.py`) refuse the
-  structural bounds (counts and nesting) before any inventory is built. Shipped in validate only: the order walk's
-  `MAX_STEP_STATE`, checked lazily while the order is validated, after the inventory is built. Outstanding: the
-  resolver and the build preflight don't check `MAX_STEP_STATE`, so a record past it reaches dispatch.
+- **Limits (FR-055).** Shipped: validate and the resolver refuse the structural bounds (counts and nesting) before
+  any inventory is built, and the `kernel.build` helper (`prepare` in `kernel/build.py`) runs the same structural
+  check and refuses before it calls `dispatch`. Shipped in the order walk: `MAX_STEP_STATE`, which stops the walk
+  while the order is validated, after the inventory is built. Validate reports that refusal as the one
+  `assembly.too_large` error (`validator_findings`), and evidence fingerprinting runs the same bounded walk and
+  treats its refusal as no order state, without an order finding. Outstanding: the tool wiring (`model.build` and
+  `model.export` are still stubs) and the enforcement of `MAX_STEP_STATE` before dispatch, since the helper
+  doesn't run the order walk.
 - **Build kernel ownership (Assumptions).** The kernel's share narrows to what spec 016 FR-021 gives it (PR #794),
   and the other file content moves to the owners the Assumptions name. Outstanding: those owners' producers, and
   `[Construction]`, which has no owner.
@@ -683,9 +687,9 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 
   The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no
   resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result.
-  The build preflight (`prepare` in `kernel/build.py`) runs the same structural check before it dispatches
-  anything to a provider, so a record past one of these bounds reaches no kernel (Phase 4, the Build kernel, spec
-  29).
+  The `kernel.build` helper (`prepare` in `kernel/build.py`) runs the same structural check and refuses before it
+  calls `dispatch`. The public `model.build` and `model.export` tools are still stubs, so no tool reaches the
+  helper yet (Phase 4, the Build kernel, spec 29).
 
   The order walk has its own bound, separate from the structural ones. Validate MUST stop the walk and give one
   `assembly.too_large` error when the walk's per-step build states would hold more than 1,000,000 occurrence and
@@ -693,9 +697,12 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   build's state with the step before it, so only a step after a change adds one. The walk stops before it makes the
   state that would pass the bound (CWE-400), and the order check gives that one error and no order findings. The
   caps on occurrences and steps alone still let a walk hold millions. This check runs while the order is
-  validated, after the inventory is built, and its message names the bound, not the count. Neither the resolver's
-  inventory check nor the build preflight runs it. **Outstanding (2026-12-21):** enforcing `MAX_STEP_STATE` before
-  dispatch, so that a record past it reaches no kernel, is not on main. (Source: security S2; analyze check S2.)
+  walked, after the inventory is built, and its message names the bound, not the count. Validate reports the
+  walk's error (`validator_findings` in `record/rules/assembly_steps.py`), and evidence fingerprinting runs the
+  same bounded walk and catches its refusal without an order finding (`record/evidence/fingerprints.py`). Neither
+  the resolver's inventory check nor the `kernel.build` helper runs it. **Outstanding (2026-12-21):** the tool
+  wiring (`model.build` and `model.export` are stubs) and the enforcement of `MAX_STEP_STATE` before dispatch
+  are not on main. (Source: security S2; analyze check S2.)
   The nesting depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.
 - **FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39)
   MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source
@@ -768,8 +775,10 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **SC-005**: A single-part export and an assembly export use the same group names, and each group of the
   single part is one that FR-047 lists.
 - **SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with
-  0 assembly errors after the documented hand edits. They include the conversion and the two refusals FR-031 lists,
-  and the manual edit of each `kind: install` step to `kind: place`, which no migration row performs. The
+  0 assembly errors after the documented hand edits. They include the manual edit of each `kind: install` step to
+  `kind: place`, which no migration row performs, and the remedies for the two refusals FR-031 lists: the user
+  names the `sub_build` of a bench step and writes a scalar `retained_by` of a `place` step as a list. Each is a
+  hand edit that remedies a refusal or the conversion `assembly-bench-unit` describes, and no migration row runs. The
   original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still
   reads.
 - **SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's
@@ -785,7 +794,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   lands, the record is under `hw/`.
 - **Phases.** Phase 2 builds the record side: FR-001 to FR-030, FR-033, FR-049, the category mapping of FR-051,
   FR-053's and FR-054's record halves, FR-055's record half, FR-057 and the resolver every export reads. FR-031
-  and FR-032 are the rows and splices main registers (`record/migrate/`), with `apply` deprecated. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half (the structural bounds are enforced in the build preflight on main; `MAX_STEP_STATE` is outstanding) and the
+  and FR-032 are the rows and splices main registers (`record/migrate/`), with `apply` deprecated. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half (the structural guard is in the `kernel.build` helper on main; the tool wiring and `MAX_STEP_STATE` before dispatch are outstanding) and the
   check halves of FR-010, FR-026, FR-053 and FR-054 are Phase 4 acceptance. Other specs own that build, check,
   export, documentation, viewer and release work (plan, "Phase 4 owner trace"). Their tests run
   with the end-to-end tests, because they need a kernel (constitution IX). No Phase 2 task waits on them.
@@ -823,7 +832,7 @@ Other specs own these, and this spec depends on them:
   its producer lands. Motion analysis owns `[Joints]` and `[Poses]`. Checks (list item 31) own `[Envelopes]` and
   `[Findings]` with FR-043's naming. `[Construction]` has no owner yet. Renders and drawings (list item 35) own
   FR-044's saved views and FR-047's section views. The owner of each item also adds FR-052's stable ids of that
-  item. The kernel also refuses a record past FR-055's budget before any provider dispatch.
+  item. The `kernel.build` helper refuses a record past FR-055's structural bounds before it calls `dispatch`. Tool wiring and `MAX_STEP_STATE` before dispatch are outstanding (FR-055).
 - **Viewer (list item 39).** It filters by the categories of FR-051 and isolates one part by the identity of
   FR-052, from a part selector or a tab. It applies the hidden defaults itself, and opens a failing check with
   its `[Findings]` item, envelope, and joint or pose (FR-043). Its filter UI is its own.

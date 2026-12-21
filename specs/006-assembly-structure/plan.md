@@ -295,10 +295,10 @@ No Phase 2 task waits on these. `bhn-inqx` writes each row's fixture and expecte
 | FR-045, FR-046 and FR-052 for the definitions, occurrences and groups that the kernel's request holds (spec 016 FR-021, PR #794) | Build kernel, spec 29 | `bhn-ktmb` |
 | SC-002 to SC-005 and SC-009 for that content; FR-013's node and FR-036's keys in the files | Build kernel, spec 29 | `bhn-ktmb` |
 | FR-041's `[Joints]` and `[Poses]` | Motion analysis | the owner's epic, not yet filed |
-| FR-041's `[Envelopes]` and `[Findings]` with FR-043's naming | Checks, spec 31 | `bhn-bqja` |
+| FR-041's and FR-047's `[Envelopes]` and `[Findings]` with FR-043's naming | Checks, spec 31 | `bhn-bqja` |
 | FR-044's saved views, FR-047's section views | Renders and drawings, list item 35 | the owner's epic, not yet filed |
 | FR-041's `[Construction]` | no owner yet | none |
-| FR-055's refusal before provider dispatch: the structural bounds are on main in the build preflight (`kernel/build.py`); `MAX_STEP_STATE` is outstanding (2026-12-21), because the preflight doesn't run the order walk | Build kernel, spec 29 | `bhn-ktmb` |
+| FR-055's refusal before provider dispatch: the structural guard is on main in the `kernel.build` helper (`kernel/build.py`); the tool wiring (`model.build` and `model.export` are stubs) and `MAX_STEP_STATE` before dispatch are outstanding (2026-12-21), because the helper doesn't run the order walk | Build kernel, spec 29 | `bhn-ktmb` |
 | FR-010's and FR-012's check halves (the stowed-kit skip included), FR-026's advisory row and measurement, FR-030's pairs, FR-048's scene input, FR-049's producer, FR-053's resolution and FR-054's bounding box | Checks, spec 31 | `bhn-bqja` |
 | FR-039's kit section, FR-048's product input, FR-050 (security S1) with its exact read-back reconciliation, the customer-furnished table, `mates_with` | BOM and release packaging, spec 36 | `bhn-b4an` |
 | FR-027's document freshness (critique C6), the build guide's steps, phantom lines | Product documentation, spec 37 | `bhn-svnu` (bead `bhn-974`) |
