@@ -43,6 +43,12 @@ def _tag(version: str) -> str:
     return f"{v}{version}"
 
 
+def test_one_root_package_releases_everything() -> None:
+    assert list(CONFIG["packages"]) == ["."]
+    assert list(MANIFEST) == ["."]
+    assert ROOT_PACKAGE["release-type"] == "simple"
+
+
 def test_the_root_package_cuts_rc_prereleases() -> None:
     assert ROOT_PACKAGE["versioning"] == "prerelease"
     assert ROOT_PACKAGE["prerelease"] is True
@@ -78,6 +84,12 @@ def test_release_please_bumps_no_version_file() -> None:
     for pyproject in [ROOT / "pyproject.toml", *sorted(ROOT.glob("packages/*/pyproject.toml"))]:
         project = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]
         assert project["version"] == "0.0.0", pyproject
+
+
+def test_no_release_as_pins_a_version() -> None:
+    # A left-over release-as would cut the same version again after it ships; use a Release-As footer instead.
+    assert "release-as" not in CONFIG
+    assert "release-as" not in ROOT_PACKAGE
 
 
 def test_the_changelog_shows_code_changes_and_hides_the_rest() -> None:
