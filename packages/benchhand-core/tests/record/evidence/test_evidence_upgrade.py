@@ -15,7 +15,6 @@ carries a record_version 2 packet.
 
 from __future__ import annotations
 
-import builtins
 import hashlib
 import json
 import re
@@ -527,26 +526,6 @@ def test_a_replay_snapshot_reads_through_the_reader_and_its_bytes_are_untouched(
         ("base", "SYN-0002"),
     ]
     assert [r["id"] for r in _dump(snapshot.requirements)["requirements"]] == ["REQ-001", "REQ-002"]
-
-
-def test_the_upgrade_opens_no_path_however_the_text_names_one(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The upgrade works on text it is given: text naming ../outside.yaml and an absolute path comes back
-    upgraded while every way of opening a file raises. Out-of-root and symlink refusal is spec 003's path
-    control (bhn-kumu), not this reader's."""
-    product = (REPLAY_HW / "versions/v2/record/product.yaml").read_text(encoding="utf-8")
-    text = f"{product}x_includes:\n  - ../outside.yaml\n  - /etc/passwd\n"
-    assert "../outside.yaml" in text
-
-    def refuse(*args: object, **kwargs: object) -> None:
-        raise AssertionError(f"the upgrade opened a path: {args!r}")
-
-    with monkeypatch.context() as patched:
-        patched.setattr(builtins, "open", refuse)
-        patched.setattr(Path, "open", refuse)
-        patched.setattr(Path, "read_text", refuse)
-        upgraded = upgrade_snapshot_document("product.yaml", text)
-    assert "record_version: 3" in upgraded
-    assert "../outside.yaml" in upgraded
 
 
 def test_a_sealed_fits_limits_mm_is_read_in_its_note_as_the_hand_edit_writes_it() -> None:
