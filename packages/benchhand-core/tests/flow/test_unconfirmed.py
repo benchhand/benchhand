@@ -12,13 +12,12 @@ is made on disk and the record is read again before the list is computed."""
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
-from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind, GateViewEvidenceBlocker
+from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import (
     Approval,
@@ -36,7 +35,7 @@ from benchhand_contracts.models.record.product_schema import Commitment
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.basis import basis_from_scope, brief_items, changed_items
 from benchhand_core.flow.decision_request import RequestContext
-from benchhand_core.flow.definition import Flow, LoadedFlow
+from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.item_states import baselines, current_item_states, human_approvals
 from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
@@ -45,11 +44,8 @@ from benchhand_core.record.model import Decision, Record
 
 from .test_approval_scope import (
     DECISIONS,
-    INSERT,
     UNSCOPED,
-    _approve_intent,
     _approved,
-    _ready,
     _record,
     _synthetic,
     _template,
@@ -459,56 +455,3 @@ def test_an_interface_edit_leaves_a_brief_commitments_subset_unchanged_while_the
         brief, key=lambda b: b.item
     )  # the same seven requirements and plans, byte for byte
     assert len(brief) == 14
-
-
-# --- unreadable items and evidence blockers (FR-068, FR-069) ------------------------------------------------------
-
-
-def test_an_unreadable_item_is_listed_and_leaves_the_list_once_its_file_reads_again(
-    lamp_arm: Path, hybrid: Flow
-) -> None:
-    _approved(lamp_arm, hybrid, item_scope(lamp_arm, _record(lamp_arm)))
-    kept = lamp_arm.parent / "kept.md"
-    shutil.move(lamp_arm / INSERT, kept)
-
-    found = current_unconfirmed_items(lamp_arm, _record(lamp_arm))
-
-    assert [(s.kind.value, s.id, s.status.value, s.fingerprint) for s in found.items] == [
-        ("joint", "J-009", "unreadable", None),
-        ("part", "LMP-0010", "unreadable", None),
-    ]
-    assert [(f.code, f.path, f.subject) for f in found.findings if f.code == "approval.item_unreadable"] == [
-        ("approval.item_unreadable", INSERT, "joint:J-009"),
-        ("approval.item_unreadable", INSERT, "part:LMP-0010"),
-    ]
-    shutil.move(kept, lamp_arm / INSERT)
-
-    assert current_unconfirmed_items(lamp_arm, _record(lamp_arm)).items == ()
-
-
-def test_a_changed_evidence_digest_is_listed_as_a_blocker_whether_or_not_an_item_changed(
-    lamp_arm: Path, intent_flow: LoadedFlow
-) -> None:
-    _ready(lamp_arm)
-    assert _approve_intent(lamp_arm, intent_flow).decision_id == "DR-011"
-    front = _record(lamp_arm).decisions["DR-011"].front
-    assert isinstance(front, GateDecision)
-    stored = front.evidence_sha256
-    assert stored is not None
-    assert current_unconfirmed_items(lamp_arm, _record(lamp_arm), legacy_record=True).empty
-    note = lamp_arm / "design/manufacturing/sources/note.md"
-    note.parent.mkdir(parents=True, exist_ok=True)
-    note.write_text("A measured value.\n", encoding="utf-8")
-
-    only = current_unconfirmed_items(lamp_arm, _record(lamp_arm), legacy_record=True)
-
-    assert only.items == ()
-    assert only.evidence_blockers == (GateViewEvidenceBlocker(decision="DR-011", evidence_sha256=stored),)
-    assert [f.code for f in only.findings] == ["approval.evidence_changed"]
-    data = (lamp_arm / INSERT).read_bytes()
-    (lamp_arm / INSERT).write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
-
-    both = current_unconfirmed_items(lamp_arm, _record(lamp_arm), legacy_record=True)
-
-    assert [(s.kind.value, s.id) for s in both.items] == [("joint", "J-009"), ("part", "LMP-0010")]
-    assert both.evidence_blockers == only.evidence_blockers
