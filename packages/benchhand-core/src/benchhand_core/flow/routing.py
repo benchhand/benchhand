@@ -21,7 +21,6 @@ from benchhand_contracts.models.record.common_schema import Outcome
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus
 
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.findings import OBLIGATION_OUT_OF_SCOPE
 
 __all__ = ["RoutedFindings", "finding_activity", "route_findings"]
 
@@ -51,11 +50,7 @@ def finding_activity(flow: Flow, code: str) -> str | None:
 
 
 def _asks_owner(finding: FindingFacts) -> bool:
-    """Whether `finding` goes to chat for the owner: it is open, and it fails or reads unknown (FR-070). The
-    engine's out-of-scope finding (FR-020) is no run's finding and blocks nothing, so it asks nothing, whatever the
-    outcome of the row it names."""
-    if finding.code == OBLIGATION_OUT_OF_SCOPE:
-        return False
+    """Whether `finding` goes to chat for the owner: it is open, and it fails or reads unknown (FR-070)."""
     return finding.status is FindingStatus.open and finding.outcome in _UNRESOLVED
 
 

@@ -18,19 +18,30 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 from benchhand_contracts.models.flow.activation_schema import OutputFacts
+from benchhand_contracts.models.record.common_schema import Stage
+from benchhand_core.cel import CelHost
 from benchhand_core.flow import snapshot
 from benchhand_core.flow.activation import FAILED_NOT_DERIVED, read_sealed_version
 from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.flow.findings import OBLIGATION_OUT_OF_SCOPE
+from benchhand_core.flow.transition import transition
+from benchhand_core.record.finding import Finding
 from benchhand_core.record.impact.sides import Since
 from record.evidence.conftest import build, seal, seal_check, sha256
 
-from .test_activation_facts import _context
-from .test_transition import _decide, _gates, _packet, _record
+from .test_activation_facts import _activation, _context
+from .test_obligations import ROUTE_FAIL
+from .test_prototype_expressions import SCOPES
+from .test_transition import _decide, _gates, _packet, _record, _state
 from .test_transition import flow as flow  # noqa: F401 - the fixture
 
 INCOMPLETE = [{"id": "fast_checks.incomplete", "status": "fail", "current": False}]
 TST = "TST producer 1.0"
+READBACK = "cad.readback@LMP-0001"
+STRENGTH = "engineering.strength@LMP-0001"
+LOAD = "function.load@LMP-0001"
 ANALYSIS = "cad-analysis 2.1"
 
 
@@ -167,6 +178,22 @@ def _strength(data: dict[str, Any]) -> dict[str, Any]:
     }
     outcomes = [outcome | {"obligation": obligation["id"]} for outcome in data["outcomes"]]
     return data | {"expected": [obligation], "outcomes": outcomes}
+
+
+def _load_function(data: dict[str, Any]) -> dict[str, Any]:
+    """The packet `data` with its one obligation a simulated load function check of LMP-0001 instead, another
+    family no appearance_concept release resolves."""
+    (expected,) = data["expected"]
+    obligation = expected | {"id": LOAD, "family": "function.load", "level": "simulation_supported"}
+    outcomes = [outcome | {"obligation": LOAD} for outcome in data["outcomes"]]
+    return data | {"expected": [obligation], "outcomes": outcomes}
+
+
+def _readback_finding(record: Any) -> dict[str, Any]:
+    """The packet that fails LMP-0001's CAD readback, in scope for every class, with the run's own finding on it,
+    whose code is the engine's flow.obligation.out_of_scope: the packet contract takes any producer code."""
+    finding = ROUTE_FAIL | {"id": "readback_open", "code": OBLIGATION_OUT_OF_SCOPE, "obligation": READBACK}
+    return _packet(record, "fail") | {"findings": [finding]}
 
 
 def test_a_failure_out_of_scope_for_the_sealed_versions_class_fails_no_check(lamp_arm: Path) -> None:
@@ -367,45 +394,126 @@ def test_a_full_check_that_gives_an_obligation_two_outcomes_is_not_full_passed(
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
+def _notices(found: tuple[Finding, ...]) -> list[dict[str, Any]]:
+    return [
+        notice.model_dump(mode="json", include={"code", "severity", "path", "subject"})
+        for notice in found
+        if notice.code == OBLIGATION_OUT_OF_SCOPE
+    ]
+
+
+def _notice(obligation: str) -> dict[str, Any]:
+    return {
+        "code": OBLIGATION_OUT_OF_SCOPE,
+        "severity": "info",
+        "path": ".benchhand/sealed/checks/v1/validate/result.json",
+        "subject": obligation,
+    }
+
+
 @pytest.mark.parametrize("row", ["unknown", "not_assessed", "fail"])
-def test_an_out_of_scope_row_shows_as_an_information_finding_that_names_its_rule_and_class(
+def test_an_out_of_scope_row_is_an_engine_notice_apart_from_the_runs_findings(
     lamp_arm: Path, flow: LoadedFlow, row: str
 ) -> None:
     """v1 is sealed from an appearance_concept record, and its validate packet gives the strength check, out of
-    scope for the class, as `row`. The version's routed findings hold one information finding for it, after the
-    packet's own: its code is flow.obligation.out_of_scope, its id names the class and its obligation the rule, its
-    outcome is the row's as the packet gives it, and it asks the owner nothing (FR-020, FR-021). The in-scope
-    readback gets none."""
+    scope for the class, as `row`. The engine gives one information notice for it, flow.obligation.out_of_scope,
+    whose subject is the rule and whose message names the class and the row's outcome (FR-020, FR-021). It is no
+    run's finding: the version's findings, which the gates read, hold none, and it asks the owner nothing. The
+    in-scope readback gets no notice."""
     _set_class(lamp_arm, "appearance_concept")
     sha = build(lamp_arm, carried=("validate",))
-    claim = "fail" if row == "fail" else row
-    _write_check(
-        lamp_arm, sha, "validate", _out_of_scope_row(_record(lamp_arm), row, claim), check="validate"
-    )
+    _write_check(lamp_arm, sha, "validate", _out_of_scope_row(_record(lamp_arm), row, row), check="validate")
+
+    context, sealed = _context(lamp_arm, flow, "v1")
+
+    version = sealed["v1"]
+    assert _notices(version.scoped) == [_notice(STRENGTH)]
+    (notice,) = version.scoped
+    assert "appearance_concept" in notice.message
+    assert row in notice.message
+    assert version.version.findings is not None
+    assert version.version.findings.items == []
+    assert version.escalated == ()
+    assert context.scoped == {"v1": version.scoped}
+
+
+def test_two_out_of_scope_rows_of_one_bundle_are_two_notices(lamp_arm: Path, flow: LoadedFlow) -> None:
+    """r3 P2: v1's validate packet gives two obligations out of scope for appearance_concept, the strength check
+    and a load function check, both unknown. Each is its own notice, told apart by its obligation, and a
+    transition result on v1 shows both as information after its own findings (FR-020, FR-021)."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    record = _record(lamp_arm)
+    data = _out_of_scope_row(record, "unknown", "unknown")
+    load = _load_function(_packet(record, "unknown"))
+    data = data | {
+        "expected": data["expected"] + load["expected"],
+        "outcomes": data["outcomes"] + load["outcomes"],
+    }
+    _write_check(lamp_arm, sha, "validate", data, check="validate")
+
+    _, sealed = _context(lamp_arm, flow, "v1")
+    result = transition(_state(lamp_arm, flow), to=Stage.parts, version="v1")
+
+    assert _notices(sealed["v1"].scoped) == [_notice(STRENGTH), _notice(LOAD)]
+    assert _notices(result.findings) == [_notice(STRENGTH), _notice(LOAD)]
+
+
+def test_an_in_scope_producer_finding_with_the_out_of_scope_code_still_asks_the_owner(
+    lamp_arm: Path, flow: LoadedFlow
+) -> None:
+    """r3 P1: a run's own finding on the in-scope CAD readback that fails is the owner's question whatever its code,
+    flow.obligation.out_of_scope included (FR-070): only the engine's notices ask nothing, and they are never among
+    the run's findings."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    _write_check(lamp_arm, sha, "validate", _readback_finding(_record(lamp_arm)), check="validate")
 
     _, sealed = _context(lamp_arm, flow, "v1")
 
-    version = sealed["v1"]
-    assert version.version.findings is not None
-    found = [item.model_dump(mode="json", exclude_none=True) for item in version.version.findings.items]
-    assert [
-        {key: item[key] for key in ("id", "code", "obligation", "severity", "outcome", "status")}
-        for item in found
-    ] == [
-        {
-            "id": "out_of_scope_appearance_concept",
-            "code": "flow.obligation.out_of_scope",
-            "obligation": "engineering.strength@LMP-0001",
-            "severity": "info",
-            "outcome": row,
-            "status": "open",
-        }
-    ]
-    assert found[0]["producer"]["bundle"].endswith("/checks/v1/validate")
-    assert version.escalated == ()
+    (asked,) = sealed["v1"].escalated
+    assert (asked.id, asked.code, asked.obligation, asked.outcome.value) == (
+        "readback_open",
+        OBLIGATION_OUT_OF_SCOPE,
+        READBACK,
+        "fail",
+    )
+    assert sealed["v1"].scoped == ()
 
 
-def test_a_version_of_an_unknown_class_has_no_out_of_scope_finding(lamp_arm: Path, flow: LoadedFlow) -> None:
+OPEN_FAILURE_FREE = (
+    'has(version.findings) && !version.findings.items.exists(f, f.status == "open" && f.outcome == "fail")'
+)
+
+
+@pytest.mark.parametrize(
+    ("in_scope_failure", "holds"),
+    [pytest.param(False, True, id="only-out-of-scope-fails"), pytest.param(True, False, id="readback-fails")],
+)
+def test_a_requirement_that_rejects_any_open_failing_finding_passes_when_only_an_out_of_scope_row_fails(
+    lamp_arm: Path, flow: LoadedFlow, in_scope_failure: bool, holds: bool
+) -> None:
+    """r3 P1: a gate requirement that rejects any open failing run finding holds on v1 when the only failure is
+    the strength check, out of scope for appearance_concept: a known out-of-scope failure blocks no gate (FR-020).
+    A run's failing finding on the in-scope readback still makes it fail."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    record = _record(lamp_arm)
+    data = _out_of_scope_row(record, "fail", "fail")
+    if in_scope_failure:
+        data = data | {"findings": _readback_finding(record)["findings"]}
+    _write_check(lamp_arm, sha, "validate", data, check="validate")
+
+    activation = _activation(lamp_arm, flow, "v1")
+
+    host = CelHost(SCOPES)
+    checked = host.check(ScopeSlot.gate_requirement, OPEN_FAILURE_FREE)
+    assert checked.program is not None, [issue.message for issue in checked.issues]
+    evaluation = host.eval(host.program(checked.program.scope, checked.program), activation)
+    assert (evaluation.unknown, evaluation.value) == (None, holds)
+
+
+def test_a_version_of_an_unknown_class_has_no_out_of_scope_notice(lamp_arm: Path, flow: LoadedFlow) -> None:
     """v1 is sealed from a record whose service class is unknown, so the strength check stays in scope and no row is
     reported out of scope (FR-020)."""
     _set_class(lamp_arm, "unknown")
@@ -413,11 +521,10 @@ def test_a_version_of_an_unknown_class_has_no_out_of_scope_finding(lamp_arm: Pat
     data = _out_of_scope_row(_record(lamp_arm), "unknown", "unknown")
     _write_check(lamp_arm, sha, "validate", data, check="validate")
 
-    _, sealed = _context(lamp_arm, flow, "v1")
+    context, sealed = _context(lamp_arm, flow, "v1")
 
-    findings = sealed["v1"].version.findings
-    assert findings is not None
-    assert [item.code for item in findings.items] == []
+    assert sealed["v1"].scoped == ()
+    assert context.scoped == {}
 
 
 @pytest.mark.parametrize(("row", "state"), [("unknown", "provisional"), ("fail", "void")])

@@ -81,7 +81,7 @@ from benchhand_core.flow.merge import gate_requirements
 from benchhand_core.flow.phase import phase_of
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.flow.routing import RoutedFindings
-from benchhand_core.flow.sealed_bundles import scope_findings, version_bundles, version_outputs
+from benchhand_core.flow.sealed_bundles import scope_notices, version_bundles, version_outputs
 from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.flow.unconfirmed import unconfirmed_decision_ids
 from benchhand_core.flow.version_findings import version_findings
@@ -314,9 +314,10 @@ class SealedVersion:
     `geometry` maps each part to the sha256 of its model source as it reads now, against which each sealed part's
     `source_sha256` is judged; none for a version not read from its folder, so no part's outputs are complete.
     `escalated` are the version's open findings that go to chat for the owner (`routing.RoutedFindings.escalated`),
-    which `routed_versions` fills and the next actions name (FR-070). `scoped` holds, by bundle, the out-of-scope
-    findings of its rows (`sealed_bundles.scope_findings`), which `routed_versions` routes with its packets'
-    findings (FR-020, FR-021)."""
+    which `routed_versions` fills and the next actions name (FR-070). `scoped` are the engine's information
+    notices of its rows out of scope (`sealed_bundles.scope_notices`; FR-020, FR-021): kept apart from the packets'
+    findings, so no gate reads them in `version.findings` and none asks the owner, and shown on the call's
+    result."""
 
     version: VersionFacts
     full_check: FullCheckFacts | None
@@ -328,7 +329,7 @@ class SealedVersion:
     parts: tuple[SealedPart, ...] | None = None
     geometry: Mapping[str, str | None] = field(default_factory=dict)
     escalated: tuple[FindingFacts, ...] = ()
-    scoped: Mapping[str, tuple[Mapping[str, str], ...]] = field(default_factory=dict)
+    scoped: tuple[Finding, ...] = ()
 
     @property
     def checks(self) -> VersionChecks:
@@ -518,7 +519,7 @@ def read_sealed_version(
         replacements=_replacements(record, built),
         parts=tuple(identity.parts),
         geometry=dict(built.current_geometry),
-        scoped=scope_findings(reads.bundles, service),
+        scoped=scope_notices(reads.bundles, service),
     )
 
 
@@ -666,6 +667,9 @@ class GateContext:
     escalated: Mapping[str, tuple[FindingFacts, ...]] = field(default_factory=dict, kw_only=True)
     """By label, the open findings of each version the call read that go to chat for the owner
     (`SealedVersion.escalated`; FR-070)."""
+    scoped: Mapping[str, tuple[Finding, ...]] = field(default_factory=dict, kw_only=True)
+    """By label, the engine's information notices of the rows out of scope on each version the call read
+    (`SealedVersion.scoped`; FR-020, FR-021), which no gate reads and which ask the owner nothing."""
 
 
 def commitment_states(context: GateContext) -> list[CommitmentFacts]:
@@ -759,8 +763,7 @@ def routed_versions(inputs: GateInputs, sealed: Mapping[str, SealedVersion]) -> 
     so a stale bundle of another check never keeps one from the owner."""
     packets = {label: version.packets for label, version in sealed.items()}
     replacements = {label: version.replacements for label, version in sealed.items()}
-    scoped = {label: version.scoped for label, version in sealed.items()}
-    routed = version_findings(inputs.flow.flow, inputs.record, packets, replacements, scoped)
+    routed = version_findings(inputs.flow.flow, inputs.record, packets, replacements)
     return {label: _routed(version, routed[label]) for label, version in sealed.items()}
 
 
@@ -791,6 +794,7 @@ def gate_context(inputs: GateInputs, cel: FlowCel, sealed: Mapping[str, SealedVe
         frozen=inputs.frozen,
         profile=inputs.profile,
         escalated={label: version.escalated for label, version in sealed.items() if version.escalated},
+        scoped={label: version.scoped for label, version in sealed.items() if version.scoped},
     )
     derived = []
     for gate in decided:

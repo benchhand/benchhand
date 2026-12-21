@@ -23,11 +23,14 @@ closed). A packet that gives an obligation two outcomes is refused as the eviden
 bundle is incomplete and never passes. No table says yet which obligation is due at the version's stage, so every
 row is due. No row carries an accepted_not_verified acceptance.
 
-`scope_findings` gives, for each row out of scope, the information finding `flow.obligation.out_of_scope` that
-names its rule and the class (FR-020, FR-021), which `version_findings` routes with the packet's own findings. It
-carries the row's outcome as the packet gives it, so no result is rewritten. A manifest that doesn't read, has other bytes now or doesn't validate gives None
-for the whole version, so nothing on it is attributed, and `read_sealed_version` makes every kind of its bundles
-stale, its full check's included.
+`scope_notices` gives, for each row out of scope, the engine's information finding `flow.obligation.out_of_scope`
+on the bundle's result.json, whose subject is the row's obligation and whose message names the class and the row's
+outcome as the packet gives it, so no result is rewritten (FR-020, FR-021). It is no run's finding: it never joins
+the producer findings that `version_findings` routes, which the gates read as `version.findings` and the owner's
+questions come from, and no disposition applies to it. Two rows out of scope are two notices, one per obligation.
+
+A manifest that doesn't read, has other bytes now or doesn't validate gives None for the whole version, so nothing
+on it is attributed, and `read_sealed_version` makes every kind of its bundles stale, its full check's included.
 
 `version_outputs` gives each output spec 003's sealed-version reader lists for the version's parts and assembly,
 by its manifest `files` key, sealed when its bytes in the clone hash to the manifest's sha256; one the storage
@@ -53,10 +56,11 @@ from benchhand_core.flow.findings import OBLIGATION_OUT_OF_SCOPE
 from benchhand_core.record.evidence import scope
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.evidence.packets import repeated_outcomes
+from benchhand_core.record.finding import Finding, info
 from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP
 from benchhand_core.storage.inside import read_regular
 
-__all__ = ["scope_findings", "version_bundles", "version_outputs"]
+__all__ = ["scope_notices", "version_bundles", "version_outputs"]
 
 _ROW_OUTCOMES: Mapping[str, ResultOutcome] = {
     "pass": ResultOutcome.pass_,
@@ -190,29 +194,29 @@ def version_bundles(
     return tuple(bundles)
 
 
-def scope_findings(
-    bundles: Sequence[SealedBundle] | None, service_class: str | None
-) -> dict[str, tuple[dict[str, str], ...]]:
-    """By bundle path, the information finding `flow.obligation.out_of_scope` of each row of `bundles` out of scope
-    for `service_class`, the class its rows were scoped by (FR-020, FR-021): its id names the class, its obligation
-    the rule, and its outcome is the row's as the packet gives it. A bundle with no such row has none, and so has
-    every bundle when the class isn't known, as every row is then in scope."""
-    found: dict[str, tuple[dict[str, str], ...]] = {}
-    for bundle in bundles or ():
-        notices = tuple(
-            {
-                "id": f"out_of_scope_{service_class}",
-                "code": OBLIGATION_OUT_OF_SCOPE,
-                "obligation": row.obligation,
-                "severity": "info",
-                "outcome": "not_assessed" if row.not_assessed else row.outcome.value,
-            }
-            for row in bundle.rows
-            if not row.in_scope
-        )
-        if notices:
-            found[bundle.path] = notices
-    return found
+def scope_notices(bundles: Sequence[SealedBundle] | None, service_class: str | None) -> tuple[Finding, ...]:
+    """The engine's information finding `flow.obligation.out_of_scope` for each row of `bundles` out of scope for
+    `service_class`, the class its rows were scoped by (FR-020, FR-021), in bundle and row order: on the bundle's
+    result.json, with the row's obligation as its subject, so each obligation is its own notice, and the class and
+    the row's outcome as the packet gives it in its message. None when the class isn't known, as every row is then
+    in scope."""
+    return tuple(
+        _notice(f"{bundle.path}/result.json", row, service_class)
+        for bundle in bundles or ()
+        for row in bundle.rows
+        if not row.in_scope
+    )
+
+
+def _notice(path: str, row: BundleRow, service_class: str | None) -> Finding:
+    outcome = "not_assessed" if row.not_assessed else row.outcome.value
+    return info(
+        OBLIGATION_OUT_OF_SCOPE,
+        path,
+        f"the obligation is out of scope for the service class {service_class}, so its outcome {outcome} blocks no "
+        "gate and asks the owner nothing",
+        subject=row.obligation,
+    )
 
 
 def version_outputs(payload: VersionPartsPayload) -> tuple[OutputFacts, ...]:
