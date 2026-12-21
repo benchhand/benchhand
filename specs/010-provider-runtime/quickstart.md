@@ -114,7 +114,7 @@ The test builds wheels of synthetic packages into a temporary folder, and runs e
 - Two providers that pin different versions of one synthetic package each report their own version, from two environments.
 - A third provider with the first one's resolved set adds no build.
 - A fourth provider with the first one's versions but a different wheel hash gets its own key and its own environment.
-- A cold start with two missing keys returns before the builds end, the builds overlap, and the total is at most the slower build plus 20%.
+- A cold start with two missing keys returns before the builds end, and the builds are in flight at once (SC-006, amended 2026-12-20: shown with a gated builder, not a duration).
 - A build that fails gives `infra.provider.environment_failed` with the build output. That provider's hooks give UNKNOWN, and the others answer.
 - A deleted environment is rebuilt on the next lease, with the same key and the same result.
 - A pinned file served with the wrong bytes, from a local HTTPS server whose test certificate the builder is told to trust, fails the build, and the file isn't kept.

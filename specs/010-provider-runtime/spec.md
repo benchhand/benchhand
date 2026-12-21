@@ -58,6 +58,7 @@ The branch has no host side, no host half of the kit, no environments, no discov
 ### Amendment 2026-12-03
 
 - 2026-12-03: amended per spec 015 clarify Q1 (owner sign-off). The addon and lock install of the `freecad` kind is owned by spec 015's environment build, which reuses the builder policy of FR-076 (FR-032).
+- 2026-12-20: amended per the owner's decision (bhn-i4rs0) to drop numeric timing budgets. SC-006 states the cause, which is overlap and an early first response, and no longer a wall-clock bound.
 
 ### Session 2026-11-28 (analyze)
 
@@ -308,7 +309,7 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 
 **The process boundary for GPL tools**
 
-- **FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A test MUST fail when the core's imports reach a CAD kernel, FreeCAD or a provider environment (Constitution III).
+- **FR-040**: The host and the core MUST NOT import a provider's code or any package of a provider's environment. A check in `just check` MUST fail when the host or core reaches provider code or a provider environment (Constitution III).
 - **FR-041**: GPL and AGPL tools MUST run only inside a provider's process or a container, never in the host's process. The runtime MUST offer no way to load a provider in process (RULE-44, CAD-libraries D-17).
 - **FR-071**: A provider's manifest MUST be able to list the pinned upstream files it needs, each with its URL and sha256. The URL MUST use spec 005's `Provider.Manifest.HttpsUrl` and the digest `Provider.Protocol.Sha256`, so the manifest has one URL rule. The environment builder MUST download each file into the provider's environment and check its sha256 before the provider is used. A mismatch or a failed download MUST fail the build with `provider-environment-failed`, and the file MUST NOT be used. benchhand MUST NOT rehost the file. The manifest contract gains the list as a minor change (RULE-44, CAD-libraries D-17, owner decision clarify 2026-11-28, A-16). The builder's own policy is FR-076.
 
@@ -421,7 +422,8 @@ A provider's manifest declares a subcommand, for example `probe`. `benchhand <pr
 - **SC-003**: When the server is killed outright with a hung provider that has a child process, zero processes of that provider's group are still running 10 s later, over 20 runs.
 - **SC-004**: Two providers whose pinned dependencies conflict both answer in one session, and each reports its own pinned version.
 - **SC-005**: Two providers with equal resolved dependency sets cause exactly one environment build.
-- **SC-006**: A cold start that builds several environments has two measures: the first response time, and the warm-up completion time. Warm-up completion takes at most the time of the slowest single build plus 20%, with both measured under the same offline fixture conditions.
+- **SC-006**: A cold start that builds several environments answers its first response without waiting for any warm-up build, and runs the builds at the same time, up to the pool bound (FR-036, FR-075), so warm-up takes about the slowest single build and not the sum. A test shows it with a gated builder: every missing build is in flight at once while the start has already returned. No wall-clock duration is asserted.
+  *Amended 2026-12-20 (bhn-i4rs0).* The earlier text bounded warm-up completion at the slowest single build plus 20% and measured the first response time.
 - **SC-007**: Over five or more requests, a provider process computes its code digest exactly once, and a resident provider process starts exactly once.
 - **SC-008**: A hook with no provider, with a provider that is unavailable or with an environment that failed gives UNKNOWN coverage in 100% of cases, and never a pass.
 - **SC-009**: Inspecting the manifests of every installed provider starts zero provider processes.
