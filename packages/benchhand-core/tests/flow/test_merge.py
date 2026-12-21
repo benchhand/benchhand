@@ -22,6 +22,7 @@ from typing import Any, NamedTuple
 import pytest
 import yaml
 from benchhand_contracts import Finding
+from benchhand_contracts.models.common.cel_schema import CelExpression
 from benchhand_core.cel import CelHost, Evaluation
 from benchhand_core.cel.bundle import LoadedBundle, Origin, RuleListSource
 from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE, compile_rule_list
@@ -865,3 +866,48 @@ def test_a_requirement_with_no_checked_program_never_reaches_evaluation(
     with pytest.raises(KeyError):
         check_gate_step(unchecked(_loaded(WELDING)), "release", "human", evaluate)
     assert evaluated == []
+
+
+# A requirement's expression and program are bound when the flow loads, so no change to the models after the load
+# makes a requirement run another's program, or run one the loader didn't check. One edit of each API's list:
+# the flow's own (`flow.gates`) and a contribution's.
+
+_TRUE = "1 == 1"
+_FALSE = "1 == 2"
+
+
+def _contributed_human(loaded: LoadedFlow) -> list[CelExpression]:
+    gates = loaded.contributions[0].contribution.gates
+    assert gates is not None and gates["release"].human is not None
+    return gates["release"].human
+
+
+def _flow_human(loaded: LoadedFlow) -> list[CelExpression]:
+    human = loaded.flow.gates[RELEASE].requires.human
+    assert isinstance(human, list)
+    return human
+
+
+_AFTER_LOAD: dict[str, Callable[[LoadedFlow], object]] = {
+    "retext-contributed": lambda loaded: _contributed_human(loaded).__setitem__(1, CelExpression(_TRUE)),
+    "drop-first-flow": lambda loaded: _flow_human(loaded).pop(0),
+}
+
+
+@pytest.mark.parametrize("change", list(_AFTER_LOAD.values()), ids=list(_AFTER_LOAD))
+def test_a_change_to_the_models_after_load_never_rebinds_a_requirements_program(
+    change: Callable[[LoadedFlow], object],
+) -> None:
+    host = SyntaxOnlyCel()
+    loaded = _loaded(_contribution("acme", {"release": {"human": [_TRUE, _FALSE]}}), cel_host=host)
+    before = gate_requirements(loaded, "release", "human")
+    change(loaded)
+    after = gate_requirements(loaded, "release", "human")
+    assert _shown(after) == _shown(before)
+    assert all(now.program is then.program for now, then in zip(after, before, strict=True))
+    check = check_gate_step(
+        loaded, "release", "human", lambda r: Evaluation(_value(host.eval(r.program, _HOLDING)), None)
+    )
+    # The false expression keeps its own program, so the gate never passes on the true one's.
+    assert not check.held
+    assert _shown(check.unmet) == [("acme", "/gates/release/human/1", _FALSE)]
