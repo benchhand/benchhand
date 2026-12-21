@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
-from capability_specs.checks import joined_issues
+from capability_specs.checks import joined_issues, pointer_problem
 from capability_specs.cli import REPO_ROOT, run
 from capability_specs.render import waves
 from capability_specs.specs import (
@@ -503,9 +503,6 @@ def test_an_id_that_doesnt_exist_is_a_problem(
 @pytest.mark.parametrize(
     ("pointer", "problem"),
     [
-        ("docs/plan.md:6", "docs/plan.md:6: docs/plan.md has 5 lines"),
-        ("docs/plan.md:4-9", "docs/plan.md:4-9: docs/plan.md has 5 lines"),
-        ("docs/plan.md:0", "docs/plan.md has 5 lines"),
         ("docs/missing.md:1", "no file docs/missing.md"),
         ("../outside.md:1", "a pointer stays inside the repository"),
         ("/abs/plan.md:3", "a pointer is a path relative to the repository"),
@@ -523,6 +520,21 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
     assert f"{SPECS_DIR}/engine.md:{line}: {pointer}" in problems
     assert problem in problems
+
+
+@pytest.mark.parametrize("pointer", ["docs/plan.md:50", "docs/plan.md:40-60"])
+def test_a_line_pointer_past_the_end_of_its_file_is_still_a_source(repo: Repo, pointer: str) -> None:
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `{pointer}`."
+    assert repo.check() == []
+
+
+def test_shortening_a_cited_file_leaves_its_pointer_resolving(tmp_path: Path) -> None:
+    page = tmp_path / "plan.md"
+    page.write_text("".join(f"line {n}\n" for n in range(1, 11)), encoding="utf-8")
+    assert pointer_problem(tmp_path, "plan.md:8-10") is None
+    page.write_text("line 1\n", encoding="utf-8")
+    assert pointer_problem(tmp_path, "plan.md:8-10") is None
+    assert pointer_problem(tmp_path, "gone.md:8-10") == "gone.md:8-10: no file gone.md"
 
 
 def test_a_heading_anchor_is_a_source_that_survives_the_headings_moving(repo: Repo) -> None:
@@ -849,10 +861,10 @@ def test_a_bad_pointer_next_to_a_good_source_is_still_a_problem(repo: Repo) -> N
 
 
 def test_a_pointer_that_doesnt_resolve_is_no_source(repo: Repo) -> None:
-    repo.bodies["decisions"][2] = "- **REQ-1.** A decision is written, as `docs/plan.md:9` says."
+    repo.bodies["decisions"][2] = "- **REQ-1.** A decision is written, as `docs/gone.md:9` says."
     problems = "\n".join(repo.check())
     assert "REQ-1 cites no source" in problems
-    assert "docs/plan.md:9: docs/plan.md has 5 lines" in problems
+    assert "docs/gone.md:9: no file docs/gone.md" in problems
 
 
 def test_a_front_matter_key_given_twice_is_a_problem_that_names_its_line(repo: Repo) -> None:

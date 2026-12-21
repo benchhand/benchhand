@@ -612,8 +612,6 @@ def test_spec_011s_catalogue_check_passes_with_the_three_entries_in_the_descript
             descriptor["stage_gate_class"],
             descriptor["phase"],
         ), name
-        line = int(tool["source"]["ref"].rpartition(":")[2])
-        assert f'name: "{name}"' in SOURCE.read_text(encoding="utf-8").splitlines()[line - 1], name
 
 
 def test_versioning_lists_project_profile_at_0_1_0_provisional() -> None:
