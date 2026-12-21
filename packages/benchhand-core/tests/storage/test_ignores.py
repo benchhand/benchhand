@@ -406,6 +406,33 @@ def test_a_managed_file_linked_outside_is_refused_and_neither_file_written(
     assert sorted(entry.name for entry in (project / _MACHINE).iterdir()) == [name]
 
 
+@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
+def test_a_managed_file_linked_inside_the_project_is_replaced_not_written_through(
+    project: Path, name: str
+) -> None:
+    (project / _MACHINE).mkdir()
+    target = project / "design" / "notes.md"
+    _plant(project, "design/notes.md", b"mine\n")
+    (project / _MACHINE / name).symlink_to(target)
+    assert name in _restore(project, None).restored
+    assert target.read_bytes() == b"mine\n"
+    assert not (project / _MACHINE / name).is_symlink()
+
+
+@pytest.mark.parametrize("name", [GITIGNORE, GITATTRIBUTES])
+def test_a_hard_linked_managed_file_is_replaced_not_written_through(
+    project: Path, tmp_path: Path, name: str
+) -> None:
+    (project / _MACHINE).mkdir()
+    victim = tmp_path / "victim.txt"
+    victim.write_bytes(b"precious")
+    os.link(victim, project / _MACHINE / name)
+    assert name in _restore(project, None).restored
+    assert victim.read_bytes() == b"precious"  # a rename, so the other link keeps its bytes
+    rendered = {GITIGNORE: render_gitignore(None), GITATTRIBUTES: render_gitattributes(None)}
+    assert (project / _MACHINE / name).read_bytes() == rendered[name]
+
+
 def test_a_fifo_at_a_managed_file_is_replaced_without_hanging(project: Path) -> None:
     (project / _MACHINE).mkdir()
     os.mkfifo(project / _MACHINE / GITIGNORE)
