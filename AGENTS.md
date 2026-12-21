@@ -2,7 +2,7 @@
 
 - Read `docs/design-plan.md` and the ADR an area cites before changing it.
 - `contracts/` is the only source of message and record shapes (ADR-0017). Never hand-write a copy of a shape in Python or TypeScript. Generate it.
-- `reference/` holds the prototype's tests and fixtures as a behavioural oracle. Don't edit it. Port its cases into new tests instead.
+- `reference/` holds the prototype's tests and fixtures as a behavioural oracle. Don't edit it. Port the cases that guard distinct, supported behaviour into new tests; constitution VIII says when an existing test or a recorded reason covers a case instead.
 - Keep functions under the ruff complexity limits. They are enforced, not ratcheted.
 - Tests follow `docs/testing.md`: test real behaviour, not for the sake of testing.
 - Run `just check` before committing.

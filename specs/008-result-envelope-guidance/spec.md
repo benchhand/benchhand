@@ -188,7 +188,7 @@ prose lint and the content cases from the register.
 
 1. **Given** the shipped flow, **When** the guide test runs, **Then** every stage resolves for the lead and for every role the flow names, and each anchor exists.
 
-   *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: the lead's guide for one stage, a role's guide for one stage, and a missing fragment or anchor refused. Every stage, every role and every anchor is a full listing, checked once statically over the flow and the fragment files.
+   *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour. Test the lead's guide for one stage. Test a role's guide for one stage where it has its own fragment. Test a role at a stage where it has no fragment: it gets the lead's fragment (FR-015). Test a role the flow doesn't name: it is refused. Test a missing fragment file and a missing anchor apart: each is an `error` result with the finding `guide.fragment_invalid`, not a `refused` one. Every stage, every role and every anchor is a full listing, checked once statically over the flow and the fragment files.
 2. **Given** an example record in a guide, **When** the guide test runs, **Then** it validates against its contract.
 3. **Given** the start questions, **When** the guide test runs, **Then** none of them offers calibration or a test print as a way to pass a gate.
 4. **Given** the intent-stage guide, **When** the guide test runs, **Then** it asks two questions and records both answers as requirements. The first asks whether the product targets one model or a class of equipment. The second asks which power and data routes are allowed.
@@ -294,7 +294,7 @@ check their length and message. Check that the guide gives a when-to-use note fo
 
 - **FR-021**: Each stage of the shipped flow MUST resolve to an existing guide fragment and anchor for the lead and for every role the flow names there, and a test MUST check it. (Source: design plan, Verification, "`flow.guide` covers every stage and role"; `docs/contract/flow.md`.)
 
-  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour, as in the guide test's first scenario: the full listing of stages, roles, fragments and anchors is checked once statically, not by a case for each.
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour, as in the guide test's first scenario, including the role fallback to the lead's fragment and the two `guide.fragment_invalid` paths: the full listing of stages, roles, fragments and anchors is checked once statically, not by a case for each.
 - **FR-022**: The guide content MUST be cut per stage from the prototype's skill and flow prose and keep its behaviour, except where a register entry changes it. (Source: design plan §9; constitution VIII.)
 - **FR-023**: Every example a guide embeds MUST validate against its contract in a test. (Source: IR-153.)
 - **FR-024**: No guidance, in a result or in a guide, may offer calibration or a test print as a way to pass a gate. A test MUST check the start questions and the builder's guidance texts for it. (Source: IR-171; RULE-03; task review T10.)
@@ -398,10 +398,10 @@ check their length and message. Check that the guide gives a when-to-use note fo
 - **SC-004**: 0 check results in the tests that hold an unknown or not-assessed part, or leave items out, report `pass`.
 - **SC-005**: `flow.guide` resolves for all 13 stages and every role the shipped flow names. Each call returns the stage, the goal, the steps, the tools relevant now, the open gates and the next action.
 
-  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: one call that returns the stage, the goal, the steps, the tools relevant now, the open gates and the next action. That all 13 stages and every role resolve is the static listing check of FR-021.
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: one call that returns the stage, the goal, the steps, the tools relevant now, the open gates and the next action. That all 13 stages and every role resolve is the static listing check of FR-021, and the role fallback to the lead is its own case there.
 - **SC-006**: In every state of the flow tests, a guide call without a unit gives the first next action that a transition result in that state lists, and a call with a unit gives the engine's first next action for that unit.
 
-  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a guide call without a unit and a call with a unit, in each kind of state that gives a different first next action (an open step, an open gate, a refusal). It isn't run in every state of every flow test.
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a guide call without a unit and a call with a unit, in each kind of state that gives a different first next action (an open step, an open gate, a refusal), and a call with a valid unit that has no applicable action, which says so and lists no other item's next action (FR-016). It isn't run in every state of every flow test.
 - **SC-007**: With FEA and stack-up off in the approved profile, 0 guide outputs and 0 next actions ask for either check.
 - **SC-008**: The first 512 characters of the server instructions hold the whole bootstrap message, and the bootstrap skill is at most 25 lines.
 - **SC-009**: Every example in the shipped guides validates, and the prose lint passes on every guide.

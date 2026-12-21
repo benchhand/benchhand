@@ -843,7 +843,7 @@ install one whose name matches a core command.
 - **SC-005**: Across the CLI tests, 0 commands print a traceback on malformed input, and 0 exit 2 for
   anything other than a usage or infrastructure error.
 
-  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct failure class: malformed input of each kind the parser distinguishes, a usage error and an infrastructure error. The full listing of commands is checked once statically.
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct failure class: malformed input of each kind the parser distinguishes (exit 1, FR-064), a usage error and an infrastructure error (each exit 2); and the negative cases that must not exit 2, an ordinary tool error (first finding not `infra.*`) and a refusal, each exiting 1. An `infra.*` finding makes an error exit 2 only as the first finding, so one case has an `infra.*` finding after another. A command inventory can't prove that distinction, so the full listing of commands is checked once statically for the rest.
 - **SC-006**: 0 MCP tools change a gate mode, the default or the rigor, and 100% of `policy set` calls that
   set `design_freeze` or `release` to `auto` are refused with nothing written.
 
@@ -864,7 +864,7 @@ install one whose name matches a core command.
   registered as MCP tools. Every chained call of an `admin` command leaves an audit entry when the log can be
   written, and spec 011's `chain.audit.not_written` finding when it can't; help and usage errors make 0 calls.
 
-  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: one chained `admin` call with its audit entry, one with an unwritable log and its `chain.audit.not_written` finding, and one help or usage error that makes no call. The descriptor check and the list of registered MCP tools are full listings, checked once statically.
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: one chained `admin` call with its audit entry, one with an unwritable log and its `chain.audit.not_written` finding, and, making no call, one help request (returned by the early help branch) and one usage error (rejected on the normal invocation path). The descriptor check and the list of registered MCP tools are full listings, checked once statically.
 - **SC-013**: `config set` on a file with comments leaves every comment and every other key byte for byte. In
   the loader tests, 100% of values above a ceiling or below a minimum are refused, at each of the three layers.
 - **SC-014**: Removed (ADR-0026). `provider trust` and the pins are gone.
