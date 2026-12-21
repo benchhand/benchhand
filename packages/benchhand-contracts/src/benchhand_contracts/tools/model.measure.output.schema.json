@@ -1181,9 +1181,9 @@
     },
     "tool.provenance": {
       "title": "benchhand provenance stamp, provisional",
-      "description": "Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached",
+      "description": "Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, state rows, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached",
       "x-status": "provisional",
-      "x-version": "0.3.0",
+      "x-version": "0.4.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1217,6 +1217,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/tool.provenance.ProvenanceInput"
+          }
+        },
+        "state_rows": {
+          "description": "Each state-database row the tool reported it relied on, which is no file, sorted by table, then by the RFC 8785 canonical JSON of its key; absent when it reported none",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/tool.provenance.ProvenanceStateRow"
           }
         },
         "providers": {
@@ -1279,6 +1286,17 @@
               "root": "user-config",
               "path": "benchhand.toml",
               "sha256": "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4"
+            }
+          ],
+          "state_rows": [
+            {
+              "table": "staged_results",
+              "key": {
+                "build_digest": "7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f",
+                "kind": "checks",
+                "subject": "LMP-0001"
+              },
+              "sha256": "b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3"
             }
           ],
           "providers": [
@@ -1384,6 +1402,33 @@
         "runtime": {
           "description": "The runtime report the provider's process sent, when it sent one, such as FreeCAD's version and its addons' commits",
           "$ref": "#/$defs/common.runtime.RuntimeReport"
+        }
+      }
+    },
+    "tool.provenance.ProvenanceStateRow": {
+      "description": "One row of the project's state database that the tool read and relied on, such as the staged_results row that lets version.seal trust a staged check's writer. A row is no file, so it is named by its table and its primary key, and sha256 is the sha256 of the RFC 8785 canonical JSON of the row's columns the tool read, by column name, its key columns included: the same row gives the same digest",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "table",
+        "key",
+        "sha256"
+      ],
+      "properties": {
+        "table": {
+          "description": "The table the row is in",
+          "const": "staged_results"
+        },
+        "key": {
+          "description": "The row's primary key: each key column by name, with its value as text",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "minProperties": 1
+        },
+        "sha256": {
+          "$ref": "#/$defs/provider.protocol.Sha256"
         }
       }
     },

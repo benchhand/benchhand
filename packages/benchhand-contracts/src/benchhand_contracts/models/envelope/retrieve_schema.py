@@ -109,6 +109,17 @@ class RetrievedPart(ContractModel):
                             "sha256": "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4",
                         },
                     ],
+                    "state_rows": [
+                        {
+                            "table": "staged_results",
+                            "key": {
+                                "build_digest": "7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f",
+                                "kind": "checks",
+                                "subject": "LMP-0001",
+                            },
+                            "sha256": "b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3",
+                        }
+                    ],
                     "providers": [
                         {
                             "name": "cad-app-freecad",

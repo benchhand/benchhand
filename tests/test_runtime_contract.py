@@ -75,7 +75,7 @@ def _pointers(schema_id: str, instance: Any) -> list[str]:
 
 
 def test_a_stamp_round_trips_freecads_version_and_addon_commits() -> None:
-    assert _schema("tool/provenance")["x-version"] == "0.3.0"
+    assert _schema("tool/provenance")["x-version"] == "0.4.0"
     assert violations(PROVENANCE_ID, _stamp()) == []
 
     stamp = ProvenanceStamp.model_validate(_stamp())

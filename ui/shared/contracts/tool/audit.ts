@@ -34,6 +34,10 @@ export type ProvenanceStamp = {
    */
   inputs: ProvenanceInput[];
   /**
+   * Each state-database row the tool reported it relied on, which is no file, sorted by table, then by the RFC 8785 canonical JSON of its key; absent when it reported none
+   */
+  state_rows?: ProvenanceStateRow[];
+  /**
    * Each provider the call used, policy providers included, sorted by name
    */
   providers: ProvenanceProvider[];
@@ -136,6 +140,28 @@ export interface ProvenanceInput {
    * A file path relative to the project root, with / separators, no .. segment and no drive letter
    */
   path: string;
+  /**
+   * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+   */
+  sha256: string;
+}
+/**
+ * One row of the project's state database that the tool read and relied on, such as the staged_results row that lets version.seal trust a staged check's writer. A row is no file, so it is named by its table and its primary key, and sha256 is the sha256 of the RFC 8785 canonical JSON of the row's columns the tool read, by column name, its key columns included: the same row gives the same digest
+ *
+ * This interface was referenced by `undefined`'s JSON-Schema
+ * via the `definition` "ProvenanceStateRow".
+ */
+export interface ProvenanceStateRow {
+  /**
+   * The table the row is in
+   */
+  table: "staged_results";
+  /**
+   * The row's primary key: each key column by name, with its value as text
+   */
+  key: {
+    [k: string]: string;
+  };
   /**
    * A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
    */

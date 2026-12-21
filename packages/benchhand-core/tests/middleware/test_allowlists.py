@@ -32,7 +32,11 @@ from benchhand_contracts import AuditEntry, ProvenanceStamp, ProviderManifest, s
 from benchhand_contracts.models.common import finding_schema
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
 from benchhand_contracts.models.tool.descriptor_schema import StageGateClass
-from benchhand_contracts.models.tool.provenance_schema import ProvenanceInput, ProvenanceProvider
+from benchhand_contracts.models.tool.provenance_schema import (
+    ProvenanceInput,
+    ProvenanceProvider,
+    ProvenanceStateRow,
+)
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 from benchhand_core.middleware import (
     TELEMETRY_FIELDS,
@@ -95,12 +99,14 @@ STAMP_ALLOWLIST = frozenset(
         "contracts",
         "arguments_sha256",
         "inputs",
+        "state_rows",
         "providers",
         "cached",
     }
 )
 """FR-049 and data-model.md, "Provenance stamp"."""
 STAMP_INPUT_ALLOWLIST = frozenset({"root", "path", "sha256"})
+STAMP_STATE_ROW_ALLOWLIST = frozenset({"table", "key", "sha256"})
 STAMP_PROVIDER_ALLOWLIST = frozenset({"name", "version", "code_sha256", "runtime"})
 TELEMETRY_ALLOWLIST = frozenset(
     {"tool", "access", "stage_gate_class", "status", "finding_codes", "duration_ms", "cached"}
@@ -272,7 +278,8 @@ def assert_allowlisted(
     for text in outputs.texts:
         assert SECRET not in text
     assert set(outputs.audit) == AUDIT_ALLOWLIST - audit_absent
-    assert set(outputs.stamp) == STAMP_ALLOWLIST - stamp_absent
+    # No call here reports a state row, and a stamp with none leaves `state_rows` out.
+    assert set(outputs.stamp) == STAMP_ALLOWLIST - stamp_absent - {"state_rows"}
     assert outputs.audit.get("provenance", outputs.stamp) == outputs.stamp
     # The record the callback received holds the seven fields and no other, whatever its JSON form leaves out.
     assert {item.name for item in dataclasses.fields(outputs.record)} == TELEMETRY_ALLOWLIST
@@ -349,6 +356,7 @@ def test_the_spec_allowlists_are_the_contracts_fields() -> None:
     assert contract_fields(AuditEntry) == AUDIT_ALLOWLIST
     assert contract_fields(ProvenanceStamp) == STAMP_ALLOWLIST
     assert contract_fields(ProvenanceInput) == STAMP_INPUT_ALLOWLIST
+    assert contract_fields(ProvenanceStateRow) == STAMP_STATE_ROW_ALLOWLIST
     assert contract_fields(ProvenanceProvider) == STAMP_PROVIDER_ALLOWLIST
     assert TELEMETRY_FIELDS == TELEMETRY_ALLOWLIST
 

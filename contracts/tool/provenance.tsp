@@ -21,10 +21,10 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/tool/provenance/")
 namespace Tool.Provenance;
 
-/** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached */
+/** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, state rows, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached */
 @summary("benchhand provenance stamp, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -49,6 +49,9 @@ model ProvenanceStamp {
   /** Each input file the tool reported it read, sorted by root and path */
   inputs: ProvenanceInput[];
 
+  /** Each state-database row the tool reported it relied on, which is no file, sorted by table, then by the RFC 8785 canonical JSON of its key; absent when it reported none */
+  state_rows?: ProvenanceStateRow[];
+
   /** Each provider the call used, policy providers included, sorted by name */
   providers: ProvenanceProvider[];
 
@@ -68,6 +71,18 @@ model ProvenanceInput {
   root?: "user-config" | "package" | "provider";
 
   path: Common.Finding.ProjectPath;
+  sha256: Provider.Protocol.Sha256;
+}
+
+/** One row of the project's state database that the tool read and relied on, such as the staged_results row that lets version.seal trust a staged check's writer. A row is no file, so it is named by its table and its primary key, and sha256 is the sha256 of the RFC 8785 canonical JSON of the row's columns the tool read, by column name, its key columns included: the same row gives the same digest */
+model ProvenanceStateRow {
+  /** The table the row is in */
+  table: "staged_results";
+
+  /** The row's primary key: each key column by name, with its value as text */
+  @minProperties(1)
+  key: Record<string>;
+
   sha256: Provider.Protocol.Sha256;
 }
 
@@ -117,6 +132,17 @@ model ProvenanceProvider {
         root: "user-config",
         path: "benchhand.toml",
         sha256: "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4",
+      }
+    ],
+    state_rows: #[
+      #{
+        table: "staged_results",
+        key: #{
+          build_digest: "7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f",
+          kind: "checks",
+          subject: "LMP-0001",
+        },
+        sha256: "b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3",
       }
     ],
     providers: #[

@@ -14,6 +14,7 @@ direction: right
     "contracts": "ProvenanceContracts"
     "arguments_sha256": "Sha256"
     "inputs": "ProvenanceInput[]" { constraint: "req" }
+    "state_rows": "ProvenanceStateRow[]"
     "providers": "ProvenanceProvider[]" { constraint: "req" }
     "cached": "boolean" { constraint: "req" }
   }
@@ -30,6 +31,14 @@ direction: right
     shape: sql_table
     "root": "enum user-config|package|provider"
     "path": "ProjectPath" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+  "tool_provenance__ProvenanceStateRow": {
+    class: owned
+    label: "ProvenanceStateRow  «type»"
+    shape: sql_table
+    "table": "const staged_results" { constraint: "req" }
+    "key": "string by key" { constraint: "req" }
     "sha256": "Sha256" { constraint: "req" }
   }
   "tool_provenance__ProvenanceProvider": {
@@ -56,5 +65,6 @@ direction: right
 "aggregate__tool_provenance"."tool_provenance__ProvenanceContracts" -> "stub__tool_registry__ContractReference": "input, payload [1]" { class: association }
 "aggregate__tool_provenance"."tool_provenance"."contracts" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceContracts": "contracts [0..1]" { class: composition }
 "aggregate__tool_provenance"."tool_provenance"."inputs" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceInput": "inputs [0..*]" { class: composition }
+"aggregate__tool_provenance"."tool_provenance"."state_rows" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceStateRow": "state_rows [0..*]" { class: composition }
 "aggregate__tool_provenance"."tool_provenance__ProvenanceProvider"."runtime" -> "stub__common_runtime__RuntimeReport": "runtime [0..1]" { class: association }
 "aggregate__tool_provenance"."tool_provenance"."providers" -> "aggregate__tool_provenance"."tool_provenance__ProvenanceProvider": "providers [0..*]" { class: composition }

@@ -7,8 +7,8 @@ from enum import Enum
 from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, Field, RootModel
 from ..common import runtime_schema
-from . import registry_schema
 from typing import Annotated, Literal
+from . import registry_schema
 
 
 class Root(Enum):
@@ -37,6 +37,29 @@ class ProvenanceInput(ContractModel):
     path: Annotated[str, Field(min_length=1, pattern="^[^/\\\\][^\\\\]*$")]
     """
     A file path relative to the project root, with / separators, no .. segment and no drive letter
+    """
+    sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
+    """
+    A SHA-256 digest, 64 lowercase hex digits. The not refuses a final newline, which a pattern's $ admits in some engines
+    """
+
+
+class ProvenanceStateRow(ContractModel):
+    """
+    One row of the project's state database that the tool read and relied on, such as the staged_results row that lets version.seal trust a staged check's writer. A row is no file, so it is named by its table and its primary key, and sha256 is the sha256 of the RFC 8785 canonical JSON of the row's columns the tool read, by column name, its key columns included: the same row gives the same digest
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    table: Literal["staged_results"]
+    """
+    The table the row is in
+    """
+    key: Annotated[dict[str, str], Field(min_length=1)]
+    """
+    The row's primary key: each key column by name, with its value as text
     """
     sha256: Annotated[str, Field(pattern="^[0-9a-f]{64}$")]
     """
@@ -80,7 +103,7 @@ class ProvenanceProvider(ContractModel):
 
 class ProvenanceStamp1(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, state rows, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -108,6 +131,10 @@ class ProvenanceStamp1(ContractModel):
     """
     Each input file the tool reported it read, sorted by root and path
     """
+    state_rows: list[ProvenanceStateRow] | None = None
+    """
+    Each state-database row the tool reported it relied on, which is no file, sorted by table, then by the RFC 8785 canonical JSON of its key; absent when it reported none
+    """
     providers: list[ProvenanceProvider]
     """
     Each provider the call used, policy providers included, sorted by name
@@ -120,7 +147,7 @@ class ProvenanceStamp1(ContractModel):
 
 class ProvenanceStamp2(ContractModel):
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, state rows, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
 
     model_config = ConfigDict(
@@ -147,6 +174,10 @@ class ProvenanceStamp2(ContractModel):
     inputs: list[ProvenanceInput]
     """
     Each input file the tool reported it read, sorted by root and path
+    """
+    state_rows: list[ProvenanceStateRow] | None = None
+    """
+    Each state-database row the tool reported it relied on, which is no file, sorted by table, then by the RFC 8785 canonical JSON of its key; absent when it reported none
     """
     providers: list[ProvenanceProvider]
     """
@@ -192,6 +223,17 @@ class ProvenanceStamp(RootModel[ProvenanceStamp1 | ProvenanceStamp2]):
                             "sha256": "e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4",
                         },
                     ],
+                    "state_rows": [
+                        {
+                            "table": "staged_results",
+                            "key": {
+                                "build_digest": "7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f",
+                                "kind": "checks",
+                                "subject": "LMP-0001",
+                            },
+                            "sha256": "b8e1a4c7d3f6b9e2a5c8d1f4b7e3a6c9d2f5b8e1a4c7d3f6b9e2a5c8d1f4b7e3",
+                        }
+                    ],
                     "providers": [
                         {
                             "name": "cad-app-freecad",
@@ -232,5 +274,5 @@ class ProvenanceStamp(RootModel[ProvenanceStamp1 | ProvenanceStamp2]):
         ),
     ]
     """
-    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
+    Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, state rows, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached
     """
