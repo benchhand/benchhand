@@ -49,6 +49,7 @@ from benchhand_provider import Context, Provider, RequestCancelled, framing
 from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
 from benchhand_provider.context import Request
 from freecad_stand_in import make_environment
+from wait_support import wait_until
 
 RUN = "race-run"
 VALID: dict[str, Any] = {
@@ -523,10 +524,7 @@ def _call_on_thread(
 
 
 def _wait_for_a_running_job(jobs: runner._Jobs) -> None:
-    deadline = time.monotonic() + 30
-    while not jobs._running and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert jobs._running, "the job didn't start"
+    wait_until(lambda: jobs._running, 30, what="the job to start")
 
 
 def test_a_call_whose_job_the_exit_ends_is_cancelled_not_refused(
