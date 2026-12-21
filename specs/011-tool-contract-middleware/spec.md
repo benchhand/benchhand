@@ -952,14 +952,20 @@ their calls, and compare the envelopes.
 - **SC-002**: Across the conformance run, one malformed call per registered tool, generated from its input
   contract's invalid variants, gives an envelope with status `error` and at least one named finding, with 0
   crashes and 0 protocol errors.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: one malformed call for each kind of invalid variant the contract generator produces. That every registered tool has an input contract with such variants is a full listing, checked once statically over the registry.
 - **SC-003**: The catalogue check reports 0 disagreements between built tools and their descriptors, and 0
   writing tools without a stage-gate class.
 - **SC-004**: Across every stage of the shipped flow, 0 building or checking calls are refused for the stage, and
   100% of out-of-stage seal, freeze and release calls are refused with a reason and a next action, whether
   called directly or started as a job.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour, as in spec 001's SC-008: for each of `seal`, `freeze` and `release`, one stage that refuses it, called directly and started as a job, and one building or checking call at a stage that allows it. Which stages allow which class is a full listing, checked once statically against the flow file.
 - **SC-005**: 100% of envelopes in the conformance run carry a provenance stamp. Every pair of identical calls on
   unchanged inputs carries equal stamps. A cache hit's stamp equals the miss's stamp except for `cached`, and
   the two envelopes differ only there and in the chain's warnings.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a stamp on one envelope, equal stamps on a pair of identical calls, and a cache hit against its miss. That every envelope carries a stamp holds by the one envelope builder and is checked once statically.
 - **SC-006**: With the audit deleted before a gate sequence, every gate, decision and seal of that sequence
   comes out the same as with the audit present.
 - **SC-007**: Each row of FR-061's table, made to fail on each kind of call in its "Reached on" column, gives

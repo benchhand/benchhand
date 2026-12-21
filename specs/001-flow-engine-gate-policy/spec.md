@@ -206,6 +206,8 @@ release would let a version be frozen out of order or without its evidence.
 **Independent Test**: Ask the stage check about each of the three classes at every stage. Freeze a version
 with a passing assessment and with a refusing one.
 
+*Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: ask the stage check about a class `none` tool, and about a seal, a freeze and a release at one stage that allows each and one that refuses it. Which of the 13 stages allows which class is a full listing, checked once statically against the flow file, not by asking at every stage. The freeze with a passing assessment and with a refusing one stays.
+
 **Acceptance Scenarios**:
 
 1. **Given** any stage, **When** the stage check is asked about a tool of class `none`, **Then** it has no rule for it, so building and checking run at any stage.
@@ -625,12 +627,16 @@ opts in. The migration never backfills consent.
 - **SC-004**: Across the gate tests, 0 gates pass on an unknown obligation, and 100% of aggregates of passes and not-assessed checks report not_assessed.
 
   *Amended 2026-11-30 (H-7).* Under the legacy profile this holds as it stands. Under the hybrid profile, the one exception is an unknown that a scoped owner acceptance covers (FR-071): it lets a gate pass and still reads unknown. Across the gate tests, 0 gates pass on an unknown without one, and 0 pass on an acceptance that is unscoped, on another version or requirement, or names another result.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour, not a sweep: a gate with an unknown obligation, an aggregate of passes and not-assessed checks, and (hybrid) a scoped acceptance and each way it fails to scope. The 100% reading holds by the engine's one aggregation rule, which the full listing of gate states doesn't re-prove.
 - **SC-005**: 0 policies that set the design-freeze or release gate to `auto` in their own entry load. A policy with a cited `default: auto` loads, and under it both gates need the user's approval in 100% of the gate tests. *Amended 2026-11-30 (H-6):* 0 profiles that drop, move or set `asks_user: false` on any of the four commitment gates load, and 0 policies that set any of them to `auto` load. Under a cited `default: auto`, all four need the user's approval in 100% of the gate tests.
 - **SC-006**: A synthetic project goes from `ground` to a frozen version with 0 hand edits of the record, under the shipped rules on spec 002's adapter, with each late fact fed through its read interface. *Amended 2026-11-30 (H-2):* under the hybrid profile, the owner is asked exactly 3 times on the way: the brief, the approach and the freeze.
 - **SC-007**: In every flow test that leaves a step open, the first next action is that step's call, with `needs_user` true exactly when the step needs the user.
 
   *Amended 2026-12-20.* The proof is a table of distinct guidance and refusal cases, not every gate state at 100%: the 18 literal guidance rows, and a literal row for each distinct refusal (a missing step, a missing approval or stale view, an open failing finding that asks the owner (FR-070), the human step after a full pass, a provisional or absent full check on the other version, a pending VOID on the old and the new version, a VOID the user asks for, and the holds and the hand edit that offer no step). Each row pins the refusal's findings and the action's tool, arguments and `needs_user`, and every emitted transition is replayed once on a fresh copy. The sweep of every target and request shape in each gate state is dropped.
 - **SC-008**: Across all 13 stages, with the release gate approved, the stage check allows `seal`, `freeze` and `release` only at the stages the flow allows, refuses 100% of the other asks, and holds 0 rules for class `none`. At `release` without the release gate's approval, it refuses every `release` ask.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: for each of `seal`, `freeze` and `release`, one stage that allows it and one that refuses it; a class `none` ask; and the `release` ask with and without the release gate's approval. The full listing of which of the 13 stages allows which ask is checked once statically against the flow file. The stage check isn't asked at every stage.
 - **SC-009**: After the state database and every cache are deleted, the stage, every gate decision and the policy read back unchanged.
 - **SC-010**: Every flow tool's descriptor passes spec 011's descriptor check, and 0 MCP tools change the gate policy.
 - **SC-011**: The acceptance test of each register entry this spec closes (IR-001, IR-048, IR-061, IR-083) passes.

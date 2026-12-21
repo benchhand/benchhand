@@ -929,6 +929,8 @@ seal the same label, merge them, and validate.
   files, a supplier STEP included.
 - **SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written
   into a sealed folder afterwards stales 0 versions.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a planted file for each kind of junk rule (name, folder, glob, whatever the set distinguishes) and one junk file written into a sealed folder afterwards. The full listing of the set's patterns is checked once statically against the shipped rule file. Each pattern isn't planted on its own.
 - **SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
   logs are lost, and the next call of an operation that doesn't need the job journal succeeds.
