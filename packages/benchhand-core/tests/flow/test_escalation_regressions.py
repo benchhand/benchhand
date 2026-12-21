@@ -311,14 +311,16 @@ def test_a_request_that_names_a_version_asks_about_that_version_only(
     assert (result.origins[-1], result.bindings[-1]) == (None, "v2")
 
 
+@pytest.mark.parametrize("first", ["fail", "unknown"])
 def test_one_finding_that_fails_and_reads_unknown_in_one_packet_asks_once(
-    lamp_arm: Path, hybrid_flow: LoadedFlow
+    lamp_arm: Path, hybrid_flow: LoadedFlow, first: str
 ) -> None:
     # Two rows of one packet with the same id, code, bundle and manifest are one finding (FR-070): the first asks.
     sha = build(lamp_arm, "v1", carried=("route",))
     bundle = lamp_arm / ".benchhand/sealed/checks/v1/route"
     bundle.mkdir(parents=True)
-    rows = [ROUTE_FAIL, {**ROUTE_FAIL, "outcome": "unknown"}]
+    second = "unknown" if first == "fail" else "fail"
+    rows = [{**ROUTE_FAIL, "outcome": first}, {**ROUTE_FAIL, "outcome": second}]
     (bundle / "result.json").write_text(
         json.dumps(packet(lamp_arm, {ROUTE: "fail"}, findings=rows)), encoding="utf-8"
     )
@@ -332,7 +334,7 @@ def test_one_finding_that_fails_and_reads_unknown_in_one_packet_asks_once(
         refused.next_actions,
     ):
         (question,) = _asked(actions)
-        assert " on v1: it is open and reads fail" in question.reason
+        assert f" on v1: it is open and reads {first}" in question.reason
 
 
 def test_the_preflight_refusal_lists_the_owners_question_as_the_transition_gives_it(
