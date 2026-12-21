@@ -28,18 +28,17 @@ doc_corrections:
     correction: the threshold is about 30 s; plan section 11 and the
       provider protocol follow ADR-0018 since 2026-11-26.
     settled_by:
-      - docs/design-plan.md#11-adaptive-interaction-layer-d8
-      - docs/adr/0018-baseline-and-no-forms.md#decision
-      - docs/adr/0018-baseline-and-no-forms.md#consequences
-      - docs/architecture/data-flow.md#legend
-  - pointer: docs/architecture/data-flow.md#legend
+      - docs/design-plan.md
+      - docs/adr/0018-baseline-and-no-forms.md
+      - docs/architecture/data-flow.md
+  - pointer: docs/architecture/data-flow.md
     says: the plan's CLI list (D1) still has no `record migrate`, an
       open question `cli-command-list`.
     correction: the question is closed; the CLI list is spec 009's
       FR-001, which includes `record migrate` behind the
       `record-migration` flag.
     settled_by:
-      - specs/009-cli-setup-doctor/spec.md#functional-requirements
+      - specs/009-cli-setup-doctor/spec.md
 
 open_questions:
   - id: no-phase
@@ -51,7 +50,7 @@ open_questions:
     question: The plan names policy-default and the recheck and work
       modules, and no phase of its Steps delivers them.
     pointers:
-      - docs/architecture/containers.md#legend
+      - docs/architecture/containers.md
   - id: artifact-placement
     blocking: false
     origin: existing
@@ -63,7 +62,7 @@ open_questions:
       moves them into .benchhand/sealed/ and the object store. No provider
       writes into the record (specs/016-build-kernel-interface/spec.md).
     pointers:
-      - docs/architecture/data-flow.md#legend
+      - docs/architecture/data-flow.md
   - id: release-refusals
     blocking: true
     owner: project-owner
@@ -72,7 +71,7 @@ open_questions:
     question: The full list of release refusal checks; the plan names
       the acceptance digest and the context and tooling refusal only.
     pointers:
-      - docs/architecture/data-flow.md#legend
+      - docs/architecture/data-flow.md
   - id: envelope-phase
     blocking: false
     origin: existing
@@ -89,8 +88,8 @@ open_questions:
       names a tool or CLI command that replaces the export or says
       it is intentionally omitted.
     pointers:
-      - docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py
-      - docs/architecture/reference-map.yaml#skills/cad-record/scripts/sarif.py
+      - docs/architecture/prototype-inventory.json
+      - docs/architecture/reference-map.yaml
   - id: annotation-set-phase
     blocking: true
     owner: maintainer
@@ -100,7 +99,7 @@ open_questions:
     question: Phase 2 lists the annotation set as a record contract
       addition, and Phase 4 lists the annotation-set contract.
     pointers:
-      - docs/architecture/layers.md#where-the-plan-and-the-code-differ
+      - docs/architecture/layers.md
       - docs/design-plan.md#steps-phased
   - id: validate-surface
     blocking: true
@@ -111,7 +110,7 @@ open_questions:
     question: Neither CLI list names validate or evidence; they arrive
       as record.* tools, which no source names one by one.
     pointers:
-      - docs/phases/phase-0-1.md#surprises
+      - docs/phases/phase-0-1.md
   - id: guideline-asset
     blocking: false
     origin: existing
@@ -126,7 +125,7 @@ open_questions:
     question: Where a project's and a provider's rules bundle lives,
       and how a scope is declared; Phase 2 picks.
     pointers:
-      - docs/adr/0020-cel-rule-pipeline.md#open-items
+      - docs/adr/0020-cel-rule-pipeline.md
   - id: container-launcher-phase
     blocking: true
     owner: project-owner
@@ -135,7 +134,7 @@ open_questions:
     question: No phase of the Steps delivers the --container launcher;
       Phase 6 lists install --container and Phase 7 the image.
     pointers:
-      - docs/architecture/overview.md#deployment-and-runtime
+      - docs/architecture/overview.md
       - docs/design-plan.md#steps-phased
   - id: document-export-hook
     blocking: true
@@ -167,7 +166,7 @@ open_questions:
       spec.
     pointers:
       - docs/adr/0001-mcp-only-interface.md#amendment-2026-11-27
-      - docs/client-support.md#client-support
+      - docs/client-support.md
   - id: hazards-phase
     blocking: false
     origin: existing
@@ -175,8 +174,8 @@ open_questions:
       ADR-0022 places it after Phase 4, and no phase of the Steps
       names it.
     pointers:
-      - docs/adr/0022-hazards-risk-assessment.md#decision
-      - docs/design-plan.md#cad-libraries-decisions-2026-11-27
+      - docs/adr/0022-hazards-risk-assessment.md
+      - docs/design-plan.md
   - id: sketch-mode-checks
     blocking: false
     owner: project-owner
@@ -297,7 +296,7 @@ capabilities:
       - docs/client-support.md
     note: The Codex / ChatGPT desktop app was never run, and Kiro
       lists the probe tools without passing them to the model
-      (docs/phases/phase-0-1.md#phases-0-and-1-gate-document).
+      (docs/phases/phase-0-1.md).
     owner:
       - tools/probe
     adrs:
@@ -480,7 +479,7 @@ capabilities:
       run those jobs. Jobs end with the session, and a client that
       disconnects while the server is still up can still fetch a job's
       result; the owner decided this on 2026-11-27 (Q2,
-      docs/design/edit-loop-performance.md#decisions). ADR-0023 replaces the
+      docs/design/edit-loop-performance.md). ADR-0023 replaces the
       per-job JSON store with in-memory jobs and the jobs table of the
       state database, which job-journal builds.
     owner:
@@ -602,8 +601,8 @@ capabilities:
     note: The owner admitted `explanation` on 2026-11-27, so dispatch
       findings keep the prototype's "no handler for" text; every choice
       of a list has one or none does, and its checked type is `string`
-      (docs/phases/phase-0-1.md#decided,
-      docs/adr/0020-cel-rule-pipeline.md#the-restricted-cel-policy-profile).
+      (docs/phases/phase-0-1.md,
+      docs/adr/0020-cel-rule-pipeline.md).
   - id: gate-policy
     title: Gate policy
     purpose: Each project sets a mode per gate in design/policy.yaml (ask,
@@ -645,7 +644,7 @@ capabilities:
       is final; a list that gives its kind's no-match value falls through;
       rigor is the union of every list's messages, and no list waives
       one (docs/phases/phase-0-1.md#decided,
-      docs/adr/0020-cel-rule-pipeline.md#open-items).
+      docs/adr/0020-cel-rule-pipeline.md).
       The owner decided on 2026-11-28 that the design-freeze and release
       gates are never auto, and that another gate may be auto when the
       policy cites the decision that set it (docs/specs/flow-engine.md
@@ -710,7 +709,7 @@ capabilities:
       - 19
     note: A migrated decision has no approval scope and needs confirmation at
       the next human gate; it does not cover the whole stage
-      (docs/phases/phase-0-1.md#decided,
+      (docs/phases/phase-0-1.md,
       docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on
       2026-11-28 how the confirmation is recorded, and that freeze and
       release are refused until then (docs/specs/decisions-approvals.md REQ-17 and
@@ -823,7 +822,7 @@ capabilities:
       ref: docs/design-plan.md#steps-phased
     note: ADR-0023 places the sealed bundles under .benchhand/sealed/,
       seals versions on the main line only and refuses a version-label
-      collision at a merge (docs/adr/0023-storage-layout.md#decision). The
+      collision at a merge (docs/adr/0023-storage-layout.md). The
       prototype's sealed history stays readable where it lies under hw/.
       The record service writes design/ and never hw/ (spec 003, FR-002).
     owner:
@@ -844,7 +843,7 @@ capabilities:
     title: The project state database
     purpose: 'One SQLite file in WAL mode, .benchhand/state.sqlite, for
       the state that is derivable or disposable: the tables facts, jobs,
-      search, renders, objects_index, preview, work_units and leases.
+      search, renders, objects_index, preview and work_units.
       Nothing in it is the only copy of anything that matters, so
       deleting it costs time, never correctness. BENCHHAND_STATE_DIR
       moves it out of the project.'
@@ -856,12 +855,13 @@ capabilities:
     source:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
-    note: Phase 2 builds the file with the jobs, objects_index and leases
-      tables. Each later table lands with the capability that fills it,
-      facts with fact-cache, renders with render-output, search with
-      docs-index and standards-parts-data, preview with preview-host and
-      work_units with scratch-workspaces
-      (docs/adr/0023-storage-layout.md#consequences).
+    note: Phase 2 builds the file with the jobs and objects_index tables.
+      The earlier design's leases table is superseded by one project lock
+      (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later
+      table lands with the capability that fills it, facts with
+      fact-cache, renders with render-output, search with docs-index and
+      standards-parts-data, preview with preview-host and work_units with
+      scratch-workspaces (docs/adr/0023-storage-layout.md).
     owner:
       - packages/benchhand-core
     depends_on:
@@ -913,7 +913,7 @@ capabilities:
       kind: adr
       ref: docs/adr/0023-storage-layout.md#decision
     note: The store is per project; no store is shared across projects
-      (docs/adr/0023-storage-layout.md#decision). Which component puts a
+      (docs/adr/0023-storage-layout.md). Which component puts a
       provider's verified artifacts into it stays open under
       artifact-placement.
     owner:
@@ -961,9 +961,11 @@ capabilities:
     no_tool_reason: The jobs tools of job-service read it.
   - id: run-leases
     title: Run leases
-    purpose: The run guard as the leases table of the state database,
-      recording which process holds which version or build, with a
-      heartbeat, in place of lock and PID files.
+    purpose: The run guard that keeps two processes off the same version
+      or build, in place of lock and PID files. The earlier design held
+      it as a leases table with a heartbeat. One project lock, an
+      exclusive flock on .benchhand/lock, and a 24-hour GC grace replace
+      that table.
     layer: core
     container: containers.md:jobService
     phase: 2
@@ -971,7 +973,7 @@ capabilities:
     scope: baseline
     source:
       kind: adr
-      ref: docs/adr/0023-storage-layout.md#decision
+      ref: docs/adr/0023-storage-layout.md#amendment-2026-12-06
     owner:
       - packages/benchhand-core
     prototype:
@@ -1019,7 +1021,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/prune.py
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/selection.py
     owner:
       - packages/benchhand-core
     contracts:
@@ -1043,7 +1045,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/flow_profile_gate.py
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/impact.py
     owner:
       - packages/benchhand-core
     prototype:
@@ -1219,7 +1221,7 @@ capabilities:
     prototype:
       - skills/cad-flow/scripts/scratch.py
     note: Each unit's folder records its reserved ID block, so the
-      work_units table stays derivable (docs/adr/0023-storage-layout.md#consequences).
+      work_units table stays derivable (docs/adr/0023-storage-layout.md).
     depends_on:
       - record-store
       - model-build
@@ -1275,7 +1277,7 @@ capabilities:
     status: partial
     scope: baseline
     evidence:
-      - packages/benchhand/src/benchhand/cli/app.py#app
+      - packages/benchhand/src/benchhand/cli/app.py
     note: Only version, doctor, record migrate, config and debug call are on
       main; the plan's other subcommands arrive in Phases 3 to 6.
     owner:
@@ -1429,7 +1431,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/guidelines.py
+      ref: docs/architecture/reference-map.yaml#skills/cad-record/scripts/machine_profile.py
     owner:
       - packages/benchhand-core
     contracts:
@@ -1543,9 +1545,9 @@ capabilities:
     note: The owner decided on 2026-11-28 that a long provider call
       becomes a job of the job service whose work is one request on a
       connection the host keeps open, not a command that starts its own
-      provider (specs/010-provider-runtime/spec.md#session-2026-11-28). The request runs
+      provider (specs/010-provider-runtime/spec.md). The request runs
       through spec 004's JobWork seam, the lead's decision 004-Q2
-      (specs/004-jobs/plan.md#build-order-and-phases).
+      (specs/004-jobs/plan.md).
     owner:
       - packages/benchhand-core
     contracts:
@@ -1765,7 +1767,7 @@ capabilities:
     scope: baseline
     source:
       kind: architecture
-      ref: docs/architecture/reference-map.yaml#skills/cad-model/scripts/cadmodel/check.py
+      ref: docs/architecture/reference-map.yaml#skills/cad-model/scripts/cadmodel/diff.py
     owner:
       - providers/kernel
     contracts_planned:
@@ -2059,7 +2061,7 @@ capabilities:
       - skills/cad-design/scripts/review_render.py
     note: Its render cache index, from GLB sha256, camera, pose, size and
       renderer digest to an object sha256, is the renders table of the
-      state database (docs/adr/0023-storage-layout.md#decision).
+      state database (docs/adr/0023-storage-layout.md).
     depends_on:
       - model-build
       - provider-host
@@ -2280,7 +2282,7 @@ capabilities:
       - skills/cad-viewer/scripts/cadviewer/gallery.py
     note: Each project's port and token sit in the preview table of the
       state database, for stable viewer URLs
-      (docs/adr/0023-storage-layout.md#decision).
+      (docs/adr/0023-storage-layout.md).
     depends_on:
       - mcp-server
       - job-service
@@ -2867,7 +2869,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/cad-libraries-2026-11-27.md#decisions
+      ref: docs/design/cad-libraries-2026-11-27.md
     owner:
       - providers/viewer-ocp
     adrs:
@@ -2929,7 +2931,7 @@ capabilities:
       baseline:
         - docs.get
     note: Its FTS5 index is the search table of the state database
-      (docs/adr/0023-storage-layout.md#decision).
+      (docs/adr/0023-storage-layout.md).
     depends_on:
       - guide-service
       - part-sdk
@@ -2959,10 +2961,10 @@ capabilities:
       - read-only-cli
     note: Its FTS5 index for standards.search and parts.search is the
       search table of the state database
-      (docs/adr/0023-storage-layout.md#decision).
+      (docs/adr/0023-storage-layout.md).
       The owner put its sourcing order and parts.search in Phase 4, with
-      the part-source providers, on 2026-11-28 (docs/design-plan.md#cad-libraries-decisions-2026-11-27,
-      docs/migration/issue-register.yaml#IR-047).
+      the part-source providers, on 2026-11-28 (docs/design-plan.md,
+      docs/migration/issue-register.yaml).
     adrs:
       - 17
       - 23
@@ -3039,7 +3041,7 @@ capabilities:
       with its manifest, recipe, UNKNOWN list and input JSON in git and
       its PDFs and PNGs in the object store. It stays outside the
       acceptance digest, and the release manifest covers it (D-37,
-      docs/adr/0023-storage-layout.md#decision).
+      docs/adr/0023-storage-layout.md).
     adrs:
       - 6
       - 18
@@ -3066,14 +3068,14 @@ capabilities:
       ref: docs/design/edit-loop-performance.md#1-content-addressed-fact-cache
     note: The owner decided on 2026-11-27 that the fact cache belongs
       to Phase 4, with the kernel providers (Q4,
-      docs/design/edit-loop-performance.md#decisions), and that a part's
+      docs/design/edit-loop-performance.md), and that a part's
       STEP input is keyed by the hash of the STEP data section only,
-      ignoring the header (Q6, docs/design/edit-loop-performance.md#decisions).
+      ignoring the header (Q6, docs/design/edit-loop-performance.md).
       The middleware chain is Phase 2 and the provider host
       Phase 4 (spec 011, FR-019). ADR-0023
       puts the store on disk in the facts table of the state database,
       with the fingerprint memo, the interference pair cache and the
-      checkpoints of long jobs (docs/adr/0023-storage-layout.md#decision).
+      checkpoints of long jobs (docs/adr/0023-storage-layout.md).
     owner:
       - packages/benchhand-core
     contracts_planned:
@@ -3111,9 +3113,9 @@ capabilities:
     note: The owner decided on 2026-11-27 that on Windows the resident
       kernel takes a cold path and reports warm false, recorded in
       the new resident-kernel ADR, and that spawn-based worker pools
-      stay a spike (Q1, docs/design/edit-loop-performance.md#decisions).
+      stay a spike (Q1, docs/design/edit-loop-performance.md).
       The envelope carries warm at its top level on every tool result
-      (Q5, docs/design/edit-loop-performance.md#decisions).
+      (Q5, docs/design/edit-loop-performance.md).
     owner:
       - providers/kernel-cadquery
       - providers/kernel-build123d
@@ -3178,7 +3180,7 @@ capabilities:
     scope: deferred
     source:
       kind: design
-      ref: docs/design/assembly-structure.md#decisions
+      ref: docs/design/assembly-structure.md
     note: Spec 21, assembly structure and steps, specs it. The register's
       IR-227 carries the lesson that asked for it.
     owner:
@@ -3296,24 +3298,24 @@ capabilities:
       - packages/benchhand-contracts/src/benchhand_contracts/quantity.py#unit_entry
       - packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE
       - packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_OVERFLOW
-      - packages/benchhand-core/src/benchhand_core/record/units.py#_reversed
+      - packages/benchhand-core/src/benchhand_core/record/units.py#compare
       - packages/benchhand-core/src/benchhand_core/record/units.py#to_canonical
     note: 'Finding codes. record.unit_incomparable and
       record.unit_overflow are in code
       (packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE
       and #UNIT_OVERFLOW; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension).
-      record.unit_unknown (specs/005-record-model-extensions/spec.md#functional-requirements;
+      record.unit_unknown (specs/005-record-model-extensions/spec.md;
       specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) and
       record.unit_dimension_mismatch
-      (specs/005-record-model-extensions/spec.md#functional-requirements;
+      (specs/005-record-model-extensions/spec.md;
       specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) are planned:
       the validator keyword that gives them is bead bhn-gi0j, not built.
       The design-parameter capability of spec 005 is a separate entry.
-      The entry is named at specs/005-record-model-extensions/plan.md#build-order-and-phases
-      and its phase at specs/005-record-model-extensions/plan.md#summary.'
+      The entry is named at specs/005-record-model-extensions/plan.md
+      and its phase at specs/005-record-model-extensions/plan.md'
     source:
       kind: plan
-      ref: specs/005-record-model-extensions/plan.md#build-order-and-phases
+      ref: specs/005-record-model-extensions/plan.md
     owner:
       - packages/benchhand-contracts
       - packages/benchhand-core
@@ -3429,7 +3431,6 @@ tools:
       kind: catalogue
       ref: c7q.2, the stage CLI
     implied_by:
-      - docs/design-plan.md#context
       - docs/design-plan.md#5-flow-engine-and-rules-d14
     note: The owner dropped it on 2026-11-27 for flow.transition
       (docs/contract/flow.md#decided-2026-11-27-one-transition-tool). The interpreter is the normal writer of
@@ -3463,7 +3464,7 @@ tools:
       ref: the chat baseline of the human gate
     implied_by:
       - docs/design-plan.md#11-adaptive-interaction-layer-d8
-      - docs/adr/0019-scoped-reapproval.md#consequences
+      - docs/adr/0019-scoped-reapproval.md
   - name: flow.impact
     capability: change-impact
     access: read
@@ -3578,7 +3579,7 @@ tools:
       kind: contract
       ref: contracts/record/read.tsp#recordReadTool
     implied_by:
-      - docs/adr/0018-baseline-and-no-forms.md#decision
+      - docs/adr/0018-baseline-and-no-forms.md
       - docs/design-plan.md#steps-phased
     note: The tool behind the record resources, which Claude Desktop
       and Pi -p don't pass to the agent. Owner, 2026-12-03 (spec 014
@@ -3997,8 +3998,7 @@ tools:
       kind: catalogue
       ref: D3 policy.* resources
     implied_by:
-      - docs/design-plan.md#decisions
-      - docs/design-plan.md#7-cli-d1
+      - docs/design-plan.md
 
   # Phase 4: output, inspect, calculator, motion, drawing, analysis,
   # BOM and release.

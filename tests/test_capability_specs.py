@@ -606,6 +606,25 @@ def test_a_whole_file_oracle_path_under_reference_must_exist(repo: Repo, exists:
     assert any("no file reference/tests/test_oracle.py" in found for found in repo.check()) is problem
 
 
+@pytest.mark.parametrize(("exists", "problem"), [(True, False), (False, True)])
+def test_a_whole_file_citation_after_source_must_exist(repo: Repo, exists: bool, problem: bool) -> None:
+    if exists:
+        (repo.root / "docs").mkdir(parents=True, exist_ok=True)
+        (repo.root / "docs/notes.md").write_text("# Notes\n", encoding="utf-8")
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/notes.md`."
+    found = repo.check()
+    assert any("no file docs/notes.md" in item for item in found) is problem
+    assert any("REQ-1 cites no source" in item for item in found) is problem
+
+
+def test_a_whole_file_oracle_path_cannot_leave_reference_through_a_parent_component(repo: Repo) -> None:
+    (repo.root / "reference").mkdir()
+    (repo.root / "tests").mkdir(exist_ok=True)
+    (repo.root / "tests/test_other.py").write_text("", encoding="utf-8")
+    repo.bodies["engine"].append("Oracle: `reference/../tests/test_other.py`.")
+    assert any("a pointer stays inside the repository" in found for found in repo.check())
+
+
 def test_a_requirement_whose_only_source_is_an_unresolved_anchor_cites_no_source(repo: Repo) -> None:
     repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/plan.md#gate-decision`."
     assert any("REQ-1 cites no source" in problem for problem in repo.check())

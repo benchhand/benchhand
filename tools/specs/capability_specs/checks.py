@@ -40,6 +40,9 @@ _CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z
 or a path with another extension then `#` and a symbol or nothing, whether or not it is a well-formed one."""
 _ORACLE_PATH = re.compile(r"^reference/[A-Za-z0-9_./-]+\.[A-Za-z]+$")
 """A whole-file citation of a prototype oracle: a literal path under `reference/`, with no `#`."""
+_BARE_FILE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./-]*/[A-Za-z0-9_.-]+\.[A-Za-z]+$")
+"""A whole-file citation after `Source:`: a repository path with a directory and an extension, and no `#`. It cites the
+file, not a place in it."""
 _ID = re.compile(r"\b(?:IR|RULE)-[0-9]+\b")
 PROPOSAL = "**Proposal**"
 QUESTION = "question:"
@@ -254,7 +257,20 @@ def _sourced(text: str, sources: Sources, repo_root: Path) -> bool:
         (_SYMBOL_POINTER.match(span) or _ANCHOR_POINTER.match(span))
         and pointer_problem(repo_root, span) is None
         for span in _SPAN.findall(text)
+    ) or any(
+        _BARE_FILE.match(span) and _source_file_problem(repo_root, span) is None
+        for span in _SPAN.findall(text.partition("Source:")[2])
     )
+
+
+def _source_file_problem(repo_root: Path, span: str) -> str | None:
+    """Why `span`, a whole-file citation after `Source:`, isn't an existing file of the repository; None when it is,
+    or when it isn't shaped like a file path."""
+    if not _BARE_FILE.match(span) or _ORACLE_PATH.match(span):
+        return None
+    if ".." in Path(span).parts:
+        return f"{span}: a pointer stays inside the repository"
+    return None if (repo_root / span).is_file() else f"{span}: no file {span}"
 
 
 def _known_id(token: str, sources: Sources) -> bool:
@@ -351,6 +367,10 @@ def _pointers(specs: list[Spec], repo_root: Path) -> Iterator[str]:
                 problem = pointer_problem(repo_root, span)
                 if problem:
                     yield f"{spec.path}:{spec.body_line + offset}: {problem}"
+            for span in _SPAN.findall(line.partition("Source:")[2]):
+                problem = _source_file_problem(repo_root, span)
+                if problem:
+                    yield f"{spec.path}:{spec.body_line + offset}: {problem}"
 
 
 def _body_ids(specs: list[Spec], sources: Sources) -> Iterator[str]:
@@ -386,6 +406,8 @@ def _deferrals(specs: list[Spec]) -> Iterator[str]:
 def pointer_problem(repo_root: Path, span: str) -> str | None:
     """Why `span`, when it reads as a pointer, doesn't resolve; None when it does or doesn't read as one."""
     if _ORACLE_PATH.match(span):
+        if ".." in Path(span).parts:
+            return f"{span}: a pointer stays inside the repository"
         return None if (repo_root / span).is_file() else f"{span}: no file {span}"
     if not _CITATION_SHAPED.match(span):
         return None

@@ -952,7 +952,7 @@ None.
 - [fact-cache](#fact-cache) (P4): design: `docs/design/edit-loop-performance.md#1-content-addressed-fact-cache`
 - [resident-kernels](#resident-kernels) (P4): design: `docs/design/edit-loop-performance.md#2-resident-kernels-with-a-worker-forked-per-job`
 - [edit-loop](#edit-loop) (P4): design: `docs/design/edit-loop-performance.md#3-one-edit-loop-job`
-- [product-scene-structure](#product-scene-structure) (P2): design: `docs/design/assembly-structure.md#decisions`
+- [product-scene-structure](#product-scene-structure) (P2): design: `docs/design/assembly-structure.md`
 - [sketch-mode](#sketch-mode) (P4): design: `docs/design/edit-loop-performance.md#sketch-mode-owner-decision-2026-11-28`
 - [concept-overlay](#concept-overlay) (P5): design: `docs/adr/0030-concept-overlay.md`
 - [shared-parts](#shared-parts) (P4): design: `docs/design/shared-parts.md#owner-decision-2026-11-28`
@@ -1059,7 +1059,7 @@ None.
 
 The plan names policy-default and the recheck and work modules, and no phase of its Steps delivers them. (existing)
 
-- Pointers: `docs/architecture/containers.md#legend`
+- Pointers: `docs/architecture/containers.md`
 - Blocking: yes. Owner: project-owner. Decision needed: The phase that delivers policy-default and the recheck and work modules.
 - Cited by: [scratch-workspaces](#scratch-workspaces), [policy-provider](#policy-provider), [fact-cache](#fact-cache), `recheck.diff`, `work.init`, `work.build`, `work.deliver`
 
@@ -1067,7 +1067,7 @@ The plan names policy-default and the recheck and work modules, and no phase of 
 
 Which component moves a provider's verified artifacts into hw/; the record store writes YAML, CSV and decisions only. Resolved by spec 016 (owner, 2026-12-03, clarify Q4) - model.build, in the server, writes the host's verified copies into spec 003's staging folder with build.json last, and spec 003's version.seal moves them into .benchhand/sealed/ and the object store. No provider writes into the record (specs/016-build-kernel-interface/spec.md). (existing)
 
-- Pointers: `docs/architecture/data-flow.md#legend`
+- Pointers: `docs/architecture/data-flow.md`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [object-store](#object-store), [provider-host](#provider-host), [store-provider](#store-provider)
 
@@ -1075,7 +1075,7 @@ Which component moves a provider's verified artifacts into hw/; the record store
 
 The full list of release refusal checks; the plan names the acceptance digest and the context and tooling refusal only. (existing)
 
-- Pointers: `docs/architecture/data-flow.md#legend`
+- Pointers: `docs/architecture/data-flow.md`
 - Blocking: yes. Owner: project-owner. Decision needed: The full list of release refusal checks.
 - Cited by: [release-packaging](#release-packaging), `release.package`
 
@@ -1091,7 +1091,7 @@ Phase 1 writes the envelope contract and Phase 2 lists the result envelope and n
 
 The prototype's emit.py ENVELOPE.json --sarif exported a stored envelope's findings as SARIF 2.1.0. The reference map homes only the library module sarif.py (Phase 3), and no source names a tool or CLI command that replaces the export or says it is intentionally omitted. (catalogue)
 
-- Pointers: `docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py`, `docs/architecture/reference-map.yaml#skills/cad-record/scripts/sarif.py`
+- Pointers: `docs/architecture/prototype-inventory.json`, `docs/architecture/reference-map.yaml`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [result-envelope](#result-envelope)
 
@@ -1099,7 +1099,7 @@ The prototype's emit.py ENVELOPE.json --sarif exported a stored envelope's findi
 
 Phase 2 lists the annotation set as a record contract addition, and Phase 4 lists the annotation-set contract. (existing)
 
-- Pointers: `docs/architecture/layers.md#where-the-plan-and-the-code-differ`, `docs/design-plan.md#steps-phased`
+- Pointers: `docs/architecture/layers.md`, `docs/design-plan.md#steps-phased`
 - Blocking: yes. Owner: maintainer. Decision needed: Which phase publishes the annotation-set contract, Phase 2 or Phase 4, with the plan and layers.md made to agree.
 - Cited by: [annotation-set](#annotation-set), [documentation-set](#documentation-set)
 
@@ -1107,7 +1107,7 @@ Phase 2 lists the annotation set as a record contract addition, and Phase 4 list
 
 Neither CLI list names validate or evidence; they arrive as record.* tools, which no source names one by one. (existing)
 
-- Pointers: `docs/phases/phase-0-1.md#surprises`
+- Pointers: `docs/phases/phase-0-1.md`
 - Blocking: yes. Owner: project-owner. Decision needed: The record.* tools for validate and evidence, named one by one.
 - Cited by: [record-validate](#record-validate), [record-ops](#record-ops), `record.validate`
 
@@ -1123,7 +1123,7 @@ The shipped guideline sets become a package asset when the guideline catalog is 
 
 Where a project's and a provider's rules bundle lives, and how a scope is declared; Phase 2 picks. (existing)
 
-- Pointers: `docs/adr/0020-cel-rule-pipeline.md#open-items`
+- Pointers: `docs/adr/0020-cel-rule-pipeline.md`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [cel-rule-pipeline](#cel-rule-pipeline), `benchhand rules compile`
 
@@ -1131,7 +1131,7 @@ Where a project's and a provider's rules bundle lives, and how a scope is declar
 
 No phase of the Steps delivers the --container launcher; Phase 6 lists install --container and Phase 7 the image. (existing)
 
-- Pointers: `docs/architecture/overview.md#deployment-and-runtime`, `docs/design-plan.md#steps-phased`
+- Pointers: `docs/architecture/overview.md`, `docs/design-plan.md#steps-phased`
 - Blocking: yes. Owner: project-owner. Decision needed: The phase that delivers the --container launcher.
 - Cited by: [container-launcher](#container-launcher), `benchhand mcp --container`, `benchhand doctor --clean`
 
@@ -1149,7 +1149,7 @@ Is the structured .FCStd export a cad-app hook? Phase 4 names `cad-app` `documen
 
 Which read-only CLI adapters over the MCP tools' core does the CLI carry (inspect, measure, parts, diff, view, docs, standards, docset)? The owner accepted the ADR-0001 amendment on 2026-11-27 (CAD-libraries decision D-28), which allows read-only subcommands such as docset and inspect and leaves the list to the cli-app spec. (catalogue)
 
-- Pointers: `docs/adr/0001-mcp-only-interface.md#amendment-2026-11-27`, `docs/client-support.md#client-support`
+- Pointers: `docs/adr/0001-mcp-only-interface.md#amendment-2026-11-27`, `docs/client-support.md`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [cli-app](#cli-app), [standards-parts-data](#standards-parts-data), [product-docs](#product-docs), `benchhand inspect`, `benchhand measure`, `benchhand parts list`, `benchhand parts show`, `benchhand diff`, `benchhand view`, `benchhand docs`, `benchhand standards search`, `benchhand standards show`, `benchhand docset list`, `benchhand docset show`, `benchhand docset unknowns`, `benchhand docset preview`
 
@@ -1157,7 +1157,7 @@ Which read-only CLI adapters over the MCP tools' core does the CLI carry (inspec
 
 Which phase builds the hazards and risk-assessment contract? ADR-0022 places it after Phase 4, and no phase of the Steps names it. (existing)
 
-- Pointers: `docs/adr/0022-hazards-risk-assessment.md#decision`, `docs/design-plan.md#cad-libraries-decisions-2026-11-27`
+- Pointers: `docs/adr/0022-hazards-risk-assessment.md`, `docs/design-plan.md`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [hazards-risk-assessment](#hazards-risk-assessment)
 
@@ -1173,8 +1173,8 @@ The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the
 
 Settled questions whose old wording is still in a page. The fix belongs in that page.
 
-- `docs/contract/envelope.md#long-calls` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md#11-adaptive-interaction-layer-d8`, `docs/adr/0018-baseline-and-no-forms.md#decision`, `docs/adr/0018-baseline-and-no-forms.md#consequences`, `docs/architecture/data-flow.md#legend`.
-- `docs/architecture/data-flow.md#legend` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md#functional-requirements`.
+- `docs/contract/envelope.md#long-calls` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md`, `docs/adr/0018-baseline-and-no-forms.md`, `docs/architecture/data-flow.md`.
+- `docs/architecture/data-flow.md` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md`.
 
 ## Capability details
 
@@ -1236,7 +1236,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: –
 - ADRs: ADR-0016, ADR-0018
 - Evidence: `tools/probe/probe.py`, `docs/client-support.md`
-- Note: The Codex / ChatGPT desktop app was never run, and Kiro lists the probe tools without passing them to the model (docs/phases/phase-0-1.md#phases-0-and-1-gate-document).
+- Note: The Codex / ChatGPT desktop app was never run, and Kiro lists the probe tools without passing them to the model (docs/phases/phase-0-1.md).
 
 ### record-store
 
@@ -1315,7 +1315,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [contract-validation](#contract-validation)
 - ADRs: ADR-0004, ADR-0018, ADR-0023
 - Evidence: `packages/benchhand-core/src/benchhand_core/jobs/service.py#JobService`, `packages/benchhand-core/src/benchhand_core/jobs/supervisor.py`
-- Note: The scoped run claims and the stray-run report of the prototype's process_lifecycle.py are left to Phase 4, with the tools that run those jobs. Jobs end with the session, and a client that disconnects while the server is still up can still fetch a job's result; the owner decided this on 2026-11-27 (Q2, docs/design/edit-loop-performance.md#decisions). ADR-0023 replaces the per-job JSON store with in-memory jobs and the jobs table of the state database, which job-journal builds.
+- Note: The scoped run claims and the stray-run report of the prototype's process_lifecycle.py are left to Phase 4, with the tools that run those jobs. Jobs end with the session, and a client that disconnects while the server is still up can still fetch a job's result; the owner decided this on 2026-11-27 (Q2, docs/design/edit-loop-performance.md). ADR-0023 replaces the per-job JSON store with in-memory jobs and the jobs table of the state database, which job-journal builds.
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
 
 ### flow-engine
@@ -1362,7 +1362,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [cel-rule-pipeline](#cel-rule-pipeline)
 - ADRs: ADR-0014, ADR-0020
-- Note: The owner admitted `explanation` on 2026-11-27, so dispatch findings keep the prototype's "no handler for" text; every choice of a list has one or none does, and its checked type is `string` (docs/phases/phase-0-1.md#decided, docs/adr/0020-cel-rule-pipeline.md#the-restricted-cel-policy-profile).
+- Note: The owner admitted `explanation` on 2026-11-27, so dispatch findings keep the prototype's "no handler for" text; every choice of a list has one or none does, and its checked type is `string` (docs/phases/phase-0-1.md, docs/adr/0020-cel-rule-pipeline.md).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-design/scripts/process_checks/dispatch.py`, `skills/cad-record/scripts/fail_fast.py`
 
@@ -1378,7 +1378,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand policy get`, `benchhand policy set`
 - Depends on: [flow-engine](#flow-engine), [decision-records](#decision-records), [rule-lists](#rule-lists)
 - ADRs: ADR-0003, ADR-0006, ADR-0020
-- Note: The owner decided the composition on 2026-11-27. Contributed lists run in ascending provider name, then the flow's list, which is final; a list that gives its kind's no-match value falls through; rigor is the union of every list's messages, and no list waives one (docs/phases/phase-0-1.md#decided, docs/adr/0020-cel-rule-pipeline.md#open-items). The owner decided on 2026-11-28 that the design-freeze and release gates are never auto, and that another gate may be auto when the policy cites the decision that set it (docs/specs/flow-engine.md REQ-27, docs/contract/policy.md#the-projects-policy-file).
+- Note: The owner decided the composition on 2026-11-27. Contributed lists run in ascending provider name, then the flow's list, which is final; a list that gives its kind's no-match value falls through; rigor is the union of every list's messages, and no list waives one (docs/phases/phase-0-1.md#decided, docs/adr/0020-cel-rule-pipeline.md). The owner decided on 2026-11-28 that the design-freeze and release gates are never auto, and that another gate may be auto when the policy cites the decision that set it (docs/specs/flow-engine.md REQ-27, docs/contract/policy.md#the-projects-policy-file).
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### decision-records
@@ -1409,7 +1409,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [decision-records](#decision-records), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0019
-- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md#decided, docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
+- Note: A migrated decision has no approval scope and needs confirmation at the next human gate; it does not cover the whole stage (docs/phases/phase-0-1.md, docs/adr/0019-scoped-reapproval.md#amendment-2026-11-27). The owner decided on 2026-11-28 how the confirmation is recorded, and that freeze and release are refused until then (docs/specs/decisions-approvals.md REQ-17 and REQ-18, docs/contract/flow.md#decided-2026-11-28-confirming-migrated-decisions).
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### result-envelope
@@ -1456,13 +1456,13 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand parts list`, `benchhand parts show`
 - Depends on: [record-store](#record-store), [object-store](#object-store), [managed-ignores](#managed-ignores)
 - ADRs: ADR-0017, ADR-0023
-- Note: ADR-0023 places the sealed bundles under .benchhand/sealed/, seals versions on the main line only and refuses a version-label collision at a merge (docs/adr/0023-storage-layout.md#decision). The prototype's sealed history stays readable where it lies under hw/. The record service writes design/ and never hw/ (spec 003, FR-002).
+- Note: ADR-0023 places the sealed bundles under .benchhand/sealed/, seals versions on the main line only and refuses a version-label collision at a merge (docs/adr/0023-storage-layout.md). The prototype's sealed history stays readable where it lies under hw/. The record service writes design/ and never hw/ (spec 003, FR-002).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-record/scripts/layout.py`, `skills/cad-record/scripts/prune.py`
 
 ### state-database
 
-**The project state database.** One SQLite file in WAL mode, .benchhand/state.sqlite, for the state that is derivable or disposable: the tables facts, jobs, search, renders, objects_index, preview, work_units and leases. Nothing in it is the only copy of anything that matters, so deleting it costs time, never correctness. BENCHHAND_STATE_DIR moves it out of the project.
+**The project state database.** One SQLite file in WAL mode, .benchhand/state.sqlite, for the state that is derivable or disposable: the tables facts, jobs, search, renders, objects_index, preview and work_units. Nothing in it is the only copy of anything that matters, so deleting it costs time, never correctness. BENCHHAND_STATE_DIR moves it out of the project.
 
 - Layer and container: core, `containers.md:runStore`
 - Phase and status: P2, planned, baseline
@@ -1472,7 +1472,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0023
-- Note: Phase 2 builds the file with the jobs, objects_index and leases tables. Each later table lands with the capability that fills it, facts with fact-cache, renders with render-output, search with docs-index and standards-parts-data, preview with preview-host and work_units with scratch-workspaces (docs/adr/0023-storage-layout.md#consequences).
+- Note: Phase 2 builds the file with the jobs and objects_index tables. The earlier design's leases table is superseded by one project lock (docs/adr/0023-storage-layout.md#amendment-2026-12-06). Each later table lands with the capability that fills it, facts with fact-cache, renders with render-output, search with docs-index and standards-parts-data, preview with preview-host and work_units with scratch-workspaces (docs/adr/0023-storage-layout.md).
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 
 ### managed-ignores
@@ -1503,7 +1503,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [state-database](#state-database)
 - ADRs: ADR-0023
-- Note: The store is per project; no store is shared across projects (docs/adr/0023-storage-layout.md#decision). Which component puts a provider's verified artifacts into it stays open under artifact-placement.
+- Note: The store is per project; no store is shared across projects (docs/adr/0023-storage-layout.md). Which component puts a provider's verified artifacts into it stays open under artifact-placement.
 - Source: adr: `docs/adr/0023-storage-layout.md#decision`
 - Open questions: [artifact-placement](#artifact-placement)
 
@@ -1524,7 +1524,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 
 ### run-leases
 
-**Run leases.** The run guard as the leases table of the state database, recording which process holds which version or build, with a heartbeat, in place of lock and PID files.
+**Run leases.** The run guard that keeps two processes off the same version or build, in place of lock and PID files. The earlier design held it as a leases table with a heartbeat. One project lock, an exclusive flock on .benchhand/lock, and a 24-hour GC grace replace that table.
 
 - Layer and container: core, `containers.md:jobService`
 - Phase and status: P2, planned, baseline
@@ -1534,7 +1534,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [state-database](#state-database), [job-service](#job-service)
 - ADRs: ADR-0023
-- Source: adr: `docs/adr/0023-storage-layout.md#decision`
+- Source: adr: `docs/adr/0023-storage-layout.md#amendment-2026-12-06`
 - Prototype: `skills/cad-flow/scripts/process_lifecycle.py`
 
 ### project-profile
@@ -1564,7 +1564,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0017
-- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/prune.py`
+- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/selection.py`
 - Prototype: `skills/cad-record/scripts/selection.py`
 
 ### change-impact
@@ -1579,7 +1579,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [evidence-assessment](#evidence-assessment), [scoped-reapproval](#scoped-reapproval)
 - ADRs: ADR-0019
-- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/flow_profile_gate.py`
+- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/impact.py`
 - Prototype: `skills/cad-record/scripts/impact.py`
 
 ### existing-equipment
@@ -1671,7 +1671,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store), [model-build](#model-build), [state-database](#state-database)
 - ADRs: ADR-0004, ADR-0023
-- Note: Each unit's folder records its reserved ID block, so the work_units table stays derivable (docs/adr/0023-storage-layout.md#consequences).
+- Note: Each unit's folder records its reserved ID block, so the work_units table stays derivable (docs/adr/0023-storage-layout.md).
 - Source: plan: `docs/design-plan.md#behavioural-reference-map-from-benchhandbenchhand-into-benchhandbenchhand-next`
 - Prototype: `skills/cad-flow/scripts/scratch.py`
 - Open questions: [no-phase](#no-phase)
@@ -1703,7 +1703,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand version`, `benchhand config list`, `benchhand config get`, `benchhand config set`
 - Depends on: [record-migrate](#record-migrate)
 - ADRs: ADR-0001
-- Evidence: `packages/benchhand/src/benchhand/cli/app.py#app`
+- Evidence: `packages/benchhand/src/benchhand/cli/app.py`
 - Note: Only version, doctor, record migrate, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
 - Open questions: [read-only-cli](#read-only-cli)
 
@@ -1781,7 +1781,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [record-store](#record-store)
 - ADRs: ADR-0017
-- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/guidelines.py`
+- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-record/scripts/machine_profile.py`
 - Prototype: `skills/cad-record/scripts/machine_profile.py`
 
 ### interaction-chat-fallbacks
@@ -1840,7 +1840,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime), [job-service](#job-service)
 - ADRs: ADR-0004, ADR-0006, ADR-0013
-- Note: The owner decided on 2026-11-28 that a long provider call becomes a job of the job service whose work is one request on a connection the host keeps open, not a command that starts its own provider (specs/010-provider-runtime/spec.md#session-2026-11-28). The request runs through spec 004's JobWork seam, the lead's decision 004-Q2 (specs/004-jobs/plan.md#build-order-and-phases).
+- Note: The owner decided on 2026-11-28 that a long provider call becomes a job of the job service whose work is one request on a connection the host keeps open, not a command that starts its own provider (specs/010-provider-runtime/spec.md). The request runs through spec 004's JobWork seam, the lead's decision 004-Q2 (specs/004-jobs/plan.md).
 - Source: plan: `docs/design-plan.md#1-layered-architecture`
 - Open questions: [artifact-placement](#artifact-placement)
 
@@ -1949,7 +1949,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [model-inspect](#model-inspect), [version-snapshots](#version-snapshots)
 - ADRs: ADR-0007
 - Note: Spec 016 specs model.diff and publishes the version-diff result contract, as an operation on the kernel inspect hook (owner, 2026-12-03, clarify Q3). List item 30's edit loop reuses the contract.
-- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-model/scripts/cadmodel/check.py`
+- Source: architecture: `docs/architecture/reference-map.yaml#skills/cad-model/scripts/cadmodel/diff.py`
 - Contracts not yet published: a version-diff result contract (spec 016)
 - Prototype: `skills/cad-model/scripts/cad_model.py`, `skills/cad-model/scripts/cadmodel/diff.py`
 
@@ -2072,7 +2072,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [model-build](#model-build), [provider-host](#provider-host), [state-database](#state-database)
 - ADRs: ADR-0006, ADR-0007, ADR-0023
-- Note: Its render cache index, from GLB sha256, camera, pose, size and renderer digest to an object sha256, is the renders table of the state database (docs/adr/0023-storage-layout.md#decision).
+- Note: Its render cache index, from GLB sha256, camera, pose, size and renderer digest to an object sha256, is the renders table of the state database (docs/adr/0023-storage-layout.md).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Prototype: `skills/cad-render/scripts/render.py`, `skills/cad-render/scripts/compare_renders.py`, `skills/cad-render/scripts/materials.py`, `skills/cad-render/scripts/parity_policy.py`, `skills/cad-render/scripts/versions.py`, `skills/cad-render/assets/`, `skills/cad-design/scripts/review_render.py`
 
@@ -2181,7 +2181,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand serve`
 - Depends on: [mcp-server](#mcp-server), [job-service](#job-service), [state-database](#state-database)
 - ADRs: ADR-0004, ADR-0010, ADR-0023
-- Note: Each project's port and token sit in the preview table of the state database, for stable viewer URLs (docs/adr/0023-storage-layout.md#decision).
+- Note: Each project's port and token sit in the preview table of the state database, for stable viewer URLs (docs/adr/0023-storage-layout.md).
 - Source: plan: `docs/design-plan.md#steps-phased`
 - Contracts not yet published: the preview-host HTTP API
 - Prototype: `skills/cad-concept/scripts/serve.py`, `skills/cad-viewer/scripts/viewer.py`, `skills/cad-viewer/scripts/cadviewer/host.py`, `skills/cad-viewer/scripts/cadviewer/session.py`, `skills/cad-viewer/scripts/cadviewer/gallery.py`
@@ -2482,7 +2482,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: –
 - ADRs: ADR-0006
-- Source: design: `docs/design/cad-libraries-2026-11-27.md#decisions`
+- Source: design: `docs/design/cad-libraries-2026-11-27.md`
 
 ### bounded-results
 
@@ -2511,7 +2511,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand docs`
 - Depends on: [guide-service](#guide-service), [part-sdk](#part-sdk)
 - ADRs: ADR-0018, ADR-0023
-- Note: Its FTS5 index is the search table of the state database (docs/adr/0023-storage-layout.md#decision).
+- Note: Its FTS5 index is the search table of the state database (docs/adr/0023-storage-layout.md).
 - Source: study: `lane8-agentcad.md section 6, item 5`
 
 ### standards-parts-data
@@ -2526,7 +2526,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand standards search`, `benchhand standards show`
 - Depends on: [record-store](#record-store), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0017, ADR-0023
-- Note: Its FTS5 index for standards.search and parts.search is the search table of the state database (docs/adr/0023-storage-layout.md#decision). The owner put its sourcing order and parts.search in Phase 4, with the part-source providers, on 2026-11-28 (docs/design-plan.md#cad-libraries-decisions-2026-11-27, docs/migration/issue-register.yaml#IR-047).
+- Note: Its FTS5 index for standards.search and parts.search is the search table of the state database (docs/adr/0023-storage-layout.md). The owner put its sourcing order and parts.search in Phase 4, with the part-source providers, on 2026-11-28 (docs/design-plan.md, docs/migration/issue-register.yaml).
 - Source: study: `lane8-agentcad.md section 6, item 7`
 - Open questions: [read-only-cli](#read-only-cli)
 
@@ -2570,7 +2570,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand docset list`, `benchhand docset show`, `benchhand docset unknowns`, `benchhand docset preview`
 - Depends on: [documentation-set](#documentation-set), [version-snapshots](#version-snapshots), [bom](#bom), [release-packaging](#release-packaging)
 - ADRs: ADR-0006, ADR-0018, ADR-0023
-- Note: A docset is sealed under .benchhand/sealed/docsets/<V>/<S>/, with its manifest, recipe, UNKNOWN list and input JSON in git and its PDFs and PNGs in the object store. It stays outside the acceptance digest, and the release manifest covers it (D-37, docs/adr/0023-storage-layout.md#decision).
+- Note: A docset is sealed under .benchhand/sealed/docsets/<V>/<S>/, with its manifest, recipe, UNKNOWN list and input JSON in git and its PDFs and PNGs in the object store. It stays outside the acceptance digest, and the release manifest covers it (D-37, docs/adr/0023-storage-layout.md).
 - Source: study: `lane8b-product-docs.md section 6, items 1 to 9`
 - Contracts not yet published: a docset-input projection contract (study)
 - Open questions: [read-only-cli](#read-only-cli)
@@ -2587,7 +2587,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [middleware-chain](#middleware-chain), [provider-host](#provider-host), [store-provider](#store-provider), [state-database](#state-database)
 - ADRs: ADR-0013, ADR-0017, ADR-0023
-- Note: The owner decided on 2026-11-27 that the fact cache belongs to Phase 4, with the kernel providers (Q4, docs/design/edit-loop-performance.md#decisions), and that a part's STEP input is keyed by the hash of the STEP data section only, ignoring the header (Q6, docs/design/edit-loop-performance.md#decisions). The middleware chain is Phase 2 and the provider host Phase 4 (spec 011, FR-019). ADR-0023 puts the store on disk in the facts table of the state database, with the fingerprint memo, the interference pair cache and the checkpoints of long jobs (docs/adr/0023-storage-layout.md#decision).
+- Note: The owner decided on 2026-11-27 that the fact cache belongs to Phase 4, with the kernel providers (Q4, docs/design/edit-loop-performance.md), and that a part's STEP input is keyed by the hash of the STEP data section only, ignoring the header (Q6, docs/design/edit-loop-performance.md). The middleware chain is Phase 2 and the provider host Phase 4 (spec 011, FR-019). ADR-0023 puts the store on disk in the facts table of the state database, with the fingerprint memo, the interference pair cache and the checkpoints of long jobs (docs/adr/0023-storage-layout.md).
 - Source: design: `docs/design/edit-loop-performance.md#1-content-addressed-fact-cache`
 - Contracts not yet published: a cache/fact contract with the fact key and entry (design note, gain 1); codeDigest in the provider protocol's InitializeResult
 - Open questions: [no-phase](#no-phase)
@@ -2604,7 +2604,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime), [provider-host](#provider-host)
 - ADRs: ADR-0013, ADR-0028
-- Note: The owner decided on 2026-11-27 that on Windows the resident kernel takes a cold path and reports warm false, recorded in the new resident-kernel ADR, and that spawn-based worker pools stay a spike (Q1, docs/design/edit-loop-performance.md#decisions). The envelope carries warm at its top level on every tool result (Q5, docs/design/edit-loop-performance.md#decisions).
+- Note: The owner decided on 2026-11-27 that on Windows the resident kernel takes a cold path and reports warm false, recorded in the new resident-kernel ADR, and that spawn-based worker pools stay a spike (Q1, docs/design/edit-loop-performance.md). The envelope carries warm at its top level on every tool result (Q5, docs/design/edit-loop-performance.md).
 - Source: design: `docs/design/edit-loop-performance.md#2-resident-kernels-with-a-worker-forked-per-job`
 - Contracts not yet published: warm, with its reason, in the provider protocol's HookResultBase and in the envelope (design note, gain 2)
 
@@ -2636,7 +2636,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - Depends on: [existing-equipment](#existing-equipment), [assembly-steps-and-coupons](#assembly-steps-and-coupons), [model-export](#model-export)
 - ADRs: ADR-0017, ADR-0021
 - Note: Spec 21, assembly structure and steps, specs it. The register's IR-227 carries the lesson that asked for it.
-- Source: design: `docs/design/assembly-structure.md#decisions`
+- Source: design: `docs/design/assembly-structure.md`
 - Contracts not yet published: the product and scene group names and their hidden flags on record/assembly occurrences and subassemblies
 
 ### sketch-mode
@@ -2695,9 +2695,9 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: [contracts-pipeline](#contracts-pipeline), [record-store](#record-store)
 - ADRs: ADR-0017
-- Evidence: `packages/benchhand-contracts/src/benchhand_contracts/quantity.py#unit_entry`, `packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE`, `packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_OVERFLOW`, `packages/benchhand-core/src/benchhand_core/record/units.py#_reversed`, `packages/benchhand-core/src/benchhand_core/record/units.py#to_canonical`
-- Note: Finding codes. record.unit_incomparable and record.unit_overflow are in code (packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE and #UNIT_OVERFLOW; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension). record.unit_unknown (specs/005-record-model-extensions/spec.md#functional-requirements; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) and record.unit_dimension_mismatch (specs/005-record-model-extensions/spec.md#functional-requirements; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) are planned: the validator keyword that gives them is bead bhn-gi0j, not built. The design-parameter capability of spec 005 is a separate entry. The entry is named at specs/005-record-model-extensions/plan.md#build-order-and-phases and its phase at specs/005-record-model-extensions/plan.md#summary.
-- Source: plan: `specs/005-record-model-extensions/plan.md#build-order-and-phases`
+- Evidence: `packages/benchhand-contracts/src/benchhand_contracts/quantity.py#unit_entry`, `packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE`, `packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_OVERFLOW`, `packages/benchhand-core/src/benchhand_core/record/units.py#compare`, `packages/benchhand-core/src/benchhand_core/record/units.py#to_canonical`
+- Note: Finding codes. record.unit_incomparable and record.unit_overflow are in code (packages/benchhand-core/src/benchhand_core/record/units.py#UNIT_INCOMPARABLE and #UNIT_OVERFLOW; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension). record.unit_unknown (specs/005-record-model-extensions/spec.md; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) and record.unit_dimension_mismatch (specs/005-record-model-extensions/spec.md; specs/005-record-model-extensions/data-model.md#quantity-unit-and-dimension) are planned: the validator keyword that gives them is bead bhn-gi0j, not built. The design-parameter capability of spec 005 is a separate entry. The entry is named at specs/005-record-model-extensions/plan.md and its phase at specs/005-record-model-extensions/plan.md
+- Source: plan: `specs/005-record-model-extensions/plan.md`
 
 ### design-parameters
 
