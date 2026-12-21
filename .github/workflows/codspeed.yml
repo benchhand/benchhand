@@ -40,7 +40,7 @@ jobs:
       contents: read
       id-token: write
     with:
-      setup: '{"install-args": "--all-packages"}'
+      setup: '{"tools": "uv", "install-args": "--all-packages"}'
       python-version-file: .python-version
       command: uv run pytest tests/benchmarks --ignore=tests/benchmarks/walltime --codspeed
       arch: '["x64","arm64"]'
