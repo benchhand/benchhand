@@ -1,3 +1,18 @@
+<!--
+Sync Impact Report (2026-12-21, bead bhn-ci0qo)
+- Version change: 1.1.0 to 1.2.0 (MINOR: two principles materially expanded).
+- Modified principles:
+  - VIII. Rewrite to the Prototype's Behaviour: port the reference/ cases that guard distinct,
+    supported behaviour. A case that doesn't apply is covered by an existing test or has a recorded
+    reason.
+  - IX. Tests Test Real Behaviour: static invariants are verified by review or a static check.
+    Distinct behaviours are tested where observable, one case per distinct behaviour.
+- Added sections: none. Removed sections: none.
+- Dependent text amended on 2026-12-21 (matrix wording, history left intact): specs 001, 003, 005,
+  008, 009, 010 and 011, in each spec's own Success Criteria, requirements or scenarios.
+- Follow-up TODOs: none.
+-->
+
 # benchhand Constitution
 
 ## Core Principles
@@ -84,7 +99,9 @@
 ### VIII. Rewrite to the Prototype's Behaviour
 
 - The prototype `benchhand/benchhand-legacy` is a behavioural reference, not code to port (ADR-0012).
-- `reference/` MUST stay read-only. Its cases are ported into new tests.
+- `reference/` MUST stay read-only. Port the cases that guard distinct, supported behaviour into
+  new tests. A case that duplicates another, or guards behaviour benchhand doesn't have, is covered
+  by an existing test or has a recorded reason it doesn't apply (owner, 2026-12-20).
 - Every prototype issue and bead MUST be tracked in `docs/migration/issue-register.yaml`. The
   register's design rules are binding product rules.
 - `release.toml` `reference_commit` MUST record the last prototype commit reflected here.
@@ -95,6 +112,9 @@
 
 - Tests MUST follow `docs/testing.md`. Each test guards behaviour benchhand has, and prefers one
   real path over several mocked units.
+- A static invariant, such as a full listing of stages, tools, rules or fragments, MUST be verified
+  by review or one static check. Distinct behaviours MUST be tested where they are observable, one
+  case per distinct behaviour and not one per member of a listing (owner, 2026-12-20).
 - Tests MUST NOT test generated code, third-party libraries, or a mock against itself.
 - A test that needs FreeCAD, a kernel or Chromium MUST run with the end-to-end tests, unless it is
   a provider's own conformance test.
@@ -162,4 +182,4 @@
   Complexity Tracking table.
 - Reviews check each change against these principles. A violation is a blocking finding.
 
-**Version**: 1.1.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-20
+**Version**: 1.2.0 | **Ratified**: 2026-11-28 | **Last Amended**: 2026-12-21
