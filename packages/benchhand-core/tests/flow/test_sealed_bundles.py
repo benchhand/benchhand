@@ -29,13 +29,25 @@ from benchhand_core.flow.findings import OBLIGATION_OUT_OF_SCOPE
 from benchhand_core.flow.transition import transition
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.impact.sides import Since
+from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan
 from record.evidence.conftest import build, seal, seal_check, sha256
 
 from .test_activation_facts import _activation, _context
 from .test_obligations import ROUTE_FAIL
 from .test_prototype_expressions import SCOPES
-from .test_transition import _decide, _gates, _packet, _record, _state
+from .test_transition import (
+    _REFRESH_FINDING,
+    _approval_request,
+    _at,
+    _decide,
+    _gates,
+    _packet,
+    _record,
+    _state,
+    _with_refresh,
+)
 from .test_transition import flow as flow  # noqa: F401 - the fixture
+from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 INCOMPLETE = [{"id": "fast_checks.incomplete", "status": "fail", "current": False}]
 TST = "TST producer 1.0"
@@ -457,6 +469,40 @@ def test_two_out_of_scope_rows_of_one_bundle_are_two_notices(lamp_arm: Path, flo
 
     assert _notices(sealed["v1"].scoped) == [_notice(STRENGTH), _notice(LOAD)]
     assert _notices(result.findings) == [_notice(STRENGTH), _notice(LOAD)]
+
+
+def test_a_committed_advance_gives_the_out_of_scope_notices_after_the_refresh_findings(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """A committed advance on v1, whose validate packet gives the strength check out of scope for
+    appearance_concept, and whose selection refresh returns a finding: the result lists the refresh's finding, then
+    the engine's notice (FR-020, FR-021; spec 013, FR-055). Status, decision and refresh kind are the advance's."""
+    _set_class(lamp_arm, "appearance_concept")
+    _at(lamp_arm, "intent")
+    sha = build(lamp_arm, carried=("validate",))
+    data = _out_of_scope_row(_record(lamp_arm), "unknown", "unknown")
+    _write_check(lamp_arm, sha, "validate", data, check="validate")
+    state = _with_refresh(
+        _state(lamp_arm, intent_flow), lambda: RefreshPlan(RefreshKind.REOPENED, findings=(_REFRESH_FINDING,))
+    )
+
+    request = _approval_request()
+    # the first call asks the gate view, whose hash the replay cites
+    first = transition(state, to=Stage.specify, version="v1", request=request)
+    assert first.gate_view is not None
+    replay = request.model_copy(update={"listing_sha256": first.gate_view.listing_sha256})
+    result = transition(state, to=Stage.specify, version="v1", request=replay)
+
+    assert (result.status.value, result.decision_id, result.stage, result.refresh) == (
+        "ok",
+        "DR-011",
+        Stage.specify,
+        "reopened",
+    )
+    assert [(f.code, f.severity.value) for f in result.findings] == [
+        ("selection.assessment_stale", "warning"),
+        (OBLIGATION_OUT_OF_SCOPE, "info"),
+    ]
 
 
 def test_an_in_scope_producer_finding_with_the_out_of_scope_code_still_asks_the_owner(
