@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/tools/specs/index.schema.json",
+  "$id": "https://benchhand.github.io/benchhand-next/tools/specs/index.schema.json",
   "title": "The front matter of docs/specs/README.md: the specs, in order, and the capabilities not yet specced",
   "type": "object",
   "additionalProperties": false,

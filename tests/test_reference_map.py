@@ -237,7 +237,7 @@ EXPECTED_FLOWCHART = textwrap.dedent(
             p2["scripts/legacy.py"]
             p3["schemas/"]
         end
-        subgraph next["benchhand-next"]
+        subgraph next["benchhand"]
             h0["flow/guides/"]
             h1["benchhand-core/jobs/process.py"]
             h2["providers/kernel-cadquery/"]

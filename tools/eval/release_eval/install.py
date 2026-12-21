@@ -29,11 +29,11 @@ from pathlib import Path
 from typing import Any
 
 from jsonschema import Draft202012Validator
+from release_gate.gate import release_repo
 from release_gate.tags import parse_tag
 
 from release_eval.runner import child_environment
 
-REPOSITORY = "benchhand/benchhand"
 SUMS_FILE = "SHA256SUMS"
 PYTHON_VERSION = "3.12"
 COMMAND_SECONDS = 900
@@ -219,7 +219,7 @@ def install_candidate(tag_name: str, scratch: Path, command: Command = run_comma
         raise InstallRefusedError(f"{scratch} is inside the checkout; the environment must be outside it")
     wheels = scratch / "wheels"
     wheels.mkdir(parents=True)
-    download = ["gh", "release", "download", tag.name, "-R", REPOSITORY, "-p", "*.whl", "-p", SUMS_FILE]
+    download = ["gh", "release", "download", tag.name, "-R", release_repo(), "-p", "*.whl", "-p", SUMS_FILE]
     command([*download, "-D", wheels], scratch)
     sums = verify_wheels(wheels)
     environment = create_environment(scratch, [wheels / name for name in sums], command)

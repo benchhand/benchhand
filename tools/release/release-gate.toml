@@ -7,7 +7,7 @@
 
 [release]
 # The version the candidates lead to. A tag of another version fails the gate. 0.3.0 and not 0.2.0: the
-# prototype (benchhand/benchhand-legacy) released v0.2.0 on 2026-11-28, and this repository took its name at the swap
+# prototype (benchhand/benchhand) released v0.2.0 on 2026-11-28, and this repository takes its name at the swap
 # (ADR-0015), so its first release sorts above the prototype's last.
 version = "0.3.0"
 

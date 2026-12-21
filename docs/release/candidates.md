@@ -113,6 +113,8 @@ uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
 benchhand version
 ```
 
+These commands are for a candidate published after the repository swap. GitHub built and attested rc.1 to rc.4 in `benchhand/benchhand-next`, so their provenance names that repository, and the redirect from the old name doesn't change it. Verify such a wheel against the repository that signed it: `gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next` (or `--signer-repo benchhand/benchhand-next`). The download takes the repository's current name, as above. As of 2026-12-21 this follows from how attestations work. Nobody has smoke-tested it on a real pre-swap wheel.
+
 To run it once without installing, use `uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl` with the same `--with` options, followed by `benchhand version`.
 
 Pass every workspace wheel by path. With only the `benchhand` wheel, uv looks for `benchhand-core==0.3.0rc1` on PyPI, where no package has that name. A package published there under that name would be installed in its place. A path requirement outranks an index, so the `--with` options rule that out. No `--prerelease allow` is needed either: the versions are pinned exactly.
@@ -124,6 +126,10 @@ uvx --python 3.12 --from ./benchhand-0.3.0rc1-py3-none-any.whl --with ./benchhan
   --with ./benchhand_contracts-0.3.0rc1-py3-none-any.whl --with ./benchhand_provider-0.3.0rc1-py3-none-any.whl \
   python -c 'import sys; from pathlib import Path; from benchhand_core.record.validate import validate; print(validate(Path(sys.argv[1])))' ~/copy-of-project
 ```
+
+## Cutover
+
+As of 2026-12-21, the repository renames run after the rc.4 release run finishes, and the rename PR lands straight after them. Between the renames and that PR, nobody cuts a release and no CI runs on an old ref. Old `main` and the pre-swap candidate refs still pin the prototype lookup to `benchhand/benchhand`, which is the rewrite after the swap. Rerunning a pre-swap tag does not use the corrected pin. Open PRs merge `main` after the rename PR lands.
 
 ## Sign off a candidate
 

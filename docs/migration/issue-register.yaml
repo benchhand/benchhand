@@ -1,7 +1,7 @@
 # Migration issue register: every issue found in the prototype
 # (benchhand/benchhand-legacy) by the test project, by the prototype's lead
 # sessions and by the agentcad product test, and every bead in the prototype's
-# ledger, with how benchhand-next addresses it. The owner's rule: all of them
+# ledger, with how this repository addresses it. The owner's rule: all of them
 # are addressed in the new build.
 # `just issues` checks this file against tools/issues/issue-register.schema.json
 # and the reference map, and writes docs/migration/issue-register.md from it
