@@ -35,7 +35,7 @@ from benchhand_core.storage.staging import BuildWriter
 
 from ..evidence.conftest import build_legacy as build
 from ..evidence.conftest import snapshot as copy_snapshot
-from ..evidence.test_version_rehash import VERSION_LINKS, opened_for_the_version
+from ..evidence.test_version_rehash import VERSION_LINKS
 from .test_guideline_staleness import guideline, put
 from .test_sides import RING, codes, no_side, read_only, side, tree
 
@@ -252,17 +252,25 @@ def test_a_published_guideline_copy_replaced_by_a_link_to_identical_bytes_is_no_
 
 @pytest.mark.parametrize("link", VERSION_LINKS, ids=lambda link: link.__name__)
 def test_a_linked_published_version_folder_or_manifest_is_no_side_before_its_baseline_is_resolved(
-    lamp_arm: Path, hw_opens: list[str], link: Callable[[Path], Path]
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch, link: Callable[[Path], Path]
 ) -> None:
     """The link is refused by lstat before baseline discovery opens the manifest, and the prototype's folder of the
-    label is no fallback (ADR-0026, amendment of 2026-12-16)."""
+    label is no fallback (ADR-0026, amendment of 2026-12-16). Baseline resolution, the next step after the link
+    check, is never reached."""
     publish(lamp_arm)
     rel = link(lamp_arm / PUBLISHED).relative_to(lamp_arm).as_posix()
     record = load_record(lamp_arm)
-    hw_opens.clear()
+    resolved: list[str] = []
+    original = sides.resolve_baseline
+
+    def spy(layout: ProjectLayout, version: str) -> Any:
+        resolved.append(version)
+        return original(layout, version)
+
+    monkeypatch.setattr(sides, "resolve_baseline", spy)
 
     found = version_side(lamp_arm, record, "v1", legacy_record=True)
 
     assert isinstance(found, NoSide)
     assert (found.since, codes(found)) == (None, [("version.file_changed", rel)])
-    assert opened_for_the_version(hw_opens) == []
+    assert resolved == []

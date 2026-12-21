@@ -52,6 +52,7 @@ import "./env/freecad-install.tsp";
 import "./env/freecad-probe.tsp";
 import "./env/freecad-versions.tsp";
 import "./env/setup.tsp";
+import "./env/warm.tsp";
 import "./envelope/envelope.tsp";
 import "./envelope/retrieve.tsp";
 import "./flow/activation.tsp";

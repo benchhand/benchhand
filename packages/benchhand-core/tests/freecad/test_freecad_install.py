@@ -53,7 +53,7 @@ from benchhand_core.freecad.install import (
     install_offered,
     install_pinned,
 )
-from benchhand_core.freecad.lookup import Absent, Selected, lookup
+from benchhand_core.freecad.lookup import PATH_NAMES, Absent, Selected, lookup
 from benchhand_core.freecad.unpack import (
     ExtractRefused,
     extract_appimage,
@@ -1051,12 +1051,22 @@ def _listing_of(image: bytes, status: str = "supported") -> VersionList:
     return _listing(_entry("1.1.4", status, (LINUX_X86, "appimage", _sha(image))))
 
 
+def _path_without_freecad() -> str:
+    """``PATH`` less every folder that holds a ``freecadcmd``, so the lookup's PATH step finds only what a test
+    installs. A host that has FreeCAD on its ``PATH`` (``~/.local/bin/freecadcmd``) must not change a result; the
+    other folders stay, as the stand-in extractors and ``hdiutil`` need them."""
+    folders = os.environ["PATH"].split(os.pathsep)
+    return os.pathsep.join(
+        folder for folder in folders if not any(os.path.lexists(Path(folder) / name) for name in PATH_NAMES)
+    )
+
+
 def _host(tmp_path: Path, *, system: str = "linux", machine: str = "x86_64", **environ: str) -> Host:
     return Host(
         system=system,
         machine=machine,
         home=tmp_path / "home",
-        environ={"PATH": os.environ["PATH"], **environ},
+        environ={"PATH": _path_without_freecad(), **environ},
         data_dir=tmp_path / "data",
     )
 
@@ -1239,7 +1249,12 @@ def test_staging_lies_inside_the_managed_root(tmp_path: Path) -> None:
 
 def test_sha256_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """FR-015, SC-004: a download that isn't the listed bytes is refused before anything is unpacked, and leaves no
-    usable FreeCAD."""
+    usable FreeCAD, whatever ``freecadcmd`` the machine running the test has on its ``PATH``."""
+    decoy = tmp_path / "machine-bin"
+    decoy.mkdir()
+    (decoy / "freecadcmd").write_text("#!/bin/sh\necho FreeCAD 1.1.4\n", encoding="utf-8")
+    (decoy / "freecadcmd").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{decoy}{os.pathsep}{os.environ['PATH']}")
     host = _host(tmp_path)
     ran: list[str] = []
     monkeypatch.setattr(install, "extract_appimage", lambda *args, **kwargs: ran.append("unpacked"))
@@ -1463,7 +1478,7 @@ from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.versions import read_versions
 
 args = json.loads(sys.argv[1])
-host = Host(system="linux", machine="x86_64", home=Path(args["home"]), environ={"PATH": os.environ["PATH"]},
+host = Host(system="linux", machine="x86_64", home=Path(args["home"]), environ={"PATH": args["path"]},
             data_dir=Path(args["data"]))
 listed = read_versions(Path(args["list"]).read_bytes())
 image = Path(args["image"]).read_bytes()
@@ -1534,6 +1549,7 @@ class Installer:
             "started": str(self.started),
             "opened": str(self.opened),
             "extractor": str(self.extractor),
+            "path": _path_without_freecad(),
             "pause": pause,
             "kill": kill,
         }

@@ -33,6 +33,7 @@ from benchhand_contracts.models.provider.protocol_schema import HookResultBase
 REPORTED = (
     "PYTHONPATH",
     "PYTHONSTARTUP",
+    "PYTHONDONTWRITEBYTECODE",
     "FREECADCMD",
     "FREECAD_USER_HOME",
     "FREECAD_USER_DATA",
@@ -117,9 +118,14 @@ def slow(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     raise AssertionError("unreachable")
 
 
-def sleep(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
-    time.sleep(float(given["seconds"]))
-    return passed({"mode": "sleep"})
+def hold(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
+    """Create the file ``started`` names, outside ``outDir``, which a passing result mustn't leave files in, and
+    pass once the file ``release`` names exists."""
+    Path(given["started"]).touch()
+    release = Path(given["release"])
+    while not release.exists():
+        time.sleep(0.02)
+    return passed({"mode": "hold"})
 
 
 def await_gone(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
@@ -208,6 +214,23 @@ def environment(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     )
 
 
+def imports(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
+    """Import ``env_marker`` from the environment's ``site/`` and ``addon_marker`` from its ``Mod/Marker/``, as FreeCAD
+    imports an addon of its data folder's ``Mod/``, and say which environment each came from."""
+    sys.path.insert(0, str(Path(os.environ["FREECAD_USER_DATA"]) / "Mod" / "Marker"))
+    import addon_marker  # noqa: PLC0415 - the module is the environment's, found by the job's own path
+    import env_marker  # noqa: PLC0415
+
+    return passed(
+        {
+            "mode": "imports",
+            "site": {"who": env_marker.WHO, "file": env_marker.__file__},
+            "addon": {"who": addon_marker.WHO, "file": addon_marker.__file__},
+            "dont_write_bytecode": sys.dont_write_bytecode,
+        }
+    )
+
+
 def outside(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     return HookResultBase.model_validate(
         {
@@ -223,7 +246,7 @@ MODES: dict[str, Callable[[JobSpec, dict[str, Any]], HookResultBase]] = {
     "artifact": artifact,
     "linger": linger,
     "slow": slow,
-    "sleep": sleep,
+    "hold": hold,
     "await-gone": await_gone,
     "stale": stale,
     "invalid": invalid,
@@ -233,6 +256,7 @@ MODES: dict[str, Callable[[JobSpec, dict[str, Any]], HookResultBase]] = {
     "segfault": segfault,
     "noisy": noisy,
     "environment": environment,
+    "imports": imports,
     "outside": outside,
 }
 

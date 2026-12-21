@@ -199,8 +199,8 @@ def test_a_procurement_mode_change_alone_reopens_the_assessment(assessed: Path) 
 
 
 def test_a_transparency_change_reopens_the_assessment(assessed: Path) -> None:
-    """FR-012: a see-through window and a translucent diffuser are eligible on different routes, so changing
-    only a part's transparency makes the recorded assessment stale."""
+    """FR-012: a see-through window gets a not-assessed see_through result and a translucent diffuser none, so
+    changing only a part's transparency makes the recorded assessment stale."""
     before = current_digest(assessed)
     part(assessed, lambda data: data.update(transparency="translucent"))
     record = load_record(assessed)

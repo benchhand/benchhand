@@ -21,6 +21,9 @@ from kernel_env.locks import KERNEL_ROOT, REPO_ROOT, SUITES, LockError, drift, w
 
 SUITE_VARIABLE = "BENCHHAND_KERNEL_SUITE"
 """The suite a ``kernel-test`` run is in, for the suite's own tests."""
+BARE_VARIABLE = "BENCHHAND_STANDALONE_ENV"
+"""The folder of the standalone suite's bare environment, which holds build123d and benchhand-sdk and no test tool: the
+tests run a standalone model.py in it (spec 016, FR-050, SC-009)."""
 _SCRUBBED = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT")
 """Variables of the workspace run that would leak its packages or its venv into the suite's interpreter."""
 TEST_TIMEOUT_S = 3600
@@ -71,6 +74,8 @@ def _test(suite_name: str, paths: Sequence[str]) -> int:
     folder = build_environment(suite, test=True)
     environ = _scrubbed_environment()
     environ[SUITE_VARIABLE] = suite.name
+    if suite.manifest is None:
+        environ[BARE_VARIABLE] = str(build_environment(suite, test=False))
     config = str(KERNEL_ROOT / "pyproject.toml")
     command = [str(folder / "bin" / "python"), "-m", "pytest", "-c", config, "-p", "no:cacheprovider"]
     done = subprocess.run(  # noqa: S603 - the environment's own python

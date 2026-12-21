@@ -108,7 +108,7 @@ fixes. Neither mark says whether the feature works.
 ## Acceptance criteria
 
 - [x] CHK022 - Are the start-time and shutdown criteria measurable? [Measurability: SC-004, SC-005] **Pass (SC-004,
-  SC-005):** 3 s in 95% of 20 runs, and no process 15 s after the end with default limits, or by the exit deadline
+  SC-005):** a held-open warm-up that `initialize` doesn't wait for (amended 2026-12-20, no time budget), and no process 15 s after the end with default limits, or by the exit deadline
   with a blocked call.
 
 ## Notes

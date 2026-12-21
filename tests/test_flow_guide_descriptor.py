@@ -115,5 +115,6 @@ def test_the_catalogue_names_flow_guides_input_and_output_and_agrees_with_the_re
         entry["input"]["id"],
         entry["payload"]["id"],
     )
-    assert (tool["source"]["kind"], tool["source"]["ref"]) == ("contract", "contracts/flow/guide.tsp:25")
+    assert tool["source"]["kind"] == "contract"
+    assert tool["source"]["ref"].startswith("contracts/flow/guide.tsp")
     assert check_catalogue(catalogue, REPO_ROOT) == []

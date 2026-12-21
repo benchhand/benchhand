@@ -135,8 +135,8 @@ def provider_context(
         call_id="c",
         benchhand_version="0.0.0",
         surface=Surface.cli,
-        provider_root=root,
-        package_root=package_root,
+        provider_roots=() if root is None else (root,),
+        package_roots=() if package_root is None else (package_root,),
     )
 
 
@@ -628,8 +628,9 @@ def test_the_stamp_lists_each_profile_file_and_each_list_under_its_root(
     assert envelope.status == EnvelopeStatus.ok
     assert stamped(report) == [
         *PROFILE_FILES,
-        ("provider", "dispatch.celpolicy"),
-        ("provider", "sub/dispatch.celpolicy"),
+        # the stamp names a provider's file from its package folder's name on (spec 011, FR-065)
+        ("provider", "provider/dispatch.celpolicy"),
+        ("provider", "provider/sub/dispatch.celpolicy"),
     ]
     assert report.refusals == []
 
@@ -642,7 +643,7 @@ def test_the_stamp_names_a_project_list_by_its_project_path(tmp_path: Path, sele
         call_id="c",
         benchhand_version="0.0.0",
         surface=Surface.cli,
-        package_root=PROFILE_DIR.parent,
+        package_roots=(PROFILE_DIR.parent,),
     )
 
     _envelope, report = compile_root("design/rules", context)
@@ -691,7 +692,7 @@ def test_the_tool_runs_through_the_chain_and_stamps_every_profile_file_it_read(
     assert [b["file"] for b in bundles_of(result)] == ["dispatch.celpolicy"]
     assert result.provenance is not None
     inputs = result.provenance.model_dump(mode="json", exclude_none=True)["inputs"]
-    expected = [*PROFILE_FILES, ("provider", "dispatch.celpolicy")]
+    expected = [*PROFILE_FILES, ("provider", "provider/dispatch.celpolicy")]
     assert sorted((i["root"], i["path"]) for i in inputs) == sorted(expected)
     for item in inputs:
         if item["root"] == "package":

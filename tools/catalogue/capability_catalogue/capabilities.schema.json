@@ -98,7 +98,7 @@
       "pattern": "\\S"
     },
     "Pointer": {
-      "description": "A repository path, optionally with :LINE or #anchor. The checker requires the file and the line or heading to exist.",
+      "description": "A repository path, optionally with :LINE or #anchor. The checker requires the file and, for an anchor, the heading to exist; it does not read the line.",
       "type": "string",
       "pattern": "^[A-Za-z0-9_.][A-Za-z0-9_./*-]*(:[0-9]+|#[A-Za-z0-9_-]+)?$"
     },
@@ -133,7 +133,7 @@
       "pattern": "^[a-z][a-z_]*\\.[a-z][a-z_]*$"
     },
     "Source": {
-      "description": "Where a tool, command or capability is named. plan, adr, contract, architecture and code point into this repository as path:line, and the checker requires the pointed line to name it: a tool in full, or after a tool of the same namespace as the rest of its name in a code span (`model.measure`, `section`); a CLI command by its words in order, allowing usage brackets (`mcp [--http]`), alternatives (`policy get|set`) and a Typer group's command (`@record.command('migrate')`). catalogue is a name this catalogue proposes for a prototype command, or for a gap the plan implies. study is a name the CAD-libraries study proposes; its reports are not in the repository, so `ref` is a citation the checker does not resolve. design is a name a design note under docs/design/ proposes, pointed to as path:line like plan, and checked the same way.",
+      "description": "Where a tool, command or capability is named. plan, adr, contract, architecture and code point into this repository as path:LINE or path#anchor. The checker reads only an anchor, and requires the heading's section to name it: a tool in full, or after a tool of the same namespace as the rest of its name in a code span (`model.measure`, `section`); a CLI command by its words in order, allowing usage brackets (`mcp [--http]`), alternatives (`policy get|set`) and a Typer group's command (`@record.command('migrate')`). catalogue is a name this catalogue proposes for a prototype command, or for a gap the plan implies. study is a name the CAD-libraries study proposes; its reports are not in the repository, so `ref` is a citation the checker does not resolve. design is a name a design note under docs/design/ proposes, pointed to like plan, and checked the same way.",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -384,7 +384,7 @@
           "$ref": "#/$defs/Text"
         },
         "source": {
-          "description": "For planned: the requirement or the phase of the plan's Steps that plans it, as path:LINE. For proposed and dropped: who proposes it.",
+          "description": "For planned: the requirement or the phase of the plan's Steps that plans it, as path:LINE or path#anchor. For proposed and dropped: who proposes it.",
           "$ref": "#/$defs/Source"
         },
         "owner": {

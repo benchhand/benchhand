@@ -13,11 +13,12 @@ from __future__ import annotations
 
 import dataclasses
 import shutil
-import time
 from collections.abc import Mapping
 from pathlib import Path
 
+import pytest
 import yaml
+from benchhand_contracts.models.flow.activation_schema import ReapprovalChange, ReapprovalItem
 from benchhand_contracts.models.flow.flow_schema import ApprovedItem, ApprovedItemKind, ApprovedItemStatus
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision, Status
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
@@ -518,9 +519,11 @@ def test_a_never_approved_item_that_does_not_read_is_incomplete_scope_and_no_sta
 # --- the cost ------------------------------------------------------------------------------------------------
 
 
-def test_the_states_of_two_hundred_approved_items_take_under_a_second(
-    tmp_path: Path, hybrid: Flow, flow_folder: Path
+def test_the_states_of_two_hundred_approved_items_evaluate_the_selector_once_per_item(
+    tmp_path: Path, hybrid: Flow, flow_folder: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The work is counted, not timed: one selector evaluation for each held item, so 200, and not one for each pair
+    of items."""
     root = tmp_path / "many"
     record = _synthetic(root, tmp_path / "lamp-arm")
     items = tuple(
@@ -537,11 +540,16 @@ def test_the_states_of_two_hundred_approved_items_take_under_a_second(
     selector = _selector(PICKS_IF_001, flow_folder)
     record = _read(root)
 
-    start = time.perf_counter()
-    found = item_states(record, now, selector)
-    elapsed = time.perf_counter() - start
+    evaluated: list[str] = []
+    picks = Selector.picks
 
-    print(f"item states of 200 approved items: {elapsed * 1000:.1f} ms")  # noqa: T201 - the PR reports it
+    def counting(self: Selector, item: ReapprovalItem, change: ReapprovalChange) -> bool | None:
+        evaluated.append("picked")
+        return picks(self, item, change)
+
+    monkeypatch.setattr(Selector, "picks", counting)
+    found = item_states(record, now, selector)
+
+    assert len(evaluated) == 200
     assert len(found.states) == 200
     assert sum(state.status is CHANGED for state in found.states) == 20
-    assert elapsed < 1.0

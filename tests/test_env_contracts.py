@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The env/doctor, env/setup and rules/compile contracts and their tool descriptors (spec 009, plan Contracts 2 to
-4 and Spec 011 conformance; data-model.md, "Doctor input and report", "Setup input and result", "Rules compile")."""
+"""The env/doctor, env/setup, env/warm and rules/compile contracts and their tool descriptors (spec 009, plan
+Contracts 2 to 5 and Spec 011 conformance; data-model.md, "Doctor input and report", "Setup input and result",
+"Warm-up", "Rules compile")."""
 
 from __future__ import annotations
 
@@ -28,6 +29,9 @@ BASE = "https://benchhand.github.io/benchhand/contracts"
 DOCTOR_ID = f"{BASE}/env/doctor.schema.json"
 SETUP_ID = f"{BASE}/env/setup.schema.json"
 COMPILE_ID = f"{BASE}/rules/compile.schema.json"
+WARM_ID = f"{BASE}/env/warm.schema.json"
+WARM_REPORT_ID = f"{WARM_ID}#/$defs/WarmReport"
+WARM_ENVIRONMENT_ID = f"{WARM_ID}#/$defs/WarmEnvironment"
 REPORT_ID = f"{DOCTOR_ID}#/$defs/DoctorReport"
 CHECK_ID = f"{DOCTOR_ID}#/$defs/DoctorCheck"
 RESULT_ID = f"{SETUP_ID}#/$defs/SetupResult"
@@ -48,6 +52,7 @@ CONFORMANCE = {
         "input": DOCTOR_ID,
         "payload": REPORT_ID,
         "version": "0.2.0",
+        "phase": 3,
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     },
     "env.setup": {
@@ -56,6 +61,7 @@ CONFORMANCE = {
         "input": SETUP_ID,
         "payload": RESULT_ID,
         "version": "0.1.3",
+        "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
     },
     "rules.compile": {
@@ -64,10 +70,20 @@ CONFORMANCE = {
         "input": COMPILE_ID,
         "payload": PAYLOAD_ID,
         "version": "0.1.0",
+        "phase": 3,
         "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": False},
     },
+    "env.warm": {
+        "title": "Warm the provider environments",
+        "access": "admin",
+        "input": WARM_ID,
+        "payload": WARM_REPORT_ID,
+        "version": "0.1.0",
+        "phase": 4,
+        "annotations": {"read_only": False, "destructive": False, "idempotent": True, "open_world": True},
+    },
 }
-ADMIN_TOOLS = ["env.setup", "rules.compile"]
+ADMIN_TOOLS = ["env.setup", "env.warm", "rules.compile"]
 MAIN_LINE = "record.main_line"
 # plan.md, Spec 011 conformance: the descriptions (FR-057), copied by hand so the test doesn't read the contract.
 DESCRIPTIONS = {
@@ -81,6 +97,10 @@ DESCRIPTIONS = {
         "Plans the steps that would install what is missing, and runs them when consent is given. Downloads "
         "FreeCAD only with its own consent. A step that needs FreeCAD is skipped when the download is declined "
         "or fails. Registers no host."
+    ),
+    "env.warm": (
+        "Starts building the missing provider environments in the background, or reuses a warm-up that already "
+        "runs, and reports each environment's state and progress."
     ),
     "rules.compile": (
         "Compiles each rule list under a directory with the pinned compile tool. Writes each bundle next to its "
@@ -349,6 +369,90 @@ def test_a_compile_entry_keeps_spec_002s_rules() -> None:
     assert _pointers(PAYLOAD_ID, payload) == ["/bundles/0/sha256"]
 
 
+# The warm-up report
+
+
+def _environment(state: str, *, reused: bool = False, **warm: Any) -> dict[str, Any]:
+    return {"environment": "kernel-cadquery", "warm": {"state": state} | warm, "reused": reused}
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+def test_the_empty_started_and_reused_warm_reports_validate(index: int) -> None:
+    assert violations(WARM_REPORT_ID, _example("env/warm", "WarmReport", index)) == []
+
+
+def test_the_warm_examples_cover_the_four_warm_up_states_and_both_reuse_values() -> None:
+    entries = [entry for report in _examples("env/warm", "WarmReport") for entry in report["environments"]]
+
+    assert {entry["warm"]["state"] for entry in entries} == {"missing", "running", "stopped", "finished"}
+    assert {entry["reused"] for entry in entries} == {False, True}
+
+
+def test_env_warm_takes_no_arguments() -> None:
+    assert _schema("env/warm")["examples"] == [{}]
+    assert violations(WARM_ID, {}) == []
+    assert _pointers(WARM_ID, {"environments": ["kernel-cadquery"]}) == [""]
+
+
+def test_the_warm_state_is_spec_010s_by_reference() -> None:
+    properties = _schema("env/warm")["$defs"]["WarmEnvironment"]["properties"]
+
+    assert properties["warm"]["$ref"] == "../provider/warm-state.schema.json"
+    assert properties["environment"]["$ref"] == "../provider/manifest.schema.json#/$defs/ProviderName"
+    assert set(_schema("env/warm")["$defs"]["WarmEnvironment"]["required"]) == {
+        "environment",
+        "warm",
+        "reused",
+    }
+
+
+@pytest.mark.parametrize("state", ["missing", "running", "stopped", "finished"])
+def test_each_of_spec_010s_four_warm_up_states_is_accepted(state: str) -> None:
+    assert violations(WARM_ENVIRONMENT_ID, _environment(state)) == []
+
+
+@pytest.mark.parametrize("state", ["ready", "built", "failed", ""])
+def test_a_warm_up_state_outside_spec_010s_four_is_refused(state: str) -> None:
+    assert _pointers(WARM_ENVIRONMENT_ID, _environment(state)) == ["/warm/state"]
+
+
+def test_a_running_environment_carries_its_progress_line() -> None:
+    entry = _environment("running", progress="Downloading cadquery (1.2 MiB)")
+
+    assert violations(WARM_ENVIRONMENT_ID, entry) == []
+    assert _pointers(WARM_ENVIRONMENT_ID, _environment("running", progress="one\ntwo")) == ["/warm/progress"]
+
+
+@pytest.mark.parametrize("state", ["missing", "stopped", "finished"])
+def test_progress_on_a_warm_up_that_is_not_running_is_refused(state: str) -> None:
+    assert _pointers(WARM_ENVIRONMENT_ID, _environment(state, progress="resolving")) == ["/warm"]
+
+
+@pytest.mark.parametrize("state", ["running", "stopped", "finished"])
+def test_a_reused_warm_up_reports_its_state(state: str) -> None:
+    assert violations(WARM_ENVIRONMENT_ID, _environment(state, reused=True)) == []
+
+
+def test_a_reused_warm_up_is_never_missing() -> None:
+    assert _schema_paths(WARM_ENVIRONMENT_ID, _environment("missing", reused=True)) == [
+        "/$defs/WarmEnvironment/then/properties/warm/properties/state/not"
+    ]
+
+
+def test_an_environment_without_the_reuse_flag_is_refused() -> None:
+    entry = _environment("running")
+    del entry["reused"]
+
+    assert [v.missing for v in violations(WARM_ENVIRONMENT_ID, entry)] == ["reused"]
+    assert _pointers(WARM_ENVIRONMENT_ID, entry | {"reused": "yes"}) == ["/reused"]
+
+
+def test_an_environment_named_outside_the_provider_name_pattern_is_refused() -> None:
+    assert _pointers(WARM_ENVIRONMENT_ID, _environment("running") | {"environment": "Kernel_CadQuery"}) == [
+        "/environment"
+    ]
+
+
 # The descriptors
 
 
@@ -363,7 +467,7 @@ def test_each_descriptor_has_its_conformance_values_in_the_registry(name: str) -
     }
     assert descriptor["stage_gate_class"] == "none"
     assert descriptor["execution_mode"] == "sync"
-    assert descriptor["phase"] == 3
+    assert descriptor["phase"] == expected["phase"]
     assert {"idempotency_key", "flag"}.isdisjoint(descriptor)
     assert entry["input"] == {"id": expected["input"], "version": expected["version"]}
     assert entry["payload"] == {"id": expected["payload"], "version": expected["version"]}
@@ -397,3 +501,9 @@ def test_the_admin_tools_are_offered_on_the_cli_only_and_doctor_everywhere() -> 
         offered = set(registry.view(surface))
         assert "env.doctor" in offered
         assert offered.isdisjoint(ADMIN_TOOLS)
+
+
+def test_versioning_lists_env_warm_at_0_1_0_provisional() -> None:
+    text = (REPO_ROOT / "docs" / "contract" / "versioning.md").read_text(encoding="utf-8")
+
+    assert "`env/warm.schema.json` (version `0.1.0`) is provisional" in text

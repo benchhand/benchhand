@@ -17,7 +17,9 @@ the change, the plan is refused, and a step neither starts a warm-up nor reports
 
 - ``provider.manifest.<name>``: ``pass`` for a valid, runnable manifest, ``warn`` for one with a warning,
   ``fail`` for one with an error finding or one a name collision refused, ``skip`` for one ``providers.select``
-  leaves out.
+  leaves out. A runnable provider with ``cli`` entries whose name is a core command's (``reserved``, the CLI's
+  list) gets the warning ``cli.provider_name_reserved``: the provider keeps working, but its entries aren't
+  mounted and the core command keeps the name (spec 009, FR-053).
 - ``provider.manifests``: the manifests and locations that have no provider name: an invalid manifest, an entry
   point or location outside its root, a selected name no provider has, and each location only a project's file
   names. The fix is the inspection's own.
@@ -28,13 +30,18 @@ the change, the plan is refused, and a step neither starts a warm-up nor reports
   there, ``needs_freecad`` for a ``freecad`` provider's (FR-035), and runs the host's warm-up for it.
 
 A reason, a fact and a fix hold fixed text, finding codes and manifest names: never a host path, and never the
-text a failed build or a provider gave."""
+text a failed build or a provider gave. A manifest's location, which a settings file may give as an absolute path,
+is shown as a safe label (``Places``): project-relative under the project, ``~/…`` under the home folder, else the
+file's name alone (FR-065). A name collision's message is the doctor's own, from the provider's name and the kinds
+of its sources, never their locations, and every message fact has each absolute path in it made safe the same way."""
 
 from __future__ import annotations
 
+import os
+import re
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import replace
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Protocol
 
@@ -48,7 +55,7 @@ from benchhand_core.env.checks import CheckSource, provider_id_segments
 from benchhand_core.env.probe import Probe
 from benchhand_core.env.setup import SetupContext, StepDone, StepFailed, StepOutcome
 from benchhand_core.providers.diagnostics import ProviderFailure
-from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, select_fix
+from benchhand_core.providers.discovery import NAME_COLLISION, Discovery, Source, select_fix
 from benchhand_core.providers.environments.builder import BUILD_TIMEOUT_SECONDS
 from benchhand_core.providers.environments.store import environments_folder
 from benchhand_core.providers.environments.warmer import EnvironmentWarmer
@@ -57,6 +64,8 @@ from benchhand_core.providers.inspection import Inspection, ProviderInspection
 __all__ = [
     "ENVIRONMENT_STEP_PREFIX",
     "MANIFESTS_CHECK_ID",
+    "NAME_RESERVED",
+    "Places",
     "ProviderView",
     "WarmOf",
     "ProviderEnvironmentCheck",
@@ -94,6 +103,9 @@ WAIT_SECONDS = 2 * BUILD_TIMEOUT_SECONDS
 """How long a step waits for the warm-up: a build ends within its own limit, and two limits cover a pool that
 builds the providers in turns."""
 
+NAME_RESERVED = "cli.provider_name_reserved"
+"""The finding of a provider named like a core command, whose ``cli`` entries therefore aren't mounted."""
+
 _ENVIRONMENT_FAILED = "infra.provider.environment_failed"
 _AGAIN_FIX = "Run benchhand doctor again; if the check stays unknown, report its id."
 _MANIFEST_FIX = "Correct the provider's manifest, then run benchhand doctor again."
@@ -115,6 +127,47 @@ _RESTART_FIX = (
 )
 _RANK = {Severity.error: 0, Severity.warning: 1, Severity.info: 2}
 _FINISHED = ("ready", "prebuilt")
+_SETTINGS_LABEL = "providers.manifests "
+"""How discovery labels a manifest a settings file lists: this, then the location as the file gives it."""
+_ABSOLUTE = re.compile(r"(?<![\w.~/])/[^\s,;:'\"`()\[\]{}<>]+")
+"""An absolute path in a message: a ``/`` that starts no relative path or ``~/…``, up to a space or punctuation."""
+_SOURCE_KINDS = {
+    Source.BUILTIN: "built-in",
+    Source.SETTINGS: "user-listed",
+    Source.ENTRY_POINT: "entry point",
+}
+"""How a name collision's message names each kind of source, in the order of precedence."""
+
+
+@dataclass(frozen=True)
+class Places:
+    """The folders a manifest's location is shown under (FR-065): the project and the home folder, both resolved,
+    or None when the run has none."""
+
+    project: Path | None = None
+    home: Path | None = None
+
+    def label(self, value: str) -> str:
+        """``value``, a discovery label or a location as a settings file gives it, with an absolute location made
+        safe: project-relative under the project, ``~/…`` under the home folder, else the file's name alone. A
+        relative location, and a label of another source, is kept as it is."""
+        prefix = _SETTINGS_LABEL if value.startswith(_SETTINGS_LABEL) else ""
+        return prefix + self._path(value[len(prefix) :])
+
+    def text(self, message: str) -> str:
+        """``message`` with each absolute path in it made safe as ``label`` makes a location: the last line of
+        defence for a path a finding's message quotes."""
+        return _ABSOLUTE.sub(lambda match: self._path(match.group()), message)
+
+    def _path(self, location: str) -> str:
+        if not os.path.isabs(location):
+            return location
+        path = Path(os.path.normpath(location))
+        if self.project is not None and path.is_relative_to(self.project):
+            return path.relative_to(self.project).as_posix()
+        if self.home is not None and path.is_relative_to(self.home):
+            return "~/" + path.relative_to(self.home).as_posix()
+        return path.name
 
 
 def provider_names(inspection: Inspection) -> tuple[str, ...]:
@@ -122,18 +175,22 @@ def provider_names(inspection: Inspection) -> tuple[str, ...]:
     return tuple(dict.fromkeys(each.name for each in inspection.providers))
 
 
-def provider_checks(host: ProviderView) -> tuple[CheckSource, ...]:
+def provider_checks(
+    host: ProviderView, reserved: Collection[str], places: Places | None = None
+) -> tuple[CheckSource, ...]:
     """The provider sources for the providers ``host`` reports now: the locations check, then each name's
-    manifest check, then each name's environment check. Names that break the check id rule give none: the doctor
-    service reports them on its own (``provider.names``)."""
+    manifest check, then each name's environment check. ``reserved`` are the names of the CLI's core commands, which
+    no provider is mounted under (FR-053), and ``places`` the folders a location is shown under (FR-065). Names that
+    break the check id rule give none: the doctor service reports them on its own (``provider.names``)."""
+    places = places or Places()
     names = provider_names(host.inspect())
     try:
         segments = provider_id_segments(names)
     except ValueError:
         return ()
     return (
-        ProviderLocationsCheck(host),
-        *(ProviderManifestCheck(name, segments[name], host) for name in names),
+        ProviderLocationsCheck(host, places),
+        *(ProviderManifestCheck(name, segments[name], host, reserved, places) for name in names),
         *(ProviderEnvironmentCheck(name, segments[name], host) for name in names),
     )
 
@@ -153,6 +210,40 @@ def _by_severity(findings: Sequence[Finding]) -> list[Finding]:
 
 def _code_facts(findings: Sequence[Finding]) -> list[DoctorFact]:
     return [DoctorFact(name="code", value=finding.code) for finding in findings]
+
+
+def _collision_message(name: str, used: Source, sources: Sequence[Source]) -> str:
+    """The doctor's message of a name collision that ``used`` won: the provider's name and the kinds of its sources,
+    never their locations (FR-065)."""
+    kinds = ", ".join(_SOURCE_KINDS[each] for each in sorted(sources, key=list(Source).index))
+    return (
+        f"the provider name {name} is used by more than one source ({kinds}): "
+        f"the {_SOURCE_KINDS[used]} one is used and the others are refused"
+    )
+
+
+def _manifest_facts(
+    findings: Sequence[Finding], label: str, places: Places, collision: str | None = None
+) -> list[DoctorFact]:
+    """The facts of each finding of a manifest, in the findings' order: its ``code``, its ``message`` (the
+    explanation), the manifest's safe ``location`` (its label made safe by ``places``, never a host path, FR-065)
+    and its ``action``. A message that quotes the label quotes the safe one; a name collision's is ``collision``,
+    the doctor's own; and any absolute path left in a message is made safe too. The check's one ``fix`` is the most
+    severe finding's action, so a less severe finding's action stays here."""
+    safe = places.label(label)
+    facts: list[DoctorFact] = []
+    for finding in findings:
+        message = finding.message.replace(label, safe)
+        if finding.code == NAME_COLLISION and collision is not None:
+            message = collision
+        facts += [
+            DoctorFact(name="code", value=finding.code),
+            DoctorFact(name="message", value=places.text(message)),
+            DoctorFact(name="location", value=safe),
+        ]
+        if finding.action:
+            facts.append(DoctorFact(name="action", value=finding.action))
+    return facts
 
 
 class _Provider:
@@ -192,8 +283,17 @@ class _Provider:
 class ProviderManifestCheck(_Provider):
     """``provider.manifest.<name>``: the manifest of one provider, validated by discovery, never started."""
 
-    def __init__(self, name: str, segment: str, host: ProviderView) -> None:
+    def __init__(  # noqa: PLR0913 - the provider, its host, and what its facts are judged and shown by
+        self,
+        name: str,
+        segment: str,
+        host: ProviderView,
+        reserved: Collection[str],
+        places: Places | None = None,
+    ) -> None:
         super().__init__(name, segment, host)
+        self._reserved = frozenset(reserved)
+        self._places = places or Places()
         self.id = f"provider.manifest.{segment}"
         self.title = f"{name} manifest"
 
@@ -205,30 +305,35 @@ class ProviderManifestCheck(_Provider):
             return [self._unlisted()]
         runnable = next((each for each in entries if each.authorization == "runnable"), None)
         if runnable is not None:
-            return [self._runnable(runnable)]
+            return [self._runnable(runnable, [each.source for each in entries])]
         unselected = next((each for each in entries if each.authorization == "unselected"), None)
         if unselected is not None:
-            return [self._unselected()]
+            return [self._unselected(unselected)]
         return [self._refused(entries)]
 
-    def _runnable(self, entry: ProviderInspection) -> DoctorCheck:
-        findings = _by_severity([each for each in entry.findings if each.severity is not Severity.info])
+    def _runnable(self, entry: ProviderInspection, sources: Sequence[Source]) -> DoctorCheck:
+        findings = [each for each in entry.findings if each.severity is not Severity.info]
+        if entry.cli and self._name in self._reserved:
+            findings.append(_reserved_finding(self._name))
+        findings = _by_severity(findings)
+        collision = _collision_message(self._name, entry.source, sources)
         facts = [
             DoctorFact(name="version", value=entry.version),
             DoctorFact(name="source", value=entry.source.value),
-            DoctorFact(name="kinds", value=", ".join(entry.kinds)),
-            *_code_facts(findings),
+            *_declared_facts(entry),
+            *_manifest_facts(findings, entry.label, self._places, collision),
         ]
         if not findings:
             return self._check(CheckStatus.pass_, facts=facts)
         status = CheckStatus.fail if findings[0].severity is Severity.error else CheckStatus.warn
         return self._check(status, fix=findings[0].action or _MANIFEST_FIX, facts=facts)
 
-    def _unselected(self) -> DoctorCheck:
+    def _unselected(self, entry: ProviderInspection) -> DoctorCheck:
         return self._check(
             CheckStatus.skip,
             reason="providers.select doesn't name the provider, so it stays inert.",
             fix=select_fix(self._name),
+            facts=_declared_facts(entry),
         )
 
     def _refused(self, entries: list[ProviderInspection]) -> DoctorCheck:
@@ -253,8 +358,9 @@ class ProviderLocationsCheck:
     required = True
     probe: Probe | None = None
 
-    def __init__(self, host: ProviderView) -> None:
+    def __init__(self, host: ProviderView, places: Places | None = None) -> None:
         self._host = host
+        self._places = places or Places()
 
     def run(self) -> Sequence[DoctorCheck]:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
@@ -266,11 +372,14 @@ class ProviderLocationsCheck:
             ]
         inspection = self._host.inspect()
         findings = _by_severity([each for each in inspection.findings if each.code in _LOCATION_CODES])
-        facts = [fact for finding in findings for fact in _finding_facts(finding)]
+        facts = [fact for finding in findings for fact in _finding_facts(finding, self._places)]
         facts += [
             DoctorFact(name=name, value=value)
             for item in inspection.unauthorized
-            for name, value in (("location", item.location.location), ("reason", item.location.reason.value))
+            for name, value in (
+                ("location", self._places.label(item.location.location)),
+                ("reason", item.location.reason.value),
+            )
         ]
         if not findings and not inspection.unauthorized:
             return [DoctorCheck(**identity, status=CheckStatus.pass_)]
@@ -288,10 +397,22 @@ class ProviderLocationsCheck:
         ]
 
 
-def _finding_facts(finding: Finding) -> list[DoctorFact]:
+def _reserved_finding(name: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": NAME_RESERVED,
+            "severity": "warning",
+            "message": f"the provider name {name} is a core command of benchhand, so its cli entries aren't mounted",
+            "subject": name,
+            "action": f"rename the provider {name} in its manifest; `benchhand {name}` stays the core command",
+        }
+    )
+
+
+def _finding_facts(finding: Finding, places: Places) -> list[DoctorFact]:
     facts = [DoctorFact(name="code", value=finding.code)]
     if finding.subject:
-        facts.append(DoctorFact(name="subject", value=finding.subject))
+        facts.append(DoctorFact(name="subject", value=places.label(finding.subject)))
     return facts
 
 
@@ -369,6 +490,21 @@ class ProviderEnvironmentCheck(_Provider):
             facts=facts,
             warm=warm,
         )
+
+
+def _declared_facts(entry: ProviderInspection) -> list[DoctorFact]:
+    """What the manifest declares, shown whether or not the provider is selected (FR-045)."""
+    return [
+        DoctorFact(name="kinds", value=", ".join(entry.kinds)),
+        DoctorFact(name="hooks", value=", ".join(entry.hooks) or "none"),
+        DoctorFact(name="needs", value=_needs_of(entry)),
+    ]
+
+
+def _needs_of(entry: ProviderInspection) -> str:
+    """The external needs the manifest declares, by name, or ``none``."""
+    needs = [name for name in ("freecad", "chromium", "network") if getattr(entry.needs, name)]
+    return ", ".join(needs) or "none"
 
 
 def _build_fix(name: str) -> str:

@@ -849,12 +849,13 @@ class _Reader:
                     self.read.errors.append(_misnamed_part(name, pn, names_of_pn))
 
     def _part(self, name: str) -> Part | None:
-        """The part record in the part folder `name`; None when the folder has no part.yaml or it doesn't read. A
-        part.yaml past its byte, depth or alias bound puts `name` in `refused_parts`."""
+        """The part record in the part folder `name`; None when its part.yaml doesn't read. A
+        part.yaml past its byte, depth or alias bound puts `name` in `refused_parts`. A listed part.yaml is required:
+        one that is gone or a link whose target is missing gives `record.missing` at its path, never a skipped part."""
         spec = documents.part(name)
         try:
-            text = _optional_text(self.root, spec.path, self.at(spec.path))
-            return None if text is None else document_from_text(spec, text)
+            text = read_text(self.root, spec.path, self.at(spec.path))
+            return document_from_text(spec, text)
         except RecordError as error:
             self.keep(error)
             if isinstance(error, RecordTooLargeError):

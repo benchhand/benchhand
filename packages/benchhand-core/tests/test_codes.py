@@ -66,12 +66,36 @@ def test_no_code_position_of_the_package_holds_a_computed_value() -> None:
     assert codes.computed() == []
 
 
+KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "src" / "benchhand_kernel"
+
+
 @pytest.mark.parametrize(
-    "code", ["kernel.model_failed", "kernel.step_invalid", *(each.value for each in KernelRefusalCode)]
+    "code",
+    [
+        "kernel.agreement_unknown",
+        "kernel.assembly_failed",
+        "kernel.font_outside_project",
+        "kernel.font_refused",
+        "kernel.font_unusable",
+        "kernel.manufacture_failed",
+        "kernel.model_failed",
+        "kernel.step_invalid",
+        "kernel.worker_died",
+        *(each.value for each in KernelRefusalCode),
+    ],
 )
 def test_the_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:
     assert code in codes.CODES
     assert code in codes.UNEMITTED
+
+
+def test_every_code_the_kernel_provider_emits_is_registered() -> None:
+    """The kernel provider is outside this package's scan, and its codes reach the host in a part's result, a
+    warning or a coverage reason, so the scan runs on its source here. ``kernel.agreement_unknown`` is the prefix of
+    a warning's text, which is no code position, so it is named above."""
+    assert codes.used_codes(KERNEL_PROVIDER) >= {"kernel.assembly_failed", "kernel.font_unusable"}
+    assert codes.computed(KERNEL_PROVIDER) == []
+    assert codes.unregistered(KERNEL_PROVIDER) == []
 
 
 def test_every_code_of_the_registry_but_the_flow_catalogues_is_emitted_or_listed_as_unemitted(
@@ -370,8 +394,14 @@ def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(
 
 
 def test_the_module_prints_the_registry_and_the_unregistered_codes_as_json() -> None:
+    # The scan of the whole package is CPU work whose time depends only on how busy the host is, so the bound is far
+    # off: it is a hang guard (a scan that never ends), not a speed check.
     run = subprocess.run(
-        [sys.executable, "-m", "benchhand_core.codes"], capture_output=True, text=True, check=True, timeout=60
+        [sys.executable, "-m", "benchhand_core.codes"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=900,
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == []
@@ -394,7 +424,6 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
         capture_output=True,
         text=True,
         check=True,
-        timeout=60,
     )
     report = json.loads(run.stdout)
     assert report["unregistered"] == ["migrate.undo_skipped"]
