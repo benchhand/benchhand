@@ -29,6 +29,7 @@ from benchhand_cad_app_freecad.runtime_report import (
     MAX_RECORD_BYTES,
     RuntimeReporter,
     environment_addons,
+    read_capped,
 )
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
@@ -44,6 +45,7 @@ from freecad_stand_in import (
     make_stand_in,
 )
 
+RECORD_ID = "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json"
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 SOURCE = Path(__file__).resolve().parents[1] / "src"
 
@@ -284,10 +286,10 @@ KEY = "a" * 64
         (None, "can't be opened"),
         ("", "Expecting value"),
         ("not json", "Expecting value"),
-        ('[{"url": "https://x.test", "commit": "' + "c" * 40 + '"}]', "isn't an object of a key and addons"),
-        ('{"addons": []}', "isn't an object of a key and addons"),
+        ('[{"url": "https://x.test", "commit": "' + "c" * 40 + '"}]', "isn't an addons record"),
+        ('{"addons": []}', "isn't an addons record"),
         ('{"key": "' + "b" * 64 + '", "addons": []}', "written for another environment"),
-        ('{"key": "' + KEY + '", "addons": {}}', "its addons aren't a list"),
+        ('{"key": "' + KEY + '", "addons": {}}', "isn't an addons record"),
         ('{"key": "' + KEY + '", "addons": [{"url": "https://x.test"}]}', "commit"),
     ],
     ids=["missing", "empty", "not json", "a bare list", "no key", "another key", "not a list", "no commit"],
@@ -322,6 +324,88 @@ def test_an_environment_whose_marker_names_no_key_names_no_addons(tmp_path: Path
 
     with pytest.raises(ValueError, match="addon record"):
         environment_addons(environment)
+
+
+@pytest.mark.parametrize("name", [ADDONS_FILE, MARKER_FILE])
+def test_a_link_in_place_of_the_record_or_marker_is_refused(tmp_path: Path, name: str) -> None:
+    """The link policy of the build's lookup: a link to an in-folder copy with the right bytes isn't read."""
+    environment = make_environment(tmp_path / "env")
+    (environment / f"{name}.copy").write_bytes((environment / name).read_bytes())
+    (environment / name).unlink()
+    (environment / name).symlink_to(f"{name}.copy")
+
+    with pytest.raises(ValueError, match="addon record"):
+        environment_addons(environment)
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (ADDONS_FILE, f'{{"key": "{KEY}", "addons": [], "key": "{KEY}"}}'),
+        (ADDONS_FILE, f'{{"key": "{KEY}", "addons": [], "addons": []}}'),
+        (MARKER_FILE, f'{{"key": "{KEY}", "key": "{KEY}"}}'),
+    ],
+    ids=["record names its key twice", "record names its addons twice", "marker names its key twice"],
+)
+def test_a_record_or_marker_that_names_a_member_twice_is_refused(
+    tmp_path: Path, name: str, text: str
+) -> None:
+    """Two equal members are as ambiguous as two that differ: the file is refused whichever would come last."""
+    environment = make_environment(tmp_path / "env")
+    (environment / MARKER_FILE).write_text(json.dumps({"key": KEY}))
+    (environment / ADDONS_FILE).write_text(json.dumps({"key": KEY, "addons": []}))
+    assert environment_addons(environment) == ()
+    (environment / name).write_text(text)
+
+    with pytest.raises(ValueError, match="a member appears twice"):
+        environment_addons(environment)
+
+
+def test_a_record_the_core_writes_is_the_generated_envelope_the_provider_reads(
+    tmp_path: Path,
+    codeload: Codeload,  # noqa: F811
+) -> None:
+    """One shape on both sides: the bytes of the core's build validate against the published ``AddonsRecord`` and
+    the provider takes them."""
+    stand_in = make_stand_in(tmp_path / "freecad")
+    environment = build_environment(tmp_path, stand_in, codeload, [as_addon(SHEET_METAL)])
+
+    assert violations(RECORD_ID, json.loads((environment / ADDONS_FILE).read_bytes())) == []
+    assert environment_addons(environment) == (SHEET_METAL,)
+
+
+@pytest.mark.parametrize(("name", "cap"), [(ADDONS_FILE, MAX_RECORD_BYTES), (MARKER_FILE, MAX_MARKER_BYTES)])
+def test_an_oversized_file_is_refused_by_its_size_before_any_byte_is_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, cap: int
+) -> None:
+    environment = make_environment(tmp_path / "env")
+    (environment / name).write_bytes(b" " * (cap + 1))
+    asked: list[int] = []
+    real_read = os.read
+    monkeypatch.setattr(os, "read", lambda fd, size: asked.append(size) or real_read(fd, size))
+
+    with pytest.raises(ValueError, match=f"{name} is over {cap} bytes"):
+        read_capped(environment / name, cap)
+
+    assert asked == []
+
+
+@pytest.mark.parametrize(("name", "cap"), [(ADDONS_FILE, MAX_RECORD_BYTES), (MARKER_FILE, MAX_MARKER_BYTES)])
+def test_no_read_asks_for_more_than_the_cap_leaves(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, cap: int
+) -> None:
+    """A file of exactly its cap is taken, and no read of it asks for more than the cap and one byte more, which the 4 KiB marker's single 64 KiB read used to."""
+    environment = make_environment(tmp_path / "env")
+    valid = (environment / name).read_bytes()
+    (environment / name).write_bytes(valid + b" " * (cap - len(valid)))
+    asked: list[int] = []
+    real_read = os.read
+    monkeypatch.setattr(os, "read", lambda fd, size: asked.append(size) or real_read(fd, size))
+
+    assert read_capped(environment / name, cap) == valid + b" " * (cap - len(valid))
+
+    assert max(asked) <= cap + 1
+    assert sum(asked) <= cap + 2  # the budget, and the one byte of an end that reads empty
 
 
 @pytest.mark.parametrize("name", [ADDONS_FILE, MARKER_FILE])

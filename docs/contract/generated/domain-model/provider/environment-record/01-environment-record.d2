@@ -1,0 +1,17 @@
+...@../../classes
+direction: right
+
+"provider_environment_record": {
+  class: document
+  label: "environment-record  «document»"
+  shape: sql_table
+  "key": "Sha256" { constraint: "req" }
+  "addons": "RuntimeAddon[]" { constraint: "req" }
+}
+"stub__common_runtime__RuntimeAddon": {
+  class: stub
+  label: "RuntimeAddon\n(common/runtime)"
+  link: "../../common/runtime/01-runtimereport.svg"
+}
+
+"provider_environment_record"."addons" -> "stub__common_runtime__RuntimeAddon": "addons [0..*]" { class: association }

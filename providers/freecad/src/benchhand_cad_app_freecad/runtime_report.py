@@ -12,8 +12,11 @@ addons are the ones the provider's environment holds; the report lists them sort
 ``environment_addons(environment)`` reads the addons from the selected ``freecad`` environment's ``addons.json``, the
 record its build wrote (``benchhand_core.freecad.environment``), so the report names what that environment holds and
 nothing a caller supplies. The record names the key it was written for, and it is taken only when that is the key
-in the environment's own marker, ``benchhand-environment.json``: a record copied from another build is refused. Both
-files are read as regular files up to a cap, so a FIFO, a folder or an oversized file is refused unread. ``main()`` builds the report once for the process, before it serves, and ``initialize``
+in the environment's own marker, ``benchhand-environment.json``: a record copied from another build is refused. The
+record is an ``AddonsRecord`` (``provider/environment-record``, generated from ``contracts/``) and names each member
+once. Both files are read as regular files up to a cap, never through a link, so a link, a FIFO, a folder or an
+oversized file is refused unread: an oversized one is judged by its size before any byte is read, and a read never
+asks for more than the cap leaves. ``main()`` builds the report once for the process, before it serves, and ``initialize``
 sends it (``provider.py``).
 """
 
@@ -25,16 +28,20 @@ import stat
 import threading
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from benchhand_contracts import violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon, RuntimeReport
+from benchhand_contracts.models.provider.environment_record_schema import AddonsRecord
 
 NAME = "freecad"
 REPORT_ID = "https://benchhand.github.io/benchhand/contracts/common/runtime.schema.json#/$defs/RuntimeReport"
 """The published schema of the report. The generated model's patterns don't carry every rule of the contract, such
 as a URL's ban on control characters, so the report is checked against the schema itself."""
+RECORD_ID = "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json"
 ADDONS_FILE = "addons.json"
-"""The record of an environment's key and addons at its root: ``{"key": <digest>, "addons": [RuntimeAddon, ...]}``."""
+"""The record of an environment's key and addons at its root, an ``AddonsRecord``:
+``{"key": <digest>, "addons": [RuntimeAddon, ...]}``."""
 MARKER_FILE = "benchhand-environment.json"
 """The environment's marker, ``{"key": <digest>}``, that spec 010's builder writes last."""
 MAX_RECORD_BYTES = 2 << 20
@@ -43,6 +50,8 @@ MAX_MARKER_BYTES = 4096
 """The cap of the marker, as the builder's store reads it."""
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 """Never through a link, and a FIFO opens at once instead of waiting for a writer."""
+_CHUNK = 64 * 1024
+"""The most one read asks for; the cap and what was read already may leave less."""
 VERSION_PARTS = 3
 """``FreeCAD.Version()`` starts with the major, minor and patch numbers."""
 
@@ -65,19 +74,34 @@ def read_capped(path: Path, cap: int) -> bytes:
     except OSError as error:
         raise ValueError(f"{path.name} can't be opened: {error.strerror}") from None
     try:
-        if not stat.S_ISREG(os.fstat(fd).st_mode):
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
             raise ValueError(f"{path.name} isn't a regular file")
+        if info.st_size > cap:
+            raise ValueError(f"{path.name} is over {cap} bytes")
         chunks, size = [], 0
-        while chunk := os.read(fd, 64 * 1024):
+        while size <= cap and (chunk := os.read(fd, min(_CHUNK, cap + 1 - size))):
             size += len(chunk)
-            if size > cap:
-                raise ValueError(f"{path.name} is over {cap} bytes")
             chunks.append(chunk)
+        if size > cap:  # it grew while it was read
+            raise ValueError(f"{path.name} is over {cap} bytes")
         return b"".join(chunks)
     except OSError as error:
         raise ValueError(f"{path.name} can't be read: {error.strerror}") from None
     finally:
         os.close(fd)
+
+
+def _unique_members(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    names = [name for name, _ in pairs]
+    if len(set(names)) != len(names):
+        raise ValueError("a member appears twice")
+    return dict(pairs)
+
+
+def _load_unique(raw: bytes) -> Any:
+    """The JSON of ``raw``, refused when an object in it names a member twice, whichever value would come last."""
+    return json.loads(raw, object_pairs_hook=_unique_members)
 
 
 def _recorded_key(document: object) -> str:
@@ -87,14 +111,14 @@ def _recorded_key(document: object) -> str:
 
 
 def _record_addons(raw: bytes, marker_key: str) -> tuple[RuntimeAddon, ...]:
-    document = json.loads(raw)
-    if not isinstance(document, dict) or set(document) != {"key", "addons"}:
-        raise ValueError("it isn't an object of a key and addons")
-    if _recorded_key(document) != marker_key:
+    document = _load_unique(raw)
+    found = violations(RECORD_ID, document)
+    if found:
+        raise ValueError(f"it isn't an addons record: {found[0]}")
+    record = AddonsRecord.model_validate(document)
+    if record.key != marker_key:
         raise ValueError("it was written for another environment than its marker names")
-    if not isinstance(document["addons"], list):
-        raise ValueError("its addons aren't a list")
-    return tuple(RuntimeAddon.model_validate(entry) for entry in document["addons"])
+    return tuple(record.addons)
 
 
 def environment_addons(environment: Path) -> tuple[RuntimeAddon, ...]:
@@ -104,7 +128,7 @@ def environment_addons(environment: Path) -> tuple[RuntimeAddon, ...]:
     own."""
     path = environment / ADDONS_FILE
     try:
-        marker_key = _recorded_key(json.loads(read_capped(environment / MARKER_FILE, MAX_MARKER_BYTES)))
+        marker_key = _recorded_key(_load_unique(read_capped(environment / MARKER_FILE, MAX_MARKER_BYTES)))
         return _record_addons(read_capped(path, MAX_RECORD_BYTES), marker_key)
     except (
         ValueError,
