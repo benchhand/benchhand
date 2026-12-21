@@ -34,6 +34,9 @@ def test_a_real_record_bom_quantity_that_differs_from_its_occurrences_is_refused
         for finding in validated
         if finding.code.startswith("bom.")
     ] == [("bom.quantity", "/8/qty", "GHA-0107")]
+    # the rule counts the four placements of the original quantity, not five
+    [quantity] = [finding for finding in validated if finding.code == "bom.quantity"]
+    assert "assembly.yaml places it 4 times" in quantity.message
     # both completeness checks ran: a refused role resolution would skip them while the quantity rule still counts
     skipped = [finding.message for finding in validated if finding.code == "record.check_skipped"]
     assert not [message for message in skipped if message.startswith("BOM-row check skipped")]
