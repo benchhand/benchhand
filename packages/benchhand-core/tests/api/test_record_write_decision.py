@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_contracts.models.record.write_decision_schema import RecordWriteDecisionPayload
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.middleware import (
     CallContext,
@@ -108,6 +109,28 @@ def test_a_new_decision_takes_the_next_number_and_is_read_back(lamp_arm: Path) -
     }
     assert read.body == "# Use brass inserts\n\nThey hold.\n"
     assert "[DR-011](DR-011-use-brass-inserts.md)" in (lamp_arm / INDEX).read_text(encoding="utf-8")
+
+
+def test_the_payload_is_built_with_the_generated_model(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-0017: the output is the contract's payload model, which checks each field, not a mapping built by hand."""
+    built: list[dict[str, Any]] = []
+
+    class Spy(RecordWriteDecisionPayload):
+        def __init__(self, **fields: Any) -> None:
+            super().__init__(**fields)
+            built.append(fields)
+
+    monkeypatch.setattr(record_write_decision, "RecordWriteDecisionPayload", Spy)
+
+    shown = call(lamp_arm, {"decision_id": "DR-002", "status": "superseded", "superseded_by": ["DR-004"]})
+
+    assert shown.status is EnvelopeStatus.ok, shown.findings
+    assert [fields["decision"] for fields in built] == ["DR-002"]
+    assert payload_of(shown) == RecordWriteDecisionPayload(**built[0]).model_dump(
+        mode="json", exclude_none=True
+    )
 
 
 def test_a_retitle_renames_the_file_rewrites_the_links_and_reads_back(lamp_arm: Path) -> None:
