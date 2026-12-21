@@ -32,6 +32,7 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SHA = "${{ needs.validate.outputs.sha }}"
+RELEASE_ID = "${{ steps.draft.outputs.id }}"
 
 
 def workflow(name: str) -> dict:
@@ -266,6 +267,16 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
     assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
+def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
+    # GitHub checks a called workflow's grants before any job starts, so a job that never runs on a tag push (the
+    # nightly check, a selector's merge-queue read) still needs its scopes on the call.
+    granted = JOBS["ci"]["permissions"]
+    enough = {"read": ("read", "write"), "write": ("write",)}
+    for name, job in workflow("ci.yml")["jobs"].items():
+        for scope, level in (job.get("permissions") or {}).items():
+            assert granted.get(scope) in enough[level], f"{name}: {scope}"
+
+
 BUILDING_JOBS = [
     ("release-candidate.yml", "validate"),
     ("release-candidate.yml", "build"),
@@ -295,6 +306,12 @@ def test_the_provenance_workflow_checks_out_the_commit_it_is_given() -> None:
 # --- each token reaches only the steps that need it ---
 
 
+def test_no_job_hands_a_token_to_every_step() -> None:
+    for name, job in JOBS.items():
+        env = " ".join(str(value) for value in job.get("env", {}).values())
+        assert "secrets." not in env and "github.token" not in env, name
+
+
 def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
     # Reading a ruleset needs only Metadata read, which every GITHUB_TOKEN carries; CI does not verify bypass
     # actors (owner decision 2026-12-04), so no secret is left in the workflow.
@@ -303,6 +320,8 @@ def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
     rulesets = step(RELEASE, "rulesets")
     assert rulesets["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert lines(rulesets["run"])[-1] == 'python3 -m release_gate check-rulesets --repo "${GH_REPO}"'
+    with_token = [s.get("id") for s in steps(RELEASE) if "GH_TOKEN" in s.get("env", {})]
+    assert with_token == ["draft", "assets", "rulesets", "publish"]
 
 
 # --- the publication is bound to the uploaded bytes ---
@@ -405,7 +424,7 @@ def logged_calls(bin_dir: Path) -> list[list[str]]:
 
 
 def publish_with(
-    tmp_path: Path, assets: list[dict] | None = None, after: dict | None = None
+    tmp_path: Path, assets: list[dict] | None = None, after: dict | None = None, tag_sha: str = RUN_SHA
 ) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
     """Run the publish step against the fake API, from a directory holding the job's files."""
     for path, data in JOB_FILES.items():
@@ -417,7 +436,7 @@ def publish_with(
         "routes": {
             f"GET repos/{RUN_REPO}/git/ref/tags/{RUN_TAG}": {
                 "ref": f"refs/tags/{RUN_TAG}",
-                "object": {"type": "commit", "sha": RUN_SHA},
+                "object": {"type": "commit", "sha": tag_sha},
             },
             f"GET {BY_RUN_ID}": release(draft=True),
             f"GET {BY_RUN_ID}/assets": listed,
@@ -697,6 +716,24 @@ def test_the_publication_publishes_a_prerelease_when_every_digest_matches(tmp_pa
         next(a for a in call[1:] if a.startswith("repos/")) for call in calls[calls.index(patch) + 1 :]
     }
     assert read_after == {BY_RUN_ID, f"{BY_RUN_ID}/assets"}
+
+
+@needs_jq
+def test_nothing_publishes_when_the_tag_no_longer_points_at_the_validated_commit(tmp_path: Path) -> None:
+    done, calls = publish_with(tmp_path, tag_sha="b" * 40)
+    assert done.returncode != 0
+    assert patches(calls) == []
+
+
+def test_the_release_job_is_bound_to_the_validated_commit() -> None:
+    assert RELEASE["env"]["SHA"] == SHA
+
+
+@pytest.mark.parametrize("step_id", ["assets", "publish"])
+def test_the_assets_and_the_publication_go_to_the_adopted_release_by_id(step_id: str) -> None:
+    found = step(RELEASE, step_id)
+    assert found["env"]["RELEASE_ID"] == RELEASE_ID
+    assert "/releases/${RELEASE_ID}" in found["run"]
 
 
 def wrong_digest() -> list[dict]:
