@@ -97,7 +97,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       actions: read
@@ -109,7 +109,7 @@ jobs:
   tier:
     needs: since
     if: ${{ !cancelled() }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/plan.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
     with:
@@ -178,7 +178,7 @@ jobs:
   select-tests-1:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -189,7 +189,7 @@ jobs:
   select-tests-2:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -200,7 +200,7 @@ jobs:
   select-tests-3:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -211,7 +211,7 @@ jobs:
   select-tests-4:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -222,7 +222,7 @@ jobs:
   select-tests-5:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -233,7 +233,7 @@ jobs:
   select-tests-6:
     needs: fast-gate
     if: ${{ !cancelled() && needs.fast-gate.outputs.verdict == 'pass' && github.event_name != 'pull_request' && github.event_name != 'merge_group' && vars.POOL_TESTS == 'true' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -591,7 +591,7 @@ jobs:
 
   # Light class: the one `lint` job, which also type-checks the UI. Best-effort routing, see the top of this file.
   select-light:
-    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/select-runner.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
       pull-requests: read # the selector reads the merge queue
@@ -703,7 +703,7 @@ jobs:
   fast-gate:
     if: ${{ always() }}
     needs: [changes, lint, wheels, shards]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}
@@ -717,7 +717,7 @@ jobs:
   ci-gate:
     if: ${{ always() }}
     needs: [changes, fast-gate, lint, tests, shards, wheels, provider-conformance, fuzz, fuzz-mq]
-    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/ci-gate.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions: {}
     with:
       needs: ${{ toJSON(needs) }}

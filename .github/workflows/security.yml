@@ -29,7 +29,7 @@ permissions:
 
 jobs:
   supply-chain:
-    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@52738ef781159c061ecaa371251b8d7728a7de85 # v1.8.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@51c40a2dbe3460dab1a023b5551ab0dbb2f9285b # v1.9.1
     permissions:
       contents: read
     with:
