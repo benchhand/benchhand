@@ -25,9 +25,7 @@ from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
 from benchhand_core.storage.parts import PartsRefusedError, read_version_parts
 
-PARTS_PAYLOAD = (
-    "https://benchhand.dev/contracts/version/parts.schema.json#/$defs/VersionPartsPayload"
-)
+PARTS_PAYLOAD = "https://benchhand.dev/contracts/version/parts.schema.json#/$defs/VersionPartsPayload"
 PROTOTYPE_PROJECT = Path(__file__).parents[4] / "reference/skills/cad-recheck/tests/fixtures/verify-project"
 STEP = b"ISO-10303-21;\n"
 GLB = b"glTF\n"

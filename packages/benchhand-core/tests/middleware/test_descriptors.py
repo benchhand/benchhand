@@ -209,9 +209,7 @@ def test_a_descriptor_from_another_copy_of_the_models_is_checked_by_value(
 TOOLS = files("benchhand_contracts") / "tools"
 MOUNT_TABLE = REPO_ROOT / "specs/010-provider-runtime/data-model.md"
 MOUNT_TOOLS = ("provider.cli", "provider.cli_admin")
-CLI_RUN_RESULT = (
-    "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
-)
+CLI_RUN_RESULT = "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
 
 
 def _registry_entry(name: str) -> dict[str, Any]:

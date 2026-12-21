@@ -215,9 +215,7 @@ def _pointer(member: _Member) -> str:
 PROFILE_SUFFIX = ".profile.json"
 DECLARATION_SUFFIX = ".declaration.json"
 """The suffix of a scope's packaged ``Cel.Scope.ScopeDeclaration``, beside its manifest."""
-SCOPE_DECLARATION_SCHEMA_ID = (
-    "https://benchhand.dev/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
-)
+SCOPE_DECLARATION_SCHEMA_ID = "https://benchhand.dev/contracts/cel/scope.schema.json#/$defs/ScopeDeclaration"
 
 EXTENSION_INVENTORY: Mapping[str, frozenset[int]] = MappingProxyType(
     {

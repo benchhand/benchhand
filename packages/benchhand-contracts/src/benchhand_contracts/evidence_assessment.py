@@ -19,9 +19,7 @@ from typing import ClassVar
 from .checked import SchemaCheckedModel
 from .models.record import evidence_assessment_schema
 
-EVIDENCE_ASSESSMENT_SCHEMA_ID = (
-    "https://benchhand.dev/contracts/record/evidence-assessment.schema.json"
-)
+EVIDENCE_ASSESSMENT_SCHEMA_ID = "https://benchhand.dev/contracts/record/evidence-assessment.schema.json"
 
 
 class EvidenceAssessment(SchemaCheckedModel, evidence_assessment_schema.EvidenceAssessment):

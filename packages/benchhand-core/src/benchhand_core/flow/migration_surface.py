@@ -73,9 +73,7 @@ __all__ = [
 MigrationArguments = MigrationInput
 """The arguments of `flow.migrate`, the contract's input model."""
 
-RESULT_SCHEMA_ID = (
-    "https://benchhand.dev/contracts/flow/migration.schema.json#/$defs/MigrationResult"
-)
+RESULT_SCHEMA_ID = "https://benchhand.dev/contracts/flow/migration.schema.json#/$defs/MigrationResult"
 
 _PRODUCT = documents.PRODUCT.path
 _CHANGED = "the record changed after the preview, so the migration shows its preview again before it runs"

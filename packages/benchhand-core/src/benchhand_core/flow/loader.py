@@ -103,9 +103,7 @@ FLOW_FILE = "flow.yaml"
 FLOW_SCHEMA = "https://benchhand.dev/contracts/flow/flow.schema.json"
 RULES_SCHEMA = "https://benchhand.dev/contracts/flow/rules.schema.json"
 RULE_LIST_FILE = f"{RULES_SCHEMA}#/$defs/RuleListFile"
-_PROJECT_PATH = (
-    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
-)
+_PROJECT_PATH = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 CONTRIBUTION_SCHEMA = "https://benchhand.dev/contracts/policy/contribution.schema.json"
 # STUB(bhn-rfso.2): the named root of a provider's files, written as the first segment of a finding's `path`.
 PROVIDER_ROOT = "provider"

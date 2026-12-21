@@ -41,9 +41,7 @@ from .probe import (
     run_probe,
 )
 
-DOCTOR_CHECK_SCHEMA_ID = (
-    "https://benchhand.dev/contracts/env/doctor.schema.json#/$defs/DoctorCheck"
-)
+DOCTOR_CHECK_SCHEMA_ID = "https://benchhand.dev/contracts/env/doctor.schema.json#/$defs/DoctorCheck"
 
 _SEGMENT = re.compile(r"^[a-z0-9_]+$")
 _NO_FIX = "Correct the file the message names, then run benchhand doctor again."

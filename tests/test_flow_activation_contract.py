@@ -650,12 +650,7 @@ def test_the_reapproval_scope_activation_is_one_approved_item_and_the_change(tmp
     # FR-067: two variables, the approved item {kind, id, fingerprint} and the change, a message whose items
     # hold the {kind, id} of each item whose fingerprint differs. Each is a message, never a bare list.
     item = _approved_item()
-    assert (
-        violations(
-            "https://benchhand.dev/contracts/flow/flow.schema.json#/$defs/ApprovedItem", item
-        )
-        == []
-    )
+    assert violations("https://benchhand.dev/contracts/flow/flow.schema.json#/$defs/ApprovedItem", item) == []
     activation = {"item": item, "change": {"items": [{"kind": "part", "id": "LMP-0003"}]}}
     assert violations(REAPPROVAL_SCOPE, activation) == []
 

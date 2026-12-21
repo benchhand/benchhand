@@ -56,9 +56,7 @@ _NOT_CONTAINED = "is not the contained relative path of its root"
 _AMBIGUOUS = "is named by a path that more than one folder of its root holds"
 _MOVED = "is judged against a named root folder that no longer resolves to the folder the call was given"
 _OUTSIDE_ACTION = "Add the file to the record as a user-supplied source in design/ before a tool reads it."
-_PROJECT_PATH = (
-    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
-)
+_PROJECT_PATH = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 
 
 class NamedRoot(StrEnum):

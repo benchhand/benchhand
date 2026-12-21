@@ -64,9 +64,7 @@ from benchhand_core.middleware.step import CallContext
 from benchhand_core.record.finding import Finding, argument
 
 GUIDE_TOOL = "flow.guide"
-_HANDLE_SCHEMA = (
-    "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/properties/handle"
-)
+_HANDLE_SCHEMA = "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/properties/handle"
 _GUIDE_REASON = "see where the flow stands, and call the original tool again from there"
 _PLACEHOLDER_HANDLE = "0" * 32
 _PAYLOAD_KEYS = 64

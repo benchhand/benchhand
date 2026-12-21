@@ -1056,9 +1056,7 @@ def test_every_verified_rule_list_meets_the_size_bound_before_it_is_admitted(
 
 
 def test_policy_file_over_size_bound() -> None:
-    example = schema_at("https://benchhand.dev/contracts/record/policy.schema.json")[
-        "examples"
-    ][1]
+    example = schema_at("https://benchhand.dev/contracts/record/policy.schema.json")["examples"][1]
     text = yaml.safe_dump(example, sort_keys=False)
     over = file_bound(documents.POLICY.path, _padded(text, MAX_TEXT_BYTES + 1))
     assert over is not None

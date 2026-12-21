@@ -428,9 +428,7 @@ def _wellformed(outcome: object) -> bool:
             return False
 
 
-_FINDING_CODE_SCHEMA = (
-    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/FindingCode"
-)
+_FINDING_CODE_SCHEMA = "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/FindingCode"
 
 
 def _freecad_after(outcome: StepOutcome) -> _Freecad:

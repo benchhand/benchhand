@@ -24,9 +24,7 @@ from .test_record_validate import edit, ring_purchase
 
 PURCHASE = "/intent/route/0/purchase"
 PART = "design/parts/LMP-0011/part.yaml"
-CAPABILITIES_ID = (
-    "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
-)
+CAPABILITIES_ID = "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
 
 
 def thickness(root: Path, value: Any) -> None:

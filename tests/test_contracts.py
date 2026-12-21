@@ -63,7 +63,9 @@ def test_no_schema_id_names_the_old_github_io_host() -> None:
     """Every `$id` moved to the project's own domain (ADR-0017, amendment of 2026-12-21): the published
     contracts, the tool schemas of both registries and the repository's own tooling schemas."""
     files = sorted((ROOT / "packages/benchhand-contracts/src").rglob("*.schema.json"))
-    files += sorted(path for path in (ROOT / "tools").rglob("*.schema.json") if "node_modules" not in path.parts)
+    files += sorted(
+        path for path in (ROOT / "tools").rglob("*.schema.json") if "node_modules" not in path.parts
+    )
     ids = {str(path.relative_to(ROOT)): json.loads(path.read_text())["$id"] for path in files}
     assert len(ids) > 100
     assert {path: schema_id for path, schema_id in ids.items() if "benchhand.github.io" in schema_id} == {}
@@ -890,9 +892,7 @@ def test_the_ajv_decision_validator_refuses_every_line_break_in_a_title_or_a_per
 # --- record/manufacturing-capabilities: a calibration's samples and revision (spec 005, FR-018, FR-046) ----
 
 CAPABILITIES = documents.manufacturing("capabilities")
-CAPABILITIES_ID = (
-    "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
-)
+CAPABILITIES_ID = "https://benchhand.dev/contracts/record/manufacturing-capabilities.schema.json"
 CAPABILITY_EXAMPLES = CONTRACTS.parent / "examples/record/manufacturing-capabilities.examples.json"
 DATASHEET = "https://example.invalid/tst-datasheet.pdf"
 

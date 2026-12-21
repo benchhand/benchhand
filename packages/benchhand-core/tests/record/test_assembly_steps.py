@@ -38,9 +38,7 @@ from .test_record_validate import edit, us4_record
 
 # --------------------------------------------------------------------------- builds (FR-021 to FR-023)
 
-ASSEMBLY_OPERATION = (
-    "https://benchhand.dev/contracts/record/assembly.schema.json#/$defs/assembly_operation"
-)
+ASSEMBLY_OPERATION = "https://benchhand.dev/contracts/record/assembly.schema.json#/$defs/assembly_operation"
 # #334 SubBuildTests' part numbers: the housing, the hanger and its magnets; and a tab and a lid beside them.
 HOUSING, HANGER, MAGNET, TAB, LID = "TST-0101", "TST-0102", "TST-0103", "TST-0104", "TST-0105"
 BENCH: dict[str, Any] = {"id": "bench-hanger", "kind": "bench", "part": HANGER, "sub_build": "hanger"}

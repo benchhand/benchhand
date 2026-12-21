@@ -146,9 +146,7 @@ def stage_state(stage: Stage, **changes: Any) -> FlowState:
     return FlowState(**(fields | changes))
 
 
-GUIDE_PAYLOAD_SCHEMA = (
-    "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload"
-)
+GUIDE_PAYLOAD_SCHEMA = "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload"
 
 
 def assert_payload_valid(payload: dict[str, Any]) -> None:

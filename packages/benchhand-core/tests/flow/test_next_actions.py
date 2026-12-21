@@ -56,9 +56,7 @@ from .test_transition import (
 )
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
-NEXT_ACTION = (
-    "https://benchhand.dev/contracts/envelope/envelope.schema.json#/$defs/EnvelopeNextAction"
-)
+NEXT_ACTION = "https://benchhand.dev/contracts/envelope/envelope.schema.json#/$defs/EnvelopeNextAction"
 _HELD = (
     "Ask the user how to go on: gate layout_freeze stays void on v1 and takes no step. The engine can't record the "
     "VOID of DR-013, which holds no evidence digest, and a VOID the user names through flow.transition needs that "

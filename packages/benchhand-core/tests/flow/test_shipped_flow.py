@@ -36,9 +36,9 @@ from benchhand_core.guide.fragments import FragmentInvalid, GuidePackage, GuideR
 from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, shipped_rule_lists
 
 ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
-STAGES: list[str] = schema_at(
-    "https://benchhand.dev/contracts/record/common.schema.json#/$defs/stage"
-)["enum"]
+STAGES: list[str] = schema_at("https://benchhand.dev/contracts/record/common.schema.json#/$defs/stage")[
+    "enum"
+]
 SHIPPED = files("benchhand_core.flow") / "data"
 LEGACY, HYBRID, HYBRID_2 = "flow.yaml", "hybrid.yaml", "hybrid-2.yaml"
 # The profiles an existing project stays pinned to, whose bytes never change (FR-002, FR-075).
