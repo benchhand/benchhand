@@ -1,6 +1,8 @@
 # Phase 3: record model extensions review gate
 
-Status: gate run done on 2026-12-20 against `main` at `bebf5d85b`. It waits for the owner's review. The run changes no product code.
+Status: the gate ran twice. The first run was on 2026-12-20 against `main` at `bebf5d85b`. The owner held the gate over two gaps (G1 and G4 below), and PR #825 fixed them. The rerun on 2026-12-21 is at the end of this page ([Rerun 2026-12-21 after #825](#rerun-2026-12-21-after-825)). It waits for the owner's review. Neither run changes product code.
+
+Everything above the rerun section is the first run's record and is kept as it was written, apart from a pointer on G1 and on G4.
 
 The final review gate of spec 005 (`specs/005-record-model-extensions`) is bead `bhn-bohp`. It calls the three profile tools through spec 011's chain with `benchhand debug call` on a copy of a real record, and checks that the one recording wrote one decision and left the source untouched.
 
@@ -108,12 +110,99 @@ A per-file manifest of the converted project, taken before and after:
 
 Each is a finding of this gate run. None is fixed here.
 
-- **G1: a `check_profile` failure is visible in the payload and the exit code only.** The envelope's `findings` and the audit line's `finding_codes` are empty for command 2, which exits 1. A reader who looks at the envelope's `findings` or the audit log sees no code. The codes are in `payload.findings`. This follows the tool's result rule, where an `ok` envelope carries the verdict and the payload holds the findings. The audit trail still names no profile finding. The owner may want the payload's codes copied into the audit line.
+- **G1: a `check_profile` failure is visible in the payload and the exit code only.** The envelope's `findings` and the audit line's `finding_codes` are empty for command 2, which exits 1. A reader who looks at the envelope's `findings` or the audit log sees no code. The codes are in `payload.findings`. This follows the tool's result rule, where an `ok` envelope carries the verdict and the payload holds the findings. The audit trail still names no profile finding. The owner may want the payload's codes copied into the audit line. *Fixed by #825: see Gap 2 in the rerun.*
 - **G2: the FEA case-file input isn't exercised.** lamp-arm holds no FEA case file, so FR-078's last input isn't shown in any stamp. No other test of it was run for this gate (untested).
 - **G3: the converted fixture, not the test project.** The brief allows lamp-arm. The real test project's record needs its own migration, and Phase 2's G1 still holds for it. The profile tools weren't run on it.
-- **G4: a profile can conflict with its own answers.** An earlier trial copy answered critique `light` and accepted FEA's default. Its `check_profile` after the recording failed with `profile.conflict` (rule `fea_without_critique`, error) and exit 1. The recording itself returned `ok`. The check is doing its job, and the trial's answers caused it, so the final run answers critique `full`. The record holds the incoherent profile until the owner answers again; the recording tool doesn't refuse it.
+- **G4: a profile can conflict with its own answers.** An earlier trial copy answered critique `light` and accepted FEA's default. Its `check_profile` after the recording failed with `profile.conflict` (rule `fea_without_critique`, error) and exit 1. The recording itself returned `ok`. The check is doing its job, and the trial's answers caused it, so the final run answers critique `full`. The record holds the incoherent profile until the owner answers again; the recording tool doesn't refuse it. *Settled by #825 as intended: see Gap 1 in the rerun.*
 - **G5: `debug call` exits 1 on an `ok` envelope with a `fail` verdict.** A reader of the exit code alone can't tell a refused call from a passing call with a failing verdict. Spec 009 FR-048 sets this, as in Phase 3 of spec 007 (G4).
 
 ## Constitution X
 
 This page holds none of the record's content. The fixture is public, and the page still names no part, step, file or value of it. It gives counts, tool names, finding codes, field kinds and hashes.
+
+## Rerun 2026-12-21 after #825
+
+The owner held the gate over two gaps of the first run. PR #825 (`bhn-nemb9`) fixed them and landed on `main` as `baef8c32a`. The rerun merged `origin/main` at `1e66b55d8` into `impl/bhn-bohp` and repeated the run above with the same fixture, the same migrate dry run, the same `answers.json` and the same four calls. It changes no product code.
+
+### What changed since the first run
+
+- **#825's own change is one line.** `project.check_profile` now puts its findings in the envelope as well as the payload (spec 005 FR-077, spec 011 FR-043, spec 008 FR-036). The envelope's guidance and the audit line's finding codes name them, as every other check tool's do.
+- **#825 records a decision about recording.** A recording whose answers conflict with the record is intended: FR-003 refuses only an unanswered or doubly answered question, and FR-009 gives the conflicts to the check. A test pins it.
+- **#765 came in with #825's merge.** It is not part of the two gaps, but it changes the recording's output. The accepted decision now carries `subject` (`product.flow.profile`) and `subject_digest` (FR-005, `record/decision` 2.4.0). A second recording marks the decision that bound the replaced profile `superseded`.
+- **The first run's other findings are untouched.** G2, G3 and G5 still hold.
+
+### The same run, again
+
+| Item | First run | Rerun |
+| --- | --- | --- |
+| `main` | `bebf5d85b` | `1e66b55d8` (merge commit `c5187231d`) |
+| migrate dry run | `ready`, from version 2, 10 changes, 0 findings | the same |
+| files, source and copy | 51 | 51 |
+| files under `design/` of the converted project | 40 | 40 |
+| `answers.json` | 13 fields, 10 accepted defaults, 3 values | the same file |
+| new decision id | the next free id | the next free id, `DR-011` |
+
+### Commands and exit codes
+
+Each command ran from the repository root as `uv run benchhand debug call TOOL INPUT --project <converted copy> --json`.
+
+| # | Tool | Exit | Status | Verdict | Envelope findings | Payload findings |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | `project.questions '{}'` | 0 | `ok` | none | none | none |
+| 2 | `project.check_profile '{}'` | 1 | `ok` | `fail` | `profile.not_asked` (error), `profile.storage_superseded` (warning) | the same two |
+| 3 | `project.record_profile "$(cat answers.json)"` | 0 | `ok` | none | none | none |
+| 4 | `project.check_profile '{}'`, after the recording | 0 | `ok` | `pass` | none | none |
+
+Exit codes and statuses match the first run. The one difference is the envelope column of command 2, which was empty.
+
+The audit log took 4 lines, one for each call, with durations of 266, 249, 570 and 257 ms. The line of command 2 now lists `profile.not_asked` and `profile.storage_superseded` in `finding_codes`. The other three lines list none, as before.
+
+### Provenance stamps
+
+Each stamp holds the same keys as before, with `providers` empty, `cached` false and contracts at version `0.1.0`. The inputs match the first run's counts and breakdown:
+
+| Call | Inputs | Breakdown |
+| --- | --- | --- |
+| `project.questions` | 26 | `product.yaml` 1, `part.yaml` 11, decisions 6, requirements 1, interfaces 1, assembly 1, BOM 1, verification matrix 1, manufacturing documents 3 |
+| `project.check_profile` before | 26 | the same 26 paths |
+| `project.record_profile` | 26 | the same 26 paths |
+| `project.check_profile` after | 28 | the 26, plus the new decision, plus `.benchhand/record-txn/generation` |
+
+- **The recording's earlier bytes:** the stamp of command 3 lists `product.yaml` with the sha256 it held before the write, and the stamp of command 4 lists the sha256 after. The two differ, as in the first run.
+- **The FEA case files:** still none, because lamp-arm holds none (G2).
+
+### One-decision check
+
+| Tree | Before | After |
+| --- | --- | --- |
+| source `reference/examples/lamp-arm` | `43691f4e7207` | `43691f4e7207` |
+| the `cp -R` copy of it | `43691f4e7207` | `43691f4e7207` |
+| `design/` of the converted project | `5de5984f686c` | `2461f9d50d44` |
+
+The hashes before are the first run's. The manifest of the converted project went from 40 to 44 files. One file changed (`design/product.yaml`), one decision was added, and 3 files appeared outside `design/` (`.benchhand/lock`, `.benchhand/record-txn/generation` and the audit log). The decision index and the existing decision files are identical. `git status --short reference` lists nothing.
+
+`design/` hashes differently after the recording than in the first run, because the new decision file differs: its date is one day later and it carries `subject` and `subject_digest` (#765). `product.yaml` after the recording is byte-identical to the first run's.
+
+### Gap 1: a conflicting profile is recorded and reported, not refused
+
+The first run's trial (G4) recorded critique `light` with FEA's default accepted, and `check_profile` then failed with `profile.conflict`. The rerun repeated that trial on a second converted copy: the same `answers.json` with critique `light`.
+
+| # | Tool | Exit | Status | Verdict | Envelope findings |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `project.record_profile` with critique `light` | 0 | `ok` | none | none |
+| 2 | `project.check_profile '{}'` | 1 | `ok` | `fail` | `profile.conflict` (error, rule `fea_without_critique`) |
+
+**Which of the two outcomes:** reported consistently. `record_profile` still accepts the answers, and `check_profile` reports the conflict with both locations, in the payload, the envelope and the audit line. Spec 005 asks for this. FR-003 lists what a recording refuses: a question neither answered nor accepted, or both. FR-009 lists the conflicts the check reports, among them FEA on against light critique. A conflict between answers and the record is a check finding, and the two tools agree on it.
+
+The recording returns no hint that the profile it wrote conflicts: its envelope has no finding and no next action. Spec 005 doesn't ask for one.
+
+### Gap 2: a failed `check_profile` names its findings in the envelope
+
+Command 2 of the main run exits 1 with the verdict `fail`. Its envelope's `findings` holds the two codes of the payload, and the two lists are equal field by field (code, severity, path, pointer, message). The audit line's `finding_codes` holds the same two codes. The trial's command 2 does the same for `profile.conflict`. A reader of the envelope or the audit log no longer needs the payload to see why the call exited 1.
+
+### What the rerun leaves open
+
+- **G2, G3 and G5 stand.** Nothing in #825 touches them.
+- **The decision index isn't updated.** The recording writes the new decision file, and `design/decisions/index.md`, a generated file, doesn't list it. FR-006 names the decision's index among the writes a failure must roll back. This looks like a gap against that text, or the index is meant to be regenerated by its own script (untested).
+- **The decision the old profile cited stays `accepted`.** The fixture's profile cited a decision that carries no `subject`. The recording doesn't supersede it, because FR-005 supersedes the decision that binds the replaced profile, and a decision without `subject` binds nothing. This looks consistent with FR-005.
+- **`just check` wasn't rerun.** The rerun changes no product code. The rerun ran `just eval-inventory --check` (exit 0: `sources.json` current, 2567 items, 0 unbound items, 0 orphan bindings, 0 changed digests) and `mise x -- just hooks` (exit 0: the pre-commit and pre-push stages passed, with gitleaks, the contracts check and the unit tests skipped by the recipe).
