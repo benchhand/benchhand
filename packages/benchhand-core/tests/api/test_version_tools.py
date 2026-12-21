@@ -394,7 +394,9 @@ def test_the_seal_stamp_names_the_build_json_of_each_staged_build_it_listed_by_i
     assert stamped[".benchhand/staging/job-2/build.json"] == sha(sealed)
 
 
-def test_the_seal_stamp_names_the_managed_files_it_compared_by_the_bytes_it_read(project: ProjectLayout) -> None:
+def test_the_seal_stamp_names_the_managed_files_it_compared_by_the_bytes_it_read(
+    project: ProjectLayout,
+) -> None:
     stale = b"# an older managed file\n"
     (project.machine / ".gitignore").write_bytes(stale)
     (project.machine / ".gitattributes").write_bytes(render_gitattributes(None))
