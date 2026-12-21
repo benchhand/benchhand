@@ -118,9 +118,14 @@ def slow(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
     raise AssertionError("unreachable")
 
 
-def sleep(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
-    time.sleep(float(given["seconds"]))
-    return passed({"mode": "sleep"})
+def hold(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
+    """Create the file ``started`` names, outside ``outDir``, which a passing result mustn't leave files in, and
+    pass once the file ``release`` names exists."""
+    Path(given["started"]).touch()
+    release = Path(given["release"])
+    while not release.exists():
+        time.sleep(0.02)
+    return passed({"mode": "hold"})
 
 
 def await_gone(spec: JobSpec, given: dict[str, Any]) -> HookResultBase:
@@ -241,7 +246,7 @@ MODES: dict[str, Callable[[JobSpec, dict[str, Any]], HookResultBase]] = {
     "artifact": artifact,
     "linger": linger,
     "slow": slow,
-    "sleep": sleep,
+    "hold": hold,
     "await-gone": await_gone,
     "stale": stale,
     "invalid": invalid,

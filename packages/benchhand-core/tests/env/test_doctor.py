@@ -1311,6 +1311,8 @@ def test_doctor_manifest_checks_validate_without_starting_a_provider(
         "version": "1.0.0",
         "source": "settings",
         "kinds": "solver",
+        "hooks": "solver/solve",
+        "needs": "none",
     }
     broken = checks["provider.manifests"]
     assert (broken.status, broken.required, broken.fix) == (F, True, MANIFEST_INVALID_FIX)

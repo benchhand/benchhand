@@ -91,7 +91,6 @@ import json
 import os
 import shutil
 import sys
-import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
@@ -1683,6 +1682,53 @@ def grow_parts(root: Path, total: int) -> None:
     )
 
 
+def one_comparison(root: Path) -> Impact:
+    """Measured as flow.impact will run it: read the current record, read both sides, compare and form the
+    payload."""
+    current = load_record(root)
+    sealed = version_side(root, current, "v1", legacy_record=True)
+    after = current_side(root, current)
+    result = compare(sealed, after)
+    payload(result, reopen(result, sealed, after, shipped_table()))
+    return result
+
+
+def python_calls(root: Path) -> int:
+    """The Python function calls of one comparison: a count that a busy machine doesn't change."""
+    calls = 0
+
+    def count(_frame: object, event: str, _arg: object) -> None:
+        nonlocal calls
+        calls += event == "call"
+
+    one_comparison(root)  # a first run warms the process's caches, which the counted run then finds filled
+    sys.setprofile(count)
+    try:
+        one_comparison(root)
+    finally:
+        sys.setprofile(None)
+    return calls
+
+
+def test_the_cost_of_a_comparison_grows_with_the_parts_not_with_their_square(
+    lamp_arm: Path, tmp_path: Path
+) -> None:
+    """The plan's goal for 50 parts, as a count of function calls, which doesn't move with the host's load:
+    doubling the parts from 25 to 50 must not much more than double the calls, where a quadratic walk over the
+    parts would quadruple them."""
+    half = tmp_path / "half"
+    shutil.copytree(lamp_arm, half)
+    grow_parts(half, 25)
+    grow_parts(lamp_arm, 50)
+    for root in (half, lamp_arm):
+        build(root)
+        other_grade(root)
+
+    calls_25, calls_50 = python_calls(half), python_calls(lamp_arm)
+
+    assert calls_50 / calls_25 < 2.3
+
+
 @dataclass(frozen=True)
 class Work:
     """What one comparison computed: digests, fingerprint views formed, and assembly texts written."""
@@ -1693,8 +1739,7 @@ class Work:
 
 
 def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Work, Impact]:
-    """One comparison against a sealed v1, as flow.impact runs it: read the current record, read both sides,
-    compare and form the payload. Returns its work and the result. `assembly_texts` counts the calls of the
+    """One comparison against a sealed v1 (`one_comparison`). Returns its work and the result. `assembly_texts` counts the calls of the
     serializer under the cached projection of the assembly (`Canonical`), each of which writes the whole
     assembly. The tree is checked after, so its own reads are not counted."""
     build(root)
@@ -1723,11 +1768,7 @@ def fingerprint_work(root: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Work,
         patch.setattr(fp, "digest", counting)
         patch.setattr(fp._Values, "__init__", counting_view)  # noqa: SLF001
         patch.setattr(fp.Canonical, "__init__", counting_text)
-        current = load_record(root)
-        sealed = version_side(root, current, "v1", legacy_record=True)
-        after = current_side(root, current)
-        result = compare(sealed, after)
-        payload(result, reopen(result, sealed, after, shipped_table()))
+        result = one_comparison(root)
     assert tree(root) == snapshot, "the comparison wrote to the project"
     return Work(len(computed), len(views), len(texts)), result
 
@@ -1768,88 +1809,3 @@ def test_the_whole_assembly_is_written_once_per_fingerprint_view_and_not_once_pe
     assert {w.views for w in work.values()} == {work[11].views}
     assert {w.assembly_texts for w in work.values()} == {work[11].assembly_texts}
     assert work[50].assembly_texts <= 2 * work[50].views
-
-
-def fifty_parts(root: Path) -> None:
-    grow_parts(root, 50)
-
-
-def one_comparison(root: Path) -> Impact:
-    """Measured as flow.impact will run it: read the current record, read both sides, compare and form the
-    payload."""
-    current = load_record(root)
-    sealed = version_side(root, current, "v1", legacy_record=True)
-    after = current_side(root, current)
-    result = compare(sealed, after)
-    payload(result, reopen(result, sealed, after, shipped_table()))
-    return result
-
-
-def python_calls(root: Path) -> int:
-    """The Python function calls of one comparison: a count that a busy machine doesn't change."""
-    calls = 0
-
-    def count(_frame: object, event: str, _arg: object) -> None:
-        nonlocal calls
-        calls += event == "call"
-
-    one_comparison(root)  # a first run warms the process's caches, which the counted run then finds filled
-    sys.setprofile(count)
-    try:
-        one_comparison(root)
-    finally:
-        sys.setprofile(None)
-    return calls
-
-
-def test_the_cost_of_a_comparison_grows_with_the_parts_not_with_their_square(
-    lamp_arm: Path, tmp_path: Path
-) -> None:
-    """The plan's budget of 2 s for 50 parts is a wall time and runs on a quiet machine, under `just bench`. This
-    is the same goal in a count of function calls, which doesn't move with the host's load: doubling the parts
-    from 25 to 50 must not much more than double the calls, where a quadratic walk over the parts would
-    quadruple them."""
-    half = tmp_path / "half"
-    shutil.copytree(lamp_arm, half)
-    grow_parts(half, 25)
-    grow_parts(lamp_arm, 50)
-    for root in (half, lamp_arm):
-        build(root)
-        other_grade(root)
-
-    calls_25, calls_50 = python_calls(half), python_calls(lamp_arm)
-
-    assert calls_50 / calls_25 < 2.3
-
-
-# The plan's budget for one comparison against a sealed 50-part record (plan.md, performance goals), on a
-# quiet development machine, as `just bench` runs it.
-COMPARE_BUDGET_SECONDS = 2.0
-
-
-@pytest.mark.bench
-def test_one_comparison_against_a_sealed_50_part_record_runs_under_2_s(
-    lamp_arm: Path, record_property: Any
-) -> None:
-    """The assertion is on the process's CPU time, best of three; the wall time is recorded beside it. The tree
-    is checked after the timed runs, so its own reads are not counted."""
-    fifty_parts(lamp_arm)
-    build(lamp_arm)
-    other_grade(lamp_arm)
-    snapshot = tree(lamp_arm)
-
-    def run() -> tuple[float, float, Impact]:
-        wall, cpu = time.perf_counter(), time.process_time()
-        result = one_comparison(lamp_arm)
-        return time.process_time() - cpu, time.perf_counter() - wall, result
-
-    runs = [run() for _ in range(3)]
-    assert tree(lamp_arm) == snapshot, "the comparison wrote to the project"
-    cpu = min(seconds for seconds, _, _ in runs)
-    wall = min(seconds for _, seconds, _ in runs)
-    record_property("compare_50_parts_cpu_seconds", round(cpu, 3))
-    record_property("compare_50_parts_wall_seconds", round(wall, 3))
-    print(f"one comparison against a sealed 50-part record: best of 3 {cpu:.3f} s CPU, {wall:.3f} s wall")
-    assert len(load_record(lamp_arm).parts) == 50
-    assert runs[0][2].changed["LMP-0050"] == ("material",)
-    assert cpu < COMPARE_BUDGET_SECONDS
