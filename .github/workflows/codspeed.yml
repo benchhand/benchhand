@@ -1,0 +1,49 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in sjors-agentic/ci-workflows.
+#
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Uploads the benchmarks of tests/benchmarks to CodSpeed (docs/testing.md, "CodSpeed benchmarks"). It is report-only:
+# keep it out of the ruleset, ci-gate's needs and every required list. A push to main records the baseline, a pull
+# request is compared with it, the schedule runs it nightly, and a dispatch with `macro_test` also runs the wall-time
+# set on the macro runners. A pull request labeled `bench:macro` runs the wall-time set too. It never runs in the merge
+# queue: CodSpeed rejects `merge_group`. The shared workflow stays on its fixed hosted and CodSpeed runners (the upload
+# authenticates with OIDC), so no select-runner job routes it.
+name: codspeed
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+    inputs:
+      macro_test:
+        description: Run the wall-time benchmarks on the CodSpeed macro runners too
+        type: boolean
+        default: false
+
+# A pull request's run is replaced by its next push. A push to main is the baseline and runs to its end.
+concurrency:
+  group: codspeed-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  codspeed:
+    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@323f81349b90b100ba91c9b8b1c1ee91a775f18d # v1.9.1-test-pin of ci-workflows#133; re-pin to the release
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      setup: '{"install-args": "--all-packages"}'
+      python-version-file: .python-version
+      command: uv run pytest tests/benchmarks --ignore=tests/benchmarks/walltime --codspeed
+      arch: '["x64","arm64"]'
+      macro: both
+      macro-command: uv run pytest tests/benchmarks/walltime --codspeed
+      macro-test: ${{ inputs.macro_test || false }}
