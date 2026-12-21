@@ -192,8 +192,8 @@ IR-075 isn't in the Spec Kit spec's register list. No capability owns it, so SI-
 
 | Prototype | Inventory | Replaced by | Oracle tests |
 |---|---|---|---|
-| `selection.py` | `docs/architecture/prototype-inventory.md#cad-record` | the selection assessment, digest and refresh (SI-1 to SI-3, SI-8) | `reference/skills/cad-record/tests/test_selection.py#AssessmentBeforeFinalRecommendation` |
-| `impact.py` | `docs/architecture/prototype-inventory.md#cad-record` | change impact and what it reopens (SI-4, SI-5) | `reference/skills/cad-record/tests/test_impact.py#Fingerprints`, `reference/skills/cad-record/tests/test_guideline_staleness.py#Staleness`, `reference/skills/cad-record/tests/test_guideline_material_staleness.py#MaterialStaleness` |
+| `selection.py` | `docs/architecture/prototype-inventory.md#cad-record` | the selection assessment, digest and refresh (SI-1 to SI-3, SI-8) | `reference/skills/cad-record/tests/test_selection.py` |
+| `impact.py` | `docs/architecture/prototype-inventory.md#cad-record` | change impact and what it reopens (SI-4, SI-5) | `reference/skills/cad-record/tests/test_impact.py`, `reference/skills/cad-record/tests/test_guideline_staleness.py#Staleness`, `reference/skills/cad-record/tests/test_guideline_material_staleness.py#MaterialStaleness` |
 | `stamp.py` | `docs/architecture/prototype-inventory.md#cad-recheck` | the recheck stamp and verify (SI-6) | `reference/skills/cad-recheck/tests/test_recheck.py#RecheckHookTests` |
 
 The prototype's `verify-project` fixture is rebuilt as synthetic fixtures under the test folders, and the prototype's tracked stamp isn't kept: the stamp is tool state under `.benchhand/`. Success criterion SC-003 of the Spec Kit spec counts the ported cases: 37 selection, 61 impact, 28 guideline staleness and 61 recheck cases, or each one not ported with its reason.

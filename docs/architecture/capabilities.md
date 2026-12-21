@@ -1091,7 +1091,7 @@ Phase 1 writes the envelope contract and Phase 2 lists the result envelope and n
 
 The prototype's emit.py ENVELOPE.json --sarif exported a stored envelope's findings as SARIF 2.1.0. The reference map homes only the library module sarif.py (Phase 3), and no source names a tool or CLI command that replaces the export or says it is intentionally omitted. (catalogue)
 
-- Pointers: `docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py`, `docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py`, `docs/architecture/reference-map.yaml#skills/cad-record/scripts/manufacturing_intent.py`
+- Pointers: `docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py`, `docs/architecture/reference-map.yaml#skills/cad-record/scripts/sarif.py`
 - Blocking: no; the spec that cites it decides it or works around it.
 - Cited by: [result-envelope](#result-envelope)
 
@@ -1139,9 +1139,9 @@ No phase of the Steps delivers the --container launcher; Phase 6 lists install -
 
 Is the structured .FCStd export a cad-app hook? Phase 4 names `cad-app` `document.export`; the plan's hook table and the provider protocol list drawing, assembly and fem only. (catalogue)
 
-- Pointers: `docs/design-plan.md#steps-phased`, `docs/design-plan.md#6-provider-protocol-d13`, `docs/contract/provider-protocol.md#3-capability-negotiation`
+- Pointers: `docs/design-plan.md#steps-phased`, `docs/design-plan.md#6-provider-protocol-d13`, `docs/contract/provider-protocol.md#4-hooks`
 - `docs/design-plan.md#steps-phased`: the structured .FCStd export is `cad-app` `document.export`.
-- `docs/contract/provider-protocol.md#3-capability-negotiation`: the cad-app hooks are cad-app/drawing, cad-app/assembly and cad-app/fem.
+- `docs/contract/provider-protocol.md#4-hooks`: the cad-app hooks are cad-app/drawing, cad-app/assembly and cad-app/fem.
 - Blocking: yes. Owner: project-owner. Decision needed: Whether the structured .FCStd export is a cad-app hook, and if so the provider protocol change.
 - Cited by: [documentation-set](#documentation-set)
 
@@ -1173,7 +1173,7 @@ The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the
 
 Settled questions whose old wording is still in a page. The fix belongs in that page.
 
-- `docs/contract/envelope.md#warm` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md#11-adaptive-interaction-layer-d8`, `docs/adr/0018-baseline-and-no-forms.md#decision`, `docs/adr/0018-baseline-and-no-forms.md#consequences`, `docs/architecture/data-flow.md#legend`.
+- `docs/contract/envelope.md#long-calls` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md#11-adaptive-interaction-layer-d8`, `docs/adr/0018-baseline-and-no-forms.md#decision`, `docs/adr/0018-baseline-and-no-forms.md#consequences`, `docs/architecture/data-flow.md#legend`.
 - `docs/architecture/data-flow.md#legend` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md#functional-requirements`, `specs/009-cli-setup-doctor/spec.md#functional-requirements`.
 
 ## Capability details
@@ -1378,7 +1378,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand policy get`, `benchhand policy set`
 - Depends on: [flow-engine](#flow-engine), [decision-records](#decision-records), [rule-lists](#rule-lists)
 - ADRs: ADR-0003, ADR-0006, ADR-0020
-- Note: The owner decided the composition on 2026-11-27. Contributed lists run in ascending provider name, then the flow's list, which is final; a list that gives its kind's no-match value falls through; rigor is the union of every list's messages, and no list waives one (docs/phases/phase-0-1.md#decided, docs/adr/0020-cel-rule-pipeline.md#alternatives). The owner decided on 2026-11-28 that the design-freeze and release gates are never auto, and that another gate may be auto when the policy cites the decision that set it (docs/specs/flow-engine.md REQ-27, docs/contract/policy.md#the-projects-policy-file).
+- Note: The owner decided the composition on 2026-11-27. Contributed lists run in ascending provider name, then the flow's list, which is final; a list that gives its kind's no-match value falls through; rigor is the union of every list's messages, and no list waives one (docs/phases/phase-0-1.md#decided, docs/adr/0020-cel-rule-pipeline.md#open-items). The owner decided on 2026-11-28 that the design-freeze and release gates are never auto, and that another gate may be auto when the policy cites the decision that set it (docs/specs/flow-engine.md REQ-27, docs/contract/policy.md#the-projects-policy-file).
 - Source: plan: `docs/design-plan.md#steps-phased`
 
 ### decision-records
@@ -2526,7 +2526,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: `benchhand standards search`, `benchhand standards show`
 - Depends on: [record-store](#record-store), [evidence-assessment](#evidence-assessment)
 - ADRs: ADR-0017, ADR-0023
-- Note: Its FTS5 index for standards.search and parts.search is the search table of the state database (docs/adr/0023-storage-layout.md#decision). The owner put its sourcing order and parts.search in Phase 4, with the part-source providers, on 2026-11-28 (docs/design-plan.md#cad-libraries-decisions-2026-11-27, docs/migration/issue-register.yaml#IR-044).
+- Note: Its FTS5 index for standards.search and parts.search is the search table of the state database (docs/adr/0023-storage-layout.md#decision). The owner put its sourcing order and parts.search in Phase 4, with the part-source providers, on 2026-11-28 (docs/design-plan.md#cad-libraries-decisions-2026-11-27, docs/migration/issue-register.yaml#IR-047).
 - Source: study: `lane8-agentcad.md section 6, item 7`
 - Open questions: [read-only-cli](#read-only-cli)
 

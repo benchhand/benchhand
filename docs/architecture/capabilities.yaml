@@ -21,7 +21,7 @@
 contract_base: https://benchhand.github.io/benchhand/contracts/
 
 doc_corrections:
-  - pointer: docs/contract/envelope.md#warm
+  - pointer: docs/contract/envelope.md#long-calls
     says: the design documents give two long-call thresholds, about
       50 s in plan section 11 and about 30 s in ADR-0018, and Phase
       3 settles it.
@@ -91,8 +91,7 @@ open_questions:
       it is intentionally omitted.
     pointers:
       - docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py
-      - docs/architecture/prototype-inventory.json#skills/cad-record/scripts/emit.py
-      - docs/architecture/reference-map.yaml#skills/cad-record/scripts/manufacturing_intent.py
+      - docs/architecture/reference-map.yaml#skills/cad-record/scripts/sarif.py
   - id: annotation-set-phase
     blocking: true
     owner: maintainer
@@ -153,11 +152,11 @@ open_questions:
     pointers:
       - docs/design-plan.md#steps-phased
       - docs/design-plan.md#6-provider-protocol-d13
-      - docs/contract/provider-protocol.md#3-capability-negotiation
+      - docs/contract/provider-protocol.md#4-hooks
     positions:
       - source: docs/design-plan.md#steps-phased
         says: the structured .FCStd export is `cad-app` `document.export`.
-      - source: docs/contract/provider-protocol.md#3-capability-negotiation
+      - source: docs/contract/provider-protocol.md#4-hooks
         says: the cad-app hooks are cad-app/drawing, cad-app/assembly
           and cad-app/fem.
   - id: read-only-cli
@@ -648,7 +647,7 @@ capabilities:
       is final; a list that gives its kind's no-match value falls through;
       rigor is the union of every list's messages, and no list waives
       one (docs/phases/phase-0-1.md#decided,
-      docs/adr/0020-cel-rule-pipeline.md#alternatives).
+      docs/adr/0020-cel-rule-pipeline.md#open-items).
       The owner decided on 2026-11-28 that the design-freeze and release
       gates are never auto, and that another gate may be auto when the
       policy cites the decision that set it (docs/specs/flow-engine.md
@@ -2965,7 +2964,7 @@ capabilities:
       (docs/adr/0023-storage-layout.md#decision).
       The owner put its sourcing order and parts.search in Phase 4, with
       the part-source providers, on 2026-11-28 (docs/design-plan.md#cad-libraries-decisions-2026-11-27,
-      docs/migration/issue-register.yaml#IR-044).
+      docs/migration/issue-register.yaml#IR-047).
     adrs:
       - 17
       - 23

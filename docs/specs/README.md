@@ -79,7 +79,7 @@ A block id is a short upper-case prefix, a hyphen and a number, such as `FE-3`. 
 - `question:<id>`, an open question of the catalogue. The block waits for the owner's answer;
 - `capability:<id>`, a capability that no spec covers yet. When a spec covers it, the dependency names that spec's block instead.
 
-`size` is `S` (a day or less), `M` (a few days) or `L` (a week or more), the scale of `docs/phases/prototype-port-331-341.md`.
+`size` is `S` (a day or less), `M` (a few days) or `L` (a week or more), the scale of `docs/phases/prototype-port-331-341.md#summary-table`.
 
 ## Body
 

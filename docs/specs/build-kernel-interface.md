@@ -189,8 +189,8 @@ This spec closes no register entry yet; its blocks' tests are still to be writte
 | `cadmodel/agreement.py` | `docs/architecture/prototype-inventory.md#cad-model` | the GLB read-back (BK-4) | `reference/skills/cad-model/tests/test_agreement.py#AgreementTests` |
 | `cadmodel/stepfile.py` | `docs/architecture/prototype-inventory.md#cad-model` | the AP242 writer with its fixed header (BK-4) | `reference/skills/cad-model/tests/test_cad_model.py#KernelChecks.test_ap242_header_and_product_names_read_back` |
 | `cadmodel/threemf.py` | `docs/architecture/prototype-inventory.md#cad-model` | the 3MF writer (BK-6) | `reference/skills/cad-model/tests/test_threemf.py#PackageTests` |
-| `cadmodel/diff.py` `diff` | `docs/architecture/prototype-inventory.md#cad-model` | the diff (BK-8) | `reference/skills/cad-model/tests/test_safe_edits.py#SlackTests` |
-| `cadmodel/safe.py` | `docs/architecture/prototype-inventory.md#cad-model` | the SDK's safe edits (BK-2) | `reference/skills/cad-model/tests/test_safe_edits.py#SlackTests` |
+| `cadmodel/diff.py` `diff` | `docs/architecture/prototype-inventory.md#cad-model` | the diff (BK-8) | `reference/skills/cad-model/tests/test_safe_edits.py#ProbeChecks.test_diff_splits_disjoint_parts_into_their_own_volumes` |
+| `cadmodel/safe.py` | `docs/architecture/prototype-inventory.md#cad-model` | the SDK's safe edits (BK-2) | `reference/skills/cad-model/tests/test_safe_edits.py#ProbeChecks` |
 | `cadmodel/fillets.py` | `docs/architecture/prototype-inventory.md#cad-model` | the SDK's fillet rule (BK-2) | `reference/skills/cad-model/tests/test_fillets.py#FilletFallbackTests` |
 
 The plan names each ported case and its new home (`specs/016-build-kernel-interface/plan.md#build-order-and-phases`). No prototype code is copied.
