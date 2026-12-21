@@ -32,6 +32,7 @@ from benchhand_contracts.provider_manifest import ProviderManifest
 from benchhand_core.jobs import JobService
 from benchhand_core.jobs.finalise import FINISHED_STATUSES, FinishedJob
 from benchhand_core.kernel import header
+from benchhand_core.kernel import keys as kernel_keys
 from benchhand_core.kernel.build import Plan, Snapshot
 from benchhand_core.kernel.coordinator import (
     BuildCoordinator,
@@ -206,8 +207,9 @@ def part_key(pn: str) -> str:
 def stored_part(
     pn: str, kernel: str = "cadquery", keys: tuple[str | None, str | None] | None = None
 ) -> BuiltPart:
-    """A part a stored build stands in for, with its STEP, GLB and record, built with ``kernel``. ``keys`` is the
-    part key its record carries and the current one, both ``part_key(pn)`` unless given; None is no key."""
+    """A part a stored build stands in for, with its STEP, GLB and record, built with ``kernel`` in a build of the
+    bench record's ``INPUTS``. ``keys`` is the part key its record carries and the current one, both
+    ``part_key(pn)`` unless given; None is no key."""
     stored, current = keys or (part_key(pn), part_key(pn))
     step, glb = f"ISO-10303-21; stored {pn}".encode(), f"glTF stored {pn}".encode()
     record: dict[str, Any] = {
@@ -229,6 +231,7 @@ def stored_part(
     }
     if stored is not None:
         record["part_key"] = stored
+    record["inputs_digest"] = kernel_keys.inputs_digest(INPUTS)
     artifacts = {
         "step": artifact(f"parts/{pn}/part.step", "step", step),
         "glb": artifact(f"parts/{pn}/part.glb", "glb", glb),

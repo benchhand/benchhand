@@ -65,7 +65,7 @@ over (FR-020). The copy is read-only to the workers, and a build whose copy, has
 over, no longer holds the plan's inputs publishes nothing. A preflight with no snapshot, or one another build
 claimed, builds nothing. Each part to build sends
 its header's ``model.py`` to its header's kernel, and a reused record names its header's kernel and was built from
-the model source the plan hashed. A fresh part earns credit only when its record names the kernel its
+the model source the plan hashed, in a build whose full input map was the plan's (``keys.inputs_digest``). A fresh part earns credit only when its record names the kernel its
 request asks for and measures the solids it expects, and its raw reply meets the provider's output contract and
 names the request's destinations. An assembly is
 never reused: no store of assemblies is on
@@ -368,8 +368,10 @@ def _header_refusal(order: BuildOrder, preflight: Preflight, root: Path) -> str 
 def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: PartHeader | None, plan: Plan) -> str | None:
     """Why the stored build ``part`` doesn't earn reuse: it isn't a made part of the plan, its ``source_sha256`` isn't
     the sha256 the plan holds for the part's ``model.py`` (a row of another model, FR-020), its record isn't one of
-    this part, names another kernel than its header's or the call's, or has no part key equal to the current one
-    (an absent key never matches, FR-059)."""
+    this part, names another kernel than its header's or the call's, has no part key equal to the current one
+    (an absent key never matches, FR-059), or was built from another full input map than the plan's: a model can
+    read any file of the snapshot, and no part's dependencies are tracked yet, so the key alone isn't enough
+    (``keys.inputs_digest``, FR-020)."""
     if made is None:
         return (
             f"the build's order reuses {_named(part.pn)}, which isn't a made part of the record's preflight"
@@ -393,6 +395,11 @@ def _reuse_refusal(part: BuiltPart, kernel: JsonValue, made: PartHeader | None, 
         return f"the stored build of {_named(part.pn)} was built with {built}, not {named}"
     if not keys.matches(record.part_key, part.part_key):
         return f"the stored build of {_named(part.pn)} has no part key equal to the current one, so it isn't reused"
+    if not keys.matches(record.inputs_digest, keys.inputs_digest(plan.inputs)):
+        return (
+            f"the stored build of {_named(part.pn)} was built from another input map of the record than its "
+            "plan's, so it isn't reused"
+        )
     return None
 
 
@@ -429,7 +436,7 @@ def order_refusal(
     requested parts are the call's resolved request (its ``parts``, each a made part of the preflight, else every
     made part of it), non-empty and each once; the parts to build and the reused parts split them exactly; a part
     to build sends its header's model to its header's kernel; a reused part was built from the model source the
-    plan hashed, and its record names its header's kernel and the call's, and carries the current part key. An order that fails it is refused, never re-planned: that is the
+    plan hashed, and its record names its header's kernel and the call's, and carries the current part key and the digest of the plan's full input map. An order that fails it is refused, never re-planned: that is the
     body's (T024)."""
     return (
         _snapshot_refusal(preflight)

@@ -43,7 +43,7 @@ Each arrow of the overview as a row. The cardinality is the number of `$ref`s fr
 | manufacturing-selection | references | part | 2 refs |
 | part | references | common (library) | 154 refs |
 | part | references | drawing (library) | 2 refs |
-| part-build | references | common (library) | 4 refs |
+| part-build | references | common (library) | 5 refs |
 | policy | references | common (library) | 3 refs |
 | product | references | bundle-manifest | 1 ref |
 | product | references | common (library) | 76 refs |

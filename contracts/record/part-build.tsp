@@ -12,7 +12,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.github.io/benchhand/contracts/record/part-build/")
 namespace Records.PartBuild;
 
-/** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape */
+/** Provisional: one part's build record, parts/<PN>.build.json in a staged build (spec 016, FR-020, FR-023 to FR-025, FR-059; research R3). The kernel provider writes it under the request's outDir, and model.build copies it into the staged build as an ordinary output that build.json lists with its sha256. It holds the kernel and its version, the part key, each output with its sha256 and, for a STEP file, its data-section sha256, the metrics, the build-time read-back, the GLB layout the viewer reads (its face count and edge-layer node), the SDK report hook's values and the kernel warnings. A staged record only exists for a part that passed, so its read-back agreement is agree or unknown: a GLB that disagrees with its STEP fails the part, and no record is staged for it. part_key is absent when the environment key doesn't cover the provider's code, and such a record never stands in for a build. inputs_digest is the digest of the build's full input map, and a record stands in only for a build whose input map has the same digest. report is an open map of at most 102,400 UTF-8 bytes of canonical JSON, with a bounded shape */
 @summary("benchhand part build record, provisional")
 @id("https://benchhand.github.io/benchhand/contracts/record/part-build.schema.json")
 @extension("x-version", "0.1.0")
@@ -31,6 +31,9 @@ model PartBuildRecord {
 
   /** The part key from benchhand_core.kernel.keys, which the host fills in. Absent when the provider's code isn't covered by its environment key; the record then never stands in for a build (FR-059) */
   part_key?: Records.Common.sha256;
+
+  /** The digest of the full input map of the build the part was built from (benchhand_core.kernel.keys.inputs_digest): the sha256 of every file below design/ that its build.json's inputs list, which the host fills in. A model can read any file of the snapshot, not only its own part folder, so until each part's dependencies are tracked the record stands in only for a build whose input map has the same digest, and an absent one never matches (FR-020) */
+  inputs_digest?: Records.Common.sha256;
 
   /** Each output the part's build wrote, by its path relative to build/ */
   @minItems(1)
@@ -142,6 +145,7 @@ model PartBuildGlbLayout {
     pn: "LMP-0003",
     kernel: #{ name: "build123d", version: "0.9.1" },
     part_key: "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+    inputs_digest: "3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a8f2b6d0e4a9c3f7b1e5d8a2c6f0b4e9d3a",
     outputs: #[
       #{
         path: "parts/LMP-0003.step",

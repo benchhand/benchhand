@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from benchhand_core.kernel import keys
 from benchhand_core.kernel.staging import (
     KERNEL_ARTIFACT_UNMATCHED,
     KERNEL_DESTINATION_REFUSED,
@@ -194,6 +195,18 @@ def test_each_staged_part_record_is_the_providers_record_with_the_hosts_part_key
     assert manifest["outputs"]["parts/LMP-0001.build.json"] == sha(
         (layout.staged_build("build-01") / "build" / "parts/LMP-0001.build.json").read_bytes()
     )
+
+
+def test_each_staged_part_record_holds_the_digest_of_the_builds_input_map(layout: ProjectLayout) -> None:
+    """Review P1 on PR #797, FR-020: the host stamps every staged record with the digest of the build's full input
+    map, whatever the provider's record said, so a stored record can be held to the plan it was built from."""
+    claimed = {"inputs_digest": "0" * 64}
+    stage_build(layout, "build-01", contents(built_part("LMP-0001"), built_part("LMP-0002", **claimed)))
+
+    folder = layout.staged_build("build-01") / "build" / "parts"
+    for pn in ("LMP-0001", "LMP-0002"):
+        record = json.loads((folder / f"{pn}.build.json").read_bytes())
+        assert record["inputs_digest"] == keys.inputs_digest(INPUTS)
 
 
 def test_a_models_product_and_scene_files_are_staged_under_models(layout: ProjectLayout) -> None:

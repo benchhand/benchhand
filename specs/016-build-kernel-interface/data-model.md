@@ -159,6 +159,7 @@ Written by the provider under `outDir`, then copied by `model.build` into the st
 | `pn` | part number | |
 | `kernel` | `{name, version}` | |
 | `part_key` | sha256 | From `benchhand_core.kernel.keys` (research R4). The host fills it in. Absent when the provider's code isn't covered by its environment key, and then the record never stands in for a build (FR-059). |
+| `inputs_digest` | sha256 | From `benchhand_core.kernel.keys.inputs_digest`: the digest of the full input map of the build the part was built from, its `build.json` `inputs`. The host fills it in. A model can read any file of the snapshot, so until each part's dependencies are tracked the record stands in only for a build whose input map has the same digest; an absent one never matches (FR-020). |
 | `outputs` | `{path, sha256, step_data_sha256?}[]` | `step_data_sha256` for STEP only (research R5). Paths are relative to `build/`. |
 | `metrics` | `{volume_mm3, solids, faces, bounds_mm}` | |
 | `readback` | `{valid, solids_match, agreement}` | `agreement` is `agree` or `unknown` in a staged record: a `disagree` fails the part, so it never stages. No consumer may credit `unknown` as agreement (FR-024). |

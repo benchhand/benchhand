@@ -70,6 +70,12 @@ REQUEST: dict[str, Any] = {
     "expectedSolids": 1,
 }
 FILES = {"model.py": "a" * 64}
+PLAN_INPUTS = {
+    "parts/LMP-0003/model.py": "a" * 64,
+    "parts/LMP-0003/part.yaml": "d" * 64,
+    "tables/sizes.csv": "e" * 64,
+}
+"""The full input map of the plan a stored record was built from, and of the current plan unless a test says so."""
 PLACEMENT = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 TREE = {
     "model": "LMP-0003",
@@ -139,7 +145,12 @@ def _request(**changes: Any) -> KernelPartRequest:
     return KernelPartRequest.model_validate({**copy.deepcopy(REQUEST), **changes})
 
 
-def _record(part_key_value: str | None, outputs: list[dict[str, str]], **readback: bool) -> PartBuildRecord:
+def _record(
+    part_key_value: str | None,
+    outputs: list[dict[str, str]],
+    inputs: Mapping[str, str] | None = PLAN_INPUTS,
+    **readback: bool,
+) -> PartBuildRecord:
     record: dict[str, Any] = {
         "pn": "LMP-0003",
         "kernel": {"name": "build123d", "version": "0.13.0"},
@@ -156,6 +167,8 @@ def _record(part_key_value: str | None, outputs: list[dict[str, str]], **readbac
     }
     if part_key_value is not None:
         record["part_key"] = part_key_value
+    if inputs is not None:
+        record["inputs_digest"] = keys.inputs_digest(inputs)
     return PartBuildRecord.model_validate(record)
 
 
@@ -211,36 +224,68 @@ def test_the_key_changes_with_every_build_input_and_never_with_output_paths() ->
 def test_a_record_stands_in_only_for_a_successful_build_with_the_files_it_needs(tmp_path: Path) -> None:
     key = part_key(_request(), FILES, _covered())
     outputs = _stored_outputs(tmp_path)
-    assert stands_in(_record(key, outputs), key, tmp_path)
+    assert stands_in(_record(key, outputs), key, PLAN_INPUTS, tmp_path)
 
     different = part_key(
         _request(manufacture={"state": "bent", "tolerance": {"rel": 0.001}}), FILES, _covered()
     )
-    assert not stands_in(_record(key, outputs), different, tmp_path)
-    assert not stands_in(_record(key, outputs, valid=False), key, tmp_path)
-    assert not stands_in(_record(key, outputs, solids_match=False), key, tmp_path)
-    assert not stands_in(None, key, tmp_path)
+    assert not stands_in(_record(key, outputs), different, PLAN_INPUTS, tmp_path)
+    assert not stands_in(_record(key, outputs, valid=False), key, PLAN_INPUTS, tmp_path)
+    assert not stands_in(_record(key, outputs, solids_match=False), key, PLAN_INPUTS, tmp_path)
+    assert not stands_in(None, key, PLAN_INPUTS, tmp_path)
     missing = [
         *outputs,
         {"path": "parts/LMP-0003.manufacture.step", "sha256": "8" * 64, "step_data_sha256": "9" * 64},
     ]
-    assert not stands_in(_record(key, missing), key, tmp_path)
+    assert not stands_in(_record(key, missing), key, PLAN_INPUTS, tmp_path)
     outside = [outputs[0], {"path": "../escaped.glb", "sha256": outputs[1]["sha256"]}]
     (tmp_path.parent / "escaped.glb").write_bytes(b"glTF")
-    assert not stands_in(_record(key, outside), key, tmp_path)
+    assert not stands_in(_record(key, outside), key, PLAN_INPUTS, tmp_path)
     (tmp_path / "parts" / "LMP-0003.glb").write_bytes(b"glTF edited")
-    assert not stands_in(_record(key, outputs), key, tmp_path)
+    assert not stands_in(_record(key, outputs), key, PLAN_INPUTS, tmp_path)
+
+
+def test_a_record_stands_in_only_for_a_plan_of_the_same_full_input_map(tmp_path: Path) -> None:
+    """Review P1 on PR #797, FR-020: a model can read a shared table elsewhere under ``design/`` by a path relative
+    to its own file, which its part key doesn't cover. Until each part's dependencies are tracked, a stored record
+    stands in only when the full input map of the build it was built from is the current plan's: an edit to that
+    table, to another part or a file added anywhere refuses it, though the part key matches; a record with no
+    digest never stands in."""
+    key = part_key(_request(), FILES, _covered())
+    outputs = _stored_outputs(tmp_path)
+    stored = _record(key, outputs)
+    assert stands_in(stored, key, dict(reversed(PLAN_INPUTS.items())), tmp_path)
+
+    edited = {**PLAN_INPUTS, "tables/sizes.csv": "f" * 64}
+    assert part_files(edited, "LMP-0003") == part_files(PLAN_INPUTS, "LMP-0003")
+    assert not stands_in(stored, key, edited, tmp_path)
+    assert not stands_in(stored, key, {**PLAN_INPUTS, "parts/LMP-0004/model.py": "9" * 64}, tmp_path)
+    assert not decide_reuse(stored, key, edited, tmp_path, ()).reused
+    assert not stands_in(_record(key, outputs, inputs=None), key, PLAN_INPUTS, tmp_path)
+
+
+def test_the_inputs_digest_is_of_the_whole_map_in_any_order() -> None:
+    digest_of = keys.inputs_digest
+    assert digest_of(PLAN_INPUTS) == digest_of(dict(reversed(PLAN_INPUTS.items())))
+    without = {path: sha256 for path, sha256 in PLAN_INPUTS.items() if path != "tables/sizes.csv"}
+    changed = [
+        digest_of({**PLAN_INPUTS, "tables/sizes.csv": "f" * 64}),
+        digest_of({**PLAN_INPUTS, "tables/other.csv": "e" * 64}),
+        digest_of(without),
+        digest_of({**without, "tables/moved.csv": "e" * 64}),
+    ]
+    assert len({digest_of(PLAN_INPUTS), *changed}) == 1 + len(changed)
 
 
 def test_a_record_that_lists_no_glb_or_no_step_never_stands_in(tmp_path: Path) -> None:
     key = part_key(_request(), FILES, _covered())
     step, glb = _stored_outputs(tmp_path)
-    assert stands_in(_record(key, [step, glb]), key, tmp_path)
+    assert stands_in(_record(key, [step, glb]), key, PLAN_INPUTS, tmp_path)
 
-    assert not stands_in(_record(key, [step]), key, tmp_path)
-    assert not stands_in(_record(key, [glb]), key, tmp_path)
+    assert not stands_in(_record(key, [step]), key, PLAN_INPUTS, tmp_path)
+    assert not stands_in(_record(key, [glb]), key, PLAN_INPUTS, tmp_path)
     (tmp_path / "parts" / "LMP-0003.glb").unlink()
-    assert not stands_in(_record(key, [step, glb]), key, tmp_path)
+    assert not stands_in(_record(key, [step, glb]), key, PLAN_INPUTS, tmp_path)
 
 
 def test_a_manufacturing_step_and_a_glb_without_the_primary_step_never_stand_in(tmp_path: Path) -> None:
@@ -253,11 +298,11 @@ def test_a_manufacturing_step_and_a_glb_without_the_primary_step_never_stand_in(
         "sha256": hashlib.sha256(data).hexdigest(),
         "step_data_sha256": "7" * 64,
     }
-    assert stands_in(_record(key, [step, glb, manufacture]), key, tmp_path)
+    assert stands_in(_record(key, [step, glb, manufacture]), key, PLAN_INPUTS, tmp_path)
 
-    assert not stands_in(_record(key, [manufacture, glb]), key, tmp_path)
+    assert not stands_in(_record(key, [manufacture, glb]), key, PLAN_INPUTS, tmp_path)
     (tmp_path / "parts" / "LMP-0003.step").unlink()
-    assert not stands_in(_record(key, [manufacture, glb]), key, tmp_path)
+    assert not stands_in(_record(key, [manufacture, glb]), key, PLAN_INPUTS, tmp_path)
 
 
 # ---- the reuse rule (FR-059; research R4), against a fake of spec 010's accessor ------------------------------
@@ -327,7 +372,9 @@ def test_a_provider_whose_code_has_no_wheel_hash_never_reuses(
 
     assert unkeyed == Runtime(PROVIDER, None)
     assert part_key(_request(), FILES, unkeyed) is None
-    assert not decide_reuse(_record(covered_key, _stored_outputs(tmp_path)), None, tmp_path, ()).reused
+    assert not decide_reuse(
+        _record(covered_key, _stored_outputs(tmp_path)), None, PLAN_INPUTS, tmp_path, ()
+    ).reused
     assert reuse_unkeyed(unkeyed) == Finding(
         code="kernel.reuse_unkeyed",
         severity=Severity.info,
@@ -347,8 +394,8 @@ def test_an_absent_digest_is_never_a_match(tmp_path: Path) -> None:
         True,
     )
     unkeyed_record = _record(None, _stored_outputs(tmp_path))
-    assert not stands_in(unkeyed_record, key, tmp_path)
-    assert not stands_in(unkeyed_record, None, tmp_path)
+    assert not stands_in(unkeyed_record, key, PLAN_INPUTS, tmp_path)
+    assert not stands_in(unkeyed_record, None, PLAN_INPUTS, tmp_path)
 
 
 def test_keys_py_holds_no_copy_of_the_environment_key_rule() -> None:
@@ -422,7 +469,7 @@ def test_the_stub_gives_no_key_and_nothing_is_reused(tmp_path: Path) -> None:
     assert stubbed == Runtime(PROVIDER, None)
     assert part_key(_request(), FILES, stubbed) is None
     assert assembly_key([ExportTree.model_validate(TREE)], [_geometry()], stubbed) is None
-    decision = decide_reuse(_record(covered_key, _stored_outputs(tmp_path)), None, tmp_path, ())
+    decision = decide_reuse(_record(covered_key, _stored_outputs(tmp_path)), None, PLAN_INPUTS, tmp_path, ())
     assert decision == keys.ReuseDecision(False, ())
     unkeyed = reuse_unkeyed(stubbed)
     assert unkeyed is not None
@@ -520,8 +567,8 @@ def test_a_key_hit_still_runs_the_preflight_checks(tmp_path: Path) -> None:
         message="LMP-0003: the header pins build123d==0.12.0 and the lock holds 0.13.0",
     )
 
-    assert decide_reuse(stored, key, tmp_path, ()) == keys.ReuseDecision(True, ())
-    assert decide_reuse(stored, key, tmp_path, (params,)) == keys.ReuseDecision(True, (params,))
-    assert decide_reuse(stored, key, tmp_path, (params, header)) == keys.ReuseDecision(
+    assert decide_reuse(stored, key, PLAN_INPUTS, tmp_path, ()) == keys.ReuseDecision(True, ())
+    assert decide_reuse(stored, key, PLAN_INPUTS, tmp_path, (params,)) == keys.ReuseDecision(True, (params,))
+    assert decide_reuse(stored, key, PLAN_INPUTS, tmp_path, (params, header)) == keys.ReuseDecision(
         False, (params, header)
     )

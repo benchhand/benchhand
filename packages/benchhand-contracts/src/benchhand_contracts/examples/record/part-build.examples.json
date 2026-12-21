@@ -11,6 +11,7 @@
             "version": "0.9.1"
           },
           "part_key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+          "inputs_digest": "3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a8f2b6d0e4a9c3f7b1e5d8a2c6f0b4e9d3a",
           "outputs": [
             {
               "path": "parts/LMP-0003.step",
@@ -118,6 +119,7 @@
               "version": "0.9.1"
             },
             "part_key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+            "inputs_digest": "3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a8f2b6d0e4a9c3f7b1e5d8a2c6f0b4e9d3a",
             "outputs": [
               {
                 "path": "parts/LMP-0003.step",
@@ -178,6 +180,7 @@
               "version": "0.9.1"
             },
             "part_key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+            "inputs_digest": "3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a8f2b6d0e4a9c3f7b1e5d8a2c6f0b4e9d3a",
             "outputs": [
               {
                 "path": "parts/LMP-0003.step",
@@ -239,6 +242,7 @@
               "version": "0.9.1"
             },
             "part_key": "0854c321d7b5270dde084b908806a78f8f201ee929cf9316f75bf9a30ec8922a",
+            "inputs_digest": "3c9e1a7f5b2d8e4c6a0f9b3d7e1c5a8f2b6d0e4a9c3f7b1e5d8a2c6f0b4e9d3a",
             "outputs": [
               {
                 "path": "parts/LMP-0003.step",

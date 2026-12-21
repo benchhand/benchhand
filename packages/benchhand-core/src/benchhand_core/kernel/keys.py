@@ -15,6 +15,12 @@ A key is the ``fingerprints.digest`` of every input the build or the assembly re
 - **The assembly key** covers the tree message, the STEP and GLB sha256 of every leaf's geometry, and the runtime
   of the provider that assembles.
 
+The part key is a first filter, not the whole rule. A model can read any file of the plan's snapshot, a shared table
+elsewhere under ``design/`` too, by a path relative to its own file, and no part's dependencies are tracked yet. So
+a stored part stands in only when, besides its key, the digest of the full input map of the build it was built from
+(``inputs_digest``, its record's ``inputs_digest``) equals the current plan's: any change to the record's inputs
+builds every part again (FR-020).
+
 The runtime input of both is spec 010's environment key of the provider that builds or assembles (010 FR-030),
 which the host gives from the manifest and its lock before it starts the provider. Spec 010 owns the key's rule:
 this module asks its accessor for the key and hashes no distribution itself. The key covers the provider's code when
@@ -165,6 +171,13 @@ def part_files(inputs: Mapping[str, str], pn: str) -> dict[str, str]:
     return found
 
 
+def inputs_digest(inputs: Mapping[str, str]) -> str:
+    """The digest of a build's full input map: ``inputs``, the sha256 of every file below ``design/`` by its path,
+    as the plan hashed its snapshot and ``build.json`` lists them. A part's record holds the digest of the build it
+    was built from, and it stands in only for a build of the same digest (``stands_in``)."""
+    return digest({"key": "inputs", "inputs": dict(sorted(inputs.items()))})
+
+
 def part_key(
     request: KernelPartRequest,
     files: Mapping[str, str],
@@ -231,11 +244,16 @@ def _lists_mandatory_outputs(stored: PartBuildRecord) -> bool:
     return primary_step_path(stored.pn) in paths and any(path.endswith(".glb") for path in paths)
 
 
-def stands_in(stored: PartBuildRecord | None, key: str | None, outputs_root: Path) -> bool:
-    """Whether a stored part build stands in for building the part again: its key matches, it read back valid with
+def stands_in(
+    stored: PartBuildRecord | None, key: str | None, inputs: Mapping[str, str], outputs_root: Path
+) -> bool:
+    """Whether a stored part build stands in for building the part again: its key matches, it was built from a
+    build whose full input map is ``inputs``, the current plan's (``inputs_digest``), it read back valid with
     the solids its record declared, it lists its primary STEP and a GLB output (FR-058), and every output it names is present
     under ``outputs_root`` and still hashes to its recorded sha256 (FR-020)."""
     if stored is None or not matches(stored.part_key, key):
+        return False
+    if not matches(stored.inputs_digest, inputs_digest(inputs)):
         return False
     if not (stored.readback.valid and stored.readback.solids_match):
         return False
@@ -253,11 +271,15 @@ class ReuseDecision:
 
 
 def decide_reuse(
-    stored: PartBuildRecord | None, key: str | None, outputs_root: Path, preflight: Sequence[Finding]
+    stored: PartBuildRecord | None,
+    key: str | None,
+    inputs: Mapping[str, str],
+    outputs_root: Path,
+    preflight: Sequence[Finding],
 ) -> ReuseDecision:
-    """Whether the part is reused, after the checks before dispatch ran on it: the budget, completeness, ``PARAMS``
+    """Whether the part is reused, for a plan whose full input map is ``inputs``, after the checks before dispatch ran on it: the budget, completeness, ``PARAMS``
     and header checks (FR-017, FR-028, FR-072). A key hit never skips them: their findings are kept, and a part one
     of them refused with an error is never reused."""
     refused = any(finding.severity == Severity.error for finding in preflight)
-    reused = not refused and stands_in(stored, key, outputs_root)
+    reused = not refused and stands_in(stored, key, inputs, outputs_root)
     return ReuseDecision(reused, tuple(preflight))

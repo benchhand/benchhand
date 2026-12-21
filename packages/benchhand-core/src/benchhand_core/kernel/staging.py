@@ -30,7 +30,9 @@ build made, so a failed build leaves nothing and no ``build.json``; a folder tha
 left alone, because that is the publication point (FR-071). No provider writes into the record, staging or
 ``.benchhand/sealed/`` (FR-055): this module is the only writer of a staged build.
 
-The host fills in each record's ``part_key``. It checks that the record names the staged outputs it was given, each
+The host fills in each record's ``part_key``, and its ``inputs_digest``, the digest of the build's full input map
+(``kernel.keys.inputs_digest`` of ``BuildContents.inputs``), which a stored record must equal to stand in. It
+checks that the record names the staged outputs it was given, each
 with its sha256, and refuses one that doesn't, or whose report passes its byte bound. The record is written as
 canonical JSON (RFC 8785), so the same inputs give the same record bytes whatever the worker count and whether the
 part was built or reused (FR-019). ``build.json`` keeps its job id and completion time, which differ between jobs,
@@ -58,6 +60,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from pydantic import ValidationError
 
+from benchhand_core.kernel import keys
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.providers.artifacts import VerifiedArtifact, relative_parts
 from benchhand_core.providers.diagnostics import ProviderFailure
@@ -267,9 +270,9 @@ def part_output_paths(pn: str, *, manufacture: bool = False) -> tuple[str, ...]:
     return tuple(_part_paths(pn, roles).values())
 
 
-def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
-    """The part's record as canonical JSON, with the host's part key, once it is checked to name the staged
-    outputs."""
+def _record(part: BuiltPart, paths: Mapping[str, str], inputs: str) -> bytes:
+    """The part's record as canonical JSON, with the host's part key and ``inputs``, the digest of the build's
+    input map, once it is checked to name the staged outputs."""
     raw = part.artifacts[PART_BUILD].data
     try:
         record = PartBuildRecord.model_validate_json(raw)
@@ -291,7 +294,7 @@ def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
         raise KernelStagingError(
             KERNEL_RECORD_REFUSED, f"the record of {part.pn} doesn't list the staged outputs"
         )
-    document = record.model_copy(update={"part_key": part.part_key}).model_dump(
+    document = record.model_copy(update={"part_key": part.part_key, "inputs_digest": inputs}).model_dump(
         mode="json", exclude_none=True
     )
     report: Any = document.get("report", {})
@@ -302,7 +305,7 @@ def _record(part: BuiltPart, paths: Mapping[str, str]) -> bytes:
     return canonical_json(document)
 
 
-def _stage_part(part: BuiltPart) -> _Staged:
+def _stage_part(part: BuiltPart, inputs: str) -> _Staged:
     roles = [role for role in _PART_STAGED if role in part.artifacts]
     if {STEP, GLB, PART_BUILD} - set(roles) or set(part.artifacts) - set(_PART_STAGED):
         raise KernelStagingError(
@@ -310,7 +313,7 @@ def _stage_part(part: BuiltPart) -> _Staged:
         )
     paths = _part_paths(part.pn, roles)
     files = {paths[role]: part.artifacts[role].data for role in roles if role != PART_BUILD}
-    files[paths[PART_BUILD]] = _record(part, paths)
+    files[paths[PART_BUILD]] = _record(part, paths, inputs)
     return _Staged(files, VersionPart(source_sha256=part.source_sha256, rev=part.rev, outputs=sorted(files)))
 
 
@@ -390,7 +393,8 @@ def stage_build(
     _refuse_duplicates((part.pn for part in parts), "the part")
     _refuse_duplicates((model.model for model in models), "the model")
     _refuse_oversized_copies(parts, models)
-    staged_parts = {part.pn: _stage_part(part) for part in sorted(parts, key=lambda part: part.pn)}
+    inputs = keys.inputs_digest(contents.inputs)
+    staged_parts = {part.pn: _stage_part(part, inputs) for part in sorted(parts, key=lambda part: part.pn)}
     staged_models = [_stage_model(model) for model in sorted(models, key=lambda model: model.model)]
     writer = BuildWriter.start(layout, job_id) if publishing is None else publishing.writer
     try:

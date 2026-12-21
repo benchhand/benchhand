@@ -1597,20 +1597,26 @@ def _stored_from(staged: Path, made: PartOrder) -> BuiltPart:
     return BuiltPart(pn, made.source_sha256, artifacts, made.part_key, made.rev)
 
 
+def _reads(name: str) -> dict[str, str]:
+    """A fake provider's ``helper`` config that builds each part from the file ``name``, relative to its model's
+    folder, as a model reads a file relative to its own ``__file__``, and doesn't wait once it has read it."""
+    return {"name": name, "read": "table-read", "hold": "table-read"}
+
+
 def test_an_edit_to_a_consumed_dotfile_input_prevents_reuse_of_the_part_built_before_it(
     benches: Any, project: Path
 ) -> None:
     """Review P1 on PR #797, FR-020: with reuse enabled, ``LMP-0001`` is built from a snapshot that holds the
-    ``.cad/dimensions.json`` beside its model, which a model reads relative to its own file. The key's files are
-    the files the snapshot copied, a dot-prefixed one too, so once that file is edited the part's key changes and
-    the row the first build staged isn't reused: admission refuses it. With the file as it was, the same row
-    is reused."""
+    ``.cad/dimensions.json`` beside its model, which its model reads relative to its own file: the first STEP names
+    that file's sha256. The key's files are the files the snapshot copied, a dot-prefixed one too, so once that file
+    is edited the part's key changes and the row the first build staged isn't reused: admission refuses it. With
+    the file as it was, the same row is reused."""
     _lamp_arm(project)
     dimensions = project / "design" / "parts" / "LMP-0001" / ".cad" / "dimensions.json"
     dimensions.parent.mkdir()
     original = b'{"width_mm": 20}\n'
     dimensions.write_bytes(original)
-    bench = benches()
+    bench = benches(cadquery={"helper": _reads(".cad/dimensions.json")})
     pn = LAMP_ARM_MADE[0]
     call = {**BENCH_CALL, "parts": [pn]}
 
@@ -1625,6 +1631,8 @@ def test_an_edit_to_a_consumed_dotfile_input_prevents_reuse_of_the_part_built_be
         BuildOrder(requested=(pn,), parts=(made,), inputs=first.inputs), call, Preflight(first)
     )
     assert built.handle.status is JobStatus.succeeded
+    step = (bench.staging(built.handle.job_id) / "build" / "parts" / f"{pn}.step").read_bytes()
+    assert step.endswith(f" with helper {sha(original)}".encode())
     staged = _stored_from(bench.staging(built.handle.job_id), made)
     assert json.loads(staged.artifacts["part-build"].data)["part_key"] == made.part_key
 
@@ -1649,6 +1657,63 @@ def test_an_edit_to_a_consumed_dotfile_input_prevents_reuse_of_the_part_built_be
     reused = bench.start(control, {**call, "idempotency_key": "build:restored"}, Preflight(restored))
     assert reused.handle.status is JobStatus.succeeded
     assert bench.output(reused.handle.job_id)["parts"] == [{"pn": pn, "state": "reused"}]
+
+
+def test_an_edit_to_a_shared_table_outside_the_part_folder_prevents_reuse_of_the_part_built_before_it(
+    benches: Any, project: Path
+) -> None:
+    """Review P1 on PR #797, FR-020: with reuse enabled, ``LMP-0001``'s model reads the shared table
+    ``design/tables/dimensions.json``, outside its part folder, by a path relative to its own file, so its first
+    STEP names that table's sha256. The part key covers only the part's folder, so once the table is edited the key
+    still matches the row the first build staged. That row was built from another full input map than the new
+    plan's, so admission refuses it, and nothing is staged. With no edit, the same row is reused."""
+    _lamp_arm(project)
+    table = project / "design" / "tables" / "dimensions.json"
+    table.parent.mkdir()
+    original = b'{"width_mm": 20}\n'
+    table.write_bytes(original)
+    bench = benches(cadquery={"helper": _reads("../../tables/dimensions.json")})
+    pn = LAMP_ARM_MADE[0]
+    call = {**BENCH_CALL, "parts": [pn]}
+
+    def planned() -> tuple[Plan, PartOrder]:
+        plan = build.prepare(project, LockEnvironments())
+        assert isinstance(plan, Plan)
+        assert plan.inputs["tables/dimensions.json"] == sha(table.read_bytes())
+        return plan, _keyed(_lamp_arm_order(project, plan.inputs).parts[0], plan)
+
+    def reusing(stored: BuiltPart, plan: Plan, current: PartOrder, key: str) -> Any:
+        order = BuildOrder(
+            requested=(pn,), reused=(replace(stored, part_key=current.part_key),), inputs=plan.inputs
+        )
+        return bench.start(order, {**call, "idempotency_key": key}, Preflight(plan))
+
+    first, made = planned()
+    built = bench.start(
+        BuildOrder(requested=(pn,), parts=(made,), inputs=first.inputs), call, Preflight(first)
+    )
+    assert built.handle.status is JobStatus.succeeded
+    step = (bench.staging(built.handle.job_id) / "build" / "parts" / f"{pn}.step").read_bytes()
+    assert step.endswith(f" with helper {sha(original)}".encode())
+    staged = _stored_from(bench.staging(built.handle.job_id), made)
+    assert json.loads(staged.artifacts["part-build"].data)["inputs_digest"] == keys.inputs_digest(
+        first.inputs
+    )
+
+    unedited, again = planned()
+    assert again.part_key == made.part_key
+    reused = reusing(staged, unedited, again, "build:unedited")
+    assert reused.handle.status is JobStatus.succeeded
+    assert bench.output(reused.handle.job_id)["parts"] == [{"pn": pn, "state": "reused"}]
+
+    table.write_bytes(b'{"width_mm": 99}\n')
+    edited, current = planned()
+    assert current.part_key == made.part_key  # the part key alone can't see the table
+    answer = reusing(staged, edited, current, "build:edited")
+
+    output = assert_failed_and_unstaged(bench, answer, "kernel.build_failed")
+    assert "another input map of the record than its plan's" in output["findings"][0]["message"]
+    assert output["payload"]["parts"] == [{"pn": pn, "state": "not_run"}]
 
 
 def test_a_cached_row_of_another_model_than_the_plans_is_refused_at_admission(benches: Any) -> None:
