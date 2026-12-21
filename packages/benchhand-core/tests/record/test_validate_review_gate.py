@@ -62,4 +62,7 @@ def test_t020_validate_gate_passes_the_lamp_arm_record_under_hw_and_fails_it_onc
     assembly.write_text(assembly.read_text(encoding="utf-8") + "unknown_field: 1\n", encoding="utf-8")
     invalid = _run_gate(project)
 
-    assert [(valid.returncode, valid.stdout), (invalid.returncode, invalid.stdout)] == [(0, "0\n"), (1, "1\n")]
+    assert [(valid.returncode, valid.stdout), (invalid.returncode, invalid.stdout)] == [
+        (0, "0\n"),
+        (1, "1\n"),
+    ]
