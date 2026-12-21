@@ -497,27 +497,45 @@ VET_PRINT = '\tfmt.Printf("%d\\n")\n'
 UNFORMATTED = '\tfmt.Println( "ok" )\n'
 
 
+LINT_TIMEOUT_SECONDS = 300
+
+
+def run_golangci_lint(module: Path, cache: Path) -> subprocess.CompletedProcess[str]:
+    """Lint ``module`` and return the run, or fail naming exit code, stdout and stderr when it did not lint.
+
+    Exit 0 (clean) and 1 (issues) are results; anything else (3 is golangci-lint's generic failure, 4 a timeout)
+    is a failed run that says why on stderr only, so the failure carries that. ``--allow-serial-runners``
+    queues behind a golangci-lint another test (pytest-xdist) has running, instead of failing on its lock, and
+    the cache is the test's own so no run reads a cache another is writing.
+    """
+    assert GOLANGCI_LINT is not None
+    env = {**os.environ, "GOTOOLCHAIN": "local", "GOLANGCI_LINT_CACHE": str(cache)}
+    result = subprocess.run(
+        [GOLANGCI_LINT, "run", "--allow-serial-runners", f"--timeout={LINT_TIMEOUT_SECONDS}s", "./..."],
+        cwd=module,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=LINT_TIMEOUT_SECONDS * 2,
+        check=False,
+    )
+    assert result.returncode in (0, 1), (
+        f"golangci-lint failed to run: exit {result.returncode}\n"
+        f"stdout:\n{result.stdout}\nstderr:\n{result.stderr}"
+    )
+    return result
+
+
 @pytest.fixture
 def lint_probe(tmp_path: Path) -> Callable[[int, str], subprocess.CompletedProcess[str]]:
     """Run the lint of ``tools/celcheck/.golangci.yml`` on a copy of the module holding one probe function."""
-    assert GOLANGCI_LINT is not None
-    golangci_lint = GOLANGCI_LINT
     module = tmp_path / "celcheck"
     shutil.copytree(CELCHECK, module)
 
     def lint(complexity: int, extra: str) -> subprocess.CompletedProcess[str]:
         branches = "".join(f"\tif a == {n} {{\n\t\treturn {n}\n\t}}\n" for n in range(1, complexity))
         (module / "probe.go").write_text(PROBE.replace("{branches}", branches).replace("{extra}", extra))
-        env = {**os.environ, "GOTOOLCHAIN": "local"}
-        return subprocess.run(
-            [golangci_lint, "run", "./..."],
-            cwd=module,
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=600,
-            check=False,
-        )
+        return run_golangci_lint(module, tmp_path / "golangci-cache")
 
     return lint
 
@@ -527,8 +545,9 @@ def lint_probe(tmp_path: Path) -> Callable[[int, str], subprocess.CompletedProce
 def test_the_go_lint_passes_a_function_of_cyclomatic_complexity_10(
     lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
 ) -> None:
+    """PR-tier: runs the real golangci-lint (about 3 s), the only check of the Go lint gate, which must keep a function at the limit passing."""
     result = lint_probe(10, CLEAN_PRINT)
-    assert (result.returncode, result.stdout) == (0, "0 issues.\n")
+    assert (result.returncode, result.stdout) == (0, "0 issues.\n"), result.stderr
 
 
 @needs_go
@@ -536,6 +555,7 @@ def test_the_go_lint_passes_a_function_of_cyclomatic_complexity_10(
 def test_the_go_lint_fails_a_function_of_cyclomatic_complexity_11_naming_gocyclo(
     lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
 ) -> None:
+    """PR-tier: runs the real golangci-lint (about 3 s), the only check of the Go lint gate, which must keep a function over the limit failing."""
     result = lint_probe(11, CLEAN_PRINT)
     assert result.returncode == 1
     assert "cyclomatic complexity 11 of func `probe` is high (> 10) (gocyclo)" in result.stdout
@@ -548,6 +568,7 @@ def test_the_go_lint_fails_a_function_of_cyclomatic_complexity_11_naming_gocyclo
 def test_the_go_lint_fails_an_unformatted_file_naming_gofmt(
     lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
 ) -> None:
+    """PR-tier: runs the real golangci-lint (about 3 s), the only check of the Go lint gate, which must keep an unformatted file failing."""
     result = lint_probe(2, UNFORMATTED)
     assert result.returncode == 1
     assert "File is not properly formatted (gofmt)" in result.stdout
@@ -560,6 +581,7 @@ def test_the_go_lint_fails_an_unformatted_file_naming_gofmt(
 def test_the_go_lint_fails_a_go_vet_finding_naming_govet(
     lint_probe: Callable[[int, str], subprocess.CompletedProcess[str]],
 ) -> None:
+    """PR-tier: runs the real golangci-lint (about 3 s), the only check of the Go lint gate, which must keep a go vet finding failing."""
     result = lint_probe(2, VET_PRINT)
     assert result.returncode == 1
     assert "fmt.Printf format %d reads arg #1, but call has 0 args (govet)" in result.stdout

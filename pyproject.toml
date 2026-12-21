@@ -125,6 +125,7 @@ markers = [
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",
+  "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "agent: an agent-driven eval task (spec 017); never in CI",
@@ -167,6 +168,7 @@ extraPaths = [
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",
+  "tools/pytest_env",
   "tools/kernel_env",
 ]
 
@@ -199,7 +201,7 @@ ignore_decorators = [
 ignore_names = [
   "pytestmark",                    # read by pytest: a test module's marks (tests/fuzz)
   "pytest_configure",              # a pytest hook (tests/fuzz/conftest.py)
-  "pytest_collection_modifyitems", # a pytest hook (packages/benchhand-core/tests/conftest.py)
+  "pytest_collection_modifyitems", # a pytest hook (tools/pytest_env/benchhand_pytest_env.py, packages/benchhand-core/tests/conftest.py)
   "model_config",                  # read by pydantic
   "__getattr__",                   # a module's lazy exports (PEP 562, benchhand_provider/__init__.py), called by Python
   "__signature__",                 # read by inspect.signature: the options of a generated read-only command (benchhand/cli/readonly.py)

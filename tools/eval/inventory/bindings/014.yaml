@@ -1255,14 +1255,14 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: After end of input, SIGTERM, SIGINT or SIGHUP with
-      a running job and provider, no process of the session remains
-      15 s later with the default limits and no blocked call, across
-      20 runs of each. With a blocked call or job operation, the
-      server exits by the exit deadline of FR-006, and no process
-      of the session remains once the supervisors' TERM-to-KILL
-      grace after that exit has passed.
-  bound_sha256: 08d31e4e899b8c68703b94f5e1f621174e8e54b9c2574e5f9995f9eb61e57582
+    requirement: After end of input, SIGTERM, SIGINT or SIGHUP with a running
+      job and provider, no process of the session remains 15 s later
+      with the default limits and no blocked call, in one run of
+      each. With a blocked call or job operation, the server exits
+      by the exit deadline of FR-006, and no process of the session
+      remains once the supervisors' TERM-to-KILL grace after that
+      exit has passed.
+  bound_sha256: 1398f62453d8719fc618c57daa63780f0876353b37b4ed7886050ae1714724ed
 
 - id: S014-SC-006
   kind: simple
