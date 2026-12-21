@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import json
 import shutil
-from collections.abc import Callable
+import sys
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -288,6 +289,23 @@ def test_a_write_on_a_version_lists_the_owners_question(lamp_arm: Path, hybrid_f
     assert (result.origins, result.bindings) == ((None,), ("v1",))
 
 
+DIGIT_LIMIT = 4300
+"""The interpreter's default integer digit limit, which the oversized-label test sets so it doesn't depend on the
+interpreter's own: with no limit, `int()` takes the label and the test would pass without the fix."""
+
+
+@pytest.fixture
+def digit_limit() -> Iterator[None]:
+    """Set ``DIGIT_LIMIT`` as the interpreter's integer digit limit for one test, and restore the old one."""
+    old = sys.get_int_max_str_digits()
+    sys.set_int_max_str_digits(DIGIT_LIMIT)
+    try:
+        yield
+    finally:
+        sys.set_int_max_str_digits(old)
+
+
+@pytest.mark.usefixtures("digit_limit")
 def test_a_commitment_on_an_oversized_version_label_leaves_an_open_findings_question_in_place(
     lamp_arm: Path, hybrid_flow: LoadedFlow
 ) -> None:
@@ -300,7 +318,7 @@ def test_a_commitment_on_an_oversized_version_label_leaves_an_open_findings_ques
     data["flow"]["commitments"] = [
         {
             "kind": "brief",
-            "version": "v" + "1" * 4301,
+            "version": "v" + "1" * (DIGIT_LIMIT + 1),
             "decision": "DR-020",
             "basis": [{"item": "requirement:REQ-001", "sha256": "0" * 64}],
         }
