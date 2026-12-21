@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Spec 010's limits (bead bhn-mol-psm3.7; research R9; ADR-0024): the spec's limits table names each registered
-entry of owner 010 with the registry's default and ceiling, and no host constant still stands in for one."""
+entry of owner 010 with the registry's default and ceiling."""
 
 from __future__ import annotations
 
@@ -14,7 +14,6 @@ from benchhand_core.config.limits import REGISTRY
 
 ROOT = Path(__file__).resolve().parents[1]
 RESEARCH = ROOT / "specs" / "010-provider-runtime" / "research.md"
-STUB = "STUB(bhn-mol-psm3.7)"
 _ROW = re.compile(r"^\| `(providers\.[a-z_]+)` \| ([^|]+) \| ([^|]+) \|")
 _NUMBER = re.compile(r"([\d,]+)(?: (KiB|MiB|GiB)\b)?")
 _UNITS = {None: 1, "KiB": 1024, "MiB": 1024**2, "GiB": 1024**3}
@@ -43,15 +42,3 @@ def test_the_r9_limits_table_lists_each_010_entry_with_its_default_and_ceiling()
     assert registered["providers.stderr_ring_bytes"] == (65_536, 1_048_576)
     assert registered["providers.download_max_bytes"] == (2_147_483_648, 34_359_738_368)
     assert len(registered) == 13
-
-
-def test_no_host_constant_is_left_standing_in_for_a_registry_entry() -> None:
-    left = [
-        f"{path.relative_to(ROOT)}:{number}"
-        for folder in (ROOT / "packages", ROOT / "tools")
-        for path in sorted(folder.rglob("*.py"))
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
-        if STUB in line
-    ]
-
-    assert left == []

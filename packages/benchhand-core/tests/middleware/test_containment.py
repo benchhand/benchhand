@@ -13,7 +13,6 @@ import errno
 import os
 import subprocess
 import sys
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
@@ -277,29 +276,32 @@ def test_a_relative_path_through_a_link_into_another_root_is_named_by_that_root(
     assert opened("config/settings.toml", context) == (NamedRoot.user_config, "settings.toml", b"user")
 
 
-@pytest.fixture
-def no_leak() -> Iterator[None]:
-    """Fails the test when it left a descriptor open that it didn't have at the start."""
-    before = set(os.listdir("/dev/fd"))
-    yield
-    assert set(os.listdir("/dev/fd")) == before
+def _is_closed(fd: int) -> bool:
+    try:
+        os.fstat(fd)
+    except OSError as error:
+        return error.errno == errno.EBADF
+    return False
 
 
-@pytest.mark.usefixtures("no_leak")
 def test_a_failed_file_object_before_it_takes_the_descriptor_closes_it(
     roots: dict[str, Path], context: CallContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     (roots["project"] / "a.md").write_bytes(b"a")
+    offered: list[int] = []
 
-    def refuse(*arguments: Any, **keywords: Any) -> Any:
+    def refuse(fd: int, *arguments: Any, **keywords: Any) -> Any:
+        offered.append(fd)
         raise OSError(errno.ENOMEM, "no file object")
 
     monkeypatch.setattr(containment, "FileIO", refuse)
     with pytest.raises(OSError, match="no file object"):
         open_contained("a.md", context)
 
+    assert len(offered) == 1
+    assert _is_closed(offered[0])
 
-@pytest.mark.usefixtures("no_leak")
+
 def test_a_failure_after_the_file_object_owns_the_descriptor_closes_it_once(
     roots: dict[str, Path], context: CallContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,9 +309,11 @@ def test_a_failure_after_the_file_object_owns_the_descriptor_closes_it_once(
     real_close = os.close
     closed: list[int] = []
     owned: list[int] = []
+    raws: list[Any] = []
 
     def refuse_buffer(raw: Any) -> Any:
         owned.append(raw.fileno())
+        raws.append(raw)
         raise OSError(errno.ENOMEM, "no buffer")
 
     def spy_close(fd: int) -> None:
@@ -322,6 +326,8 @@ def test_a_failure_after_the_file_object_owns_the_descriptor_closes_it_once(
         open_contained("a.md", context)
 
     assert len(owned) == 1
+    assert raws[0].closed
+    assert _is_closed(owned[0])
     assert owned[0] not in closed, "closed a descriptor its file object owns"
 
 

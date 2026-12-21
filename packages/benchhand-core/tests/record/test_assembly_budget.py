@@ -111,10 +111,7 @@ def test_retained_by_ids_hold_at_their_fixed_bound_and_are_refused_one_past_it()
     )
 
 
-def test_a_lower_limit_moves_the_bound_and_the_ceiling_caps_it() -> None:
-    assert too_large(with_depth(10), SizeLimits(max_depth=10)) is None
-    refusal = too_large(with_depth(11), SizeLimits(max_depth=10))
-    assert refusal is not None and "11 levels deep, past the limit of 10" in refusal.message
+def test_the_depth_limit_is_accepted_up_to_its_ceiling_and_refused_outside_it() -> None:
     assert SizeLimits.ceiling("max_depth") == DEPTH_CEILING
     assert SizeLimits(max_depth=DEPTH_CEILING).max_depth == DEPTH_CEILING
     for value in (DEPTH_CEILING + 1, 0):

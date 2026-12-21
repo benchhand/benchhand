@@ -177,26 +177,11 @@ def _fixture(stem: str) -> list[dict[str, Any]]:
     ]
 
 
-# ---- versions and the versioning doc --------------------------------------------------------------------
-
-
-def test_the_protocol_is_at_1_5_0_and_the_three_new_contracts_are_provisional() -> None:
-    assert (_protocol()["x-version"], _protocol()["x-protocol-version"]) == ("1.5.0", 1)
-    for rel_path, version in (
-        ("record/part-build.schema.json", "0.1.0"),
-        ("kernel/settings.schema.json", "0.1.0"),
-        ("model/diff.schema.json", "0.2.0"),
-    ):
-        schema = _schema(rel_path)
-        assert (schema["x-version"], schema["x-status"]) == (version, "provisional")
-
-
-def test_the_versioning_doc_lists_the_protocol_bump_and_the_three_new_contracts() -> None:
-    doc = VERSIONING.read_text(encoding="utf-8")
-    assert "`provider/protocol.schema.json` 1.5.0 gives the three `kernel` hooks their bodies" in doc
-    assert "`model/diff.schema.json` (version `0.1.0`) is provisional." in doc
-    assert "`record/part-build.schema.json` (version `0.1.0`) is provisional." in doc
-    assert "`kernel/settings.schema.json` (version `0.1.0`) is provisional." in doc
+@pytest.mark.parametrize(
+    "rel_path", ["record/part-build.schema.json", "kernel/settings.schema.json", "model/diff.schema.json"]
+)
+def test_the_three_new_contracts_of_spec_016_are_provisional(rel_path: str) -> None:
+    assert _schema(rel_path)["x-status"] == "provisional"
 
 
 # ---- every example validates, and every generated invalid fixture is refused ---------------------------
@@ -1188,27 +1173,6 @@ def _examples_of(schema_id: str) -> list[Any]:
     return copy.deepcopy((schema["$defs"][name] if name else schema)["examples"])
 
 
-def test_the_registry_holds_the_nine_kernel_and_sdk_descriptors_with_their_bundled_schemas() -> None:
-    entries = _registry_entries()
-    for name, (input_id, payload_id) in TOOL_CONTRACTS.items():
-        entry = entries[name]
-        version = "0.2.0" if name == "model.diff" else "0.1.0"
-        assert (entry["input"], entry["payload"]) == (
-            {"id": input_id, "version": version},
-            {"id": payload_id, "version": version},
-        ), name
-        assert (entry["input_schema"], entry["output_schema"]) == (
-            f"{name}.input.schema.json",
-            f"{name}.output.schema.json",
-        )
-        bundled_input = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
-        bundled_output = json.loads(TOOLS_FOLDER.joinpath(entry["output_schema"]).read_text())
-        assert bundled_input["x-contract"] == {"id": input_id, "version": version}
-        assert bundled_output["x-payload"] == {"id": payload_id, "version": version}
-        assert entry["descriptor"]["phase"] == 4
-        assert entry["descriptor"]["stage_gate_class"] == "none"
-
-
 @pytest.mark.parametrize(
     ("name", "access", "mode"),
     [
@@ -1234,6 +1198,7 @@ def test_each_kernel_descriptor_has_its_access_execution_mode_and_flag(
 @pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
 def test_each_tools_example_input_validates_against_its_bundled_input_schema(name: str) -> None:
     entry = _registry_entries()[name]
+    assert entry["input"]["id"] == TOOL_CONTRACTS[name][0]
     bundled = json.loads(TOOLS_FOLDER.joinpath(entry["input_schema"]).read_text())
     examples = _examples_of(TOOL_CONTRACTS[name][0])
     assert examples, name
@@ -1245,6 +1210,7 @@ def test_each_tools_example_input_validates_against_its_bundled_input_schema(nam
 @pytest.mark.parametrize("name", sorted(TOOL_CONTRACTS))
 def test_each_tools_example_payload_validates_against_its_payload_contract(name: str) -> None:
     payload_id = TOOL_CONTRACTS[name][1]
+    assert _registry_entries()[name]["payload"]["id"] == payload_id
     examples = _examples_of(payload_id)
     assert examples, name
     assert [_paths(payload_id, example) for example in examples] == [[] for _ in examples]

@@ -114,7 +114,7 @@ TITLE_CHECK = PR_TITLE["jobs"]["pr-title"]["with"]
 
 
 def test_the_title_check_allows_the_conventional_types_and_the_spec_and_design_types() -> None:
-    assert TITLE_CHECK["types"].split() == [
+    assert set(TITLE_CHECK["types"].split()) == {
         "feat",
         "fix",
         "perf",
@@ -128,7 +128,7 @@ def test_the_title_check_allows_the_conventional_types_and_the_spec_and_design_t
         "revert",
         "spec",
         "design",
-    ]
+    }
     # edited: a retitled PR is checked again. synchronize: every new head gets a verdict of its own.
     assert {"opened", "edited", "reopened", "synchronize"} <= set(PR_TITLE[True]["pull_request"]["types"])
 

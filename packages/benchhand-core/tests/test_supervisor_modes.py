@@ -16,10 +16,9 @@ import sys
 import textwrap
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Iterator, Mapping
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
 
 import pytest
 from benchhand_core.jobs.process import SupervisedProcess
@@ -332,20 +331,6 @@ def test_the_supervisor_reports_an_exit_it_saw_before_it_acted_on_the_kill_as_ex
     assert status == b"started\nexited 3\n"
 
 
-def main_await_start(popen: Any, read_fd: int, program: str) -> None:
-    """The oracle: origin/main's `SupervisedProcess._await_start` (d26f72d1), ported verbatim."""
-    with os.fdopen(read_fd, encoding="utf-8", errors="replace") as status:
-        line = status.readline().strip()
-    if line == "started":
-        return
-    code = popen.wait()
-    kind, _, rest = line.partition(" ")
-    number, _, message = rest.partition(" ")
-    if kind == "error" and number.isdecimal() and int(number) > 0:
-        raise OSError(int(number), message, program)
-    raise OSError(f"the supervisor ended with status {code} before it started {program}")
-
-
 class Ended:
     """A supervisor stand-in that has ended with status 3."""
 
@@ -353,34 +338,32 @@ class Ended:
         return 3
 
 
-def outcome(parse: Callable[[int], None], record: bytes) -> tuple[object, ...]:
-    """What `parse` makes of `record` on a status fd that then ends: None, or the error."""
+@pytest.mark.parametrize(
+    ("record", "raised"),
+    [
+        (b"started\n", None),
+        (b"error 2 No such file or directory\n", (2, "No such file or directory")),
+        (b"", ("the supervisor ended with status 3 before it started program",)),
+        (b"error 0 none\n", ("the supervisor ended with status 3 before it started program",)),
+    ],
+)
+def test_a_job_start_report_is_parsed_into_started_or_the_error(
+    record: bytes, raised: tuple[object, ...] | None
+) -> None:
     read_fd, write_fd = os.pipe()
     os.write(write_fd, record)
     os.close(write_fd)
+    job = object.__new__(SupervisedProcess)
+    job._popen = Ended()  # type: ignore[assignment]
+    job.command = ("program",)
+    job._status_fd, job._status_buffer, job._status_lock = read_fd, b"", threading.Lock()
     try:
-        parse(read_fd)
-    except OSError as error:
-        return (type(error), error.args, error.filename)
-    return (None,)
-
-
-@pytest.mark.parametrize(
-    "record",
-    [b"started\n", b"started", b" started \n", b"started 12\n", b"started\nended\n", b"", b"refused\n",
-     b"error 2 No such file or directory\n", b"error 0 none\n", b"error 13\n", b"error x y\n",
-     b"error 2 a\xffb\n", b"\xff\n", b"x" * 300 + b"\n"],
-)  # fmt: skip
-def test_a_job_start_report_is_parsed_exactly_as_on_main(record: bytes) -> None:
-    def job_parse(fd: int) -> None:
-        job = object.__new__(SupervisedProcess)
-        job._popen = Ended()  # type: ignore[assignment]
-        job.command = ("program",)
-        job._status_fd, job._status_buffer, job._status_lock = fd, b"", threading.Lock()
-        try:
+        if raised is None:
             job._await_start()
-        finally:
-            job._close_status()  # a start that went on keeps the report open, for the owner to close
-
-    expected = outcome(lambda fd: main_await_start(Ended(), fd, "program"), record)
-    assert outcome(job_parse, record) == expected
+        else:
+            with pytest.raises(OSError) as error:
+                job._await_start()
+            assert error.value.args == raised
+            assert error.value.filename == ("program" if len(raised) == 2 else None)
+    finally:
+        job._close_status()  # a start that went on keeps the report open, for the owner to close

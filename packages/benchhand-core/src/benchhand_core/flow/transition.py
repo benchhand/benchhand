@@ -55,7 +55,8 @@ returns None to go on, or the result that ends the call:
    snapshot and an evidence digest only of a version spec 003's sealed-version reader accepts: a collided label, or
    one whose manifest or outputs don't verify, is refused with the reader's own code (`version.label_collision`),
    and a staged-only or unsealed label forms no digest, so `approval.evidence_unavailable` refuses it (003 FR-016,
-   FR-024);
+   FR-024). An approval while a file its scope relies on reads otherwise than that version's sealed snapshot holds
+   it is refused with `approval.scope_version_mismatch`, naming each path (spec 012, FR-024);
 9. `_check_requirements`: the edge's guard and the gate step's requirements hold, or the call is refused. A VOID
    the user names has no step requirements: it withdraws the gate's provisional decision, which needs the user's
    approval and nothing else (FR-017);
@@ -194,7 +195,7 @@ from benchhand_core.flow.policy import EffectivePolicy, PolicyService
 from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.sealed_basis import sealed_history
-from benchhand_core.flow.snapshot import Sealed, read_sealed, sealed_record, unsealed_items
+from benchhand_core.flow.snapshot import Sealed, mismatched_paths, read_sealed, sealed_record
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.evidence.reader import (
@@ -921,9 +922,9 @@ def _gate_decisions(record: Record) -> list[GateDecision]:
 def _request_context(call: TransitionState, digest: str | None, sealed: Sealed | None) -> RequestContext:
     """What the request rules read: the record's gate decisions, the evidence digest, the approval scope, the
     items of the record as read under the lock with their model sources and cited files as they read now, and the
-    listing a human gate shows, read from the same record and scope (spec 012, FR-065), and each item of the scope
-    whose value the record snapshot of the request's version holds otherwise, which refuses a person's approval
-    (FR-066). With no digest the rules read a placeholder, and no decision they build is written."""
+    listing a human gate shows, read from the same record and scope (spec 012, FR-065), and each file the scope relies
+    on that the record snapshot of the request's version holds otherwise, which refuses the approval (FR-024,
+    FR-066). With no digest the rules read a placeholder, and no decision they build is written."""
     assert call.record is not None
     root = root_path(call.boundary.root)
     scope = item_scope(root, call.record)
@@ -937,7 +938,7 @@ def _request_context(call: TransitionState, digest: str | None, sealed: Sealed |
         call.today.isoformat(),
         scope=scope,
         listing=listing,
-        unsealed=unsealed_items(sealed, call.record, scope) if sealed is not None else (),
+        mismatched=mismatched_paths(root, sealed, call.record, scope) if sealed is not None else (),
         pending=frozenset(void.id for void in call.voids),
     )
 
