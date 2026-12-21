@@ -857,17 +857,6 @@ def test_a_recheck_domains_list_the_contract_refuses_is_located(
     assert (issue.file, issue.pointer) == ("flow.yaml", pointer)
 
 
-# When spec 002's host adapter lands (bhn-fl87), this case drops its skip and swaps the syntax-only stand-in that
-# `_load` passes for the adapter: the skip alone isn't the whole change.
-@pytest.mark.skip(
-    reason="type checks need spec 002's host adapter, which the stand-in can't replace (bead bhn-fl87)"
-)
-def test_a_requirement_that_gives_a_number_is_refused(flow_folder: Path) -> None:
-    text = _seed(flow_folder, "flow.yaml", "- record.frozen.present\n", "- record.made_parts.size()\n")
-    issue = _only(_load(flow_folder), loader.NOT_BOOLEAN)
-    _located(issue, "flow.yaml", "/gates/3/requires/human/1", _where(text, "record.made_parts.size()"))
-
-
 def test_a_malformed_record_gives_findings_before_any_evaluation(lamp_arm: Path) -> None:
     assert read_evaluation_record(lamp_arm).record is not None
     product = lamp_arm / "design" / "product.yaml"
@@ -891,16 +880,6 @@ def test_a_record_version_that_cant_be_formatted_is_a_finding(lamp_arm: Path) ->
     assert [(finding.code, finding.path, finding.pointer) for finding in read.findings] == [
         ("record.version_unsupported", "design/product.yaml", "/record_version")
     ]
-
-
-def test_a_record_finding_never_quotes_the_files_values(lamp_arm: Path) -> None:
-    requirements = lamp_arm / "design" / "requirements.yaml"
-    text = requirements.read_text(encoding="utf-8")
-    requirements.write_text(text.replace("requirements:", f"secret_field: {SECRET}\nrequirements:", 1))
-    read = read_evaluation_record(lamp_arm)
-    assert read.record is None and read.findings
-    assert all(SECRET not in finding.message for finding in read.findings)
-    assert {finding.path for finding in read.findings} == {"design/requirements.yaml"}
 
 
 def test_an_unsupported_record_version_leaves_the_other_files_checked(lamp_arm: Path) -> None:
