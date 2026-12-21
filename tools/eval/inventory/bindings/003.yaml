@@ -1116,7 +1116,7 @@
     requirement: A tool that this spec owns MUST report to the chain
       each input file it read and each provider it called. A tool
       that seals MUST hash the bytes of every input (FR-009).
-  bound_sha256: f3109ea20ad9ea9a3973a3831e5f1e66cdcbb3d9e07868e18b4ffd8280d525e2
+  bound_sha256: d2f61774961ee939263cab6cbbea2698fc6a3cfdd54b60022dd76928211e3009
 
 - id: S003-FR-052
   kind: simple

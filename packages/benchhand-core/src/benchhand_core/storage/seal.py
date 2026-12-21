@@ -166,7 +166,8 @@ outputs of step 5 and `build.json`, and each staged result's manifest and every 
 (`CarryJudgement.reads`). So a staged build or result the cleanup removes later was reported while it stood, and a
 file read twice is reported with the bytes of each read. Not reported, per spec 003 FR-051's scope note: the final
 snapshot recheck of step 7 and the label-claim and version-manifest reads that only decide a refusal or a build's
-eligibility; and, not yet stamped, the `build.json` of the other staged builds and the `staged_results` rows."""
+eligibility; and, not yet stamped, the `build.json` of the other staged builds, the managed files' bytes read to
+choose which to restore, and the `staged_results` rows."""
 
 
 def _no_report(_reads: Mapping[str, str]) -> None:

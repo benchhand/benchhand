@@ -13,9 +13,8 @@ flag (lead ruling on bhn-ma9cz). Any other write tool with no F8 seed fails.
 
 ``version.seal`` is the exception: the chain's policy step refuses it on every ordering until spec 001's stage check
 ships (bhn-ibwg), so its body never runs and none of F8's seal cases can observe a seal. One smoke test pins that
-refusal; the seal's own scripted orderings, on a sealable seed (an eligible staged build at stage ``layout``), are
-strict xfails naming the bead, with the result they must give once the check ships, and its random and two-session
-cells skip naming it.
+refusal and that the editor's save stays whole; the seal's own orderings are tracked in bhn-ibwg, and its scripted,
+random and two-session cells skip naming it.
 
 ``recheck.stamp`` runs on a stampable seed: the record tests' sealed project, the template record staged at
 intent with v1 built and its gate decision approved (``recheck_support.make_sealed_project``), so every ordering
@@ -31,6 +30,7 @@ import subprocess
 import threading
 import time
 from collections.abc import Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -114,8 +114,8 @@ SEAL_BLOCKED = {
         "ships, so the call never reaches the seal (bhn-ibwg)"
     ),
 }
-"""The write tools whose random-interleaving and two-session cells skip, with why. Their scripted orderings are
-strict xfails, and each is skipped by name, never dropped."""
+"""The write tools whose scripted, random-interleaving and two-session cells skip, with why. Each is skipped by
+name, never dropped."""
 
 
 def sealed_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
@@ -179,8 +179,7 @@ its conflict finding when the snapshot moved under it. A new decision reads no r
 of another one never conflicts with it: the decision is written, and the save stays whole. The seal, run on the
 sealable seed once the stage check lets it, publishes the version or reports ``version.record_changed`` first,
 whatever the ordering, and the editor's save stays whole. Today the chain's policy step refuses it
-(``chain.policy.stage_unknown``), so those expectations are the strict xfails below, and one smoke test pins the
-refusal."""
+(``chain.policy.stage_unknown``), so those expectations don't run (bhn-ibwg), and one smoke test pins the refusal."""
 WRITTEN = {
     "record.write_decision": [
         ".benchhand/record-txn/generation",
@@ -277,23 +276,26 @@ def test_the_seal_is_refused_by_the_policy_step_until_the_stage_check_ships(
     debug_worker: DebugWorker, f08_offered: list[str], seal_copies: ProjectCopies
 ) -> None:
     """A policy smoke test, not seal coverage: the refusal is the policy step's, before the seal's body, so no ordering
-    of an editor's save can reach the seal. When bhn-ibwg ships, this test and the xfails below change together."""
-    seed = require_seed("version.seal", f08_offered)
-    seal_copies.reset()
-
-    _, envelope = debug_worker.call_envelope(
-        seal_copies.work, seed.tool, json.dumps(seed.arguments), declared_limit(seed.tool, None).seconds
+    of an editor's save can reach the seal. The save made before the call stays whole. When bhn-ibwg ships, this test
+    changes with the seal's ordering cases."""
+    seed = replace(
+        require_seed("version.seal", f08_offered),
+        intended={ordering: sealed_refusal for ordering in Ordering},
     )
+    cell = edit_cell("F8/version.seal/policy", seed, debug_worker, seal_copies)
 
-    assert envelope is not None
-    assert (envelope["status"], finding_codes(envelope)) == ("refused", [STAGE_UNKNOWN])
-    assert sealed_refusal(None, envelope) is None
+    example = cell.run_example({"ordering": Ordering.before.value}, 1)
+
+    assert example.judged.failure is None, example.judged.detail
+    assert example.envelope is not None
+    assert (example.envelope["status"], finding_codes(example.envelope)) == ("refused", [STAGE_UNKNOWN])
+    assert example.final == (seal_copies.seed / seed.save_path).read_bytes() + EDITED.encode()
 
 
 def test_the_sealable_seed_s_staged_build_is_eligible_and_a_save_before_the_seal_is_a_record_change(
     seal_copies: ProjectCopies,
 ) -> None:
-    """The seed is a project the seal can publish, so the xfails below fail on the stage check alone: the service,
+    """The seed is a project the seal can publish, so only the stage check keeps it from publishing: the service,
     called with no stage check in front, publishes ``v1`` from the seed, and the editor's save of a record file
     first makes it report ``version.record_changed``."""
     layout = ProjectLayout(seal_copies.work.resolve())
@@ -309,29 +311,6 @@ def test_the_sealable_seed_s_staged_build_is_eligible_and_a_save_before_the_seal
     published = seal.seal(ProjectLayout(seal_copies.work.resolve()))
     assert isinstance(published, SealOutcome), published
     assert published.version == "v1"
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="bhn-ibwg: spec 001's stage check isn't shipped, so the policy step refuses the seal "
-    "(chain.policy.stage_unknown) before its body runs and no seal ordering is observed",
-)
-@pytest.mark.parametrize("ordering", SCRIPTED)
-def test_a_seal_with_an_editor_save_at_any_ordering_publishes_or_reports_the_record_change(
-    ordering: Ordering, debug_worker: DebugWorker, f08_offered: list[str], seal_copies: ProjectCopies
-) -> None:
-    """The seal's F8 cases (spec 017 US6 scenario 2), on the sealable seed: an eligible staged build of the record at
-    stage ``layout``. Whatever the ordering, the call publishes ``v1`` or gives ``version.record_changed`` first, the
-    editor's save stays whole, and a refusal or error leaves no other trace."""
-    seed = require_seed("version.seal", f08_offered)
-    cell = edit_cell(f"F8/version.seal/{ordering}", seed, debug_worker, seal_copies)
-
-    example = cell.run_example({"ordering": ordering.value}, 1)
-
-    assert example.judged.failure is None, example.judged.detail
-    assert example.envelope is not None
-    assert example.envelope["status"] in ("ok", "error"), example.envelope
-    assert example.final == (seal_copies.seed / seed.save_path).read_bytes() + EDITED.encode()
 
 
 DECISION = "design/decisions/DR-002-rebaseline-part-mass-targets-from-f3-references.md"
