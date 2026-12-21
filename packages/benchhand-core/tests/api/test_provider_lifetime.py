@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -386,10 +387,14 @@ def test_the_provider_family_is_gone_soon_after_terminate_or_close_returns(
     provider, family = hung(tmp_path, pids, providers, grace_seconds=0.3)
     with provider:
         SUPERVISOR_STATES[state](family)
-        started = time.monotonic()
-        getattr(provider, ending)()
-        assert not running(family.supervisor), "the supervisor was not reaped"
-        assert_group_gone(family.group, started)
+
+        def ended_and_gone() -> None:
+            started = time.monotonic()
+            getattr(provider, ending)()
+            assert not running(family.supervisor), "the supervisor was not reaped"
+            assert_group_gone(family.group, started)
+
+        returns_within_the_watchdog(ended_and_gone)
         assert not running(family.provider) and not running(family.child)
 
 
@@ -412,8 +417,23 @@ def test_wait_takes_a_timeout_and_gives_up_at_it(
     provider, _ = hung(tmp_path, pids, providers, grace_seconds=0.3)
     with pytest.raises(TypeError):
         provider.wait()  # type: ignore[call-arg]
-    with pytest.raises(subprocess.TimeoutExpired):
+    with pytest.raises(subprocess.TimeoutExpired) as raised:
         provider.wait(0.05)
+    assert raised.value.timeout == 0.05  # the caller's budget, not a longer one
+
+
+class VirtualSupervisorWait:
+    """The clock and the wait for the supervisor's report of `job_process`, with no wall time: a wait that finds
+    nothing takes the whole of its timeout on the virtual clock."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def select(
+        self, _reading: object, _writing: object, _failing: object, timeout: float
+    ) -> tuple[list[int], list[int], list[int]]:
+        self.now += timeout
+        return [], [], []
 
 
 def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
@@ -423,9 +443,13 @@ def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
     silent.write_text("import time\ntime.sleep(600)\n")
     monkeypatch.setattr(job_process, "SUPERVISOR_SCRIPT", silent)
     monkeypatch.setattr(job_process, "START_SECONDS", 0.1)
+    virtual = VirtualSupervisorWait()
+    monkeypatch.setattr(job_process, "time", SimpleNamespace(monotonic=lambda: virtual.now))
+    monkeypatch.setattr(job_process, "select", SimpleNamespace(select=virtual.select))
     before = sorted(os.listdir("/dev/fd"))
     with pytest.raises(TimeoutError, match=r"within 0\.1 s"):
-        returns_within_the_watchdog(lambda: ProviderProcess(python("pass"), project_root=tmp_path))
+        ProviderProcess(python("pass"), project_root=tmp_path)
+    assert virtual.now == pytest.approx(0.1)  # it gave up when its start timer ran out, not later
     assert sorted(os.listdir("/dev/fd")) == before
 
 
