@@ -354,7 +354,7 @@ def test_a_relay_sent_sigterm_still_reads_the_server_s_stderr_to_its_end(tmp_pat
     received = tmp_path / "received"
     server = tmp_path / "server.py"
     server.write_text(
-        f"import sys, time\nsys.stdin.readline()\nopen({str(received)!r}, 'w').close()\n"
+        f"import sys, time\nif b'ping' in sys.stdin.buffer.readline():\n    open({str(received)!r}, 'w').close()\n"
         "sys.stdin.read()\ntime.sleep(0.3)\n"
         "sys.stderr.write('Traceback (most recent call last):\\n  boom\\n')\n",
         encoding="utf-8",
@@ -379,6 +379,7 @@ def test_a_relay_sent_sigterm_still_reads_the_server_s_stderr_to_its_end(tmp_pat
     finally:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(relay.pid, signal.SIGKILL)
+        relay.wait(10)
 
     assert code == 0
     assert [entry["kind"] for entry in read_log(paths.log)] == ["relay_start", "crash", "relay_end"]
