@@ -28,7 +28,6 @@ from capability_catalogue.render import render_page
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
 BASE = "https://benchhand.github.io/benchhand/contracts/"
-PREVIEW_LINE = "docs/design-plan.md:377"
 """The plan's preview-hosting line: `preview.serve(kind, target)`, then `preview.stop` and `preview.list`."""
 
 
@@ -164,13 +163,6 @@ def test_a_contract_source_cited_by_heading_anchor_is_named_in_that_section() ->
     assert [p for p in _problems(data) if TRANSITION in p] == []
 
 
-def test_a_line_pointer_is_not_read_for_the_name_of_the_tool_it_sources() -> None:
-    """A line number goes stale when the cited file gains a line, so only an anchor is read for the name."""
-    data = _catalogue()
-    data["tools"][1]["source"].update(ref="docs/design-plan.md:9")
-    assert [p for p in _problems(data) if "docs/design-plan.md:9" in p] == []
-
-
 @pytest.mark.parametrize(
     ("ref", "message"),
     [
@@ -251,10 +243,6 @@ def test_a_name_that_does_not_resolve_is_reported(change: Any, message: str) -> 
 @pytest.mark.parametrize(
     ("change", "message"),
     [
-        (
-            lambda d: d["capabilities"][0].update(evidence=["docs/design-plan.md:99999"]),
-            "docs/design-plan.md has",
-        ),
         (lambda d: d["capabilities"][0].update(evidence=["docs/nowhere.md"]), "no file docs/nowhere.md"),
         (lambda d: d["capabilities"][0].update(evidence=["../outside.md"]), "stays inside the repository"),
         (
@@ -416,7 +404,7 @@ def test_a_retired_gate_or_envelope_value_is_a_schema_violation(
     [
         (
             lambda d: d["capabilities"][1]["source"].update(ref="docs/design-plan.md"),
-            "capability build is planned, and its source docs/design-plan.md needs a path:LINE",
+            "capability build is planned, and its source docs/design-plan.md needs a path:LINE or a path#anchor",
         ),
         (
             lambda d: d["prototype_commands"][0].update(replaced_without_tool="internal", note="x"),
@@ -837,7 +825,8 @@ def test_the_committed_catalogue_lists_version_verify_with_its_contract() -> Non
         "version/verify.schema.json",
         "version/verify.schema.json#/$defs/VersionVerifyPayload",
     )
-    assert tool["source"] == {"kind": "contract", "ref": "contracts/version/verify.tsp:17"}
+    assert tool["source"]["kind"] == "contract"
+    assert tool["source"]["ref"].startswith("contracts/version/verify.tsp")
 
 
 def test_the_committed_catalogue_carries_the_values_spec_011_gives_it() -> None:

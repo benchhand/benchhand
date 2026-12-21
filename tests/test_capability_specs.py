@@ -503,9 +503,6 @@ def test_an_id_that_doesnt_exist_is_a_problem(
 @pytest.mark.parametrize(
     ("pointer", "problem"),
     [
-        ("docs/plan.md:6", "docs/plan.md:6: docs/plan.md has 5 lines"),
-        ("docs/plan.md:4-9", "docs/plan.md:4-9: docs/plan.md has 5 lines"),
-        ("docs/plan.md:0", "docs/plan.md has 5 lines"),
         ("docs/missing.md:1", "no file docs/missing.md"),
         ("../outside.md:1", "a pointer stays inside the repository"),
         ("/abs/plan.md:3", "a pointer is a path relative to the repository"),
@@ -849,10 +846,10 @@ def test_a_bad_pointer_next_to_a_good_source_is_still_a_problem(repo: Repo) -> N
 
 
 def test_a_pointer_that_doesnt_resolve_is_no_source(repo: Repo) -> None:
-    repo.bodies["decisions"][2] = "- **REQ-1.** A decision is written, as `docs/plan.md:9` says."
+    repo.bodies["decisions"][2] = "- **REQ-1.** A decision is written, as `docs/gone.md:9` says."
     problems = "\n".join(repo.check())
     assert "REQ-1 cites no source" in problems
-    assert "docs/plan.md:9: docs/plan.md has 5 lines" in problems
+    assert "docs/gone.md:9: no file docs/gone.md" in problems
 
 
 def test_a_front_matter_key_given_twice_is_a_problem_that_names_its_line(repo: Repo) -> None:

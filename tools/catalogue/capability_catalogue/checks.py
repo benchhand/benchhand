@@ -129,12 +129,15 @@ def _tool_reasons(catalogue: Catalogue) -> Iterator[str]:
 
 
 def _planned_sources(catalogue: Catalogue) -> Iterator[str]:
-    """A planned capability cites the line of the requirement or phase that plans it."""
+    """A planned capability cites the requirement or phase that plans it, by path:LINE or path#anchor."""
     for item in catalogue.capabilities:
         if item["status"] == "planned":
             found = _LINE.match(item["source"]["ref"])
-            if not found or found["line"] is None:
-                yield f"capability {item['id']} is planned, and its source {item['source']['ref']} needs a path:LINE"
+            if not found or found["line"] is None and found["anchor"] is None:
+                yield (
+                    f"capability {item['id']} is planned, and its source {item['source']['ref']} "
+                    "needs a path:LINE or a path#anchor"
+                )
 
 
 def _replaced_without_tool(catalogue: Catalogue) -> Iterator[str]:
@@ -254,7 +257,8 @@ def _item_pointers(item: dict[str, Any]) -> Iterable[str]:
 
 
 def pointer_problem(repo_root: Path, pointer: str) -> str | None:
-    """Why ``pointer`` (a path, path:LINE or path#anchor) doesn't resolve, or None when it does."""
+    """Why ``pointer`` (a path, path:LINE or path#anchor) doesn't resolve, or None when it does. The file and an
+    anchor's heading must exist; a line number is not checked against the file's length."""
     found = _LINE.match(pointer)
     if not found:
         return f"{pointer} is not a path, path:LINE or path#anchor"
@@ -263,10 +267,6 @@ def pointer_problem(repo_root: Path, pointer: str) -> str | None:
         return f"{pointer}: a pointer stays inside the repository"
     if not target.is_file():
         return f"{pointer}: no file {found['path']}"
-    if found["line"] is not None:
-        count = len(target.read_text(encoding="utf-8").splitlines())
-        if not 1 <= int(found["line"]) <= count:
-            return f"{pointer}: {found['path']} has {count} lines"
     if found["anchor"] is not None and heading_section(target, found["anchor"]) is None:
         return f"{pointer}: {found['path']} has no heading with the anchor #{found['anchor']}"
     return None
@@ -283,7 +283,7 @@ def heading_section(path: Path, anchor: str) -> list[str] | None:
 
 def _named_sources(catalogue: Catalogue, repo_root: Path) -> Iterator[str]:
     """A tool or command whose source points into the repository by heading anchor is named in that section. A line
-    pointer is only checked to be a line of its file: a line number goes stale when the file gains a line."""
+    pointer is not read: a line number goes stale when the file gains a line."""
     for kind, items, named in (
         ("tool", catalogue.tools, tool_named),
         ("CLI command", catalogue.cli, cli_named),

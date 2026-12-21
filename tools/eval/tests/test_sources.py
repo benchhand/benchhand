@@ -296,6 +296,15 @@ def test_sources_check_fails_after_one_fr_bullet_of_a_spec_is_edited(tmp_path: P
         run_inventory(tmp_path, check=True)
 
 
+def test_sources_check_passes_after_a_blank_line_moves_every_item_of_a_spec(tmp_path: Path) -> None:
+    shutil.copytree(REPO_ROOT / "specs", tmp_path / "specs")
+    for name in ("docs", "reference", "tools"):
+        (tmp_path / name).symlink_to(REPO_ROOT / name)
+    spec = next((tmp_path / "specs").glob("013-*/spec.md"))
+    spec.write_text("\n" + spec.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "is current" in run_inventory(tmp_path, check=True)
+
+
 def test_sources_skill_items_are_one_per_test_module_plus_two_gap_items() -> None:
     skills = [i for i in committed()["items"] if i["source"]["kind"] == "skill"]
     modules = sorted((REPO_ROOT / "reference/skills").glob("*/tests/test_*.py"))
