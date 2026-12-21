@@ -83,7 +83,7 @@ def three_parts(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     and no full check yet."""
     _cut(lamp_arm)
     _provisional_layout(lamp_arm)
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     return lamp_arm
 
 
@@ -91,8 +91,8 @@ def three_parts(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def three_parts_full(lamp_arm: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """As `three_parts`, but v1 lists its full check as carried, so the one `_held_detail` seals is credited."""
     _cut(lamp_arm)
-    _provisional_layout(lamp_arm, ("assembly", "full"))
-    _derived_checks(monkeypatch, ["assembly"])
+    _provisional_layout(lamp_arm, ("validate", "full"))
+    _derived_checks(monkeypatch, ["validate"])
     return lamp_arm
 
 
@@ -211,8 +211,8 @@ def _held_detail(root: Path, flow: LoadedFlow) -> TransitionState:
     it: a refusal puts its question first. v2 lists both its checks as carried."""
     _decide(root, 14, "parts", "provisional", transition={"from": "parts", "to": "detail"})
     _bundle(root, "v1", "full", _packet(_record(root), "pass"), _manifest_sha256(root, "v1"))
-    sha = build(root, "v2", carried=("assembly", "full"))
-    _bundle(root, "v2", "assembly", _packet(_record(root), "pass"), sha)
+    sha = build(root, "v2", carried=("validate", "full"))
+    _bundle(root, "v2", "validate", _packet(_record(root), "pass"), sha, check="validate")
     _decide(
         root,
         15,
@@ -313,7 +313,7 @@ def test_the_variant_gate_concerns_each_concept_variant_its_version_holds(
     _cut(lamp_arm)
     _assess(lamp_arm)
     _provisional_layout(lamp_arm)
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     gates = derived_gates_for(_read(lamp_arm, intent_flow), "v1")
     assert {gate.id: gate.items for gate in gates}["variant"] == (
         RecordItem("concept_variant", "printed"),
