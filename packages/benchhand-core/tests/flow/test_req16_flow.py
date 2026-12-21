@@ -331,7 +331,7 @@ def test_every_human_gate_approval_of_the_run_carries_its_scope(run: Run) -> Non
     assert [d.approval.manifest_sha256 for d in approvals if d.approval] == [
         None,
         None,
-    ]  # FR-043: no manifest digest
+    ]  # FR-027: the optional manifest digest is spec 005's, so both approvals leave it unset
 
 
 def test_the_release_decision_carries_its_digest_and_scope_and_no_transition(
