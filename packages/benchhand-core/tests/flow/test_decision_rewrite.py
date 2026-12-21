@@ -281,9 +281,6 @@ def crashed_retitle(root: Path, name: str) -> None:
     crash_child(root, _CRASHER, {"crash": name, "title": RETITLE})
 
 
-NONE_OF_IT, ALL_OF_IT = "none", "all"
-
-
 def record_tree(root: Path) -> dict[str, bytes]:
     """`tree` without the staging copies (`.<name>.<token>.tmp`) a writer killed between its staging and its link
     leaves beside a target; no reader of the record reads one."""
@@ -294,42 +291,18 @@ def record_tree(root: Path) -> dict[str, bytes]:
     }
 
 
-RETITLE_CRASH_POINTS = {
-    "journal-named": ("journal", NONE_OF_IT),
-    "new-name-linked": (SHOULDER, NONE_OF_IT),
-    "old-name-removed": (PINS, NONE_OF_IT),
-    "citing-decision-replaced": (Path(CITING).name, NONE_OF_IT),
-    "index-replaced": ("index.md", NONE_OF_IT),
-    "linked-note-replaced": ("part.yaml", NONE_OF_IT),
-    "generation-bumped": ("generation", NONE_OF_IT),
-    "journal-renamed-away": (store._DISCARD_PREFIX, ALL_OF_IT),
-}
-
-
-@pytest.mark.parametrize("point", RETITLE_CRASH_POINTS.values(), ids=RETITLE_CRASH_POINTS.keys())
-def test_a_retitle_interrupted_after_staging_and_recovered_gives_all_of_it_or_none(
-    cited: Path, point: tuple[str, str]
-) -> None:
-    """A retitle killed at one step of its record transaction, then recovered by the next write session: the file
-    names, the links and the index match, with the whole retitle or none of it."""
-    name, expected = point
+def test_a_retitle_killed_before_its_commit_and_recovered_gives_none_of_it(cited: Path) -> None:
+    """A retitle killed once the linked part note is published, then recovered by the next write session: every
+    file is as it was, and the record reads. The kill points between are in test_decision_index.py."""
     before = tree(cited)
 
-    crashed_retitle(cited, name)
+    crashed_retitle(cited, "part.yaml")
     with boundary(cited).write([]) as session:
         recovered = [finding.code for finding in session.state.records]
 
     assert not (cited / store.TXN_JOURNAL).exists()
-    after = record_tree(cited)
-    if expected == NONE_OF_IT:
-        assert recovered == ["record.transaction_recovered"]
-        assert after == before
-    else:
-        assert recovered == []
-        assert f"{DECISIONS}/{PINS}" not in after and f"{DECISIONS}/{SHOULDER}" in after
-        assert f"[DR-003]({SHOULDER})" in after[INDEX].decode()
-        assert f"]({SHOULDER}#context)" in after[CITING].decode()
-        assert f"../../decisions/{SHOULDER})" in after[NOTE].decode()
+    assert recovered == ["record.transaction_recovered"]
+    assert record_tree(cited) == before
     assert store.read_record(cited).errors == []
 
 
