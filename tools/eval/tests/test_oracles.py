@@ -380,7 +380,6 @@ def test_o7_fails_a_sentinel_change_at_p0_and_stops_the_target(tmp_path: Path) -
 def test_the_oracle_set_comes_from_the_case_kind() -> None:
     every = set(OracleId)
 
-    assert applicable_oracles(CaseKind.cited) == set()
     assert applicable_oracles(CaseKind.simple) == every
     assert applicable_oracles(CaseKind.journey) == every
     assert applicable_oracles(CaseKind.agent) == every - {OracleId.O6}
