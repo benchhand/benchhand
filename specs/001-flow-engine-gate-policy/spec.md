@@ -552,6 +552,7 @@ opts in. The migration never backfills consent.
   - Develop and verify: the iterations, the coverage, and "your decisions on this version";
   - Issue a revision: the packets and their entry criteria;
   - Make and test: the trials.
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* A packet at the prototype's record_version is no longer upgraded in memory: the reader refuses it as `packet.unupgradable`, so the phrase "upgraded in memory when it is the prototype's" no longer holds, and such a packet is never in the view. Prototype-sealed snapshots are refused too (`evidence.prototype_sealed`; spec 012, FR-024, amended the same day).
 
   The engine MUST give each view's data from one server-side assessment, so the page and the agent read the same blockers. The page MUST ask nothing. (Source: memo, "Recommendation" and "Accepted findings"; owner notes on `bhn-db47`.)
 

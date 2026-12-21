@@ -2,6 +2,8 @@
 
 Status: the list of changes the migrate service's dry run reports; its apply is deprecated ([Dry run and apply](#dry-run-and-apply)). Schemas: [`contracts/record/`](../../contracts/record/). Decisions: [ADR-0012](../adr/0012-python-host-rewrite.md), [ADR-0017](../adr/0017-contracts.md).
 
+**Amended 2026-12-21 (owner, bead bhn-g4zs0): the command and the flag are removed, the code is kept.** `benchhand record migrate` and the `record-migration` flag are gone from the CLI, the shipped flags and `docs/cli.md`. The evidence reader no longer upgrades a prototype snapshot or packet in memory: a version sealed at record_version 1 or 2 is refused with `evidence.prototype_sealed` (an approval on it then names `approval.evidence_unavailable`), and a carried packet of that form with `packet.unupgradable`. `benchhand_core.record.migrate`, with its rules and `migrate.sealed`, stays importable and runs through the Python API, but no command, tool or read path reaches it, so the text below describes code kept for a later use, not a surface. The owner: "delete the command, but keep its code without exposing it to users as we may want to use it in the future", and "we don't have any prototypes".
+
 **Not offered at the first release.** Prototype record v2 exists only inside the benchhand repositories, so the owner decided on 2026-11-27 that the first release offers no migration. The code stays, behind the feature flag `record-migration`, which is off by default:
 
 - With the flag off, `benchhand record migrate` reads nothing. It prints the finding `feature.disabled` and exits 1. Its help marks it experimental.

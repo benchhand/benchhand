@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
@@ -34,10 +33,8 @@ from benchhand_core.middleware.findings import CHAIN_RESERVE_BYTES
 from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.record.finding import Finding
 from benchhand_core.tools import wiring
-from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
 from pydantic_core import to_json
-from typer.testing import CliRunner
 
 MakeEdge = Callable[..., Edge]
 
@@ -172,7 +169,6 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
     assert [path for path, _ in leaves] == [
         "version",
         "doctor",
-        "record migrate",
         "config list",
         "config get",
         "config set",
@@ -468,37 +464,6 @@ def test_a_bad_limit_never_echoes_its_raw_value_on_stderr(
         assert raw not in err
         assert f"{BYTES}={raw}" not in err
     assert probe.runs == []
-
-
-def test_record_migrate_validates_its_copy_with_the_run_limits(
-    tmp_path: Path, make_edge: MakeEdge, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """``--limit assembly.max_depth=1`` reaches the copy validation of ``record migrate``: a two-level assembly is
-    refused with ``assembly.too_large``, and accepted with the default."""
-    shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
-    assembly = tmp_path / "hw" / "assembly.yaml"
-    assembly.write_text(
-        assembly.read_text(encoding="utf-8").replace(
-            "  - id: arm_sub\n", "  - id: arm_sub\n    parent: base_sub\n"
-        ),
-        encoding="utf-8",
-    )
-    monkeypatch.chdir(tmp_path)
-    provider = InMemoryProvider({"record-migration": InMemoryFlag("on", {"on": True, "off": False})})
-
-    def invoke(args: list[str]) -> tuple[int, str]:
-        edge = make_edge(args, provider=lambda: provider)
-        result = CliRunner().invoke(real_app, args, obj=edge)
-        return result.exit_code, result.output
-
-    code, output = invoke(["record", "migrate", "hw"])
-    assert "assembly.too_large" not in output, output
-    assert code == 0, output
-
-    code, output = invoke(["record", "migrate", "hw", "--limit", "assembly.max_depth=1"])
-    assert code == 1, output
-    assert "error assembly.too_large" in output
-    assert "past the limit of 1 (assembly.max_depth)" in output
 
 
 # ``benchhand config list|get|set`` (spec 009, FR-054, FR-055, FR-058, FR-075; bead bhn-4fhw)

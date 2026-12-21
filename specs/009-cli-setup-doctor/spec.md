@@ -342,6 +342,7 @@ install one whose name matches a core command.
   - `record migrate`, behind the `record-migration` flag;
   - each provider's declared subcommands;
   - the read-only subcommands of FR-049.
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` is removed from this list, and the `record-migration` flag from the shipped flags: the command is deleted and its code kept unexposed (`benchhand_core.record.migrate`). The name `record` stays reserved, so no provider mounts under it.
 
   This list settles the catalogue's open question `cli-command-list`. (Source: ADR-0001 and its amendment;
   design plan D1 and section 7; ADR-0020; the catalogue's `cli` list.) The owner kept `record migrate` on
@@ -352,6 +353,7 @@ install one whose name matches a core command.
   only the bundle of each list it compiles, where spec 002 places it. `config set` MAY write only a
   `benchhand.toml`. (Sources: ADR-0001, constitution I,
   spec 002 clarify 2026-11-28, spec 003 plan Q2, owner 009 Q6 and ADR-0024.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* `record migrate` no longer exists, so it is not among the commands that may write.
 - **FR-003**: `mcp [--http] [--project DIR]` MUST start the MCP server of spec 24. `serve [--project DIR]
   [--open]` MUST start the preview host of spec 38. `install --harness X [--user|--project DIR]` MUST write
   the host registration that spec 41 defines, and spec 41 declares its descriptor. For each of the three,
@@ -422,6 +424,7 @@ install one whose name matches a core command.
   no new apply work, no descriptor and no chain route. A future migration's apply copies `hw/` to `design/` and
   leaves `hw/` untouched; spec 46 owns that, with the migration's descriptor and access. (Source: owner,
   2026-11-27; owner 003-Q4; capability `record-migrate`; spec 011.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* Superseded: `record migrate` and the `record-migration` flag are removed rather than kept behind the flag. The migrate code stays importable and unexposed.
 
 **Doctor**
 
