@@ -148,7 +148,7 @@ def current_fingerprints(
 
 def ledger_entry(root: Path, manifest_sha: str, **fields: Any) -> dict[str, Any]:
     """A qualified pass of cad.readback@LMP-0001 on v1, citing design/docs/readback.txt, with every
-    fingerprint of its subject as it stands now."""
+    fingerprint of its subject as it stands now, unless `fingerprints` is given: then the record is not read."""
     report = root / "design" / "docs" / "readback.txt"
     report.parent.mkdir(parents=True, exist_ok=True)
     if not report.exists():
@@ -173,7 +173,9 @@ def ledger_entry(root: Path, manifest_sha: str, **fields: Any) -> dict[str, Any]
             },
         },
         "configuration": {"version": "v1", "manifest_sha256": manifest_sha, "rev": "X1"},
-        "fingerprints": current_fingerprints(root, subject),
+        "fingerprints": fields["fingerprints"]
+        if "fingerprints" in fields
+        else current_fingerprints(root, subject),
         "artifacts": [{"path": "design/docs/readback.txt", "sha256": sha256(report)}],
     }
     return {**entry, **fields}
@@ -665,8 +667,14 @@ def test_a_missing_shipped_catalog_is_stale_even_when_project_copies_match(
     shipped = shipped_copy(tmp_path)
     version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
-    entry = ledger_entry(lamp_arm, version_sha, id="EV-002", obligation=ROUTE, level="process_planned")
-    entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"], shipped=shipped)
+    entry = ledger_entry(
+        lamp_arm,
+        version_sha,
+        id="EV-002",
+        obligation=ROUTE,
+        level="process_planned",
+        fingerprints=current_fingerprints(lamp_arm, {"PN": "LMP-0001"}, shipped=shipped),
+    )
     write_ledger(lamp_arm, entry)
     assert statuses(run(lamp_arm, shipped=shipped))[ROUTE]["result"] == "pass"
     shutil.copytree(shipped, lamp_arm / "design/manufacturing/guidelines")
@@ -684,8 +692,14 @@ def test_a_shipped_catalog_shadowed_by_project_copies_keeps_the_evidence_current
     shipped = shipped_copy(tmp_path)
     version_sha = build(lamp_arm, shipped=shipped, carried=("process",))
     write_packet(lamp_arm, "process", packet(lamp_arm, {ROUTE: "pass"}), version_sha)
-    entry = ledger_entry(lamp_arm, version_sha, id="EV-002", obligation=ROUTE, level="process_planned")
-    entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"], shipped=shipped)
+    entry = ledger_entry(
+        lamp_arm,
+        version_sha,
+        id="EV-002",
+        obligation=ROUTE,
+        level="process_planned",
+        fingerprints=current_fingerprints(lamp_arm, {"PN": "LMP-0001"}, shipped=shipped),
+    )
     write_ledger(lamp_arm, entry)
     shutil.copytree(shipped, lamp_arm / "design/manufacturing/guidelines")
     result = run(lamp_arm, shipped=shipped)
@@ -2030,9 +2044,11 @@ def require_cad_valid(root: Path) -> str:
 
 
 def requirement_entry(root: Path, manifest_sha: str, subject: dict[str, Any]) -> dict[str, Any]:
-    entry = ledger_entry(root, manifest_sha, subject=subject, requirement="REQ-001")
+    fingerprints = current_fingerprints(root, subject)
+    entry = ledger_entry(
+        root, manifest_sha, subject=subject, requirement="REQ-001", fingerprints=fingerprints
+    )
     entry.pop("obligation")
-    entry["fingerprints"] = current_fingerprints(root, subject)
     return entry
 
 
@@ -2061,8 +2077,8 @@ def test_evidence_of_another_occurrence_or_region_credits_nothing(
     version_sha = build(root)
     [target] = [i for i in expected(root) if i.startswith("policy.cad_valid@")]
     for subject, result in ((asked, "pass"), (shown, "unknown")):
-        entry = ledger_entry(root, version_sha, obligation=target, subject=subject)
-        entry["fingerprints"] = current_fingerprints(root, subject)
+        fingerprints = current_fingerprints(root, subject)
+        entry = ledger_entry(root, version_sha, obligation=target, subject=subject, fingerprints=fingerprints)
         write_ledger(root, entry)
         found = run(root)
         assert statuses(found)[target]["result"] == result, subject
@@ -2103,8 +2119,8 @@ def test_policy_rows_at_two_occurrences_or_regions_are_two_obligations(
     root, _ = built
     version_sha = write_policy(root, first, second)
     assert {i for i in expected(root) if i.startswith("policy.cad_valid@")} == set(ids)
-    entry = ledger_entry(root, version_sha, obligation=ids[0], subject=first)
-    entry["fingerprints"] = current_fingerprints(root, first)
+    fingerprints = current_fingerprints(root, first)
+    entry = ledger_entry(root, version_sha, obligation=ids[0], subject=first, fingerprints=fingerprints)
     write_ledger(root, entry)
     found = statuses(run(root))
     assert found[ids[0]]["result"] == "pass"
@@ -2119,8 +2135,8 @@ def test_an_obligation_id_naming_two_checks_credits_neither(built: tuple[Path, s
     second = {"PN": "LMP-0001", "requirements": ["REQ-002"]}
     version_sha = write_policy(root, first, second)
     target = "policy.cad_valid@LMP-0001"
-    entry = ledger_entry(root, version_sha, obligation=target, subject=first)
-    entry["fingerprints"] = current_fingerprints(root, first)
+    fingerprints = current_fingerprints(root, first)
+    entry = ledger_entry(root, version_sha, obligation=target, subject=first, fingerprints=fingerprints)
     write_ledger(root, entry)
     result = run(root)
     colliding = [s for s in result["statuses"] if s["obligation"]["id"] == target]
@@ -2193,8 +2209,8 @@ def test_an_entry_at_another_level_credits_nothing(built: tuple[Path, str]) -> N
     prototype gap, evidence.py:932-951)."""
     root, version_sha = built
     subject = {"PN": "LMP-0001", "operation": "print"}
-    entry = ledger_entry(root, version_sha, obligation=TRIAL, subject=subject)
-    entry["fingerprints"] = current_fingerprints(root, subject)
+    fingerprints = current_fingerprints(root, subject)
+    entry = ledger_entry(root, version_sha, obligation=TRIAL, subject=subject, fingerprints=fingerprints)
     write_ledger(root, entry)
     result = run(root)
     assert statuses(result)[TRIAL]["result"] == "unknown"
@@ -2252,9 +2268,12 @@ def test_an_unrecognised_route_kind_stays_unknown(lamp_arm: Path, write_packet: 
     version_sha = build(lamp_arm, carried=("process",))
     coverage = "process.boring.coverage@LMP-0001/finish_holes"
     write_packet(lamp_arm, "process", packet(lamp_arm, {coverage: "pass"}), version_sha)
-    entry = ledger_entry(lamp_arm, version_sha, obligation=coverage, level="process_planned")
-    entry["subject"] = {"PN": "LMP-0001", "operation": "finish_holes"}
-    entry["fingerprints"] = current_fingerprints(lamp_arm, entry["subject"])
+    subject = {"PN": "LMP-0001", "operation": "finish_holes"}
+    fingerprints = current_fingerprints(lamp_arm, subject)
+    entry = ledger_entry(
+        lamp_arm, version_sha, obligation=coverage, level="process_planned", fingerprints=fingerprints
+    )
+    entry["subject"] = subject
     write_ledger(lamp_arm, entry)
     result = run(lamp_arm)
     assert statuses(result)[coverage]["result"] == "unknown"
@@ -2279,10 +2298,14 @@ def test_an_unrecognised_route_kind_is_neither_waived_nor_planned(lamp_arm: Path
         entry["subject"] = subject
     else:
         entry = ledger_entry(
-            lamp_arm, version_sha, obligation=coverage, level="process_planned", subject=subject
+            lamp_arm,
+            version_sha,
+            obligation=coverage,
+            level="process_planned",
+            subject=subject,
+            fingerprints=current_fingerprints(lamp_arm, subject),
         )
         entry["result"] = "planned"
-        entry["fingerprints"] = current_fingerprints(lamp_arm, subject)
     write_ledger(lamp_arm, entry)
     found = statuses(run(lamp_arm))[coverage]
     assert found["result"] == "unknown"

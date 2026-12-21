@@ -164,9 +164,11 @@ def add_part(root: Path, pn: str, made_of: Any, profile: str = "tst_printer", *c
     assembly(root, lambda data: data["subassemblies"][0]["parts"].append(pn))
 
 
-@pytest.fixture
-def tst(lamp_arm: Path) -> Path:
-    """The lamp arm with the TST printers, materials and parts."""
+@pytest.fixture(scope="module")
+def tst_template(migrated_trees: dict[str, Path], tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The lamp arm with the TST printers, materials and parts, built once for the module; tests take a copy."""
+    lamp_arm = tmp_path_factory.mktemp("tst") / "lamp-arm"
+    shutil.copytree(migrated_trees["lamp-arm"], lamp_arm / "design")
     document(
         lamp_arm,
         "manufacturing/capabilities.yaml",
@@ -192,6 +194,14 @@ def tst(lamp_arm: Path) -> Path:
     add_part(lamp_arm, PART_I, "mat_b", "tst_printer", component("body"))
     add_part(lamp_arm, PART_NB, NOT_APPLICABLE, "tst_printer", component("body", "mat_b"))
     return lamp_arm
+
+
+@pytest.fixture
+def tst(tst_template: Path, tmp_path: Path) -> Path:
+    """A copy of the lamp arm with the TST printers, materials and parts."""
+    root = tmp_path / "lamp-arm"
+    shutil.copytree(tst_template, root)
+    return root
 
 
 def current(root: Path, shipped: Path | None = None) -> Side:

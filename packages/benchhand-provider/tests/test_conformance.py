@@ -9,12 +9,14 @@ case that guards it, and every message the kit sends or judges comes from the sc
 from __future__ import annotations
 
 import ast
+import io
 import json
 import re
 import subprocess
 import sys
 import threading
 import time
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -38,6 +40,7 @@ RAW_OPTIONS = [
     "--inputs",
     str(FIXTURES / "raw-inputs.json"),
 ]
+RAW_INPUTS_ONLY = ["--inputs", str(FIXTURES / "raw-inputs.json")]
 FAULTY_OPTIONS = [
     "--manifest",
     str(FIXTURES / "faulty-provider.toml"),
@@ -76,9 +79,9 @@ def _published_invalid() -> set[tuple[str, int]]:
 
 
 def test_the_kit_exits_0_for_a_provider_written_without_the_runtime(
-    capsys: pytest.CaptureFixture[str],
+    full_run: tuple[int, str, Wire],
 ) -> None:
-    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
+    status, out, _ = full_run
     assert status == EXIT_PASSED == 0, out
     assert f"{len(CASES)} passed, 0 failed, 0 incomplete, 0 not applicable" in out
 
@@ -268,11 +271,18 @@ def test_conformant_behaviour_that_looks_like_a_fault_passes(
     ],
 )
 def test_conformant_behaviour_of_a_provider_on_stdio_passes(
-    capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, mode: str, case: str, note: str
 ) -> None:
-    status, out = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
+    # inputs without a manifest: the cases that need a declared hook must still run, not need the manifest
+    wire = _wire(monkeypatch)
+    status, out = _kit(capsys, RAW, mode, *RAW_INPUTS_ONLY, only=case)
     assert status == EXIT_PASSED, out
     assert note in out
+    # "1 valid" is printed whatever the mutations did, so read what reached the wire: each invalid example
+    # the case is for, among them the 6 of the declared `cli/run` hook.
+    reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
+    assert reached == _published_invalid_sent_by(case)
+    assert wire.origin_errors == []
 
 
 def test_a_slow_call_that_may_have_finished_on_its_own_leaves_cancel_examples_incomplete(
@@ -495,6 +505,7 @@ class Wire:
     def __init__(self) -> None:
         self.objects: list[Any] = []
         self.frames: list[tuple[bytes, Any]] = []
+        self.origin_errors: list[str] = []
 
     def resolve(self, raw: bytes) -> Any:
         end = raw.find(b"\n\r\n")
@@ -524,7 +535,9 @@ class Wire:
 
 
 def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
-    """Record every message the kit makes or encodes, and every frame it writes, checked as it goes."""
+    """Record every message the kit makes or encodes, and every frame it writes. A frame that can't be resolved
+    to a message, or isn't a copy of an example, is recorded in `origin_errors` with its raw bytes and still
+    forwarded, so the provider judges it as it would."""
     wire = Wire()
     tag, dumps, send_bytes = kit_messages._tag, framing.dumps, Session.send_bytes
 
@@ -538,9 +551,13 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
         return dumps(value)
 
     def written(self: Session, raw: bytes, **options: Any) -> None:
-        value = wire.resolve(raw)
-        if value is not None:
-            _check_origin(value)
+        value = None
+        try:
+            value = wire.resolve(raw)
+            if value is not None:
+                _check_origin(value)
+        except AssertionError as error:
+            wire.origin_errors.append(str(error))
         wire.frames.append((raw, value))
         send_bytes(self, raw, **options)
 
@@ -548,6 +565,19 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
     monkeypatch.setattr(framing, "dumps", encoded)
     monkeypatch.setattr(Session, "send_bytes", written)
     return wire
+
+
+@pytest.fixture(scope="module")
+def full_run() -> tuple[int, str, Wire]:
+    """One full run of the kit against the raw provider, with every message and frame recorded, shared by the
+    cases that judge its exit status and its wire: a run takes seconds (it waits out cancel graces)."""
+    buffer = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        wire = _wire(patch)
+        provider = [sys.executable, str(RAW)]
+        with redirect_stdout(buffer), redirect_stderr(buffer):
+            status = command.main(["conformance", *RAW_OPTIONS, *FAST, "--", *provider])
+    return status, buffer.getvalue(), wire
 
 
 def _published(definitions: tuple[str, ...]) -> set[tuple[str, int]]:
@@ -565,24 +595,26 @@ def _published_root_requests() -> set[tuple[str, int]]:
     }
 
 
+def _published_invalid_sent_by(case: str) -> set[tuple[str, int]]:
+    """The invalid examples the named examples case sends: its own messages, and for the hook case the 6 of
+    the declared ``cli/run`` hook's params and input."""
+    sent = {
+        "request-examples": ("Request",),
+        "initialize-examples": ("InitializeParams",),
+        "hook-examples": ("HookParamsBase", *CLI_RUN_OWN),
+        "cancel-examples": ("CancelParams", "Notification"),
+    }[case]
+    root = _published_root_requests() if case == "request-examples" else set()
+    return _published(sent) | root
+
+
 def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    full_run: tuple[int, str, Wire],
 ) -> None:
     """Read back off the wire, not from the kit's own list of what it sends: every invalid example of a
     host message, of the root schema's requests, and of the declared ``cli/run`` hook's own params and
     input."""
-    wire = _wire(monkeypatch)
-    kit = Kit(
-        [sys.executable, str(RAW)],
-        tmp_path,
-        provider_environment([]),
-        FAST_TIMERS,
-        inputs=json.loads((FIXTURES / "raw-inputs.json").read_text(encoding="utf-8")),
-    )
-    for name in ("request-examples", "initialize-examples", "hook-examples", "cancel-examples"):
-        (case,) = [c for c in CASES if c.name == name]
-        case.run(kit)
-    reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
+    reached = {(definition, index) for definition, kind, index in full_run[2].sources() if kind == "invalid"}
     expected = _published((*HOST_SENT, *CLI_RUN_OWN)) | _published_root_requests()
     assert reached == expected
     assert len(expected) == 27
@@ -616,12 +648,10 @@ def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_pa
         session.initialized()
 
 
-def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    wire = _wire(monkeypatch)
-    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
+def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(full_run: tuple[int, str, Wire]) -> None:
+    status, out, wire = full_run
     assert status == EXIT_PASSED, out
+    assert wire.origin_errors == []
     assert len(wire.frames) > 150
     raw_probes = [
         value for raw, value in wire.frames if value is None or not raw.startswith(b"Content-Length")
