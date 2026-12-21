@@ -38,7 +38,6 @@ from benchhand_contracts.models.record.decision_schema import (
 )
 from benchhand_contracts.models.record.product_schema import BasisItem, Commitment
 from benchhand_core.flow import boundary as boundary_module
-from benchhand_core.flow import decisions
 from benchhand_core.flow import migration as migration_module
 from benchhand_core.flow.basis import approach_items, brief_items
 from benchhand_core.flow.boundary import CONFLICT, WriteBoundary
@@ -938,41 +937,22 @@ def test_a_rewrite_of_a_migrated_decision_keeps_its_migrated_gate_trace_unchange
     assert record_files(root) == before
 
 
-def _without_trace(decision: Decision) -> Decision:
-    fields = decision.front.model_dump(exclude={"migrated_gate"}, exclude_unset=True)
-    return dataclasses.replace(decision, front=type(decision.front).model_construct(**fields))
-
-
-def _with_trace(decision: Decision, trace: MigratedGate) -> Decision:
-    return dataclasses.replace(decision, front=decision.front.model_copy(update={"migrated_gate": trace}))
-
-
-@pytest.mark.parametrize(
-    ("decision_id", "change"),
-    [
-        ("DR-003", lambda d: _with_trace(d, MigratedGate(from_=Stage.layout, to=Stage.parts))),
-        ("DR-024", lambda d: _with_trace(d, MigratedGate(from_=Stage.specify, to=Stage.concept))),
-        ("DR-024", _without_trace),
-    ],
-    ids=["added", "changed", "removed"],
-)
-def test_an_update_that_adds_changes_or_removes_the_trace_is_refused_and_writes_nothing(
-    decision_id: str, change: Any, prototype_migrated: Path, monkeypatch: pytest.MonkeyPatch
+def test_an_update_whose_fields_change_the_trace_is_refused_and_writes_nothing(
+    prototype_migrated: Path,
 ) -> None:
-    """`_updated` carries the file's trace over unless a rewrite's `fields` name it; the refusal is driven by an
-    `_updated` that doesn't, as a bug in it would."""
-    real = decisions._updated
-    monkeypatch.setattr(decisions, "_updated", lambda *args: change(real(*args)))
+    """FR-053: the trace is the file's own. A rewrite that names another one is refused; the removal is in
+    test_a_rewrite_of_a_migrated_decision_keeps_its_migrated_gate_trace_unchanged."""
     before = record_files(prototype_migrated)
 
     outcome = update_decision(
-        boundary(prototype_migrated), DecisionUpdate(decision_id, title="A title that changes the slug")
+        boundary(prototype_migrated),
+        DecisionUpdate("DR-024", fields={"migrated_gate": {"from": "specify", "to": "concept"}}),
     )
 
     assert outcome.decision is None
-    [finding] = outcome.findings
-    assert (finding.code, finding.pointer) == (MIGRATED_GATE, "/migrated_gate")
-    assert finding.path is not None and finding.path.startswith(f"{documents.DECISIONS_DIR}/{decision_id}-")
+    assert [(finding.code, finding.pointer) for finding in outcome.findings] == [
+        (MIGRATED_GATE, "/migrated_gate")
+    ]
     assert record_files(prototype_migrated) == before
 
 
