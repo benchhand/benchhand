@@ -25,7 +25,7 @@ from benchhand_contracts import violations
 
 PART_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/part.validate.js"
 
-PURCHASE_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json#/$defs/purchase"
+PURCHASE_ID = "https://benchhand.dev/contracts/record/part.schema.json#/$defs/purchase"
 UNKNOWN = {"status": "unknown", "reason": "not recorded in this fixture"}
 SOURCE = {
     "kind": "standard",
@@ -180,7 +180,7 @@ def test_the_standard_pattern_accepts_what_the_prototype_regex_accepts() -> None
 
 # make_buy: existing, existing.dimensions and purchased_class (spec 006 B1; FR-004, FR-037; prototype PR #333).
 
-PART_ID = "https://benchhand.github.io/benchhand/contracts/record/part.schema.json"
+PART_ID = "https://benchhand.dev/contracts/record/part.schema.json"
 USER_SOURCE = {"kind": "user", "reference": "Desk thickness the lamp clamps onto", "origin": "product owner"}
 RANGE = {"lower": 18, "upper": 40, "units": "mm"}
 

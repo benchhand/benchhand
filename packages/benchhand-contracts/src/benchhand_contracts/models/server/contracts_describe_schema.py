@@ -19,13 +19,10 @@ class DescribeInput(ContractModel):
         populate_by_name=True,
     )
     schema_id: Annotated[
-        str,
-        Field(
-            pattern="^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$"
-        ),
+        str, Field(pattern="^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$")
     ]
     """
-    A published schema's $id: https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json, with no fragment
+    A published schema's $id: https://benchhand.dev/contracts/<dir>/<name>.schema.json, with no fragment
     """
     field: Annotated[str | None, Field(pattern="^(/([^~/]|~[01])*)*$")] = None
     """
@@ -43,10 +40,7 @@ class DescribePayload(ContractModel):
         populate_by_name=True,
     )
     schema_id: Annotated[
-        str,
-        Field(
-            pattern="^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$"
-        ),
+        str, Field(pattern="^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$")
     ]
     """
     The schema described, as asked

@@ -348,7 +348,7 @@ def test_invalid_provider_name_fails_closed() -> None:
     assert report_of(Source("uv"), provider_names=["Bad Name"]).status is DoctorStatus.fail
 
 
-_DOCTOR_SCHEMA = "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json"
+_DOCTOR_SCHEMA = "https://benchhand.dev/contracts/env/doctor.schema.json"
 _ENV_ID = "provider.environment.kernel_cadquery"
 
 

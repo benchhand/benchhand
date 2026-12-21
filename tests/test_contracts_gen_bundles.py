@@ -40,7 +40,7 @@ needs_tsp = pytest.mark.skipif(
     reason="needs node and `pnpm install` in contracts/",
 )
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 # A directory no real contract uses, so it can never shadow one.
 TOOL_DIR = "generator-bundle-test"
 TOOL_REL = f"{TOOL_DIR}/widget.schema.json"

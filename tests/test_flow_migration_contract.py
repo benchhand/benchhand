@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 MIGRATION_ID = f"{BASE}/flow/migration.schema.json"
 RESULT_ID = f"{MIGRATION_ID}#/$defs/MigrationResult"
 SECTIONS = ("phase", "commitments", "states", "failed_versions", "expected_checks")

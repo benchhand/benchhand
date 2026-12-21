@@ -65,8 +65,8 @@ from benchhand_core.record.validate import validate
 from .conftest import REFERENCE_ROOT
 from .evidence.conftest import build, seal_check
 
-COMMON = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json"
-ASSEMBLY_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json"
+COMMON = "https://benchhand.dev/contracts/record/common.schema.json"
+ASSEMBLY_SCHEMA = "https://benchhand.dev/contracts/record/assembly.schema.json"
 ASSEMBLY_YAML = "design/assembly.yaml"
 TODAY = date(2026, 6, 1)
 

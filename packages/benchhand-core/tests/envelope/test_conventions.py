@@ -13,7 +13,7 @@ from benchhand_contracts import ContractRefusal, violations
 from benchhand_core.envelope.conventions import Bound, measurement_finding
 from benchhand_core.record.finding import Finding, Severity
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
 PART_FILE = "design/parts/LMP-0001/part.yaml"
 
 

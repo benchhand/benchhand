@@ -25,7 +25,7 @@ from benchhand_contracts import violations
 from benchhand_core.record import documents
 from benchhand_core.record.store import read_document
 
-FINDINGS_ID = "https://benchhand.github.io/benchhand/contracts/record/manufacturing-findings.schema.json"
+FINDINGS_ID = "https://benchhand.dev/contracts/record/manufacturing-findings.schema.json"
 REPO = Path(__file__).resolve().parents[1]
 FINDINGS_VALIDATOR = REPO / "ui/shared/contracts/record/manufacturing-findings.validate.js"
 SCHEMA = json.loads(

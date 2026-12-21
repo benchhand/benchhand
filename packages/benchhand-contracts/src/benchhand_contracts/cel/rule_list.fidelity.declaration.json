@@ -4,12 +4,12 @@
   "variables": [
     {
       "name": "stage",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/FidelityActivation/properties/stage"
     },
     {
       "name": "stage_order",
-      "schema": "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json",
+      "schema": "https://benchhand.dev/contracts/flow/activation.schema.json",
       "pointer": "/$defs/FidelityActivation/properties/stage_order"
     }
   ],

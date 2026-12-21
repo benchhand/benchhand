@@ -66,7 +66,7 @@ from typer.testing import CliRunner
 
 MakeEdge = Callable[..., Edge]
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 NO_ARGUMENTS_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoArguments"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 ENVELOPE_SCHEMA_ID = f"{CONTRACTS}envelope/envelope.schema.json"

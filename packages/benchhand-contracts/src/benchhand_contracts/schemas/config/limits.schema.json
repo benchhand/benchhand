@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json",
+  "$id": "https://benchhand.dev/contracts/config/limits.schema.json",
   "title": "benchhand limit list, provisional",
   "description": "Provisional: the limit list, the payload of config.list, config.get and config.set (spec 009, FR-075). limits holds one LimitReport per limit, sorted by name. get and set give the one limit they name",
   "x-status": "provisional",
-  "x-version": "0.3.1",
+  "x-version": "0.4.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

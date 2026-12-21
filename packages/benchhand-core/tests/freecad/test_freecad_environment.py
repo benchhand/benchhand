@@ -73,7 +73,7 @@ from .test_freecad_addons import (  # noqa: F401 - the fixtures are used by name
 from .test_freecad_lock import LINUX, make_wheel, stand_in, uv, wheels  # noqa: F401
 
 FASTCORE_TAG = "cp311-cp311-manylinux_2_17_x86_64"
-RECORD_ID = "https://benchhand.github.io/benchhand/contracts/provider/environment-record.schema.json"
+RECORD_ID = "https://benchhand.dev/contracts/provider/environment-record.schema.json"
 PINNED = b"a pinned file\n"
 PINNED_URL = "/files/data.bin"
 

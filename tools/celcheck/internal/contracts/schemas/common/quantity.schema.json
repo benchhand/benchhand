@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/common/quantity.schema.json",
+  "$id": "https://benchhand.dev/contracts/common/quantity.schema.json",
   "title": "benchhand quantity and unit table",
   "description": "The one quantity type of every benchhand contract: a value or a closed interval, in a unit of one closed list. Each unit has one dimension and an exact conversion to its dimension's canonical unit, which the x-units table of units gives. The record service adds the checks a schema cannot state: finite numbers, ordered intervals and unit dimensions",
-  "x-version": "1.0.0",
+  "x-version": "2.0.0",
   "examples": [
     {
       "value": 3,

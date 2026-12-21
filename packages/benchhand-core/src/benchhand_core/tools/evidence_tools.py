@@ -84,7 +84,7 @@ NO_VERSION = "evidence.no_version"
 VERSION_UNKNOWN = "evidence.version_unknown"
 DIGEST_UNAVAILABLE = "evidence.digest_unavailable"
 
-_SCHEMA = "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json"
+_SCHEMA = "https://benchhand.dev/contracts/validation/tools.schema.json"
 _NO_PROJECT = "the call names no project, so there is no sealed version to read"
 _NO_VERSION = "the project has no sealed version, so there is no evidence to assess"
 _UNKNOWN = "no sealed version has this label"

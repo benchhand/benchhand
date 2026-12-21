@@ -62,7 +62,7 @@ needs_node = pytest.mark.skipif(not NODE_READY, reason="needs node and `pnpm ins
 # A directory no real contract uses, so the copied contracts tree can never already have it.
 SYNTHETIC_DIR = "generator-test"
 SYNTHETIC_PACKAGE = "generator_test"  # datamodel-codegen's module name for SYNTHETIC_DIR
-NEW_ID = f"https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget.schema.json"
+NEW_ID = f"https://benchhand.dev/contracts/{SYNTHETIC_DIR}/widget.schema.json"
 NEW_SOURCE = f"contracts/{SYNTHETIC_DIR}/widget.tsp"
 NEW_SCHEMA: dict[str, Any] = {
     "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -97,7 +97,7 @@ import "../provider/protocol.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget/")
+@baseUri("https://benchhand.dev/contracts/{SYNTHETIC_DIR}/widget/")
 namespace GeneratorTest.Widget;
 
 /** A widget. */
@@ -375,7 +375,7 @@ def test_the_compiler_lists_the_declarations_in_source_order(contracts_dir: Path
     # relative @id resolves against the namespace's @baseUri, as the emitter resolves it.
     extra = (
         "\nmodel Box<T> {\n  value: T;\n}\n\n"
-        '@id("https://benchhand.github.io/benchhand/contracts/generator-test/widget/renamed.json")\n'
+        '@id("https://benchhand.dev/contracts/generator-test/widget/renamed.json")\n'
         "model Original {\n  box: Box<string>;\n}\n\nscalar `then` extends string;\n"
         '\n@id("relative.json")\nscalar Relative extends string;\n'
     )
@@ -431,12 +431,12 @@ GADGET_TYPESPEC = f"""import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget/")
+@baseUri("https://benchhand.dev/contracts/{SYNTHETIC_DIR}/widget/")
 namespace GeneratorTest.Widget;
 
 /** Provisional: a gadget. */
 @summary("benchhand gadget, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/widget.schema.json")
+@id("https://benchhand.dev/contracts/{SYNTHETIC_DIR}/widget.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model Gadget {{
@@ -479,7 +479,7 @@ def test_a_generated_root_class_takes_the_typespec_name_and_the_schema_keeps_its
 
 def test_a_root_name_that_a_defs_class_would_also_take_is_refused(tmp_path: Path) -> None:
     schema = {
-        "$id": "https://benchhand.github.io/benchhand/contracts/demo/size.schema.json",
+        "$id": "https://benchhand.dev/contracts/demo/size.schema.json",
         "$defs": {"size_unit": {}},
     }
     with pytest.raises(ContractSourceError, match="SizeUnit would name the same class as \\$defs/size_unit"):
@@ -493,7 +493,7 @@ def test_a_root_class_the_generator_numbers_against_a_class_of_another_file_is_r
 ) -> None:
     # The case of record/decision's root named Decision: common's $defs/decision takes the class name Decision,
     # so datamodel-codegen numbers the oneOf root (Decision3). No local $defs name collides with it.
-    base = "https://benchhand.github.io/benchhand/contracts/demo"
+    base = "https://benchhand.dev/contracts/demo"
     common = {
         "$id": f"{base}/common.schema.json",
         "title": "DemoCommon",
@@ -519,7 +519,7 @@ def test_a_root_class_the_generator_numbers_against_a_class_of_another_file_is_r
 
 
 def _synthetic_schema(name: str, body: dict[str, Any]) -> dict[str, Any]:
-    base = f"https://benchhand.github.io/benchhand/contracts/{SYNTHETIC_DIR}/{name}.schema.json"
+    base = f"https://benchhand.dev/contracts/{SYNTHETIC_DIR}/{name}.schema.json"
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "$id": base,
@@ -830,7 +830,7 @@ console.log(JSON.stringify(results));
             assert not any(result["invalid"]), result
 
 
-CONTRACTS_BASE = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS_BASE = "https://benchhand.dev/contracts/"
 JOB_CONTRACT = f"{CONTRACTS_BASE}jobs/job.schema.json"
 
 

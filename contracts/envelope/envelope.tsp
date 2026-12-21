@@ -12,13 +12,13 @@ import "../tool/provenance.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/envelope/envelope/")
+@baseUri("https://benchhand.dev/contracts/envelope/envelope/")
 namespace Envelope.Envelope;
 
 /** Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes */
 @summary("benchhand MCP tool result envelope, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json")
-@extension("x-version", "0.8.0")
+@id("https://benchhand.dev/contracts/envelope/envelope.schema.json")
+@extension("x-version", "0.9.0")
 @extension("x-status", "provisional")
 @extension(
   "allOf",

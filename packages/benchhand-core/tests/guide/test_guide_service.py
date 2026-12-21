@@ -147,7 +147,7 @@ def stage_state(stage: Stage, **changes: Any) -> FlowState:
 
 
 GUIDE_PAYLOAD_SCHEMA = (
-    "https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json#/$defs/GuidePayload"
+    "https://benchhand.dev/contracts/flow/guide.schema.json#/$defs/GuidePayload"
 )
 
 

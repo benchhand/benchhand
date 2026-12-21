@@ -18,7 +18,7 @@ from benchhand_contracts.models.flow import guide_schema
 from benchhand_contracts.models.flow.guide_schema import GuideRequest, GuideTool
 from pydantic import ValidationError
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 GUIDE_ID = f"{CONTRACTS}flow/guide.schema.json"
 GUIDE_TOOL_ID = f"{GUIDE_ID}#/$defs/GuideTool"
 TOOL_NAME_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/ToolName"

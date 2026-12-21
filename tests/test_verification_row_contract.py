@@ -19,7 +19,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, VerificationRow, violations
 from benchhand_core.record.formats import parse_csv, render_csv
 
-VERIFICATION_ROW_ID = "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json"
+VERIFICATION_ROW_ID = "https://benchhand.dev/contracts/record/verification-row.schema.json"
 REPO = Path(__file__).resolve().parents[1]
 VERIFICATION_ROW_VALIDATOR = REPO / "ui/shared/contracts/record/verification-row.validate.js"
 SCHEMA = json.loads(

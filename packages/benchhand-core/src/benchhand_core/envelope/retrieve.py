@@ -65,7 +65,7 @@ from benchhand_core.record.finding import Finding, argument
 
 GUIDE_TOOL = "flow.guide"
 _HANDLE_SCHEMA = (
-    "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json#/properties/handle"
+    "https://benchhand.dev/contracts/envelope/retrieve.schema.json#/properties/handle"
 )
 _GUIDE_REASON = "see where the flow stands, and call the original tool again from there"
 _PLACEHOLDER_HANDLE = "0" * 32

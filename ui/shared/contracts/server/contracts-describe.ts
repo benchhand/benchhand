@@ -2,7 +2,7 @@
 // Source: contracts/server/contracts-describe.tsp
 
 /**
- * A published schema's $id: https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json, with no fragment
+ * A published schema's $id: https://benchhand.dev/contracts/<dir>/<name>.schema.json, with no fragment
  */
 export type PublishedSchemaId = string;
 
@@ -21,7 +21,7 @@ export interface DescribeInput {
  */
 export interface DescribePayload {
   /**
-   * A published schema's $id: https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json, with no fragment
+   * A published schema's $id: https://benchhand.dev/contracts/<dir>/<name>.schema.json, with no fragment
    */
   schema_id: string;
   /**

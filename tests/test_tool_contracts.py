@@ -22,7 +22,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
 from pydantic import ValidationError
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 DESCRIPTOR_ID = f"{BASE}/tool/descriptor.schema.json"
 REGISTRY_ID = f"{BASE}/tool/registry.schema.json"
 PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"

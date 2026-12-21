@@ -211,7 +211,7 @@ class RecordSchemaError(RecordError):
 UNIT_UNKNOWN = "record.unit_unknown"
 UNIT_DIMENSION_MISMATCH = "record.unit_dimension_mismatch"
 _QUANTITY_UNITS_ENUM = (
-    "https://benchhand.github.io/benchhand/contracts/common/quantity.schema.json#/$defs/units/enum"
+    "https://benchhand.dev/contracts/common/quantity.schema.json#/$defs/units/enum"
 )
 
 

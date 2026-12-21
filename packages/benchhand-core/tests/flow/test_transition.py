@@ -103,8 +103,8 @@ from record.test_assembly_budget import nest_a_deep_chain
 
 from .conftest import SyntaxOnlyCel, flow_source, shipped_rule_lists, verified_bundles
 
-ACTIVATION = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
-GATE_STATE = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
+ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
+GATE_STATE = "https://benchhand.dev/contracts/flow/gate-state.schema.json"
 EVIDENCE = "a" * 64
 STAGE_OF = {"intent": "intent", "layout_freeze": "layout", "parts": "parts", "detail": "detail"}
 

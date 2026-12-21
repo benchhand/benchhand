@@ -7,13 +7,13 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/manufacturing-guideline/")
+@baseUri("https://benchhand.dev/contracts/record/manufacturing-guideline/")
 namespace Records.ManufacturingGuideline;
 
 /** One file of published design-for-manufacturing guidance for a process. A guideline is never a calibration: the grade of a resolved limit is the kind of the source it cites, and a resolved criterion cites a source of kind guideline (id, revision and sha256 of this file), never the inner citations. Scope is declarative selectors, never expressions; which layer a limit sits at follows from how specific its scope is. A machine is reached only through the capability profile's guidelines pin. A guideline may only tighten the limit of a less specific one; a limit that relaxes needs `relaxes` with a reason and a citation. A value a source does not publish is left out, never defaulted. Layer height, shrinkage and Z strength are not guideline limits: they are a capability parameter and material-profile properties */
 @summary("benchhand manufacturing guideline set (design/manufacturing/guidelines/*.yaml)")
-@id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-guideline.schema.json")
-@extension("x-version", "1.1.0")
+@id("https://benchhand.dev/contracts/record/manufacturing-guideline.schema.json")
+@extension("x-version", "2.0.0")
 model ManufacturingGuideline {
   schema_version: 1;
   id: Common.guideline_id;
@@ -93,7 +93,7 @@ model relaxes {
   citation: Common.source;
 }
 
-@id("https://benchhand.github.io/benchhand/contracts/record/manufacturing-guideline/limit.json")
+@id("https://benchhand.dev/contracts/record/manufacturing-guideline/limit.json")
 @extension(
   "allOf",
   #[

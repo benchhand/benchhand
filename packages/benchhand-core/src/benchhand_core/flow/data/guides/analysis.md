@@ -31,7 +31,7 @@ A change to the design, a load, a material or an interface makes the earlier cas
 - A stop's reaction comes from the modeled contact, never from a hand estimate.
 - Report every value with its units. State the assumptions, the mesh and the coverage that each result rests on.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json
+```yaml https://benchhand.dev/contracts/record/verification-row.schema.json
 requirement: REQ-004
 method: A
 criteria: Static analysis at the worst-case pose shows the required margin.

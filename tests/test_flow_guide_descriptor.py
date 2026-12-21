@@ -23,7 +23,7 @@ from capability_catalogue.catalogue import load_catalogue
 from capability_catalogue.checks import check_catalogue
 from capability_catalogue.cli import CATALOGUE_FILE
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 TOOLS = files("benchhand_contracts") / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FLAGS_FILE = REPO_ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml"

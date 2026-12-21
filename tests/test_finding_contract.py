@@ -22,8 +22,8 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Finding, violations
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
-SCHEMA_PATH = "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
+SCHEMA_PATH = "https://benchhand.dev/contracts/record/common.schema.json#/$defs/pn/pattern"
 FILE_FINDING = {
     "code": "record.schema",
     "severity": "error",

@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/model/export.schema.json",
+  "$id": "https://benchhand.dev/contracts/model/export.schema.json",
   "title": "model.export arguments, provisional",
   "description": "Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065). The root carries the ModelExportTool descriptor, and the payload is ExportPayload. version names a sealed version or a staged build, which the host resolves once per call; parts limits the export to those parts; formats names stl, 3mf or both",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

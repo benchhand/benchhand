@@ -40,7 +40,7 @@ BASE = "50ac97cc"
 """The parent of `1a66e2b4`, spec 005's first contract commit (`feat(contracts): common/quantity`)."""
 
 PACKAGE = "packages/benchhand-contracts/src/benchhand_contracts"
-CONTRACTS_URL = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS_URL = "https://benchhand.dev/contracts/"
 LAMP_ARM = "reference/examples/lamp-arm/hw"
 
 SPEC_005_CONTRACTS = (

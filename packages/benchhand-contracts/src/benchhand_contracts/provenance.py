@@ -19,7 +19,7 @@ from typing import ClassVar
 from .checked import SchemaCheckedModel
 from .models.tool import provenance_schema
 
-PROVENANCE_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json"
+PROVENANCE_SCHEMA_ID = "https://benchhand.dev/contracts/tool/provenance.schema.json"
 
 
 class ProvenanceStamp(SchemaCheckedModel, provenance_schema.ProvenanceStamp):

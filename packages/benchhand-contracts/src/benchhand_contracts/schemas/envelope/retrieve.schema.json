@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/envelope/retrieve.schema.json",
+  "$id": "https://benchhand.dev/contracts/envelope/retrieve.schema.json",
   "title": "benchhand retrieve request, provisional",
   "description": "Provisional: the arguments of result.retrieve. The object is closed. The payload is RetrievedPart",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -173,11 +173,11 @@
             "benchhand_version": "0.3.0",
             "contracts": {
               "input": {
-                "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json",
+                "id": "https://benchhand.dev/contracts/version/seal.schema.json",
                 "version": "0.3.0"
               },
               "payload": {
-                "id": "https://benchhand.github.io/benchhand/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
+                "id": "https://benchhand.dev/contracts/version/seal.schema.json#/$defs/VersionSealPayload",
                 "version": "0.3.0"
               }
             },

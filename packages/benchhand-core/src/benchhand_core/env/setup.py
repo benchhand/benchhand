@@ -94,7 +94,7 @@ FREECAD_DOWNLOAD_STEP = "freecad.download"
 WITHOUT_FREECAD = ("drawings", "assemblies", "FEA")
 """What stays unavailable until a supported FreeCAD is present (FR-035)."""
 
-_STEP_SCHEMA = "https://benchhand.github.io/benchhand/contracts/env/setup.schema.json#/$defs/SetupStep"
+_STEP_SCHEMA = "https://benchhand.dev/contracts/env/setup.schema.json#/$defs/SetupStep"
 _TOOL = "env.setup"
 """The subject of a finding about the whole call."""
 
@@ -429,7 +429,7 @@ def _wellformed(outcome: object) -> bool:
 
 
 _FINDING_CODE_SCHEMA = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/FindingCode"
+    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/FindingCode"
 )
 
 

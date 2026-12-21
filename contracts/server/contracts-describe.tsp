@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/server/contracts-describe/")
+@baseUri("https://benchhand.dev/contracts/server/contracts-describe/")
 namespace Server.ContractsDescribe;
 
 const ContractsDescribeTool: Tool.Descriptor.ToolDescriptor = #{
@@ -30,8 +30,8 @@ const ContractsDescribeTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of contracts.describe, which reads a schema bundled with the installed package and writes nothing (spec 014, FR-048). The root carries the ContractsDescribeTool descriptor, and the payload is DescribePayload. An $id that isn't published, or a field that isn't an enumerated property of it, is refused with flow.guide as the next action, never a payload */
 @summary("contracts.describe arguments, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/server/contracts-describe.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/server/contracts-describe.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ContractsDescribeTool)
 @extension("x-tool-payload", DescribePayload)
@@ -65,27 +65,27 @@ model DescribePayload {
   values?: unknown[];
 }
 
-/** A published schema's $id: https://benchhand.github.io/benchhand/contracts/<dir>/<name>.schema.json, with no fragment */
-@pattern("^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$")
+/** A published schema's $id: https://benchhand.dev/contracts/<dir>/<name>.schema.json, with no fragment */
+@pattern("^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json$")
 scalar published_schema_id extends string;
 
 @@example(
   DescribeInput,
   #{
-    schema_id: "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
+    schema_id: "https://benchhand.dev/contracts/record/product.schema.json",
   }
 );
 @@example(
   DescribeInput,
   #{
-    schema_id: "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+    schema_id: "https://benchhand.dev/contracts/record/common.schema.json",
     field: "/$defs/stage",
   }
 );
 @@example(
   DescribePayload,
   #{
-    schema_id: "https://benchhand.github.io/benchhand/contracts/record/common.schema.json",
+    schema_id: "https://benchhand.dev/contracts/record/common.schema.json",
     version: "2.0.0",
     digest: "46b1d18383c89b75231420719c0290940581826f46a79387bb5a94dad2fea290",
     values: #[

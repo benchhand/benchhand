@@ -20,7 +20,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import ProvenanceStamp, violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeReport
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 PROVENANCE_ID = f"{BASE}/tool/provenance.schema.json"
 RUNTIME_REPORT_ID = f"{BASE}/common/runtime.schema.json#/$defs/RuntimeReport"
 RUNTIME_REPORT_REF = "../common/runtime.schema.json#/$defs/RuntimeReport"

@@ -24,7 +24,7 @@ from benchhand_contracts.models.record.service_scope_schema import (
 )
 from pydantic import ValidationError
 
-SERVICE_SCOPE_ID = "https://benchhand.github.io/benchhand/contracts/record/service-scope.schema.json"
+SERVICE_SCOPE_ID = "https://benchhand.dev/contracts/record/service-scope.schema.json"
 SERVICE_SCOPE_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/service-scope.validate.js"
 )

@@ -26,7 +26,7 @@ from benchhand_core.middleware.descriptors import (
 )
 from registry_bodies import shipped_bodies
 
-LIMITS_ID = "https://benchhand.github.io/benchhand/contracts/config/limits.schema.json"
+LIMITS_ID = "https://benchhand.dev/contracts/config/limits.schema.json"
 LIST_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitListInput"
 GET_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitGetInput"
 SET_INPUT_ID = f"{LIMITS_ID}#/$defs/LimitSetInput"

@@ -16,7 +16,7 @@ from typing import Any
 import pytest
 from benchhand_contracts import violations
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 VERSIONS_ID = f"{BASE}/env/freecad-versions.schema.json"
 INSTALL_ID = f"{BASE}/env/freecad-install.schema.json"
 PROBE_ID = f"{BASE}/env/freecad-probe.schema.json"

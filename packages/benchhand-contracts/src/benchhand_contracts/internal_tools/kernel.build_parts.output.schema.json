@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/kernel.build_parts.output.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/kernel.build_parts.output.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json",
-    "version": "0.8.0"
+    "id": "https://benchhand.dev/contracts/envelope/envelope.schema.json",
+    "version": "0.9.0"
   },
   "x-payload": {
-    "id": "https://benchhand.github.io/benchhand/contracts/kernel/build-jobs.schema.json",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/kernel/build-jobs.schema.json",
+    "version": "0.2.0"
   },
   "title": "benchhand MCP tool result envelope, provisional",
   "description": "Provisional: the result of every benchhand MCP tool call, carried as structuredContent. status is the call outcome: ok (the call did what was asked), refused (a guided refusal, such as an out-of-order transition, with a reason and at least one next action), pending (the work runs as a job, and job is its handle) or error (the tool failed, with at least one finding). verdict is the outcome of a check and is set only on an ok result of a check-type tool. warm says whether the work ran on a warm path, and warm_reason says why not when it is false. Each tool's own result is the payload. The flow engine fills next_actions, so the agent rarely needs flow.guide again. A result cut short on the MCP surface carries truncated, with what it left out and the handle that result.retrieve takes",
@@ -178,7 +178,7 @@
     "common.finding": {
       "title": "benchhand finding",
       "description": "One problem a service reports, such as a record validation finding. code is stable and names the rule; message is for people and may change. error blocks; warning and info never do. A finding names at most one of a project file (path) and a tool argument (argument), and one that names neither names its subject",
-      "x-version": "1.3.0",
+      "x-version": "2.0.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -339,7 +339,7 @@
           "severity": "error",
           "argument": {
             "pointer": "/PN",
-            "schema_path": "https://benchhand.github.io/benchhand/contracts/record/common.schema.json#/$defs/pn/pattern"
+            "schema_path": "https://benchhand.dev/contracts/record/common.schema.json#/$defs/pn/pattern"
           },
           "message": "argument PN 'lmp-1' does not match the part number pattern",
           "action": "Pass a part number such as LMP-0001."
@@ -1096,7 +1096,7 @@
       "title": "A build's internal child jobs, provisional",
       "description": "Provisional: a build's child jobs (spec 016, FR-060; research R18). The root is BuildJobResult, the payload of both internal descriptors: the provider's `kernel/build` output without any path, and the host's verified copy of each artifact by its part or model, its role, sha256 and size, never a path. The host keeps the copies for the build coordinator, so jobs.result on a child is diagnostics only. Each child input is a $defs entry that carries its descriptor",
       "x-status": "provisional",
-      "x-version": "0.1.0",
+      "x-version": "0.2.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1558,7 +1558,7 @@
       "title": "benchhand provenance stamp, provisional",
       "description": "Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached",
       "x-status": "provisional",
-      "x-version": "0.3.0",
+      "x-version": "0.4.0",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -1632,11 +1632,11 @@
           "benchhand_version": "0.3.0",
           "contracts": {
             "input": {
-              "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
+              "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
               "version": "0.1.0"
             },
             "payload": {
-              "id": "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
+              "id": "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
               "version": "0.1.0"
             }
           },
@@ -1774,7 +1774,7 @@
         "id": {
           "description": "The contract's $id, with a #/$defs/<name> fragment for a definition",
           "type": "string",
-          "pattern": "^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$"
+          "pattern": "^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$"
         },
         "version": {
           "description": "The contract's x-version",

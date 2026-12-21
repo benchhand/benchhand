@@ -74,7 +74,7 @@ MigrationArguments = MigrationInput
 """The arguments of `flow.migrate`, the contract's input model."""
 
 RESULT_SCHEMA_ID = (
-    "https://benchhand.github.io/benchhand/contracts/flow/migration.schema.json#/$defs/MigrationResult"
+    "https://benchhand.dev/contracts/flow/migration.schema.json#/$defs/MigrationResult"
 )
 
 _PRODUCT = documents.PRODUCT.path

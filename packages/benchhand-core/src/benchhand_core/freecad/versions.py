@@ -39,7 +39,7 @@ from pydantic import ValidationError
 from benchhand_core.record.finding import error
 
 FILE_NAME = "freecad-versions.toml"
-SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/env/freecad-versions.schema.json"
+SCHEMA_ID = "https://benchhand.dev/contracts/env/freecad-versions.schema.json"
 VERSION_LIST_INVALID = "freecad.version_list_invalid"
 """A FreeCAD version list that breaks its contract or repeats a version or a platform."""
 FIX = "reinstall benchhand; if the shipped list is refused again, report it"

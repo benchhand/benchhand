@@ -24,7 +24,7 @@ The lead orchestrates, and only the lead builds versions. One `cad-part-designer
 
 A change to a part, a fit or a tolerance makes its drawing and its checks stale. Ask `flow.impact` what is stale, and run only those again, from the earliest stage that the change affects.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json
+```yaml https://benchhand.dev/contracts/record/interfaces.schema.json
 interfaces:
   - id: IF-001
     from: base_sub

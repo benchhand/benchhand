@@ -47,7 +47,7 @@ The answer to question 9 is the storage setting. Without a profile answer, ask t
 
 Translate the accepted choices into measurable, sourced requirements and evidence obligations. Each requirement gets criteria that a check or a test can judge, and the method that verifies it. A requirement that binds visibility says so, so that the render check can test it.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json
+```yaml https://benchhand.dev/contracts/record/requirements.schema.json
 requirements:
   - id: REQ-004
     text: The structure supports a 0.8 kg head at full horizontal reach.
@@ -71,7 +71,7 @@ For each critical interface, record its function, its endpoints, its fit, its da
 
 Include the assembly order, the closure state, the tool access, the engagement, the retention, the adjustment, the inspection, the service and the disassembly. Nominal motion and a final seated geometry do not prove insertion or tool access.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/interfaces.schema.json
+```yaml https://benchhand.dev/contracts/record/interfaces.schema.json
 interfaces:
   - id: IF-001
     from: base_sub

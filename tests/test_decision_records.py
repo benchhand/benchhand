@@ -26,7 +26,7 @@ from benchhand_core.record.formats import FormatError, split_front_matter
 from benchhand_core.record.store import decision_from_text
 
 ROOT = Path(__file__).resolve().parents[1]
-DECISION = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
+DECISION = "https://benchhand.dev/contracts/record/decision.schema.json"
 MIGRATE_CASES = "packages/benchhand-core/tests/record/migrate_fixtures/"
 PROTOTYPE_ROOTS = (
     "reference/",

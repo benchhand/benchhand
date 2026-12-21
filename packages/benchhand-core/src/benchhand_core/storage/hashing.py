@@ -42,7 +42,7 @@ PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
 
 _SUBJECT = "record tree"
 _PROJECT_PATH = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
 
 

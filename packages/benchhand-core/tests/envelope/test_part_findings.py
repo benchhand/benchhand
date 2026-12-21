@@ -13,7 +13,7 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_core.envelope import ResultParts, build, build_error_finding, interference_finding
 from benchhand_core.record.finding import Finding, Severity, info
 
-FINDING_ID = "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json"
+FINDING_ID = "https://benchhand.dev/contracts/common/finding.schema.json"
 MODEL_FILE = "design/parts/LMP-0002/model.py"
 
 

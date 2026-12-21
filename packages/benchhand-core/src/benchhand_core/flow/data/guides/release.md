@@ -29,7 +29,7 @@ Releasing the same revision again is a no-op when the package verifies and its f
 
 Once the revision is sealed, versions older than the released one may be removed. Removal needs the user's agreement. Show the user the plan that lists what stays, with the reason for each, and what goes, and apply the plan only after the user agrees. A released, latest, frozen or change-baseline version stays, and so does a version that a decision or a surviving manifest names.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/decision.schema.json
+```yaml https://benchhand.dev/contracts/record/decision.schema.json
 id: DR-041
 kind: gate
 title: Release of v3 as revision A

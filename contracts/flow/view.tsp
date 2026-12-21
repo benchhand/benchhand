@@ -17,13 +17,13 @@ using Flow.Activation;
 using Flow.Flow;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/flow/view/")
+@baseUri("https://benchhand.dev/contracts/flow/view/")
 namespace Flow.View;
 
 /** Provisional: the read-only data of one phase's view (spec 001, FR-067). The engine gives it from one server-side assessment of the version, so the page and the agent read the same blockers; the page reads it and asks nothing. The phase is derived on every read and never stored (FR-066). A view holds record fields and the profile's fixed labels only, never prose of its own. One variant per view of flow/flow's FlowPhaseView, told apart by view */
 @summary("benchhand per-phase view data, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/flow/view.schema.json")
-@extension("x-version", "0.2.1")
+@id("https://benchhand.dev/contracts/flow/view.schema.json")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @oneOf
 union PhaseView {

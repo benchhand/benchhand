@@ -60,7 +60,7 @@ from benchhand_core.middleware.registry import REGISTRY_FOLDER
 from benchhand_core.middleware.step import NO_PROVIDER_RAN
 from benchhand_core.tools import wiring
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PARTS_ID = f"{CONTRACTS}version/parts.schema.json"
 NO_PAYLOAD_ID = f"{CONTRACTS}tool/descriptor.schema.json#/$defs/NoPayload"
 ENVELOPE_SCHEMA_ID = f"{CONTRACTS}envelope/envelope.schema.json"

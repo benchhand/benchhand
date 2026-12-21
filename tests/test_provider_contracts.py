@@ -33,7 +33,7 @@ from benchhand_core.middleware.descriptors import defined_flags
 from pydantic import ValidationError
 from registry_bodies import shipped_bodies
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 SETTINGS = f"{CONTRACTS}provider/settings.schema.json"
 PROTOCOL = f"{CONTRACTS}provider/protocol.schema.json"
 PACKAGE = Path(benchhand_contracts.__file__).parent

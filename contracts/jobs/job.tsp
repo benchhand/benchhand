@@ -9,7 +9,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/jobs/job/")
+@baseUri("https://benchhand.dev/contracts/jobs/job/")
 @extension(
   "x-keyword-order",
   #[
@@ -25,9 +25,9 @@ namespace Jobs.Job;
 
 /** A long-running job of the job service. JobJournalEntry is the entry of one row of the jobs table in the state database; JobHandle is what jobs.start, jobs.status and jobs.result return to the agent. */
 @summary("benchhand job")
-@id("https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json")
+@id("https://benchhand.dev/contracts/jobs/job.schema.json")
 @oneOf
-@extension("x-version", "4.1.0")
+@extension("x-version", "5.0.0")
 union Job {
   JobJournalEntry,
   JobHandle,

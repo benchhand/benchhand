@@ -48,7 +48,7 @@ from benchhand_core.middleware import (
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
 from jsonschema import Draft202012Validator
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PROTOCOL = f"{CONTRACTS}provider/protocol.schema.json"
 PART_BUILD = f"{CONTRACTS}record/part-build.schema.json"
 SETTINGS = f"{CONTRACTS}kernel/settings.schema.json"

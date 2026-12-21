@@ -9,13 +9,13 @@ import "./manifest.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/provider/settings/")
+@baseUri("https://benchhand.dev/contracts/provider/settings/")
 namespace Provider.Settings;
 
 /** Provisional: the providers table of the user's and the project's benchhand.toml, which spec 009 composes into its settings contract. It lists the providers a file adds by manifest, the provider names a file selects, the deadline overrides by hook method, the two class defaults of a hook's deadline, and the host's other timers and bounds (spec 010, FR-004, FR-019, FR-022, FR-075; research R9). A selection only narrows the authorized providers and authorizes none. Each deadline is in seconds, at least 1, and at most the ceiling of the limit registry's entry for its class, providers.hook_timeout_s or providers.long_hook_timeout_s. Every integer field here is an entry of the limit registry, which holds its ceiling; the schema holds only its default and its minimum. A project's value overrides the user's within that range */
 @summary("benchhand provider settings, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json")
-@extension("x-version", "0.4.0")
+@id("https://benchhand.dev/contracts/provider/settings.schema.json")
+@extension("x-version", "0.5.0")
 @extension("x-status", "provisional")
 model ProviderSettings {
   /** The providers this file adds, each by its manifest file: a path relative to the file that holds it, or a PinnedManifest, which loads as its path. An entry authorizes its provider to run only in the user's benchhand.toml, never in a project's */

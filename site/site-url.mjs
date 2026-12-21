@@ -28,10 +28,10 @@ const docsUrl = new URL(process.env.DOCS_URL || `https://${owner}.github.io/${na
 export const site = docsUrl.origin;
 export const base = `/${docsUrl.pathname.replace(/^\/+|\/+$/g, "")}/`.replace(/^\/\/$/, "/");
 
-// The `$id` prefix of every published schema. The `$id`s stay at the prototype's host (owner
-// decision, 2026-11-27). The site serves each schema at `contracts/<name>` below its root, so a
-// site hosted at this URL, or at a domain that redirects to it, resolves them.
-export const schemaIdPrefix = "https://benchhand.github.io/benchhand/contracts/";
+// The `$id` prefix of every published schema, on a domain the project owns (owner decision,
+// 2026-12-21; ADR-0017). The site serves each schema at `contracts/<name>` below its root, so the
+// site published at DOCS_URL=https://benchhand.dev/ resolves them.
+export const schemaIdPrefix = "https://benchhand.dev/contracts/";
 
 // The repo-relative folders whose *.schema.json files the site serves. Each file is served at the path
 // of its `$id` below `schemaIdPrefix`, so the folders need not mirror that path: the public tool

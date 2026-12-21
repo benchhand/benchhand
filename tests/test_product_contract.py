@@ -27,7 +27,7 @@ from benchhand_contracts.models.record.product_schema import (
 from jsonschema import Draft202012Validator
 from pydantic import ValidationError
 
-PRODUCT_ID = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+PRODUCT_ID = "https://benchhand.dev/contracts/record/product.schema.json"
 PRODUCT_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/product.validate.js"
 
 

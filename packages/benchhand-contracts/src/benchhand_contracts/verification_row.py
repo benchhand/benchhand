@@ -18,7 +18,7 @@ from .checked import SchemaCheckedModel
 from .models.record import verification_row_schema
 
 VERIFICATION_ROW_SCHEMA_ID = (
-    "https://benchhand.github.io/benchhand/contracts/record/verification-row.schema.json"
+    "https://benchhand.dev/contracts/record/verification-row.schema.json"
 )
 
 

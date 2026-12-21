@@ -16,7 +16,7 @@ from typing import Any
 from benchhand_contracts import violations
 from benchhand_contracts.models.provider.freecad_job_schema import JobResult, JobSpec
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 JOB_ID = f"{BASE}/provider/freecad-job.schema.json"
 SPEC_ID = f"{JOB_ID}#/$defs/JobSpec"
 RESULT_ID = f"{JOB_ID}#/$defs/JobResult"

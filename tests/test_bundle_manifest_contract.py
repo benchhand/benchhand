@@ -25,7 +25,7 @@ from benchhand_contracts.models.record.bundle_manifest_schema import (
 )
 from jsonschema import Draft202012Validator
 
-BUNDLE_MANIFEST_ID = "https://benchhand.github.io/benchhand/contracts/record/bundle-manifest.schema.json"
+BUNDLE_MANIFEST_ID = "https://benchhand.dev/contracts/record/bundle-manifest.schema.json"
 REPO = Path(__file__).resolve().parents[1]
 BUNDLE_MANIFEST_VALIDATOR = REPO / "ui/shared/contracts/record/bundle-manifest.validate.js"
 # A version manifest the prototype wrote (hw/versions/v1/), kept as a fixture of its cad-recheck tests.

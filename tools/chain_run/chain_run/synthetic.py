@@ -37,7 +37,7 @@ from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.registry import REGISTRY_FOLDER
 
 READ, WRITE = "synthetic.read", "synthetic.write"
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
 """Both tools take a ``kind`` and a free ``arguments`` object, so a call near 10 KB validates."""
 OUTPUT_BUNDLE = json.loads((REGISTRY_FOLDER / "jobs.status.output.schema.json").read_text(encoding="utf-8"))

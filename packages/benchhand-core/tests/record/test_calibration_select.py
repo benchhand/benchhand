@@ -31,7 +31,7 @@ from benchhand_core.record.calibration import (
 )
 from benchhand_core.record.units import UNIT_INCOMPARABLE, UNIT_OVERFLOW, Ordering, Unknown, compare
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 CHARACTERISTIC = "min_wall"
 SCOPE_SCHEMA = f"{CONTRACTS}record/manufacturing-capabilities.schema.json#/$defs/calibration/properties/scope"
 

@@ -23,7 +23,7 @@ from benchhand_contracts import ContractRefusal, SealIntent, violations
 from benchhand_contracts.models.record import seal_intent_schema
 from pydantic import ValidationError
 
-SEAL_INTENT_ID = "https://benchhand.github.io/benchhand/contracts/record/seal-intent.schema.json"
+SEAL_INTENT_ID = "https://benchhand.dev/contracts/record/seal-intent.schema.json"
 SEAL_INTENT_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/seal-intent.validate.js"
 )

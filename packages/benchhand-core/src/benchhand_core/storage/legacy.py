@@ -42,7 +42,7 @@ PATH_REFUSED = "storage.path_refused"  # spec 003, FR-063
 _LEGACY = "hw"
 _SUBJECT = "project storage path"
 _PROJECT_PATH = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
 _BAD_PATH = "is not a relative POSIX path with no empty, '.', '..' or absolute part, no backslash and no NUL"
 _OUTSIDE = "resolves outside hw/"

@@ -18,13 +18,13 @@ import "./registry.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/tool/provenance/")
+@baseUri("https://benchhand.dev/contracts/tool/provenance/")
 namespace Tool.Provenance;
 
 /** Provisional: what a result was made from. A known tool is named by tool, with its input and payload contracts; an unknown tool name only by unknown_tool: true, with no name, no hash and no contracts. A stamp holds no time and no call id, so two calls with the same arguments, input bytes, provider code and runtime report give equal stamps. A different runtime version or addon commit gives a different stamp, and a cache hit's stamp differs from its miss's only in cached */
 @summary("benchhand provenance stamp, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/tool/provenance.schema.json")
-@extension("x-version", "0.3.0")
+@id("https://benchhand.dev/contracts/tool/provenance.schema.json")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension(
   "oneOf",
@@ -95,11 +95,11 @@ model ProvenanceProvider {
     benchhand_version: "0.3.0",
     contracts: #{
       input: #{
-        id: "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
+        id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealInput",
         version: "0.1.0",
       },
       payload: #{
-        id: "https://benchhand.github.io/benchhand/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
+        id: "https://benchhand.dev/contracts/versioning/seal.schema.json#/$defs/VersionSealPayload",
         version: "0.1.0",
       },
     },

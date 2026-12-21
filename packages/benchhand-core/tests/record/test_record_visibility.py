@@ -27,7 +27,7 @@ from benchhand_core.record.validate import validate
 
 REQUIREMENTS = "design/requirements.yaml"
 BINDING = "requirements.visibility_binding"
-REQUIREMENTS_SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/requirements.schema.json"
+REQUIREMENTS_SCHEMA = "https://benchhand.dev/contracts/record/requirements.schema.json"
 
 
 def bind(root: Path, **binding: Any) -> None:

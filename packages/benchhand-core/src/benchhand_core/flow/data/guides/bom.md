@@ -23,7 +23,7 @@ A change to a part, a quantity or a source makes the rows that depend on it stal
 
 Cite the evidence of the check, never a summary: a clerk's summary is no substitute for the check result.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/bom-row.schema.json
+```yaml https://benchhand.dev/contracts/record/bom-row.schema.json
 level: 1
 PN: LMP-0002
 rev: X1

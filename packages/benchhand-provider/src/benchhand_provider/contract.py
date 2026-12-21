@@ -22,7 +22,7 @@ from benchhand_contracts import ContractViolation, UnknownSchemaError, schema_at
 from benchhand_contracts.base import ContractModel
 from benchhand_contracts.models.provider import protocol_schema
 
-PROTOCOL_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json"
+PROTOCOL_SCHEMA_ID = "https://benchhand.dev/contracts/provider/protocol.schema.json"
 ADDITIONAL_PROPERTIES = "/additionalProperties"
 
 

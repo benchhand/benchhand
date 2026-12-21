@@ -8,13 +8,13 @@ import "./common.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/record/recheck-stamp/")
+@baseUri("https://benchhand.dev/contracts/record/recheck-stamp/")
 namespace Records.RecheckStamp;
 
 /** Provisional: the recheck stamp, .benchhand/recheck.json, tool state outside the record (spec 013, FR-032, FR-045, FR-048, FR-079). It binds the evidence of the staged record to the gate decision that approved its stage, never to a date. Its manifest maps each tracked record file of the stamped snapshot to its Git blob id and the SHA-256 of its bytes; verify compares the blob ids only. The stamp writer bounds the manifest's entry count, and the schema doesn't */
 @summary("benchhand recheck stamp (recheck.json), provisional")
-@id("https://benchhand.github.io/benchhand/contracts/record/recheck-stamp.schema.json")
-@extension("x-version", "0.2.0")
+@id("https://benchhand.dev/contracts/record/recheck-stamp.schema.json")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 model RecheckStamp {
   /** The stage the stamp was made at */

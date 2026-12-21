@@ -11,13 +11,13 @@ import "./descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/tool/registry/")
+@baseUri("https://benchhand.dev/contracts/tool/registry/")
 namespace Tool.Registry;
 
 /** Provisional: every built benchhand tool, as the generator lifts it from the contracts. tools holds one entry per descriptor, sorted by name. just capabilities reads it to see the built tools, and the server registers its MCP tools from it */
 @summary("benchhand tool registry, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/tool/registry.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/tool/registry.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 model ToolRegistry {
   tools: ToolRegistryEntry[];
@@ -43,7 +43,7 @@ model ToolRegistryEntry {
 /** A published benchhand contract, or a definition in one, by its $id and the contract's x-version */
 model ContractReference {
   /** The contract's $id, with a #/$defs/<name> fragment for a definition */
-  @pattern("^https://benchhand\\.github\\.io/benchhand/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$")
+  @pattern("^https://benchhand\\.dev/contracts/[a-z0-9-]+/[a-z0-9-]+\\.schema\\.json(#/\\$defs/[A-Za-z0-9_]+)?$")
   id: string;
 
   /** The contract's x-version */
@@ -82,11 +82,11 @@ scalar ToolSchemaPath extends string;
           },
         },
         input: #{
-          id: "https://benchhand.github.io/benchhand/contracts/policy/effective.schema.json#/$defs/PolicyGetInput",
+          id: "https://benchhand.dev/contracts/policy/effective.schema.json#/$defs/PolicyGetInput",
           version: "0.1.0",
         },
         payload: #{
-          id: "https://benchhand.github.io/benchhand/contracts/policy/effective.schema.json#/$defs/EffectivePolicy",
+          id: "https://benchhand.dev/contracts/policy/effective.schema.json#/$defs/EffectivePolicy",
           version: "0.1.0",
         },
         input_schema: "policy.get.input.schema.json",

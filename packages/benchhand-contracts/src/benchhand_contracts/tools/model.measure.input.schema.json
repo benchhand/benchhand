@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/model.measure.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/model.measure.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json#/$defs/MeasureInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/model/inspect.schema.json#/$defs/MeasureInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of model.measure: a version and two references, each a part, a face of a part or a point",
   "type": "object",

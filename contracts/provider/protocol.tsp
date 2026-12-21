@@ -9,7 +9,7 @@ import "../model/diff.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/provider/protocol/")
+@baseUri("https://benchhand.dev/contracts/provider/protocol/")
 @extension(
   "x-keyword-order",
   #[
@@ -25,9 +25,9 @@ namespace Provider.Protocol;
 
 /** Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md. */
 @summary("benchhand provider protocol")
-@id("https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json")
+@id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "1.5.0")
+@extension("x-version", "2.0.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,

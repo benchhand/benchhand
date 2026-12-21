@@ -24,7 +24,7 @@ from benchhand_contracts.models.record.staged_build_schema import (
 )
 from pydantic import ValidationError
 
-STAGED_BUILD_ID = "https://benchhand.github.io/benchhand/contracts/record/staged-build.schema.json"
+STAGED_BUILD_ID = "https://benchhand.dev/contracts/record/staged-build.schema.json"
 STAGED_BUILD_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/staged-build.validate.js"
 )

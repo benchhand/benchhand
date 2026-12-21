@@ -26,7 +26,7 @@ from benchhand_core.middleware.descriptors import (
 )
 from pydantic import ValidationError
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 TOOLS_ID = f"{CONTRACTS}jobs/tools.schema.json"
 JOB_ID = f"{CONTRACTS}jobs/job.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]

@@ -51,7 +51,7 @@ class EvaluationRecord:
 
 
 _PROJECT_PATH = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
 
 

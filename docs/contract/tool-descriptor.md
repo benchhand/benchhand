@@ -60,7 +60,7 @@ import "../record/common.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/part/summary/")
+@baseUri("https://benchhand.dev/contracts/part/summary/")
 namespace Part.Summary;
 
 const partSummary: Tool.Descriptor.ToolDescriptor = #{
@@ -81,7 +81,7 @@ const partSummary: Tool.Descriptor.ToolDescriptor = #{
 
 /** The arguments of part.summary */
 @summary("part.summary arguments")
-@id("https://benchhand.github.io/benchhand/contracts/part/summary.schema.json")
+@id("https://benchhand.dev/contracts/part/summary.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-tool", partSummary)
 @extension("x-tool-payload", PartSummaryPayload)
@@ -122,7 +122,7 @@ const partList: Tool.Descriptor.ToolDescriptor = #{
 
 /** The arguments of part.list: none */
 @summary("part.list arguments")
-@id("https://benchhand.github.io/benchhand/contracts/part/list.schema.json")
+@id("https://benchhand.dev/contracts/part/list.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-tool", partList)
 @extension("x-tool-payload", PartListPayload)
@@ -158,7 +158,7 @@ const partRename: Tool.Descriptor.ToolDescriptor = #{
 
 /** The arguments of part.rename */
 @summary("part.rename arguments")
-@id("https://benchhand.github.io/benchhand/contracts/part/rename.schema.json")
+@id("https://benchhand.dev/contracts/part/rename.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-tool", partRename)
 @extension("x-tool-payload", PartRenamePayload)
@@ -205,11 +205,11 @@ The registry holds one entry per tool, sorted by name. The entry for `part.summa
     }
   },
   "input": {
-    "id": "https://benchhand.github.io/benchhand/contracts/part/summary.schema.json",
+    "id": "https://benchhand.dev/contracts/part/summary.schema.json",
     "version": "0.1.0"
   },
   "payload": {
-    "id": "https://benchhand.github.io/benchhand/contracts/part/summary.schema.json#/$defs/PartSummaryPayload",
+    "id": "https://benchhand.dev/contracts/part/summary.schema.json#/$defs/PartSummaryPayload",
     "version": "0.1.0"
   },
   "input_schema": "part.summary.input.schema.json",

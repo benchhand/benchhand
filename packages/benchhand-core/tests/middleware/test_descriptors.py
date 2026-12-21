@@ -210,7 +210,7 @@ TOOLS = files("benchhand_contracts") / "tools"
 MOUNT_TABLE = REPO_ROOT / "specs/010-provider-runtime/data-model.md"
 MOUNT_TOOLS = ("provider.cli", "provider.cli_admin")
 CLI_RUN_RESULT = (
-    "https://benchhand.github.io/benchhand/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
+    "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunResult"
 )
 
 

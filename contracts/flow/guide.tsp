@@ -18,7 +18,7 @@ import "./gate-state.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/flow/guide/")
+@baseUri("https://benchhand.dev/contracts/flow/guide/")
 namespace Flow.Guide;
 
 const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
@@ -39,8 +39,8 @@ const flowGuideTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of flow.guide. The object is closed. role holds no pattern, because the flow's role names are data in flow.yaml, and a copy of the FlowGuides key pattern would be a second source */
 @summary("benchhand guide request, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/flow/guide.schema.json")
-@extension("x-version", "0.3.1")
+@id("https://benchhand.dev/contracts/flow/guide.schema.json")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", flowGuideTool)
 @extension("x-tool-payload", GuidePayload)

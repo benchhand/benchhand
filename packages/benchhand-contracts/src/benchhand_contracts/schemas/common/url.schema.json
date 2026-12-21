@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/common/url.schema.json",
+  "$id": "https://benchhand.dev/contracts/common/url.schema.json",
   "title": "benchhand URL shapes",
   "description": "The URL shapes every benchhand contract shares. Records.Common.public_url and Provider.Manifest.HttpsUrl are bare references to https_url",
-  "x-version": "1.0.0",
+  "x-version": "2.0.0",
   "examples": [
     "https://www.skf.com/group/products/productid-625-2Z"
   ],

@@ -56,7 +56,7 @@ from .support import (
     write_record,
 )
 
-SCHEMA = "https://benchhand.github.io/benchhand/contracts/record/selection-assessment.schema.json"
+SCHEMA = "https://benchhand.dev/contracts/record/selection-assessment.schema.json"
 STRENGTH = criterion("yield_strength", ">=", 100, "MPa")
 STIFFNESS = criterion("youngs_modulus", ">=", 2, "GPa")
 

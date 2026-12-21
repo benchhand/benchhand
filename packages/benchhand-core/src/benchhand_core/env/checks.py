@@ -42,7 +42,7 @@ from .probe import (
 )
 
 DOCTOR_CHECK_SCHEMA_ID = (
-    "https://benchhand.github.io/benchhand/contracts/env/doctor.schema.json#/$defs/DoctorCheck"
+    "https://benchhand.dev/contracts/env/doctor.schema.json#/$defs/DoctorCheck"
 )
 
 _SEGMENT = re.compile(r"^[a-z0-9_]+$")

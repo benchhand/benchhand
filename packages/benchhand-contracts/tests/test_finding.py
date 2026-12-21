@@ -18,7 +18,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 BASE = {"code": "record.schema", "severity": "error", "message": "bad value"}
 ARGUMENT = {
     "pointer": "/PN",
-    "schema_path": "https://benchhand.github.io/benchhand/contracts/x.schema.json#/a",
+    "schema_path": "https://benchhand.dev/contracts/x.schema.json#/a",
 }
 
 DROPPED_RULES: dict[str, dict[str, Any]] = {

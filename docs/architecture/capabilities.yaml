@@ -18,7 +18,7 @@
 # - A capability's tools and CLI commands are the entries of `tools` and `cli`
 #   that name it; they are not repeated on the capability.
 # - Where sources disagree, both are recorded in an open question.
-contract_base: https://benchhand.github.io/benchhand/contracts/
+contract_base: https://benchhand.dev/contracts/
 
 doc_corrections:
   - pointer: docs/contract/envelope.md:37

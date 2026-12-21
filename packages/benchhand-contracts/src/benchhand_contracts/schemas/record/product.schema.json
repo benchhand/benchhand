@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json",
+  "$id": "https://benchhand.dev/contracts/record/product.schema.json",
   "title": "benchhand product record (design/product.yaml)",
   "description": "The product record, design/product.yaml: the product's identity, units, regime and general tolerance, its use case, the flow settings, and its design, manufacturing, storage and drawing defaults.",
-  "x-version": "1.4.0",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

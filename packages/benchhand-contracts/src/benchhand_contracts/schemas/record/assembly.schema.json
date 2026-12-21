@@ -1,9 +1,9 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/record/assembly.schema.json",
+  "$id": "https://benchhand.dev/contracts/record/assembly.schema.json",
   "title": "benchhand assembly record (design/assembly.yaml)",
   "description": "The assembly record, design/assembly.yaml: subassemblies and the joints between their parts, with occurrences, operations, coupling profiles and shared mechanisms, and the assembly drawing.",
-  "x-version": "1.4.0",
+  "x-version": "2.0.0",
   "type": "object",
   "additionalProperties": false,
   "required": [

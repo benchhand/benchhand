@@ -51,7 +51,7 @@ from .conftest import (
 
 SHIPPED_FLOW = files("benchhand_core.flow") / "data"
 
-_BUNDLE = "https://benchhand.github.io/benchhand/contracts/cel/bundle.schema.json"
+_BUNDLE = "https://benchhand.dev/contracts/cel/bundle.schema.json"
 UNREADABLE = "record.unreadable"  # spec 008's read-error finding (FR-035)
 SECRET = "hunter2-sensitive"  # gitleaks:allow (a synthetic sensitive literal the findings must never show)
 
@@ -1056,7 +1056,7 @@ def test_every_verified_rule_list_meets_the_size_bound_before_it_is_admitted(
 
 
 def test_policy_file_over_size_bound() -> None:
-    example = schema_at("https://benchhand.github.io/benchhand/contracts/record/policy.schema.json")[
+    example = schema_at("https://benchhand.dev/contracts/record/policy.schema.json")[
         "examples"
     ][1]
     text = yaml.safe_dump(example, sort_keys=False)

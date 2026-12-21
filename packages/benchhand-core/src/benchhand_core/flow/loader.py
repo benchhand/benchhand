@@ -100,13 +100,13 @@ from benchhand_core.record.finding import pointer as json_pointer
 from benchhand_core.record.formats import FormatError, TooLarge, line_column, parse_yaml
 
 FLOW_FILE = "flow.yaml"
-FLOW_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json"
-RULES_SCHEMA = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
+FLOW_SCHEMA = "https://benchhand.dev/contracts/flow/flow.schema.json"
+RULES_SCHEMA = "https://benchhand.dev/contracts/flow/rules.schema.json"
 RULE_LIST_FILE = f"{RULES_SCHEMA}#/$defs/RuleListFile"
 _PROJECT_PATH = (
-    "https://benchhand.github.io/benchhand/contracts/common/finding.schema.json#/$defs/ProjectPath"
+    "https://benchhand.dev/contracts/common/finding.schema.json#/$defs/ProjectPath"
 )
-CONTRIBUTION_SCHEMA = "https://benchhand.github.io/benchhand/contracts/policy/contribution.schema.json"
+CONTRIBUTION_SCHEMA = "https://benchhand.dev/contracts/policy/contribution.schema.json"
 # STUB(bhn-rfso.2): the named root of a provider's files, written as the first segment of a finding's `path`.
 PROVIDER_ROOT = "provider"
 

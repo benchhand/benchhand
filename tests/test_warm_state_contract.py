@@ -20,7 +20,7 @@ from benchhand_core.providers.environments import builder
 from jsonschema import Draft202012Validator
 from referencing import Registry, Resource
 
-WARM_STATE_ID = "https://benchhand.github.io/benchhand/contracts/provider/warm-state.schema.json"
+WARM_STATE_ID = "https://benchhand.dev/contracts/provider/warm-state.schema.json"
 SCHEMAS = files("benchhand_contracts") / "schemas"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "provider" / "warm-state.validate.js"
@@ -84,7 +84,7 @@ def test_a_progress_line_off_a_running_warm_up_or_an_unknown_value_is_refused(
 def test_a_schema_that_refers_to_warm_state_resolves_it_and_refuses_a_multiline_progress() -> None:
     referrer = {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "$id": "https://benchhand.github.io/benchhand/contracts/env/referrer.schema.json",
+        "$id": "https://benchhand.dev/contracts/env/referrer.schema.json",
         "type": "object",
         "properties": {"warm": {"$ref": "../provider/warm-state.schema.json"}},
         "required": ["warm"],

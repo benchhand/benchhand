@@ -19,7 +19,7 @@ from ajv_support import ajv_verdicts
 from benchhand_contracts import ContractRefusal, Envelope, violations
 from benchhand_contracts.models.envelope import envelope_schema
 
-ENVELOPE_ID = "https://benchhand.github.io/benchhand/contracts/envelope/envelope.schema.json"
+ENVELOPE_ID = "https://benchhand.dev/contracts/envelope/envelope.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[1]
 AJV_VALIDATOR = REPO_ROOT / "ui" / "shared" / "contracts" / "envelope" / "envelope.validate.js"
 AJV_READY = (

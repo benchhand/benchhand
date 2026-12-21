@@ -19,7 +19,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.server import contracts_describe_schema, project_open_schema
 from benchhand_core.record.evidence.fingerprints import digest
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 PROJECT_OPEN = f"{CONTRACTS}server/project-open.schema.json"

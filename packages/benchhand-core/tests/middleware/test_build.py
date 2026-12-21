@@ -298,7 +298,7 @@ WIRING_SOURCE = [line.strip() for line in Path(wiring.__file__).read_text(encodi
         (
             "contracts.describe",
             "bhn-o6zcf",
-            b'{"schema_id": "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"}',
+            b'{"schema_id": "https://benchhand.dev/contracts/record/product.schema.json"}',
         ),
     ],
 )

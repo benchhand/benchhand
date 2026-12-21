@@ -48,7 +48,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-BASE_URI = "https://benchhand.github.io/benchhand/contracts/"
+BASE_URI = "https://benchhand.dev/contracts/"
 SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 SCHEMA_SUFFIX = ".schema.json"
 INLINE = "x-inline"

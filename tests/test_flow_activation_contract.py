@@ -27,7 +27,7 @@ from contracts_gen.cel_scopes import CelType, TypedScope, load_scope_file
 from contracts_gen.sources import REPO_ROOT, SCHEMAS_OUT, load_contracts
 
 PROTOTYPE = Path(__file__).parent / "fixtures" / "flow" / "prototype-412b5d9"
-ACTIVATION_ID = "https://benchhand.github.io/benchhand/contracts/flow/activation.schema.json"
+ACTIVATION_ID = "https://benchhand.dev/contracts/flow/activation.schema.json"
 SCOPE_FILE = REPO_ROOT / "contracts" / "cel" / "scopes.yaml"
 
 # The model each standalone slot of flow.yaml, each rule-list kind and a part's design-parameter rules (spec 002,
@@ -652,7 +652,7 @@ def test_the_reapproval_scope_activation_is_one_approved_item_and_the_change(tmp
     item = _approved_item()
     assert (
         violations(
-            "https://benchhand.github.io/benchhand/contracts/flow/flow.schema.json#/$defs/ApprovedItem", item
+            "https://benchhand.dev/contracts/flow/flow.schema.json#/$defs/ApprovedItem", item
         )
         == []
     )

@@ -44,7 +44,7 @@ for package in (benchhand_contracts, benchhand_provider):
 from benchhand_contracts import validate
 from benchhand_contracts.models.provider import manifest_schema
 
-contracts = "https://benchhand.github.io/benchhand/contracts"
+contracts = "https://benchhand.dev/contracts"
 manifest = json.loads((files("benchhand_contracts") / "schemas" / "provider" / "manifest.schema.json").read_text())
 validate(f"{contracts}/provider/manifest.schema.json", manifest["examples"][0])
 manifest_schema.Manifest.model_validate(manifest["examples"][0])

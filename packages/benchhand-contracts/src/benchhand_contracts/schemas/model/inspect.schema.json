@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/model/inspect.schema.json",
+  "$id": "https://benchhand.dev/contracts/model/inspect.schema.json",
   "title": "Inspect tools' arguments and payloads, provisional",
   "description": "Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-038). The root is InspectPayload, the payload any of the five tools gives, one member per tool; each tool's input is a $defs entry that carries its descriptor and names its own member as its payload. Each version is a Models.Export VersionSelector, which the host resolves once per call (FR-065)",
   "x-status": "provisional",
-  "x-version": "0.1.0",
+  "x-version": "0.2.0",
   "oneOf": [
     {
       "$ref": "#/$defs/MeasurePayload"

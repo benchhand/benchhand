@@ -39,7 +39,7 @@ from benchhand_core.record.finding import Finding
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 OUTPUT = json.loads(
     files("benchhand_contracts")
     .joinpath("tools/record.validate.output.schema.json")

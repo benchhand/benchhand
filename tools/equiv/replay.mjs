@@ -21,7 +21,7 @@ const require = createRequire(path.join(repo, "ui/shared/package.json"));
 const Ajv2020 = require("ajv/dist/2020.js").default;
 const work = process.argv[2];
 const published = path.join(repo, "packages/benchhand-contracts/src/benchhand_contracts/schemas");
-const jobId = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json";
+const jobId = "https://benchhand.dev/contracts/jobs/job.schema.json";
 
 function schemaFiles(dir) {
   return readdirSync(dir).flatMap((name) => {

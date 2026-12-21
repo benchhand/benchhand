@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand/contracts/tools/evidence.assess.input.schema.json",
-  "x-version": "0.1.0",
+  "$id": "https://benchhand.dev/contracts/tools/evidence.assess.input.schema.json",
+  "x-version": "0.2.0",
   "x-contract": {
-    "id": "https://benchhand.github.io/benchhand/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
-    "version": "0.1.0"
+    "id": "https://benchhand.dev/contracts/validation/tools.schema.json#/$defs/EvidenceAssessInput",
+    "version": "0.2.0"
   },
   "description": "The arguments of evidence.assess, whose payload is record/evidence-assessment",
   "type": "object",

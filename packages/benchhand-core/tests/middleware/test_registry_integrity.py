@@ -46,7 +46,7 @@ OUTPUT = f"{READ}.output.schema.json"
 READ_INPUT = "/tools/0/input_schema"
 READ_OUTPUT = "/tools/0/output_schema"
 FIELDS = {INPUT: READ_INPUT, OUTPUT: READ_OUTPUT}
-UNKNOWN_ID = "https://benchhand.github.io/benchhand/contracts/common/absent.schema.json"
+UNKNOWN_ID = "https://benchhand.dev/contracts/common/absent.schema.json"
 
 
 def body(call: CallState) -> Envelope:
@@ -319,7 +319,7 @@ def test_an_unreadable_bundled_schema_is_refused_with_the_errno_name(folder: Pat
 def test_a_bundled_schema_whose_id_differs_from_its_entry_is_refused(folder: Path) -> None:
     edit(
         folder / OUTPUT,
-        {"$id": "https://benchhand.github.io/benchhand/contracts/tools/record.write.output.schema.json"},
+        {"$id": "https://benchhand.dev/contracts/tools/record.write.output.schema.json"},
     )
 
     assert found(folder) == [(SCHEMA_ID_MISMATCH, READ, READ_OUTPUT)]

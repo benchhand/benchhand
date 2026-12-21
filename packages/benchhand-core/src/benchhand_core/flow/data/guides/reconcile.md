@@ -28,7 +28,7 @@ The lead does this stage itself and dispatches the rework units. A rework unit i
 
 A decline or a waiver never turns a mandatory fail or unknown into a pass. The original outcome is judged together with the disposition. A decline needs a decision with your reason. A waiver and the acceptance of an unknown are choices of the user: ask the user first, and record the decision with the user's words only after the user has answered. An earlier disposition is never edited. A later one supersedes it.
 
-```yaml https://benchhand.github.io/benchhand/contracts/record/manufacturing-findings.schema.json
+```yaml https://benchhand.dev/contracts/record/manufacturing-findings.schema.json
 dispositions:
   - finding: wall_below_minimum_1
     producer:

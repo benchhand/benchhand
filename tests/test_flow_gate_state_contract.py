@@ -16,7 +16,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.models.flow.gate_state_schema import GateState
 from pydantic import ValidationError
 
-GATE_STATE_ID = "https://benchhand.github.io/benchhand/contracts/flow/gate-state.schema.json"
+GATE_STATE_ID = "https://benchhand.dev/contracts/flow/gate-state.schema.json"
 STATES = ["open", "provisional", "full_passed", "approved", "void"]
 
 

@@ -20,7 +20,7 @@ from .checked import SchemaCheckedModel
 from .models.record import evidence_assessment_schema
 
 EVIDENCE_ASSESSMENT_SCHEMA_ID = (
-    "https://benchhand.github.io/benchhand/contracts/record/evidence-assessment.schema.json"
+    "https://benchhand.dev/contracts/record/evidence-assessment.schema.json"
 )
 
 

@@ -687,7 +687,7 @@ def test_the_resolved_stderr_settings_size_the_ring_and_the_tail(
     paths = ConfigPaths(user_file=tmp_path / "none.toml", project_file=project_file, home=tmp_path)
     loaded = load_config(
         paths,
-        schema_id="https://benchhand.github.io/benchhand/contracts/provider/settings.schema.json",
+        schema_id="https://benchhand.dev/contracts/provider/settings.schema.json",
         model=ProviderSettings,
         limit_paths=[("stderr_ring_bytes",), ("stderr_tail_bytes",)],
     )

@@ -7,13 +7,13 @@ import "@typespec/json-schema";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/common/url/")
+@baseUri("https://benchhand.dev/contracts/common/url/")
 namespace Common.Url;
 
 /** The URL shapes every benchhand contract shares. Records.Common.public_url and Provider.Manifest.HttpsUrl are bare references to https_url */
 @summary("benchhand URL shapes")
-@id("https://benchhand.github.io/benchhand/contracts/common/url.schema.json")
-@extension("x-version", "1.0.0")
+@id("https://benchhand.dev/contracts/common/url.schema.json")
+@extension("x-version", "2.0.0")
 union Url {
   unknown,
 }

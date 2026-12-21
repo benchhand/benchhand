@@ -22,7 +22,7 @@ from benchhand_contracts.models.record.change_impact_schema import (
     ChangeImpact,
 )
 
-CHANGE_IMPACT_ID = "https://benchhand.github.io/benchhand/contracts/record/change-impact.schema.json"
+CHANGE_IMPACT_ID = "https://benchhand.dev/contracts/record/change-impact.schema.json"
 CHANGE_IMPACT_VALIDATOR = (
     Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/change-impact.validate.js"
 )

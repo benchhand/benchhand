@@ -14,7 +14,7 @@ import "../tool/descriptor.tsp";
 using TypeSpec.JsonSchema;
 
 @jsonSchema
-@baseUri("https://benchhand.github.io/benchhand/contracts/model/export/")
+@baseUri("https://benchhand.dev/contracts/model/export/")
 namespace Models.Export;
 
 const ModelExportTool: Tool.Descriptor.ToolDescriptor = #{
@@ -36,8 +36,8 @@ const ModelExportTool: Tool.Descriptor.ToolDescriptor = #{
 
 /** Provisional: the arguments of model.export (spec 016, FR-030 to FR-033, FR-065). The root carries the ModelExportTool descriptor, and the payload is ExportPayload. version names a sealed version or a staged build, which the host resolves once per call; parts limits the export to those parts; formats names stl, 3mf or both */
 @summary("model.export arguments, provisional")
-@id("https://benchhand.github.io/benchhand/contracts/model/export.schema.json")
-@extension("x-version", "0.1.0")
+@id("https://benchhand.dev/contracts/model/export.schema.json")
+@extension("x-version", "0.2.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ModelExportTool)
 @extension("x-tool-payload", ExportPayload)

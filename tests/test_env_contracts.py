@@ -25,7 +25,7 @@ from benchhand_core.middleware.descriptors import (
 )
 from registry_bodies import shipped_bodies
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 DOCTOR_ID = f"{BASE}/env/doctor.schema.json"
 SETUP_ID = f"{BASE}/env/setup.schema.json"
 COMPILE_ID = f"{BASE}/rules/compile.schema.json"

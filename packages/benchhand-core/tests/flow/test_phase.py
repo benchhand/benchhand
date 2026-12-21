@@ -23,7 +23,7 @@ from benchhand_core.record import documents
 
 from .conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 
-_PRODUCT = "https://benchhand.github.io/benchhand/contracts/record/product.schema.json"
+_PRODUCT = "https://benchhand.dev/contracts/record/product.schema.json"
 
 # The shipped hybrid mapping of FR-066, by label.
 _SHIPPED = {

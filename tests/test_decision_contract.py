@@ -21,7 +21,7 @@ from benchhand_contracts.models.record.decision_schema import (
     DecisionFrontMatter as DecisionFront,
 )
 
-DECISION_ID = "https://benchhand.github.io/benchhand/contracts/record/decision.schema.json"
+DECISION_ID = "https://benchhand.dev/contracts/record/decision.schema.json"
 DECISION_VALIDATOR = Path(__file__).resolve().parents[1] / "ui/shared/contracts/record/decision.validate.js"
 BASIS = "5d41402abc4b2a76b9719d911017c592ae0f1e3b5c7f1fc2b2f9a6c1d3e4f5a6"
 OWNER_APPROVAL = {"channel": "chat", "by": "A. Owner", "quote": "Yes, that's the approach."}

@@ -25,7 +25,7 @@ from benchhand_contracts.models.envelope.retrieve_schema import (
 )
 from pydantic import BaseModel, ValidationError
 
-BASE = "https://benchhand.github.io/benchhand/contracts"
+BASE = "https://benchhand.dev/contracts"
 REQUEST_ID = f"{BASE}/envelope/retrieve.schema.json"
 PART_ID = f"{REQUEST_ID}#/$defs/RetrievedPart"
 STAMP_ID = f"{BASE}/tool/provenance.schema.json"

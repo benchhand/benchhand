@@ -507,7 +507,7 @@ def _handles_contract(handles: Iterable[dict[str, Any]]) -> OracleResult:
     return OracleResult(OracleId.O3, Outcome.passed)
 
 
-JOB_HANDLE_ID = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json#/$defs/JobHandle"
+JOB_HANDLE_ID = "https://benchhand.dev/contracts/jobs/job.schema.json#/$defs/JobHandle"
 
 
 def cycle_state(result: CycleResult, expected: str) -> OracleResult:

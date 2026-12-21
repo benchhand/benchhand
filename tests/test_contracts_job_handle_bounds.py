@@ -25,7 +25,7 @@ from benchhand_core.jobs.limits import JOB_HANDLE_MAX_BYTES
 from pydantic import ValidationError
 from wait_support import wait_until
 
-JOB_CONTRACT = "https://benchhand.github.io/benchhand/contracts/jobs/job.schema.json"
+JOB_CONTRACT = "https://benchhand.dev/contracts/jobs/job.schema.json"
 HANDLE_ID = f"{JOB_CONTRACT}#/$defs/JobHandle"
 
 # Characters in falling order of their RFC 8785 size: a C0 control is escaped as \u00XX (6 bytes), a character

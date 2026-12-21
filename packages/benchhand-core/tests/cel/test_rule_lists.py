@@ -1078,7 +1078,7 @@ UNDECLARED = (
 RELAYED_MESSAGE = "the compile tool refused the list with cel.check.failed"
 
 
-RULES_ID = "https://benchhand.github.io/benchhand/contracts/flow/rules.schema.json"
+RULES_ID = "https://benchhand.dev/contracts/flow/rules.schema.json"
 
 
 def _two_choices(condition: str, explanation: str) -> tuple[dict[str, Any], str]:

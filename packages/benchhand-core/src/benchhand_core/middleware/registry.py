@@ -43,8 +43,8 @@ from benchhand_core.record.finding import Finding, error, pointer
 REGISTRY_FILE = "registry.json"
 REGISTRY_FOLDER: Traversable = files("benchhand_contracts") / "tools"
 """The folder of the generated ``registry.json`` and the bundled schemas in the installed contracts package."""
-REGISTRY_SCHEMA_ID = "https://benchhand.github.io/benchhand/contracts/tool/registry.schema.json"
-TOOLS_BASE_URI = "https://benchhand.github.io/benchhand/contracts/tools/"
+REGISTRY_SCHEMA_ID = "https://benchhand.dev/contracts/tool/registry.schema.json"
+TOOLS_BASE_URI = "https://benchhand.dev/contracts/tools/"
 """The ``$id`` of a bundled schema is its file name below this base, as the generator writes it."""
 PUBLISHED_FAILURES = (
     OSError,

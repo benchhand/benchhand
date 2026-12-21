@@ -36,7 +36,7 @@ from capability_catalogue.checks import check_registry
 from capability_catalogue.cli import CATALOGUE_FILE
 from referencing import Registry
 
-CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
+CONTRACTS = "https://benchhand.dev/contracts/"
 PACKAGE = files("benchhand_contracts")
 TOOLS = PACKAGE / "tools"
 REPO_ROOT = Path(__file__).resolve().parents[1]
