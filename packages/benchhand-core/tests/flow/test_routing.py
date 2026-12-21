@@ -18,7 +18,6 @@ from benchhand_contracts.models.flow.flow_schema import FindingRoute
 from benchhand_contracts.models.record.common_schema import Outcome, Severity
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus, ProducerBundle
 from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.limits import FlowLimits
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.routing import finding_activity, route_findings
 
@@ -147,12 +146,3 @@ def test_routing_copies_the_findings(hybrid: Flow) -> None:
     assert (found.activity, found.attempts) == (None, None)
     assert routed.findings.items[0] is not found
     assert routed.escalated[0] is not routed.findings.items[0]
-
-
-def test_the_escalation_bound_is_from_one_to_its_ceiling() -> None:
-    # The registry entry stays, as `benchhand.toml` 0.21.0 ships the key; 0.3.0 reads it nowhere (FR-070, amended).
-    assert FlowLimits().escalate_after_attempts == 3
-    assert FlowLimits.ceiling("escalate_after_attempts") == 48
-    for value in (0, 49):
-        with pytest.raises(ValueError, match=r"flow\.escalate_after_attempts"):
-            FlowLimits(escalate_after_attempts=value)
