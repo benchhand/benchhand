@@ -46,6 +46,7 @@ from benchhand_cad_app_freecad.runner import (
 )
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, HookResultBase
 from benchhand_provider import Context, Provider, RequestCancelled, framing
+from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
 from benchhand_provider.context import Request
 from freecad_stand_in import make_environment
 
@@ -343,13 +344,16 @@ def test_end_jobs_ends_four_jobs_within_the_exit_timer_though_no_watchdog_is_rea
         threading.Thread(target=_hold, args=(jobs, held, release), daemon=True).start()
         held.wait()
     try:
+        began = time.monotonic()
         jobs.end_all()
+        took = time.monotonic() - began
     finally:
         release.set()
         for job in started:
             kill(job._process.pid)
             job.stop()
 
+    assert took < KIT_EXIT_SECONDS
     kinds = [kind for kind, _ in events]
     assert "reap" in kinds and "signal" not in kinds[kinds.index("reap") :]
     signalled = sorted(pid for kind, pid in events if kind == "signal")
@@ -703,10 +707,13 @@ def test_a_start_still_copying_its_folders_at_the_exit_never_launches_and_remove
     (folder,) = scratch_in.iterdir()
     if released == "during the exit":
         threading.Thread(target=lambda: _release_once_ended(jobs, release), daemon=True).start()
+    began = time.monotonic()
     jobs.end_all()
+    took = time.monotonic() - began
     release.set()
     outcome.join()
 
+    assert took < KIT_EXIT_SECONDS
     assert isinstance(outcome.raised, runner.RequestCancelled)
     assert launched == []
     assert list(scratch_in.iterdir()) == []
@@ -919,12 +926,15 @@ def test_end_jobs_names_a_folder_whose_removal_outlasts_its_deadline(
     jobs._running.extend(cast(runner._Job, _Killed(tmp_path / name)) for name in ("a", "b"))
     for name in ("a", "b"):
         (tmp_path / name).mkdir()
+    began = time.monotonic()
     try:
         jobs.end_all()
+        took = time.monotonic() - began
     finally:
         release.set()
 
     assert removing.is_set()
+    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == (
         f"benchhand-freecad: scratch folders left at exit: {tmp_path / 'a'}, {tmp_path / 'b'}\n"
     )
@@ -949,10 +959,13 @@ def test_end_jobs_names_a_folder_its_calls_finish_is_still_removing(
     finishing = threading.Thread(target=jobs.finish, args=(job,), daemon=True)
     finishing.start()
     assert removing.wait(30)
+    began = time.monotonic()
     jobs.end_all()
+    took = time.monotonic() - began
     release.set()
     finishing.join(30)
 
+    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {job.folder}\n"
     assert list(scratch_in.iterdir()) == []
 
@@ -977,12 +990,15 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     monkeypatch.setattr(runner, "_is_gone", stalls)
     jobs = runner._Jobs()
     jobs._running.append(cast(runner._Job, _Killed(folder)))
+    began = time.monotonic()
     try:
         jobs.end_all()
+        took = time.monotonic() - began
     finally:
         release.set()
 
     assert probing.is_set()
+    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 
 
@@ -1031,10 +1047,13 @@ def test_end_jobs_omits_a_folder_its_calls_finish_removed_but_has_not_yet_settle
     finishing = threading.Thread(target=jobs.finish, args=(job,), daemon=True)
     finishing.start()
     assert removed.wait(30)
+    began = time.monotonic()
     jobs.end_all()
+    took = time.monotonic() - began
     release.set()
     finishing.join(30)
 
+    assert took < KIT_EXIT_SECONDS
     assert capsys.readouterr().err == ""
     assert list(scratch_in.iterdir()) == []
 

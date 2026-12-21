@@ -792,11 +792,13 @@ def test_a_session_that_never_returns_fails_the_two_session_example_within_its_b
         stamp_copies,
         CallLimit("call", 0.2, None),
     )
+    started = time.monotonic()
     try:
         judged = cell.check({"delay": 0.0}, 1)
     finally:
         release.set()
 
+    assert time.monotonic() - started < 5.0
     assert judged.detail == "a session didn't return within its call's bound"
     assert judged.failure is not None
     assert judged.failure.oracle == "O2"

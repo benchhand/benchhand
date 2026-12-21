@@ -522,14 +522,15 @@ def test_a_file_another_process_holds_locked_gives_the_warning_at_once_and_no_li
     held = os.open(project / AUDIT_PATH / day, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         fcntl.flock(held, fcntl.LOCK_EX)
-        result = chain.call(
-            "example.read", encoded({}), context(project)
-        )  # a waiting take would never return
+        began = time.monotonic()
+        result = chain.call("example.read", encoded({}), context(project))
+        waited = time.monotonic() - began
     finally:
         os.close(held)
 
     assert [finding.code for finding in result.findings] == [findings.AUDIT_NOT_WRITTEN]
     assert "lock" in result.findings[0].message
+    assert waited < 1, "the audit takes its lock without waiting"
     assert lines_in(project / AUDIT_PATH) == []
 
 
