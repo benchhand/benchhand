@@ -672,12 +672,22 @@ seal the same label, merge them, and validate.
     else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its
     collision check read, as they decide its refusal.
 
-  The `build.json` of every completed staged build, which `version.seal` lists to select the candidate, to order
-  `not_carried` when two builds list the same kind and subject, and to give the cleanup fields `staging_removed` and
-  `staging_retained_bytes`, is stamped by the sha256 of the raw bytes each listing read, while it stands. So are the
-  managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to restore,
-  which decide `managed_files_restored`. A managed file that is absent, larger than its content or not a regular
-  file isn't read, so it isn't stamped.
+  `version.seal` stamps these inputs by the sha256 of the raw bytes it read, while each file stands. It names each
+  file by the path that file resolves to inside the project, where the seal read it:
+  - the `build.json` of each completed staged build that a listing reads. The listings select the candidate,
+    choose which entry wins when two builds list the same kind and subject, and give the cleanup fields
+    `staging_removed` and `staging_retained_bytes`. The order of `not_carried` is by key. The carry-forward
+    listing names only the builds other than the sealed one. The seal's choice and its read of the sealed build's
+    outputs name that one;
+  - the managed files (`.gitignore` and `.gitattributes`) that the seal compares to choose which of them to
+    restore. They decide `managed_files_restored`;
+  - both kinds of input as recovery's plan read them, reported before recovery acts. So a seal that only
+    completes an interrupted one stamps what decided its cleanup and its restore;
+  - the `build.json` that the estimate read to choose between an answer in the call and a job. The call's own
+    answer stamps it, a `pending` answer included.
+
+  A managed file that is absent or not a regular file gives no bytes. A read of a managed file that exceeds the
+  length of its content gives no complete bytes. The seal stamps neither, and restores both.
 
   One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
   stamp isn't read as covering it, and a follow-up the lead files closes it:

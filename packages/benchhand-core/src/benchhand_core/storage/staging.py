@@ -110,21 +110,29 @@ class StagingError(Exception):
 
 @dataclass(frozen=True)
 class CompletedBuild:
-    """A staged build that holds `build.json`: its job id, its folder, the manifest, the build digest and the sha256
-    of the raw bytes of `build.json` as they were read, which a seal reports as read (spec 003, FR-051)."""
+    """A staged build that holds `build.json`: its job id, its folder, the manifest, the build digest, the
+    project-relative path `build.json` was read at, resolved inside the project, and the sha256 of the raw bytes
+    read there, which a seal reports as read (spec 003, FR-051)."""
 
     job_id: str
     folder: Path
     manifest: StagedBuildManifest
     digest: str
+    read_path: str
     raw_sha256: str
 
 
+def build_json_path(layout: ProjectLayout, job_id: str) -> Path:
+    """The `build.json` of the job `job_id`, resolved inside the project: the one path a reader reads it at, so the
+    path it reports is the file whose bytes it read. One that resolves outside the project gives
+    `PathOutsideRootError`; one that can't be resolved, `OSError`."""
+    return inside(layout.root, layout.staged_build_manifest(job_id).relative_to(layout.root))
+
+
 def build_json_reads(layout: ProjectLayout, builds: Iterable[CompletedBuild]) -> dict[str, str]:
-    """The `build.json` of each of `builds` by project-relative path, with the sha256 of the bytes the listing read."""
-    return {
-        _relative(layout, layout.staged_build_manifest(build.job_id)): build.raw_sha256 for build in builds
-    }
+    """The `build.json` of each of `builds` by the project-relative path it was read at, with the sha256 of the
+    bytes the listing read."""
+    return {build.read_path: build.raw_sha256 for build in builds}
 
 
 def _relative(layout: ProjectLayout, path: Path) -> str:
@@ -516,27 +524,34 @@ def judge_manifest(document: object, size: int, job_id: str) -> StagedBuildManif
     return manifest
 
 
-def completed_build_from(layout: ProjectLayout, job_id: str, raw: bytes) -> CompletedBuild | None:
-    """The completed build in the folder `job_id` whose `build.json` holds `raw`, None when that isn't a valid
-    `build.json` of its own job. The seal's recovery reads the bytes itself, strictly (`strict_read`)."""
+def completed_build_from(layout: ProjectLayout, job_id: str, path: Path, raw: bytes) -> CompletedBuild | None:
+    """The completed build in the folder `job_id` whose `build.json`, read at `path` (`build_json_path`), holds
+    `raw`; None when that isn't a valid `build.json` of its own job. The seal's recovery reads the bytes itself,
+    strictly (`strict_read`)."""
     try:
         data = json.loads(raw)
         manifest = judge_manifest(data, len(raw), job_id)
     except ValueError:  # a ValidationError is a ValueError
         return None
     return CompletedBuild(
-        job_id, layout.staged_build(job_id), manifest, canonical_sha256(data), hashlib.sha256(raw).hexdigest()
+        job_id,
+        layout.staged_build(job_id),
+        manifest,
+        canonical_sha256(data),
+        path.relative_to(layout.root.resolve()).as_posix(),
+        hashlib.sha256(raw).hexdigest(),
     )
 
 
 def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
-    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json`: a build
-    that can't be read is never listed, so nothing that lists builds removes or seals it."""
+    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json` inside the
+    project: a build that can't be read is never listed, so nothing that lists builds removes or seals it."""
     try:
-        raw = read_regular(layout.staged_build_manifest(job_id), MANIFEST_CAP)
-    except OSError:
+        path = build_json_path(layout, job_id)
+        raw = read_regular(path, MANIFEST_CAP)
+    except (OSError, PathOutsideRootError):
         return None
-    return completed_build_from(layout, job_id, raw)
+    return completed_build_from(layout, job_id, path, raw)
 
 
 def build_digest(layout: ProjectLayout, job_id: str) -> str:

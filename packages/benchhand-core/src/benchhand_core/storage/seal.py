@@ -162,13 +162,15 @@ _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 
 Reads = Callable[[Mapping[str, str]], None]
 """Where a seal reports the files it read, each by project-relative path with the sha256 of the bytes read (FR-051),
-as each step reads them: `design/product.yaml` as step 0 read it for the policy, the `build.json` of every completed
-staged build as step 2, step 6 and step 13 list them, the managed files step 2 compares, the record files of step 4,
-the outputs of step 5 and `build.json`, and each staged result's manifest and every file of it that step 6 hashed
-(`CarryJudgement.reads`). So a staged build or result the cleanup removes later was reported while it stood, and a
-file read twice is reported with the bytes of each read. Not reported, per spec 003 FR-051's scope note: the final
-snapshot recheck of step 7 and the label-claim and version-manifest reads that only decide a refusal or a build's
-eligibility; and, not yet stamped, the `staged_results` rows, which are no file."""
+as each step reads them: `design/product.yaml` as step 0 read it for the policy; the `build.json` of each staged
+build and the managed files that step 1's recovery plan read, before it acts; the `build.json` of every completed
+staged build as step 2 and step 13 list them, and of every other one as step 6 lists them; the managed files step 2
+compares; the record files of step 4; the outputs of step 5 and `build.json`; and each staged result's manifest and
+every file of it that step 6 hashed (`CarryJudgement.reads`). Each `build.json` and managed file is named by the path
+it resolves to inside the project, where it was read. So a staged build or result the cleanup removes later was
+reported while it stood, and a file read twice is reported with the bytes of each read. Not reported, per spec 003
+FR-051's scope note: the final snapshot recheck of step 7 and the label-claim and version-manifest reads that only
+decide a refusal or a build's eligibility; and, not yet stamped, the `staged_results` rows, which are no file."""
 
 
 def _no_report(_reads: Mapping[str, str]) -> None:
@@ -341,11 +343,12 @@ def _size(path: Path) -> int:
     return found.st_size if path.is_file() and not path.is_symlink() else 0
 
 
-def estimate(layout: ProjectLayout) -> SealEstimate:
+def estimate(layout: ProjectLayout, reads: Reads = _no_report) -> SealEstimate:
     """The work of a seal now, for a tool that must choose before the work whether it answers in the call (spec 011,
-    FR-011): the latest eligible staged build as step 2 would choose it, and the record as step 4 would walk it. A
-    build or record the walk can't read raises `OSError`; the seal itself then refuses it."""
-    build = _eligible_build(layout)
+    FR-011): the latest eligible staged build as step 2 would choose it, and the record as step 4 would walk it. The
+    `build.json` of each completed build the choice read is reported to `reads`, as its `output_bytes` decides the
+    choice (FR-051). A build or record the walk can't read raises `OSError`; the seal itself then refuses it."""
+    build = _eligible_build(layout, reads)
     if build is None:
         return SealEstimate(build=False)
     paths = record_paths(layout.root)
@@ -468,9 +471,10 @@ def _staged_sha256(build: CompletedBuild, path: str) -> str | None:
 
 
 def _read_build_json(layout: ProjectLayout, build: CompletedBuild) -> bytes:
-    """`build.json` as it stands, once its RFC 8785 sha256 is still the build digest."""
+    """`build.json` as it stands at the path the listing read it at, once its RFC 8785 sha256 is still the build
+    digest."""
     with contextlib.suppress(OSError, ValueError):
-        raw = read_regular(layout.staged_build_manifest(build.job_id), MANIFEST_CAP)
+        raw = read_regular(layout.root / build.read_path, MANIFEST_CAP)
         if canonical_sha256(json.loads(raw)) == build.digest:
             return raw
     raise _build_changed(build, [BUILD_JSON])
@@ -619,8 +623,7 @@ def _assemble(  # noqa: PLR0913 - the seal's held state, its plan and the record
     texts, binaries = _read_outputs(build)
     held.reads(_build_reads(layout, build))
     build_json = _read_build_json(layout, build)
-    manifest_path = layout.staged_build_manifest(build.job_id).relative_to(layout.root).as_posix()
-    held.reads({manifest_path: hashlib.sha256(build_json).hexdigest()})
+    held.reads({build.read_path: hashlib.sha256(build_json).hexdigest()})
     judgement = _judged(layout, build, label, record_hashes, held)  # step 6
     held.reads(judgement.reads)
     _check_carried_tracking(held, judgement.carried, choice)
@@ -785,7 +788,7 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
     with _refusals():
         product = _policy(layout, environ, held.reads)
         choice = product.storage.sealed_binaries if product.storage else None
-        recovery = recover(layout, held.lock, choice)  # step 1
+        recovery = recover(layout, held.lock, choice, held.reads)  # step 1
         recovered = recovery.versions
         build = _eligible_build(layout, held.reads)
         if build is None:

@@ -37,7 +37,7 @@ from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase, JournalOf
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.jobs.recovery import INTERRUPTED_ERROR
 from benchhand_core.jobs.service import LAUNCH_FAILED
-from benchhand_core.storage import bundles, cleanup, recovery, seal, staged_results, staging
+from benchhand_core.storage import bundles, carry, cleanup, recovery, seal, staged_results, staging
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.hashing import snapshot
 from benchhand_core.storage.ignores import render_gitattributes, render_gitignore, restore_managed_files
@@ -1288,6 +1288,50 @@ def _staged_rows(layout: ProjectLayout) -> list[tuple[str, str]]:
 
 def _listed(outcome: SealOutcome) -> list[tuple[str, str, str]]:
     return [(entry.kind.value, entry.subject, entry.reason.value) for entry in outcome.not_carried]
+
+
+def test_the_carry_forward_listing_reports_the_build_json_of_every_build_but_the_one_sealed(
+    layout: ProjectLayout,
+) -> None:
+    """FR-051: step 6 lists the other builds' results, so it reports their `build.json`. The sealed build's own one
+    is the one step 2 chose, so a reread of it here, which can't change the winning entry, isn't reported."""
+    _build(layout, "job-0", minute=0, result=False)
+    _build(layout, "job-1", minute=1, result=False)
+    chosen = staging.latest_staged_build(layout)
+    assert chosen is not None
+    older = (layout.staged_build("job-0") / "build.json").read_bytes()
+    marker = layout.staged_build("job-1") / "build.json"
+    marker.write_bytes(marker.read_bytes() + b"\n")  # an edit seen only by a reread after step 2
+
+    with ProjectLock.hold(layout.root) as lock:
+        judgement = carry.judge_results(layout, chosen, "v1", {}, lock)
+
+    assert {path: sha256 for path, sha256 in judgement.reads.items() if path.endswith("/build.json")} == {
+        ".benchhand/staging/job-0/build.json": hashlib.sha256(older).hexdigest()
+    }
+
+
+def test_a_build_json_linked_inside_the_project_is_listed_by_the_path_it_was_read_at(
+    layout: ProjectLayout,
+) -> None:
+    """FR-051: a `build.json` that is a link to a file inside the project is read at the path it resolves to, and
+    reported by that path, which the chain's containment accepts; one that resolves outside it isn't listed."""
+    _build(layout, "job-1")
+    marker = layout.staged_build("job-1") / "build.json"
+    kept = layout.root / "kept.json"
+    marker.rename(kept)
+    marker.symlink_to(kept)
+
+    listed = staging.completed_builds(layout)
+
+    assert staging.build_json_reads(layout, listed) == {
+        "kept.json": hashlib.sha256(kept.read_bytes()).hexdigest()
+    }
+    outside = layout.root.parent / "outside.json"
+    kept.rename(outside)
+    marker.unlink()
+    marker.symlink_to(outside)
+    assert staging.completed_builds(layout) == []
 
 
 def test_carry_seals_the_checks_of_the_latest_build_byte_for_byte_and_none_of_another(

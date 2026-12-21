@@ -1169,17 +1169,25 @@ def _switched_on(switch: list[bool], real: Any) -> Any:
 def test_recovery_reads_nothing_after_its_plan_so_an_eio_on_any_reread_never_stops_it(tmp_path: Path) -> None:
     """bhn-mol-9jv.15, review of #598: recovery writes the claim from the version manifest its plan judged, the
     listed checks from the staged bytes its plan read and the managed files its plan found to differ. An EIO on any
-    read of those files once recovery acts never fires, and the interrupted seal is completed."""
+    read of those files once recovery acts never fires, and the interrupted seal is completed. The plan's reads that
+    decide the cleanup and the restore are reported before it acts, by the bytes that stood (FR-051)."""
     layout = _staged_project(tmp_path / "project")
     _stale_managed_files(layout)
     _killed(layout, "after_publish")
+    build_json = hashlib.sha256((layout.staged_build("job-1") / "build.json").read_bytes()).hexdigest()
     fired: list[Path] = []
+    reported: dict[str, str] = {}
 
     with _rereads_failing(_watched(layout), fired) as switch:
         with mock.patch.object(recovery, "_act", _switched_on(switch, recovery._act)):
-            outcome = seal.seal(layout)
+            outcome = seal.seal(layout, reads=reported.update)
 
     assert fired == []
+    assert {path: reported[path] for path in reported if path.startswith(".benchhand/")} == {
+        ".benchhand/staging/job-1/build.json": build_json,
+        ".benchhand/.gitignore": hashlib.sha256(STALE).hexdigest(),
+        ".benchhand/.gitattributes": hashlib.sha256(STALE).hexdigest(),
+    }
     assert _sealed(outcome).recovered == RecoveredSeal(version="v1", completed=list(_ALL))
     assert _sealed(outcome).managed_files_restored == (".benchhand/.gitignore", ".benchhand/.gitattributes")
     assert (layout.machine / ".gitignore").read_bytes() == render_gitignore(None)

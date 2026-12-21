@@ -11,7 +11,9 @@ before any work (spec 011, FR-011): ``storage.seal.estimate`` reads the latest e
 and the record's file names and sizes, never their content, and ``seconds`` turns that into the seal's time by the
 plan's performance estimate (plan.md, "Performance Goals": about 2 s for 1,300 files and 100 MB, and 6 s for each
 further GB). A build that records no ``output_bytes`` is not known and counts as over. An estimate that can't read the
-build or the record seals in the call, whose own policy and walk then refuse what is wrong.
+build or the record seals in the call, whose own policy and walk then refuse what is wrong. The ``build.json`` files
+the estimate read are reported to the call's own report, so the stamp of a ``pending`` answer names the build that
+sent the call to a job (FR-051).
 
 - At or under ``THRESHOLD_SECONDS`` (30 s), a call with no ``idempotency_key`` seals in the call.
 - Over it, or with a key, the seal runs as its own job of kind ``version/seal``, started from this body under this
@@ -31,9 +33,10 @@ excludes, so a cancel accepted first stops the seal there, and one that comes af
 which a retry with its key replays.
 
 Every file the seal reads is reported with the sha256 of the bytes it read (FR-051), as it reads them:
-``design/product.yaml`` as the policy read it, the ``build.json`` of every completed staged build as the seal lists
-them (they select the candidate, decide which entry wins when two builds list the same kind and subject, and give the
-cleanup fields), the managed files the seal compares to choose which to restore, each record file, each output of the
+``design/product.yaml`` as the policy read it, the ``build.json`` of each staged build and the managed files that
+recovery's plan read before it acts, the ``build.json`` of every completed staged build as the seal lists them (they
+select the candidate, decide which entry wins when two builds list the same kind and subject, and give the cleanup
+fields), the managed files the seal compares to choose which to restore, each record file, each output of the
 staged build and its ``build.json``, and each staged result's manifest and the files of it the carry-forward judgement
 hashed, so a staged build the seal's cleanup removes is reported while it stands. The stamp names the files that can
 change the result (spec 003, FR-051, scope note of 2026-12-21). Two reads are left out of it: the seal's final
@@ -122,9 +125,9 @@ def seconds(found: SealEstimate) -> float:
     )
 
 
-def _in_call(layout: ProjectLayout) -> bool:
+def _in_call(layout: ProjectLayout, report: ToolReport) -> bool:
     try:
-        found = estimate(layout)
+        found = estimate(layout, _reporter(report))
     except OSError:
         return True  # the seal's own policy and walk refuse what the estimate couldn't read
     return seconds(found) <= THRESHOLD_SECONDS
@@ -255,7 +258,7 @@ def version_seal_body(*, jobs: JobServicePort) -> ToolBody:
                 )
             )
         layout = ProjectLayout(root)
-        if arguments.idempotency_key is None and _in_call(layout):
+        if arguments.idempotency_key is None and _in_call(layout, call.report):
             return envelope_of(seal(layout, reads=_reporter(call.report)))
         return _started(call, layout, jobs)
 

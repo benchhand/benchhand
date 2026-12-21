@@ -26,8 +26,9 @@ sealed build's result first. No check is rerun.
 
 The judgement's `reads` names each file it read, by project-relative path, with the sha256 of the bytes read
 (FR-051): every staged manifest it listed, every file the verification hashed, the manifest and text files read
-for publishing, which a carried result holds, and the `build.json` of every completed staged build, whose order
-decides which entry wins when two builds list the same kind and subject.
+for publishing, which a carried result holds, and the `build.json` of every other completed staged build, whose
+order decides which entry wins when two builds list the same kind and subject. The sealed build's own `build.json` is
+not listed again: the seal reports the reads of it that it uses, at steps 2 and 5.
 
 `publish_carried` is step 11, after the version and its claim stand. It publishes each carried result under
 `.benchhand/sealed/<kind>/<V>/<S>/`, one bundle at a time: the bytes of its files as the judgement read them (a
@@ -335,15 +336,14 @@ def judge_results(  # noqa: PLR0913 - the seal's own inputs, each its own argume
             if isinstance(verdict, _Read)
             else _not_carried(staged, *verdict)
         )
-    builds = staged_builds_in_order(layout)
-    for other in reversed(builds):
-        if other.job_id != build.job_id:
-            for staged in _staged_results(layout.staged_results(other.job_id)):
-                reads[_manifest_path(layout, staged)] = staged.manifest_sha256
-                listed.setdefault(
-                    (staged.kind.value, staged.subject), _not_carried(staged, NotCarriedReason.other_build)
-                )
-    reads.update(build_json_reads(layout, builds))
+    others = [other for other in staged_builds_in_order(layout) if other.job_id != build.job_id]
+    for other in reversed(others):
+        for staged in _staged_results(layout.staged_results(other.job_id)):
+            reads[_manifest_path(layout, staged)] = staged.manifest_sha256
+            listed.setdefault(
+                (staged.kind.value, staged.subject), _not_carried(staged, NotCarriedReason.other_build)
+            )
+    reads.update(build_json_reads(layout, others))
     ordered = [listed[key] for key in sorted(listed)]
     return CarryJudgement(
         carried=tuple(item for item in ordered if isinstance(item, Carried)),
