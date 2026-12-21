@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
 )
 
 const (

@@ -16,7 +16,7 @@ import (
 	"cel.dev/cel-go/common/types"
 	"cel.dev/cel-go/ext"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 // The extension versions of research R5, in cel-go's numbering: what the first profile enables.

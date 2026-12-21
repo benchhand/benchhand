@@ -31,13 +31,16 @@ def _sealed_history(source_hw: Path) -> Callable[[str, list[str]], set[str]]:
     return ignore
 
 
-def convert_prototype(source_hw: Path, root: Path, *, write_refused: bool = False) -> Migration:
+def convert_prototype(
+    source_hw: Path, root: Path, *, write_refused: bool = False, scratch: Path | None = None
+) -> Migration:
     """Write the prototype record at `source_hw`, with the changes of migrate's dry run, to `root`/design, and return
     the dry run. A dry run that refuses writes nothing, unless `write_refused` asks for its changes anyway. Sealed
-    history (versions/, checks/, releases/) is not copied."""
+    history (versions/, checks/, releases/) is not copied. The throwaway copy lies in a fresh folder under `scratch`
+    (the system temp folder when None) and is gone on return."""
     design = root / documents.DESIGN
-    with tempfile.TemporaryDirectory(prefix="benchhand-convert-") as scratch:
-        proto = Path(scratch)
+    with tempfile.TemporaryDirectory(prefix="benchhand-convert-", dir=scratch) as folder:
+        proto = Path(folder)
         shutil.copytree(source_hw, proto / documents.LEGACY)
         result = migrate(proto)
         if result.status is MigrationStatus.refused and not write_refused:

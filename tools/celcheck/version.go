@@ -8,7 +8,7 @@ import (
 	"errors"
 	"runtime/debug"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 // toolVersion is the version of this tool, the version of its checker in a profile manifest's checkers of record

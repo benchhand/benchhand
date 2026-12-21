@@ -434,8 +434,6 @@ packages/benchhand-core/tests/record/evidence/test_item_subjects.py::test_a_coup
 packages/benchhand-core/tests/record/evidence/test_item_subjects.py::test_the_concept_subject_has_stable_fingerprints  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_joints.py::test_a_strict_edge_distance_criterion_is_refused_never_read_as_a_minimum  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_joints.py::test_an_ordered_or_equal_bound_edge_distance_is_judged_as_before  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/evidence/test_joints.py::test_every_joint_path_emits_its_literal_outcome_code_subject_and_text  # 6.2 s slowest of 1 case
-packages/benchhand-core/tests/record/evidence/test_joints.py::test_no_emitted_joint_text_quotes_a_value_of_the_record  # 5.9 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_joints.py::test_no_joint_text_quotes_a_value_of_the_record  # 2.9 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_joints.py::test_the_edge_distance_is_judged_against_its_criterion  # 1.9 s slowest of 1 case
 packages/benchhand-core/tests/record/evidence/test_legacy_alias.py::test_a_design_checks_citation_of_a_stale_check_read_under_hw_credits_nothing  # 1.0 s slowest of 1 case
@@ -494,18 +492,9 @@ packages/benchhand-core/tests/record/profile/test_check.py::test_a_bare_word_is_
 packages/benchhand-core/tests/record/profile/test_check.py::test_a_profile_with_no_asked_state_gives_one_finding_per_applicable_question_field  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_check.py::test_the_print_in_place_clearances_are_asked_only_while_print_in_place_is_offered  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_an_interface_cites_as_its_stack_up_case_still_conflicts_and_os_junk_is_no_case  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_folder_past_its_entry_bound_gives_one_refusal_and_no_conflict  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_folder_that_cant_be_listed_is_a_named_finding_while_fea_is_off  # 1.3 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_folder_that_resolves_outside_the_project_is_refused  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_folder_with_no_case_yaml_is_a_named_finding_and_a_conflict  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_that_is_not_plainly_a_stack_up_case_conflicts  # 1.2 s slowest of 7 cases
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_whose_contributors_are_no_list_conflicts  # 1.1 s slowest of 5 cases
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_yaml_past_a_parse_bound_is_its_one_work_limit_and_no_conflict  # 1.4 s slowest of 2 cases
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_yaml_past_the_byte_cap_is_refused_unread_as_its_one_finding  # 1.1 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_yaml_that_does_not_read_is_a_named_finding_and_a_conflict  # 1.1 s slowest of 2 cases
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_commit_between_the_requirements_read_and_the_case_read_is_read_again  # 1.4 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_declined_joint_with_an_unchecked_overhang_gives_two_conflicts_at_two_locations  # 1.4 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_draft_that_mixes_stack_up_contributors_with_an_fea_field_conflicts  # 1.4 s slowest of 16 cases
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_list_the_record_holds_as_something_else_is_a_named_finding_and_no_conflict  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_present_link_to_a_missing_case_folder_is_a_named_finding_while_fea_is_off  # 1.3 s slowest of 2 cases
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_print_in_place_joint_conflicts_with_a_required_play_tighter_than_the_clearance  # 2.4 s slowest of 1 case
@@ -514,18 +503,15 @@ packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_print_in_
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_safety_critical_light_critique_and_fea_without_critique_sit_at_two_locations  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_safety_critical_service_class_conflicts_with_an_off_answer  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_safety_critical_service_class_conflicts_with_every_off_and_light_answer  # 1.6 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_secret_in_a_requirement_the_check_names_appears_in_no_finding  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_stack_up_case_with_a_contributor_list_empty_or_not_is_no_fea_case  # 1.1 s slowest of 3 cases
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_an_off_answer_under_both_safety_and_regulated_rigor_gives_one_conflict_naming_both  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_each_fea_key_beside_an_empty_contributor_list_conflicts  # 1.1 s slowest of 12 cases
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_entries_that_are_no_case_folder_with_a_case_id_conflict_once_at_the_case_folder  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_conflicts_with_a_requirement_that_fea_verifies  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_conflicts_with_an_authored_fea_case  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_conflicts_with_each_fea_case_and_requirement_at_its_own_location  # 1.4 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_with_a_light_critique_is_no_fea_without_critique  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_on_conflicts_with_a_light_or_no_critique  # 1.1 s slowest of 2 cases
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_junk_entries_count_against_the_entry_bound  # 1.2 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_regulated_rigor_conflicts_with_an_off_answer  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_stack_up_off_conflicts_with_a_critical_interface  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_support_free_printing_conflicts_with_a_part_that_plans_supports  # 1.5 s slowest of 1 case
@@ -553,8 +539,6 @@ packages/benchhand-core/tests/record/test_migrate_service.py::test_the_yaml_limi
 packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_the_test_project_of_46_steps_converts_and_its_assembly_validates_clean  # 1.8 s slowest of 1 case
 packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_recovery_killed_at_each_step_is_finished_by_the_next_store_open  # 1.5 s slowest of 5 cases
 packages/benchhand-core/tests/record/test_record_journal_durability.py::test_a_save_killed_at_each_step_on_a_fresh_project_is_left_whole_or_absent_by_the_next_store_open  # 1.0 s slowest of 10 cases
-packages/benchhand-core/tests/record/test_record_read_caps.py::test_a_matrix_at_the_row_cap_is_read  # 25.5 s slowest of 1 case
-packages/benchhand-core/tests/record/test_record_read_caps.py::test_a_save_past_the_byte_cap_is_refused_and_keeps_the_existing_bytes  # 2.7 s slowest of 1 case
 packages/benchhand-core/tests/record/test_record_store.py::test_the_lamp_arm_record_round_trips_through_save_and_load  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_a_boundary_publication_that_meets_a_live_record_writer_is_refused_with_one_storage_busy  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_a_publication_that_meets_a_live_record_writer_gives_storage_busy_before_it_reads_or_allocates  # 1.0 s slowest of 1 case
@@ -1329,7 +1313,6 @@ packages/benchhand-core/tests/record/impact/test_service_downgrade.py::test_the_
 packages/benchhand-core/tests/record/impact/test_sides.py::test_a_broken_inventory_never_fingerprints_like_a_valid_one  # 1.2 s slowest case
 packages/benchhand-core/tests/record/profile/test_check.py::test_a_profile_the_recorder_writes_from_the_users_answers_passes_its_own_check  # 1.6 s slowest case
 packages/benchhand-core/tests/record/profile/test_check.py::test_a_recorded_printing_profile_with_its_approving_decision_gives_no_finding  # 1.5 s slowest case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_case_yaml_is_read_only_while_fea_is_off  # 1.0 s slowest case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_profile_recorded_at_every_default_conflicts_with_nothing_in_the_record  # 1.0 s slowest case
 packages/benchhand-core/tests/record/selection/test_assess.py::test_recorded_metadata_changes_only_the_displayed_fields  # 1.0 s slowest case
 packages/benchhand-core/tests/record/selection/test_bounds.py::test_the_limit_itself_fails_a_strict_requirement_and_meets_a_non_strict_one  # 1.1 s slowest case
@@ -1387,7 +1370,6 @@ packages/benchhand-core/tests/record/test_record_transaction.py::test_a_read_whi
 packages/benchhand-core/tests/record/test_record_transaction.py::test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refused_and_touches_neither  # 1.5 s slowest case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_a_restore_a_killed_recovery_left_unflushed_has_its_folder_flushed_before_the_journal_is_retired  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_a_restore_target_replaced_by_a_link_outside_the_root_is_refused  # 1.0 s slowest case
-packages/benchhand-core/tests/record/test_record_transaction.py::test_a_transaction_that_commits_on_every_pass_gives_one_read_inconsistent_and_no_validity  # 1.6 s slowest case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_a_writer_killed_after_its_first_write_is_rolled_back_by_the_next_store_open  # 1.5 s slowest case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_the_boundary_refuses_to_publish_over_a_record_journal_it_cant_restore  # 1.2 s slowest case
 packages/benchhand-core/tests/record/test_record_transaction.py::test_the_boundary_settles_a_killed_record_writers_journal_before_it_reads_and_its_write_survives  # 1.3 s slowest case
