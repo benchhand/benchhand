@@ -548,6 +548,21 @@ contracts-drift: contracts
     echo "contracts: no drift"
     PYTHONPATH=tools/gen uv run python -m contracts_gen bump
 
+# The pre-push hook's drift check: a fresh generation in a scratch directory against the tree. It writes nothing
+# to the working tree, so it can't erase an uncommitted file, and refuses to run while a generated directory holds
+# an uncommitted change. CI's `contracts-check` runs the same comparison.
+contracts-drift-push: contracts-toolchain contracts-d2 contracts-buf (_need "go")
+    #!/usr/bin/env bash
+    set -euo pipefail
+    # What is pushed is what is committed: an uncommitted correction mustn't stand in for a stale commit.
+    dirty=$(git status --porcelain --untracked-files=all -- {{generated}})
+    if [ -n "$dirty" ]; then
+        echo "contracts: commit or stash these generated files, then push again:" >&2
+        echo "$dirty" >&2
+        exit 1
+    fi
+    PYTHONPATH=tools/gen uv run --locked python -m contracts_gen check
+
 # Migration evidence (ADR-0017), on demand and not a CI gate: it compares the published schemas with the
 # hand-written ones at the migration base 41598c2, which a later contract change will rightly differ from.
 # It compares them decoded, then judges the instances the tests validate, the fixtures, the examples and
@@ -642,9 +657,9 @@ setup-worktree:
 hooks-install:
     prek install --install-hooks --hook-type pre-commit --hook-type pre-push
 
-# Run every hook on every file, as CI does, except four: `reuse` has its own CI step (`just reuse`),
+# Run every hook on every file, as CI does, except five: `reuse` has its own CI step (`just reuse`),
 # `gitleaks` scans the staged changes, which a CI checkout has none of (`secrets-history` covers it there), and
-# `contracts` and `tests` are CI's `contracts-check` step and `tests` job.
+# `contracts`, `contracts-drift` and `tests` are CI's `contracts-check` step and `tests` job.
 hooks:
     SKIP=gitleaks,reuse,contracts prek run --all-files --stage pre-commit
-    SKIP=tests prek run --all-files --stage pre-push
+    SKIP=tests,contracts-drift prek run --all-files --stage pre-push
