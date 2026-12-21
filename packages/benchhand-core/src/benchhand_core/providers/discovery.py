@@ -36,8 +36,16 @@ resolves each authorized location again, with its ``..`` parts collapsed in the 
 inside its root is read at the collapsed path, and one that collapses out of its root, or onto it, is refused.
 ``start_provider`` runs ``check_launch`` on a discovered provider before it builds, hashes or spawns anything. A
 link is followed, even out of the root
-(FR-074; ADR-0026). An entry point's manifest must lie under the server environment's site-packages, links
-followed: one outside it isn't read (``infra.provider.outside_root``).
+(FR-074; ADR-0026). An entry point's manifest, links followed, must lie in its provider package folder: the
+top-level package folder that the distribution's own ``RECORD`` lists the manifest under, or, when its ``RECORD``
+doesn't list it, the folder the manifest was found in. That folder must be no link, itself or on its way from the
+distribution's folder, so a package folder redirected to another is refused. It must lie strictly below one of the
+server environment's site-packages folders, ``purelib`` or ``platlib``, which are only where discovery searches, and
+hold none of them. A
+manifest with no such folder isn't read (``infra.provider.outside_root``). ``Discovery.packages`` lists each verified
+folder, resolved, and only those are the ``provider`` root a call may read, write or name a file under (spec 002,
+FR-046): never a site-packages folder itself, nor a package beside the provider's. A call takes those resolved paths
+as they are and refuses one that resolves elsewhere now (``containment``).
 
 Presence: discovery records whether an entry was there at every manifest path it probes, whether or not it read a
 manifest from it: each built-in folder without a manifest, each nearer candidate of an entry point that held none,
@@ -188,6 +196,9 @@ class Discovery:
     looked: tuple[ManifestLook, ...] = ()
     """Every manifest path discovery looked at, and whether a file was there, so a call refuses one that appeared or
     is gone since."""
+    packages: tuple[Path, ...] = ()
+    """The provider package folder of each entry point's manifest discovery read, resolved, in the order found: the
+    folders of the ``provider`` root (spec 011, FR-065)."""
 
     def serving(self, kind: str, hook_id: str) -> tuple[DiscoveredProvider, ...]:
         """The runnable providers that declare the hook."""
@@ -260,8 +271,8 @@ def check_launch(provider: DiscoveredProvider) -> ProviderFailure | None:
 
 
 def provider_roots() -> tuple[Path, ...]:
-    """The server environment's site-packages, resolved now, links followed: the root a registered manifest must
-    lie under."""
+    """The server environment's site-packages, resolved now, links followed: the folders discovery searches for a
+    registered manifest's package, which must lie strictly below one of them. They are no root of a call's I/O."""
     paths = (sysconfig.get_paths()[key] for key in ("purelib", "platlib"))
     return tuple(dict.fromkeys(Path(path).resolve() for path in paths))
 
@@ -277,6 +288,7 @@ class _Scan:
         self.findings: list[Finding] = []
         self.reads: list[ManifestRead] = []
         self.looked: list[ManifestLook] = []
+        self.packages: list[Path] = []
 
     def add(  # noqa: PLR0913 - one candidate's source, name and place
         self, source: Source, label: str, path: Path, location: str | None = None, holder: Path | None = None
@@ -405,14 +417,84 @@ class _Scan:
     def _entry_point(
         self, point: metadata.EntryPoint, label: str, manifest: Path, roots: Sequence[Path]
     ) -> None:
-        """Resolve the manifest once: the target checked against the roots is the target read."""
+        """Resolve the manifest once: the target checked against its package folder is the target read. One with no
+        verified package folder (``provider_package``) isn't read."""
         real = self.resolve(label, manifest)
         if real is None:
             return
-        if any(real.is_relative_to(root) for root in roots):
-            self.read(Source.ENTRY_POINT, label, real, lookup=manifest)
-        else:
+        package = provider_package(point.dist, manifest, real, roots)
+        if package is None:
             self.findings.append(_outside_root(point.name, label, "the entry point's manifest", _INSTALL_FIX))
+            return
+        if package not in self.packages:
+            self.packages.append(package)
+        self.read(Source.ENTRY_POINT, label, real, lookup=manifest)
+
+
+def provider_package(
+    dist: metadata.Distribution | None, manifest: Path, real: Path, roots: Sequence[Path]
+) -> Path | None:
+    """The provider package folder of the manifest ``manifest`` that ``dist`` located, whose resolved path is
+    ``real``, or None when it has none. It is the top-level folder that ``dist``'s own ``RECORD`` lists the manifest
+    under, else the folder the manifest was found in. A ``RECORD`` that lists the manifest decides: its folder is the
+    only one judged. The folder is verified (``_verified_package``): no link, neither itself nor on its way from the
+    distribution's folder, and strictly below one of ``roots``, the site-packages folders discovery searches, while
+    holding none of them, so neither a root, nor a package beside the provider's, nor a folder a link redirects to is
+    ever one. It must hold ``real``."""
+    if dist is None:
+        return None
+    folder = _recorded_package(dist, manifest) or _located_package(dist, manifest)
+    resolved = None if folder is None else _verified_package(dist, folder, roots)
+    return resolved if resolved is not None and real.is_relative_to(resolved) else None
+
+
+def _verified_package(dist: metadata.Distribution, folder: Path, roots: Sequence[Path]) -> Path | None:
+    """``folder``, a package folder below ``dist``'s own folder and unresolved, resolved, or None when it isn't a
+    provider package folder: a link itself by ``lstat``, or one whose resolved path differs from its unresolved path
+    taken from the distribution's resolved folder, so a link on the way from that folder to it redirected it (fail
+    closed); one that equals or holds any of ``roots``; or one below none of them."""
+    base = Path(str(dist.locate_file("")))
+    try:
+        if folder.is_symlink():
+            return None
+        resolved = folder.resolve()
+        unresolved = base.resolve() / folder.relative_to(base)
+    except (OSError, RuntimeError, ValueError):
+        return None
+    if resolved != unresolved or any(root.is_relative_to(resolved) for root in roots):
+        return None
+    return resolved if any(resolved.is_relative_to(root) for root in roots) else None
+
+
+def _relative(dist: metadata.Distribution, manifest: Path) -> PurePosixPath | None:
+    """The path of ``manifest`` as ``dist`` locates it, relative to the distribution's own folder, or None for one
+    outside that folder or in no folder below it."""
+    try:
+        relative = Path(str(manifest)).relative_to(Path(str(dist.locate_file(""))))
+    except ValueError:
+        return None
+    return PurePosixPath(relative.as_posix()) if len(relative.parts) > 1 else None
+
+
+def _located_package(dist: metadata.Distribution, manifest: Path) -> Path | None:
+    """The folder ``dist`` located the manifest in, unresolved, or None."""
+    relative = _relative(dist, manifest)
+    return None if relative is None else Path(str(dist.locate_file(relative.parent)))
+
+
+def _recorded_package(dist: metadata.Distribution, manifest: Path) -> Path | None:
+    """The top-level folder ``dist``'s ``RECORD`` lists the manifest under, unresolved, or None when its ``RECORD``
+    can't be read or doesn't list the manifest."""
+    relative = _relative(dist, manifest)
+    try:
+        files = dist.files
+    except (OSError, ValueError):
+        return None
+    if relative is None or not files:
+        return None
+    if relative.as_posix() not in {PurePosixPath(each).as_posix() for each in files}:
+        return None
+    return Path(str(dist.locate_file(relative.parts[0])))
 
 
 def _entry_key(point: metadata.EntryPoint) -> tuple[str, str]:
@@ -578,4 +660,5 @@ def discover(
         tuple(refused),
         tuple(scan.reads),
         tuple(scan.looked),
+        tuple(scan.packages),
     )

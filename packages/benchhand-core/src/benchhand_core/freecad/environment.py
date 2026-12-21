@@ -18,12 +18,17 @@ The steps fill the builder's partial folder:
 
 - ``site/``: the lock's packages, hash-pinned, for FreeCAD's Python (``site_packages.install_packages``);
 - ``Mod/<addon>/``: each addon, from its commit archive (``addons.install_addons``);
-- ``user/``: the template of the FreeCAD user folder, empty.
+- ``user/``: the template of the FreeCAD user folder, empty;
+- ``addons.json``: the environment's key and the addons it holds, ``{"key": <digest>, "addons": [...]}``, each addon
+  ``{url, commit}`` as ``Common.Runtime.RuntimeAddon`` has it, sorted by url. The provider reads its runtime report's
+  addons from it (``benchhand_cad_app_freecad``) and refuses a record whose key isn't the one in the environment's
+  marker, so the report names what this environment holds and nothing a caller supplies.
 
 The built folder is never written again, and nothing here touches the FreeCAD install or the user's own FreeCAD
 folders: the tag read only runs the interpreter, with a whole environment of its own and FreeCAD's user folders
 in a scratch folder (FR-067). A found folder is reused only when it still holds ``site/``, ``user/``, ``Mod/`` and
-each addon's folder. Equal keys share the folder, so each job gets its own user, data and
+each addon's folder, and an ``addons.json`` with exactly the bytes this build writes for its key and addons: a
+missing record (a folder built before the record existed) or a stale one makes it rebuilt. Equal keys share the folder, so each job gets its own user, data and
 temp folders made by ``job_folders`` in the call's scratch folder, with ``Mod`` in the data folder linked to the
 environment's ``Mod/`` (FR-069). The host calls these from its ``freecad`` branch (spec 010, ``bhn-5lyd``); the
 build runs when the environment is warmed or first needed, never as a ``setup`` step (FR-041).
@@ -31,12 +36,14 @@ build runs when the environment is warmed or first needed, never as a ``setup`` 
 
 from __future__ import annotations
 
+import json
 import shutil
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
+from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
 from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, PinnedFile
 
 from benchhand_core.freecad.addons import MOD_FOLDER, addon_folders, install_addons
@@ -58,11 +65,15 @@ from benchhand_core.providers.environments.builder import (
     ResolvedBuild,
     StepContext,
 )
-from benchhand_core.providers.environments.key import AddonRef, FreecadKeyInputs
+from benchhand_core.providers.environments.key import AddonRef, EnvironmentKey, FreecadKeyInputs
 from benchhand_core.providers.environments.runner import Bounds, ProgressCallback, ToolStopped
+from benchhand_core.providers.environments.store import RootRecord
 
 SITE_FOLDER = "site"
 USER_FOLDER = "user"
+ADDONS_FILE = "addons.json"
+"""The file of the environment's root that records its key and its addons (``RuntimeAddon`` entries, sorted by
+url)."""
 DEFAULT_ADDON_FETCH_TIMEOUT_S = float(
     next(e for e in LIMITS if e.name == "freecad.addon_fetch_timeout_s").default
 )
@@ -123,6 +134,19 @@ class FreecadSteps:
             build_due=context.due,
         )
         (partial / USER_FOLDER).mkdir()
+        (partial / ADDONS_FILE).write_bytes(addons_record(context.key, self.addons))
+
+
+def addons_record(key: EnvironmentKey, addons: tuple[FreecadAddon, ...]) -> bytes:
+    """The bytes of ``addons.json`` for the environment of ``key`` that holds ``addons``: a JSON object with the key's
+    digest and the list of ``RuntimeAddon`` entries sorted by url, the url as the key reads it (without a trailing
+    ``/``). The same key and addons always give the same bytes, which a found folder's record must hold."""
+    entries = sorted(
+        (RuntimeAddon(url=addon.url.rstrip("/"), commit=addon.commit) for addon in addons),
+        key=lambda entry: entry.url,
+    )
+    listed = [entry.model_dump(mode="json", by_alias=True, exclude_none=True) for entry in entries]
+    return json.dumps({"key": key.digest, "addons": listed}).encode("utf-8")
 
 
 def resolve_freecad_environment(
@@ -133,7 +157,8 @@ def resolve_freecad_environment(
     here, before any fetch and before the key is looked up, so a ready environment can't skip the check. The
     environment's workspace wheels then take the place of their lock entries, so the install and the key hold them.
     The key's
-    platform is the wheel platform the installer targets (``PythonTags.wheel_platform``). Raises
+    platform is the wheel platform the installer targets (``PythonTags.wheel_platform``). The resolved build carries
+    the ``addons.json`` of the key and addons, so a found folder with another record, or none, is rebuilt. Raises
     ``EnvironmentBuildFailure``."""
     lock = read_lock(
         environment.lock, expected_sha256=environment.lock_sha256, default_index=builder.default_index
@@ -149,7 +174,7 @@ def resolve_freecad_environment(
     inputs = FreecadKeyInputs(tags.tag, environment.lock_sha256, refs)
     steps = FreecadSteps(lock, tags, environment.addons, environment.addon_fetch_timeout_s)
     request = BuildRequest(environment.provider, "", (), None, environment.files)
-    return builder.resolve_freecad(
+    resolved = builder.resolve_freecad(
         request,
         freecad_version=environment.freecad_version,
         platform=tags.wheel_platform,
@@ -158,6 +183,8 @@ def resolve_freecad_environment(
         steps=steps,
         layout=freecad_layout(folders),
     )
+    record = RootRecord(ADDONS_FILE, addons_record(resolved.key, environment.addons))
+    return replace(resolved, records=(record,))
 
 
 def freecad_layout(addons: tuple[str, ...]) -> tuple[str, ...]:

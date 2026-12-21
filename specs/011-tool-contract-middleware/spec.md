@@ -742,9 +742,9 @@ their calls, and compare the envelopes.
     entry and stamp: the chain's own entry point in Phase 2, then MCP (spec 24), `debug call` and the command
     line (spec 009) in Phase 3.
 
-  `record migrate` stays outside the chain until spec 46 declares its descriptor (spec 009, FR-018), and the
-  import rule lists it as its only exception, which spec 46 removes. (Source: constitution I; analyze C1; lead
-  coverage gap.)
+  `record migrate` stays outside the chain until spec 46 declares its descriptor (spec 009, FR-018). It imports no
+  tool body and calls no `ToolRegistry.load`, so the import rule has no exception for it. (Source: constitution I;
+  analyze C1; lead coverage gap.)
 - **FR-061**: A step failure MUST have this outcome, by step and pass. The "Reached on" column lists the kinds
   of call on which that step and pass run (FR-021). Each row is tested on those kinds only.
 
