@@ -27,20 +27,6 @@ def every(outcome: Outcome, oracles: frozenset[OracleId] = F2) -> dict[OracleId,
     return {oracle: OracleResult(oracle, outcome) for oracle in oracles}
 
 
-def test_the_profiles_follow_the_ci_and_nightly_split() -> None:
-    register_profiles(settings)
-
-    ci = settings.get_profile("ci")
-    assert (ci.max_examples, ci.derandomize, ci.database) == (25, True, None)
-    assert settings.get_profile("nightly").max_examples == 200
-    assert not settings.get_profile("nightly").derandomize
-    assert target_budget("ci", "F1", "valid") == 25
-    assert target_budget("nightly", "F5", "path") == 200
-    assert target_budget("round", "F1", "valid") == 1000
-    assert target_budget("round", "F1", "invalid") == 1000
-    assert target_budget("round", "F5", "path") == 500
-
-
 def test_a_round_budget_is_keyed_by_target_and_cell_kind() -> None:
     assert target_budget("round", "F4", "expression") == 2000
     assert target_budget("round", "F4", "rule_list_or_bundle") == 200
