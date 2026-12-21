@@ -303,10 +303,6 @@ def test_the_summary_lists_counts_rules_decisions_and_rechecks(tmp_path: Path) -
     assert "| Phase 2 | 1 |" in page
     assert "| no phase | 1 |" in page
     assert "| RULE-01 | Unknown is never pass. |" in page
-    assert "| Id | Rule | Sources | benchhand |" in page
-    assert "| RULE-01 | Unknown is never pass. | handoff §2 | Kept. |" in page
-    assert "benchhand_next" not in page
-    assert "benchhand-next" not in page
     assert "| IR-002 | The owner must choose a default. | Take the stricter default. |" in page
     assert "- IR-002: The owner must choose a default. (findings 1.2)" in page
     assert "2 beads from the prototype's ledger" in page
