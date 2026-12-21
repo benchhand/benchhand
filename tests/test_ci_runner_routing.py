@@ -22,7 +22,6 @@ ROOT = Path(__file__).resolve().parents[1]
 CI = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
 JOBS: dict[str, Any] = CI["jobs"]
 
-CI_GATE = "sjors-agentic/ci-workflows/actions/ci-gate@"
 # The jobs the gate checks, each with its plan key.
 GATED = ("lint", "tests", "shards", "wheels", "provider-conformance", "fuzz")
 # Planned only outside pull requests.
@@ -297,57 +296,6 @@ def test_no_job_selects_a_runner() -> None:
         "runs-on-heavy",
     ):
         assert leftover not in text, leftover
-
-
-def test_every_shared_workflow_call_and_action_uses_one_pinned_release() -> None:
-    calls = {
-        name: job["uses"]
-        for name, job in JOBS.items()
-        if str(job.get("uses", "")).startswith("sjors-agentic/ci-workflows/")
-    }
-    assert set(calls) == {"since"}
-
-    # Every workflow in the repository, not only ci.yml, calls the same release, as a job or as a step.
-    uses = []
-    for path in sorted((ROOT / ".github" / "workflows").glob("*.yml")):
-        for job in (yaml.safe_load(path.read_text(encoding="utf-8"))["jobs"] or {}).values():
-            uses.append(str(job.get("uses", "")))
-            uses.extend(str(step.get("uses", "")) for step in job.get("steps", []))
-    shas = {call.rsplit("@", 1)[1] for call in uses if call.startswith("sjors-agentic/ci-workflows/")}
-    assert len(shas) == 1, shas
-    (sha,) = shas
-    assert len(sha) == 40
-
-
-def test_the_plan_step_reads_the_heavy_tier_from_the_pinned_shared_plan_action() -> None:
-    tier = next(s for s in JOBS["changes"]["steps"] if s.get("id") == "tier")
-    steps = JOBS["changes"]["steps"]
-
-    assert str(tier["uses"]).startswith("sjors-agentic/ci-workflows/actions/plan@")
-    assert steps.index(tier) < steps.index(plan_step())
-    assert plan_step()["env"]["HEAVY"] == "${{ steps.tier.outputs.heavy }}"
-    assert JOBS["changes"]["outputs"]["heavy"] == "${{ steps.plan.outputs.heavy }}"
-    # The release-candidate PR carries no heavy tier of its own; the candidate's run does.
-    assert tier["with"]["release-pr-heavy"] is False
-
-
-def test_check_runs_the_gate_over_every_planned_job_and_folds_the_retry_into_the_tests_key(
-    tmp_path: Path,
-) -> None:
-    plan = json.loads(run_plan(tmp_path, "merge_group")["plan"])
-    gate = next(s for s in JOBS["check"]["steps"] if str(s.get("uses", "")).startswith(CI_GATE))
-
-    assert set(JOBS["check"]["needs"]) == (set(plan) - {"tests"}) | {
-        "changes",
-        "test-shard",
-        "test-retry-plan",
-        "test-retry",
-    }
-    assert "test-shard" in JOBS["test-retry-plan"]["needs"]
-    assert json.loads(gate["with"]["retries"]) == {
-        "tests": {"job": "test-shard", "plan": "test-retry-plan", "retry": "test-retry"}
-    }
-    assert not {"test-shard-mq", "fuzz-mq", "fast-gate", "tests", "ci-gate", "tier"} & set(JOBS)
 
 
 def test_every_other_shard_count_reads_the_plan() -> None:

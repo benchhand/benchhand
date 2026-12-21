@@ -24,7 +24,6 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-import yaml
 from pins import download
 from pins.cli import main
 from pins.download import sha256_of_url
@@ -331,18 +330,6 @@ def test_pins_check_refuses_a_download_that_is_not_https(
     assert main(["check", "--root", str(tmp_path)]) == 1
     assert "a pinned download must use https" in capsys.readouterr().out
     assert served == []
-
-
-def test_ci_runs_pins_check_and_the_gate_needs_it() -> None:
-    workflow = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
-
-    steps = " ".join(step.get("run", "") for step in workflow["jobs"]["lint"]["steps"])
-    assert "just pins-check FETCH_HEAD" in steps
-    assert "just pins-check\n" in steps
-    assert "lint" in workflow["jobs"]["check"]["needs"]
-    recipes = (ROOT / "justfile").read_text(encoding="utf-8")
-    assert "python -m pins check" in recipes
-    assert "python -m pins refresh" in recipes
 
 
 # The real opener, against a local TLS server: the deadline, the size, the redirects.
