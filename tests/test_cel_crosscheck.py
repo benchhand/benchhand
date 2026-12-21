@@ -11,6 +11,7 @@ until the approvals spec), is read from tests/fixtures/cel/slot-expressions.yaml
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -66,6 +67,16 @@ def _flow_with(tmp_path: Path, edit: dict[str, object]) -> Path:
 def _run(celcheck: Path, flows: list[Path], capsys: pytest.CaptureFixture[str]) -> tuple[int, str]:
     code = main(["--tool", str(celcheck), *map(str, flows)])
     return code, capsys.readouterr().out
+
+
+def test_just_check_runs_the_cross_check_on_the_shipped_flow_and_the_slot_file() -> None:
+    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
+    checks = re.search(r'^checks := "(.*)"$', justfile, flags=re.MULTILINE)
+    assert checks is not None
+    assert "cel-crosscheck" in checks[1].split()
+    recipe = re.search(r'^cel-crosscheck flows="([^"]*)"', justfile, flags=re.MULTILINE)
+    assert recipe is not None
+    assert recipe[1].split() == [path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, SLOTS_FILE)]
 
 
 def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:

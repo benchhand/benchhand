@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -136,6 +137,18 @@ def test_the_zone_files_come_from_the_tzdata_package_not_the_host(
     monkeypatch.setenv("TZDIR", str(tmp_path))
     engines.pin_zones()
     assert (Path(os.environ["TZDIR"]) / "US" / "Central").is_file()
+
+
+def test_the_cli_returns_2_when_the_tool_path_is_missing() -> None:
+    assert main([]) == 2
+
+
+def test_just_check_runs_the_gate() -> None:
+    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
+    checks = re.search(r'^checks := "(.*)"$', justfile, flags=re.MULTILINE)
+    assert checks is not None
+    assert "cel-spec" in checks[1].split()
+    assert re.search(r"^cel-spec:", justfile, flags=re.MULTILINE)
 
 
 @pytest.mark.parametrize(
