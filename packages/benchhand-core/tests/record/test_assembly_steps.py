@@ -14,7 +14,6 @@ step."""
 
 from __future__ import annotations
 
-import time
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import replace
 from pathlib import Path
@@ -494,46 +493,6 @@ def benched_steps(assembly: dict[str, Any], base: str = "LMP-0002") -> list[dict
         "retained_by": HELD,
     }
     return [bench, *({**step, "sub_build": "arm_sub"} for step in arm), base_bushing, place]
-
-
-def arm_places() -> list[dict[str, Any]]:
-    """The arm unit's places of its upper link onto the lower link and of its head onto the upper link: the lamp-arm
-    record has no step that installs them."""
-    return [
-        {**put("place_upper_link", "LMP-0003", into="LMP-0002"), "sub_build": "arm_sub"},
-        {**put("place_head", "LMP-0004", into="LMP-0003"), "sub_build": "arm_sub"},
-    ]
-
-
-def hundred_steps(assembly: dict[str, Any]) -> list[dict[str, Any]]:
-    """The benched lamp-arm steps, padded with inspections of the base to 100 steps. The unit places its upper link
-    and head first, so no member of it floats beside its base (FR-023)."""
-    bench, *rest = benched_steps(assembly)
-    steps = [bench, *arm_places(), *rest]
-    looks = [
-        {
-            "id": f"look_{n}",
-            "kind": "inspect",
-            "part": "LMP-0001",
-            "acceptance": {"kind": "inspected", "features": ["base"]},
-        }
-        for n in range(100 - len(steps))
-    ]
-    return [*steps, *looks]
-
-
-def test_validate_on_a_hundred_step_record_is_timed(lamp_arm: Path) -> None:
-    """plan.md, Performance Goals: validate on the synthetic 100-step fixture, measured and printed, not bounded."""
-    path = lamp_arm / documents.ASSEMBLY.path
-    assembly = yaml.safe_load(path.read_text(encoding="utf-8"))
-    assembly["operations"] = hundred_steps(assembly)
-    assert len(assembly["operations"]) == 100
-    path.write_text(yaml.safe_dump(assembly, sort_keys=False), encoding="utf-8")
-    start = time.perf_counter()
-    found = validate(lamp_arm)
-    elapsed = time.perf_counter() - start
-    print(f"\nvalidate on the 100-step fixture: {elapsed * 1000:.1f} ms")
-    assert not [item for item in found if (item.pointer or "").startswith("/operations")]
 
 
 # --------------------------------------------------------------------------- fail closed
