@@ -52,6 +52,7 @@ from benchhand_contracts.models.flow.activation_schema import CheckId
 from benchhand_contracts.models.record.common_schema import Version
 from pydantic import ValidationError
 
+from benchhand_core.flow.expected import storage_subject
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.errors import (
     RECORD_VERSION,
@@ -311,12 +312,15 @@ def _misplaced(data: Mapping[str, Any], bundle: str, version: str) -> str | None
     names: the seal writes each carried bundle's own project-relative path, its kind and its version into its
     manifest, so a bundle copied or moved to the folder of another carried check, every byte of which still
     re-hashes, records another path (audit G2, bhn-nshgn; `storage.verify` refuses a moved bundle the same way). A
-    `check` the manifest records is the check id its run ran as (`flow.expected`), so one that isn't the carried
-    subject names another check (review delta1 of bhn-nshgn, P1); an absent one leaves the subject the identity.
-    None when all of them are the list's."""
+    `check` the manifest records is the check id its run ran as (`flow.expected`), so one whose storage subject
+    (`expected.storage_subject`: its id, or the folder its pin names, such as `process` for `form_check.due`) isn't
+    the carried subject names another check (review delta1 of bhn-nshgn, P1); an absent one leaves the subject the
+    identity. None when all of them are the list's."""
     expected = {"path": bundle, "kind": "checks", "version": version}
     wrong = [key for key, value in expected.items() if data.get(key) != value]
-    if "check" in data and data["check"] != bundle.rsplit("/", 1)[-1]:
+    subject = bundle.rsplit("/", 1)[-1]
+    check = data.get("check", subject)
+    if not isinstance(check, str) or subject not in {check, storage_subject(check)}:
         wrong.append("check")
     if not wrong:
         return None

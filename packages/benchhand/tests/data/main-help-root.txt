@@ -17,5 +17,6 @@
 │ record   Work on a project's design/ record.                                 │
 │ config   Read and write the limits in benchhand.toml.                        │
 │ debug    Call a tool through the chain, as an MCP client would.              │
+│ parts    Read-only parts commands.                                           │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 

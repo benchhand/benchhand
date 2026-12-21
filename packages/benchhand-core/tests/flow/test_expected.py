@@ -422,11 +422,21 @@ def test_no_smoke_or_changed_only_sweep_stands_in_for_the_full_sweep() -> None:
 
 
 def test_a_check_without_a_pinned_entry_is_its_own_check_bundle() -> None:
-    own = _bundle("checks/v4/validate", BundleKind.checks, kind="validate")
+    own = _bundle("checks/v4/validate", BundleKind.checks, kind="validate", check="validate")
     other = _bundle("checks/v4/process", BundleKind.checks, _row(ResultOutcome.fail), kind="process")
     evidence = match_expected(_expect("validate"), (own, other), {}, SHA)
     assert evidence is not None
     assert [result.bundle for result in evidence.results] == [own.path]
+
+
+@pytest.mark.parametrize(("check", "folder"), [("validate", "validate"), ("form_check.due", "process")])
+def test_a_bundle_only_its_folder_names_is_no_evidence_of_the_check(check: str, folder: str) -> None:
+    """The pin of validate, and of form_check.due, names only where a bundle lies: a bundle there whose manifest
+    records no check is no evidence of it, so the check isn't present and has no result (FR-072)."""
+    bundle = _bundle(f"checks/v4/{folder}", BundleKind.checks, kind=folder, producer="TST producer 1.0")
+    evidence = match_expected(_expect(check), (bundle,), {}, SHA)
+    assert evidence is not None
+    assert ([facts.present for facts in evidence.expected_checks], evidence.results) == ([False], ())
 
 
 def test_each_applicable_analysis_case_is_matched_by_its_identity() -> None:
@@ -474,7 +484,12 @@ def test_an_analysis_check_whose_cases_werent_enumerated_fails_closed() -> None:
 
 def test_expected_checks_not_derived_give_no_facts() -> None:
     assert (
-        match_expected(None, (_bundle("checks/v4/validate", BundleKind.checks, kind="validate"),), {}, SHA)
+        match_expected(
+            None,
+            (_bundle("checks/v4/validate", BundleKind.checks, kind="validate", check="validate"),),
+            {},
+            SHA,
+        )
         is None
     )
 
@@ -484,12 +499,16 @@ def test_a_check_id_the_contract_doesnt_allow_gives_no_facts() -> None:
 
 
 def test_every_bundle_of_a_check_must_be_bound_sealed_and_complete() -> None:
-    good = _bundle("checks/v4/validate-1", BundleKind.checks, kind="validate")
+    good = _bundle("checks/v4/validate-1", BundleKind.checks, kind="validate", check="validate")
     path = ".benchhand/sealed/checks/v4/validate-2"
     flaws = {
-        "bound": SealedBundle(path, BundleKind.checks, OTHER_SHA, True, True, kind="validate"),
-        "sealed": SealedBundle(path, BundleKind.checks, SHA, False, True, kind="validate"),
-        "complete": SealedBundle(path, BundleKind.checks, SHA, True, False, kind="validate"),
+        "bound": SealedBundle(
+            path, BundleKind.checks, OTHER_SHA, True, True, kind="validate", check="validate"
+        ),
+        "sealed": SealedBundle(path, BundleKind.checks, SHA, False, True, kind="validate", check="validate"),
+        "complete": SealedBundle(
+            path, BundleKind.checks, SHA, True, False, kind="validate", check="validate"
+        ),
     }
     for flag, flawed in flaws.items():
         evidence = match_expected(_expect("validate"), (good, flawed), {}, SHA)
@@ -500,7 +519,10 @@ def test_every_bundle_of_a_check_must_be_bound_sealed_and_complete() -> None:
 
 def test_no_bundle_is_bound_to_an_unsealed_version() -> None:
     evidence = match_expected(
-        _expect("validate"), (_bundle("checks/v4/v", BundleKind.checks, kind="validate"),), {}, None
+        _expect("validate"),
+        (_bundle("checks/v4/v", BundleKind.checks, kind="validate", check="validate"),),
+        {},
+        None,
     )
     assert evidence is not None
     assert (evidence.expected_checks[0].present, evidence.expected_checks[0].bound) == (True, False)
@@ -513,6 +535,7 @@ def test_a_fail_outside_either_scope_isnt_failed(due: bool, in_scope: bool) -> N
         BundleKind.checks,
         _row(ResultOutcome.fail, due=due, in_scope=in_scope),
         kind="validate",
+        check="validate",
     )
     assert failed_checks((bundle,), SHA) == ()
     evidence = match_expected(_expect("validate"), (bundle,), {}, SHA)
@@ -521,7 +544,7 @@ def test_a_fail_outside_either_scope_isnt_failed(due: bool, in_scope: bool) -> N
 
 
 def test_a_check_expected_at_two_iterations_has_its_results_once() -> None:
-    bundle = _bundle("checks/v4/validate", BundleKind.checks, kind="validate")
+    bundle = _bundle("checks/v4/validate", BundleKind.checks, kind="validate", check="validate")
     expected = (ExpectedCheck(Iteration.full, "validate"), ExpectedCheck(Iteration.design_freeze, "validate"))
     evidence = match_expected(expected, (bundle,), {}, SHA)
     assert evidence is not None

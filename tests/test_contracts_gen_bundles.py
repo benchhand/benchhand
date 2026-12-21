@@ -558,6 +558,7 @@ def contracts_dir(tmp_path: Path) -> Path:
 
 @needs_tsp
 @needs_buf
+@pytest.mark.timeout(400)  # recorded 150 s in a full run
 def test_just_contracts_writes_the_bundles_and_the_drift_check_covers_them(
     contracts_dir: Path, tmp_path: Path
 ) -> None:

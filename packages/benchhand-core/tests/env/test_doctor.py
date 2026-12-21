@@ -1475,6 +1475,30 @@ def test_doctor_an_unselected_provider_is_skipped_with_the_selection_fix(
     assert checks["provider.manifest.alpha"].status is P
 
 
+@pytest.mark.usefixtures("nothing_runs")
+def test_doctor_an_unselected_provider_keeps_its_manifest_facts_and_its_status(
+    tmp_path: Path, wheels: Path, fake_uv: FakeUv
+) -> None:
+    declared = (
+        manifest_text("beta")
+        .replace('kinds = ["solver"]', 'kinds = ["solver", "kernel"]')
+        .replace('id = "solve"', 'id = "solve"\n\n[[hooks]]\nkind = "kernel"\nid = "build"')
+        .replace("freecad = false", "freecad = true")
+        .replace("network = false", "network = true")
+    )
+    live = session(tmp_path, wheels, fake_uv, {"alpha": SYSTEM}, raw={"beta": declared}, select=("alpha",))
+    manifest = by_id(provider_report(tmp_path, live))["provider.manifest.beta"]
+    live.host.close()
+    assert manifest.status is S
+    assert manifest.reason == "providers.select doesn't name the provider, so it stays inert."
+    assert [(fact.name, fact.value) for fact in manifest.facts or []] == [
+        ("kinds", "solver, kernel"),
+        ("hooks", "solver/solve, kernel/build"),
+        ("needs", "freecad, network"),
+    ]  # in this order, each once (spec 010 FR-045)
+    assert fake_uv.commands() == []
+
+
 def test_doctor_a_location_only_the_project_names_warns_with_the_inspections_fix(
     tmp_path: Path, wheels: Path, fake_uv: FakeUv
 ) -> None:

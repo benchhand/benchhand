@@ -19,8 +19,9 @@ The steps fill the builder's partial folder:
 - ``site/``: the lock's packages, hash-pinned, for FreeCAD's Python (``site_packages.install_packages``);
 - ``Mod/<addon>/``: each addon, from its commit archive (``addons.install_addons``);
 - ``user/``: the template of the FreeCAD user folder, empty;
-- ``addons.json``: the environment's key and the addons it holds, ``{"key": <digest>, "addons": [...]}``, each addon
-  ``{url, commit}`` as ``Common.Runtime.RuntimeAddon`` has it, sorted by url. The provider reads its runtime report's
+- ``addons.json``: the environment's key and the addons it holds, an ``AddonsRecord`` (``provider/environment-record``,
+  generated from ``contracts/``): ``{"key": <digest>, "addons": [...]}``, each addon ``{url, commit}`` as
+  ``Common.Runtime.RuntimeAddon`` has it, sorted by url. The provider reads its runtime report's
   addons from it (``benchhand_cad_app_freecad``) and refuses a record whose key isn't the one in the environment's
   marker, so the report names what this environment holds and nothing a caller supplies.
 
@@ -44,6 +45,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon
+from benchhand_contracts.models.provider.environment_record_schema import AddonsRecord
 from benchhand_contracts.models.provider.manifest_schema import FreecadAddon, PinnedFile
 
 from benchhand_core.freecad.addons import MOD_FOLDER, addon_folders, install_addons
@@ -145,8 +147,8 @@ def addons_record(key: EnvironmentKey, addons: tuple[FreecadAddon, ...]) -> byte
         (RuntimeAddon(url=addon.url.rstrip("/"), commit=addon.commit) for addon in addons),
         key=lambda entry: entry.url,
     )
-    listed = [entry.model_dump(mode="json", by_alias=True, exclude_none=True) for entry in entries]
-    return json.dumps({"key": key.digest, "addons": listed}).encode("utf-8")
+    record = AddonsRecord(key=key.digest, addons=entries)
+    return json.dumps(record.model_dump(mode="json", by_alias=True, exclude_none=True)).encode("utf-8")
 
 
 def resolve_freecad_environment(

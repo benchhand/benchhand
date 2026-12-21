@@ -139,6 +139,7 @@ def _descriptor_version() -> str:
 
 @needs_tsp
 @needs_buf
+@pytest.mark.timeout(300)  # recorded 136 s in a full run
 def test_a_tool_declared_in_typespec_gets_a_registry_entry(contracts_dir: Path, tmp_path: Path) -> None:
     tree = tmp_path / "tree"
     generate(tree, contracts_dir)

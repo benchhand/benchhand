@@ -15,6 +15,7 @@ through the gate and never imports a tool module."""
 
 from __future__ import annotations
 
+import dataclasses
 from collections.abc import Callable, Collection, Mapping
 from typing import TYPE_CHECKING, Protocol
 
@@ -109,8 +110,8 @@ def build_chain(
     slots: ChainSlots | None = None,
 ) -> tuple[ToolRegistry, Chain]:
     """The registry in ``folder`` with every factory of the wiring bound to ``inputs``, and its chain over ``slots``
-    (the run's argument bounds and audit settings, spec 009 FR-072). Raises what
-    ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
+    (the run's argument bounds and audit settings, spec 009 FR-072), which hands each call ``enabled_flags``
+    (``CallFacts.enabled_flags``). Raises what ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
     # Imported here, not at the top: the wiring imports tool bodies, which import this package.
     from benchhand_core.tools import wiring  # noqa: PLC0415
 
@@ -118,4 +119,5 @@ def build_chain(
     registry = ToolRegistry.load(
         bodies, defined_flags=defined_flags, enabled_flags=enabled_flags, folder=folder
     )
-    return registry, registry.chain(slots)
+    flagged = dataclasses.replace(slots or ChainSlots(), enabled_flags=frozenset(enabled_flags))
+    return registry, registry.chain(flagged)

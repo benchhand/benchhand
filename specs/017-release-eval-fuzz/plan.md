@@ -372,7 +372,8 @@ question Q4). The agent suite needs model credentials, so it runs as its own ste
 6. Run, each from the scratch copy of the tag's tests, each writing JUnit XML and a `results.jsonl` line per case:
    1. `pytest -m eval tests/eval/simple`;
    2. `pytest -m eval tests/eval/journeys`, each journey on its own copy;
-   3. `pytest -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round`: first the corpus and the open drafts that the last
+   3. `pytest -p no:randomly -m fuzz tests/fuzz` with `HYPOTHESIS_PROFILE=round` (no random order: the replay file
+      must run before any generation): first the corpus and the open drafts that the last
       round's `findings.json` carries, then F1 to F10;
    4. the agent suite, three runs per task and host.
 7. `just eval-report .git/agent-scratch/eval/rcN` rejects every result whose manifest digest doesn't match, merges

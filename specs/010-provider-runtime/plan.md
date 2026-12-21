@@ -84,7 +84,7 @@ The prototype cases ported as behaviour:
 
 - A cold start that builds several environments gives its first response before the builds end, and runs the builds at once, up to the pool bound (SC-006, amended 2026-12-20: a gated builder shows the overlap, and no duration is asserted).
 - A provider process computes its code digest once (SC-007).
-- The host's own cost per call stays under 5 ms for a message under 64 KiB, the provider's work excluded. This is an estimate, measured in `test_provider_host.py` and reported in the phase doc.
+- The host's own cost per call for a message under 64 KiB, the provider's work excluded, is one serialisation, one walk for the transport limits and two schema checks to send it, and one parse and two schema receives to take it in, counted in `test_provider_host.py` (amended 2026-12-20, bhn-92cn8: counted in passes over the message, no time budget; it was "under 5 ms", an estimate).
 
 **Constraints**:
 

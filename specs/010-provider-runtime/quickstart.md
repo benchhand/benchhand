@@ -61,15 +61,15 @@ Expected:
 uv run pytest packages/benchhand-core/tests/api/test_provider_host.py
 ```
 
-Expected, each within the fault's timer plus 1 s, with the host still serving the next call:
+Expected, each reaction at its own trigger, with the host still serving the next call (amended 2026-12-20, bhn-92cn8: no allowance on top of the protocol's timers, and a reaction to a detected fault has no timer):
 
 | Fault from `fake_provider` | Reaction |
 | --- | --- |
-| a malformed frame, or a stray byte on standard output | the group is killed; pending calls fail with `provider.protocol_violation` |
-| a hang on `initialize` | killed after 60 s (shortened in the test); `provider.timeout` |
-| a hang on a hook | `$/cancelRequest`, the grace period, the kill; `provider.timeout` |
-| an ignored cancel | killed at the end of the grace period |
-| an exit in the middle of a request | `provider.exited`, with the last 4 KiB of standard error |
+| a malformed frame, or a stray byte on standard output | when the host reads it, the group is killed; pending calls fail with `provider.protocol_violation` |
+| a hang on `initialize` | when the timer ends (60 s, shortened in the test), killed; `provider.timeout` |
+| a hang on a hook | at the hook's deadline, `$/cancelRequest`, the grace period, the kill; `provider.timeout` |
+| an ignored cancel | killed when the grace period ends |
+| an exit in the middle of a request | when the host sees the exit, `provider.exited`, with the last 4 KiB of standard error |
 | progress for an unknown id | dropped and logged; the request goes on |
 | an unlisted hook in the `initialize` reply | the provider isn't used; `provider.declaration_mismatch` |
 | a listed artifact with the wrong size or digest | `provider.output_invalid` |
@@ -86,7 +86,7 @@ uv run pytest packages/benchhand-core/tests/test_import_boundary.py
 
 Expected:
 
-- A server process with a hung provider that started a child is killed with SIGKILL. 10 s later no process of that provider's group runs, in each of 20 runs.
+- A server process with a hung provider that started a child is killed with SIGKILL. Once the supervisor's grace period and KILL have run, no process of that provider's group runs, in each of 20 runs (amended 2026-12-20, bhn-92cn8: it was "10 s later").
 - The same holds for a kill in the middle of a request.
 - The import test passes. It fails if a test module adds `import cadquery` to a core module.
 
@@ -145,7 +145,7 @@ uv run pytest packages/benchhand-core/tests/api/test_provider_jobs.py
 Expected:
 
 - A slow call started as a job returns a handle. Its status shows the provider's progress fraction and message.
-- Cancelling it sends `$/cancelRequest`, and the job ends `cancelled` within the grace period plus 1 s, whether the provider honours the cancel or ignores it.
+- Cancelling it sends `$/cancelRequest`. A provider that honours the cancel ends the request with its reply, and one that ignores it is killed when the grace period ends. Either way the job ends `cancelled`, once the answer is written and the work is reaped (amended 2026-12-20, bhn-92cn8: it was "within the grace period plus 1 s"; the grace period times the reply and the kill, not the job's status).
 - A job on a resident provider starts no process, and the provider is still up afterwards.
 - Dropping the starting call leaves the request running.
 

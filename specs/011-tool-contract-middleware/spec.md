@@ -781,7 +781,12 @@ their calls, and compare the envelopes.
     member name is refused the same way, because a decode that keeps the last one would hide a worker's mistake.
     Output whose arrays and objects nest deeper than 64 levels, the outermost counting as one, is refused the
     same way, before the envelope is built: a fixed cap, so the outbound pass can't exhaust the stack (lead
-    decision on bhn-zjg6, 2026-12-08);
+    decision on bhn-zjg6, 2026-12-08). A body MAY ask its finaliser for a *success report* instead, so a job's
+    success keeps the tool's own warnings and infos, such as spec 003's `storage.durability_unconfirmed`: a
+    succeeded job's output is then one JSON object holding only `payload`, the tool's payload, an object, and
+    optionally `findings`, an array of contract findings, which the `ok` envelope keeps in severity order without
+    `after_cut`. Output of such a job that isn't a success report gives `chain.job.output_invalid` (lead
+    decision, 2026-12-21, PR #840);
   - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
     message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29). The one
     exception is a *failure report*: output that is one JSON object holding only `findings`, a non-empty array of
