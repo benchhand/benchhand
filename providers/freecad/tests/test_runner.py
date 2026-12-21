@@ -1002,7 +1002,9 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 
 
-@pytest.mark.parametrize("failure", [PermissionError(errno.EACCES, "denied"), OSError(errno.EIO, "I/O error")])
+@pytest.mark.parametrize(
+    "failure", [PermissionError(errno.EACCES, "denied"), OSError(errno.EIO, "I/O error")]
+)
 def test_end_jobs_names_a_folder_whose_lookup_fails_other_than_not_found(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: OSError
 ) -> None:
