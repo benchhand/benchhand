@@ -288,7 +288,7 @@ G2 of the first run, `debug call` waiting for a job, still holds (`STUB(bhn-mol-
 
 - [x] `record.validate`, `evidence.assess` and `evidence.digest` ran through the chain on a copy sealed by `version.seal`.
 - [x] `evidence.assess` and `evidence.digest` return `ok` for the latest version, and each envelope validates.
-- [x] The copy is byte-identical after the calls, `.benchhand/logs/` aside.
+- [x] The regular files of the copy are byte-identical after the calls, with `.benchhand/logs/` and `.git` left out of the check.
 - [ ] The same on the real test record: not run, the record isn't on this host (G8).
 - [ ] A seal under the shipped stage check: refused until `bhn-ibwg` lands (G6).
 - [x] This section holds no record content.

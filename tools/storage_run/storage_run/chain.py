@@ -58,6 +58,8 @@ PART_NUMBER = re.compile(r"[A-Z]{2,5}-[0-9]{4}")
 SEAL = "version.seal"
 PARTS = "version.parts"
 SECOND_JOB_ID = "storage-run-2"
+# The calls that ran under the stand-in stage check (`AllowStageCheck`); the shipped-check call and the parts calls did not.
+STAND_IN_STEPS = frozenset({"seal-call", "seal-job-start", "seal-job-result"})
 SEAL_KEY = "storage-run:seal:1"
 JOB_WAIT_SECONDS = 120.0
 NOT_SEALED = "version.not_sealed"
@@ -321,7 +323,7 @@ def seal_job(run: Run) -> Outcome:
     if not ended or not isinstance(delivered, Delivered):
         return (
             False,
-            f"{_shown(started)}; job {job.kind} ended: {ended}, result kept: {delivered is not None}",
+            f"{_shown(started)}; job {job.kind} ended: {ended}, result kept: {isinstance(delivered, Delivered)}",
         )
     result = delivered.payload.result
     final = _record(run, "seal-job-result", SEAL, result, 0.0)

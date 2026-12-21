@@ -11,7 +11,7 @@ import argparse
 import tempfile
 from pathlib import Path
 
-from .chain import chain_steps
+from .chain import STAND_IN_STEPS, chain_steps
 from .run import Run, Step, run
 
 
@@ -52,7 +52,7 @@ def summary(result: Run) -> str:
     if result.conversion_refused:
         lines.append(f"the record was converted under a migrate refusal: {result.conversion_refused}")
     lines.append("the staged build was written by the staged-build writer, not by a kernel")
-    if result.calls:
+    if any(call.step in STAND_IN_STEPS for call in result.calls):
         lines.append(
             "the seal calls after the shipped-stage-check call ran under a stand-in stage check (bhn-ibwg)"
         )
