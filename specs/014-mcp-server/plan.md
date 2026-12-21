@@ -89,8 +89,8 @@ from them is ported here.
 **Project Type**: the edge module `benchhand.server` in `packages/benchhand`, which design plan §2 names as the CLI
 and MCP server package, plus tool bodies in `benchhand_core.tools`.
 
-**Performance Goals**: `initialize` answered within 3 s of process start with warm caches (SC-004, estimate,
-measured in B7). Overhead of the edge per call under 2 ms beside the chain's 5 ms (estimate, measured in B7).
+**Performance Goals**: `initialize` doesn't wait for provider warm-up (SC-004, amended 2026-12-20: shown with a held-open
+warm-up, no time budget). The overhead of the edge per call has no time budget (amended 2026-12-20, bhn-92cn8: it was "under 2 ms beside the chain's 5 ms", an estimate, and no test asserted it).
 
 **Constraints**:
 

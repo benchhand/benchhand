@@ -41,6 +41,9 @@ SURFACE_NAMES = [
     "jobs.cancel",
     "jobs.result",
     "jobs.status",
+    "project.check_profile",
+    "project.questions",
+    "project.record_profile",
     "recheck.stamp",
     "recheck.verify",
     "record.read",
@@ -49,6 +52,8 @@ SURFACE_NAMES = [
     "result.retrieve",
     "sdk.describe",
     "selection.assess",
+    "version.parts",
+    "version.seal",
     "version.verify",
 ]
 """The tools the ``debug`` surface offers: every registered tool except the admin ones, and except ``provider.cli``,

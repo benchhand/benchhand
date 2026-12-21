@@ -53,9 +53,7 @@ from __future__ import annotations
 import contextvars
 import hashlib
 import json
-import logging
 import os
-import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -66,14 +64,11 @@ from typing import TYPE_CHECKING, Any
 
 from benchhand_contracts import EvidenceAssessment, Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
-from benchhand_contracts.models.jobs.job_schema import ProcessIdentity
 from benchhand_contracts.models.validation.tools_schema import EvidenceAssessInput
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.jobs import JobKind, JobKinds, JobStart, Refused, WorkLaunch, WorkSpec, start_job
 from benchhand_core.jobs.errors import KindRequiresOwnTool
-from benchhand_core.jobs.identity import process_identity
-from benchhand_core.jobs.work import WaitTimedOut
 from benchhand_core.middleware import (
     CallContext,
     CallState,
@@ -85,7 +80,7 @@ from benchhand_core.middleware import (
     NamedRoot,
     stampable,
 )
-from benchhand_core.middleware.containment import contained_name
+from benchhand_core.middleware.containment import contained_name, named_path
 from benchhand_core.middleware.step import ToolReport
 from benchhand_core.record import contracts
 from benchhand_core.record.errors import RecordError
@@ -99,12 +94,12 @@ from benchhand_core.record.finding import Severity
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.record.limits import ENTRIES
 from benchhand_core.record.store import TXN_GENERATION, read_inconsistent, read_record
-from benchhand_core.storage.atomic import write_atomic
 from benchhand_core.storage.inside import inside, read_regular
 from benchhand_core.storage.observed import observing_packaged
 from benchhand_core.storage.served import serving
 from benchhand_core.tools.ports import JobServicePort
 from benchhand_core.tools.reads import reporting_packaged
+from benchhand_core.tools.thread_work import WORK_FAILED, ThreadWork, start_thread
 
 if TYPE_CHECKING:
     from benchhand_core.config.limits import ResolvedLimits
@@ -125,8 +120,6 @@ __all__ = [
     "unstampable",
 ]
 
-log = logging.getLogger("benchhand.evidence")
-
 JOB_KIND = "evidence/assess"
 INPUTS_UNRESOLVED = "evidence.inputs_unresolved"
 INPUT_UNREPORTED = "evidence.input_unreported"
@@ -141,7 +134,6 @@ _FIX_CITATIONS = "fix the named citations"
 _RENAME = "rename the named file, or the file a link leads to, so its path holds no backslash"
 _JOBS = "call evidence.assess on a surface that runs jobs, such as the MCP server"
 _NOT_ENDED = "an input of the job was not read to its end"
-_WORKER_FAILED = 1
 _REGULAR = 0o100000
 _FILE_TYPE = 0o170000
 
@@ -613,14 +605,16 @@ def _declared_packaged(report: ToolReport) -> Iterator[None]:
     seen: set[tuple[Path, str]] = set()
     with observing_packaged(lambda path, sha256: seen.add((path, sha256))):
         yield
-    package = report.context.package_root
-    if package is None:
+    tops = [folder.resolve() for folder in report.context.package_roots]
+    if not tops:
         return  # nothing is stamped under the package root, and the start's report holds the refusal
-    top = package.resolve()
     held = {(item.path, item.sha256) for item in report.inputs if item.root is NamedRoot.package}
     for path, sha256 in sorted(seen):
         real = path.resolve()
-        name = real.relative_to(top).as_posix() if real.is_relative_to(top) else real.name
+        top = next((top for top in tops if real.is_relative_to(top)), None)
+        if top is None:  # outside every declared root: the basename is for the diagnostic only
+            raise InputNotReserved(real.name)
+        name = named_path(NamedRoot.package, top, real)
         if (name, sha256) not in held:
             raise InputNotReserved(name)
 
@@ -644,15 +638,9 @@ class _Assessing:
         self._make = make
         self._context = context
 
-    def launch(self, launch: WorkLaunch) -> _Thread:
+    def launch(self, launch: WorkLaunch) -> ThreadWork:
         """Start the job's thread, which writes its output to `launch.output`."""
-        pid = os.getpid()
-        identity = process_identity(pid)
-        if identity is None:
-            raise RuntimeError("the process has no identity")
-        work = _Thread(ProcessIdentity(pid=pid, identity=identity), launch.output)
-        work.start(lambda: self._context.run(self.run))
-        return work
+        return start_thread(launch, lambda _work: lambda: self._context.run(self.run), "evidence-assess-job")
 
     def run(self) -> tuple[bytes | None, int]:
         """The job's output and exit status. However it ends, an input not read to its end leaves the stamp out, and
@@ -664,9 +652,9 @@ class _Assessing:
             with _declared_packaged(report), serving(once.open):
                 return self._output()
         except InputNotReserved as error:
-            return _unreported(error), _WORKER_FAILED
+            return _unreported(error), WORK_FAILED
         except _Unstampable as error:
-            return _report(_dumped(_unstampable_findings([error.name]))), _WORKER_FAILED
+            return _report(_dumped(_unstampable_findings([error.name]))), WORK_FAILED
         finally:
             if not once.all_read_to_the_end():
                 report.unstampable = _NOT_ENDED
@@ -676,11 +664,11 @@ class _Assessing:
         try:
             assessment = assess_version(self._root, self._label, self._today())
         except RecordError as failure:
-            return _report(_dumped(failure.findings())), _WORKER_FAILED
+            return _report(_dumped(failure.findings())), WORK_FAILED
         wire = self._make(assessment).to_wire()
         if wire["status"] == EnvelopeStatus.ok.value:
             return json.dumps(wire["payload"]).encode(), 0
-        return _report(wire["findings"], wire.get("payload")), _WORKER_FAILED
+        return _report(wire["findings"], wire.get("payload")), WORK_FAILED
 
 
 class _Keeping(BufferedIOBase):
@@ -774,55 +762,6 @@ class _ReadOnce:
 
     def all_read_to_the_end(self) -> bool:
         return all(handle.read_to_end for handle in self._opened)
-
-
-class _Thread:
-    """A job's work on a thread of this process: ``JobWork`` for work that isn't a command. Its output is written to
-    the job's output file before it exits, and its status is 0 for an assessment that gave a payload and 1 for any
-    other end."""
-
-    def __init__(self, identity: ProcessIdentity, output: Path) -> None:
-        self._identity = identity
-        self._output = output
-        self._done = threading.Event()
-        self._status = _WORKER_FAILED
-        self._thread: threading.Thread | None = None
-
-    @property
-    def identity(self) -> ProcessIdentity:
-        return self._identity
-
-    @property
-    def provider_id(self) -> None:
-        return None
-
-    def start(self, run: Callable[[], tuple[bytes | None, int]]) -> None:
-        def target() -> None:
-            try:
-                output, status = run()
-                if output is not None:
-                    write_atomic(self._output, output)
-                self._status = status
-            except Exception:  # noqa: BLE001 - the job fails, whatever went wrong
-                log.exception("the evidence assessment job failed")
-            finally:
-                self._done.set()
-
-        self._thread = threading.Thread(target=target, name="evidence-assess-job", daemon=True)
-        self._thread.start()
-
-    def exited(self) -> bool:
-        return self._done.is_set()
-
-    def settled(self) -> bool:
-        return self._done.is_set()
-
-    def terminate(self, grace_seconds: float) -> int:
-        """Wait up to `grace_seconds` for the assessment, which can't be interrupted, and return its status. Raises
-        ``WaitTimedOut`` when it still runs, so the job stays tracked."""
-        if not self._done.wait(grace_seconds):
-            raise WaitTimedOut("the evidence assessment did not end")
-        return self._status
 
 
 # --- the job kind -----------------------------------------------------------------------------------------------

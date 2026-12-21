@@ -125,6 +125,9 @@ class ChainSlots:
     providers: ProviderHost | None = field(default=None, kw_only=True)
     """The provider host the provenance step asks for each provider a body reported (spec 010, FR-066). None
     registers no provider, so the stamp's provider list stays empty."""
+    enabled_flags: frozenset[str] = field(default=frozenset(), kw_only=True)
+    """The flags the edge turned on for the run, which each call's ``CallFacts`` carries to its body;
+    ``build_chain`` sets them from its ``enabled_flags``."""
 
 
 class ChainSteps(NamedTuple):
@@ -198,14 +201,17 @@ class Chain:
         self._arguments: ArgumentBounds = slots.arguments
         self._store = slots.store
         self._result_bound = slots.result_bound
+        self._enabled_flags = slots.enabled_flags
         self._tools = {
             name: BoundTool(tool.descriptor.model_copy(deep=True), tool.body) for name, tool in tools.items()
         }
         self._steps = steps
 
-        def make_job_finaliser(start: CallState, report: ToolReport | None) -> ResultFinaliser:
+        def make_job_finaliser(
+            start: CallState, report: ToolReport | None, success_report: bool
+        ) -> ResultFinaliser:
             # A closure, not a bound method: a deep copy of the call shares it and copies no chain.
-            return ChainResultFinaliser(start, self._finalise_pass, report)
+            return ChainResultFinaliser(start, self._finalise_pass, report, success_report=success_report)
 
         self._make_job_finaliser = make_job_finaliser
 
@@ -220,7 +226,11 @@ class Chain:
         an object the caller, the registry or a step keeps."""
         started = time.monotonic()
         dispatched = dispatch(self._tools, tool_name, raw_arguments, context.surface, self._arguments)
-        facts = CallFacts(started=started, dispatch_refused=isinstance(dispatched, DispatchRefused))
+        facts = CallFacts(
+            started=started,
+            dispatch_refused=isinstance(dispatched, DispatchRefused),
+            enabled_flags=self._enabled_flags,
+        )
         tool = dispatched.tool
         if tool is None:
             # The raw name stays here: the call's state holds no name of an unknown tool (FR-066).
@@ -530,14 +540,24 @@ def _run_body(tool: BoundTool, run: _Run) -> Envelope:
     # The body's own change to its arguments isn't credited as its input: the stamp, the audit and the cache take
     # the validated value (FR-067).
     run.held.settle(run.call)
-    if _already_cut(tool, envelope):
-        return failures.already_cut(run.call)
+    if _already_cut(tool, envelope, run.call.added[len(before.added) :]):
+        return _withhold_body(before, run.call)
     return envelope.model_copy(deep=True)
 
 
-def _already_cut(tool: BoundTool, envelope: Envelope) -> bool:
+def _withhold_body(before: _Snapshot, call: CallState) -> Envelope:
+    """The error envelope that stands for a body's result withheld as already cut. The findings the body queued
+    with ``add_finding`` go with it, so none reaches the caller beside the error; the findings queued before the
+    body, by inbound steps, stay."""
+    call.added[:] = before.added
+    call.added_owners[:] = before.added_owners
+    return failures.already_cut(call)
+
+
+def _already_cut(tool: BoundTool, envelope: Envelope, queued: list[Finding]) -> bool:
     """Whether a body's ``envelope`` carries a mark only the chain's own cut and fallback set: ``truncated`` or a
-    ``synthetic`` finding. No honest body cuts its own result, and one that does can send the fallback's wire shape
+    ``synthetic`` finding, in the envelope or among the ``queued`` findings the body added, which the outbound pass
+    appends after the check. No honest body cuts its own result, and one that does can send the fallback's wire shape
     (a verdict, no payload, ``chain.result.over_bound``) over a payload that contradicts it, which outbound
     validation accepts. ``result.retrieve`` is the one body that sets both: a retrieved part carries ``truncated``
     with the handle of the next part, and ``envelope.part_unshowable`` stand-ins are ``synthetic``."""
@@ -548,7 +568,9 @@ def _already_cut(tool: BoundTool, envelope: Envelope) -> bool:
     if envelope.truncated is not None:
         return True
     found = envelope.findings
-    return isinstance(found, list) and any(_is_synthetic(item) for item in found)
+    if isinstance(found, list) and any(_is_synthetic(item) for item in found):
+        return True
+    return any(_is_synthetic(item) for item in queued)
 
 
 def _is_synthetic(item: object) -> bool:

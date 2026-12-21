@@ -80,8 +80,8 @@ class HeldWork:
     def exited(self) -> bool:
         return self.status is not None
 
-    def settled(self) -> bool:
-        return self.exited()
+    def accept_cancel(self) -> bool:
+        return not self.exited()
 
     def terminate(self, grace_seconds: float) -> int:
         del grace_seconds
@@ -321,7 +321,7 @@ BUILD_SERVICE_CHILD = textwrap.dedent("""
     class Held:
         identity = ProcessIdentity(pid=os.getpid(), identity="an in-process build stand-in")
         def exited(self): return False
-        def settled(self): return False
+        def accept_cancel(self): return True
         def terminate(self, grace_seconds): return 1
     class Held123d(Held):
         provider_id = "kernel-build123d"

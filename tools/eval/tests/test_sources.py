@@ -11,6 +11,7 @@ import json
 import re
 import shutil
 import subprocess
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -293,6 +294,92 @@ def test_sources_check_fails_after_one_fr_bullet_of_a_spec_is_edited(tmp_path: P
     assert "- **FR-001**: " in text
     spec.write_text(text.replace("- **FR-001**: ", "- **FR-001**: An extra word. ", 1), encoding="utf-8")
     with pytest.raises(InventoryError, match=r"out of date: S013-FR-001"):
+        run_inventory(tmp_path, check=True)
+
+
+def test_sources_check_passes_after_a_blank_line_moves_every_item_of_a_spec(tmp_path: Path) -> None:
+    shutil.copytree(REPO_ROOT / "specs", tmp_path / "specs")
+    for name in ("docs", "reference", "tools"):
+        (tmp_path / name).symlink_to(REPO_ROOT / name)
+    spec = next((tmp_path / "specs").glob("013-*/spec.md"))
+    spec.write_text("\n" + spec.read_text(encoding="utf-8"), encoding="utf-8")
+    assert "is current" in run_inventory(tmp_path, check=True)
+
+
+def writable_checkout(root: Path) -> Path:
+    """A fixture root whose committed inventory can be edited: `tools/eval/inventory` is a copy and the rest of
+    the checkout is borrowed. Returns the copied inventory file."""
+    shutil.copytree(REPO_ROOT / "specs", root / "specs")
+    for name in ("docs", "reference"):
+        (root / name).symlink_to(REPO_ROOT / name)
+    (root / "tools" / "eval").mkdir(parents=True)
+    for entry in (REPO_ROOT / "tools").iterdir():
+        if entry.name != "eval":
+            (root / "tools" / entry.name).symlink_to(entry)
+    for entry in (REPO_ROOT / "tools" / "eval").iterdir():
+        if entry.name != "inventory":
+            (root / "tools" / "eval" / entry.name).symlink_to(entry)
+    shutil.copytree(REPO_ROOT / "tools" / "eval" / "inventory", root / "tools" / "eval" / "inventory")
+    return root / INVENTORY_FILE
+
+
+def edit_committed(target: Path, edit: Callable[[dict], None]) -> None:
+    data = json.loads(target.read_text(encoding="utf-8"))
+    edit(data)
+    target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+
+
+def spec_item(data: dict) -> dict:
+    return next(item for item in data["items"] if item["source"]["kind"] == "fr")
+
+
+def test_sources_check_passes_before_the_committed_copy_is_edited(tmp_path: Path) -> None:
+    writable_checkout(tmp_path)
+    assert "is current" in run_inventory(tmp_path, check=True)
+
+
+def test_sources_check_passes_when_a_committed_line_differs_but_is_valid(tmp_path: Path) -> None:
+    target = writable_checkout(tmp_path)
+    edit_committed(target, lambda data: spec_item(data)["source"].update(line=99999))
+    assert "is current" in run_inventory(tmp_path, check=True)
+
+
+@pytest.mark.parametrize("damage", ["missing", "zero"])
+def test_sources_check_fails_when_a_spec_item_has_no_valid_line(tmp_path: Path, damage: str) -> None:
+    target = writable_checkout(tmp_path)
+
+    def edit(data: dict) -> None:
+        source = spec_item(data)["source"]
+        if damage == "missing":
+            del source["line"]
+        else:
+            source["line"] = 0
+
+    edit_committed(target, edit)
+    with pytest.raises(
+        InventoryError, match=r"breaks .*case-inventory\.schema\.json.*run `just eval-inventory`"
+    ):
+        run_inventory(tmp_path, check=True)
+
+
+def test_sources_check_fails_when_a_spec_item_has_a_null_line(tmp_path: Path) -> None:
+    target = writable_checkout(tmp_path)
+    edit_committed(target, lambda data: spec_item(data)["source"].update(line=None))
+    with pytest.raises(InventoryError, match=r"out of date: S001-FR-001; run `just eval-inventory`"):
+        run_inventory(tmp_path, check=True)
+
+
+def test_sources_check_fails_with_a_hint_when_a_source_is_not_an_object(tmp_path: Path) -> None:
+    target = writable_checkout(tmp_path)
+    edit_committed(target, lambda data: spec_item(data).update(source=None))
+    with pytest.raises(InventoryError, match=r"run `just eval-inventory`"):
+        run_inventory(tmp_path, check=True)
+
+
+def test_sources_check_fails_with_a_hint_when_the_committed_file_is_not_json(tmp_path: Path) -> None:
+    target = writable_checkout(tmp_path)
+    target.write_text("{not json", encoding="utf-8")
+    with pytest.raises(InventoryError, match=r"not valid JSON.*run `just eval-inventory`"):
         run_inventory(tmp_path, check=True)
 
 

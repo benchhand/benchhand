@@ -11,8 +11,8 @@ port differs from the oracle, and why:
   The option parsing and the printing of the questions belong to the tools (block B11).
 - The approval question and the `human_approval` field are gone (FR-001), and the storage answer goes to
   `storage.sealed_binaries`, never to `storage_results_in_git` (FR-087).
-- The oracle's index case (`an index that cannot be updated ...`) does not apply: record version 3 keeps no decisions
-  `index.md`.
+- The oracle's index case (`an index that cannot be updated ...`) holds again: the recording stages the decisions
+  `index.md` in its transaction (FR-006), and a failed index write leaves every file as it was.
 - The oracle's case `record refuses a flow it cannot edit as text` no longer holds for a flow-style mapping, which
   FR-007 reads and keeps; the refusal is tested for a mapping shared through a YAML anchor instead.
 - The oracle's two read-only-folder cases become one failure injected into the decision write.
@@ -24,6 +24,7 @@ port differs from the oracle, and why:
 from __future__ import annotations
 
 import errno
+import hashlib
 import json
 import threading
 from pathlib import Path
@@ -31,6 +32,7 @@ from typing import Any
 
 import pytest
 import yaml
+from benchhand_contracts.models.record.decision_schema import DesignDecision
 from benchhand_core.flow.decision_writer import FlowDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.record.formats import FormatError
@@ -394,6 +396,16 @@ def test_record_writes_an_accepted_design_decision_that_approves_the_profile_it_
     assert profile(lamp_arm)["decision"] == decision.id
 
 
+def test_the_profile_decision_names_the_profile_it_approves_as_its_subject(lamp_arm: Path) -> None:
+    """The decision binds itself to `product.flow.profile`, which `profile_settings` reads (spec 005, FR-005)."""
+    result = record(lamp_arm, {"/flow/profile/fea": {"enabled": False}}, accept=[*COMMON, *PRINTING])
+    decision = store.read_record(lamp_arm).decisions[result.decision or ""]
+    assert isinstance(decision.front, DesignDecision)
+    assert decision.front.subject == "product.flow.profile"
+    (written,) = (lamp_arm / documents.DECISIONS_DIR).glob(f"{result.decision}-*.md")
+    assert "subject: product.flow.profile" in written.read_text(encoding="utf-8")
+
+
 def test_the_decision_id_is_allocated_past_every_decision_the_record_holds(lamp_arm: Path) -> None:
     existing = sorted(path.name for path in (lamp_arm / documents.DECISIONS_DIR).glob("DR-*.md"))
     result = record(lamp_arm, accept=[*COMMON, *PRINTING])
@@ -578,10 +590,10 @@ def test_an_editor_save_after_the_product_is_read_refuses_the_recording_and_keep
     saved = (lamp_arm / PRODUCT).read_bytes() + b"# saved by an editor\n"
     build = recorder._product_text
 
-    def build_then_save(*args: Any) -> str:
-        text = build(*args)
+    def build_then_save(*args: Any) -> tuple[str, str | None]:
+        built = build(*args)
         (lamp_arm / PRODUCT).write_bytes(saved)
-        return text
+        return built
 
     monkeypatch.setattr(recorder, "_product_text", build_then_save)
     decisions = tree(lamp_arm / documents.DECISIONS_DIR)
@@ -619,6 +631,99 @@ def test_a_recording_reports_the_decision_of_the_profile_it_replaced(template: P
         ("DR-001", None),
         ("DR-002", "DR-001"),
     ]
+
+
+def _decision_file(root: Path, decision: str) -> Path:
+    (path,) = (root / documents.DECISIONS_DIR).glob(f"{decision}-*.md")
+    return path
+
+
+def test_a_recording_that_supersedes_a_decision_changes_only_its_status_and_keeps_its_comments(
+    template: Path,
+) -> None:
+    """A user notes beside the first decision's status that it was approved for the prototype only, and adds a
+    comment above its title. The second recording supersedes that decision: its status and the added
+    `superseded_by` are the only bytes that change, both comments and the body stay as written."""
+    record(template, accept=COMMON)
+    path = _decision_file(template, "DR-001")
+    text = path.read_text(encoding="utf-8")
+    assert text.count("status: accepted\n") == 1 and text.count("title: ") == 1
+    noted = text.replace("status: accepted\n", "status: accepted  # approved for prototype only\n").replace(
+        "title: ", "# the first answers, asked at kickoff\ntitle: ", 1
+    )
+    path.write_text(noted, encoding="utf-8")
+
+    result = record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+
+    assert (result.decision, result.findings) == ("DR-002", [])
+    assert path.read_text(encoding="utf-8") == noted.replace(
+        "status: accepted  # approved for prototype only\n",
+        'status: superseded  # approved for prototype only\nsuperseded_by: ["DR-002"]\n',
+    )
+    retired = store.read_record(template).decisions["DR-001"].front
+    assert (retired.status.value, [str(ref) for ref in getattr(retired, "superseded_by", None) or []]) == (
+        "superseded",
+        ["DR-002"],
+    )
+
+
+def test_a_decision_whose_front_matter_the_editor_cannot_supersede_refuses_the_recording_unchanged(
+    template: Path,
+) -> None:
+    """The first decision's status is written with a YAML tag, which the text editor refuses to splice. The second
+    recording is refused at that decision, telling the user to edit it by hand, and nothing changes: the decision is
+    never rewritten without its comment."""
+    record(template, accept=COMMON)
+    path = _decision_file(template, "DR-001")
+    text = path.read_text(encoding="utf-8")
+    path.write_text(
+        text.replace("status: accepted\n", "status: !!str accepted  # approved for prototype only\n"),
+        encoding="utf-8",
+    )
+    before = tree(template)
+
+    result = record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+
+    assert (result.refused, codes(result)) == (True, [("profile.supersede_unsupported", "/status")])
+    (found,) = result.findings
+    assert found.path == documents.decision_path(path.name)
+    assert found.action is not None and "DR-001 by hand" in found.action
+    assert tree(template) == before
+
+
+def _written_digest(root: Path) -> str:
+    """The sha256 of the canonical JSON of `flow.profile` without `decision`, as the written product.yaml reads back
+    (spec 005 FR-005), worked out here from the file and not through `profile_digest`."""
+    answers = yaml.safe_load((root / PRODUCT).read_text(encoding="utf-8"))["flow"]["profile"]
+    answers = {key: value for key, value in answers.items() if key != "decision"}
+    text = json.dumps(answers, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def test_each_recording_binds_its_decision_to_the_profile_it_wrote_and_supersedes_the_one_it_replaced(
+    template: Path,
+) -> None:
+    """Spec 005 FR-005: a decision carries the `subject` and the `subject_digest` of the profile it records, and a
+    second recording marks the decision that bound the replaced profile `superseded` by its own."""
+    record(template, accept=COMMON)
+    first_digest = _written_digest(template)
+    record(template, {"/flow/profile/stack_up": "off"}, accept=COMMON)
+    second_digest = _written_digest(template)
+    assert first_digest != second_digest
+
+    decisions = store.read_record(template).decisions
+    fronts: dict[str, DesignDecision] = {}
+    for id_ in ("DR-001", "DR-002"):
+        front = decisions[id_].front
+        assert isinstance(front, DesignDecision)
+        fronts[id_] = front
+    assert {id_: (front.subject, front.subject_digest) for id_, front in fronts.items()} == {
+        "DR-001": ("product.flow.profile", first_digest),
+        "DR-002": ("product.flow.profile", second_digest),
+    }
+    assert [fronts[id_].status.value for id_ in fronts] == ["superseded", "accepted"]
+    assert [str(ref) for ref in fronts["DR-001"].superseded_by or []] == ["DR-002"]
+    assert profile(template)["decision"] == "DR-002"
 
 
 def test_of_two_overlapping_recordings_the_later_reports_that_it_replaced_the_earlier(
@@ -745,6 +850,114 @@ def test_a_failure_after_the_decision_write_and_before_the_product_write_removes
     assert (lamp_arm / PRODUCT).read_bytes() == product
     assert design(lamp_arm) == before
     assert not (lamp_arm / store.TXN_JOURNAL).exists()
+
+
+# --- the decision index, in the same transaction (FR-006) -------------------------------------------------------
+
+
+INDEX = "design/decisions/index.md"
+DR_010_ROW = "| [DR-010](DR-010-flow-profile.md) | Flow profile | accepted | 2026-11-21 |"
+DR_011_ROW = "| [DR-011](DR-011-flow-profile.md) | Flow profile | {status} | 2026-12-21 |"
+DR_012_ROW = "| [DR-012](DR-012-flow-profile.md) | Flow profile | accepted | 2026-12-21 |"
+
+
+def index_rows(root: Path) -> list[str]:
+    """The table rows of the decision index, after its header."""
+    lines = (root / INDEX).read_text(encoding="utf-8").splitlines()
+    return [line for line in lines if line.startswith("| [DR-")]
+
+
+def test_a_recording_lists_its_decision_in_the_decision_index(lamp_arm: Path) -> None:
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+    assert (result.decision, result.findings) == ("DR-011", [])
+    rows = index_rows(lamp_arm)
+    assert [row.split("]")[0] for row in rows] == [
+        "| [DR-001",
+        "| [DR-002",
+        "| [DR-003",
+        "| [DR-004",
+        "| [DR-005",
+        "| [DR-010",
+        "| [DR-011",
+    ]
+    assert rows[-2:] == [DR_010_ROW, DR_011_ROW.format(status="accepted")]
+
+
+def test_a_second_recording_lists_the_retired_decision_as_superseded_and_its_own_as_accepted(
+    lamp_arm: Path,
+) -> None:
+    accept = [*COMMON, *PRINTING]
+    assert record(lamp_arm, accept=accept, date="2026-12-21").decision == "DR-011"
+    assert record(lamp_arm, accept=accept, date="2026-12-21").decision == "DR-012"
+    assert index_rows(lamp_arm)[-3:] == [DR_010_ROW, DR_011_ROW.format(status="superseded"), DR_012_ROW]
+
+
+def test_an_index_that_is_a_link_to_a_decision_refuses_the_recording_and_changes_nothing(
+    lamp_arm: Path,
+) -> None:
+    """The index is written through the path, so a link there would replace the decision it points to."""
+    index = lamp_arm / INDEX
+    target = sorted((lamp_arm / documents.DESIGN / "decisions").glob("DR-00*.md"))[0]
+    index.unlink()
+    index.symlink_to(target.name)
+    before = design(lamp_arm)
+
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+
+    assert result.decision is None
+    assert [(finding.code, finding.path) for finding in result.findings] == [("flow.write.conflict", INDEX)]
+    assert index.is_symlink() and index.readlink() == Path(target.name)
+    assert design(lamp_arm) == before
+
+
+def test_a_decision_retitled_after_the_index_read_it_refuses_the_recording_and_keeps_the_save(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An editor's save of an unrelated decision between the index's read and the transaction's snapshot would
+    leave the new index with the old title: the recording is refused, and the editor's change stays."""
+    decisions = lamp_arm / documents.DESIGN / "decisions"
+    saved = sorted(decisions.glob("DR-001*.md"))[0]
+    before = design(lamp_arm)
+    real = store.RecordTransaction.write
+
+    def writing(self: store.RecordTransaction, path: str, text: str, **keywords: Any) -> Any:
+        if path == INDEX:  # the index is made: an editor saves a decision now
+            body = saved.read_text(encoding="utf-8")
+            saved.write_text(body.replace("title: ", "title: Retitled ", 1), encoding="utf-8")
+        return real(self, path, text, **keywords)
+
+    monkeypatch.setattr(store.RecordTransaction, "write", writing)
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+
+    assert result.decision is None
+    assert [(finding.code, finding.path) for finding in result.findings] == [
+        ("flow.write.conflict", f"{documents.DESIGN}/decisions/{saved.name}")
+    ]
+    after = design(lamp_arm)
+    key = str(saved.relative_to(lamp_arm / documents.DESIGN))
+    assert "title: Retitled " in after.pop(key).decode()
+    before.pop(key)
+    assert after == before
+
+
+def test_a_failed_index_write_leaves_the_product_and_the_decisions_as_they_were(
+    lamp_arm: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    before = design(lamp_arm)
+    real = store.write_atomic
+
+    def refuse(target: Path, data: bytes) -> None:
+        if target.name == "index.md":
+            raise OSError(errno.EIO, "the index write failed")
+        real(target, data)
+
+    monkeypatch.setattr(store, "write_atomic", refuse)
+    result = record(lamp_arm, accept=[*COMMON, *PRINTING], date="2026-12-21")
+    assert result.decision is None
+    assert "EIO" in result.findings[0].message
+    assert design(lamp_arm) == before
+    assert not (lamp_arm / store.TXN_JOURNAL).exists()
+    assert not list((lamp_arm / documents.DESIGN / "decisions").glob("DR-011*"))
 
 
 def test_a_flow_mapping_shared_through_an_anchor_is_refused_as_text_it_cannot_edit(template: Path) -> None:

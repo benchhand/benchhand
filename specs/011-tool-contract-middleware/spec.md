@@ -742,9 +742,9 @@ their calls, and compare the envelopes.
     entry and stamp: the chain's own entry point in Phase 2, then MCP (spec 24), `debug call` and the command
     line (spec 009) in Phase 3.
 
-  `record migrate` stays outside the chain until spec 46 declares its descriptor (spec 009, FR-018), and the
-  import rule lists it as its only exception, which spec 46 removes. (Source: constitution I; analyze C1; lead
-  coverage gap.)
+  `record migrate` stays outside the chain until spec 46 declares its descriptor (spec 009, FR-018). It imports no
+  tool body and calls no `ToolRegistry.load`, so the import rule has no exception for it. (Source: constitution I;
+  analyze C1; lead coverage gap.)
 - **FR-061**: A step failure MUST have this outcome, by step and pass. The "Reached on" column lists the kinds
   of call on which that step and pass run (FR-021). Each row is tested on those kinds only.
 
@@ -781,7 +781,12 @@ their calls, and compare the envelopes.
     member name is refused the same way, because a decode that keeps the last one would hide a worker's mistake.
     Output whose arrays and objects nest deeper than 64 levels, the outermost counting as one, is refused the
     same way, before the envelope is built: a fixed cap, so the outbound pass can't exhaust the stack (lead
-    decision on bhn-zjg6, 2026-12-08);
+    decision on bhn-zjg6, 2026-12-08). A body MAY ask its finaliser for a *success report* instead, so a job's
+    success keeps the tool's own warnings and infos, such as spec 003's `storage.durability_unconfirmed`: a
+    succeeded job's output is then one JSON object holding only `payload`, the tool's payload, an object, and
+    optionally `findings`, an array of contract findings, which the `ok` envelope keeps in severity order without
+    `after_cut`. Output of such a job that isn't a success report gives `chain.job.output_invalid` (lead
+    decision, 2026-12-21, PR #840);
   - give a `failed` or `cancelled` job that has output status `error` with `chain.job.not_succeeded`, whose
     message names the final status, and leave the output unused (lead decision on bhn-zjg6, 2026-11-29). The one
     exception is a *failure report*: output that is one JSON object holding only `findings`, a non-empty array of

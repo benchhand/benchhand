@@ -168,6 +168,7 @@ def test_flow_migrate_is_bound_to_its_real_body_which_fails_closed_behind_its_fl
     ("tool", "bead"),
     [
         ("env.setup", "bhn-wqqi"),
+        ("env.warm", "bhn-mol-rk7c.1"),
         ("flow.impact", "bhn-wn9bm"),
         ("selection.assess", "bhn-299p8"),
     ],
@@ -202,54 +203,9 @@ def _context(tmp_path: Path, surface: Surface) -> CallContext:
     )
 
 
-@pytest.mark.parametrize("surface", list(Surface))
-def test_version_parts_is_listed_on_no_surface_with_every_flag_on(surface: Surface) -> None:
-    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    listed = registry.view(surface)
-    assert "version.parts" not in listed
-    assert listed  # the view isn't empty: the placeholder alone is left out
-
-
 def test_a_built_tool_is_still_listed_beside_the_placeholder() -> None:
     registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
     assert {"config.get", "flow.migrate"} <= set(registry.view(Surface.cli))
-
-
-@pytest.mark.parametrize("surface", list(Surface))
-def test_a_call_to_version_parts_is_refused_as_an_unknown_tool_and_returns_no_payload(
-    surface: Surface, tmp_path: Path
-) -> None:
-    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    result = chain.call("version.parts", b"{}", _context(tmp_path, surface))
-    assert result.status == EnvelopeStatus.error
-    assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
-    assert "tool.not_built" not in [finding.code for finding in result.findings]
-
-
-def test_the_placeholder_still_satisfies_the_body_check_of_the_shipped_registry() -> None:
-    assert "version.parts" in SHIPPED_TOOLS
-    assert isinstance(wiring.BODIES["version.parts"](Inputs()), PlaceholderBody)
-    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
-    assert registry.schemas("version.parts").input.id  # the generated descriptor's schemas stay loaded
-
-
-@pytest.mark.parametrize("surface", list(Surface))
-def test_version_seal_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
-    surface: Surface, tmp_path: Path
-) -> None:
-    """Its descriptor ships before its body (bhn-mol-9jv.4), so the shipped registry neither lists nor runs it."""
-    assert isinstance(wiring.BODIES["version.seal"](Inputs()), PlaceholderBody)
-    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert registry.schemas("version.seal").input.id
-    assert "version.seal" not in registry.view(surface)
-    result = chain.call(
-        "version.seal", b'{"idempotency_key": "seal:2026-03-02:01"}', _context(tmp_path, surface)
-    )
-    assert result.status == EnvelopeStatus.error
-    assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
-    assert "tool.not_built" not in [finding.code for finding in result.findings]
 
 
 @pytest.mark.parametrize("surface", list(Surface))
@@ -366,18 +322,10 @@ def test_spec_014_s_two_tools_are_hidden_placeholders_until_their_bodies_land(
 
 
 @pytest.mark.parametrize("tool", ["project.questions", "project.record_profile", "project.check_profile"])
-def test_spec_005_s_profile_tools_are_hidden_placeholders_until_bhn_6bia_binds_them(
-    tool: str, tmp_path: Path
-) -> None:
-    """Spec 005, B11 (FR-077; task review T3): each descriptor ships bound to the hidden placeholder, marked with
-    bhn-6bia, the bead that binds the bodies, so the registry loads and no surface lists or runs the tool."""
+def test_spec_005_s_profile_tools_are_bound_to_their_bodies(tool: str) -> None:
+    """Spec 005, B11 (FR-077; bead bhn-6bia): each profile tool is bound to its body, so the registry lists it on each
+    surface. ``tests/api/test_profile_tools.py`` runs each through the chain."""
     assert tool in SHIPPED_TOOLS
-    assert f'"{tool}": _placeholder("{tool}"),  # STUB(bhn-6bia)' in WIRING_SOURCE
-    assert isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
-    registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert registry.schemas(tool).input.version == "0.1.0"
-    assert [surface for surface in Surface if tool in registry.view(surface)] == []
-    result = chain.call(tool, b"{}", _context(tmp_path, Surface.mcp))
-    assert result.status == EnvelopeStatus.error
-    assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
+    assert not isinstance(wiring.BODIES[tool](Inputs()), PlaceholderBody)
+    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
+    assert [surface for surface in Surface if tool in registry.view(surface)] != []

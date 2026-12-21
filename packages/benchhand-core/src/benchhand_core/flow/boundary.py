@@ -39,7 +39,6 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
-import stat
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -48,7 +47,14 @@ from typing import TYPE_CHECKING
 from benchhand_contracts import Finding
 from benchhand_contracts.models.record.decision_schema import DesignDecision
 
-from benchhand_core.flow.decision_index import INDEX_PATH, DecisionIndex, decision_index
+from benchhand_core.flow.decision_index import (
+    INDEX_PATH,
+    DecisionIndex,
+    IndexLinkedError,
+    decision_index,
+    index_linked,
+    refuse_unplain_index,
+)
 from benchhand_core.flow.decision_writer import check_update
 from benchhand_core.flow.files import (
     FlowFileError,
@@ -60,7 +66,7 @@ from benchhand_core.flow.files import (
     root_path,
     sha256_hex,
 )
-from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE, NOT_REGULAR
+from benchhand_core.flow.findings import CONFLICT, MIGRATED_GATE
 from benchhand_core.flow.records import safe_path
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
@@ -76,7 +82,6 @@ from benchhand_core.record.store import (
     decoded_text,
     record_lock,
     settle_journal,
-    unreadable,
 )
 from benchhand_core.storage.lock import BUSY, ProjectLock
 
@@ -85,7 +90,6 @@ if TYPE_CHECKING:  # flow.decisions imports this module for its update operation
 
 _CHANGED = "this file changed after the call read it"
 _LINKED = "this decision file is a link, and an update neither renames nor replaces what a link points to"
-_INDEX_LINKED = "the decision index is a link, and a write there would reach the file it points to"
 _ID_MOVED = "the decision id the transaction allocated is not the one the effects were made for"
 _TAKEN = "a file appeared at the decision's new name while the call wrote it"
 _MIGRATED_GATE = "only record migrate writes a migrated_gate trace, so the flow writes no decision with one"
@@ -122,13 +126,6 @@ class _LinkedError(Exception):
     def __init__(self, path: str) -> None:
         super().__init__("a decision file the flow write read is a link")
         self.path = path
-
-
-class _IndexLinkedError(Exception):
-    """A link stands at the decision index: the write stops before it stages anything."""
-
-    def __init__(self) -> None:
-        super().__init__("the decision index is a link")
 
 
 @dataclass(frozen=True)
@@ -353,8 +350,8 @@ class WriteSession:
             )
         except _LinkedError as linked:  # raised before the transaction's writes: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(linked.path), _LINKED),))
-        except _IndexLinkedError:  # likewise
-            return WriteOutcome(None, (error(CONFLICT, INDEX_PATH, _INDEX_LINKED),))
+        except IndexLinkedError:  # likewise
+            return WriteOutcome(None, (index_linked(),))
         except RecordTargetExistsError as taken:  # the decision's name was taken: nothing is written
             return WriteOutcome(None, (error(CONFLICT, safe_path(taken.path), _TAKEN),))
         except _REFUSED as failure:  # before the transaction's writes: nothing is written
@@ -392,18 +389,7 @@ class WriteSession:
             raise _LinkedError(path)
 
     def _refuse_unplain_index(self) -> None:
-        """A link or anything but a regular file at the decision index: the write of the index would reach what
-        the link points to, or fail half way."""
-        try:
-            mode = (root_path(self._boundary.root) / INDEX_PATH).lstat().st_mode
-        except (FileNotFoundError, NotADirectoryError):
-            return
-        except OSError as failure:
-            raise unreadable(INDEX_PATH, failure) from None
-        if stat.S_ISLNK(mode):
-            raise _IndexLinkedError
-        if not stat.S_ISREG(mode):
-            raise FlowFileError(NOT_REGULAR, INDEX_PATH)
+        refuse_unplain_index(self._boundary.root)
 
     def _write_update(
         self, old_path: str, on_disk: Decision | None, decision: Decision, rewrites: Mapping[str, str]

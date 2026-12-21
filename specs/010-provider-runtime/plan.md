@@ -57,7 +57,7 @@ The host is synchronous and thread-based, like the prior work's runtime (researc
 | Unit | `packages/benchhand-provider/tests/test_runtime.py` and `test_code_digest.py`; `packages/benchhand-core/tests/providers/test_environment_key.py` and `test_deadlines.py` |
 | Contract | `tests/test_provider_contracts.py` (new), and the existing `tests/test_contracts.py`, which needs examples on every protocol object shape |
 | API | `packages/benchhand-provider/tests/test_conformance.py` (the provider half); `packages/benchhand-core/tests/api/test_provider_host.py` (the host half), `test_provider_lifetime.py`, `test_provider_residency.py`, `test_provider_environments.py`, `test_provider_discovery.py` and `test_provider_jobs.py`; `packages/benchhand/tests/api/test_provider_cli.py` |
-| Architecture | `packages/benchhand-core/tests/test_import_boundary.py` (FR-040, research R21) |
+| Architecture | `packages/benchhand-core/tests/test_import_boundary.py` (FR-040, research R21), and the import-linter contracts in `pyproject.toml` with `tests/test_import_contracts.py` |
 
 Every provider in a test is synthetic. The environment tests build real uv environments offline, from wheels of synthetic packages built into a temporary folder, with `--offline` and `--find-links`. They reach no index. No test needs FreeCAD, a kernel or Chromium, so none of them is an end-to-end test (constitution IX).
 
@@ -82,9 +82,9 @@ The prototype cases ported as behaviour:
 
 **Performance Goals**:
 
-- A cold start that builds several environments gives its first response before the builds end, and completes its warm-up in at most the slowest build plus 20% (SC-006).
+- A cold start that builds several environments gives its first response before the builds end, and runs the builds at once, up to the pool bound (SC-006, amended 2026-12-20: a gated builder shows the overlap, and no duration is asserted).
 - A provider process computes its code digest once (SC-007).
-- The host's own cost per call stays under 5 ms for a message under 64 KiB, the provider's work excluded. This is an estimate, measured in `test_provider_host.py` and reported in the phase doc.
+- The host's own cost per call for a message under 64 KiB, the provider's work excluded, is one serialisation, one walk for the transport limits and two schema checks to send it, and one parse and two schema receives to take it in, counted in `test_provider_host.py` (amended 2026-12-20, bhn-92cn8: counted in passes over the message, no time budget; it was "under 5 ms", an estimate).
 
 **Constraints**:
 
@@ -192,6 +192,8 @@ tests/test_provider_contracts.py
 ```
 
 **Structure decision**: no new package. The runtime and the kit are in `benchhand-provider`, the host is the `benchhand_core.providers` subpackage, and the mount is one module of the CLI (research R1).
+
+**Provider exit (FR-022)**: `Provider.run()` serves until `exit` or end of input, runs the functions registered with `Provider.at_exit` and then calls `os._exit` with the protocol's status, so hook threads and a blocked writer never hold up the exit. The functions run in order on one daemon thread and have `AT_EXIT_SECONDS` (1.0 s, exported by `benchhand_provider`) together: half the host's 2 s wait before it kills the process group. That is a constant, not a setting, and it has no entry in spec 009's limit registry. No function starts at or after `AT_EXIT_SECONDS` less 0.1 s, the time kept for the note. When they haven't finished, one line on standard error says they ran out of time, and the process exits with them still running. The first user is the FreeCAD runner (spec 015), which ends its job's process group there.
 
 ## Contracts (TypeSpec under `contracts/`)
 

@@ -226,7 +226,8 @@ def test_help_is_what_main_printed_before_the_edge(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], name: str
 ) -> None:
     """The text in ``data/main-help-*.txt`` was captured from origin/main before the edge existed, and again when
-    the record folder became ``design/`` and migrate's apply was deprecated (spec 003, FR-001, FR-002). The early
+    the record folder became ``design/`` and migrate's apply was deprecated (spec 003, FR-001, FR-002), and again when
+    version.parts was built and gave the ``parts`` group (bhn-90es). The early
     ``--project`` read adds no option to the root app, and ``--help`` needs neither a project nor a readable
     configuration: here the working directory holds no ``design/`` and the user's file is malformed."""
     for key, value in HELP_ENV.items():
@@ -380,7 +381,7 @@ def _call_config_tool(
     [context] = seen
     assert context.surface is Surface.cli
     assert context.user_config_root == (tmp_path / "user-config").resolve()
-    assert context.package_root is not None and (context.package_root / "providers" / "builtin").is_dir()
+    assert any((folder / "providers" / "builtin").is_dir() for folder in context.package_roots)
     return context, _inputs(envelope)
 
 

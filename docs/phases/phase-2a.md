@@ -33,7 +33,7 @@ All of it is merged on `main` at `c0fa73da`. Most of it landed before `rc/v0.3.0
 
 - Contracts: `record/part` 1.3.0 (`existing`, `purchased_class`) and `record/assembly` 1.1.0 (roles, nesting) (B1), then 1.2.0 with the step kinds `place`, `bench` and `hold` (B4).
 - The occurrence resolver with roles, groups, category, stowed kit and identity, subassembly nesting with a cycle check, composed placement, the final-assembly marker and stable tree paths (B2, `bhn-trjk`).
-- Validation of roles, context groups and categories, assembly order checks (B3), `assembly.direction_frame`, per-build state with bench and sub-build key rules, `existing.interface_missing` and duplicate subassembly ids.
+- Validation of roles, context groups and categories, assembly order checks (B3), `assembly.direction_frame` (removed on 2026-12-14, spec 006 research R14: no direction-frame warning ships), per-build state with bench and sub-build key rules, `existing.interface_missing` and duplicate subassembly ids.
 - The `assembly.too_large` size budget before the inventory is built (FR-055) and the `cad.product_exports` obligation at release (FR-049).
 
 **Spec 007, record validation and evidence**

@@ -658,7 +658,7 @@ ADR-0018 makes a tool the baseline for readable content: each resource, prompt a
 | `benchhand install --container` | [distribution](#distribution) | planned | P6 | – | write | admin | plan: `docs/design-plan.md:602` |
 | `benchhand doctor` | [env-doctor](#env-doctor) | built | P3 | `env.doctor` | read | admin | code: `packages/benchhand/src/benchhand/cli/doctor.py:29` |
 | `benchhand doctor --clean` | [distribution](#distribution) | planned | no phase | – | write | admin | plan: `docs/design-plan.md:293` |
-| `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:452` |
+| `benchhand doctor --warm` | [env-doctor](#env-doctor) | planned | P4 | – | admin | admin | plan: `specs/009-cli-setup-doctor/spec.md:455` |
 | `benchhand setup` | [setup](#setup) | planned | P3 | – | admin | admin | plan: `docs/design-plan.md:249` |
 | `benchhand config list` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:82` |
 | `benchhand config get` | [cli-app](#cli-app) | built | P3 | – | admin | admin | code: `packages/benchhand/src/benchhand/cli/config.py:93` |
@@ -1174,7 +1174,7 @@ The owner set sketch mode in Phase 4 on 2026-11-28 and left these details to the
 Settled questions whose old wording is still in a page. The fix belongs in that page.
 
 - `docs/contract/envelope.md:37` says the design documents give two long-call thresholds, about 50 s in plan section 11 and about 30 s in ADR-0018, and Phase 3 settles it. It should say: the threshold is about 30 s; plan section 11 and the provider protocol follow ADR-0018 since 2026-11-26. Settled by `docs/design-plan.md:353`, `docs/adr/0018-baseline-and-no-forms.md:27`, `docs/adr/0018-baseline-and-no-forms.md:36`, `docs/architecture/data-flow.md:269`.
-- `docs/architecture/data-flow.md:273` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md:334`, `specs/009-cli-setup-doctor/spec.md:339`.
+- `docs/architecture/data-flow.md:273` says the plan's CLI list (D1) still has no `record migrate`, an open question `cli-command-list`. It should say: the question is closed; the CLI list is spec 009's FR-001, which includes `record migrate` behind the `record-migration` flag. Settled by `specs/009-cli-setup-doctor/spec.md:337`, `specs/009-cli-setup-doctor/spec.md:342`.
 
 ## Capability details
 
@@ -2603,7 +2603,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - MCP tools: –
 - CLI: –
 - Depends on: [provider-runtime](#provider-runtime), [provider-host](#provider-host)
-- ADRs: ADR-0013
+- ADRs: ADR-0013, ADR-0028
 - Note: The owner decided on 2026-11-27 that on Windows the resident kernel takes a cold path and reports warm false, recorded in the new resident-kernel ADR, and that spawn-based worker pools stay a spike (Q1, docs/design/edit-loop-performance.md:277). The envelope carries warm at its top level on every tool result (Q5, docs/design/edit-loop-performance.md:285).
 - Source: design: `docs/design/edit-loop-performance.md:106`
 - Contracts not yet published: warm, with its reason, in the provider protocol's HookResultBase and in the envelope (design note, gain 2)

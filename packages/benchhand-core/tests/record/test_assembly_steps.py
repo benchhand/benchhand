@@ -3162,6 +3162,33 @@ def test_a_cited_interface_id_the_lamp_arm_doesnt_list_fails_the_places_order(la
     assert report.outcome("assembly.order@op:place_arm")["outcome"] == "fail"
 
 
+def _set_place_arm_unresolved_receiver_and_missing_interface(assembly: dict[str, Any]) -> None:
+    [step] = [step for step in assembly["operations"] if step["id"] == "place_arm"]
+    step["interface"] = "IF-999"
+    step["into"] = "@no-such-occurrence"
+
+
+def test_a_missing_cited_interface_is_reported_beside_an_unresolved_receiver(lamp_arm: Path) -> None:
+    """FR-016 on the migrated lamp-arm record (bhn-f2gqs): `interface: IF-999` with `into: '@no-such-occurrence'`
+    names no single occurrence, yet the readable interfaces.yaml lists no IF-999, so the step fails with
+    `assembly.place_interface_unknown` and not only `assembly.step_reference`."""
+    us4_record(lamp_arm)
+    edit(lamp_arm, "assembly.yaml", _set_place_arm_unresolved_receiver_and_missing_interface)
+    report = _lamp_arm_order(lamp_arm)
+    assert report.unresolved == ("place_arm",)
+    assert codes(report) == codes(report, "place_arm") == ["assembly.place_interface_unknown"]
+    assert report.outcome("assembly.order@op:place_arm")["outcome"] == "fail"
+    read = read_record(lamp_arm)
+    assert read.assembly is not None
+    placed, _ = inventory(read.assembly, read.parts)
+    facts = ops.build_facts(read.assembly, read.parts, placed, read.interfaces)
+    found = ops.validator_findings(as_json(read.assembly), placed, facts)
+    assert sorted((item.code, item.subject) for item in found if item.subject == "place_arm") == [
+        ("assembly.place_interface_unknown", "place_arm"),
+        ("assembly.step_reference", "place_arm"),
+    ]
+
+
 def test_interface_ends_keep_a_repeated_part_number_once_never_its_occurrences() -> None:
     """SEC-002: two hundred interfaces between the magnet PN, placed two hundred times, and the housing keep each
     part number once, so the table grows with the ends, not with interfaces times occurrences. A repeated id keeps

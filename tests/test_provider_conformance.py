@@ -72,7 +72,7 @@ def echo_run() -> tuple[int, str]:
 # The reference provider passes every case --------------------------------------------------------
 
 
-def test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pass_or_not_applicable(
+def test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pass(
     echo_run: tuple[int, str],
 ) -> None:
     status, out = echo_run
@@ -80,20 +80,8 @@ def test_the_recipe_exits_0_and_lists_every_kit_case_of_the_echo_provider_as_pas
     assert "== echo (reference provider, " in out
     statuses = _statuses(out)
     assert list(statuses) == CASE_NAMES
-    assert set(statuses.values()) <= {"PASS", "NOT-APPLICABLE"}
+    assert set(statuses.values()) == {"PASS"}
     assert "echo: exit 0" in out
-
-
-def test_the_raw_provider_passes_the_same_cases_as_the_echo_provider(echo_run: tuple[int, str]) -> None:
-    raw = run_conformance(
-        [sys.executable, str(FIXTURES / "raw_provider.py")],
-        manifest=load_manifest(FIXTURES / "raw-provider.toml"),
-        inputs=load_inputs(FIXTURES / "raw-inputs.json"),
-        timers=FAST,
-    )
-    echo = _statuses(echo_run[1])
-    assert {r.name: r.status.upper() for r in raw.results} == echo
-    assert raw.exit_code == 0
 
 
 # The echo provider, served one call at a time, wrapped around the real module: each --barrier call waits

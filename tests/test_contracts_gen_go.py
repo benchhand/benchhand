@@ -396,6 +396,7 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
 @needs_tsp
 @needs_buf
 @needs_go
+@pytest.mark.timeout(300)  # recorded 108 s in a full run
 def test_go_types_drift_reports_a_hand_edited_and_a_stray_go_file(tmp_path: Path) -> None:
     """``just contracts-drift`` fails on a hand edit under ``tools/celcheck/internal/contracts/`` (the drift check
     it shares with ``contracts_gen check``), and a fresh generation is clean."""

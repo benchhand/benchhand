@@ -33,7 +33,7 @@ from benchhand_core.middleware.containment import (
     InputOutsideRoots,
     NamedRoot,
     check_contained,
-    contained_name,
+    contained_place,
     open_contained,
 )
 from benchhand_core.middleware.descriptors import ToolDescriptor
@@ -81,7 +81,10 @@ class Surface(StrEnum):
 @dataclass(frozen=True, kw_only=True)
 class CallContext:
     """What trusted edge code knows about one call (FR-024, FR-065). The named roots are the folders of
-    ``user-config``, ``package`` and ``provider``; a root the call has no folder for is None."""
+    ``user-config``, ``package`` and ``provider``; a root the call has no folder for is None or empty. ``package`` has
+    a folder for each part of benchhand's installed package data: the ``benchhand`` package, the built-in providers
+    and the packaged CEL profiles. ``provider`` has one folder for each provider package discovery verified, never a
+    site-packages folder itself nor a package that isn't a provider's (spec 002, FR-046). Each is tried in order."""
 
     project_root: Path | None
     session_id: str
@@ -89,8 +92,8 @@ class CallContext:
     benchhand_version: str
     surface: Surface
     user_config_root: Path | None = None
-    package_root: Path | None = None
-    provider_root: Path | None = None
+    package_roots: tuple[Path, ...] = ()
+    provider_roots: tuple[Path, ...] = ()
     state_dir: Path | None = None
     """The user state directory the edge read from ``BENCHHAND_STATE_DIR``, or None for the platform's user state
     folder (spec 011, FR-045; spec 003, FR-042). The core reads no environment variable of its own.
@@ -101,12 +104,15 @@ class CallContext:
 @dataclass(frozen=True)
 class CallFacts:
     """What the chain knows of a call that no step decides: when it began (``time.monotonic``, read before
-    dispatch), whether dispatch refused it (FR-064), and the job whose final result this pass finalises, which
-    only the finaliser sets (FR-043, FR-062). The audit entry reads them."""
+    dispatch), whether dispatch refused it (FR-064), the job whose final result this pass finalises, which
+    only the finaliser sets (FR-043, FR-062), and the flags the edge turned on for the run, which a body reads
+    for a choice a flag makes, such as ``record-migration``'s reading of the prototype's history. The audit entry
+    reads them."""
 
     started: float = field(default_factory=time.monotonic)
     dispatch_refused: bool = False
     finalised_job_id: str | None = None
+    enabled_flags: frozenset[str] = frozenset()
 
     def duration_ms(self) -> int:
         """The wall time of the call so far, in whole milliseconds, never negative: the ``duration_ms`` the audit
@@ -260,13 +266,15 @@ class ToolReport:
     """True once ``freeze`` ran, which the chain does as the body returns, so the report names all the body read.
     A job's finaliser stamps only a frozen report (FR-062)."""
     _opened: list[_OpenedInput | ReportedInput] = field(default_factory=list, repr=False)
-    _reserved: set[tuple[NamedRoot | None, str]] = field(default_factory=set, repr=False)
+    _reserved: dict[Path, tuple[NamedRoot | None, str]] = field(default_factory=dict, repr=False)
+    """The name of each reserved input by the path it resolved to, which keys it: two folders of one root can hold
+    files of one name, and reserving one must not let a job open the other."""
 
     @property
     def reserved(self) -> frozenset[tuple[NamedRoot | None, str]]:
         """The root (None for the project) and the contained relative path of each input a job was reported to
         open after the body returned (``reserve_input``)."""
-        return frozenset(self._reserved)
+        return frozenset(self._reserved.values())
 
     @property
     def inputs(self) -> list[ReportedInput]:
@@ -296,19 +304,21 @@ class ToolReport:
         reported before the start (spec 011, FR-062). Nothing is opened or read, and the stamp names no input for
         it: only a file the job opens through ``open_reserved`` is stamped, with the digest of the bytes it reads.
         The file need not exist. A path that lies outside every root is refused as ``open_input`` refuses it."""
-        self._reserved.add(self._named(path))
+        root, name, resolved = self._placed(path)
+        self._reserved[resolved] = (root, name)
 
     def open_reserved(self, path: str | PathLike[str], *, within: Path | None = None) -> InputHandle:
         """``open_input`` for an input that ``reserve_input`` reported, which is the only kind a job may open. Any
-        other path raises ``InputNotReserved`` before it is opened."""
-        named = self._named(path)
-        if named not in self._reserved:
-            raise InputNotReserved(named[1])
-        return self.open_input(path, within=within)
+        other path raises ``InputNotReserved`` before it is opened. A path is reserved by where it resolves, and the
+        open is of that resolved path, so a file of the same name in another folder of the root is refused."""
+        root, name, resolved = self._placed(path)
+        if self._reserved.get(resolved) != (root, name):
+            raise InputNotReserved(name)
+        return self.open_input(resolved, within=within)
 
-    def _named(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str]:
+    def _placed(self, path: str | PathLike[str]) -> tuple[NamedRoot | None, str, Path]:
         try:
-            found = contained_name(path, self.context)
+            found = contained_place(path, self.context)
         except InputOutsideRoots as refused:
             self.refusals.append(refused.finding.model_copy(deep=True))
             raise
@@ -385,7 +395,7 @@ class ToolReport:
         )
         copied.frozen = self.frozen
         copied._opened = list(self.inputs)  # frozen entries: the copy shares no handle
-        copied._reserved = set(self._reserved)
+        copied._reserved = dict(self._reserved)
         return copied
 
 
@@ -451,23 +461,26 @@ class CallState:
     findings changed. A step that reorders the findings and keeps their count goes unnoticed, and its findings
     keep the owners of the places they moved to. Steps are the chain's own code, and the constitution's
     single-user threat model (spec 003, FR-063) doesn't count a step as an adversary, so this isn't guarded."""
-    make_job_finaliser: Callable[[CallState, ToolReport | None], ResultFinaliser] | None = field(
+    make_job_finaliser: Callable[[CallState, ToolReport | None, bool], ResultFinaliser] | None = field(
         default=None, repr=False
     )
     """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
     reply: ReplyBound | None = field(default=None, repr=False)
     """The store and the size of the reply the chain sends, which the chain sets; None outside a chain."""
 
-    def job_finaliser(self, report: ToolReport | None = None) -> ResultFinaliser:
+    def job_finaliser(
+        self, report: ToolReport | None = None, *, success_report: bool = False
+    ) -> ResultFinaliser:
         """The finaliser of a job this call's body starts, which the body passes in spec 004's ``JobStart``. It
         holds this call's context, descriptor, arguments digest and report, and runs the chain's outbound steps and
         commit on the job's result once the job ends (FR-062). With `report`, the job's own report, the finaliser
         stamps the result from it and not from this call's: the job fills it, and freezes it when it ends, so the
         chain's freeze of this call's report as the body returns can't fix a digest the job is still reading.
-        Raises ``RuntimeError`` outside a chain's body."""
+        With `success_report`, the job's output on success is a success report, its payload and its findings
+        (``finaliser``), so a success keeps its warnings. Raises ``RuntimeError`` outside a chain's body."""
         if self.make_job_finaliser is None:
             raise RuntimeError("only a call inside a chain can start a job")
-        return self.make_job_finaliser(self, report)
+        return self.make_job_finaliser(self, report, success_report)
 
     def add_finding(self, finding: Finding) -> None:
         """Add a copy of a finding to the envelope through the chain, which places it (FR-027, FR-028). The

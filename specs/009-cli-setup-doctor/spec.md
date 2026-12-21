@@ -51,6 +51,7 @@ Actors:
   SHA-256, also skips only the steps that need FreeCAD, and `doctor` then reports a finding that names the
   retry, `benchhand setup`. (FR-035, SC-004)
 
+- 2026-12-20: amended SC-003 and its Independent Test (owner decision on #731). Plain `doctor` is checked by comparing a temporary `HOME` and project before and after, and by the fixed list of local probes; no OS sandbox records writes or network use.
 - 2026-12-03: amended per spec 015 clarify Q1 (owner sign-off). `setup` has no step that installs a FreeCAD provider's addons or locked packages (`freecad.addons`). Spec 015's `freecad` environment build installs them. `freecad.download` stays.
 
 Decided in other specs on 2026-11-28, and applied here:
@@ -139,7 +140,9 @@ once doctor exists.
 
 **Independent Test**: On a test machine with a fake provider whose environment is missing, no FreeCAD and a
 FreeCAD of an unlisted version, run `doctor`, `doctor --json` and `env.doctor`. Compare the three reports
-and check each failed check's fix. Run plain `doctor` in a sandbox that records file writes and network use.
+and check each failed check's fix. Run plain `doctor` against a temporary `HOME` and project, compare both
+(folders as well as files) before and after, and check that the processes it starts are exactly its fixed probe
+commands (amended 2026-12-20, owner decision on #731: no OS sandbox).
 
 **Acceptance Scenarios**:
 
@@ -830,7 +833,7 @@ install one whose name matches a core command.
   all commands name mise.
 - **SC-002**: For the same machine state, `doctor --json` and `env.doctor` give the same checks, statuses
   and fixes in 100% of the doctor tests.
-- **SC-003**: Plain `doctor` leaves a temporary `HOME` and project unchanged, apart from its audit entry, and makes 0 network requests, in a sandbox that records both for the process and its child processes.
+- **SC-003**: Plain `doctor` leaves a temporary `HOME` and project unchanged, apart from its audit entry. It runs only its fixed local probe commands, none of which uses the network, and makes 0 network requests. A test compares both trees before and after and pins the probe list; there is no OS sandbox. (Amended 2026-12-20, owner decision on #731.)
 - **SC-004**: `setup` without consent downloads 0 bytes, and 100% of downloads whose SHA-256 doesn't match
   the list are refused. With the FreeCAD download declined or failed, setup leaves 0 usable FreeCAD from it
   and still installs every step that doesn't need FreeCAD. After a failed download, 100% of `doctor` reports

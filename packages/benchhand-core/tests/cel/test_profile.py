@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import json
-import time
 from pathlib import Path
 
 import pytest
@@ -32,6 +31,7 @@ from benchhand_core.cel.profile import (
     read_scope_declaration,
     read_scope_profile,
 )
+from depth_scan_support import count_scan_steps
 
 from .conftest import GATE, rewrite_manifest
 
@@ -247,27 +247,32 @@ def _exactly_the_bound(prefix: str, run: str) -> str:
     return (prefix + run * (ADVERSARIAL_BOUND // len(run) + 1))[:ADVERSARIAL_BOUND]
 
 
+# Each case with the steps its depth scan takes: one for each of the 1,048,574 characters the scan acts on, and
+# 382 where the brackets pass the depth bound and the scan stops.
 ADVERSARIAL = {
-    "quote-backslash runs": _exactly_the_bound('{"a":', '"\\'),
-    "escaped quotes in an unterminated string": _exactly_the_bound('{"a":"', '\\"'),
-    "a run of backslashes": _exactly_the_bound('{"a":"', "\\"),
-    "a run of quotes": _exactly_the_bound('{"a":', '"'),
-    "brackets between unterminated strings": _exactly_the_bound('{"a":', '["\\'),
+    "quote-backslash runs": (_exactly_the_bound('{"a":', '"\\'), 1_048_574),
+    "escaped quotes in an unterminated string": (_exactly_the_bound('{"a":"', '\\"'), 1_048_574),
+    "a run of backslashes": (_exactly_the_bound('{"a":"', "\\"), 1_048_574),
+    "a run of quotes": (_exactly_the_bound('{"a":', '"'), 1_048_574),
+    "brackets between unterminated strings": (_exactly_the_bound('{"a":', '["\\'), 382),
 }
 
 
-@pytest.mark.parametrize("text", ADVERSARIAL.values(), ids=ADVERSARIAL.keys())
-def test_the_depth_scan_of_a_bound_sized_malformed_manifest_takes_linear_time(
-    profiles: Path, text: str
+@pytest.mark.parametrize(
+    ("text", "steps"),
+    [pytest.param(text, steps, id=name) for name, (text, steps) in ADVERSARIAL.items()],
+)
+def test_the_depth_scan_of_a_bound_sized_malformed_manifest_takes_one_step_for_each_character_it_acts_on(
+    profiles: Path, text: str, steps: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The cases of middleware/tests/test_parse.py, whose scanner this read shares: a scan that matched each
-    # string with a backtracking pattern grew with the square of the size on them.
+    # string with a backtracking pattern grew with the square of the size on them. The work is counted, not timed.
     _write_manifest(profiles, text)
-    start = time.perf_counter()
+    scan = count_scan_steps(monkeypatch)
 
     refused = _refusal(max_artifact_bytes=ADVERSARIAL_BOUND)
 
-    assert time.perf_counter() - start < 10.0
+    assert scan.taken == steps
     assert _codes(refused) in ([PROFILE_INVALID], [LIMIT_EXCEEDED])
 
 

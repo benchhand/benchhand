@@ -6,10 +6,6 @@
 
 default: check
 
-# Hypothesis writes its unicode and constants caches to `.hypothesis/` in the working directory even with
-# `database=None`, and `reuse lint` running beside the tests flags them. Every recipe keeps them outside the tree.
-export HYPOTHESIS_STORAGE_DIRECTORY := env("TMPDIR", "/tmp") / "benchhand-hypothesis"
-
 # The tools pinned in mise.toml are not on PATH until mise is activated. Without this guard the recipe fails
 # with a bare "command not found" (exit 127).
 [private]
@@ -21,7 +17,7 @@ _need tool:
 # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI.
 # The committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so
 # `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code"
+checks := "test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code import-lint"
 
 # Runs the recipes in `checks` side by side, each into its own log. It prints the log of each recipe that
 # failed, then one line per recipe with its time, and fails if any recipe failed. The tests come first in
@@ -201,8 +197,9 @@ lint-go: (_need "go") (_need "golangci-lint")
 # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
 # `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
 # not a mise tool: mise's pipx backend failed on the self-hosted pool. The extra is the encoding detector reuse needs.
-reuse:
-    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse lint
+# It takes a subcommand and its arguments, `lint` by default (the tests run `lint-file` through it, so the pin lives here only).
+reuse +args='lint':
+    uvx --from 'reuse[charset-normalizer]==6.3.0' reuse {{args}}
 
 # Spelling in source, docs and config (_typos.toml lists what is left out and why).
 spell: (_need "typos")
@@ -228,6 +225,12 @@ lint-workflows-online: (_need "zizmor") (_need "pinact")
 # Code that nothing uses, at the confidence and with the whitelist set in pyproject.toml ([tool.vulture]).
 dead-code:
     uv run vulture
+
+# The import contracts of [tool.importlinter] (spec 010 FR-040, spec 011 FR-022): the core reaches no CAD kernel,
+# FreeCAD or provider package, and the edge reaches a tool body only through the gate. No cache: it would write
+# `.import_linter_cache/` into the checkout, which `reuse` flags.
+import-lint:
+    uv run lint-imports --no-cache --no-logo
 
 # Secrets in the staged changes: the pre-commit hook's check. Offline.
 secrets: (_need "gitleaks")
@@ -293,15 +296,21 @@ test-fast:
 test-coverage:
     uv run pytest -n auto --cov --cov-report=term-missing:skip-covered --cov-report=xml
 
+# The pytest-randomly seed every shard and the completeness check use. A shard's membership comes from the order
+# pytest-split sees the tests in, and tests of equal recorded duration tie on that order. A fixed seed gives every
+# separate pytest session (each CI job) the same order, so the shards neither share a test nor drop one. Local
+# runs of the other recipes keep a random seed each time.
+shard_seed := "0"
+
 # One shard of the tests, in parallel, with line coverage data and no report: CI runs one per `test-shard` matrix job
 # outside pull requests, and the `check` job merges the data. pytest-split deals the tests out by the durations in
 # tests/.test_durations. The shards together run exactly the tests `test` runs.
 test-shard group splits:
-    uv run pytest -n auto --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+    uv run pytest -n auto --randomly-seed={{shard_seed}} --cov --cov-report= --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # One shard of the tests as `test-shard` deals them, without coverage: a pull request's `test-shard` matrix job.
 test-shard-no-cov group splits:
-    uv run pytest -n auto --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
+    uv run pytest -n auto --randomly-seed={{shard_seed}} --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -312,7 +321,7 @@ test-shards-complete splits:
     work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
     trap 'rm -rf "$work"' EXIT
     # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
-    collect() { uv run pytest --collect-only "$@" | grep '::' | sort; }
+    collect() { uv run pytest --collect-only --randomly-seed={{shard_seed}} "$@" | grep '::' | sort; }
     collect > "$work/full"
     : > "$work/union"
     for group in $(seq 1 {{splits}}); do
@@ -337,24 +346,30 @@ test-durations:
     echo >> tests/.test_durations
 
 # The fuzz targets of the release eval (spec 017) at HYPOTHESIS_PROFILE, `ci` by default: serially, without
-# pytest-xdist, so the corpus replay item runs before any generation. The other test recipes leave them out.
+# pytest-xdist and without pytest-randomly, so the corpus replay item (tests/fuzz/test_f00_replay.py, collected first)
+# runs before any generation: a shuffled order could generate first and still pass. The other test recipes leave them out.
 test-fuzz:
-    uv run pytest -p no:xdist -m fuzz tests/fuzz
+    uv run pytest -p no:xdist -p no:randomly --timeout=0 -m fuzz tests/fuzz
+
+# The corpus replay of every fuzz target alone (spec 017 FR-030): the one item that runs before any generation. A pull
+# request's `fuzz` job runs it.
+test-fuzz-replay:
+    uv run pytest -p no:xdist -m fuzz tests/fuzz/test_f00_replay.py
 
 # The fixed cases of the fuzz targets, serially: the seeds, the matrices, the corpus replay and the harness checks,
-# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A pull
-# request's `fuzz` job runs it; every other CI run runs `test-fuzz`.
+# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A merge group's
+# `fuzz` job runs it; a heavy-tier run runs `test-fuzz`.
 test-fuzz-matrix:
-    uv run pytest -p no:xdist -m 'fuzz and not fuzz_generation' tests/fuzz
+    uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
 
 # The wall-time budgets of the plan's performance goals (host overhead for a 60 KiB message, spec 010 SC-002),
 # serially, without pytest-xdist, so another test's load doesn't count. Run it on a quiet machine, not in `check`.
 bench:
-    uv run pytest -p no:xdist -m bench packages
+    uv run pytest -p no:xdist --timeout=0 -m bench packages
 
 # The tests that build a wheel and install it in a fresh venv (docs/testing.md).
 test-wheel:
-    uv run pytest -m wheel
+    uv run pytest --timeout=0 -m wheel
 
 # The conformance kit's provider half against every built-in provider (each manifest under
 # benchhand_core.providers.builtin) and the reference provider, packages/benchhand-provider/examples/echo

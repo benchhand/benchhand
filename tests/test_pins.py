@@ -127,7 +127,7 @@ def test_renovate_json_at_the_root_covers_uv_pnpm_gomod_and_github_actions() -> 
     config = renovate()
 
     assert (
-        "github>srobroek/ci-workflows//renovate/default" in config["extends"]
+        "github>sjors-agentic/ci-workflows//renovate/default" in config["extends"]
     )  # extends config:recommended, which turns on pep621 (uv.lock), npm (pnpm), gomod, github-actions
     assert "github>sjors-agentic/harness-kit" not in config["extends"]
     # The files those managers read exist, and none is in ignorePaths.

@@ -77,13 +77,12 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "evidence.assess": ExpectedOutcome("error", ("evidence.version_unknown",)),
     "evidence.digest": ExpectedOutcome("error", ("evidence.version_unknown",)),
     # record.validate judges the seed's own decision, which no damage touches: its findings are the seed's, the verdict
-    # fail, and the packaged inputs are outside the edge's roots until bhn-dc2ql.
+    # fail.
     "record.validate": ExpectedOutcome(
         "ok",
         (
             "decision.transition_undeclared",
             "decision.approval_missing",
-            "chain.provenance.input_outside_roots",
         ),
         verdict="fail",
         path="design/decisions/DR-099-ground-gate.md",
@@ -120,6 +119,11 @@ def f06_expected(value: Any, tool: str, _arguments: str) -> ExpectedOutcome:
     raise AssertionError(f"no intended result for {tool}")
 
 
+NO_DAMAGED_RESULT = frozenset({"project.questions", "project.record_profile", "project.check_profile"})
+"""The profile tools of spec 005 (bhn-6bia): bound and offered, but F6 has no intended result for them on a damaged
+tree yet, so each is skipped by name until it has one, never run with none."""
+
+
 def why_not_runnable(tool: str, offered: list[str]) -> str | None:
     """Why ``tool`` doesn't run on ``debug``, None when it does; a tool missing for no known reason fails."""
     if is_admin(tool):
@@ -133,6 +137,8 @@ def why_not_runnable(tool: str, offered: list[str]) -> str | None:
             pytest.fail(f"{tool} isn't offered on surface debug, and no flag or stub bead says why")
     if tool in STUB_BEADS:
         return f"{tool}: only its descriptor ships, until {STUB_BEADS[tool]}"
+    if tool in NO_DAMAGED_RESULT:
+        return f"{tool}: bound by bhn-6bia, with no intended result on a damaged tree yet"
     return None
 
 
@@ -489,6 +495,27 @@ def fixture_cell(
         f06_expected,
         f06_context.volatile,
     )
+
+
+def test_a_new_preparation_copies_the_seed_as_it_is_now_and_two_in_one_folder_stay_apart(
+    tmp_path: Path, seed_project: Path
+) -> None:
+    seed = tmp_path / "seed"
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    shutil.copytree(seed_project, seed, symlinks=True)
+    files = damaged_files(seed_project)
+    before = TreeDamage(seed, scratch, files)
+    before.prepare(scratch / "first", matrix_input("truncate", "recheck", 0))
+    (seed / "added.txt").write_text("added after the first preparation\n", encoding="utf-8")
+    after = TreeDamage(seed, scratch, files)
+
+    after.prepare(scratch / "second", matrix_input("truncate", "recheck", 0))
+    before.prepare(scratch / "third", matrix_input("truncate", "recheck", 0))
+
+    assert (scratch / "second" / "added.txt").is_file()
+    assert not (scratch / "first" / "added.txt").exists()
+    assert not (scratch / "third" / "added.txt").exists()  # one instance reads its seed once
 
 
 def test_a_fixture_tool_that_overwrites_a_truncated_file_fails_o5_as_data_loss(

@@ -21,12 +21,8 @@ yet, so the body verifies as with the flag off, its default."""
 
 from __future__ import annotations
 
-import hashlib
-from collections.abc import Mapping
-
 from benchhand_contracts import Finding
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
-from benchhand_contracts.models.record.product_schema import Product, SealedBinaries
 from benchhand_contracts.models.version.verify_schema import (
     BundleVerdict,
     VersionVerifyInput,
@@ -36,14 +32,14 @@ from benchhand_contracts.models.version.verify_schema import (
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.envelope.order import order_findings
 from benchhand_core.flow.findings import NO_PROJECT
-from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
+from benchhand_core.middleware import CallState, Envelope, ToolBody
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import error
-from benchhand_core.record.store import decoded_text, document_from_text, read_bytes
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.verify import BYTES_ABSENT
 from benchhand_core.storage.version_verify import BundleVerification, latest_label, verify_version_bundles
+from benchhand_core.tools.version_reads import report_reads, storage_choice
 
 __all__ = ["TOOL", "version_verify_body"]
 
@@ -66,38 +62,6 @@ def _verdict(bundle: BundleVerification) -> BundleVerdict:
     return BundleVerdict.fail
 
 
-def _storage_choice(call: CallState, layout: ProjectLayout) -> SealedBinaries | None:
-    """The storage choice of ``design/product.yaml``. Its bytes are reported as read, before they are decoded and
-    parsed, so a record that doesn't parse is stamped too; one that is a link is stamped as its target, which is
-    where the bytes came from. A product record that can't be read raises ``RecordError``."""
-    path = documents.PRODUCT.path
-    data = read_bytes(layout.root, path)
-    _report_reads(call, {_target(layout, path): hashlib.sha256(data).hexdigest()})
-    product: Product = document_from_text(documents.PRODUCT, decoded_text(path, data))
-    return product.storage.sealed_binaries if product.storage else None
-
-
-def _target(layout: ProjectLayout, path: str) -> str:
-    """The project-relative path `path` resolves to, or `path` itself when it resolves outside the project, which
-    the report then refuses."""
-    try:
-        return (layout.root / path).resolve().relative_to(layout.root.resolve()).as_posix()
-    except (OSError, RuntimeError, ValueError):
-        return path
-
-
-def _report_reads(call: CallState, reads: Mapping[str, str]) -> None:
-    """Report each project file read, by its project-relative path, with the sha256 of the bytes read. A refused
-    one is kept as the report's refusal; one gone since its read leaves the call unstamped."""
-    for path, sha256 in sorted(reads.items()):
-        try:
-            call.report.pre_read_input(None, path, sha256=sha256)
-        except InputOutsideRoots:
-            continue
-        except FileNotFoundError:
-            call.report.unstampable = "a verified file was removed after it was read"
-
-
 def _error(findings: list[Finding]) -> Envelope:
     return build(ResultParts(status=EnvelopeStatus.error, findings=findings))
 
@@ -114,12 +78,12 @@ def version_verify_body() -> ToolBody:
             return _error([error(NO_PROJECT, documents.PRODUCT.path, _NO_PROJECT)])
         layout = ProjectLayout(root)
         try:
-            choice = _storage_choice(call, layout)
+            choice = storage_choice(call, layout)
         except RecordError as failure:
             return _error(failure.findings())
         version = arguments.version or latest_label(layout)
         found = verify_version_bundles(layout, version=version, sealed_binaries=choice)
-        _report_reads(call, found.reads)
+        report_reads(call.report, found.reads)
         if not found.bundles:
             return _error(list(found.findings))
         judged = [(bundle.path, _verdict(bundle)) for bundle in found.bundles]

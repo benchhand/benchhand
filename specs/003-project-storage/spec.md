@@ -427,8 +427,10 @@ seal the same label, merge them, and validate.
   under `.benchhand/sealed/versions/<V>/`, with its generated binaries in the object store. Every file of the
   record snapshot is a required member, whatever its extension: a supplier STEP or a model source is never an
   optional binary. The version's manifest MUST name the digest of the staged build it sealed. A build MUST NOT
-  write under `.benchhand/sealed/`. (Source: owner decision, 2026-11-28, the separate seal; ADR-0023 Decision
-  2; capability `version-snapshots`; plan-review C2.)
+  write under `.benchhand/sealed/`. A file that the record's own ignore rules (a `.gitignore` inside `design/`)
+  exclude is not part of the record, and the snapshot leaves it out (FR-071, owner decision of 2026-12-19).
+  (Source: owner decision, 2026-11-28, the separate seal; ADR-0023 Decision 2; capability `version-snapshots`;
+  plan-review C2.)
 - **FR-016**: Each new version label MUST be one more than the highest label on the main line, and a label
   MUST never be reused. (Source: ADR-0023 Decision 11.)
 - **FR-017**: Snapshot, seal, verify and every copy of the record MUST skip OS and tool junk by one fixed rule
@@ -439,8 +441,15 @@ seal the same label, merge them, and validate.
 - **FR-019**: The seal MUST be refused when a record file differs from the record inputs that the staged
   build recorded, or changes while the seal runs. The refusal MUST name each changed path and the record
   root, and its next action MUST be a rebuild. A build during which a record file changes MUST fail and name
-  the same. (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the
-  separate seal.)
+  the same. The build inputs may list a record-ignored file; the seal leaves it out of every comparison. Each
+  input is judged as the file it was at build time, so an input replaced by a record-ignored folder is removed.
+  An input key that isn't a normalized relative POSIX path below `design/` is refused with
+  `storage.path_refused`, by the build and by the seal. Two paths the seal or setup judges, among the record
+  walk's files and folders, its rule files and the build's input keys, that differ in spelling but are equal
+  casefolded refuse both with `ignores.case_collision`, naming one of them, in and outside git and whatever the
+  file system.
+  (Source: bead `bhn-dap`, from prototype bead `benchhand-ovek`; owner decision, 2026-11-28, the separate seal;
+  owner decision, 2026-12-19, option A, bhn-nsrm.)
 - **FR-020**: A sealed version MUST verify against its own sealed bytes after any later change to the record
   or the rules. The change that follows a release MUST be validated at its reopened stage under the current
   rules. (Source: IR-051.)
@@ -638,7 +647,9 @@ seal the same label, merge them, and validate.
     by spec 004's key scalar, with spec 004's replay and conflict rules. The descriptor lands once, with its
     typed key, never before it. Before any work, the seal estimates its hashing from the staged build's
     manifest and the record's size, and by spec 011's FR-011 threshold answers in the call or starts its own
-    job, never through `jobs.start`. The service lands in Phase 2 for the freeze, and the MCP tool in phase 3,
+    job, never through `jobs.start`. A seal with an idempotency key always starts its own job, whatever its
+    estimate, because only the job journal replays a key (spec 004, FR-021, FR-022); the threshold chooses for
+    a seal with no key (lead decision, 2026-12-21, PR #840). The service lands in Phase 2 for the freeze, and the MCP tool in phase 3,
     with no flag. Its annotations set the read-only, destructive, idempotent and open-world hints all to
     false.
 
@@ -814,7 +825,16 @@ seal the same label, merge them, and validate.
   Superseded by security cut S26 (bead bhn-5wqf.26): the settler is deleted. No build owns or reads `.benchhand/flow/` any more.
   History: Spec 001 owns `.benchhand/flow/` and settles any flow state of the previous release (001 FR-061).
 - **FR-071** (from #200): Setup and the seal MUST report `ignores.shadowed` when `git check-ignore` shows a
-  sealed text path ignored despite the managed exceptions. (Source: PR #200; ADR-0026.)
+  sealed text path ignored despite the managed exceptions. A file that the record's own ignore rules exclude
+  is not part of the record: the snapshot leaves it out, and FR-071 applies only to rules from outside the
+  record. Only a file the record reader never opens may be left out: setup and the seal MUST refuse with
+  `ignores.record_document_ignored` when a record rule excludes a record document, its name compared casefolded,
+  such as `requirements.yaml` or `Requirements.yaml`, a part's `part.yaml`, a decision or a guideline set. Git
+  judges the record's own `.gitignore` files alone, in an isolated scratch repository, in and outside git alike
+  (FR-017), and only for a record with no two paths that differ only in case (FR-019). FR-071 still applies to a
+  rule outside the record that hides `.benchhand/` or the sealed copy; a record rule file that a record rule
+  excludes isn't placed.
+  (Source: PR #200; ADR-0026; owner decision, 2026-12-19, option A, bhn-nsrm.)
 - **FR-072**: A version's `manifest.json` MUST list the check bundles the seal carried into it, in `carried`, each
   by kind and subject, sorted by kind and then subject, and empty when it carried none. The seal writes the list
   when it assembles the version, so the version digest covers it and a completed seal keeps it after its
@@ -901,7 +921,9 @@ seal the same label, merge them, and validate.
 - **SC-012**: After a successful seal, 0 staged builds at or before the sealed one in the order of FR-061
   remain, and every staged build after it remains.
 - **SC-013**: For each publish boundary of FR-060, a seal killed there leaves 0 partial version folders, and the
-  next seal completes it in 100% of 20 runs, with the state database present and with it deleted.
+  next seal completes it in every run, with the state database present and with it deleted. Amended 2026-12-20
+  (owner decision): one run per boundary, database state and step-11 kill variant (after 1 and after 2 of the 3
+  carried checks), replacing 20 runs per boundary; the kill is deterministic, so the repeats added no coverage.
 - **SC-014**: In 20 runs of a seal racing a check result's admission, the seal never takes a half-published
   build, and every eligible result admitted before the take is carried. Each admission either is admitted
   before the take or is refused with `staging.build_taken` (or `storage.busy`, when it waited out the bound),

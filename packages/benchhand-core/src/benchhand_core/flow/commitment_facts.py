@@ -21,9 +21,9 @@ FR-068, FR-069, FR-075).
   else is unknown, so the three fields stay absent, never false or 0, and a rule that reads them through `has()`
   fails closed.
 
-STUB(bhn-2pbd): the sealed-version reader gives neither the basis items of the versions since a brief or an
-approach nor the sealed files of a freeze or an issue, so the engine passes no history (`NO_HISTORY`) and no
-commitment it judges is current until it does.
+The history is `sealed_basis.sealed_history`'s, over the versions spec 003 sealed. `ActivationFacts` gives the
+migration preview the record a version was built from (`snapshot.sealed_record`) and the sealed files of a freeze
+or an issue (`sealed_basis.sealed_files`).
 
 The commitment's `commits.basis` is the sha256 of its basis, the RFC 8785 JSON of the item names with their sha256.
 """
@@ -31,7 +31,8 @@ The commitment's `commits.basis` is the sha256 of its basis, the RFC 8785 JSON o
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from pathlib import Path
 
 from benchhand_contracts.models.flow.activation_schema import CommitmentFacts
 from benchhand_contracts.models.flow.flow_schema import ApprovedItemKind
@@ -41,22 +42,16 @@ from benchhand_contracts.models.record.product_schema import BasisItem, Commitme
 from benchhand_core.flow.basis import BASIS_KINDS, changed_items
 from benchhand_core.flow.item_states import ItemStates, human_approvals
 from benchhand_core.flow.migration import JudgedCommitments
+from benchhand_core.flow.sealed_basis import sealed_files, sealed_history
+from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.middleware.digest import canonical_sha256
 from benchhand_core.record.model import Record, cites_approval
 
-__all__ = ["NO_HISTORY", "ActivationFacts", "BasisHistory", "basis_sha256", "commitment_facts"]
+__all__ = ["ActivationFacts", "BasisHistory", "basis_sha256", "commitment_facts"]
 
 BasisHistory = Callable[[Commitment], Sequence[Sequence[BasisItem]] | None]
 """The basis items of a brief or approach commitment's kind on each sealed version since the commitment, oldest
 first, every one of them; None when they can't all be read."""
-
-
-def _no_history(commitment: Commitment) -> None:
-    return None
-
-
-# STUB(bhn-2pbd): no producer reads the sealed versions since a commitment yet.
-NO_HISTORY: BasisHistory = _no_history
 
 
 def basis_sha256(basis: Sequence[BasisItem]) -> str:
@@ -156,7 +151,7 @@ def commitment_facts(
     record: Record,
     commitments: Sequence[Commitment],
     states: ItemStates | None,
-    history: BasisHistory = NO_HISTORY,
+    history: BasisHistory,
 ) -> list[CommitmentFacts]:
     """The state of each of `commitments`, in their order, judged against `record`. `states` are the item states
     of the record as it reads now; None means they couldn't be read. `history` gives the basis items of the sealed
@@ -167,19 +162,19 @@ def commitment_facts(
 
 @dataclass(frozen=True)
 class ActivationFacts:
-    """The facts of the migration preview that the activation builder gives from the record it read: the version
-    each prototype gate approval decided on (the record's frozen marker names its decision's), and the state of
-    each commitment. `version` is the version the states are derived on, None before any version; `states` and
-    `history` as in `commitment_facts`.
+    """The facts of the migration preview that the activation builder gives from the project at `root` and the
+    record it read: the version each prototype gate approval decided on (the record's frozen marker names its
+    decision's), the record a version was built from, the sealed files of a freeze or an issue, and the state of
+    each commitment, judged on the sealed versions since it (`sealed_history`). `version` is the version the states
+    are derived on, None before any version; `states` as in `commitment_facts`.
 
-    STUB(bhn-2pbd): the record a version was built from, the sealed files of a freeze or an issue, the failed
-    versions and the newly expected checks come from the sealed-version reader, so each answers None and the
-    preview shows that section as not available."""
+    STUB(bhn-0zsoy): the failed versions and the newly expected checks come from the sealed-version reader, so each
+    answers None and the preview shows that section as not available."""
 
+    root: Path
     record: Record
     version: str | None
     states: ItemStates | None
-    history: BasisHistory = field(default=NO_HISTORY)
 
     def migrated_gate_version(self, decision: str) -> str | None:
         """The version the frozen marker names when it cites `decision` and that decision approves
@@ -190,14 +185,15 @@ class ActivationFacts:
         return frozen.version if cites_approval(decision, self.record.decisions) else None
 
     def commitment_states(self, commitments: Sequence[Commitment]) -> JudgedCommitments | None:
-        found = commitment_facts(self.record, commitments, self.states, self.history)
+        history = sealed_history(self.root, self.record)
+        found = commitment_facts(self.record, commitments, self.states, history)
         return JudgedCommitments(self.version, tuple(found))
 
     def version_record(self, version: str) -> Record | None:
-        return None
+        return sealed_record(self.root, self.record, version)
 
     def sealed_basis(self, kind: CommitmentKind, version: str) -> Sequence[BasisItem] | None:
-        return None
+        return sealed_files(self.root, self.record, kind, version)
 
     def failed_versions(self) -> Sequence[str] | None:
         return None
