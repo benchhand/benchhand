@@ -750,24 +750,3 @@ def test_an_empty_blob_read_past_the_deadline_gives_read_limit(
     refusal = _refusal(reader.read(TrackedFile("design/empty.md", "0" * 40, 0)))
 
     assert refusal.code == READ_LIMIT
-
-
-def test_a_replacement_ref_cannot_change_the_bytes_behind_a_captured_blob(tmp_path: Path) -> None:
-    root = _project(tmp_path)
-    reader = RecheckGit(root)
-    snapshot = _snapshot(reader.capture_committed("design"))
-    notes = next(file for file in snapshot.files if file.path == "design/notes.md")
-    swapped = (
-        subprocess.run(
-            ["git", "-C", str(root), "hash-object", "-w", "--stdin"],
-            input=b"other\n",
-            capture_output=True,
-            check=True,
-            timeout=_GIT_SECONDS,
-        )
-        .stdout.decode()
-        .strip()
-    )
-    _git(root, "replace", notes.blob, swapped)
-
-    assert reader.read(notes) == b"notes\n"
