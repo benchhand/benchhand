@@ -8,8 +8,8 @@ SPDX-License-Identifier: MPL-2.0
 
 A copy of `hw/bom.csv`, `hw/assembly.yaml` and the 21 `hw/parts/*/part.yaml` of the test project (the project
 `benchhand-test-project`, its Class S gimbal anchor record), placed under `design/`. Nothing else of the record
-is here: the rule needs the BOM, the assembly document and the part records. Used by
-`../../test_bom_quantity_real_record.py`. The files are the project's text, not reformatted.
+is here: the BOM, the assembly document and the part records. Used by
+`../../test_migrate_sub_builds.py`. The files are the project's text, not reformatted.
 
 Two changes were made to the copy, the two that stopped it reading in the current layout (spec 006 review gate
 F8, bead bhn-xnvlh):

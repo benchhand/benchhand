@@ -29,7 +29,7 @@ extend-exclude = [
   "research/",
   # A copy of the research suite, whose expressions hold string fragments like 'fo' and 'ba'.
   "tests/fixtures/cel/spec-simple/suite.json",
-  # A copy of the test project's record, kept verbatim (tests/record/test_bom_quantity_real_record.py).
+  # A copy of the test project's record, kept verbatim (tests/record/test_migrate_sub_builds.py).
   "packages/benchhand-core/tests/record/real_record_fixtures/",
   "tools/equiv/results/",
 ]
