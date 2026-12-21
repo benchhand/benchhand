@@ -15,17 +15,10 @@ import pytest
 from release_eval.guard import installed_run_failure
 from release_eval.oracles import volatile_fields
 
-VOLATILE_FIELDS = volatile_fields()
+volatile_fields()  # a pointer missing from the published schemas fails the session at start-up (research R6)
 
 
 def pytest_configure(config: pytest.Config) -> None:
     failure = installed_run_failure(os.environ)
     if failure is not None:
         raise pytest.UsageError(failure)
-
-
-@pytest.fixture(scope="session")
-def o6_volatile_fields() -> dict[str, frozenset[str]]:
-    """The result locations O6 drops per tool, as JSON pointers, read once at start-up: a pointer missing from
-    the published schemas fails the session (research R6)."""
-    return VOLATILE_FIELDS
