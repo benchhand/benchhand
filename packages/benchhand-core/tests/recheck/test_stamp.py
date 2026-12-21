@@ -68,6 +68,7 @@ from benchhand_core.recheck.stamp import (
 from benchhand_core.record import documents
 from benchhand_core.record import store as record_store
 from benchhand_core.record.store import save_decision
+from benchhand_core.storage import atomic
 from benchhand_core.storage.lock import LOCK_PATH, ProjectLock
 from benchhand_core.tools import recheck_stamp as recheck_stamp_tool
 from benchhand_core.tools.recheck_stamp import TOOL, recheck_stamp_body
@@ -918,6 +919,35 @@ def test_a_lock_that_isnt_held_is_refused_before_anything_is_read(project: Path)
     with pytest.raises(ValueError, match="only while its holder holds it"):
         stamp(project, lock, assessor=_returning(APPROVED), today=_DAY)
     assert not (project / STAMP_PATH).exists()
+
+
+def test_a_reader_during_the_write_sees_the_old_or_the_new_stamp_whole(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _stamped(project)
+    old = (project / STAMP_PATH).read_bytes()
+    second = _fixture_assessment(version="v2")
+    save_decision(project, _decision("DR-002", version="v2", evidence_sha256=_digest(second)))
+    _git(project, "add", documents.DESIGN)
+    seen: list[tuple[str, bytes]] = []
+    real_replace = os.replace
+
+    def observing(source: str | Path, target: str | Path) -> None:
+        source, target = Path(source), Path(target)
+        seen.append((source.name, target.read_bytes()))
+        assert source.parent == target.parent == (project / STAMP_PATH).parent
+        real_replace(source, target)
+        seen.append((target.name, target.read_bytes()))
+
+    monkeypatch.setattr(atomic.os, "replace", observing)
+
+    _stamped(project, assessor=_returning(second))
+
+    new = (project / STAMP_PATH).read_bytes()
+    [(temporary, before), (name, after)] = seen
+    assert temporary != "recheck.json" and name == "recheck.json"
+    assert (before, after) == (old, new)
+    assert json.loads(old)["decision"] == "DR-001" and json.loads(new)["decision"] == "DR-002"
 
 
 # --- the tool (FR-064) ----------------------------------------------------------------------------------------
