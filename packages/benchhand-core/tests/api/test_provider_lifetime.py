@@ -448,7 +448,7 @@ def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
     monkeypatch.setattr(job_process, "select", SimpleNamespace(select=virtual.select))
     before = sorted(os.listdir("/dev/fd"))
     with pytest.raises(TimeoutError, match=r"within 0\.1 s"):
-        ProviderProcess(python("pass"), project_root=tmp_path)
+        returns_within_the_watchdog(lambda: ProviderProcess(python("pass"), project_root=tmp_path))
     assert virtual.now == pytest.approx(0.1)  # it gave up when its start timer ran out, not later
     assert sorted(os.listdir("/dev/fd")) == before
 
