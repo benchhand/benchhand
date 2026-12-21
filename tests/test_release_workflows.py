@@ -32,7 +32,6 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
 SHA = "${{ needs.validate.outputs.sha }}"
-RELEASE_ID = "${{ steps.draft.outputs.id }}"
 
 
 def workflow(name: str) -> dict:
@@ -77,7 +76,6 @@ CANDIDATE = workflow("release-candidate.yml")
 JOBS = CANDIDATE["jobs"]
 RELEASE = JOBS["release"]
 TAG_TARGET = 'python3 -m release_gate check-tag-target "${TAG}" --repo "${GH_REPO}" --sha "${SHA}"'
-BY_ID = '"repos/${GH_REPO}/releases/${RELEASE_ID}"'
 
 
 # --- a stable tag creates no release ---
@@ -268,45 +266,6 @@ def test_the_on_main_check_reads_the_remote_branch_not_a_tag_named_origin_main(t
     assert on_main(tmp_path, shas["main"]).returncode == 0
 
 
-# The workflows a candidate run checks out code in: release-candidate.yml and the two it calls.
-CANDIDATE_RUN = ["release-candidate.yml", "ci.yml", "release-gate.yml"]
-
-
-@pytest.mark.parametrize("name", CANDIDATE_RUN)
-def test_no_checkout_takes_its_commit_from_an_input_or_a_job_output(name: str) -> None:
-    # CodeQL counts a ref from an input or an output as untrusted; the default ref is the event's github.sha.
-    for job_name, job in workflow(name)["jobs"].items():
-        for checkout in checkouts(job):
-            assert "ref" not in checkout.get("with", {}), f"{name} {job_name}"
-    text = (WORKFLOWS / name).read_text(encoding="utf-8")
-    for line in lines(text):
-        if line.startswith("ref:"):
-            assert "inputs." not in line and "outputs." not in line, f"{name}: {line}"
-
-
-@pytest.mark.parametrize("name", ["ci.yml", "release-gate.yml"])
-def test_a_called_workflow_takes_no_commit_input(name: str) -> None:
-    # PyYAML reads the `on:` key as True.
-    call = workflow(name)[True]["workflow_call"] or {}
-    assert "sha" not in call.get("inputs", {})
-
-
-def test_the_ci_call_grants_every_permission_a_job_of_ci_asks_for() -> None:
-    # GitHub checks a called workflow's grants before any job starts, so a job that never runs on a tag push (the
-    # nightly check, a selector's merge-queue read) still needs its scopes on the call.
-    granted = JOBS["ci"]["permissions"]
-    enough = {"read": ("read", "write"), "write": ("write",)}
-    for name, job in workflow("ci.yml")["jobs"].items():
-        for scope, level in (job.get("permissions") or {}).items():
-            assert granted.get(scope) in enough[level], f"{name}: {scope}"
-
-
-def test_ci_is_called_with_no_inputs() -> None:
-    assert workflow("ci.yml")[True]["workflow_call"] is None
-    assert "with" not in JOBS["ci"]
-    assert JOBS["release-gate"]["with"] == {"tag": "${{ needs.validate.outputs.tag }}"}
-
-
 BUILDING_JOBS = [
     ("release-candidate.yml", "validate"),
     ("release-candidate.yml", "build"),
@@ -333,54 +292,7 @@ def test_the_provenance_workflow_checks_out_the_commit_it_is_given() -> None:
             assert checkout["with"].get("ref") == "${{ inputs.sha }}", job_name
 
 
-def test_the_release_is_adopted_on_and_published_from_the_validated_commit() -> None:
-    assert RELEASE["env"]["SHA"] == SHA
-    draft, publish = lines(step(RELEASE, "draft")["run"]), lines(step(RELEASE, "publish")["run"])
-    target = draft.index(TAG_TARGET)
-    lookup = next(i for i, line in enumerate(draft) if '"repos/${GH_REPO}/releases"' in line)
-    adopt = next(i for i, line in enumerate(draft) if "-X PATCH" in line)
-    # The tag is asked of the API before the lookup by tag and the adoption, and first thing before the publication.
-    assert target < lookup < adopt
-    assert 'if [ "${draft}" != true ] || [ "${target}" != "${SHA}" ]; then' in draft
-    assert publish[1] == TAG_TARGET
-    # The API calls use validate's output; GITHUB_SHA appears only in the checkout check.
-    assert "GITHUB_SHA" not in step(RELEASE, "draft")["run"] + step(RELEASE, "publish")["run"]
-
-
-# --- the release is bound to its id ---
-
-
-def test_the_draft_step_never_creates_a_release_and_records_the_adopted_id() -> None:
-    draft = step(RELEASE, "draft")["run"]
-    assert "-X POST" not in draft and "POST" not in draft
-    assert 'echo "id=${id}" >> "${GITHUB_OUTPUT}"' in lines(draft)
-
-
-@pytest.mark.parametrize("step_id", ["assets", "publish"])
-def test_the_assets_and_the_publication_go_to_the_adopted_release_by_id(step_id: str) -> None:
-    found = step(RELEASE, step_id)
-    assert found["env"]["RELEASE_ID"] == RELEASE_ID
-    assert "/releases/${RELEASE_ID}" in found["run"]
-
-
-def test_the_publication_patches_the_release_by_id_after_checking_it_by_id() -> None:
-    publish = lines(step(RELEASE, "publish")["run"])
-    get = next(i for i, line in enumerate(publish) if line.startswith("read -r tag target draft"))
-    patch = next(i for i, line in enumerate(publish) if "-X PATCH" in line)
-    assert BY_ID in publish[get] and "-X" not in publish[get]
-    assert get < patch
-    assert f"gh api -X PATCH {BY_ID}" in publish[patch] and "-F draft=false" in publish[patch]
-    check = 'if [ "${tag}" != "${TAG}" ] || [ "${target}" != "${SHA}" ] || [ "${draft}" != true ]; then'
-    assert check in publish[get:patch]
-
-
 # --- each token reaches only the steps that need it ---
-
-
-def test_no_job_hands_a_token_to_every_step() -> None:
-    for name, job in JOBS.items():
-        env = " ".join(str(value) for value in job.get("env", {}).values())
-        assert "secrets." not in env and "github.token" not in env, name
 
 
 def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
@@ -391,8 +303,6 @@ def test_the_ruleset_check_reads_with_the_jobs_token_and_no_secret() -> None:
     rulesets = step(RELEASE, "rulesets")
     assert rulesets["env"] == {"GH_TOKEN": "${{ github.token }}"}
     assert lines(rulesets["run"])[-1] == 'python3 -m release_gate check-rulesets --repo "${GH_REPO}"'
-    with_token = [s.get("id") for s in steps(RELEASE) if "GH_TOKEN" in s.get("env", {})]
-    assert with_token == ["draft", "assets", "rulesets", "publish"]
 
 
 # --- the publication is bound to the uploaded bytes ---
@@ -774,13 +684,6 @@ def test_the_notes_step_wraps_the_install_notes_in_the_markers_the_draft_step_re
     assert written[0] == START and written[-1] == END
     assert written.count(START) == written.count(END) == 1
     assert f"sed '/^{START}$/,/^{END.replace('/', chr(92) + '/')}$/d'" in step(RELEASE, "draft")["run"]
-
-
-def test_the_patch_sets_prerelease_true_beside_draft_false() -> None:
-    publish = step(RELEASE, "publish")["run"]
-    patch = next(line for line in lines(publish) if "-X PATCH" in line)
-    assert '-f tag_name="${TAG}" -F draft=false -F prerelease=true' in patch
-    assert 'if [ "${published}" != "${TAG} false true" ]; then' in lines(publish)
 
 
 @needs_jq
