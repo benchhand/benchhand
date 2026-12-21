@@ -44,6 +44,7 @@ from benchhand_core.tools.record_read import record_read_body
 from benchhand_core.tools.record_validate import record_validate_body
 from benchhand_core.tools.record_write_decision import record_write_decision_body
 from benchhand_core.tools.result_retrieve import result_retrieve_body
+from benchhand_core.tools.version_parts import version_parts_body
 from benchhand_core.tools.version_seal import version_seal_body
 from benchhand_core.tools.version_verify import version_verify_body
 
@@ -175,6 +176,10 @@ _version_verify = built_factory(version_verify_body)
 """Spec 003's ``version.verify`` body. It reads the project root from each call."""
 
 
+_version_parts = built_factory(version_parts_body)
+"""Spec 003's ``version.parts`` body. It reads the project root from each call."""
+
+
 def _version_seal(inputs: RunInputs) -> ToolBody:
     """Spec 003's ``version.seal`` body. A seal over the long-call threshold, or with a key, runs as a job of the
     run's job service."""
@@ -228,7 +233,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "rules.compile": _rules_compile,
         "sdk.describe": _sdk_describe,
         "selection.assess": _not_built("selection.assess"),  # STUB(bhn-299p8)
-        "version.parts": _placeholder("version.parts"),  # STUB(bhn-90es)
+        "version.parts": _version_parts,
         "version.seal": _version_seal,
         "version.verify": _version_verify,
     }

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The ``version.seal`` tool through the shipped registry, wiring and spec 011's chain (spec
+"""The ``version.seal`` and ``version.parts`` tools through the shipped registry, wiring and spec 011's chain (spec
 003, FR-050 to FR-053, FR-060; beads bhn-mol-9jv.4 and bhn-90es; task-review T4).
 
 Each call runs ``build_chain`` over the shipped wiring with a stage check that follows the shipped flow, so a seal
@@ -27,6 +27,7 @@ import pytest
 from benchhand_contracts import violations
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.jobs.job_schema import JobStatus
+from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.jobs import Delivered, JobService, JobSpec, JobStart, Started, job_result
 from benchhand_core.middleware import (
@@ -40,24 +41,29 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.storage.bundles import bundles_naming
+from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
-from benchhand_core.tools import version_seal
+from benchhand_core.storage.objects import FilesystemObjectStore
+from benchhand_core.tools import version_parts, version_seal
 from job_support import EMPTY_RESULT, wait_until
 from middleware.test_audit_step import entries_in
 from middleware.test_policy_step import STAND_IN_CODE, ShippedFlowStandIn
 from recheck_support import FLAGS_FILE
 from referencing import Registry
 from referencing.jsonschema import DRAFT202012
+from storage.test_parts import seal_version
 from storage.test_seal import PART, _build, _product
-from storage.test_version_verify_tool import _RunInputs
+from storage.test_version_verify_tool import _RunInputs, write_product
 
 from api.chain_jobs import completion_entry, start_job
 
 SEAL = "version.seal"
+PARTS = "version.parts"
 CONTRACTS = files("benchhand_contracts")
 OUTPUTS = {
     name: json.loads((CONTRACTS / f"tools/{name}.output.schema.json").read_text(encoding="utf-8"))
-    for name in (SEAL,)
+    for name in (SEAL, PARTS)
 }
 """The bundled output (envelope) schema of each tool: the contract every result it sends meets."""
 OUTPUT_REGISTRY = Registry().with_resources(
@@ -450,3 +456,159 @@ def test_the_seal_audit_log_holds_one_record_for_the_success_and_one_for_each_re
     assert [entry["provenance"] for entry in entries] == [
         stamp(shown.to_wire()) for shown in (sealed, nothing_left, out_of_stage)
     ]
+
+
+# --- version.parts ------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def versioned(tmp_path: Path) -> ProjectLayout:
+    """A project with its product record and the version v4, sealed with its claim."""
+    root = tmp_path / "project"
+    (root / "design").mkdir(parents=True)
+    layout = ProjectLayout(root.resolve())
+    write_product(layout)
+    seal_version(layout, FilesystemObjectStore(layout, bundles_naming(layout)))
+    write_label_claim(layout, "v4")
+    return layout
+
+
+@pytest.fixture
+def parts_runs(monkeypatch: pytest.MonkeyPatch) -> list[object]:
+    """Each run of the parts service by the tool body."""
+    runs: list[object] = []
+    real = version_parts.read_version_parts
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        runs.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(version_parts, "read_version_parts", counted)
+    return runs
+
+
+def test_the_registry_holds_version_parts_as_a_read_only_sync_tool(versioned: ProjectLayout) -> None:
+    registry, _chain = build_chain(
+        _RunInputs(versioned.root), defined_flags=defined_flags(FLAGS_FILE), enabled_flags=()
+    )
+
+    descriptor = registry.view(Surface.mcp)[PARTS].model_dump(mode="json", exclude_none=True)
+
+    assert {key: descriptor[key] for key in ("access", "stage_gate_class", "execution_mode")} == {
+        "access": "read",
+        "stage_gate_class": "none",
+        "execution_mode": "sync",
+    }
+    assert "idempotency_key" not in descriptor
+    assert descriptor["annotations"] == {
+        "read_only": True,
+        "destructive": False,
+        "idempotent": True,
+        "open_world": False,
+    }
+
+
+def test_a_parts_call_conforms_and_its_stamp_lists_every_file_read_with_its_sha256(
+    versioned: ProjectLayout,
+) -> None:
+    root = versioned.root
+    folder = root / ".benchhand/sealed/versions/v4"
+    claim = next(versioned.sealed(BundleKind.versions).glob("v4.*.claim.json"))
+    read = [root / "design/product.yaml", claim, *(path for path in folder.rglob("*") if path.is_file())]
+
+    shown = call(root, PARTS)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.ok
+    assert wire["payload"]["version"] == "v4"
+    assert [part["pn"] for part in wire["payload"]["parts"]] == ["LMP-0001"]
+    assert stamped_inputs(wire) == {
+        path.relative_to(root).as_posix(): sha(path.read_bytes()) for path in read
+    }
+    assert stamp(wire)["providers"] == []
+    conforms(PARTS, wire)
+    [entry] = audit(root)
+    assert (entry["tool"], entry["status"], entry["provenance"]) == (PARTS, "ok", stamp(wire))
+
+
+def test_a_collided_latest_parts_label_is_refused_with_a_next_action(versioned: ProjectLayout) -> None:
+    other = {"version": "v4", "manifest_sha256": "c" * 64, "build_digest": "b" * 64}
+    (versioned.sealed(BundleKind.versions) / f"v4.{'c' * 12}.claim.json").write_text(json.dumps(other))
+
+    shown = call(versioned.root, PARTS)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.refused
+    assert (wire["findings"][0]["code"], wire["findings"][0]["subject"]) == ("version.label_collision", "v4")
+    assert wire["reason"]
+    assert [action["tool"] for action in wire["next_actions"]] == [PARTS]
+    assert "payload" not in wire
+    assert stamp(wire)["providers"] == []
+    conforms(PARTS, wire)
+
+
+def test_an_unknown_pn_is_an_error_with_its_parts_finding_first(versioned: ProjectLayout) -> None:
+    shown = call(versioned.root, PARTS, json.dumps({"pn": "LMP-0009"}).encode())
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert (wire["findings"][0]["code"], wire["findings"][0]["subject"]) == ("version.part_unknown", "v4")
+    assert wire["findings"][0]["action"]
+    assert "payload" not in wire
+    assert stamp(wire)["providers"] == []
+    conforms(PARTS, wire)
+
+
+def test_parts_arguments_over_one_mib_are_refused_before_validation_and_the_body_never_runs(
+    versioned: ProjectLayout, parts_runs: list[object]
+) -> None:
+    raw = json.dumps({"pn": "P" * (1 << 20)}).encode()
+
+    shown = call(versioned.root, PARTS, raw)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert "chain.validation.arguments_too_large" in [finding["code"] for finding in wire["findings"]]
+    assert parts_runs == []
+    assert_no_provider_and_no_arguments(wire)
+
+
+def test_a_parts_read_that_storage_fails_is_an_error_envelope_never_a_raise(tmp_path: Path) -> None:
+    root = tmp_path / "project"
+    (root / "design").mkdir(parents=True)
+    layout = ProjectLayout(root.resolve())
+    write_product(layout)
+    (root / ".benchhand/sealed").mkdir(parents=True)
+    (root / ".benchhand/sealed/versions").write_text("not a folder")
+
+    shown = call(layout.root, PARTS)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.error
+    assert [(f["code"], f["message"]) for f in wire["findings"]] == [
+        (
+            "version.read_failed",
+            "A file of the sealed versions couldn't be read (ENOTDIR), so their parts can't be listed.",
+        )
+    ]
+    assert stamp(wire)["providers"] == []
+    conforms(PARTS, wire)
+
+
+def test_the_parts_audit_log_holds_one_record_for_the_call_and_one_for_each_refusal(
+    versioned: ProjectLayout,
+) -> None:
+    read = call(versioned.root, PARTS)
+    unknown = call(versioned.root, PARTS, json.dumps({"pn": "LMP-0009"}).encode())
+    invalid = call(versioned.root, PARTS, json.dumps({"version": "../v1"}).encode())
+
+    entries = audit(versioned.root)
+    assert [(entry["tool"], entry["status"]) for entry in entries] == [
+        (PARTS, "ok"),
+        (PARTS, "error"),
+        (PARTS, "error"),
+    ]
+    assert [entry["provenance"] for entry in entries] == [
+        stamp(shown.to_wire()) for shown in (read, unknown, invalid)
+    ]
+    assert_no_provider_and_no_arguments(invalid.to_wire())

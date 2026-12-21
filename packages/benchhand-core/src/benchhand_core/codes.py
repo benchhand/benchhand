@@ -331,6 +331,7 @@ _OWN: Mapping[str, str] = {
     "version.part_unknown": "a sealed version has no part of the name asked for",
     "version.record_changed": "the record changed since the inputs of a build were recorded",
     "version.job_unavailable": "a seal that runs only as a job was called where no job service runs",
+    "version.read_failed": "a file of the sealed versions couldn't be read, so their parts weren't listed",
     "version.recovered": "a seal completed the steps an interrupted seal left (info)",
     "version.seal_incomplete": "a seal didn't finish: its version stands with steps left, or its staged build is gone",
     "version.symlink": "a bundle holds a link, which is never followed",

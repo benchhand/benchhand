@@ -203,36 +203,9 @@ def _context(tmp_path: Path, surface: Surface) -> CallContext:
     )
 
 
-@pytest.mark.parametrize("surface", list(Surface))
-def test_version_parts_is_listed_on_no_surface_with_every_flag_on(surface: Surface) -> None:
-    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    listed = registry.view(surface)
-    assert "version.parts" not in listed
-    assert listed  # the view isn't empty: the placeholder alone is left out
-
-
 def test_a_built_tool_is_still_listed_beside_the_placeholder() -> None:
     registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
     assert {"config.get", "flow.migrate"} <= set(registry.view(Surface.cli))
-
-
-@pytest.mark.parametrize("surface", list(Surface))
-def test_a_call_to_version_parts_is_refused_as_an_unknown_tool_and_returns_no_payload(
-    surface: Surface, tmp_path: Path
-) -> None:
-    _registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    result = chain.call("version.parts", b"{}", _context(tmp_path, surface))
-    assert result.status == EnvelopeStatus.error
-    assert result.payload is None
-    assert result.findings[0].code == codes.DISPATCH_UNKNOWN_TOOL
-    assert "tool.not_built" not in [finding.code for finding in result.findings]
-
-
-def test_the_placeholder_still_satisfies_the_body_check_of_the_shipped_registry() -> None:
-    assert "version.parts" in SHIPPED_TOOLS
-    assert isinstance(wiring.BODIES["version.parts"](Inputs()), PlaceholderBody)
-    registry, _chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=())
-    assert registry.schemas("version.parts").input.id  # the generated descriptor's schemas stay loaded
 
 
 @pytest.mark.parametrize("surface", list(Surface))
