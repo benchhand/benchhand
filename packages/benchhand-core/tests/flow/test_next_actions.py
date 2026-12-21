@@ -35,6 +35,7 @@ from benchhand_core.flow.next_actions import stage_findings, stage_line, unappro
 from benchhand_core.flow.transition import FlowResult, next_actions_for, transition
 from record.evidence.conftest import build
 
+from .test_escalation_regressions import _rerun
 from .test_gate_input_rehash import CAD, _rewrite_result
 from .test_transition import (
     APPROVAL,
@@ -285,6 +286,16 @@ def _release_held(root: Path, flow: LoadedFlow, _: pytest.MonkeyPatch) -> tuple[
     return flow, NoLateFacts()
 
 
+def _open_failing_finding(
+    root: Path, flow: LoadedFlow, _: pytest.MonkeyPatch
+) -> tuple[LoadedFlow, FactReader]:
+    """At intent, v1 sealed with the route check, whose run gives one open finding that fails (FR-070): the owner
+    is asked about it in chat, after the step intent leaves by."""
+    _at(root, "intent")
+    _rerun(root, "v1")
+    return flow, NoLateFacts()
+
+
 _SPECIFY_ON_V1: Call = ("flow.transition", {"to": "specify", "version": "v1"}, True)
 _HUMAN_STEP: Call = ("flow.transition", {"to": "parts", "version": "v1"}, True)
 _DETAIL_PROVISIONAL: Call = ("flow.transition", {"to": "detail", "version": "v1"}, False)
@@ -292,6 +303,10 @@ _DETAIL_PROVISIONAL: Call = ("flow.transition", {"to": "detail", "version": "v1"
 CASES: dict[str, _Case] = {
     "refused past a missing step": _Case(_refused_past_a_missing_step, "v1", [_SPECIFY_ON_V1]),
     "refused without an approval": _Case(_refused_without_an_approval, "v1", [_SPECIFY_ON_V1]),
+    # The step first, then the owner's question about the open failing finding, which needs the user (FR-070).
+    "an open failing finding": _Case(
+        _open_failing_finding, "v1", [_SPECIFY_ON_V1, ("flow.guide", None, True)]
+    ),
     "a hand-edited stage": _Case(_hand_edited, "v1", [("flow.guide", None, True)]),
     "a guard that fails": _Case(_guard_fails, None, []),
     "a passing full check": _Case(_full_passed, "v1", [_HUMAN_STEP, _DETAIL_PROVISIONAL]),
@@ -383,6 +398,7 @@ def _replay(
 
 
 _SHA_INTENT = "1ba065db8063813ea33d1dcffc40c948b010d2a131b03eb0f24ce03a9fe64dfa"
+_SHA_FINDING = "fdd9e6cf8aa304adade061be632e75ae91819e07d8168457305889995b871e8f"
 _SHA_LAYOUT = "56b44d9b1151cd49811d4f0e47dd2a8dc8f358e469b36b8ed8504449971156dc"
 _APPROVE = {"approval": APPROVAL}
 _VOID = {"decision": "void", "approval": APPROVAL}
@@ -415,6 +431,19 @@ REFUSALS = [
             {"to": "concept", "version": "v1"},
             [],
             [("flow.transition", {"to": "specify", "version": "v1"}, True)],
+        ),
+    ),
+    # An open failing finding adds the owner's question after the refusal's own action, bound to no gate (FR-070).
+    _row(
+        "open failing finding, missing approval",
+        _Refusal(
+            "an open failing finding",
+            {"to": "specify", "version": "v1"},
+            ["decision.approval_missing"],
+            [
+                ("flow.transition", {"to": "specify", "version": "v1", "listing_sha256": _SHA_FINDING}, True),
+                ("flow.guide", None, True),
+            ],
         ),
     ),
     # A missing approval, and an approval that names no gate view or a stale one: the fresh view.
@@ -753,6 +782,22 @@ def test_the_edgeless_release_gate_whose_pending_void_the_engine_cant_record_ask
     assert "The hold ends once a VOID of DR-011 is on the record" in actions[0].reason
     assert actions[1].reason == _REPAIR
     _valid(actions)
+
+
+def test_an_open_failing_finding_asks_the_owner_in_chat_after_the_step(
+    lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    actions = _actions("an open failing finding", lamp_arm, intent_flow, monkeypatch)[2]
+    refused = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
+
+    assert actions[0].reason == "Take the next step: intent to specify through gate intent."
+    assert actions[1].reason.startswith(
+        "Ask the owner in chat about finding route_open (route.consistency) of "
+    )
+    assert actions[1].reason.endswith(
+        " on v1: it is open and reads fail. Its route doesn't take it further without the owner."
+    )
+    assert refused.next_actions[-1] == actions[1]
 
 
 # --- the engine's findings (FR-041) ------------------------------------------------------------------------------

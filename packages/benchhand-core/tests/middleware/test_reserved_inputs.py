@@ -76,6 +76,29 @@ def test_a_reserved_file_that_is_absent_raises_the_open_s_own_error_and_a_path_o
     assert len(report.refusals) == 1
 
 
+def test_a_file_of_a_reserved_name_under_another_package_folder_is_refused_unopened(tmp_path: Path) -> None:
+    first, second = tmp_path / "A", tmp_path / "B"
+    first.mkdir()
+    second.mkdir()
+    (second / "table.yaml").write_bytes(b"not reserved\n")
+    context = CallContext(
+        project_root=None,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        package_roots=(first.resolve(), second.resolve()),
+    )
+    report = ToolReport(context)
+    report.reserve_input(first / "table.yaml")  # missing, and its name is the name of B's file
+
+    with pytest.raises(InputNotReserved) as refused:
+        report.open_reserved(second / "table.yaml")
+
+    assert refused.value.path == "table.yaml"
+    assert report.inputs == [], "the file B holds was neither opened nor stamped"
+
+
 def test_the_reserved_paths_survive_a_copy_of_the_report(project: Path) -> None:
     report = report_of(project)
     report.reserve_input("reported.txt")
