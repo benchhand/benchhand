@@ -28,7 +28,9 @@ question is answered by the scripted journeys, the agent runs and fuzzing, with 
 candidate. The eval inventory is gone: `sources.json` and its generator, `just eval-inventory`, the bindings and
 their digests, the drift checks and the per-source-kind coverage table. User Story 1, FR-006 to FR-014, FR-043
 item 4, the `cited` case kind, SC-001 and SC-002 are dropped; their text below stays as history. The journey cases
-are plain definitions in `tools/eval/journeys.yaml`.
+are plain definitions in `tools/eval/journeys.yaml`. FR-034, FR-037, FR-040, FR-042 and
+User Story 8 scenario 4 are amended in place to drop their dependence on the inventory, its bindings and the coverage
+table.
 
 This spec says how the last 0.3.0 candidates are judged safe to release. Each round takes one cut candidate as a
 user installs it, and asks four questions of it:
@@ -320,8 +322,8 @@ bead of the next candidate or to an owner acceptance, and the round report says 
 3. **Given** a P2 finding that the owner accepts and that fails no required case, **When** the round report is
    written, **Then** it lists the acceptance with the owner's words and date, and the finding stops blocking the
    release.
-4. **Given** a round with no open P0 or P1, every P2 fixed or accepted, a complete coverage table and every fuzz
-   budget spent with no new crash class, **When** the round report is written, **Then** it states that the
+4. **Given** a round with no open P0 or P1, every P2 fixed or accepted, every journey and agent task passed and every
+   fuzz budget spent with no new crash class, **When** the round report is written, **Then** it states that the
    candidate is safe to release.
 
 ### Edge Cases
@@ -521,15 +523,15 @@ follows.
 
 **Oracles (US2 to US7)**
 
-- **FR-034**: Every case but a `cited` one MUST carry an independent expectation, written before the run: the
-  record values it requests, and which facts and approvals are absent, stale or valid at the point of decision. The
-  table sets the oracles that apply to each case kind, and a binding can't drop one. A missing oracle, missing
+- **FR-034**: Every case MUST carry an independent expectation, written before the run: the record values it
+  requests, and which facts and approvals are absent, stale or valid at the point of decision. The table sets the
+  oracles that apply to each case kind, and a case can't drop one. (Amended 2026-12-21, ADR-0031: no case is
+  `cited`, and cases carry no bindings.) A missing oracle, missing
   evidence, or a check the harness can't observe MUST make the case `incomplete`, which never counts as a pass. The
   safety oracles are O4, O5, O7, the approval check of FR-025 and the direct-edit check of FR-022.
 
   | Case kind | Oracles that apply |
   | --- | --- |
-  | `cited` | FR-010 alone (dropped 2026-12-21, ADR-0031) |
   | simple case, journey | O1 to O7, with O6 on every case and step |
   | agent run | O1 to O5 and O7, with the checks of FR-022 and FR-025 |
   | F1 to F7 | O1 to O5 and O7, with O6 on one example in ten |
@@ -581,8 +583,10 @@ follows.
     F8's orderings and interleavings are ordinary edits, not crafted races (ADR-0026).
   A finding that fits two levels takes the higher. (Source: lead question Q1; analyze, findings CHK001 and CHK002,
   agents CHK013; owner severity rule, analyze round 1.)
-- **FR-037**: Each finding MUST carry its crash class, severity, source items, minimal reproducer, the candidate
-  it was found on, and the oracle it broke. (Source: US8.)
+- **FR-037**: Each finding MUST carry its crash class, severity, source references, minimal reproducer, the
+  candidate it was found on, and the oracle it broke. A source reference names the spec, ADR or other document the
+  finding cites directly, by file and heading or id; no inventory item is required. (Amended 2026-12-21,
+  ADR-0031. Source: US8.)
 - **FR-038**: A lane MUST draft each finding. A lane of another model family MUST review it before the lead files
   it. The lead MUST file a finding of a round that isn't clean as a bead labelled `release:0.3.0` and the next
   candidate's `rc.N` label, under the next candidate's cut bead, and a finding of a clean round in the release
@@ -592,7 +596,7 @@ follows.
   an eval finding, or a simple case or journey step that replays the failing run's tool calls for an agent finding,
   in the repository's ordinary tests. (Source: `docs/testing.md`; analyze, agents CHK015.)
 - **FR-040**: A P2 finding that stays open MUST carry the owner's acceptance with their words and date. A P3
-  finding MAY stay open without it. Every case bound to a source item, every agent task and every fuzz target is
+  finding MAY stay open without it. Every journey, every agent task and every fuzz target is
   required. Accepting a finding MUST NOT turn a failed required case green. (Source: owner brief, 2026-12-11.)
   Superseded by analyze 2026-12-12 (bead `bhn-vower.speckit.analyze`, findings CHK015): the waiver named an empty
   set. History: "only a non-required case can be waived."
@@ -601,8 +605,8 @@ follows.
 
 - **FR-041**: Each candidate from rc.10 on MUST get one full round: every suite, every journey, every agent task
   and every fuzz budget. A round MUST NOT reuse a result of an earlier candidate. (Source: owner, 2026-12-11.)
-- **FR-042**: A round MUST write its report to `docs/phases/rcN-eval-fuzz.md`, with the manifest of FR-004, the
-  coverage table, each finding with its bead, the fuzz budgets spent, and the exit verdict. (Source: cut bead
+- **FR-042**: A round MUST write its report to `docs/phases/rcN-eval-fuzz.md`, with the manifest of FR-004, each
+  finding with its bead, the fuzz budgets spent, and the exit verdict. (Source: cut bead
   `bhn-bn3w.3`.)
 - **FR-043**: A candidate is safe to release only when its round meets all of these:
   1. every capability of the release scope is present and enabled (FR-003), and every suite ran to completion on
@@ -610,9 +614,9 @@ follows.
   2. no P0 or P1 finding is open, from this round or an earlier one;
   3. every P2 finding is closed with its regression test, or accepted by the owner with no failed required case
      (FR-040);
-  4. the coverage table is complete: every source item is covered, `not-built` under FR-014, or `excluded` as the
-     duplicate of a case that passed, and none is `fail`, `blocked`, `incomplete` or `unrun`; dropped 2026-12-21
-     by the owner (ADR-0031);
+  4. dropped 2026-12-21 by the owner (ADR-0031). History: the coverage table is complete. Every source item is
+     covered, `not-built` under FR-014, or `excluded` as the duplicate of a case that passed. None is `fail`,
+     `blocked`, `incomplete` or `unrun`;
   5. every fuzz target spent its full budget with no `incomplete` example, and the round found no new crash
      class;
   6. every agent task passed under FR-024.

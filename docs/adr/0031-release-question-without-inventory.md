@@ -6,7 +6,7 @@ Status: accepted 2026-12-21, owner-decided. Source: the owner's order of 2026-12
 
 Spec 017 asks four questions of each release candidate. The first, "does every promised behaviour hold?", was answered by an eval inventory: a generated `tools/eval/inventory/sources.json` with one source item for each user story, acceptance scenario, edge case, FR and SC of specs 001 to 016, the design plan's verification bullets, the issue register and the prototype's skill tests. Each item had a hand-written binding under `tools/eval/inventory/bindings/`, 2,565 of them, carrying the SHA-256 of the item's text. `just eval-inventory --check` failed on an unbound item, an orphan binding or a changed digest, and the round report was to carry a coverage table per spec and per source kind (FR-006 to FR-014, FR-043 item 4).
 
-No finding of rc.1 to rc.4 came from the inventory. Its digests did cost a re-bind in eight product PRs whose spec wording changed, and its tests took 38 s of every pull request's run. The findings came from the fuzz targets and the end-to-end agent runs, and they were filed as beads of the next candidate.
+No finding of rc.1 to rc.4 came from the inventory. Its digests did cost a re-bind in eight product PRs whose spec wording changed, and its tests added about 38 s to the heavy-tier runs (merge groups, nightly and release candidates). The product fixes that Git history ties to a mechanism came from the fuzz targets and the end-to-end agent runs (for example #542, #647, #818 and c220950e5). No rc.1 to rc.4 round report exists, and the ledger holds no spec 017 round findings, so the findings-to-beads loop (FR-038) is the owner's decision here, not a loop with a record behind it.
 
 ## Decision
 

@@ -274,7 +274,6 @@
   ref: US7
   surface: mcp
   outcome: The test project's assembly forms are covered for a future migrate
-  test: packages/benchhand-core/tests/record/test_migrate_sub_builds.py::test_the_test_project_of_46_steps_converts_and_its_assembly_validates_clean
 - id: S006-US8
   file: specs/006-assembly-structure/spec.md
   ref: US8
