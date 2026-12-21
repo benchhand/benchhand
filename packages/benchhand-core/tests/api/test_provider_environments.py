@@ -347,6 +347,37 @@ def test_reuse_refuses_a_marker_that_is_a_fifo_without_waiting_on_it(tmp_path: P
     assert refusals(key, cache) == ["the marker isn't a regular file"]
 
 
+def test_reuse_refuses_a_marker_that_is_a_socket(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    key = key_of(lock_text(WHEEL_A))
+    cache = tmp_path / "cache"
+    folder = make_environment(env_path(cache, key), key)
+    (folder / MARKER_FILE).unlink()
+    monkeypatch.chdir(folder)  # a socket path is short, so bind by its relative name
+    with socket.socket(socket.AF_UNIX) as listener:
+        listener.bind(MARKER_FILE)
+
+        assert refusals(key, cache) == ["the marker isn't a regular file"]
+
+
+@pytest.mark.parametrize("code", [errno.EMLINK, errno.EISDIR])
+def test_reuse_refuses_a_marker_whose_open_fails_as_a_non_regular_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    key = key_of(lock_text(WHEEL_A))
+    cache = tmp_path / "cache"
+    make_environment(env_path(cache, key), key)
+    real_open = os.open
+
+    def failing_open(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if Path(path).name == MARKER_FILE:
+            raise OSError(code, os.strerror(code))
+        return real_open(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", failing_open)
+
+    assert refusals(key, cache) == ["the marker isn't a regular file"]
+
+
 def test_reuse_refuses_a_marker_past_its_cap_unread(tmp_path: Path) -> None:
     key = key_of(lock_text(WHEEL_A))
     cache = tmp_path / "cache"
