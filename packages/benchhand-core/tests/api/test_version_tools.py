@@ -377,7 +377,7 @@ def test_the_seal_stamp_lists_every_file_the_seal_read_with_the_sha256_of_its_by
     assert stamp(wire)["providers"] == []
 
 
-def test_the_seal_stamp_names_the_build_json_of_the_other_staged_build_whose_check_it_lists_as_not_carried(
+def test_the_seal_stamp_names_the_build_json_of_each_staged_build_it_listed_by_its_raw_bytes(
     project: ProjectLayout,
 ) -> None:
     _build(project, "job-2", minute=1)  # the later build, which the seal seals; job-1 is listed and removed
