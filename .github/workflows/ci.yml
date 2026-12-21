@@ -593,16 +593,20 @@ jobs:
         run: just reuse
       # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL
       # but can't recompute its hash, so a bump PR fails here until `just pins-refresh` rewrites it. A pull request
-      # checks the pins that differ from its base; the other runs check all of them, so an upstream that changed a
-      # file under its URL shows up. It needs the network, so `just check` leaves it out.
+      # checks the pins that differ from its base, and a merge group those that differ from its base commit
+      # (`--since`, which diffs each pin's entry at that ref); the nightly and on-demand runs check all of them, so an
+      # upstream that changed a file under its URL shows up. It needs the network, so `just check` leaves it out.
       - name: Pinned downloads against their sha256
         env:
           BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.merge_group.base_sha }}
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$EVENT" = pull_request ]; then
             git fetch -q origin "$BASE_REF"
             just pins-check FETCH_HEAD
+          elif [ "$EVENT" = merge_group ]; then
+            just pins-check "$BASE_SHA"
           else
             just pins-check
           fi
