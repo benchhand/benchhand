@@ -11,12 +11,35 @@ import argparse
 import tempfile
 from pathlib import Path
 
+from .chain import chain_steps
 from .run import Run, Step, run
 
 
 def render_step(step: Step) -> str:
     mark = "ok" if step.expected else "UNEXPECTED"
     return f"{step.name}: {mark} in {step.seconds:.3f} s: {step.outcome}"
+
+
+def render_call(result: Run) -> list[str]:
+    """One line per call through the chain: the tool, status, verdict and finding codes, never a value."""
+    return [
+        f"{call.step}: {call.tool} status {call.status}, verdict {call.verdict}, "
+        f"findings {', '.join(call.finding_codes) or 'none'}, valid {call.valid}"
+        f"{f', job {call.job_id}' if call.job_id else ''}"
+        for call in result.calls
+    ]
+
+
+def resolve_record(record: Path, *, through_chain: bool, convert: bool) -> tuple[Path, bool]:
+    """The record folder and whether to convert it. With `--through-chain`, a project folder that holds a prototype
+    `hw/` and no `product.yaml` of its own is read as that prototype record, and converted."""
+    if (
+        through_chain
+        and (record / "hw" / "product.yaml").is_file()
+        and not (record / "product.yaml").is_file()
+    ):
+        return record / "hw", True
+    return record, convert
 
 
 def summary(result: Run) -> str:
@@ -29,6 +52,10 @@ def summary(result: Run) -> str:
     if result.conversion_refused:
         lines.append(f"the record was converted under a migrate refusal: {result.conversion_refused}")
     lines.append("the staged build was written by the staged-build writer, not by a kernel")
+    if result.calls:
+        lines.append(
+            "the seal calls after the shipped-stage-check call ran under a stand-in stage check (bhn-ibwg)"
+        )
     return "\n".join(lines)
 
 
@@ -45,14 +72,25 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="convert a prototype hw/ record with migrate's dry-run changes, even under a migrate refusal",
     )
+    parser.add_argument(
+        "--through-chain",
+        action="store_true",
+        help="after the setup, call version.parts and version.seal through the chain, the seal in the call and as a job",
+    )
     arguments = parser.parse_args(argv)
+    record, convert = resolve_record(
+        arguments.record_copy, through_chain=arguments.through_chain, convert=arguments.convert_prototype
+    )
     work = arguments.work or Path(tempfile.mkdtemp(prefix="storage-run-")) / "work"
     print(f"work folder: {work}")
     result = run(
-        arguments.record_copy,
+        record,
         work,
-        convert_record=arguments.convert_prototype,
+        convert_record=convert,
         report=lambda step: print(render_step(step), flush=True),
+        steps=chain_steps() if arguments.through_chain else None,
     )
+    for line in render_call(result):
+        print(line)
     print(summary(result))
     return 1 if result.stopped_at else 0
