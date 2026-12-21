@@ -36,6 +36,7 @@ from record.evidence.conftest import build_legacy, host_seal, seal
 from record.selection.test_confirm import confirm, publish
 from record.selection.test_confirm import ready as ready  # noqa: F401 - the fixture
 
+from .test_sealed_upgrade_approval import EXPECTED_FINDINGS, _built_as_prototype
 from .test_transition import (
     POLICY_FILE,
     PRODUCT,
@@ -284,6 +285,29 @@ def test_a_prototype_version_that_holds_no_copy_of_a_cited_file_is_refused_until
         "a new version, sealed with the file"
     )
     assert _project(lamp_arm) == before
+
+
+# The refusal of an approval whose version's snapshot doesn't upgrade (`transition._NOT_UPGRADED`).
+NOT_UPGRADED = (
+    "an approval needs the evidence digest of a built version, and the record snapshot of the version the call "
+    "names doesn't upgrade to the current record version, so it forms none; the findings after this one name "
+    "each upgrade gap"
+)
+
+
+def test_an_approval_on_a_prototype_sealed_version_is_refused_naming_the_gap(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    _built_as_prototype(lamp_arm)
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == EXPECTED_FINDINGS
+    assert result.findings[0].message == NOT_UPGRADED
+    assert _project(lamp_arm) == before
+    assert _stage_of(lamp_arm) == "intent"
 
 
 def test_a_cited_file_is_judged_by_the_bytes_the_scope_read(lamp_arm: Path) -> None:

@@ -22,11 +22,10 @@ Every command takes `--limit NAME=VALUE` (see [Limits](#limits)). Each command t
 | `debug call TOOL [JSON]` | Calls a tool through the same chain as an MCP call, with surface `debug`. | none, a runner | 3 | Built for tools that finish in one call; the wait for a job is not. |
 | `config list`, `config get`, `config set` | Shows and writes the [limits](#limits) in `benchhand.toml`. | `admin` | 3 | Built. |
 | `version` | Prints the installed benchhand version. | none | 3 | Built. |
-| `record migrate` | Dry run of migrating a prototype record to record version 3. Experimental, behind the `record-migration` flag, off by default. It writes nothing, and refuses `--apply`, `--resume` and `--undo` with `migrate.deprecated`. | none | 3 | Built. |
 | `<provider> <name>` | Each `[cli]` entry of a provider manifest, mounted under the provider's name. A provider named like a core command isn't mounted. | by the entry | 4 | Not built. |
 | `inspect`, `measure`, `parts list`, `parts show`, `diff`, `view`, `docs`, `standards search`, `standards show`, `docset list`, `docset show`, `docset unknowns`, `docset preview` | One read-only subcommand for each read-only tool, generated from the tool's descriptor and contracts. Each appears when its tool is registered. | `read` | 3 | Each arrives with its tool. |
 
-No command moves the flow or writes a gate decision, except `debug call`, which goes through the server's tools. Only `policy set`, `record migrate` and `debug call` may write under the record folder. `setup` writes only the main line, `rules compile` only the bundle of each list it compiles, and `config set` only a `benchhand.toml`.
+No command moves the flow or writes a gate decision, except `debug call`, which goes through the server's tools. Only `policy set` and `debug call` may write under the record folder. `setup` writes only the main line, `rules compile` only the bundle of each list it compiles, and `config set` only a `benchhand.toml`.
 
 `doctor`, `setup`, `policy get`, `policy set`, `rules compile`, `debug call`, the `config` commands and the read-only subcommands offer `--json`.
 
@@ -65,7 +64,7 @@ The CLI keeps no list of finding codes. The producer of an infrastructure failur
 
 Two exits are not envelopes. A usage error, such as an unknown option or a malformed `--limit`, exits 2 before any call. An edge failure before dispatch, such as a tool registry that can't be read, exits 2 too.
 
-`record migrate` and a command run outside a project print plain text, not an envelope, and exit 1 on a refusal. That 1 is the table's 1.
+A command run outside a project prints plain text, not an envelope, and exits 1 on a refusal. That 1 is the table's 1.
 
 ## Output
 

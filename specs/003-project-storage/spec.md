@@ -363,6 +363,7 @@ seal the same label, merge them, and validate.
   `--resume` and `--undo` MUST refuse with a finding and write nothing. A future migrate apply copies `hw/` to
   `design/` and leaves `hw/` untouched; nothing is built for it now. (Source: ADR-0023 Consequences; bead
   `bhn-aef`; owner answer 003-Q4.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* The `record-migration` flag and `benchhand record migrate` are removed: the command is gone from the CLI and the shipped flags, and nothing reads the prototype's `hw/` for a user any more, so the flag-on read of a prototype record above is no longer offered. The migrate code (`benchhand_core.record.migrate`) is kept importable and unexposed, for a later use. The owner: "delete the command, but keep its code without exposing it to users as we may want to use it in the future"; "we don't have any prototypes".
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
   `objects/sha256/` (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
@@ -378,6 +379,7 @@ seal the same label, merge them, and validate.
 - **FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or
   rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10;
   `docs/contract/record-migration.md:89`.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. `version.parts` refuses a version under `.benchhand/sealed/` whose sealed `record/product.yaml` is at record_version 1 or 2 with `evidence.prototype_sealed`, and no digest forms over one in `evidence.assess`, `evidence.digest` or the evidence anchor of `record.validate`. A manifest that lists no snapshot still reads. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.
 
 **Sealed bundles**
 
@@ -946,6 +948,8 @@ seal the same label, merge them, and validate.
   files, a supplier STEP included.
 - **SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written
   into a sealed folder afterwards stales 0 versions.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a planted file for each kind of junk rule (name, folder, glob, whatever the set distinguishes), and, written into one sealed fixture afterwards, both post-seal junk paths: a loose junk file the manifest doesn't list (skipped) and an ordinary file under a junk folder (pruned with the folder). Each stales 0 versions. The full listing of the set's patterns is checked once statically against the shipped rule file. Each pattern isn't planted on its own.
 - **SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
   logs are lost, and the next call of an operation that doesn't need the job journal succeeds.
