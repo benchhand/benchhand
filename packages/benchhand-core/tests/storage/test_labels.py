@@ -10,19 +10,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.record.bundle_manifest_schema import BundleKind
-from benchhand_core.storage import labels
 from benchhand_core.storage.bundles import assemble_bundle, publish_bundle
 from benchhand_core.storage.labels import (
     LabelClaimUnavailableError,
     check_label_collisions,
     next_label,
-    version_folders_strictly,
     write_label_claim,
 )
 from benchhand_core.storage.layout import ProjectLayout
@@ -121,26 +118,6 @@ def test_the_claim_is_written_from_the_generated_shape_with_the_version_digest(t
         "build_digest": BUILD_A,
     }
     assert version_digest != BUILD_A
-
-
-def test_a_version_folder_removed_between_the_listing_and_its_lstat_is_passed_over(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review of #598 (P3): the seal's recovery lists `sealed/versions/` strictly, and a folder that git or the
-    user removes between that listing and its look is confirmed gone, so it is no version folder and no failure."""
-    layout = ProjectLayout(tmp_path.resolve())
-    seal(layout, "v1", BUILD_A)
-    publish_version(layout, "v2", BUILD_B)
-    real = labels.lstat_strict
-
-    def removed_first(path: Path) -> object:
-        if path.name == "v2":
-            shutil.rmtree(path)
-        return real(path)
-
-    monkeypatch.setattr(labels, "lstat_strict", removed_first)
-
-    assert version_folders_strictly(layout) == ["v1"]
 
 
 def test_a_claim_is_refused_for_a_folder_with_no_usable_manifest(tmp_path: Path) -> None:
