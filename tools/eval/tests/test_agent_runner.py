@@ -283,6 +283,7 @@ def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only
 
     codex_resume = PROFILES["codex"].resume(run, "Yes.")
     assert codex_resume[codex_resume.index("--sandbox") + 1] == "read-only"
+    assert codex_resume[-3:] == ["resume", "--last", "Yes."]
 
 
 @pytest.mark.parametrize(
