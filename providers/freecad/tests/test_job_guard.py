@@ -273,11 +273,26 @@ def test_guard_stop_request(jobs: Callable[[str, str], Job], stand_in: Path) -> 
     start(job, stand_in)
     assert job.process is not None
 
+    began = time.monotonic()
     job.stop()
+    waited = time.monotonic() - began
     status = job.process.returncode
 
     assert job.note("term") == "1"
+    assert waited >= job_guard.GRACE_SECONDS
     assert status == -signal.SIGKILL
+    job.assert_group_gone()
+
+
+def test_guard_stop_request_ends_a_job_that_exits_on_term_at_once(
+    jobs: Callable[[str, str], Job], stand_in: Path
+) -> None:
+    job = jobs("stop-plain", "plain")
+    start(job, stand_in)
+    began = time.monotonic()
+    job.stop()
+
+    assert time.monotonic() - began < job_guard.GRACE_SECONDS
     job.assert_group_gone()
 
 
@@ -288,9 +303,12 @@ def test_guard_stop_request_gives_a_helper_the_grace_after_its_parent_exits_on_t
     KILL only after the helper has finished, within the grace."""
     job = jobs("stop-helper", "slow-helper")
     start(job, stand_in)
+    began = time.monotonic()
     job.stop()
+    waited = time.monotonic() - began
 
     assert job.note("helper-done") == "1"
+    assert waited < job_guard.GRACE_SECONDS
     job.assert_group_gone()
 
 

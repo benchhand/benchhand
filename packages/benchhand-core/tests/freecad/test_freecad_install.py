@@ -2119,9 +2119,11 @@ def test_the_default_transport_ends_a_trickling_download_at_the_deadline(
     monkeypatch.setattr(env_limits, "DOWNLOAD_TIMEOUT_S", 1.5)
     host = _host(tmp_path)
 
+    started = time.monotonic()
     result = install_offered(host, consent=True, versions=_listing_at(https.url("/FreeCAD.AppImage"), IMAGE))
 
     _failed(result, "freecad.download_limit")
+    assert time.monotonic() - started < 5
     assert _names(host.managed_root) == [".1.1.4.lock"]
 
 

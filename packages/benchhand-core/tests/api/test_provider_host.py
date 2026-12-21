@@ -1223,12 +1223,14 @@ def test_requests_the_callback_of_a_queued_request_that_fails_unsent_can_wait_fo
     each.connection.start()
     held = each.connection.call(request_in(0, hold="h0"))
     writer = BlockedWriter(each, wire_log, 1)
+    started = time.monotonic()
     expiring = each.connection.call(export_in(2, "never"))
     later = each.connection.call(request_in(3))
     waited: list[Any] = []
     expiring.add_done_callback(lambda _: waited.append(later.result(timeout=WAIT_SECONDS)))
     release.release("h0")
     assert held.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
+    assert time.monotonic() - started < 1.8  # the expiring request holds the freed slot before its deadline
     failure = raised_failure(expiring, 5.0)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     writer.unblock()
@@ -1248,14 +1250,17 @@ def test_requests_a_queued_request_with_a_slot_whose_deadline_passes_behind_a_bl
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(2)]
     writer = BlockedWriter(each, wire_log, 2)
+    started = time.monotonic()
     head = each.connection.call(request_in(3))
     expiring = each.connection.call(export_in(4, "never"))
     after = each.connection.call(request_in(5))
     release.release("h0", "h1")
     for future in held:
         future.result(timeout=WAIT_SECONDS)
+    assert time.monotonic() - started < 1.8  # both queued requests hold a slot before the deadline
     failure = raised_failure(expiring, 5.0)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
+    assert time.monotonic() - started < 3.5
     assert not head.done()  # it still waits for the write lock, and the expiring request didn't wait for it
     writer.unblock()
     assert head.result(timeout=WAIT_SECONDS)["coverage"] == {"status": "pass"}
@@ -1512,24 +1517,30 @@ def test_requests_a_clean_shutdown_sends_shutdown_then_exit(session: Callable[..
     each = session()
     each.connection.start()
     each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)
+    started = time.monotonic()
     each.connection.close()
+    assert time.monotonic() - started < 3.0
     assert each.wait_for_methods(5) == ["initialize", "initialized", "kernel/build", "shutdown", "exit"]
     assert each.process.wait(WAIT_SECONDS) == 0
 
 
-def test_requests_a_provider_that_ignores_shutdown_gets_exit_and_then_its_group_is_killed(
-    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
+def test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later(
+    session: Callable[..., Session],
 ) -> None:
-    short_close_timers(monkeypatch, 1.0, 1.0)
     each = session({"fault": "ignore-shutdown", "with_child": True})
     each.connection.start()
     child = each.child_pid()
+    started = time.monotonic()
     closing = threading.Thread(target=each.connection.close)
     closing.start()
     assert wait_until(lambda: "exit" in each.methods(), 8.0)
-    assert running(child)  # exit is sent first: the group is killed only when the exit wait ends
+    exit_after = time.monotonic() - started
+    assert 4.9 <= exit_after < 6.0
+    assert running(child)
     closing.join(WAIT_SECONDS)
     assert not closing.is_alive()
+    killed_after = time.monotonic() - started
+    assert 6.9 <= killed_after < 9.0
     assert wait_until(lambda: not running(child), KILLED_SECONDS)
     assert each.methods()[-2:] == ["shutdown", "exit"]
 
@@ -1637,7 +1648,9 @@ def test_close_with_every_slot_taken_for_the_shutdown_timer_skips_shutdown_and_s
     each.connection.start()
     held = [each.connection.call(request_in(n, hold=f"h{n}")) for n in range(4)]
     assert wait_until(lambda: len(hook_ids(each)) == 4)
+    started = time.monotonic()
     each.connection.close()
+    assert time.monotonic() - started >= shutdown_seconds  # it waited the timer for a slot to free
     assert each.process.wait(WAIT_SECONDS) == 0  # exit was sent, and the provider ended by itself
     assert each.methods() == ["initialize", "initialized", *["kernel/build"] * 4, "exit"]
     for future in held:
@@ -1682,9 +1695,12 @@ def test_a_callback_that_calls_close_again_doesnt_hold_close_off_its_deadlines(
     held.add_done_callback(close_again)
     waiting.add_done_callback(close_again)
     closing = threading.Thread(target=each.connection.close, name="first-close", daemon=True)
+    started = time.monotonic()
     closing.start()
     closing.join(deadlines + 5.0)
     assert not closing.is_alive(), "a callback's close() waited for the close that completed its future"
+    # not the 2 s more of a reader that is joined while it waits in a callback for this close
+    assert time.monotonic() - started < deadlines + 1.5
     assert wait_until(lambda: len(called_again) == 2)
     assert called_again[0] == "first-close"  # the waiter fails on the closing thread, as close begins
     assert waiting.exception(timeout=0).code == "infra.provider.exited"  # type: ignore[union-attr]
@@ -2004,8 +2020,15 @@ def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(
     each.connection.start()
     shutdown_written = threading.Event()
     wire_log.on_frame = when_frame_has(b'"shutdown"', shutdown_written)
+    second_returned: list[float] = []
+
+    def second_close() -> None:
+        each.connection.close()
+        second_returned.append(time.monotonic())
+
     first = threading.Thread(target=each.connection.close)
-    second = threading.Thread(target=each.connection.close)
+    second = threading.Thread(target=second_close)
+    started = time.monotonic()
     first.start()
     assert shutdown_written.wait(WAIT_SECONDS)
     second.start()
@@ -2013,6 +2036,7 @@ def test_a_second_close_waits_for_the_first_and_the_handshake_runs_to_exit(
     first.join(WAIT_SECONDS)
     assert not second.is_alive()
     assert not first.is_alive()
+    assert second_returned[0] - started >= 2.0  # it didn't cut the shutdown timer short
     assert each.methods()[-2:] == ["shutdown", "exit"]
     assert_group_killed(each)
 
@@ -2430,10 +2454,12 @@ def test_timeout_progress_does_not_extend_a_deadline(
     each = session(release.config(), manifest(timeouts={"kernel/build": 1}))
     each.connection.start()
     seen: list[float] = []
+    started = time.monotonic()
     future = each.connection.call(
         request_in(1, hold="never", ticks=True), progress=lambda params: seen.append(params["fraction"])
     )
     assert wait_until(lambda: cancels(each) == [2], 4.0)
+    assert 0.9 <= time.monotonic() - started < 2.0  # at the deadline, though progress kept coming
     assert len(seen) >= 3
     assert raised_failure(future).diagnostic == "provider-timeout"
 
@@ -2484,17 +2510,21 @@ def test_timeout_the_deadline_of_an_override_applies_over_the_manifests(
     policy = load_policy(tmp_path, user='[providers.timeouts]\n"synthetic:kernel/build" = 1\n')
     each = session(release.config(), manifest(timeouts={"kernel/build": 3000}), deadlines=Deadlines(policy))
     each.connection.start()
+    started = time.monotonic()
     future = each.connection.call(request_in(1, hold="never"))
     assert raised_failure(future).diagnostic == "provider-timeout"
+    assert 1.4 <= time.monotonic() - started < 3.0
 
 
 def test_timeout_initialize_gets_the_timer_of_its_policy_and_a_provider_that_never_answers_is_killed(
     session: Callable[..., Session],
 ) -> None:
     each = session({"fault": "hang", "with_child": True}, deadlines=Deadlines(DeadlinePolicy(initialize_s=1)))
+    started = time.monotonic()
     with pytest.raises(ProviderFailure) as raised:
         each.connection.start()
     assert raised.value.diagnostic == "provider-timeout"
+    assert 0.9 <= time.monotonic() - started < 3.0
     assert_group_killed(each)
 
 
@@ -3248,8 +3278,10 @@ def test_outcome_cancelling_a_sent_request_cancels_it_at_the_provider_and_ends_i
     each.connection.start()
     pending = call_hook([each.connection], held_out_request(tmp_path, BUILD, on_cancel="cancelled"))
     assert wait_until(lambda: "kernel/build" in each.methods())  # the request is on the wire
+    started = time.monotonic()
     assert pending.cancel()
-    outcome = pending.result(timeout=GRACE - 1.0)  # the provider's answer, not the grace's end
+    outcome = pending.result(timeout=GRACE - 1.0)
+    assert time.monotonic() - started < GRACE - 1.0  # the provider's answer, not the grace's end
     assert (outcome.coverage, outcome.failure.code if outcome.failure else None) == (
         "unknown",
         "provider.request_cancelled",
@@ -3408,7 +3440,7 @@ def test_windows_finding_fix_names_the_container(native_windows: list[Sequence[s
 
 FAKE = [sys.executable, "-m", "benchhand_provider.conformance.fake_provider"]
 READY = b"fake-provider ready\n"
-# SC-002: the wait of a test on a reaction, scaled for a loaded runner
+# SC-002: a reaction comes within the fault's timer plus 1 s on a quiet runner; the wall time is scaled for a loaded one
 SLACK = 1.0 * CI_RUNNER_FACTOR
 CLOCK_STEP = 0.25  # the seconds a controlled clock moves on at a time while a timer chain runs
 FRAME_FAULT_MESSAGES = {
@@ -3510,18 +3542,21 @@ def assert_the_host_serves_another_provider(tmp_path: Path, *, deadlines: Deadli
         second.close()
 
 
-def failed_start(each: Fake) -> tuple[ProviderFailure, float | None]:
+def failed_start(each: Fake) -> tuple[ProviderFailure, float]:
+    started = time.monotonic()
     with pytest.raises(ProviderFailure) as raised:
         each.connection.start()
-    return raised.value, None
+    return raised.value, time.monotonic() - started
 
 
-def failed_hook(each: Fake) -> tuple[ProviderFailure, float | None]:
+def failed_hook(each: Fake) -> tuple[ProviderFailure, float]:
     each.connection.start()
-    return raised_failure(each.connection.call(each.request())), None
+    started = time.monotonic()
+    failure = raised_failure(each.connection.call(each.request()))
+    return failure, time.monotonic() - started
 
 
-def failed_cancel(each: Fake) -> tuple[ProviderFailure, float | None]:
+def failed_cancel(each: Fake) -> tuple[ProviderFailure, float]:
     each.connection.start()
     future = each.connection.call(each.request())
     assert wait_until(lambda: b"request 2 held\n" in each.stderr()), each.stderr()
@@ -3533,7 +3568,7 @@ def failed_cancel(each: Fake) -> tuple[ProviderFailure, float | None]:
     return raised_failure(future), elapsed
 
 
-def failed_hang(each: Fake) -> tuple[ProviderFailure, float | None]:
+def failed_hang(each: Fake) -> tuple[ProviderFailure, float]:
     """The hook is held; its deadline and then its cancel grace run on the controlled clock."""
     each.connection.start()
     future = each.connection.call(each.request())
@@ -3544,17 +3579,16 @@ def failed_hang(each: Fake) -> tuple[ProviderFailure, float | None]:
 
 @dataclasses.dataclass(frozen=True)
 class Reaction:
-    """What the host does about a fault: how it ends, and how long its timer is on a controlled clock."""
+    """What the host does about a fault: how it ends, and how long its timer is."""
 
     fault: str
     at: str | None
-    act: Callable[[Fake], tuple[ProviderFailure, float | None]]
-    """The failure the host reports, and the seconds the controlled clock moved: None on the real clock."""
+    act: Callable[[Fake], tuple[ProviderFailure, float]]
     diagnostic: str
     code: str
     message: str
     timer: float = 0.0
-    """The seconds the host's timer takes on the controlled clock, for a `clocked` reaction."""
+    """The seconds the host's timer takes: wall time, or the controlled clock's when `clocked`."""
     clocked: bool = False
     """Whether the host's shared scheduler runs on a controlled clock, which the act moves on."""
     stderr: bytes = READY
@@ -3587,6 +3621,7 @@ REACTIONS = {
         "provider-timeout",
         "infra.provider.timeout",
         "the provider didn't complete initialize in time",
+        timer=1.0,
         options=lambda: {"initialize_seconds": 1.0},
     ),
     "hang-hook": Reaction(
@@ -3626,7 +3661,7 @@ REACTIONS = {
 
 
 @pytest.mark.parametrize("name", list(REACTIONS))
-def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_and_the_host_serves_another_provider(
+def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_timer_plus_1_s_and_the_host_serves_another_provider(
     fake: Callable[..., Fake], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     reaction = REACTIONS[name]
@@ -3640,8 +3675,9 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_and_the_host
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
     assert failure.message == reaction.message
     if reaction.clocked:
-        assert elapsed is not None
         assert elapsed >= reaction.timer  # the controlled clock's seconds; the wait for the end is bounded
+    else:
+        assert max(reaction.timer - 0.2, 0.0) <= elapsed < reaction.timer + SLACK
     each.assert_group_gone()
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":

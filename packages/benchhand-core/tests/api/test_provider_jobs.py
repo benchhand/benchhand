@@ -479,8 +479,10 @@ def test_closing_while_a_settled_answer_is_written_waits_for_the_write_and_keeps
     """The close waits for the write within its bound, then raises with the job still the work's and its lease
     held. The close after the write ends records the job `succeeded`, and the lease is released once."""
     job_id, starter, managed = answered_while_its_write_is_held(bench, held_write, monkeypatch)
+    began = time.monotonic()
     with pytest.raises(ExceptionGroup) as raised:
         bench.service.close()
+    assert time.monotonic() - began >= WRITE_WAIT  # the close waited for the write
     assert raised.group_contains(TimeoutError)
     assert bench.status(job_id) is JobStatus.running  # the work's still: not failed
     assert (managed.leases, lease_ends) == (1, [])
@@ -519,10 +521,12 @@ def test_a_cold_start_that_hangs_in_initialize_doesnt_hold_up_the_cancel_of_a_ru
     try:
         starting.start()
         assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)
+        began = time.monotonic()
         cancelling.start()
         cancelling.join(GRACE + 1)
         assert "$/cancelRequest" in starter.methods(1), "the cancel never reached the provider"
         assert cancels == [JobStatus.cancelled]
+        assert time.monotonic() - began < GRACE + 1
         assert starting.is_alive()  # the cold start still hangs
     finally:
         cold.close()  # kills the stuck start, whose launch then fails
@@ -552,9 +556,11 @@ def test_a_cold_start_confirmed_late_during_a_cancel_doesnt_hold_the_cancel_of_a
         target=lambda: cancels.append(jobs.service.cancel(job_id).status), daemon=True
     )
     try:
+        began = time.monotonic()
         cancelling.start()
         cancelling.join(GRACE + 1)
         assert cancels == [JobStatus.cancelled]
+        assert time.monotonic() - began < GRACE + 1
         assert wait_until(lambda: "initialize" in cold_starter.methods(1), WAIT_SECONDS)  # it did launch
     finally:
         cold.close()  # kills the stuck start, whose launch then fails
