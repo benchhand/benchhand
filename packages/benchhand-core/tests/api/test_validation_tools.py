@@ -123,7 +123,7 @@ def call(
         call_id="call",
         benchhand_version="0.0.0",
         surface=Surface.cli,
-        package_root=package_root,
+        package_roots=() if package_root is None else (package_root,),
     )
     body = json.dumps({} if arguments is None else arguments).encode() if raw is None else raw
     return chain.call(tool, body, context)

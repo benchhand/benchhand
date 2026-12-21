@@ -1,0 +1,201 @@
+{
+  "note": "FR-073: product.step holds one part from each kernel. request is the tree message that wrote it from parts/BD-0001.step (build123d) and parts/CQ-0001.step (cadquery); tree is what a reader finds in the file: its hierarchy, its product names and its placements in mm. Spec 015's compatibility suite owns the FreeCAD read-back.",
+  "request": {
+    "model": "mixed",
+    "product": {
+      "key": "product",
+      "label": "mixed",
+      "hidden": false,
+      "children": [
+        {
+          "key": "group-made",
+          "label": "[Made]",
+          "hidden": false,
+          "children": [
+            {
+              "occurrence": "post",
+              "pn": "BD-0001",
+              "placement": [
+                0.0,
+                -1.0,
+                0.0,
+                5.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                10.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            {
+              "occurrence": "plate",
+              "pn": "CQ-0001",
+              "placement": [
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "group-purchased",
+          "label": "[Purchased]",
+          "hidden": false,
+          "children": []
+        }
+      ]
+    },
+    "scene": {
+      "key": "product",
+      "label": "mixed",
+      "hidden": false,
+      "children": [
+        {
+          "key": "group-made",
+          "label": "[Made]",
+          "hidden": false,
+          "children": [
+            {
+              "occurrence": "post",
+              "pn": "BD-0001",
+              "placement": [
+                0.0,
+                -1.0,
+                0.0,
+                5.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                10.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            },
+            {
+              "occurrence": "plate",
+              "pn": "CQ-0001",
+              "placement": [
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0
+              ]
+            }
+          ]
+        },
+        {
+          "key": "group-purchased",
+          "label": "[Purchased]",
+          "hidden": false,
+          "children": []
+        }
+      ]
+    }
+  },
+  "kernels": {
+    "BD-0001": "build123d",
+    "CQ-0001": "cadquery"
+  },
+  "tree": {
+    "name": "mixed",
+    "hidden": false,
+    "children": [
+      {
+        "name": "[Made]",
+        "hidden": false,
+        "children": [
+          {
+            "name": "BD-0001@post",
+            "definition": "BD-0001 Post A",
+            "placement": [
+              0.0,
+              -1.0,
+              0.0,
+              5.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              10.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "hidden": false
+          },
+          {
+            "name": "CQ-0001@plate",
+            "definition": "CQ-0001 Plate A",
+            "placement": [
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0,
+              0.0,
+              0.0,
+              0.0,
+              0.0,
+              1.0
+            ],
+            "hidden": false
+          }
+        ]
+      },
+      {
+        "name": "[Purchased]",
+        "hidden": false,
+        "children": []
+      }
+    ]
+  }
+}

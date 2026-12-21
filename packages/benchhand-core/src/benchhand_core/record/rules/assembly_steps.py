@@ -1142,36 +1142,48 @@ class BuildFacts:
     joint_children: Mapping[str, str] = field(default_factory=dict)
     # The ids of the record's joints: a unit-joining step's `verify_joint` that names none shows no part end (FR-024).
     joints: frozenset[str] = frozenset()
-    # Each interface id -> the occurrences its `from`, `to` and `pair` ends name (FR-016). None when interfaces.yaml
-    # wasn't read, so no end is judged.
+    # Each interface id -> the occurrences and part numbers its `from`, `to` and `pair` ends name (FR-016). None when
+    # interfaces.yaml wasn't read, so no end is judged.
     interface_ends: Mapping[str, InterfaceEnds] | None = None
+    # Each placed occurrence -> its part number, which a part number end of an interface names (FR-016).
+    part_numbers: Mapping[str, str] = field(default_factory=dict)
+
+    def at_interface_end(self, ends: InterfaceEnds, occurrence: str) -> bool:
+        """Whether `occurrence` is at one of the ends: an `@` end resolves to it, or a part number end is its PN."""
+        return occurrence in ends.occurrences or self.part_numbers.get(occurrence) in ends.part_numbers
 
 
 @dataclass(frozen=True)
 class InterfaceEnds:
-    """The occurrences an interface's ends name: an `@` end that resolves, and every occurrence of a part number end.
-    `resolved` is False when some end names neither, such as a descriptive word, so the interface may join a part
-    this can't name."""
+    """What an interface's ends name: the occurrence of each `@` end that resolves, and each part number end that
+    some placed occurrence has, kept as the PN, not its occurrences, so the table grows with the ends, not with the
+    occurrences. `resolved` is False when some end names neither, such as a descriptive word, so the interface may
+    join a part this can't name."""
 
     occurrences: frozenset[str]
+    part_numbers: frozenset[str]
     resolved: bool
 
 
 def _interface_ends(interfaces: Interfaces, placed: Inventory) -> Mapping[str, InterfaceEnds]:
-    """Each interface id -> the occurrences its ends name; the first interface of a repeated id counts."""
-    by_pn: dict[str, set[str]] = {}
-    for ident, occurrence in placed.occurrences.items():
-        by_pn.setdefault(occurrence.pn, set()).add(ident)
+    """Each interface id -> what its ends name; the first interface of a repeated id counts."""
+    placed_pns = {occurrence.pn for occurrence in placed.occurrences.values()}
     ends: dict[str, InterfaceEnds] = {}
     for interface in interfaces.interfaces:
-        named: set[str] = set()
+        if interface.id in ends:
+            continue
+        occurrences: set[str] = set()
+        part_numbers: set[str] = set()
         resolved = True
         for ref in (interface.from_, interface.to, *(end.root for end in interface.pair or ())):
             found = placed.resolve(ref) if ref.startswith("@") else None
-            occurrences = {found.id} if isinstance(found, Occurrence) else by_pn.get(ref, set())
-            resolved = resolved and bool(occurrences)
-            named |= occurrences
-        ends.setdefault(interface.id, InterfaceEnds(frozenset(named), resolved))
+            if isinstance(found, Occurrence):
+                occurrences.add(found.id)
+            elif ref in placed_pns:
+                part_numbers.add(ref)
+            else:
+                resolved = False
+        ends[interface.id] = InterfaceEnds(frozenset(occurrences), frozenset(part_numbers), resolved)
     return types.MappingProxyType(ends)
 
 
@@ -1195,6 +1207,7 @@ def build_facts(
         types.MappingProxyType(children),
         frozenset(joint.id for joint in assembly.joints),
         None if interfaces is None else _interface_ends(interfaces, placed),
+        types.MappingProxyType({ident: occurrence.pn for ident, occurrence in placed.occurrences.items()}),
     )
 
 
@@ -1443,6 +1456,7 @@ PLACE_UNRETAINED = "assembly.place_unretained"
 RETAINED_BY_UNKNOWN = "assembly.retained_by_unknown"
 RETAINED_BY_NOT_JOINING = "assembly.retained_by_not_joining"
 PLACE_INTERFACE_END = "assembly.place_interface_end"
+PLACE_INTERFACE_UNKNOWN = "assembly.place_interface_unknown"
 UNKNOWN_INTERFACE_END = (
     "an end of the interface the place step cites is a description, not a part, so whether the placed part is at one "
     "of its ends is unknown"
@@ -2103,27 +2117,50 @@ def _place_retainers(step: StepState, context: _Context) -> list[Problem]:
     return problems
 
 
-def _interface_end(step: StepState, context: _Context) -> Literal["absent", "unknown", "unread"] | None:
+def _interface_end(
+    step: StepState, context: _Context
+) -> Literal["absent", "missing", "unknown", "unread"] | None:
     """FR-016: whether an interface a place cites lacks the placed part, a unit's base for a unit, at its ends:
-    `absent` when every end resolves and none is it, `unknown` when an end names no occurrence (a descriptive word)
-    and no resolved end is it, `unread` when the caller gave no interface facts. None when it is at an end, or when
-    the step isn't judged: no cited interface, an interface id the record's interfaces don't list, or a unit with
-    no base."""
+    `absent` when every end resolves and none is it, `missing` when the record's interfaces list no interface of the
+    cited id, `unknown` when an end names no occurrence (a descriptive word) and no resolved end is it, `unread` when
+    the caller gave no interface facts. None when it is at an end, or when the step isn't judged: no cited interface,
+    or a unit with no base."""
     op, facts = step.operation, context.facts
     if op.kind != "place" or op.interface is None:
         return None
     if facts is None or facts.interface_ends is None:
         return "unread"
     ends = facts.interface_ends.get(op.interface)
+    if ends is None:
+        return "missing"
     placed = unit_base(context.state, step.part) if op.names_unit else step.part
-    if ends is None or placed is None or placed in ends.occurrences:
+    if placed is None or facts.at_interface_end(ends, placed):
         return None
     return "absent" if ends.resolved else "unknown"
 
 
+def _place_interface_missing(step: StepState, context: _Context) -> list[Problem]:
+    """FR-016: one problem when the interface a place cites is in no interface of the read interfaces.yaml. It judges
+    no end, so it holds for a step whose receiver names no occurrence too."""
+    if _interface_end(step, context) != "missing":
+        return []
+    return [
+        Problem(
+            PLACE_INTERFACE_UNKNOWN,
+            f"the interface the step cites, {step.operation.interface}, isn't in the record's interfaces",
+            "no interface states the placement's fit and limits, so the step can't be checked against one",
+            "cite the id of the interface between the placed part and its receiver, or add that interface",
+        )
+    ]
+
+
 def _place_interface_end(step: StepState, context: _Context) -> list[Problem]:
-    """FR-016: an interface a place cites, all of whose ends resolve, has the placed part at one end."""
-    if _interface_end(step, context) != "absent":
+    """FR-016: an interface a place cites is in the record's interfaces and, when all its ends resolve, has the
+    placed part at one end."""
+    end = _interface_end(step, context)
+    if end == "missing":
+        return _place_interface_missing(step, context)
+    if end != "absent":
         return []
     return [
         Problem(
@@ -2257,12 +2294,14 @@ def _doubt(step: StepState, context: _Context, order: CureOrder) -> str | None:
 
 def _step_row(step: StepState, context: _Context, taken: set[str]) -> tuple[JsonDict, list[JsonDict]]:
     """One step's order outcome and its findings. A step whose references name no single occurrence still has its
-    hold's own findings (the cure figures need no occurrence): they fail it, else it is unknown."""
+    hold's own findings (the cure figures need no occurrence) and a place's cited interface missing from the read
+    interfaces (no end is judged): they fail it, else it is unknown."""
     op = step.operation
     obligation = f"assembly.order@op:{op.id}"
     order = _cure_order(op)
     if op.id in context.state.unresolved and op.kind != "bench":
-        mine = _step_findings(op, _hold_problems(op, order), obligation, taken)
+        problems = [*_hold_problems(op, order), *_place_interface_missing(step, context)]
+        mine = _step_findings(op, problems, obligation, taken)
         if mine:
             return _outcome(obligation, mine), mine
         return _unknown_row(obligation, f"{op.id}: {context.state.unresolved[op.id]}"), []
@@ -2442,6 +2481,10 @@ VALIDATE_TEXT = types.MappingProxyType(
         PLACE_INTERFACE_END: (
             "the interface the place step cites doesn't have the placed part at either end",
             "cite the interface between the placed part and its receiver, or correct the interface's ends",
+        ),
+        PLACE_INTERFACE_UNKNOWN: (
+            "the interface the place step cites isn't in the record's interfaces",
+            "cite the id of the interface between the placed part and its receiver, or add that interface",
         ),
     }
 )

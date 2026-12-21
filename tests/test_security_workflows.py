@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The parameters ci.yml's neighbours pass to the shared security workflows of srobroek/ci-workflows."""
+"""The parameters ci.yml's neighbours pass to the shared security workflows of sjors-agentic/ci-workflows."""
 
 from __future__ import annotations
 

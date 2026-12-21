@@ -303,6 +303,14 @@ class DesignDecision(ContractModel):
     """
     The lowered recheck threshold this decision records (spec 013, FR-043; ADR-0019 §2). The flow engine writes it, with status accepted and decision_makers benchhand flow engine, in the record transaction that lowers flow.recheck_from. It is a record, not an approval: a decision with it authorises no commitment, freeze, acceptance, waiver or policy change, whoever wrote it, and carries none of accepts, confirms or migrated_gate, which every decision write refuses and record validation reports (decision.recheck_exclusive)
     """
+    subject: Literal["product.flow.profile"] | None = None
+    """
+    What the decision approves, when it approves one record field as a whole. product.flow.profile marks the decision that holds the project's profile answers (spec 005, FR-005); only an accepted decision with it gives the settings of the profile that cites it any credit (spec 001, data-model.md, RecordFacts flow.profile). A decision without it, such as an unrelated accepted one, approves no profile, and one with it but no subject_digest approves no answers
+    """
+    subject_digest: Annotated[str | None, Field(pattern="^[0-9a-f]{64}$")] = None
+    """
+    The sha256 of the canonical JSON (sorted keys, no whitespace, UTF-8) of the answers the decision approves: for the subject product.flow.profile, the flow.profile mapping of design/product.yaml without its decision field. The profile recording writes it beside the subject. A decision approves its subject only while the record's value has this digest, so a profile edited after the decision, or an old citation kept beside the answers of a later recording, gives no setting credit (profile.decision_stale; spec 001, data-model.md, RecordFacts flow.profile)
+    """
 
 
 class DecisionFrontMatter2(DesignDecision):

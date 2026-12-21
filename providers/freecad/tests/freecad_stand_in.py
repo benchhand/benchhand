@@ -149,8 +149,8 @@ class World:
             benchhand_version="0.0.0",
             surface=Surface.cli,
             user_config_root=roots.user_config,
-            package_root=roots.package,
-            provider_root=roots.provider,
+            package_roots=roots.package,
+            provider_roots=roots.provider,
         )
 
     def lease(self, name: str = NAME) -> ProviderLease:
@@ -208,7 +208,7 @@ def host_over(  # noqa: PLR0913 - the manifest, the stand-in and the settings li
         builtin_root=builtin_root,
         roots=[],
         freecad=FoundFreeCAD(stand_in.freecadcmd, status),
-        input_roots=InputRoots(project=project, user_config=user, package=builtin_root),
+        input_roots=InputRoots(project=project, user_config=user, package=(builtin_root,)),
     )
     return World(root, host)
 

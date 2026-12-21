@@ -16,8 +16,8 @@ takes its jobs with it (FR-047, FR-051, FR-066).
 
 The runner then reads the result until the first of:
 
-- a complete result that validates against ``provider/freecad-job`` and carries this run's id: the runner returns it
-  at once, without waiting for the job to exit (FR-030);
+- a complete result that validates against ``provider/freecad-job`` and carries this run's id: the runner stops
+  waiting at once, without waiting for the job to exit (FR-030);
 - the job's exit: the runner reads the result once more, so a job that ends between two reads isn't lost, and a
   result that is still missing, partial, stale or invalid fails the hook with ``freecad.job_result_invalid``
   (FR-029). A read before the exit that finds no valid result only waits for the next;
@@ -27,20 +27,29 @@ The runner then reads the result until the first of:
 Whichever comes first, the runner stops the job before it returns or raises: ``SIGTERM`` to the watchdog, which ends
 its group with ``SIGTERM``, a fixed grace and ``SIGKILL``, a lingering child included; then the runner reaps the
 watchdog. A cancel that came while it stopped the job or removed the scratch folder still raises
-``RequestCancelled``, after that cleanup. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL`` to its own group. The runner
-signals only the watchdog and its group, never the provider's group, so the provider and its other calls keep
-running. The scratch folder is removed after that and before the hook answers, so ``outDir`` holds only what the
-result lists (FR-068).
+``RequestCancelled``, after that cleanup. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL``
+to its own group. The runner signals only the watchdog and its group, never the provider's group, so the provider and
+its other calls keep running. A valid result found while the job ran is then read once more, with the group gone, and returned only if
+that read gives the same result: a job that writes its result in place, against FR-028, can be read part way, and a
+result that went on to pass ``RESULT_MAX_BYTES`` or changed fails the hook. The scratch folder is removed after that
+and before the hook answers, so ``outDir`` holds only what the result lists (FR-068).
 
 A provider that exits mid-request, at ``exit`` or at the end of its input, runs ``end_jobs`` first, which it registers
 with ``Provider.at_exit``: every running job's group gets ``SIGKILL`` at once, without the watchdog's grace, which the
 provider's exit can't wait out (spec 010 FR-022), then the watchdogs are reaped and the scratch folders removed, all
-within ``EXIT_SECONDS``. A folder still there then is left, and said so on stderr. No job starts after that. A
-provider killed outright leaves its jobs to the watchdog, which ends each group at the pipe's end-of-file; their
-scratch folders then stay in the temp folder.
+within ``EXIT_SECONDS``. A folder still there then is left, and said so on stderr. No job starts after that: a start
+still copying its folders when the exit begins removes its own folder and raises ``RequestCancelled``. A call whose
+job the exit ended without a valid result raises ``RequestCancelled``, not ``freecad.job_result_invalid``: the job
+didn't fail, the provider ended it, and no result is claimed for what it left in ``outDir``. A provider killed
+outright leaves its jobs to the watchdog, which ends each group at the pipe's end-of-file; their scratch folders then
+stay in the temp folder.
+
+Every check that a watchdog still runs, and the signal to its group that follows, holds the job's lock, as does
+every reap of it: a reap can't free the watchdog's id, the number of its group, between the two.
 
 A scratch folder is removed as ``tempfile.TemporaryDirectory`` removes its own: a read-only folder in it, such as one
-copied from a read-only user template, is made writable and the removal tried once more.
+copied from a read-only user template, is made writable and the removal tried once more. Each folder is opened from
+its parent's descriptor without following a link, so a folder swapped for a link is never followed out.
 
 Every read of the result opens it without following a link and without blocking, refuses anything but a regular
 file in the scratch folder, and reads at most ``RESULT_MAX_BYTES`` (FR-068). A FIFO, a link or an oversized result
@@ -74,6 +83,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
 
@@ -102,6 +112,8 @@ POLL_SECONDS = 0.05
 """How often the runner reads the result while the job runs. A cancel wakes it at once."""
 REAP_MARGIN_SECONDS = 3.0
 """How long past the watchdog's grace the runner waits for it to end before it kills the watchdog's group."""
+REAP_POLL_SECONDS = 0.01
+"""How often a wait for the watchdog's exit polls it."""
 DRAIN_SECONDS = 2.0
 """How long the runner waits for the job's output pipe to close once the group is gone. A process that left the
 group can hold it open; the runner stops reading then."""
@@ -122,6 +134,7 @@ NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}
 SITE_FOLDER, USER_FOLDER, MOD_FOLDER = "site", "user", "Mod"
 _REMOVED_PREFIXES = ("PYTHON", "FREECAD")
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+_DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
 
 
 class JobProcess(Protocol):
@@ -130,7 +143,15 @@ class JobProcess(Protocol):
     def poll(self) -> int | None: ...
 
 
-ResultRead = JobResult | str
+@dataclass(frozen=True)
+class ValidResult:
+    """A complete, valid result of this run and the bytes it was read from."""
+
+    result: JobResult
+    data: bytes
+
+
+ResultRead = ValidResult | str
 """A read of the result: the valid result, or why there is none."""
 
 
@@ -140,21 +161,27 @@ def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context
     """Run ``script`` as the FreeCAD job of ``hook`` with ``params`` in the selected ``freecad`` environment
     ``environment``, and return its result, or a ``failed`` one with ``freecad.job_result_invalid`` when it gave no
     valid result. Raises ``RequestCancelled`` once the job's group is reaped after a cancel, when a cancel came
-    before the call returns, including during its cleanup, or when the provider is already exiting;
-    ``ExternalMissing`` when no ``freecadcmd`` is named or found; and ``ValueError`` when ``environment`` isn't a
-    built ``freecad`` environment."""
+    before the call returns, including during its cleanup, when the provider is exiting before the job starts, or
+    when its exit ended the job without a valid result; ``ExternalMissing`` when no ``freecadcmd`` is named or
+    found; and ``ValueError`` when ``environment`` isn't a built ``freecad`` environment."""
     program = freecadcmd()
     spec, job = _JOBS.start(hook, [program, str(script)], params, environment)
+
+    def read() -> ResultRead:
+        return read_result(job.folder / RESULT_FILE, job.folder, spec.run_id)
+
     try:
-        found = await_result(
-            job, lambda: read_result(job.folder / RESULT_FILE, job.folder, spec.run_id), ctx.wait_cancelled
-        )
+        found = await_result(job, read, ctx.wait_cancelled)
+        job.stop()
+        found = settled(found, read)
     finally:
         _JOBS.finish(job)
     ctx.raise_if_cancelled()  # a cancel that came after the result, or during the cleanup, still cancels
     if isinstance(found, str):
+        if job.ended_by_exit:
+            raise RequestCancelled()  # the provider's exit ended the job, not the job itself
         return invalid_result(spec, found, job.output())
-    return found
+    return found.result
 
 
 def end_jobs() -> None:
@@ -162,8 +189,8 @@ def end_jobs() -> None:
     it with ``Provider.at_exit``, so a host that goes away mid-request leaves no job and no scratch folder behind
     (FR-047, FR-068). Bounded: ``SIGKILL`` to every job's group, without the watchdog's grace, which the provider's
     exit can't wait out (spec 010 FR-022), then one deadline, ``EXIT_SECONDS``, for the reaps and removals. A removal
-    that starts in time but outlasts the deadline is cut off by the exit, which ``Provider.at_exit`` bounds: only the
-    stderr line naming the folders left is lost."""
+    that outlasts the deadline goes on until the exit, which ``Provider.at_exit`` bounds, and its folder is named on
+    stderr as left."""
     _JOBS.end_all()
 
 
@@ -244,6 +271,19 @@ def await_result(
             raise RequestCancelled()
 
 
+def settled(found: ResultRead, read: Callable[[], ResultRead]) -> ResultRead:
+    """The verdict on ``found``, the read that ended ``await_result``, once the job's group is gone: the result
+    only when ``read()`` then gives the same bytes. A result that grew past ``RESULT_MAX_BYTES``, or changed by one
+    byte, after the read that found it is refused: a job that writes its result in place, breaking FR-028, can be
+    read while it is still writing, and only the file it leaves is the result (FR-029, FR-068)."""
+    if isinstance(found, str):
+        return found
+    final = read()
+    if isinstance(final, str) or final.data == found.data:
+        return final
+    return "the result changed after it was read"
+
+
 def read_result(path: Path, folder: Path, run_id: str) -> ResultRead:
     """One read of the job's result: the result when it is a complete, valid one of the run ``run_id``, otherwise
     why not. Only a regular file at ``path`` inside ``folder`` is read, opened without following a link or blocking,
@@ -262,7 +302,7 @@ def read_result(path: Path, folder: Path, run_id: str) -> ResultRead:
         return f"the result breaks provider/freecad-job: {found[0]}"
     if document["run_id"] != run_id:
         return f"the result is another run's ({document['run_id']}), not this run's ({run_id})"
-    return JobResult.model_validate(document)
+    return ValidResult(JobResult.model_validate(document), data)
 
 
 def _read_regular(path: Path) -> bytes | str:
@@ -329,18 +369,26 @@ class _Tail:
             self._kept = (self._kept + chunk)[-OUTPUT_TAIL_BYTES:]
 
     def close(self) -> None:
-        """Wait a bounded while for the end of the pipe, then stop reading and close it."""
+        """Wait a bounded while for the end of the pipe, then stop reading and close it. A second call does
+        nothing."""
+        if self._fd < 0:
+            return
         self._thread.join(DRAIN_SECONDS)
         self._stop.set()
         self._thread.join()
         os.close(self._fd)
+        self._fd = -1
 
     def text(self) -> str:
         return self._kept.decode("utf-8", "replace").strip()
 
 
 class _Job:
-    """One running job: its watchdog, the write end of the watchdog's pipe, and the tail of its output."""
+    """One running job: its watchdog, the write end of the watchdog's pipe, and the tail of its output.
+
+    One lock covers every reap of the watchdog and every check-then-signal of its group, so no reap can free the
+    watchdog's id between the check that it still runs and the signal to the group it names. A wait for the exit
+    is a loop of polls under that lock, never a blocking wait that holds it."""
 
     def __init__(self, process: subprocess.Popen[bytes], write_fd: int, tail: _Tail, folder: Path) -> None:
         self.folder = folder
@@ -348,6 +396,9 @@ class _Job:
         self._process = process
         self._write_fd: int | None = write_fd
         self._tail = tail
+        self._reaping = threading.Lock()
+        self.ended_by_exit = False
+        """Whether the provider's exit (``end_jobs``) killed this job while its watchdog still ran."""
 
     @classmethod
     def start(cls, command: list[str], folder: Path, environment: dict[str, str]) -> _Job:
@@ -377,70 +428,112 @@ class _Job:
         return cls(process, write_fd, _Tail(output_read), folder)
 
     def poll(self) -> int | None:
-        return self._process.poll()
+        with self._reaping:
+            return self._process.poll()
 
     def stop(self) -> None:
         """End the job's group through its watchdog and reap the watchdog. Only the watchdog and its own group are
-        signalled. Bounded: the watchdog's grace, a margin, then ``SIGKILL`` to its group."""
-        if self._process.poll() is None:
-            self._process.send_signal(signal.SIGTERM)
-        try:
-            self._process.wait(job_guard.GRACE_SECONDS + REAP_MARGIN_SECONDS)
-        except subprocess.TimeoutExpired:
-            _kill_group(self._process.pid)
-            self._process.wait()
+        signalled. Bounded: the watchdog's grace, a margin, then ``SIGKILL`` to its group. A second call only waits
+        for the reaped watchdog."""
+        with self._reaping:
+            if self._process.poll() is None:
+                os.kill(self._process.pid, signal.SIGTERM)
+        if not self._wait(time.monotonic() + job_guard.GRACE_SECONDS + REAP_MARGIN_SECONDS):
+            self._kill_running()
+            self._wait(None)
         if self._write_fd is not None:
             os.close(self._write_fd)
             self._write_fd = None
         self._tail.close()
 
     def kill(self) -> None:
-        """``SIGKILL`` to the job's group at once. The descriptors stay for ``stop``."""
-        if self._process.poll() is None:
+        """``SIGKILL`` to the job's group at once, at the provider's exit. The descriptors stay for ``stop``. A job
+        whose watchdog already ended, such as one its call has stopped, is left as it ended."""
+        if self._kill_running():
+            self.ended_by_exit = True
+
+    def _kill_running(self) -> bool:
+        """``SIGKILL`` to the job's group while its watchdog still runs, and say whether it did."""
+        with self._reaping:
+            if self._process.poll() is not None:
+                return False
             _kill_group(self._process.pid)
+            return True
 
     def reap(self, deadline: float) -> None:
         """Wait for the killed watchdog until ``deadline`` (``time.monotonic``) at most."""
-        try:
-            self._process.wait(_left(deadline))
-        except subprocess.TimeoutExpired:
-            pass
+        self._wait(deadline)
+
+    def _wait(self, deadline: float | None) -> bool:
+        """Poll until the watchdog is reaped, or ``deadline`` passes, and say whether it is reaped."""
+        while self.poll() is None:
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(REAP_POLL_SECONDS if deadline is None else min(REAP_POLL_SECONDS, _left(deadline)))
+        return True
 
     def output(self) -> str:
         return self._tail.text()
 
 
 class _Jobs:
-    """The provider's running jobs, so that its exit can end them and remove their scratch folders (FR-047). One
-    lock covers making a job's scratch folder and starting it, and removing that folder, so the exit never removes
-    a folder that a start is still filling, and no start begins after the exit."""
+    """The provider's running jobs, so that its exit can end them and remove their scratch folders (FR-047).
+
+    A start registers its scratch folder as pending as soon as it makes it, under the lock, then fills it without
+    the lock: the copy of the user template can be slow, and the exit doesn't wait for it. Under the lock again it
+    checks that the provider isn't exiting, launches the job and moves it from pending to running, so the exit's
+    snapshot holds each job either as running, which it kills, or as pending, whose start then removes its own folder
+    and raises ``RequestCancelled``. ``end_all`` marks the exit before it waits for the lock, so a launch it can't
+    wait for sees the mark and kills its own job at once."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._running: list[_Job] = []
+        self._pending: dict[Path, threading.Event] = {}
         self._ended = False
 
     def start(
         self, hook: str, command: list[str], params: HookParamsBase, environment: Path
     ) -> tuple[JobSpec, _Job]:
         """Make the call's scratch folder in the provider's temp folder, write the job's spec there and start the
-        job in it, under the selected ``environment`` (FR-068, FR-069)."""
+        job in it, under the selected ``environment`` (FR-068, FR-069). Raises ``RequestCancelled`` when the provider is
+        exiting before the launch."""
+        environment = environment.resolve()  # the data folder's link to Mod/ must not depend on the cwd
+        folder, settled = self._reserve()
+        try:
+            spec = _write_spec(folder, hook, params)
+            variables = job_environment(
+                os.environ, job_folders(folder, environment), folder / SPEC_FILE, environment
+            )
+            job = self._launch(command, folder, variables)
+        except BaseException:
+            remove_scratch(folder)
+            with self._lock:
+                self._pending.pop(folder, None)
+            settled.set()
+            raise
+        if self._ended:
+            job.kill()  # the exit didn't wait for this launch; the call's finish removes the folder
+        return spec, job
+
+    def _reserve(self) -> tuple[Path, threading.Event]:
+        """Make a scratch folder and register it as pending, unless the provider is exiting."""
         with self._lock:
             if self._ended:
                 raise RequestCancelled()
-            environment = environment.resolve()  # the data folder's link to Mod/ must not depend on the cwd
             folder = Path(tempfile.mkdtemp(prefix=SCRATCH_PREFIX)).resolve()
-            try:
-                spec = _write_spec(folder, hook, params)
-                variables = job_environment(
-                    os.environ, job_folders(folder, environment), folder / SPEC_FILE, environment
-                )
-                job = _Job.start(command, folder, variables)
-            except BaseException:
-                remove_scratch(folder)
-                raise
+            settled = self._pending[folder] = threading.Event()
+        return folder, settled
+
+    def _launch(self, command: list[str], folder: Path, variables: dict[str, str]) -> _Job:
+        """Start the job in ``folder`` and move it from pending to running, unless the provider is exiting."""
+        with self._lock:
+            if self._ended:
+                raise RequestCancelled()
+            job = _Job.start(command, folder, variables)
             self._running.append(job)
-        return spec, job
+            self._pending.pop(folder).set()
+        return job
 
     def finish(self, job: _Job) -> None:
         """Stop ``job`` and remove its scratch folder, before the hook answers (FR-068)."""
@@ -453,33 +546,55 @@ class _Jobs:
     def end_all(self) -> None:
         """Kill every running job, remove its scratch folder and refuse later starts (``end_jobs``), all within
         ``EXIT_SECONDS``: the wait for the lock, then ``SIGKILL`` to every group, every reap against the one
-        deadline less ``REMOVE_SECONDS``, and the removals while the deadline lasts. A start or removal that still
-        holds the lock when the reaps' time comes isn't waited for."""
+        deadline less ``REMOVE_SECONDS``, then the removals and the wait for every pending start to remove its own
+        folder while the deadline lasts. A start or removal that still holds the lock when the reaps' time comes
+        isn't waited for. One stderr line names every folder still there at the deadline."""
         deadline = time.monotonic() + EXIT_SECONDS
+        self._ended = True
         locked = self._lock.acquire(timeout=_left(deadline - REMOVE_SECONDS))
         try:
-            self._ended = True
-            running = list(self._running)
-            for job in running:
-                job.kill()
-            for job in running:
-                job.reap(deadline - REMOVE_SECONDS)
-            left = [
-                job.folder
-                for job in running
-                if time.monotonic() >= deadline or not remove_scratch(job.folder)
-            ]
-            if left:
-                print(
-                    f"benchhand-freecad: scratch folders left at exit: {', '.join(map(str, left))}",
-                    file=sys.stderr,
-                )
+            running, pending = list(self._running), dict(self._pending)
         finally:
             if locked:
                 self._lock.release()
+        for job in running:
+            job.kill()
+        for job in running:
+            job.reap(deadline - REMOVE_SECONDS)
+        left = _remove_until([job.folder for job in running], deadline)
+        left += [
+            folder
+            for folder, settled in pending.items()
+            if not settled.wait(_left(deadline)) or os.path.lexists(folder)
+        ]
+        if left:
+            print(
+                f"benchhand-freecad: scratch folders left at exit: {', '.join(map(str, left))}",
+                file=sys.stderr,
+            )
 
 
 _JOBS = _Jobs()
+
+
+def _remove_until(folders: list[Path], deadline: float) -> list[Path]:
+    """Remove ``folders`` in turn, on a thread of its own, none starting at or past ``deadline``
+    (``time.monotonic``), and return those not removed by then. A removal that outlasts the deadline goes on until
+    the provider exits, but its folder is named as left."""
+    removed: list[Path] = []
+
+    def remove() -> None:
+        for folder in folders:
+            if time.monotonic() >= deadline:
+                return
+            if remove_scratch(folder):
+                removed.append(folder)
+
+    worker = threading.Thread(target=remove, name="freecad-job-cleanup", daemon=True)
+    worker.start()
+    worker.join(_left(deadline))
+    done = set(removed)
+    return [folder for folder in folders if folder not in done]
 
 
 def _write_spec(folder: Path, hook: str, params: HookParamsBase) -> JobSpec:
@@ -511,19 +626,41 @@ def remove_scratch(folder: Path) -> bool:
 
 
 def _make_writable(top: Path) -> None:
-    """Give the owner full rights to ``top`` and every folder under it the provider owns, without following a link."""
-    owner, pending = os.getuid(), [str(top)]
-    while pending:
-        path = pending.pop()
-        try:
-            found = os.lstat(path)
-            if not stat.S_ISDIR(found.st_mode) or found.st_uid != owner:
-                continue
-            os.chmod(path, stat.S_IMODE(found.st_mode) | stat.S_IRWXU)
-            with os.scandir(path) as entries:
-                pending.extend(entry.path for entry in entries if entry.is_dir(follow_symlinks=False))
-        except OSError:
-            continue
+    """Give the owner full rights to ``top`` and every folder under it the provider owns. Each folder is opened
+    relative to its parent's descriptor without following a link, and changed through that descriptor, so a folder
+    swapped for a link meanwhile is skipped, never followed out of ``top``. A folder the owner can't read is
+    skipped too."""
+    try:
+        fd = os.open(top, _DIR_FLAGS)
+    except OSError:
+        return
+    _make_writable_at(fd, os.getuid())
+
+
+def _make_writable_at(fd: int, owner: int) -> None:
+    """``_make_writable`` of the open folder ``fd``, which it closes once its folders are done."""
+    try:
+        for name in _writable_entries(fd, owner):
+            try:
+                child = os.open(name, _DIR_FLAGS, dir_fd=fd)
+            except OSError:
+                continue  # gone, a link now, or not readable
+            _make_writable_at(child, owner)
+    finally:
+        os.close(fd)
+
+
+def _writable_entries(fd: int, owner: int) -> list[str]:
+    """Give the owner full rights to the open folder ``fd`` when ``owner`` owns it, and name the folders in it."""
+    try:
+        found = os.fstat(fd)
+        if found.st_uid != owner:
+            return []
+        os.fchmod(fd, stat.S_IMODE(found.st_mode) | stat.S_IRWXU)
+        with os.scandir(fd) as entries:
+            return [entry.name for entry in entries if entry.is_dir(follow_symlinks=False)]
+    except OSError:
+        return []
 
 
 def _left(deadline: float) -> float:
