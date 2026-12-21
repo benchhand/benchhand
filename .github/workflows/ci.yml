@@ -47,8 +47,9 @@ permissions:
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check) runs before them, in the fast stage. A pull request gets an answer fast and
-# leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz targets' fixed matrix only, and
-# no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels` before anything lands. In the queue, a shard stopped
+# leaves the slower jobs to the queue (bead bhn-3ea2p): the same six shards, the fuzz corpus replay only, and
+# no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels`
+# before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
 # the shards for the gate.
 #
@@ -57,7 +58,7 @@ permissions:
 # runs on a dispatch, on a pull request with the `ci:heavy` label, nightly when `main` has a commit since the last
 # green nightly, and in every release candidate's run (release-candidate.yml calls this workflow on the tag push).
 # The shared plan.yml decides it (the `tier` job), and `changes` reads its `heavy` output. An unlabelled pull
-# request and a merge group run the shards without coverage and the fuzz targets' fixed cases, and skip `provider-conformance`.
+# request and a merge group run the shards without coverage and the fuzz targets' fixed cases (a pull request: the corpus replay alone), and skip `provider-conformance`.
 # A candidate's run fails in `changes` when the heavy tier is off, so no candidate is built without it.
 # `changes` plans the run: one boolean per gated job, the shard count and the heavy tier. The shared `ci-gate` fails
 # unless every job the plan selected passed and every job it left out was skipped, so a skipped heavy job passes
@@ -540,10 +541,11 @@ jobs:
           just kernel-test standalone
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
-  # request and a merge group run the fixed cases only: the seeds, the matrices and the harness checks, not the
-  # generated or random examples that spend a target's budget (`just test-fuzz-matrix`). A heavy-tier run runs them
-  # all. Go builds the compile tool, which F5's valid seed (a fixed case, so on every path) needs to reach
-  # `rules.compile`'s intended result.
+  # request runs the corpus replay alone (`just test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
+  # 4.5 minutes on one serial runner, and they test the release eval's harness and some product behaviour (a damaged
+  # record is refused); a merge group runs them before anything lands, and so does the nightly. A merge group runs
+  # every fuzz test except those marked `fuzz_generation` (`just test-fuzz-matrix`). A heavy-tier run runs them all.
+  # Go builds the compile tool, which F5's valid seed (a fixed case) needs to reach `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
     needs: [changes, fast-gate]
@@ -560,12 +562,15 @@ jobs:
         with:
           mise-tools: go
       - run: uv sync --all-packages --locked
-      - name: The fuzz targets, serially; every example on a heavy-tier run, the fixed cases otherwise
+      - name: The fuzz targets, serially; every example on a heavy-tier run, the corpus replay alone on a pull request, the fixed cases otherwise
         env:
           HEAVY: ${{ needs.changes.outputs.heavy }}
+          EVENT: ${{ github.event_name }}
         run: |
           if [ "$HEAVY" = true ]; then
             just test-fuzz
+          elif [ "$EVENT" = pull_request ]; then
+            just test-fuzz-replay
           else
             just test-fuzz-matrix
           fi

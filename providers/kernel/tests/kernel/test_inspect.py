@@ -15,12 +15,15 @@ the project and the snapshot hold the same bytes."""
 from __future__ import annotations
 
 import hashlib
+import sys
 import threading
 from pathlib import Path
 from typing import Any
 
 import pytest
 from _builds import SUITE
+from benchhand_core.providers import HookRequest, ProviderFailure, call_hook, start_provider
+from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import inspection, measure, step
 from benchhand_provider import Context, HookParamsBase
 from benchhand_provider.context import Request
@@ -28,12 +31,13 @@ from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt
-from provider_driver import FEATURES, HOST_FEATURES, Result, provider
+from provider_driver import FEATURES, Result, provider
 
 IDENTITY = [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]
 BASE_V = 7434.513322353837  # 20 x 20 x 20 with a through bore of diameter 6: 8000 - 180 pi
 ARM_V = 1858.6283305884592  # 20 x 20 x 5, 20 above the base, with a bore of diameter 6: 2000 - 45 pi
 BASE, ARM = "TST-0001", "TST-0002"
+MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
 
 
 def box(low: tuple[float, float, float], size: tuple[float, float, float]) -> Any:
@@ -370,12 +374,47 @@ def test_a_section_gives_the_cut_area_and_perimeter_and_writes_its_drawing(
     assert result.result["coverage"] == {"status": "pass"}
 
 
-def test_a_section_under_the_real_hosts_handshake_writes_no_drawing_and_never_passes(
+def test_a_section_through_the_real_host_returns_its_drawing_as_an_artifact_the_host_accepts(
     world: World, twoarm: list[dict[str, Any]]
 ) -> None:
-    """The real host doesn't offer ``artifacts`` yet, so it would refuse a drawing the result doesn't list. The
-    provider writes nothing, keeps the section's measurements, and says why its coverage is unknown."""
-    assert "artifacts" not in HOST_FEATURES
+    """The real host starts the provider from its manifest, negotiates with its own ``initialize``, which offers
+    ``artifacts``, and verifies the listed drawing as it copies it (``benchhand_core.providers.artifacts``)."""
+    out = world.out_path("section.svg").parent
+    request = {
+        "operation": "section",
+        "geometry": twoarm,
+        "parts": [BASE],
+        "plane": {"origin": [0, 0, 10], "normal": [0, 0, 1]},
+        "svg": str(out / "section.svg"),
+    }
+    world.runs += 1
+    manifest = load_manifest(MANIFESTS / f"kernel-{SUITE}.toml")
+    connection = start_provider(
+        manifest, [sys.executable, "-m", "benchhand_kernel"], project_root=world.project
+    )
+    assert not isinstance(connection, ProviderFailure), connection
+    try:
+        params = {"projectRoot": str(world.project), "outDir": str(out), "input": request}
+        outcome = call_hook([connection], HookRequest("kernel", "inspect", params)).result(timeout=300)
+    finally:
+        connection.close()
+    assert outcome.failure is None, outcome.failure
+    assert outcome.coverage == "pass"
+    assert outcome.result is not None
+    assert outcome.result["output"]["values"]["svg"] == request["svg"]
+    assert [(each.name, each.media_type, each.role) for each in outcome.artifacts] == [
+        ("section.svg", "image/svg+xml", "section")
+    ]
+    drawing = outcome.artifacts[0].data
+    assert drawing == Path(request["svg"]).read_bytes()
+    assert drawing.startswith(b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 -10 20 20"')
+
+
+def test_a_section_for_a_host_without_artifacts_writes_no_drawing_and_never_passes(
+    world: World, twoarm: list[dict[str, Any]]
+) -> None:
+    """A host that doesn't offer ``artifacts`` would refuse a drawing the result doesn't list. The provider writes
+    nothing, keeps the section's measurements, and says why its coverage is unknown."""
     request = {
         "operation": "section",
         "geometry": twoarm,
@@ -383,7 +422,7 @@ def test_a_section_under_the_real_hosts_handshake_writes_no_drawing_and_never_pa
         "plane": {"origin": [0, 0, 10], "normal": [0, 0, 1]},
         "svg": str(world.out_path("section.svg")),
     }
-    result = world.inspect(request, HOST_FEATURES)
+    result = world.inspect(request, tuple(each for each in FEATURES if each != "artifacts"))
     assert result.result["output"]["values"] == {
         "area_mm2": pytest.approx(371.72566611769184, abs=1e-6),
         "perimeter_mm": pytest.approx(98.84955592153875, abs=1e-6),

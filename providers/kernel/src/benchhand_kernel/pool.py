@@ -5,8 +5,9 @@
 """The per-part worker pool of the kernel providers (spec 016, FR-011, FR-018, FR-019, FR-066 to FR-068; research R8).
 
 A ``Pool`` runs each part in a worker process of its own, at most ``worker_count`` of them at once: the smallest of
-the workers the host granted (``kernel.build_workers``, 4 when none is given), the CPU count and the number of
-parts. Results come back in request order, whichever part finished first.
+the workers the host granted (``kernel.build_workers``, 4 when none is given), the CPUs the provider may run on
+(its affinity set, so ``taskset`` and a cpuset count) and the number of parts. Results come back in request order,
+whichever part finished first.
 
 - **Working directory.** A part's working directory is its own scratch folder, ``outDir/scratch/<pn>/``, and its
   deliverables go to ``outDir/parts/<pn>/``, which the host made. The pool removes every scratch folder before
@@ -17,7 +18,8 @@ parts. Results come back in request order, whichever part finished first.
   are there. The handler removes it before it answers.
 - **One part's failure.** A part whose model raises fails alone, with the same type, message and place a serial run
   gives. A worker that dies fails the part it was running with ``kernel.worker_died``; its queued siblings run on
-  a replacement worker.
+  a replacement worker. A part whose scratch folder can't be made (a full disk, say) fails alone with
+  ``kernel.scratch_failed`` and never runs; the slot keeps its worker for the next part.
 - **Reuse.** A worker takes another part only after it has restored its working directory, the SDK's report state
   and descriptors 1 and 2 (``worker.reset``). One whose reset fails is discarded, and a replacement takes its place.
 - **Process groups.** Each worker is started by a guard that leads a session and a process group of its own
@@ -25,6 +27,10 @@ parts. Results come back in request order, whichever part finished first.
   with SIGTERM to its group, at most ``GRACE_S`` of waiting, SIGKILL to the group and a wait, and closes its pipes.
   It does so at a discard, after a crash and on ``cancel``. A provider that is killed outright ends every worker
   through the pipe.
+- **A deadline.** ``run`` may take a deadline, a ``time.monotonic()`` value. A worker that is still on a part when
+  it passes is killed at once, SIGKILL to its group with no grace, and its part fails with ``kernel.part_stopped``;
+  a part no worker took by then fails with ``kernel.part_unreached`` and never runs. A reply that arrived before the
+  deadline is kept, even when the pool reads it after (research R13).
 
 Nothing here imports a kernel: the work function, ``module:function``, is named by the caller and imported in each
 worker. It takes the part's request, a JSON object, and returns a JSON value."""
@@ -57,6 +63,12 @@ START_TIMEOUT_S = 120.0
 """The longest a worker may take to import its work function, which imports the kernel."""
 POLL_S = 0.1
 WORKER_DIED = "kernel.worker_died"
+PART_STOPPED = "kernel.part_stopped"
+"""The code of a part whose worker was still running it when the run's deadline passed."""
+PART_UNREACHED = "kernel.part_unreached"
+"""The code of a part no worker took before the run's deadline."""
+SCRATCH_FAILED = "kernel.scratch_failed"
+"""The code of a part whose scratch folder couldn't be made, so it never ran."""
 PART_NUMBER = re.compile(r"^[A-Z0-9][A-Z0-9-]{1,31}$")
 SCRATCH = "scratch"
 REQUEST = "request"
@@ -64,11 +76,20 @@ REQUEST = "request"
 lower case, so none is named so."""
 
 
+def usable_cpus() -> int:
+    """The CPUs this process may run on: its affinity set where the platform has one (``taskset``, a cpuset), else
+    the CPU count."""
+    try:
+        return len(os.sched_getaffinity(0)) or 1
+    except (AttributeError, OSError):
+        return os.cpu_count() or 1
+
+
 def worker_count(parts: int, granted: int | None = None, cpus: int | None = None) -> int:
-    """The workers a run of ``parts`` parts uses: the smallest of ``granted`` (4 when None), the CPU count and
-    ``parts``, and at least one."""
+    """The workers a run of ``parts`` parts uses: the smallest of ``granted`` (4 when None), the CPUs this process
+    may use (``usable_cpus``) and ``parts``, and at least one."""
     limit = DEFAULT_WORKERS if granted is None else granted
-    return max(1, min(limit, cpus if cpus is not None else (os.cpu_count() or 1), parts))
+    return max(1, min(limit, cpus if cpus is not None else usable_cpus(), parts))
 
 
 @contextlib.contextmanager
@@ -91,6 +112,10 @@ class PoolCancelled(Exception):
 
 class WorkerLost(Exception):
     """A worker that died, closed its pipes, or sent a frame no worker sends."""
+
+
+class DeadlinePassed(Exception):
+    """The run's deadline passed before the worker answered."""
 
 
 @dataclass(frozen=True)
@@ -143,15 +168,17 @@ def _close(fd: int) -> None:
 class _Worker:
     """One worker process and the pipes the pool talks to it on. ``pid`` is also its process group's id."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the pool's own inputs to one worker, the run's deadline last
         self,
         out_dir: Path,
         death_read: int,
         work: str,
         sys_path: Sequence[str],
         cancelled: Callable[[], bool],
+        stop_at: float | None = None,
     ) -> None:
         self._cancelled = cancelled
+        self._stop_at = stop_at
         self._ended = False
         requests_read, self._requests = os.pipe()
         self._replies, replies_write = os.pipe()
@@ -201,16 +228,29 @@ class _Worker:
         except (BrokenPipeError, OSError, ValueError) as error:
             raise WorkerLost(f"its pipe closed: {error}") from None
 
+    def _past_stop(self) -> bool:
+        return self._stop_at is not None and time.monotonic() >= self._stop_at
+
+    def _wait_s(self) -> float:
+        """How long one poll may wait: ``POLL_S``, or less when the run's deadline comes sooner."""
+        if self._stop_at is None:
+            return POLL_S
+        return max(0.0, min(POLL_S, self._stop_at - time.monotonic()))
+
     def receive(self, deadline: float | None = None) -> dict[str, Any]:
         """The worker's next frame, polling for a cancel. ``WorkerLost`` when it closed its pipe, sent a bad frame
-        or passed ``deadline``; ``PoolCancelled`` when the run was cancelled."""
+        or passed ``deadline``; ``PoolCancelled`` when the run was cancelled; ``DeadlinePassed`` when the run's
+        deadline passed with no frame waiting. A frame that is waiting is read first, so a reply sent before the
+        deadline is never lost to it."""
         while True:
             if self._cancelled():
                 raise PoolCancelled
             if deadline is not None and time.monotonic() > deadline:
                 raise WorkerLost("it took too long to start")
-            ready, _, _ = select.select([self._replies], [], [], POLL_S)
+            ready, _, _ = select.select([self._replies], [], [], self._wait_s())
             if not ready:
+                if self._past_stop():
+                    raise DeadlinePassed
                 continue
             try:
                 message = read_frame(self._replies)
@@ -221,15 +261,17 @@ class _Worker:
             return message
 
     def end(self) -> None:
-        """Terminate the worker's group, wait at most ``GRACE_S``, kill it, join and close the pipes. Idempotent."""
+        """Terminate the worker's group, wait at most ``GRACE_S``, kill it, join and close the pipes. Past the run's
+        deadline the group is killed at once, with no grace. Idempotent."""
         if self._ended:
             return
         self._ended = True
-        _signal_group(self.pid, signal.SIGTERM)
-        try:
-            self.process.wait(GRACE_S)
-        except subprocess.TimeoutExpired:
-            pass
+        if not self._past_stop():
+            _signal_group(self.pid, signal.SIGTERM)
+            try:
+                self.process.wait(GRACE_S)
+            except subprocess.TimeoutExpired:
+                pass
         _signal_group(self.pid, signal.SIGKILL)
         self.process.wait()
         _close(self._requests)
@@ -255,6 +297,11 @@ class _Queue:
 
 def _died(pn: str, why: str, seconds: float, pid: int | None) -> PartOutcome:
     failure = PartFailure(WORKER_DIED, "WorkerDied", f"the worker running {pn} died: {why}", "")
+    return PartOutcome(pn, False, error=failure, seconds=seconds, pid=pid)
+
+
+def _stopped(pn: str, code: str, why: str, seconds: float = 0.0, pid: int | None = None) -> PartOutcome:
+    failure = PartFailure(code, "DeadlinePassed", why, "")
     return PartOutcome(pn, False, error=failure, seconds=seconds, pid=pid)
 
 
@@ -296,22 +343,25 @@ class Pool:
         self.sys_path = [str(each) for each in sys_path]
         self._cancel = threading.Event()
         self._death_read = -1
+        self._stop_at: float | None = None
 
     def cancel(self) -> None:
         """End the run: ``run`` ends every worker's group, removes the scratch folders and raises
         ``PoolCancelled``."""
         self._cancel.set()
 
-    def run(self, jobs: Sequence[PartJob]) -> list[PartOutcome]:
+    def run(self, jobs: Sequence[PartJob], deadline: float | None = None) -> list[PartOutcome]:
         """One outcome for each of ``jobs``, in request order. Raises ``PoolCancelled`` after ``cancel``, and
         ``ValueError`` for a part number that isn't one or is repeated. Every worker is gone and no scratch folder
-        is left when it returns or raises."""
+        is left when it returns or raises. Past ``deadline``, a ``time.monotonic()`` value, a running part is
+        stopped and an unstarted one is never run (``PART_STOPPED``, ``PART_UNREACHED``)."""
         names = [job.pn for job in jobs]
         if not all(PART_NUMBER.match(each) for each in names) or len(set(names)) != len(names):
             raise ValueError("each part number must be a part number, and appear once")
         if not jobs:
             return []
         queue = _Queue(len(jobs))
+        self._stop_at = deadline
         death_read, death_write = os.pipe()
         self._death_read = death_read
         try:
@@ -325,12 +375,19 @@ class Pool:
             self._remove_scratch(names)
         if self._cancel.is_set():
             raise PoolCancelled
-        return [each for each in queue.results if each is not None]
+        unreached = "the deadline passed before a worker took the part"
+        return [
+            each if each is not None else _stopped(job.pn, PART_UNREACHED, unreached)
+            for job, each in zip(jobs, queue.results, strict=True)
+        ]
+
+    def _past_stop(self) -> bool:
+        return self._stop_at is not None and time.monotonic() >= self._stop_at
 
     def _slot(self, jobs: Sequence[PartJob], queue: _Queue) -> None:
         worker: _Worker | None = None
         try:
-            while not self._cancel.is_set() and (index := queue.take()) is not None:
+            while not self._cancel.is_set() and not self._past_stop() and (index := queue.take()) is not None:
                 worker, outcome = self._attempt(worker, jobs[index])
                 queue.results[index] = outcome
                 if self._on_done is not None:
@@ -346,19 +403,30 @@ class Pool:
         part's outcome."""
         started = time.monotonic()
         scratch = self.out_dir / SCRATCH / job.pn
-        scratch.mkdir(parents=True, exist_ok=True)
         pid = worker.pid if worker is not None else None
         try:
+            scratch.mkdir(parents=True, exist_ok=True)
+        except OSError as error:
+            why = f"the scratch folder of {job.pn} couldn't be made: {error.strerror or error}"
+            failure = PartFailure(SCRATCH_FAILED, type(error).__name__, why, "")
+            return worker, PartOutcome(
+                job.pn, False, error=failure, seconds=time.monotonic() - started, pid=pid
+            )
+        try:
             worker = worker or _Worker(
-                self.out_dir, self._death_read, self.work, self.sys_path, self._cancel.is_set
+                self.out_dir, self._death_read, self.work, self.sys_path, self._cancel.is_set, self._stop_at
             )
             pid = worker.pid
             reply = self._exchange(worker, job, scratch)
-        except WorkerLost as lost:
+        except (WorkerLost, DeadlinePassed) as lost:
             if worker is not None:
                 worker.end()
             shutil.rmtree(scratch, ignore_errors=True)
-            return None, _died(job.pn, str(lost), time.monotonic() - started, pid)
+            seconds = time.monotonic() - started
+            if isinstance(lost, DeadlinePassed):
+                why = f"the deadline passed while {job.pn} ran, and its worker was killed"
+                return None, _stopped(job.pn, PART_STOPPED, why, seconds, pid)
+            return None, _died(job.pn, str(lost), seconds, pid)
         except BaseException:
             if worker is not None:
                 worker.end()

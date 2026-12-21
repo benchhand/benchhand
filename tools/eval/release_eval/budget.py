@@ -4,8 +4,8 @@
 
 """The fuzz profiles and the budget counter (spec 017 FR-028, research R1, plan "The CI and nightly split").
 
-``ci`` runs 25 examples per target, derandomized, on every PR; ``nightly`` runs 200 with a random seed that its
-run records; ``round`` runs each target's budget from the spec's Fuzz budgets table, which the dry run freezes.
+``ci`` runs 25 examples per generating cell, derandomized, in the merge queue and on a heavy-tier run (an ordinary PR
+replays the corpus only); ``nightly`` runs 200 with a random seed that its run records; ``round`` runs each target's budget from the spec's Fuzz budgets table, which the dry run freezes.
 ``tests/fuzz/conftest.py`` registers the three and loads the one ``HYPOTHESIS_PROFILE`` names.
 
 A target's budget counts only generated examples checked against every oracle that applies. An example with an
