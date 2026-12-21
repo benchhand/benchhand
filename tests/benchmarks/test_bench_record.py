@@ -1,0 +1,122 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Benchmarks of the record rules on the lamp-arm record grown to 50 parts: the assembly walk, the impact
+comparison of two states of the record, the part contract and the rules that judge a record already read. The
+record is read and its sides are built outside the measured call, so each measured call does CPU work only."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+from bench_support import edit_yaml
+from benchhand_core.record import documents
+from benchhand_core.record.impact.compare import compare
+from benchhand_core.record.impact.sides import Side, current_side
+from benchhand_core.record.rules import bom, completeness, decisions, drawing, print_settings
+from benchhand_core.record.rules.assembly import Inventory, inventory
+from benchhand_core.record.store import RecordRead, check_document, load_record, read_record
+from pytest_codspeed import BenchmarkFixture
+
+
+@pytest.fixture
+def read(lamp_arm_50_parts: Path) -> RecordRead:
+    """The 50-part record, read once."""
+    found = read_record(lamp_arm_50_parts)
+    assert not found.errors, found.errors
+    assert len(found.parts) == 50
+    return found
+
+
+@pytest.fixture
+def placed(read: RecordRead) -> Inventory:
+    """The assembly's inventory of the 50-part record."""
+    record = read.record()
+    inventory_of, problems = inventory(record.assembly, record.parts)
+    assert not problems
+    return inventory_of
+
+
+def test_the_assembly_walk_of_50_parts(
+    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    record = read.record()
+    placed, problems = benchmark(inventory, record.assembly, record.parts)
+    assert not problems
+    assert len(placed.occurrences) >= 50
+
+
+@pytest.fixture
+def sides(lamp_arm_50_parts: Path) -> tuple[Side, Side]:
+    """The record before and after a material change of the last part."""
+    before = current_side(lamp_arm_50_parts, load_record(lamp_arm_50_parts))
+    edit_yaml(
+        lamp_arm_50_parts / "design/parts/LMP-0050/part.yaml",
+        lambda data: data.update(material="petg-cf"),
+    )
+    after = current_side(lamp_arm_50_parts, load_record(lamp_arm_50_parts))
+    assert isinstance(before, Side), before
+    assert isinstance(after, Side), after
+    return before, after
+
+
+def test_compare_two_states_of_a_50_part_record(
+    sides: tuple[Side, Side], bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    before, after = sides
+    impact = benchmark(compare, before, after)
+    assert impact.changed["LMP-0050"] == ("material",)
+
+
+def test_check_the_50_part_documents_against_the_part_contract(
+    lamp_arm_50_parts: Path, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    documents_by_pn = {
+        folder.name: yaml.safe_load((folder / "part.yaml").read_text(encoding="utf-8"))
+        for folder in sorted((lamp_arm_50_parts / "design/parts").iterdir())
+    }
+    assert len(documents_by_pn) == 50
+
+    def check_all() -> int:
+        for pn, data in documents_by_pn.items():
+            check_document(documents.part(pn), data)
+        return len(documents_by_pn)
+
+    assert benchmark(check_all) == 50
+
+
+def test_check_the_print_settings_of_50_parts(
+    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    assert benchmark(print_settings.check, read.parts) == []
+
+
+def test_check_the_drawing_rules_of_50_parts(
+    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    assert read.product is not None
+    assert benchmark(drawing.check, read.product, read.parts) == []
+
+
+def test_check_the_decision_references(
+    read: RecordRead, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    findings = benchmark(decisions.check, read)
+    assert isinstance(findings, list)
+
+
+def test_check_the_bom_of_50_parts(
+    read: RecordRead, placed: Inventory, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    assert read.bom is not None
+    assert benchmark(bom.check, read.bom, read.parts, placed) == []
+
+
+def test_check_the_completeness_of_the_50_part_record(
+    read: RecordRead, placed: Inventory, bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    findings = benchmark(completeness.check, read, placed)
+    assert isinstance(findings, list)

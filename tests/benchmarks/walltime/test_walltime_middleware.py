@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Benchmarks of the middleware chain: one tool call through the real chain around a synthetic tool
+"""Wall-time benchmarks of the middleware chain: one tool call through the real chain around a synthetic tool
 (tools/chain_run), for a read that stamps one input and for a write, each on a 10 KB argument. The chain's audit
-append is part of a call."""
+append is part of a call, so they do filesystem work and run on the macro runners, not in simulation."""
 
 from __future__ import annotations
 

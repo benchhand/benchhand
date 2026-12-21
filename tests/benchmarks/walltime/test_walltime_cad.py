@@ -3,18 +3,28 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """Wall-time benchmarks of the CAD kernels behind the providers: a part model built into a shape and written as STEP
-through the kernel provider's adapters (CadQuery, build123d), and the same part made and exported in FreeCAD.
+through the kernel provider's adapters (CadQuery, build123d), and the same part made and exported in FreeCAD through
+the FreeCAD provider's `run_job`.
 
 No kernel is in the workspace lock: CadQuery pins OCP 7.9 and build123d OCP 8.0, so no one environment holds both
-(providers/kernel/pyproject.toml), and FreeCAD can't be installed from PyPI. Each benchmark skips where its library
-is not importable, and runs in an environment that has it."""
+(providers/kernel/pyproject.toml), and FreeCAD can't be installed from PyPI. The CadQuery and build123d benchmarks
+skip where their library is not importable, and the FreeCAD one skips where no `freecadcmd` is found. Each runs in
+an environment that has its kernel."""
 
 from __future__ import annotations
 
+import tempfile
+import threading
 from pathlib import Path
 
 import pytest
+from benchhand_contracts.models.provider.freecad_job_schema import JobResult
+from benchhand_contracts.models.provider.protocol_schema import HookParamsBase
+from benchhand_provider import Context
+from benchhand_provider.context import Request
 from pytest_codspeed import BenchmarkFixture
+
+REPOSITORY = Path(__file__).resolve().parents[3]
 
 MODELS = {
     "cadquery": (
@@ -34,6 +44,32 @@ MODELS = {
         "    return fillet(plate.edges().filter_by(lambda edge: edge.length == 10), 2)\n"
     ),
 }
+
+
+FREECAD_JOB = """\
+import json
+import os
+
+import FreeCAD
+import Part
+
+spec = json.load(open(os.environ["BENCHHAND_FREECAD_JOB_SPEC"]))
+document = FreeCAD.newDocument("bench")
+try:
+    box = document.addObject("Part::Box", "Plate")
+    box.Length, box.Width, box.Height = 40, 30, 10
+    document.recompute()
+    Part.export([box], {step!r})
+finally:
+    FreeCAD.closeDocument(document.Name)
+result = {{"run_id": spec["run_id"], "status": "ok", "result": {{"coverage": {{"status": "pass"}}, "artifacts": []}}}}
+temporary = spec["result_path"] + ".tmp"
+with open(temporary, "w") as stream:
+    json.dump(result, stream)
+os.replace(temporary, spec["result_path"])
+"""
+"""The job script: it runs under FreeCAD's own Python, which has none of the workspace's packages, so it builds the
+part, exports STEP and writes the result with the standard library. The provider's runner does the rest."""
 
 
 def model_file(folder: Path, kernel: str) -> Path:
@@ -77,21 +113,38 @@ def test_build123d_builds_a_part_and_writes_step(
 
 
 def test_freecad_makes_a_part_and_exports_step(
-    tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
+    tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    freecad = pytest.importorskip("FreeCAD")
-    part = pytest.importorskip("Part")
+    """The export runs as a job through the FreeCAD provider's `run_job`: the runner starts `freecadcmd` in its own
+    group, the job builds the part and writes the result, and the runner reads it back."""
+    from benchhand_cad_app_freecad import runner
+    from benchhand_provider import ExternalMissing
+
+    try:
+        runner.freecadcmd()
+    except ExternalMissing as missing:
+        pytest.skip(str(missing))
     step = tmp_path / "part.step"
+    script = tmp_path / "job.py"
+    script.write_text(FREECAD_JOB.format(step=str(step)), encoding="utf-8")
+    environment = tmp_path / "environment"
+    for folder in ("site", "user", "Mod"):
+        (environment / folder).mkdir(parents=True)
+    project = tmp_path / "project"
+    (project / "out").mkdir(parents=True)
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(scratch))
+    params = HookParamsBase.model_validate(
+        {"projectRoot": str(project), "outDir": str(project / "out"), "input": {}}
+    )
+    context = Context(
+        Request(1, project / "out", frozenset(), threading.Event()), lambda _method, _params: None
+    )
 
-    def make_and_export() -> None:
-        document = freecad.newDocument("bench")
-        try:
-            box = document.addObject("Part::Box", "Plate")
-            box.Length, box.Width, box.Height = 40, 30, 10
-            document.recompute()
-            part.export([box], str(step))
-        finally:
-            freecad.closeDocument(document.Name)
+    def export() -> JobResult:
+        return runner.run_job("cad-app/drawing", script, params, context, environment)
 
-    benchmark(make_and_export)
+    result = benchmark(export)
+    assert result.status.value == "ok", result.finding.message if result.finding else result
     assert step.stat().st_size > 0

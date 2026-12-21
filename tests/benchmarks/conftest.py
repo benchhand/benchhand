@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 REPOSITORY = Path(__file__).resolve().parents[2]
+BENCHMARKS = Path(__file__).resolve().parent
 LAMP_ARM_HW = REPOSITORY / "reference" / "examples" / "lamp-arm" / "hw"
 
 # `record_support` is the test helper of benchhand-core that converts the reference record to the current record
@@ -45,11 +46,15 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     return None
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """Give each benchmark a long timeout: CodSpeed's simulation runs the interpreter under valgrind, which is far
-    slower than the default 120 s allows for a benchmark's fixtures and its measured call together."""
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Give each benchmark a long timeout when CodSpeed runs: its simulation runs the interpreter under valgrind,
+    which is far slower than the default 120 s allows for a benchmark's fixtures and its measured call together.
+    Tests outside this folder keep the default limit."""
+    if not _codspeed_asked(config):
+        return
     for item in items:
-        item.add_marker(pytest.mark.timeout(SIMULATION_TIMEOUT_SECONDS))
+        if BENCHMARKS in Path(item.path).parents:
+            item.add_marker(pytest.mark.timeout(SIMULATION_TIMEOUT_SECONDS))
 
 
 def pytest_generate_tests(metafunc: pytest.Metafunc) -> None:

@@ -2,9 +2,10 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Benchmarks of the flow engine on the lamp-arm record: the next actions of the project, its gates, and a
-transition the engine refuses. Each call reads the record and judges the shipped flow with the real CEL host. The
-project is at a stage no decision approves, so no call writes."""
+"""Wall-time benchmarks of the flow engine on the lamp-arm record: the next actions of the project, its gates, and a
+transition the engine refuses. Each call reads the record and judges the shipped flow with the real CEL host, so
+they do filesystem work and run on the macro runners, not in simulation. The project is at a stage no decision
+approves, so no call writes."""
 
 from __future__ import annotations
 

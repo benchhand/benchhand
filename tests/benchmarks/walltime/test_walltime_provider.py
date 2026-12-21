@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import subprocess
 import sys
-import tempfile
 from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any, cast
@@ -21,19 +20,19 @@ from pytest_codspeed import BenchmarkFixture
 
 ECHO = Path(__file__).resolve().parents[3] / "packages/benchhand-provider/examples/echo/provider.py"
 CALLS = 50
+ROUNDS = 10
 LIMIT = 16 * 1024 * 1024
 
 
 class Client:
     """The host's side of one provider process: framed JSON-RPC over its pipes."""
 
-    def __init__(self, parent: Path) -> None:
-        self.project = Path(tempfile.mkdtemp(dir=parent))
+    def __init__(self, project: Path) -> None:
+        self.project = project
         self.process = subprocess.Popen(
             [sys.executable, str(ECHO)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.project
         )
         self.next_id = 0
-        self.probes = 0
         self.stdin = cast(IO[bytes], self.process.stdin)
         self.stdout = cast(IO[bytes], self.process.stdout)
 
@@ -63,10 +62,8 @@ class Client:
         assert "result" in reply, reply
         self.send({"jsonrpc": "2.0", "method": "initialized"})
 
-    def probe(self) -> dict[str, Any]:
-        self.probes += 1
-        out_dir = self.project / "out" / f"call-{self.probes}"
-        out_dir.mkdir(parents=True)
+    def probe(self, out_dir: Path) -> dict[str, Any]:
+        """One `cli/run` call whose output folder the caller made before the measured call."""
         return self.call(
             "cli/run",
             {
@@ -84,32 +81,58 @@ class Client:
         self.stdout.close()
 
 
+def make_out_dirs(project: Path, count: int) -> list[Path]:
+    """The output folders of `count` calls, made outside the measured call."""
+    folders = [project / "out" / f"call-{number}" for number in range(count)]
+    for folder in folders:
+        folder.mkdir(parents=True)
+    return folders
+
+
 @pytest.fixture
 def client(tmp_path: Path) -> Iterator[Client]:
-    started = Client(tmp_path)
+    project = tmp_path / "project"
+    project.mkdir()
+    started = Client(project)
     started.handshake()
     yield started
     started.close()
 
 
 def test_provider_calls_over_a_started_provider(
-    client: Client, bench_arch: str, benchmark: BenchmarkFixture
+    client: Client, tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
-    def calls() -> int:
-        return sum("result" in client.probe() for _ in range(CALLS))
+    rounds = 0
 
-    answered = benchmark(calls)
+    def setup() -> tuple[tuple[list[Path]], dict[str, Any]]:
+        nonlocal rounds
+        rounds += 1
+        return (make_out_dirs(tmp_path / f"round-{rounds}", CALLS),), {}
+
+    def calls(out_dirs: list[Path]) -> int:
+        return sum("result" in client.probe(out_dir) for out_dir in out_dirs)
+
+    answered = benchmark.pedantic(calls, setup=setup, rounds=ROUNDS)
     assert answered == CALLS
 
 
 def test_provider_start_handshake_and_stop(
     tmp_path: Path, bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
-    def round_trip() -> dict[str, Any]:
-        started = Client(tmp_path)
+    rounds = 0
+
+    def setup() -> tuple[tuple[Path, Path], dict[str, Any]]:
+        nonlocal rounds
+        rounds += 1
+        project = tmp_path / f"round-{rounds}"
+        (out_dir,) = make_out_dirs(project, 1)
+        return (project, out_dir), {}
+
+    def round_trip(project: Path, out_dir: Path) -> dict[str, Any]:
+        started = Client(project)
         started.handshake()
-        reply = started.probe()
+        reply = started.probe(out_dir)
         started.close()
         return reply
 
-    assert "result" in benchmark(round_trip)
+    assert "result" in benchmark.pedantic(round_trip, setup=setup, rounds=ROUNDS)

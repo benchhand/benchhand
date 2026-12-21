@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""Benchmarks of the storage layer: the seal of a staged build as the next version, and the hash of the record
-tree. The seal writes, so each measured call gets a fresh project from the pedantic setup."""
+"""Wall-time benchmarks of the storage layer: the seal of a staged build as the next version, and the hash of the
+record tree. Both do filesystem work, so they run on the macro runners, not in simulation. The seal writes, so each
+measured call gets a fresh project from the pedantic setup."""
 
 from __future__ import annotations
 
