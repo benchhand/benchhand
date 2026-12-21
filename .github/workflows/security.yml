@@ -65,11 +65,11 @@ jobs:
       - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
         with:
           just-version: 1.59.0
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
           MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
         with:
-          version: 2026.12.4
+          version: 2026.12.7
           install_args: osv-scanner
           cache: false
       - run: just audit
