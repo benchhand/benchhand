@@ -22,7 +22,11 @@ REQUIREMENTS = "[policy.rigor] + record.requirements.map(r, r.id)"
 
 @pytest.fixture(scope="module")
 def host() -> CelHost:
-    return CelHost(SLOTS)
+    """A host that has made one check, so the packaged scope and descriptors it reads on the first check are loaded
+    before any benchmark measures a call."""
+    warmed = CelHost(SLOTS)
+    assert warmed.check(ScopeSlot.void_scope, GUARD).program is not None
+    return warmed
 
 
 def program_of(host: CelHost, slot: ScopeSlot, expression: str) -> Program:

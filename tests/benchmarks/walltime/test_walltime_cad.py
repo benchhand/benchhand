@@ -13,6 +13,7 @@ an environment that has its kernel."""
 
 from __future__ import annotations
 
+import hashlib
 import tempfile
 import threading
 from pathlib import Path
@@ -47,6 +48,7 @@ MODELS = {
 
 
 FREECAD_JOB = """\
+import hashlib
 import json
 import os
 
@@ -54,22 +56,36 @@ import FreeCAD
 import Part
 
 spec = json.load(open(os.environ["BENCHHAND_FREECAD_JOB_SPEC"]))
+step = os.path.join(spec["params"]["outDir"], "part.step")
 document = FreeCAD.newDocument("bench")
 try:
     box = document.addObject("Part::Box", "Plate")
     box.Length, box.Width, box.Height = 40, 30, 10
     document.recompute()
-    Part.export([box], {step!r})
+    Part.export([box], step)
 finally:
     FreeCAD.closeDocument(document.Name)
-result = {{"run_id": spec["run_id"], "status": "ok", "result": {{"coverage": {{"status": "pass"}}, "artifacts": []}}}}
+data = open(step, "rb").read()
+artifact = {
+    "path": step,
+    "mediaType": "model/step",
+    "role": "step",
+    "bytes": len(data),
+    "sha256": hashlib.sha256(data).hexdigest(),
+}
+result = {
+    "run_id": spec["run_id"],
+    "status": "ok",
+    "result": {"coverage": {"status": "pass"}, "artifacts": [artifact]},
+}
 temporary = spec["result_path"] + ".tmp"
 with open(temporary, "w") as stream:
     json.dump(result, stream)
 os.replace(temporary, spec["result_path"])
 """
 """The job script: it runs under FreeCAD's own Python, which has none of the workspace's packages, so it builds the
-part, exports STEP and writes the result with the standard library. The provider's runner does the rest."""
+part, exports STEP under the request's `outDir`, lists it as an artifact and writes the result with the standard
+library. The provider's runner does the rest."""
 
 
 def model_file(folder: Path, kernel: str) -> Path:
@@ -124,22 +140,21 @@ def test_freecad_makes_a_part_and_exports_step(
         runner.freecadcmd()
     except ExternalMissing as missing:
         pytest.skip(str(missing))
-    step = tmp_path / "part.step"
     script = tmp_path / "job.py"
-    script.write_text(FREECAD_JOB.format(step=str(step)), encoding="utf-8")
+    script.write_text(FREECAD_JOB, encoding="utf-8")
     environment = tmp_path / "environment"
     for folder in ("site", "user", "Mod"):
         (environment / folder).mkdir(parents=True)
     project = tmp_path / "project"
-    (project / "out").mkdir(parents=True)
+    out_dir = project / "out"
+    out_dir.mkdir(parents=True)
+    step = out_dir / "part.step"
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     monkeypatch.setattr(tempfile, "tempdir", str(scratch))
-    params = HookParamsBase.model_validate(
-        {"projectRoot": str(project), "outDir": str(project / "out"), "input": {}}
-    )
+    params = HookParamsBase.model_validate({"projectRoot": str(project), "outDir": str(out_dir), "input": {}})
     context = Context(
-        Request(1, project / "out", frozenset(), threading.Event()), lambda _method, _params: None
+        Request(1, out_dir, frozenset({"artifacts"}), threading.Event()), lambda _method, _params: None
     )
 
     def export() -> JobResult:
@@ -147,4 +162,8 @@ def test_freecad_makes_a_part_and_exports_step(
 
     result = benchmark(export)
     assert result.status.value == "ok", result.finding.message if result.finding else result
-    assert step.stat().st_size > 0
+    assert result.result is not None
+    (artifact,) = result.result.root.artifacts
+    assert (artifact.path, artifact.role, artifact.media_type) == (str(step), "step", "model/step")
+    assert artifact.bytes == step.stat().st_size > 0
+    assert artifact.sha256 == hashlib.sha256(step.read_bytes()).hexdigest()
