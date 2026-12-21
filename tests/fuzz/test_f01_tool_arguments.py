@@ -103,8 +103,6 @@ STUB_BEADS = {
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
     "selection.assess": "bhn-299p8",
-    "version.parts": "bhn-90es",
-    "version.seal": "bhn-mol-9jv.4",
 }
 """The bead that builds each tool body still stubbed in ``benchhand_core.tools.wiring``, for the skip reason."""
 HIDDEN_PLACEHOLDERS = frozenset({"provider.cli", "provider.cli_admin"})
