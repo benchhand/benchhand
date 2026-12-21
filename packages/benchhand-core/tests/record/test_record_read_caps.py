@@ -13,10 +13,12 @@ from pathlib import Path
 
 import pytest
 from benchhand_core.record import documents, formats, store
-from benchhand_core.record.errors import RecordTooLargeError
+from benchhand_core.record.errors import RecordTooLargeError, WorkLimit
+from benchhand_core.record.evidence import guideline_files
 from benchhand_core.record.evidence.guideline_files import Layer, discover
 from benchhand_core.record.formats import FormatError, TooLarge, parse_yaml
 from benchhand_core.record.migrate.yaml_edit import Document
+from benchhand_core.record.rules import run_limits
 
 PRODUCT = documents.PRODUCT
 
@@ -43,7 +45,8 @@ def test_a_file_past_the_byte_cap_is_refused_unread(lamp_arm: Path, monkeypatch:
     test_record_yaml_limit.py covers)."""
     parsed: list[str] = []
     monkeypatch.setattr(store, "parse_csv", lambda text, schema: parsed.append(text))
-    (lamp_arm / documents.BOM.path).write_bytes(b"#" * (formats.MAX_TEXT_BYTES + 1))
+    with (lamp_arm / documents.BOM.path).open("wb") as sparse:
+        sparse.truncate(formats.MAX_TEXT_BYTES + 1)
 
     with pytest.raises(RecordTooLargeError) as caught:
         store.read_document(lamp_arm, documents.BOM)
@@ -84,10 +87,23 @@ def test_an_over_deep_document_is_refused_before_a_value_is_built(lamp_arm: Path
     assert loader.value.bound == "max_depth"
 
 
-def test_a_matrix_past_the_row_cap_is_refused_before_any_row_is_built(lamp_arm: Path) -> None:
+ROW_CAP = 3
+
+
+@pytest.fixture
+def small_row_cap(monkeypatch: pytest.MonkeyPatch) -> int:
+    """The row cap both readers apply, lowered to `ROW_CAP` (a header and 100_000 rows is a 30 s build)."""
+    monkeypatch.setattr(formats, "MAX_CSV_ROWS", ROW_CAP)
+    monkeypatch.setattr(store, "CSV_ROWS", WorkLimit("record.csv_rows", ROW_CAP, "rows"))
+    return ROW_CAP
+
+
+def test_a_matrix_past_the_row_cap_is_refused_before_any_row_is_built(
+    lamp_arm: Path, small_row_cap: int
+) -> None:
     """A small matrix can hold millions of rows; the count is checked as the rows are read."""
     header = (lamp_arm / documents.VERIFICATION.path).read_text().splitlines()[0]
-    text = header + "\n" + "x\n" * (formats.MAX_CSV_ROWS + 1)
+    text = header + "\n" + "x\n" * (small_row_cap + 1)
     assert len(text) < formats.MAX_TEXT_BYTES, "it is under the byte cap, so only the row cap refuses it"
 
     with pytest.raises(RecordTooLargeError) as by_header:
@@ -95,19 +111,14 @@ def test_a_matrix_past_the_row_cap_is_refused_before_any_row_is_built(lamp_arm: 
     with pytest.raises(TooLarge) as parsed:
         formats.parse_csv(text, store.contracts.schema(documents.VERIFICATION.contract))
 
-    assert (by_header.value.limit.name, by_header.value.limit.value) == (
-        "record.csv_rows",
-        formats.MAX_CSV_ROWS,
-    )
+    assert (by_header.value.limit.name, by_header.value.limit.value) == ("record.csv_rows", small_row_cap)
     assert parsed.value.bound == "max_rows"
 
 
-def test_a_matrix_at_the_row_cap_is_read() -> None:
-    text = "x\n" * formats.MAX_CSV_ROWS
+def test_a_matrix_at_the_row_cap_is_read(small_row_cap: int) -> None:
+    matrix, errors = store.matrix_from_text("name\n" + "x\n" * small_row_cap)
 
-    matrix, errors = store.matrix_from_text("name\n" + text)
-
-    assert len(matrix.rows) == formats.MAX_CSV_ROWS
+    assert len(matrix.rows) == small_row_cap
     assert errors  # the header and each row are faulty; the cap alone refuses nothing
 
 
@@ -133,17 +144,21 @@ def test_an_alias_counts_the_depth_of_the_node_it_names() -> None:
 def test_a_save_past_the_byte_cap_is_refused_and_keeps_the_existing_bytes(lamp_arm: Path) -> None:
     record = store.load_record(lamp_arm)
     before = (lamp_arm / PRODUCT.path).read_bytes()
-    product = record.product.model_copy(update={"general_tolerance": "t" * formats.MAX_TEXT_BYTES})
+    yaml_bound = len(before) + 512
+    product = record.product.model_copy(update={"general_tolerance": "t" * yaml_bound})
 
-    with pytest.raises(RecordTooLargeError) as refused:
+    with run_limits.in_force(yaml_bytes=yaml_bound), pytest.raises(RecordTooLargeError) as refused:
         store.save_document(lamp_arm, PRODUCT, product)
 
-    assert refused.value.limit.name == "record.yaml_max_bytes"  # a YAML file's own, tighter bound
+    assert (refused.value.limit.name, refused.value.limit.value) == ("record.yaml_max_bytes", yaml_bound)
     assert (lamp_arm / PRODUCT.path).read_bytes() == before
 
 
-def test_a_guideline_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unread(tmp_path: Path) -> None:
-    (tmp_path / "big.yaml").write_bytes(b"#" * (formats.MAX_TEXT_BYTES + 1))
+def test_a_guideline_file_past_the_byte_cap_or_not_a_regular_file_is_refused_unread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(guideline_files, "MAX_TEXT_BYTES", 64)
+    (tmp_path / "big.yaml").write_bytes(b"#" * 65)
     os.mkfifo(tmp_path / "fifo.yaml")  # reading a FIFO with no writer would block
 
     catalog = discover([Layer(tmp_path)])
