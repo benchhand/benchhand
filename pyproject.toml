@@ -34,6 +34,7 @@ dev = [
   "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
   "pytest-randomly==5.1.0",
   "pytest-timeout==2.4.0",
+  "pytest-codspeed==5.1.0",        # the CodSpeed benchmarks in tests/benchmarks (docs/testing.md)
 ]
 
 [tool.ruff]
