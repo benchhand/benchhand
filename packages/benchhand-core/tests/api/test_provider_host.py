@@ -1515,32 +1515,38 @@ def test_requests_two_concurrent_requests_cannot_share_an_out_dir(
     assert hook_out_dirs(each) == ["/project/out/0", "/project/out/1", "/project/out/0"]
 
 
-def test_requests_a_clean_shutdown_sends_shutdown_then_exit(session: Callable[..., Session]) -> None:
+def test_requests_a_clean_shutdown_sends_shutdown_then_exit(
+    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(connection_module, "SHUTDOWN_SECONDS", 60.0)
     each = session()
     each.connection.start()
     each.connection.call(request_in(0)).result(timeout=WAIT_SECONDS)
-    each.connection.close()
+    closing = threading.Thread(target=each.connection.close, daemon=True)
+    closing.start()
+    closing.join(WAIT_SECONDS)
+    assert not closing.is_alive(), "close waited for its timer, not for the reply to shutdown"
     assert each.wait_for_methods(5) == ["initialize", "initialized", "kernel/build", "shutdown", "exit"]
     assert each.process.wait(WAIT_SECONDS) == 0
 
 
 def test_requests_a_provider_that_ignores_shutdown_gets_exit_after_5_s_and_its_group_is_killed_2_s_later(
-    session: Callable[..., Session], monkeypatch: pytest.MonkeyPatch
+    session: Callable[..., Session],
 ) -> None:
-    assert (connection_module.SHUTDOWN_SECONDS, connection_module.EXIT_SECONDS) == (5.0, 2.0)
-    monkeypatch.setattr(connection_module, "SHUTDOWN_SECONDS", 1.0)
-    monkeypatch.setattr(connection_module, "EXIT_SECONDS", 0.5)
     each = session({"fault": "ignore-shutdown", "with_child": True})
     each.connection.start()
     child = each.child_pid()
+    started = time.monotonic()
     closing = threading.Thread(target=each.connection.close)
     closing.start()
-    assert wait_until(lambda: "shutdown" in each.methods(), KILLED_SECONDS)
-    assert "exit" not in each.methods()  # the provider's reply is awaited for the shutdown timer
-    assert wait_until(lambda: "exit" in each.methods(), KILLED_SECONDS)
-    assert running(child)  # and after exit, the provider has its own timer before the group is killed
+    assert wait_until(lambda: "exit" in each.methods(), 8.0)
+    exit_after = time.monotonic() - started
+    assert 4.9 <= exit_after < 6.0
+    assert running(child)
     closing.join(WAIT_SECONDS)
     assert not closing.is_alive()
+    killed_after = time.monotonic() - started
+    assert 6.9 <= killed_after < 9.0
     assert wait_until(lambda: not running(child), KILLED_SECONDS)
     assert each.methods()[-2:] == ["shutdown", "exit"]
 
@@ -2148,18 +2154,13 @@ def test_timeout_a_hung_hook_gets_a_cancel_at_its_deadline_and_provider_timeout_
     each.connection.start()
     future = each.connection.call(request_in(1, hold="never"))
     assert wait_until(lambda: "kernel/build" in each.methods())
-    clock.advance(0.9)
-    settle()
-    assert cancels(each) == []  # the deadline is not due
-    clock.advance(0.2)
+    assert clock.armed(1.0)  # the hook's deadline
+    clock.advance(1.0)
     assert wait_until(lambda: cancels(each) == [2], KILLED_SECONDS), (
         each.methods()
     )  # initialize is 1, the hook 2
-    clock.advance(GRACE - 0.5)
-    with pytest.raises(subprocess.TimeoutExpired):
-        each.process.wait(0.3)  # the provider is given the whole grace
-    assert not future.done()
-    clock.advance(0.6)
+    assert clock.armed(GRACE)
+    clock.advance(GRACE)
     failure = raised_failure(future)
     assert (failure.diagnostic, failure.code) == ("provider-timeout", "infra.provider.timeout")
     assert each.process.wait(0) != 0  # the group was gone before the failure was reported
@@ -2196,11 +2197,8 @@ def test_cancel_a_provider_that_cannot_stop_is_killed_when_the_grace_ends_and_th
     assert wait_until(lambda: "kernel/build" in each.methods())
     assert each.connection.cancel(future)
     assert wait_until(lambda: cancels(each) == [2], KILLED_SECONDS), each.methods()
-    clock.advance(GRACE - 0.5)
-    with pytest.raises(subprocess.TimeoutExpired):
-        each.process.wait(0.3)  # the provider is given the whole grace
-    assert not future.done()
-    clock.advance(0.6)
+    assert clock.armed(GRACE)
+    clock.advance(GRACE)
     failure = raised_failure(future)
     assert (failure.diagnostic, failure.code) == ("request-cancelled", "provider.request_cancelled")
     assert each.process.wait(0) != 0
@@ -2268,17 +2266,15 @@ def test_timeout_a_deadline_that_passes_before_the_request_is_written_fails_it_u
 
 
 class ArmedDeadlines(Deadlines):
-    """`Deadlines` that say when their first timer has been armed, and the seconds each timer was armed for."""
+    """`Deadlines` that record the seconds each timer was armed for, once it is armed."""
 
     def __init__(self, policy: DeadlinePolicy | None = None, *, clock: Callable[[], float]) -> None:
         super().__init__(policy, clock=clock)
-        self.armed = threading.Event()
         self.armed_for: list[float] = []
 
     def schedule(self, seconds: float, action: Callable[[], None]) -> deadlines_module.Timer:
         timer = super().schedule(seconds, action)
         self.armed_for.append(seconds)
-        self.armed.set()
         return timer
 
 
@@ -2293,6 +2289,10 @@ class Clock:
         self.now += seconds
         self.deadlines.wake()
 
+    def armed(self, seconds: float) -> bool:
+        """Whether a timer was armed for exactly `seconds`: the wait is bounded."""
+        return wait_until(lambda: seconds in self.deadlines.armed_for, KILLED_SECONDS)
+
 
 @pytest.fixture
 def clock() -> Iterator[Clock]:
@@ -2300,16 +2300,6 @@ def clock() -> Iterator[Clock]:
     controlled = Clock()
     yield controlled
     controlled.deadlines.close()
-
-
-def step_until_done(clock: Clock, future: Future[Any]) -> float:
-    """Move `clock` on in small steps until `future` is over, so that a timer armed by another one's action falls
-    due too. The seconds it moved, which cost no wall time; the wait for the end is bounded."""
-    started, end = clock.now, time.monotonic() + KILLED_SECONDS
-    while not future.done() and time.monotonic() < end:
-        clock.advance(CLOCK_STEP)
-        time.sleep(0.005)
-    return clock.now - started
 
 
 def settle() -> None:
@@ -2494,13 +2484,11 @@ def test_timeout_a_second_in_flight_request_on_the_killed_provider_fails_provide
     other = each.connection.call(request_in(1, hold="never"))
     hung = each.connection.call(export_in(2, "never"))
     assert wait_until(lambda: "kernel/export" in each.methods()), each.methods()
-    clock.advance(1.1)
+    assert clock.armed(1.0)  # the export's deadline
+    clock.advance(1.0)
     assert wait_until(lambda: cancels(each) == [3], KILLED_SECONDS), each.methods()
-    clock.advance(GRACE - 0.5)
-    with pytest.raises(subprocess.TimeoutExpired):
-        each.process.wait(0.3)  # the provider is given the whole grace
-    assert not hung.done()
-    clock.advance(0.6)
+    assert clock.armed(GRACE)
+    clock.advance(GRACE)
     own = raised_failure(hung)
     assert (own.diagnostic, own.code) == ("provider-timeout", "infra.provider.timeout")
     displaced = raised_failure(other, 1.0)
@@ -2522,8 +2510,10 @@ def test_timeout_a_provider_whose_progress_callback_blocks_is_still_killed_on_ti
     future = each.connection.call(request_in(1, hold="never", before_result=[progress]), progress=blocked)
     try:
         assert entered.wait(WAIT_SECONDS)  # the callback is stuck
-        clock.advance(1.1)
+        assert clock.armed(1.0)
+        clock.advance(1.0)
         assert wait_until(lambda: cancels(each) == [2], KILLED_SECONDS)  # out though the reader was stuck
+        assert clock.armed(GRACE)
         clock.advance(GRACE)
         failure = raised_failure(future)
         assert failure.diagnostic == "provider-timeout"
@@ -2617,14 +2607,18 @@ def test_timeout_the_deadline_of_an_override_applies_over_the_manifests(
 def test_timeout_initialize_gets_the_timer_of_its_policy_and_a_provider_that_never_answers_is_killed(
     session: Callable[..., Session],
 ) -> None:
-    controlled = Clock(DeadlinePolicy(initialize_s=1))
+    controlled = Clock(DeadlinePolicy(initialize_s=int(HANG_INITIALIZE_SECONDS)))
     each = session({"fault": "hang", "with_child": True}, deadlines=controlled.deadlines)
     try:
         with ThreadPoolExecutor(max_workers=1) as starting:
             future = starting.submit(each.connection.start)
-            assert controlled.deadlines.armed.wait(KILLED_SECONDS), "the initialize timer was never armed"
-            assert controlled.deadlines.armed_for == [1.0]  # the policy's, not a longer hook timer
-            step_until_done(controlled, future)
+            assert controlled.armed(HANG_INITIALIZE_SECONDS), (
+                "the initialize timer of the policy was never armed"
+            )
+            assert controlled.deadlines.armed_for == [HANG_INITIALIZE_SECONDS]  # not a hook's timer
+            controlled.advance(
+                HANG_INITIALIZE_SECONDS
+            )  # the timer's action ends the start, not the wait for the reply
             assert raised_failure(future).diagnostic == "provider-timeout"
     finally:
         controlled.deadlines.close()
@@ -3543,7 +3537,6 @@ FAKE = [sys.executable, "-m", "benchhand_provider.conformance.fake_provider"]
 READY = b"fake-provider ready\n"
 # SC-002: a reaction comes within the fault's timer plus 1 s on a quiet runner; the wall time is scaled for a loaded one
 SLACK = 1.0 * CI_RUNNER_FACTOR
-CLOCK_STEP = 0.25  # the seconds a controlled clock moves on at a time while a timer chain runs
 FRAME_FAULT_MESSAGES = {
     "missing-content-length": "framing error on standard output: missing Content-Length",
     "duplicate-content-length": "framing error on standard output: duplicate Content-Length",
@@ -3556,7 +3549,9 @@ FRAME_FAULT_MESSAGES = {
     "stray-stdout": "framing error on standard output: header lines must end in CRLF",
 }
 PRE_INITIALIZE_LIMIT = 1048576  # protocol section 1: the body limit before `initialize` completes
-HANG_INITIALIZE_SECONDS = 1.0  # the initialize timer the hang-initialize reaction gives the host
+HANG_INITIALIZE_SECONDS = (
+    2 * KILLED_SECONDS
+)  # longer than any real wait for the start: only the timer ends it
 NEGOTIATED_LIMIT = 16777216  # the host's proposal, which the fake provider's reply leaves as it is
 
 
@@ -3592,13 +3587,6 @@ class Fake:
 
     def request(self, **input_fields: Any) -> HookRequest:
         return build_request(**input_fields)
-
-    def moved_on_until(self, future: Future[Any]) -> float:
-        """Move the controlled clock, the host's shared scheduler's, on in small steps until `future` is over, so
-        that a timer that is armed by another one's action falls due too. The seconds it moved, which cost no
-        wall time; the wait is bounded."""
-        assert self.clock is not None
-        return step_until_done(self.clock, future)
 
     def assert_group_gone(self) -> None:
         """The provider and its child are gone: the host ended the group."""
@@ -3640,29 +3628,32 @@ def assert_the_host_serves_another_provider(tmp_path: Path, *, deadlines: Deadli
         second.close()
 
 
-def failed_start(each: Fake) -> tuple[ProviderFailure, float]:
-    with pytest.raises(ProviderFailure) as raised:
-        each.connection.start()
-    return raised.value, 0.0
+def failed_start(each: Fake) -> ProviderFailure:
+    """The failure of `start`, run on a thread so that a start that never ends fails the wait for it."""
+    starting = ThreadPoolExecutor(max_workers=1)
+    try:
+        return raised_failure(starting.submit(each.connection.start))
+    finally:
+        starting.shutdown(wait=False)
 
 
-def failed_hung_start(each: Fake) -> tuple[ProviderFailure, float]:
-    """`initialize` is never answered; its timer runs on the controlled clock, which moves once it is armed."""
+def failed_hung_start(each: Fake) -> ProviderFailure:
+    """`initialize` is never answered; its timer is on the controlled clock, which moves once, by that timer."""
     assert each.clock is not None
     with ThreadPoolExecutor(max_workers=1) as starting:
         future = starting.submit(each.connection.start)
-        assert each.clock.deadlines.armed.wait(KILLED_SECONDS), "the initialize timer was never armed"
+        assert each.clock.armed(HANG_INITIALIZE_SECONDS), "the initialize timer was never armed"
         assert each.clock.deadlines.armed_for == [HANG_INITIALIZE_SECONDS]
-        elapsed = each.moved_on_until(future)
-        return raised_failure(future), elapsed
+        each.clock.advance(HANG_INITIALIZE_SECONDS)
+        return raised_failure(future)
 
 
-def failed_hook(each: Fake) -> tuple[ProviderFailure, float]:
+def failed_hook(each: Fake) -> ProviderFailure:
     each.connection.start()
-    return raised_failure(each.connection.call(each.request())), 0.0
+    return raised_failure(each.connection.call(each.request()))
 
 
-def failed_cancel(each: Fake) -> tuple[ProviderFailure, float]:
+def failed_cancel(each: Fake) -> ProviderFailure:
     each.connection.start()
     future = each.connection.call(each.request())
     assert wait_until(lambda: b"request 2 held\n" in each.stderr()), each.stderr()
@@ -3670,17 +3661,23 @@ def failed_cancel(each: Fake) -> tuple[ProviderFailure, float]:
     # the cancel is delivered, and the host's grace timer, on the controlled clock, is armed and not yet due
     assert wait_until(lambda: b"cancel ignored: 2\n" in each.stderr()), each.stderr()
     assert not future.done()
-    elapsed = each.moved_on_until(future)
-    return raised_failure(future), elapsed
+    assert each.clock is not None
+    assert each.clock.armed(GRACE)
+    each.clock.advance(GRACE)
+    return raised_failure(future)
 
 
-def failed_hang(each: Fake) -> tuple[ProviderFailure, float]:
+def failed_hang(each: Fake) -> ProviderFailure:
     """The hook is held; its deadline and then its cancel grace run on the controlled clock."""
+    assert each.clock is not None
     each.connection.start()
     future = each.connection.call(each.request())
     assert wait_until(lambda: b"request 2 held\n" in each.stderr()), each.stderr()
-    elapsed = each.moved_on_until(future)
-    return raised_failure(future), elapsed
+    assert each.clock.armed(1.0)
+    each.clock.advance(1.0)
+    assert each.clock.armed(GRACE)
+    each.clock.advance(GRACE)
+    return raised_failure(future)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -3689,14 +3686,13 @@ class Reaction:
 
     fault: str
     at: str | None
-    act: Callable[[Fake], tuple[ProviderFailure, float]]
+    act: Callable[[Fake], ProviderFailure]
     diagnostic: str
     code: str
     message: str
     timer: float = 0.0
-    """The seconds the host's timer takes: wall time, or the controlled clock's when `clocked`."""
-    clocked: bool = False
-    """Whether the host's shared scheduler runs on a controlled clock, which the act moves on."""
+    """The seconds the host's timer takes on the controlled clock, which only the act moves; 0 for a fault that
+    the host reports at once, with the clock frozen."""
     stderr: bytes = READY
     """What the provider wrote to standard error, which a failure of the host's shows as its tail."""
     options: Callable[[], dict[str, Any]] = dict
@@ -3728,7 +3724,6 @@ REACTIONS = {
         "infra.provider.timeout",
         "the provider didn't complete initialize in time",
         timer=HANG_INITIALIZE_SECONDS,
-        clocked=True,
         options=lambda: {"initialize_seconds": HANG_INITIALIZE_SECONDS},
     ),
     "hang-hook": Reaction(
@@ -3739,7 +3734,6 @@ REACTIONS = {
         "infra.provider.timeout",
         "the hook synthetic:kernel/build passed its deadline of 1 s",
         timer=1.0 + GRACE,
-        clocked=True,  # the clock is frozen until the request is held, so its deadline can't pass before it is sent
         # the deadline is the manifest's, and the shared scheduler runs it, as it runs the second provider's
         options=lambda: {"declared": manifest(timeouts={"kernel/build": 1})},
         stderr=READY + b"request 2 held\n",
@@ -3752,7 +3746,6 @@ REACTIONS = {
         "provider.request_cancelled",
         "the request was cancelled by its caller",
         timer=GRACE,
-        clocked=True,
         stderr=READY + b"request 2 held\ncancel ignored: 2\n",  # the cancel reached it, and it did nothing
     ),
     "exit-mid-request": Reaction(
@@ -3772,21 +3765,22 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_t
     fake: Callable[..., Fake], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     reaction = REACTIONS[name]
-    clock = Clock() if reaction.clocked else None
+    clock = Clock()
     options = reaction.options()
-    if clock is not None:
-        options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
+    options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
     each = fake(reaction.fault, at=reaction.at, child=True, **options)
     each.clock = clock
-    failure, elapsed = reaction.act(each)
+    started = clock.now
+    failure = reaction.act(each)
+    moved = clock.now - started
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
     assert failure.message == reaction.message
-    assert elapsed >= reaction.timer  # the controlled clock's seconds; the wait for the end is bounded
+    assert moved == reaction.timer  # a fault that has no timer was reported with the clock frozen
     each.assert_group_gone()
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
         assert failure.stderr_tail == reaction.stderr
-    assert_the_host_serves_another_provider(tmp_path, deadlines=None if clock is None else clock.deadlines)
+    assert_the_host_serves_another_provider(tmp_path, deadlines=clock.deadlines)
 
 
 def test_fake_provider_progress_for_an_unknown_id_is_dropped_and_logged_and_the_request_goes_on(
@@ -3823,7 +3817,7 @@ def test_fake_provider_one_invalid_header_byte_with_standard_output_left_open_is
     # must be classified when it arrives, not when the initialize or hook timer runs out.
     each = fake("stray-byte", at=at, child=True, initialize_seconds=SLACK)
     if at == "initialize":
-        failure, _ = failed_start(each)
+        failure = failed_start(each)
     else:
         each.connection.start()
         failure = raised_failure(each.connection.call(each.request()), SLACK)
@@ -4009,9 +4003,9 @@ def test_fake_provider_an_invalid_example_of_the_schema_is_refused_with_its_sche
     pointer, path = REFUSED[(definition, index)]
     each = fake(f"invalid:{definition}:{index}", child=True)
     if definition in fake_provider.INVALID_AT_INITIALIZE:
-        failure, _ = failed_start(each)
+        failure = failed_start(each)
     else:
-        failure, _ = failed_hook(each)
+        failure = failed_hook(each)
     assert (failure.diagnostic, failure.code) == (
         "provider-protocol-violation",
         "infra.provider.protocol_violation",
