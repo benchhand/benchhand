@@ -243,8 +243,9 @@ def stand_in_folder(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return _write_stand_in_registry(tmp_path_factory.mktemp("tools"))
 
 
-@pytest.fixture
-def tools(stand_in_folder: Path) -> Tools:
+@pytest.fixture(scope="module")
+def loaded_tools(stand_in_folder: Path) -> Tools:
+    """The two registries, loaded once. They are read-only; the tests' state is the recording bodies'."""
     bodies = Bodies()
     flags = defined_flags(FLAGS_FILE)
     stand_ins = ToolRegistry.load(
@@ -257,6 +258,14 @@ def tools(stand_in_folder: Path) -> Tools:
         dict.fromkeys(_registered_inputs(), bodies.body), defined_flags=flags, enabled_flags=flags
     )
     return Tools(bodies, stand_ins, registered)
+
+
+@pytest.fixture
+def tools(loaded_tools: Tools) -> Tools:
+    loaded_tools.bodies.calls.clear()
+    loaded_tools.bodies.result.clear()
+    loaded_tools.bodies.queued.clear()
+    return loaded_tools
 
 
 def context(project: Path | None = None, surface: Surface = Surface.mcp) -> CallContext:
@@ -1123,12 +1132,12 @@ def test_two_root_candidates_after_normalisation_raise_rather_than_pick_one(
         input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
-def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # The pinned generator's own output for a root titled FOOBAR with the definitions foo_bar and fooBar: it
-    # emits FooBar, FooBar1 and FOOBAR, so no class name tells one definition from the other.
-    schema = {
+# The pinned generator's own output for each of these test-only schemas, made together in one run. The generator
+# numbers a class name that another module of the run already has, so the definitions of two schemas differ.
+COLLISION_SCHEMAS: dict[str, dict[str, Any]] = {
+    # A root titled FOOBAR with the definitions foo_bar and fooBar: the generator emits FooBar, FooBar1 and FOOBAR,
+    # so no class name tells one definition from the other.
+    "defs_collide": {
         "title": "FOOBAR",
         "type": "object",
         "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/fooBar"}},
@@ -1136,68 +1145,75 @@ def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
             "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
             "fooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
         },
-    }
-    source = tmp_path / "in" / "collision.schema.json"
-    source.parent.mkdir()
-    source.write_text(json.dumps(schema), encoding="utf-8")
-    generated = tmp_path / "out"
-    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
-    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
-    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
-    name = "benchhand_contracts.models.tool.collision_schema"
-    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
+    },
+    # The generator emits BarBaz for bar_baz and BarBaz1 for BarBaz, so a chain that bound the class named after
+    # #/$defs/BarBaz would validate against the wrong model.
+    "fragment_collide": {
+        "title": "Root",
+        "type": "object",
+        "properties": {"a": {"$ref": "#/$defs/bar_baz"}, "b": {"$ref": "#/$defs/BarBaz"}},
+        "$defs": {
+            "bar_baz": {"type": "object", "properties": {"x": {"type": "string"}}},
+            "BarBaz": {"type": "object", "properties": {"y": {"type": "string"}}},
+        },
+    },
+    # As if flow/guide's root were retitled "Guide payload" (see the test): it generates under the title
+    # GuideRequest.
+    "guide_request": {
+        "title": "GuideRequest",
+        "type": "object",
+        "properties": {"payload": {"$ref": "#/$defs/GuidePayload"}},
+        "$defs": {"GuidePayload": {"type": "object", "properties": {"x": {"type": "string"}}}},
+    },
+}
+COLLISION_MODULE = "benchhand_contracts.models.tool.collision_schema"
+
+
+@pytest.fixture(scope="module")
+def generated_collisions(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """The folder the generator wrote ``<key>_schema.py`` into for each of ``COLLISION_SCHEMAS``."""
+    root = tmp_path_factory.mktemp("collisions")
+    (root / "in").mkdir()
+    for key, schema in COLLISION_SCHEMAS.items():
+        (root / "in" / f"{key}.schema.json").write_text(json.dumps(schema), encoding="utf-8")
+    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(root / "in")]
+    command += ["--output", str(root / "out"), *DATAMODEL_CODEGEN_OPTIONS]
+    subprocess.run(command, cwd=root, capture_output=True, text=True, check=True)  # noqa: S603
+    return root / "out"
+
+
+def _install_generated_collision(
+    monkeypatch: pytest.MonkeyPatch, generated: Path, key: str, published: dict[str, Any] | None = None
+) -> types.ModuleType:
+    """Install the generated module of ``COLLISION_SCHEMAS[key]`` as ``tool.collision_schema``, and ``published``
+    (by default the schema it was generated from) as the contract it publishes."""
+    spec = importlib.util.spec_from_file_location(COLLISION_MODULE, generated / f"{key}_schema.py")
     assert spec is not None
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, name, module)
+    monkeypatch.setitem(sys.modules, COLLISION_MODULE, module)
     spec.loader.exec_module(module)
+    monkeypatch.setattr(validation, "schema_at", lambda _document: published or COLLISION_SCHEMAS[key])
+    return module
+
+
+def test_defs_that_collide_after_normalisation_raise_on_a_generated_module(
+    monkeypatch: pytest.MonkeyPatch, generated_collisions: Path
+) -> None:
+    module = _install_generated_collision(monkeypatch, generated_collisions, "defs_collide")
     assert {"FooBar", "FooBar1", "FOOBAR"} <= set(vars(module))
-    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
 
     with pytest.raises(InputModelMissing, match="collide"):
         input_model(f"{CONTRACTS}tool/collision.schema.json")
 
 
-def _generate_collision_module(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, schema: dict[str, Any]
-) -> None:
-    """Generate ``schema`` with the pinned generator and install it as ``tool.collision_schema``."""
-    source = tmp_path / "in" / "collision.schema.json"
-    source.parent.mkdir()
-    source.write_text(json.dumps(schema), encoding="utf-8")
-    generated = tmp_path / "out"
-    command = [sys.executable, "-m", "datamodel_code_generator", "--input", str(source.parent)]
-    command += ["--output", str(generated), *DATAMODEL_CODEGEN_OPTIONS]
-    subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=True)  # noqa: S603
-    name = "benchhand_contracts.models.tool.collision_schema"
-    spec = importlib.util.spec_from_file_location(name, generated / "collision_schema.py")
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    monkeypatch.setitem(sys.modules, name, module)
-    spec.loader.exec_module(module)
-    monkeypatch.setattr(validation, "schema_at", lambda _document: schema)
-
-
 def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_construction(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, generated_collisions: Path
 ) -> None:
-    # The pinned generator emits FooBar for foo_bar and FooBar1 for FooBar, so a chain that bound the class
-    # named after #/$defs/FooBar would validate against the wrong model.
-    schema = {
-        "title": "Root",
-        "type": "object",
-        "properties": {"a": {"$ref": "#/$defs/foo_bar"}, "b": {"$ref": "#/$defs/FooBar"}},
-        "$defs": {
-            "foo_bar": {"type": "object", "properties": {"x": {"type": "string"}}},
-            "FooBar": {"type": "object", "properties": {"y": {"type": "string"}}},
-        },
-    }
-    _generate_collision_module(monkeypatch, tmp_path, schema)
-    module = sys.modules["benchhand_contracts.models.tool.collision_schema"]
-    assert {"FooBar", "FooBar1"} <= set(vars(module))
+    module = _install_generated_collision(monkeypatch, generated_collisions, "fragment_collide")
+    assert {"BarBaz", "BarBaz1"} <= set(vars(module))
     schemas = no_argument_schemas("example.kernel")
-    schemas.input.id = f"{CONTRACTS}tool/collision.schema.json#/$defs/FooBar"
+    schemas.input.id = f"{CONTRACTS}tool/collision.schema.json#/$defs/BarBaz"
 
     with pytest.raises(InputModelMissing, match="collide"):
         Chain(
@@ -1207,19 +1223,12 @@ def test_a_fragment_lookup_that_collides_after_normalisation_refuses_at_chain_co
 
 
 def test_a_root_whose_published_title_reads_as_a_defs_name_is_not_refused(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    monkeypatch: pytest.MonkeyPatch, generated_collisions: Path
 ) -> None:
-    # As if flow/guide's root were retitled "Guide payload": the title is prose and names no class, since the
-    # generator names the root GuideRequest after its TypeSpec declaration, not after the title.
-    named = {
-        "title": "GuideRequest",
-        "type": "object",
-        "properties": {"payload": {"$ref": "#/$defs/GuidePayload"}},
-        "$defs": {"GuidePayload": {"type": "object", "properties": {"x": {"type": "string"}}}},
-    }
-    _generate_collision_module(monkeypatch, tmp_path, named)
-    published = named | {"title": "Guide payload"}
-    monkeypatch.setattr(validation, "schema_at", lambda _document: published)
+    # The title is prose and names no class, since the generator names the root GuideRequest after its TypeSpec
+    # declaration, not after the title.
+    published = COLLISION_SCHEMAS["guide_request"] | {"title": "Guide payload"}
+    _install_generated_collision(monkeypatch, generated_collisions, "guide_request", published)
     document = f"{CONTRACTS}tool/collision.schema.json"
     schemas = no_argument_schemas("example.kernel")
     schemas.input.id = document
