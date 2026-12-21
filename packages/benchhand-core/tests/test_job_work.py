@@ -176,6 +176,11 @@ def test_jobs_that_share_an_identity_are_judged_separately_after_a_restart(proje
     }
 
 
+def test_the_service_names_no_process_type() -> None:
+    source = Path(service_module.__file__).read_text()
+    assert "SupervisedProcess" not in source
+
+
 class TerminateFails(SyntheticWork):
     """A work whose `terminate` raises every time, whether or not it is over."""
 
