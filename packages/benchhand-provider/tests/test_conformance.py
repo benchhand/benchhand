@@ -9,12 +9,14 @@ case that guards it, and every message the kit sends or judges comes from the sc
 from __future__ import annotations
 
 import ast
+import io
 import json
 import re
 import subprocess
 import sys
 import threading
 import time
+from contextlib import redirect_stderr, redirect_stdout
 from importlib.resources import files
 from pathlib import Path
 from typing import Any
@@ -76,9 +78,9 @@ def _published_invalid() -> set[tuple[str, int]]:
 
 
 def test_the_kit_exits_0_for_a_provider_written_without_the_runtime(
-    capsys: pytest.CaptureFixture[str],
+    full_run: tuple[int, str, Wire],
 ) -> None:
-    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
+    status, out, _ = full_run
     assert status == EXIT_PASSED == 0, out
     assert f"{len(CASES)} passed, 0 failed, 0 incomplete, 0 not applicable" in out
 
@@ -550,6 +552,19 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
     return wire
 
 
+@pytest.fixture(scope="module")
+def full_run() -> tuple[int, str, Wire]:
+    """One full run of the kit against the raw provider, with every message and frame recorded, shared by the
+    cases that judge its exit status and its wire: a run takes seconds (it waits out cancel graces)."""
+    buffer = io.StringIO()
+    with pytest.MonkeyPatch.context() as patch:
+        wire = _wire(patch)
+        provider = [sys.executable, str(RAW)]
+        with redirect_stdout(buffer), redirect_stderr(buffer):
+            status = command.main(["conformance", *RAW_OPTIONS, *FAST, "--", *provider])
+    return status, buffer.getvalue(), wire
+
+
 def _published(definitions: tuple[str, ...]) -> set[tuple[str, int]]:
     return {key for key in _published_invalid() if key[0] in definitions}
 
@@ -566,23 +581,12 @@ def _published_root_requests() -> set[tuple[str, int]]:
 
 
 def test_each_invalid_example_of_a_message_a_host_sends_goes_on_the_wire(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    full_run: tuple[int, str, Wire],
 ) -> None:
     """Read back off the wire, not from the kit's own list of what it sends: every invalid example of a
     host message, of the root schema's requests, and of the declared ``cli/run`` hook's own params and
     input."""
-    wire = _wire(monkeypatch)
-    kit = Kit(
-        [sys.executable, str(RAW)],
-        tmp_path,
-        provider_environment([]),
-        FAST_TIMERS,
-        inputs=json.loads((FIXTURES / "raw-inputs.json").read_text(encoding="utf-8")),
-    )
-    for name in ("request-examples", "initialize-examples", "hook-examples", "cancel-examples"):
-        (case,) = [c for c in CASES if c.name == name]
-        case.run(kit)
-    reached = {(definition, index) for definition, kind, index in wire.sources() if kind == "invalid"}
+    reached = {(definition, index) for definition, kind, index in full_run[2].sources() if kind == "invalid"}
     expected = _published((*HOST_SENT, *CLI_RUN_OWN)) | _published_root_requests()
     assert reached == expected
     assert len(expected) == 27
@@ -616,11 +620,8 @@ def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_pa
         session.initialized()
 
 
-def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(
-    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    wire = _wire(monkeypatch)
-    status, out = _kit(capsys, RAW, None, *RAW_OPTIONS)
+def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(full_run: tuple[int, str, Wire]) -> None:
+    status, out, wire = full_run
     assert status == EXIT_PASSED, out
     assert len(wire.frames) > 150
     raw_probes = [

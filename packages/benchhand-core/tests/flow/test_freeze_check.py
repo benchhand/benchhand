@@ -19,6 +19,8 @@ the evidence blocker, and its decision DR-051 confirms each of them."""
 
 from __future__ import annotations
 
+import copy
+import shutil
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -39,10 +41,12 @@ from benchhand_core.flow.gate_view import build_listing
 from benchhand_core.flow.item_states import item_states
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.transition import TransitionState, transition
+from benchhand_core.record import store
 from benchhand_core.record.evidence.reader import version_digest
 from record.evidence.conftest import build as seal_version
 from record.evidence.conftest import build_legacy as build
 
+from .conftest import PROTOTYPE_FLOW, copy_lamp_arm, parse_each_text_once_cached
 from .test_approval_scope import INSERT, _record
 from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES, _add_source, _flip_a_byte
 from .test_transition import (
@@ -110,11 +114,6 @@ def _freeze_flow(folder: Path, *edits: tuple[str, str]) -> LoadedFlow:
     return _edited_flow(folder, _analysis_gate(folder), *ungated, reduced, *edits)
 
 
-@pytest.fixture
-def freeze_flow(flow_folder: Path) -> LoadedFlow:
-    return _freeze_flow(flow_folder)
-
-
 def _approved_at_analysis(root: Path, flow: LoadedFlow) -> None:
     """The analysis gate's approval DR-011 on v1 built, then the stage put at design_freeze by hand, as a person
     could: no human gate stands between the two."""
@@ -130,17 +129,39 @@ def _approved_at_analysis(root: Path, flow: LoadedFlow) -> None:
     product.write_text(text.replace("stage: critique", "stage: design_freeze", 1), encoding="utf-8")
 
 
-@pytest.fixture
-def before_freeze(lamp_arm: Path, freeze_flow: LoadedFlow) -> Path:
+@pytest.fixture(scope="module")
+def freeze_record(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, LoadedFlow]:
     """The lamp-arm record at the design freeze: approved at analysis by DR-011, then a removal, four changed items,
     a migrated decision and an evidence change, with v2 built from it and sealed under `.benchhand/sealed/`, the one
-    place spec 003's freeze precondition finds a version: a prototype folder under `hw/versions/` isn't sealed."""
-    _approved_at_analysis(lamp_arm, freeze_flow)
-    _delete_interface(lamp_arm, "IF-005")
-    _flip_a_byte(lamp_arm / INSERT)
-    (lamp_arm / "design/decisions" / "DR-050-migrated.md").write_text(MIGRATED, encoding="utf-8")
-    seal_version(lamp_arm, "v2")
-    return lamp_arm
+    place spec 003's freeze precondition finds a version: a prototype folder under `hw/versions/` isn't sealed.
+
+    Building it takes seconds, so it is built once for the module, and each test copies it."""
+    base = tmp_path_factory.mktemp("freeze")
+    folder = base / "flow"
+    shutil.copytree(PROTOTYPE_FLOW, folder)
+    flow = _freeze_flow(folder)
+    root = copy_lamp_arm(base, tmp_path_factory)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "parse_yaml", parse_each_text_once_cached)
+        _approved_at_analysis(root, flow)
+        _delete_interface(root, "IF-005")
+        _flip_a_byte(root / INSERT)
+        (root / "design/decisions" / "DR-050-migrated.md").write_text(MIGRATED, encoding="utf-8")
+        seal_version(root, "v2")
+    return root, flow
+
+
+@pytest.fixture
+def freeze_flow(freeze_record: tuple[Path, LoadedFlow]) -> LoadedFlow:
+    return freeze_record[1]
+
+
+@pytest.fixture
+def before_freeze(freeze_record: tuple[Path, LoadedFlow], tmp_path: Path) -> Path:
+    """A copy of the record at the design freeze, for a test to change."""
+    root = tmp_path / "before-freeze"
+    shutil.copytree(freeze_record[0], root)
+    return root
 
 
 def _listing(root: Path, version: str | None = "v2") -> Listing:
@@ -295,12 +316,24 @@ def test_the_freeze_refuses_an_entry_its_decision_does_not_confirm_naming_each_a
 # --- the check, on the decision the step wrote and on variations of it -----------------------------------------
 
 
+@pytest.fixture(scope="module")
+def frozen_once(
+    freeze_record: tuple[Path, LoadedFlow], tmp_path_factory: pytest.TempPathFactory
+) -> tuple[Listing, GateDecision]:
+    """The listing of the freeze step and the decision, DR-051, that the step wrote on it, made once for the module."""
+    root = tmp_path_factory.mktemp("frozen") / "record"
+    shutil.copytree(freeze_record[0], root)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(store, "parse_yaml", parse_each_text_once_cached)
+        listed = _listing(root)
+        assert _freeze(root, freeze_record[1]).decision_id == "DR-051"
+    return listed, _decision(root, "DR-051")
+
+
 @pytest.fixture
-def frozen(before_freeze: Path, freeze_flow: LoadedFlow) -> tuple[Listing, GateDecision]:
-    """The listing of the freeze step and the decision, DR-051, that the step wrote on it."""
-    listed = _listing(before_freeze)
-    assert _freeze(before_freeze, freeze_flow).decision_id == "DR-051"
-    return listed, _decision(before_freeze, "DR-051")
+def frozen(frozen_once: tuple[Listing, GateDecision]) -> tuple[Listing, GateDecision]:
+    """A copy of the listing and the decision, for a test to vary."""
+    return copy.deepcopy(frozen_once)
 
 
 def test_with_no_decision_every_listed_entry_remains_and_each_is_named(

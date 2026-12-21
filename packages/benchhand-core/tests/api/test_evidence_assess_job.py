@@ -53,12 +53,13 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.audit import AUDIT_PATH
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.record import documents
+from benchhand_core.record import documents, store
 from benchhand_core.record.evidence import scope
 from benchhand_core.record.store import TXN_GENERATION, save_document_text
 from benchhand_core.storage.observed import note_packaged
 from benchhand_core.tools import evidence_job
 from flow.conftest import lamp_arm as lamp_arm  # a converted lamp-arm project root
+from flow.conftest import parse_each_text_once_cached
 from job_support import wait_until
 from middleware.test_audit_step import entries_in
 from recheck_support import FLAGS_FILE
@@ -182,6 +183,14 @@ def call(
 def table_read_again() -> None:
     """The shipped service-class table is loaded once per process; read it again for each test, so its read shows."""
     scope._loaded.cache_clear()  # noqa: SLF001 (the test needs the table's open to show)
+
+
+@pytest.fixture(autouse=True)
+def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The record's YAML parse is kept per text, as in tests/flow: each call reads the lamp-arm record several times,
+    and the pure-Python parse of the same few hundred texts was most of a test's time. A file that changes between
+    two reads is a different text, so it parses again; the opens the tests watch are unaffected."""
+    monkeypatch.setattr(store, "parse_yaml", parse_each_text_once_cached)
 
 
 @pytest.fixture

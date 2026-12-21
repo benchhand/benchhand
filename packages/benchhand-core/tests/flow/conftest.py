@@ -156,38 +156,45 @@ def _parsed(text: str) -> object:
     return parse_yaml(text)
 
 
-@pytest.fixture(autouse=True)
-def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
+def parse_each_text_once_cached(text: str, *, line_offset: int = 0) -> object:
     """The record store's YAML parse, kept per text for the process. One flow call reads the whole lamp-arm
     record about ten times over, and the pure-Python bounded loader spent 80% of the next-action matrix (bead
     bhn-w8ck5) parsing the same few hundred texts again. The first parse of a text is the production one, so a
     text the bounds refuse raises each time (an exception is never cached); a hit returns a fresh copy, so no
     caller sees another's edits. The parser's own cases sit in tests/record, outside this fixture."""
+    if line_offset:
+        return parse_yaml(text, line_offset=line_offset)
+    return copy.deepcopy(_parsed(text))
 
-    def parse(text: str, *, line_offset: int = 0) -> object:
-        if line_offset:
-            return parse_yaml(text, line_offset=line_offset)
-        return copy.deepcopy(_parsed(text))
 
-    monkeypatch.setattr(store, "parse_yaml", parse)
+@pytest.fixture(autouse=True)
+def parse_each_text_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every flow test reads the record through `parse_each_text_once_cached`."""
+    monkeypatch.setattr(store, "parse_yaml", parse_each_text_once_cached)
 
 
 _TEMPLATE: dict[str, Path] = {}
 
 
-@pytest.fixture
-def lamp_arm(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
-    """A project root whose design/ is the reference lamp-arm record, converted to the current record version.
+def copy_lamp_arm(destination: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project root under `destination` whose design/ is the reference lamp-arm record, converted to the current
+    record version.
 
-    The conversion runs once per test process into a session folder, and each test takes a copy (tests/record/
+    The conversion runs once per test process into a session folder, and each call takes a copy (tests/record/
     conftest.py does the same): the conversion costs about 0.45 s, the copy about 0.01 s. The template lives in a
     module cache, not a session fixture, so the modules that import `lamp_arm` from here need nothing else."""
     if "template" not in _TEMPLATE:
         _TEMPLATE["template"] = convert(LAMP_ARM_HW, tmp_path_factory.mktemp("lamp-arm-template"))
     template = _TEMPLATE["template"]
-    root = tmp_path / "lamp-arm"
+    root = destination / "lamp-arm"
     shutil.copytree(template, root / template.name)
     return root
+
+
+@pytest.fixture
+def lamp_arm(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """A project root whose design/ is the reference lamp-arm record, converted to the current record version."""
+    return copy_lamp_arm(tmp_path, tmp_path_factory)
 
 
 @pytest.fixture(scope="session")
