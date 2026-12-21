@@ -76,6 +76,11 @@ def assert_identical(actual: object, expected: object, name: str = "") -> None:
     assert identical(actual, expected), f"{name}: {actual!r} is not {expected!r}"
 
 
+@pytest.mark.parametrize(("left", "right"), [(1, True), (0.0, -0.0)])
+def test_identical_tells_apart_what_equals_tells_together(left: object, right: object) -> None:
+    assert not identical(left, right)
+
+
 def outcome(body: bytes) -> tuple[str, Any]:
     try:
         return "ok", framing.loads_strict(body)
