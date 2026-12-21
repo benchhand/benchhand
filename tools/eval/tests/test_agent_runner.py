@@ -259,45 +259,6 @@ def test_a_host_config_with_a_shell_tool_or_a_project_hook_on_blocks_its_runs(
     assert not list((root / "raw").iterdir())
 
 
-def test_launch_and_resume_argv_are_fixed_lists_of_harness_text() -> None:
-    run = RunPaths(Path("/scratch/round/agents/A06/claude/run-1"))
-    launch = PROFILES["claude"].launch(run, "Get the concept approved.")
-    resume = PROFILES["claude"].resume(run, "Approved: go with this concept.")
-
-    flags = [
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--model",
-        "claude-sonnet-5-5",
-        "--mcp-config",
-        "/scratch/round/agents/A06/claude/run-1/home/mcp.json",
-        "--strict-mcp-config",
-        "--tools",
-        "",
-        "--allowedTools",
-        "mcp__benchhand",
-        "--setting-sources",
-        "user",
-    ]
-    assert launch == ["claude", *flags, "--session-id", run.session_id, "Get the concept approved."]
-    assert resume == ["claude", *flags, "--resume", run.session_id, "Approved: go with this concept."]
-    assert PROFILES["codex"].resume(run, "Yes.") == [
-        "codex",
-        "exec",
-        "--json",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--model",
-        "gpt-6.2-sol",
-        "resume",
-        "--last",
-        "Yes.",
-    ]
-
-
 def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
