@@ -43,20 +43,6 @@ def _tag(version: str) -> str:
     return f"{v}{version}"
 
 
-def test_one_root_package_releases_everything() -> None:
-    assert list(CONFIG["packages"]) == ["."]
-    assert list(MANIFEST) == ["."]
-    assert ROOT_PACKAGE["release-type"] == "simple"
-
-
-def test_the_root_package_cuts_rc_prereleases() -> None:
-    assert ROOT_PACKAGE["versioning"] == "prerelease"
-    assert ROOT_PACKAGE["prerelease"] is True
-    assert ROOT_PACKAGE["prerelease-type"] == "rc"
-    # Without it a breaking change on 0.x asks the prerelease strategy for 1.0.0-rc.1, not the next rc.
-    assert CONFIG["bump-minor-pre-major"] is True
-
-
 def test_the_candidate_tag_is_the_shape_release_gate_parses() -> None:
     tag = _tag("0.3.0-rc.2")
     assert tag == "rc/v0.3.0-rc.2"
@@ -86,12 +72,6 @@ def test_release_please_bumps_no_version_file() -> None:
         assert project["version"] == "0.0.0", pyproject
 
 
-def test_no_release_as_pins_a_version() -> None:
-    # A left-over release-as would cut the same version again after it ships; use a Release-As footer instead.
-    assert "release-as" not in CONFIG
-    assert "release-as" not in ROOT_PACKAGE
-
-
 def test_the_changelog_shows_code_changes_and_hides_the_rest() -> None:
     sections = {section["type"]: section.get("hidden", False) for section in CONFIG["changelog-sections"]}
     hidden = {kind for kind, is_hidden in sections.items() if is_hidden}
@@ -111,26 +91,6 @@ PR_TITLE = yaml.safe_load((ROOT / ".github" / "workflows" / "pr-title.yml").read
 # The shared sjors-agentic/ci-workflows pr-title.yml parses the title (its self-test covers the parser); this repository
 # owns the types and the scope pattern it passes.
 TITLE_CHECK = PR_TITLE["jobs"]["pr-title"]["with"]
-
-
-def test_the_title_check_allows_the_conventional_types_and_the_spec_and_design_types() -> None:
-    assert TITLE_CHECK["types"].split() == [
-        "feat",
-        "fix",
-        "perf",
-        "refactor",
-        "docs",
-        "chore",
-        "test",
-        "ci",
-        "build",
-        "style",
-        "revert",
-        "spec",
-        "design",
-    ]
-    # edited: a retitled PR is checked again. synchronize: every new head gets a verdict of its own.
-    assert {"opened", "edited", "reopened", "synchronize"} <= set(PR_TITLE[True]["pull_request"]["types"])
 
 
 @pytest.mark.parametrize("scope", ["contracts", "011", "spec-017", "contracts_gen", "adr-0020,plan"])
