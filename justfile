@@ -312,6 +312,20 @@ test-shard group splits:
 test-shard-no-cov group splits:
     uv run pytest -n auto --randomly-seed={{shard_seed}} --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations
 
+# The marks the default `addopts` leaves out, plus `heavy`: the tests a pull request does not run. A second `-m` replaces
+# the one in `addopts`, so the whole expression is repeated here.
+pr_marks := "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not heavy"
+
+# One shard of a pull request's tests: the ones in `paths` (tools/ci/affected.py picks them from the files the pull
+# request changes; none means the whole suite), without the `heavy` tests (tests/heavy-tests.txt), without coverage.
+# The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
+test-shard-pr group splits *paths:
+    uv run pytest -n auto --randomly-seed={{shard_seed}} -m "{{pr_marks}}" --splits {{splits}} --group {{group}} --splitting-algorithm least_duration --durations-path tests/.test_durations {{paths}}
+
+# The tests and shard count a pull request would run, from the files that differ from `base`.
+affected base="origin/main":
+    git diff --name-only --no-renames -z {{base}}...HEAD | python3 tools/ci/affected.py --changed -
+
 # Fail unless the `splits` shards of `test-shard` together collect exactly the tests `test` collects: every test
 # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
 # shard count the `changes` job of ci.yml sets.

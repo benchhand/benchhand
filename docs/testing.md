@@ -13,6 +13,18 @@ A test or CI step exists to catch a real failure that someone would otherwise sh
 | Kernel | A kernel provider's own suite, with its real kernel: `providers/kernel/tests/kernel/` for CadQuery and build123d, `providers/kernel/tests/standalone/` for build123d and benchhand-sdk alone | `providers/kernel/tests/` | In CI's heavy tier (docs/tooling.md): the `provider-conformance` job, nightly, on demand, on PRs labelled `ci:heavy` and in every release candidate's run, each in its environment built from its lock (`just kernel-test cadquery\|build123d\|standalone`) |
 | End to end | The lamp-arm project from GROUND to RELEASE through MCP, with real kernels and FreeCAD | `tests/e2e/` | Planned, not yet built: nightly on `main`, and on PRs labelled `e2e` |
 
+## Test tiers
+
+| Tier | Runs | Tests |
+|---|---|---|
+| Pull request | Each push | The packages the pull request changes, and the layers above them, without the `heavy` tests |
+| Merge queue | Each merge group | Every test, `heavy` ones included, on the tree with the pull requests ahead of it |
+| Nightly, release candidate | `ci.yml` on its schedule, and on a release candidate tag | Every test with line coverage, every fuzz example, and the kernel suites |
+
+- **Selection.** `tools/ci/affected.py` picks a pull request's tests from the files it changes (`just affected` shows them). The packages form the layers import-linter enforces: contracts, then provider, then core, then `benchhand`. A change to a layer runs its tests and those of every layer above it. The tests in `tests/` and `tools/eval/tests` always run. A change to a shared input (`uv.lock`, the root `pyproject.toml`, `contracts/`, `.github/`, the `justfile`, a `conftest.py`) runs everything. The merge queue and the nightly run test everything, because two pull requests that are each green alone can still break one another.
+- **Heavy tests.** A test of 1 s or more is off pull requests unless it has a one-line `PR-justified:` reason that names the contract it guards and why the nightly run is too late. `tests/heavy-tests.txt` lists the tests a pull request leaves out, one entry per line with its reason, and `tools/pytest_env` marks them `heavy` at collection, so moving a test between tiers edits no test file. Each entry waits for a verdict in this order: is the test needed at all, can it be made faster, then which tier. An entry that no verdict keeps has 48 hours.
+- **Shard count.** A selection takes as many shards as its recorded seconds need (`tests/.test_durations`), at most six.
+
 ## Rules
 
 - Port a prototype test case only if it guards behaviour benchhand still has. Don't port tests of prototype internals.

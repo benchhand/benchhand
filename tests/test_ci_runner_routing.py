@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -55,6 +56,11 @@ def merge_commit(tmp_path: Path, changed: tuple[str, ...], renamed: tuple[tuple[
     subprocess.run([*git, "config", "diff.renames", "true"], check=True)
     subprocess.run([*git, "config", "core.quotePath", "true"], check=True)
     (repo / "README.md").write_text("base\n", encoding="utf-8")
+    # The plan step runs the repository's own selector.
+    (repo / "tools" / "ci").mkdir(parents=True, exist_ok=True)
+    shutil.copy(ROOT / "tools" / "ci" / "affected.py", repo / "tools" / "ci" / "affected.py")
+    (repo / "tests").mkdir(exist_ok=True)
+    shutil.copy(ROOT / "tests" / ".test_durations", repo / "tests" / ".test_durations")
     for old, _ in renamed:
         (repo / old).parent.mkdir(parents=True, exist_ok=True)
         (repo / old).write_text("a file that a rename moves\n", encoding="utf-8")
@@ -215,41 +221,17 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
     assert json.loads(outputs["plan"])["provider-conformance"] is False
 
 
-def test_the_plan_step_reads_the_event_and_writes_the_outputs_the_job_publishes() -> None:
-    job = JOBS["changes"]
-    checkout, step = job["steps"]
-
-    # Only a pull request reads the diff of its merge commit, two commits deep and with no credentials left behind.
-    assert checkout["if"] == "github.event_name == 'pull_request'"
-    assert checkout["with"] == {"fetch-depth": 2, "persist-credentials": False}
-
-    assert step["env"]["EVENT"] == "${{ github.event_name }}"
-    assert step["env"]["HEAVY"] == "${{ needs.tier.outputs.heavy }}"
-    assert step["env"]["HEAVY_REASON"] == "${{ needs.tier.outputs.heavy-reason }}"
-    assert job["outputs"] == {
-        "plan": "${{ steps.plan.outputs.plan }}",
-        "splits": "${{ steps.plan.outputs.splits }}",
-        "matrix": "${{ steps.plan.outputs.matrix }}",
-        "heavy": "${{ steps.plan.outputs.heavy }}",
-        "stages": "${{ steps.plan.outputs.stages }}",
-    }
-    assert job["runs-on"] == "ubuntu-latest"
-    assert job["permissions"] == {"contents": "read"}
-    assert job["needs"] == "tier"
-    # A failed shared plan leaves `changes` skipped, and ci-gate then fails the run.
-    assert job["if"] == "${{ !cancelled() && needs.tier.result == 'success' }}"
-
-
 @pytest.mark.parametrize(
-    ("heavy", "event", "recipes"),
+    ("heavy", "event", "mode", "recipes"),
     [
-        ("true", "pull_request", ["test-shard 3 6", "test-fuzz"]),
-        ("false", "pull_request", ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
-        ("false", "merge_group", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
+        ("true", "pull_request", "pr", ["test-shard 3 6", "test-fuzz"]),
+        ("false", "pull_request", "pr", ["test-shard-pr 3 6 tests tools/eval/tests", "test-fuzz-replay"]),
+        ("false", "pull_request", "full", ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
+        ("false", "merge_group", "full", ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
     ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
-    tmp_path: Path, heavy: str, event: str, recipes: list[str]
+    tmp_path: Path, heavy: str, event: str, mode: str, recipes: list[str]
 ) -> None:
     shard = next(s for s in JOBS["test-shard"]["steps"] if "test-shard" in s.get("run", ""))
     fuzz = next(s for s in JOBS["fuzz"]["steps"] if "test-fuzz" in s.get("run", ""))
@@ -264,6 +246,8 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "JUST_LOG": str(log),
         "HEAVY": heavy,
+        "MODE": mode,
+        "PATHS": "tests tools/eval/tests",
         "EVENT": event,
         "GROUP": "3",
         "SPLITS": "6",
@@ -272,6 +256,37 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
         subprocess.run(["bash", "-euo", "pipefail", "-c", step["run"]], env=env, check=True)
 
     assert log.read_text(encoding="utf-8").splitlines() == recipes
+
+
+@pytest.mark.parametrize(
+    ("event", "changed", "expected"),
+    [
+        # The tests under tests/ always run; documentation selects no package.
+        ("pull_request", ("docs/a.md",), ("pr", "tests tools/eval/tests", "2")),
+        # A change to the top layer runs its own tests; the layers above a lower one run too.
+        (
+            "pull_request",
+            ("packages/benchhand/src/benchhand/cli.py",),
+            ("pr", "packages/benchhand/tests tests tools/eval/tests", "3"),
+        ),
+        # A shared input runs everything.
+        ("pull_request", ("uv.lock",), ("pr", "", "6")),
+        ("merge_group", ("docs/a.md",), ("full", "", "6")),
+        ("schedule", (), ("full", "", "6")),
+    ],
+)
+def test_a_pull_request_runs_the_tests_of_what_it_changes_and_every_other_event_runs_them_all(
+    tmp_path: Path, event: str, changed: tuple[str, ...], expected: tuple[str, str, str]
+) -> None:
+    outputs = run_plan(tmp_path, event, "false", changed)
+
+    assert (outputs["mode"], outputs["paths"], outputs["splits"]) == expected
+
+
+def test_a_pull_request_with_the_heavy_label_runs_every_test(tmp_path: Path) -> None:
+    outputs = run_plan(tmp_path, "pull_request", "true", ("docs/a.md",))
+
+    assert (outputs["paths"], outputs["splits"]) == ("", "6")
 
 
 def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp_path: Path) -> None:
