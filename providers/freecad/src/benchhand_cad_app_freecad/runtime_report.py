@@ -16,7 +16,8 @@ in the environment's own marker, ``benchhand-environment.json``: a record copied
 record is an ``AddonsRecord`` (``provider/environment-record``, generated from ``contracts/``) and names each member
 once. Both files are read as regular files up to a cap, never through a link, so a link, a FIFO, a folder or an
 oversized file is refused unread: an oversized one is judged by its size before any byte is read, and a read never
-asks for more than the cap leaves. ``main()`` builds the report once for the process, before it serves, and ``initialize``
+asks for more than the cap leaves. A refusal by the contract names the pointer and keyword it broke and keeps the
+violation as its cause; its text never quotes the rejected value. ``main()`` builds the report once for the process, before it serves, and ``initialize``
 sends it (``provider.py``).
 """
 
@@ -30,7 +31,7 @@ from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
-from benchhand_contracts import violations
+from benchhand_contracts import ContractViolation, violations
 from benchhand_contracts.models.common.runtime_schema import RuntimeAddon, RuntimeReport
 from benchhand_contracts.models.provider.environment_record_schema import AddonsRecord
 
@@ -110,11 +111,19 @@ def _recorded_key(document: object) -> str:
     return document["key"]
 
 
+def _refusal(subject: str, violation: ContractViolation) -> ValueError:
+    """The error that says ``subject`` breaks its contract at ``violation``'s pointer and keyword. The violation's
+    own message quotes the rejected value, which can be a whole list or object of a file that isn't ours, so it
+    stays the error's cause (``raise ... from violation``) and out of the text that is printed."""
+    keyword = violation.schema_path.rsplit("/", 1)[-1]
+    return ValueError(f"{subject}: {violation.pointer or '/'} breaks {keyword or 'a rule of its contract'}")
+
+
 def _record_addons(raw: bytes, marker_key: str) -> tuple[RuntimeAddon, ...]:
     document = _load_unique(raw)
     found = violations(RECORD_ID, document)
     if found:
-        raise ValueError(f"it isn't an addons record: {found[0]}")
+        raise _refusal("it isn't an addons record", found[0]) from found[0]
     record = AddonsRecord.model_validate(document)
     if record.key != marker_key:
         raise ValueError("it was written for another environment than its marker names")
@@ -134,7 +143,7 @@ def environment_addons(environment: Path) -> tuple[RuntimeAddon, ...]:
         ValueError,
         RecursionError,
     ) as error:  # a pydantic ValidationError or a JSON error is a ValueError
-        raise ValueError(f"the environment's addon record {path} can't be read: {error}") from None
+        raise ValueError(f"the environment's addon record {path} can't be read: {error}") from error
 
 
 class RuntimeReporter:
@@ -157,6 +166,6 @@ class RuntimeReporter:
                 built = RuntimeReport(name=NAME, version=self._read_version(), addons=addons)
                 found = violations(REPORT_ID, built.model_dump(mode="json", by_alias=True, exclude_none=True))
                 if found:
-                    raise ValueError(f"the runtime report breaks common/runtime: {found[0]}")
+                    raise _refusal("the runtime report breaks common/runtime", found[0]) from found[0]
                 self._report = built
             return self._report

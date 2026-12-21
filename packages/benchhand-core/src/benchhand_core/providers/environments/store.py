@@ -14,6 +14,7 @@ a prebuilt one, which is read-only and never changed. The check runs right befor
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -32,7 +33,6 @@ from benchhand_core.storage.inside import (
     NotRegularFileError,
     PathOutsideRootError,
     inside,
-    read_regular_below,
 )
 from benchhand_core.storage.state import user_folders
 
@@ -122,10 +122,34 @@ def _unique_members(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 def _read_root_file(folder: Path, name: str, cap: int) -> bytes:
     """The bytes of ``folder/name``, a regular file of at most ``cap`` bytes. The folder is resolved, as the provider
-    resolves the environment it is given, but the file itself is never read through a link: a link, a FIFO or a
-    folder is ``NotRegularFileError``, the same policy the provider's startup read applies to the same two files
-    (``benchhand_cad_app_freecad.runtime_report``), so a folder this reads as ready is one the provider can open."""
-    return read_regular_below(folder.resolve(), (name,), cap)
+    resolves the environment it is given, and the file is opened directly, as the provider opens it
+    (``benchhand_cad_app_freecad.runtime_report``): never through a link, without waiting for a writer, and needing
+    only search permission on the folder, so a folder the provider can open from is one this reads from. A link, a
+    FIFO or a folder is ``NotRegularFileError``, a larger file ``FileOverCapError``. The type and size are those of
+    the open descriptor, so a file swapped in after the open isn't the one judged."""
+    path = folder.resolve() / name
+    try:
+        fd = os.open(path, _PINNED_READ)
+    except OSError as error:
+        if error.errno == errno.ELOOP:  # O_NOFOLLOW met a link
+            raise NotRegularFileError(f"{name}: not a regular file") from None
+        raise
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise NotRegularFileError(f"{name}: not a regular file")
+        if info.st_size > cap:
+            raise FileOverCapError(path, cap, info.st_size)
+        chunks: list[bytes] = []
+        size = 0
+        while size <= cap and (chunk := os.read(fd, cap + 1 - size)):
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    if size > cap:  # it grew while it was read
+        raise FileOverCapError(path, cap, size)
+    return b"".join(chunks)
 
 
 def _marker_problem(folder: Path, key: EnvironmentKey) -> str | None:

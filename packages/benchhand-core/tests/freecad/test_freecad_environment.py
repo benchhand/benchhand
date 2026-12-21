@@ -355,6 +355,41 @@ def test_a_ready_environment_whose_marker_is_a_link_is_rebuilt_and_never_reused(
     assert (first.path / MARKER_FILE).is_symlink() is False
 
 
+def test_the_lookup_opens_the_marker_and_the_record_by_name_and_needs_no_folder_read_permission(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider's startup opens ``benchhand-environment.json`` and ``addons.json`` by their paths, which needs
+    search permission on the folder and no more. The lookup opens the same two files the same way: no folder is
+    opened (a folder opened for reading needs read permission where there is no ``O_PATH``) and no file through a
+    folder handle, and each is opened without following a link or waiting for a writer."""
+    environment = world.environment(world.serve(SHEETMETAL))
+    first = world.build(environment)
+    resolved = resolve_freecad_environment(world.builder, environment)
+    opened: list[tuple[str, int, int | None]] = []
+    real_open = os.open
+
+    def spy(path: str | Path, flags: int, *args: int, dir_fd: int | None = None) -> int:
+        opened.append((os.fspath(path), flags, dir_fd))
+        return real_open(path, flags, *args, dir_fd=dir_fd)
+
+    monkeypatch.setattr(os, "open", spy)
+
+    lookup = locate_environment(
+        first.key, (), cache=world.builder.cache, layout=resolved.layout, records=resolved.records
+    )
+
+    assert lookup.found is not None
+    here = [
+        entry for entry in opened if entry[0].startswith(str(first.path.resolve())) or entry[2] is not None
+    ]
+    assert sorted(Path(path).name for path, _, _ in here) == sorted([ADDONS_FILE, MARKER_FILE])
+    for _, flags, dir_fd in here:
+        assert dir_fd is None
+        assert not flags & os.O_DIRECTORY
+        assert flags & os.O_NOFOLLOW
+        assert flags & os.O_NONBLOCK
+
+
 def test_the_key_is_spec_010s_canonical_key_with_the_freecad_inputs_added(world: World) -> None:
     data = world.serve(SHEETMETAL)
     environment = world.environment(data, files=(world.pinned_file("data.bin"),))
