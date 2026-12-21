@@ -103,8 +103,8 @@ Before you install a candidate over an earlier build, read the [upgrade notes](u
 Pip and uv skip prereleases unless asked, and these wheels are on no index, so a candidate is always opt-in. Download the wheels, verify one, and install every workspace wheel by path:
 
 ```sh
-gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand-next -p '*.whl' -D bh-rc1
-gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand-next
+gh release download rc/v0.3.0-rc.1 -R benchhand/benchhand -p '*.whl' -D bh-rc1
+gh attestation verify bh-rc1/benchhand-0.3.0rc1-py3-none-any.whl -R benchhand/benchhand
 cd bh-rc1
 uv tool install --python 3.12 ./benchhand-0.3.0rc1-py3-none-any.whl \
   --with ./benchhand_core-0.3.0rc1-py3-none-any.whl \
@@ -138,7 +138,7 @@ The sign-off is the design plan's review gate. The candidate's cut bead stays op
 candidate = "rc/v0.3.0-rc.1"
 approver = "sjors"
 date = 2026-12-10
-evidence = ["https://github.com/benchhand/benchhand-next/pull/190#issuecomment-1"]
+evidence = ["https://github.com/benchhand/benchhand/pull/190#issuecomment-1"]
 ```
 
 The next candidate's gate reads the file, so rc.N+1 can't be cut before rc.N is signed off. The file stays out of the tree: a committed sign-off would change the tree that a stable tag must share with its candidate. For rc.1 to rc.9, work for the next candidate may wait on a branch, but it doesn't merge before the sign-off (design plan, Steps).

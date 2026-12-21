@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://benchhand.github.io/benchhand-next/tools/catalogue/capabilities.schema.json",
+  "$id": "https://benchhand.github.io/benchhand/tools/catalogue/capabilities.schema.json",
   "title": "benchhand capability catalogue",
   "description": "The shape of docs/architecture/capabilities.yaml: benchhand's capabilities (features), the MCP tools and CLI commands that expose them, the prototype commands they replace, and the open questions they raise. Internal tooling data, read only by tools/catalogue; it is not a product contract (ADR-0017 covers the shapes that cross a product boundary).",
   "type": "object",

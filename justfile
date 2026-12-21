@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# benchhand-next developer tasks.
+# benchhand developer tasks.
 
 default: check
 

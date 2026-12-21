@@ -33,7 +33,7 @@ from release_gate.tags import parse_tag
 
 from release_eval.runner import child_environment
 
-REPOSITORY = "benchhand/benchhand-next"
+REPOSITORY = "benchhand/benchhand"
 SUMS_FILE = "SHA256SUMS"
 PYTHON_VERSION = "3.12"
 COMMAND_SECONDS = 900
