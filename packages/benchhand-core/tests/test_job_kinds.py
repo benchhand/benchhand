@@ -39,8 +39,12 @@ from benchhand_core.jobs import (
     WorkSpec,
 )
 from benchhand_core.jobs.kinds import INHERITED_ENVIRONMENT
-from job_support import EMPTY_RESULT, rows, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    rows,
+)
 from pydantic import JsonValue, ValidationError
+from wait_support import wait_until
 
 STARTUP_SECONDS = 120.0
 # The job writes its arguments, its working folder and its environment as JSON to the file its first argument names.
@@ -101,8 +105,10 @@ def start(service: JobService, kinds: JobKinds, name: str, arguments: Mapping[st
 
 
 def finished(service: JobService, job_id: str) -> JobHandle:
-    assert wait_until(
-        lambda: service.status(job_id).status not in (JobStatus.queued, JobStatus.running), STARTUP_SECONDS
+    wait_until(
+        lambda: service.status(job_id).status not in (JobStatus.queued, JobStatus.running),
+        STARTUP_SECONDS,
+        what="service.status(job_id).status not in (JobStatus.queued, JobStatus.running)",
     )
     return service.status(job_id)
 

@@ -23,7 +23,15 @@ from benchhand_core.jobs.identity import process_identity
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 from benchhand_core.jobs.recovery import OwnerState, judge_owner
 from conftest import Pids
-from job_support import EMPTY_RESULT, EmptyResult, journal_row, python, rows, service_child, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    EmptyResult,
+    journal_row,
+    python,
+    rows,
+    service_child,
+)
+from wait_support import wait_until
 
 SLEEP = python("import time; time.sleep(600)")
 KEYED_CALL = {"kind": "kernel/build", "arguments": {"mesh": "fine"}, "idempotency_key": "build-2026-01"}
@@ -292,7 +300,10 @@ def test_an_interrupted_job_is_never_finalised(
     pids.known += [owner.process.pid for owner in owners]
     pids.known += [rows(project)[job_id]["process"]["pid"] for job_id in job_ids]
     for job_id in job_ids:
-        assert wait_until(lambda job_id=job_id: (jobs / f"{job_id}.output.json").exists())
+        wait_until(
+            lambda job_id=job_id: (jobs / f"{job_id}.output.json").exists(),
+            what="(jobs / f'{job_id}.output.json').exists()",
+        )
     [at_start], [when_asked] = first.job_ids, second.job_ids
     first.kill()
 

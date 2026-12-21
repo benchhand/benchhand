@@ -37,8 +37,14 @@ from benchhand_core.jobs.keys import JournalUnavailableRefusal, KeyConflict
 from benchhand_core.jobs.process import SupervisedProcess
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_DEPTH
 from benchhand_core.storage import state as state_module
-from job_support import EMPTY_RESULT, STARTUP_SECONDS, python, rows, wait_until
+from job_support import (
+    EMPTY_RESULT,
+    STARTUP_SECONDS,
+    python,
+    rows,
+)
 from pydantic import JsonValue
+from wait_support import wait_until
 
 KEY = "build:LMP-0003"
 SLEEP = python("import time; time.sleep(600)")
@@ -215,7 +221,11 @@ def raw_row(project: Path, job_id: str) -> tuple[Any, ...]:
 
 
 def finished(service: JobService, job_id: str) -> JobHandle:
-    assert wait_until(lambda: service.status(job_id).status in service_module.TERMINAL, STARTUP_SECONDS)
+    wait_until(
+        lambda: service.status(job_id).status in service_module.TERMINAL,
+        STARTUP_SECONDS,
+        what="service.status(job_id).status in service_module.TERMINAL",
+    )
     return service.status(job_id)
 
 
@@ -272,7 +282,7 @@ def test_a_keyed_start_whose_journal_open_times_out_on_its_check_raises_busy_and
     answers jobs.journal_busy rather than run from memory; an unkeyed one still runs from memory, and the journal
     stays on, so once the check finishes the keyed start replays the job that holds the claim."""
     first = open_service(project, services, monkeypatch).start(keyed(python("pass")))
-    assert wait_until(lambda: spawns.alive() == 0, STARTUP_SECONDS)
+    wait_until(lambda: spawns.alive() == 0, STARTUP_SECONDS, what="spawns.alive() == 0")
     with monkeypatch.context() as patch:
         patch.setattr(state_module, "_check_rows", lambda *_: state_module._TIMED_OUT)
         later = open_service(project, services, monkeypatch)
