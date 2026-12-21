@@ -145,7 +145,7 @@ def test_a_lower_proposal_is_written_before_the_steps_own_decision(
     lamp_arm: Path, intent_flow: LoadedFlow, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _staged_record(lamp_arm)
-    _derived_checks(monkeypatch, ["assembly"])
+    _derived_checks(monkeypatch, ["validate"])
     state = replace(_state(lamp_arm, intent_flow), facts=_Impact("specify"))
 
     result = transition(state, to=Stage.parts, version="v1")
