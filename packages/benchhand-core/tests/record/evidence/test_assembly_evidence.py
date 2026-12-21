@@ -373,19 +373,20 @@ def steps(built: tuple[Path, str]) -> Path:
     return root
 
 
-def _recorded(root: Path, key: str, family: str) -> dict[str, str]:
-    """The fingerprints a producer records for evidence of `family` on step `key`, as the assessment reads them."""
+def _entries(root: Path, sha: str, *obligations: tuple[str, str]) -> None:
+    """A qualified ledger pass of each (family, step key) of `obligations` on v1, with the fingerprints of its
+    family now. The record and the built version are read once for all of them."""
     record = load_record(root)
     built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
     current = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
     placed, _ = inventory(record.assembly, record.parts)
-    subject = {"assembly_operation": key.removeprefix("op:")}
-    return fp.fingerprints(current, placed, subject, built.current_geometry, family)
 
+    def recorded(key: str, family: str) -> dict[str, str]:
+        """The fingerprints a producer records for evidence of `family` on step `key`, as the assessment reads
+        them."""
+        subject = {"assembly_operation": key.removeprefix("op:")}
+        return fp.fingerprints(current, placed, subject, built.current_geometry, family)
 
-def _entries(root: Path, sha: str, *obligations: tuple[str, str]) -> None:
-    """A qualified ledger pass of each (family, step key) of `obligations` on v1, with the fingerprints of its
-    family now."""
     write_ledger(
         root,
         *(
@@ -397,7 +398,7 @@ def _entries(root: Path, sha: str, *obligations: tuple[str, str]) -> None:
                 subject={"assembly_operation": key.removeprefix("op:")},
                 level=LEVELS[family],
                 configuration={"version": "v1", "manifest_sha256": sha},
-                fingerprints=_recorded(root, key, family),
+                fingerprints=recorded(key, family),
             )
             for number, (family, key) in enumerate(obligations, 1)
         ),
@@ -567,16 +568,26 @@ def test_a_sealed_outcome_is_stale_by_the_parts_its_family_reads(
     assert (found[ids[0]], found[ids[1]]) == (order, access)
 
 
+def _subject_and_item_fingerprints(root: Path) -> tuple[Fingerprints, Fingerprints]:
+    """`_current` of the subjects and of the item subjects, from one read of the record."""
+    record = load_record(root)
+    built = read_built_version(root, record, "v1", shipped_guidelines=None, legacy_record=True)
+    record_view = fp.with_cited_files(with_guideline_digests(view(record), built.guidelines), built.files)
+    placed, _ = inventory(record.assembly, record.parts)
+    return (
+        fp.subject_fingerprints(record_view, placed, built.current_geometry),
+        fp.item_subject_fingerprints(record_view, placed, built.current_geometry),
+    )
+
+
 def test_an_instructions_only_change_changes_no_fingerprint(steps: Path) -> None:
     """US8 scenario 2 and FR-027: on every step, the retaining one included, the item subjects' too."""
-    before, items = _current(steps, item_subjects=False), _current(steps, item_subjects=True)
+    before = _subject_and_item_fingerprints(steps)
     words = ["Hold the collar while tightening."]
     edit(steps, "assembly.yaml", lambda data: [op.update(instructions=words) for op in data["operations"]])
-    assert _current(steps, item_subjects=False) == before
-    assert _current(steps, item_subjects=True) == items
+    assert _subject_and_item_fingerprints(steps) == before
     edit(steps, "assembly.yaml", lambda data: _step(data, "tighten_cap").update(instructions=["Then stop."]))
-    assert _current(steps, item_subjects=False) == before
-    assert _current(steps, item_subjects=True) == items
+    assert _subject_and_item_fingerprints(steps) == before
 
 
 def test_the_lamp_arm_fingerprints_are_unchanged(built: tuple[Path, str]) -> None:
