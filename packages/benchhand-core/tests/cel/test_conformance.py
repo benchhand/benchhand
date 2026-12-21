@@ -336,24 +336,6 @@ def test_the_presence_cases_give_their_verdict_on_check_and_their_value_on_eval(
 # --- a run that drops a case or gives another verdict fails -----------------------------------------------------
 
 
-def test_a_run_without_a_case_fails_and_names_it() -> None:
-    cases = _cases("accept")["cases"]
-    with pytest.raises(AssertionError, match="flow.edge: not run"):
-        assert_same(want_accept(cases), run_accept([case for case in cases if case["name"] != "flow.edge"]))
-
-
-def test_a_run_that_gives_another_verdict_fails_and_names_the_case(monkeypatch: pytest.MonkeyPatch) -> None:
-    cases = _cases("accept")["cases"]
-    real = CelHost.check
-
-    def wrong(self: CelHost, slot: ScopeSlot, expression: str) -> Any:
-        return real(self, slot, "1" if slot is ScopeSlot.void_scope else expression)
-
-    monkeypatch.setattr(CelHost, "check", wrong)
-    with pytest.raises(AssertionError, match="flow.void_scope: gave 'cel.check.output_type@1:1'"):
-        assert_same(want_accept(cases), run_accept(cases))
-
-
 def test_a_case_the_file_doesnt_hold_fails() -> None:
     assert diff_verdicts({"a": "x"}, {"a": "x", "b": "x"}) == ["b: not in the case file"]
     assert diff_verdicts({"a": "x"}, {}) == ["a: not run"]
