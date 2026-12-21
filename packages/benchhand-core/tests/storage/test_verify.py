@@ -24,7 +24,7 @@ from benchhand_core.storage.bundles import assemble_bundle, bundles_naming, publ
 from benchhand_core.storage.ignores import restore_managed_files
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
-from benchhand_core.storage.verify import verify_bundle
+from benchhand_core.storage.verify import verify_bundle, verify_bundle_strict
 
 PNG = b"png\n"
 STEP = b"ISO-10303-21;\n"
@@ -103,6 +103,21 @@ def test_a_sealed_bundle_verifies_with_no_finding(
 ) -> None:
     sealed_with_step(layout, store)
     assert verify_bundle(layout, VERSION) == ()
+
+
+def test_a_strict_verification_passes_only_the_manifest_whose_sha256_it_is_given(
+    layout: ProjectLayout, store: FilesystemObjectStore
+) -> None:
+    """bhn-r6qay: a coherent bundle whose manifest isn't the one the caller read is file_changed on the manifest."""
+    folder = seal(layout, store)
+    read = hashlib.sha256((folder / "manifest.json").read_bytes()).hexdigest()
+    rewrite(
+        folder / "manifest.json",
+        json.dumps(json.loads((folder / "manifest.json").read_bytes()), indent=1).encode(),
+    )
+
+    assert verify_bundle(layout, VERSION) == ()
+    assert codes(verify_bundle_strict(layout, VERSION, read)) == [(CHANGED, f"{VERSION}/manifest.json")]
 
 
 def test_a_changed_member_names_the_file(layout: ProjectLayout, store: FilesystemObjectStore) -> None:

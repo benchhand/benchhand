@@ -34,7 +34,8 @@ A file or folder that can't be read or listed raises `OSError`; nothing is skipp
 `verify_bundle_strict` is the seal recovery's: every look it takes goes through `strict_read.strictly`, so a
 listed file or a manifest that is confirmed absent is `version.file_missing`, and one whose read fails otherwise,
 `EACCES` and `EIO` included, raises `Indeterminate` rather than becoming a finding. A file that isn't a regular one
-is `Indeterminate` there too (FR-060).
+is `Indeterminate` there too (FR-060). It is given the sha256 of the manifest its caller read, and a `manifest.json`
+with another sha256 by the time it verifies, a bundle replaced in between, is `version.file_changed`.
 """
 
 from __future__ import annotations
@@ -189,19 +190,9 @@ class _Verification:
         return Verified(tuple(self._findings), self._hashed)
 
     def _add(self, code: str, severity: Severity, key: str, message: str, action: str | None = None) -> None:
-        where = f"{self._bundle}/{key}" if key else self._bundle
-        fields: dict[str, object] = {
-            "code": code,
-            "severity": severity,
-            "subject": escaped(self._bundle),
-            "message": message,
-        }
-        if action:
-            fields["action"] = action
-        try:
-            self._findings.append(Finding.model_validate({**fields, "path": where}))
-        except ValidationError:  # a path the contract doesn't allow: the finding names the subject alone
-            self._findings.append(Finding.model_validate(fields))
+        self._findings.append(
+            _bundle_finding(self._bundle, key, code=code, severity=severity, message=message, action=action)
+        )
 
     def _linked(self, key: str) -> bool:
         """Whether `key` or a folder above it, below the bundle, is a link; the first one is recorded."""
@@ -430,8 +421,34 @@ def verify_bundle(
 
 
 def verify_bundle_strict(
-    layout: ProjectLayout, bundle: str, sealed_binaries: SealedBinaries | None = None
+    layout: ProjectLayout, bundle: str, manifest_sha256: str, sealed_binaries: SealedBinaries | None = None
 ) -> tuple[Finding, ...]:
     """`verify_bundle` for the seal's recovery: a look that fails otherwise than by absence raises `Indeterminate`
-    (`strict_read`), so no unreadable file is ever reported as missing or changed."""
-    return verify_bundle_hashing(layout, bundle, sealed_binaries, strict=True).findings
+    (`strict_read`), so no unreadable file is ever reported as missing or changed. It verifies the manifest the
+    caller already read, whose sha256 is `manifest_sha256`: a `manifest.json` that has another sha256 when the
+    verification reads it, replaced or rewritten since, is `version.file_changed`, so no other manifest passes."""
+    verified = verify_bundle_hashing(layout, bundle, sealed_binaries, strict=True)
+    read = verified.hashed.get(f"{bundle}/{MANIFEST}")
+    if read == manifest_sha256 or (read is None and verified.findings):  # unread: a finding refuses it
+        return verified.findings
+    changed = _bundle_finding(
+        bundle,
+        MANIFEST,
+        code=FILE_CHANGED,
+        severity=Severity.error,
+        message=f"{MANIFEST} changed after it was read, so the bundle wasn't verified against the manifest that was "
+        "read.",
+        action="Find out what rewrote the bundle, then seal again.",
+    )
+    return (*verified.findings, changed)
+
+
+def _bundle_finding(bundle: str, key: str, **given: object) -> Finding:
+    """A finding of `bundle` with the `code`, `severity`, `message` and `action` given (no action when that is
+    None), on `key` below it, or on the bundle itself when `key` is empty."""
+    where = f"{bundle}/{key}" if key else bundle
+    fields = {"subject": escaped(bundle)} | {name: value for name, value in given.items() if value}
+    try:
+        return Finding.model_validate({**fields, "path": where})
+    except ValidationError:  # a path the contract doesn't allow: the finding names the subject alone
+        return Finding.model_validate(fields)

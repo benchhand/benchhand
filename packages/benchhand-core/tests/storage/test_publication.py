@@ -1478,3 +1478,112 @@ def test_recovery_hands_back_the_results_its_plan_found_so_an_eio_on_a_later_loo
     assert fired == []
     assert ([entry.subject for entry in outcome.carried], outcome.not_carried) == (list(SUBJECTS), ())
     _assert_v1_complete(layout)
+
+
+def _claims(layout: ProjectLayout) -> list[str]:
+    return sorted(path.name for path in layout.sealed(BundleKind.versions).glob("*.claim.json"))
+
+
+def _replaced_between_reads(monkeypatch: pytest.MonkeyPatch, layout: ProjectLayout, bundle: str) -> list[str]:
+    """Replace the bundle at `bundle` with a coherent other one, its manifest rewritten with the same entries, after
+    recovery read its manifest and before the strict verification reads it again. The replacements made."""
+    real = recovery.verify_bundle_strict
+    replaced: list[str] = []
+
+    def verify(_layout: ProjectLayout, path: str, *args: Any) -> Any:
+        if path == bundle and not replaced:
+            manifest = layout.root / bundle / "manifest.json"
+            manifest.chmod(0o644)
+            manifest.write_text(json.dumps(json.loads(manifest.read_bytes()), indent=1), encoding="utf-8")
+            replaced.append(path)
+        return real(_layout, path, *args)
+
+    monkeypatch.setattr(recovery, "verify_bundle_strict", verify)
+    return replaced
+
+
+def test_a_version_replaced_between_recoverys_reads_refuses_the_seal_and_credits_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-r6qay: a committed intent's version replaced after recovery checked its digest is never completed."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    replaced = _replaced_between_reads(monkeypatch, layout, ".benchhand/sealed/versions/v1")
+    staging = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert replaced == [".benchhand/sealed/versions/v1"]
+    assert [(f.code, f.path) for f in refused.findings] == [
+        ("version.file_changed", ".benchhand/sealed/versions/v1/manifest.json")
+    ]
+    assert _claims(layout) == []
+    assert _check_folders(layout, "v1") == []
+    assert _tree(layout.staging) == staging
+
+
+def test_an_unclaimed_version_replaced_between_recoverys_reads_gets_no_claim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-r6qay: a version folder that no claim or intent names gets no claim from a manifest it no longer holds."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    shutil.rmtree(layout.staging)
+    replaced = _replaced_between_reads(monkeypatch, layout, ".benchhand/sealed/versions/v1")
+
+    outcome = seal.seal(layout)
+
+    assert replaced == [".benchhand/sealed/versions/v1"]
+    assert _codes(outcome.findings) == ["version.no_staged_build"]
+    assert _claims(layout) == []
+
+
+def test_a_version_replaced_between_recoverys_reads_after_a_kill_in_cleanup_is_not_resumed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-r6qay: a cleanup killed after the intent's removal isn't finished for a version replaced meanwhile."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "during_cleanup")
+    replaced = _replaced_between_reads(monkeypatch, layout, ".benchhand/sealed/versions/v1")
+
+    outcome = seal.seal(layout)
+
+    assert replaced == [".benchhand/sealed/versions/v1"]
+    assert "version.recovered" not in _codes(outcome.findings)
+    assert layout.staged_build_manifest("job-1").is_file()
+
+
+def test_a_staged_check_replaced_between_recoverys_reads_is_carry_lost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-r6qay: a staged result replaced after recovery checked its listed sha256 is never carried."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "after_publish")
+    staged = ".benchhand/staging/job-1/results.taken/checks/LMP-0002"
+    replaced = _replaced_between_reads(monkeypatch, layout, staged)
+
+    outcome = _sealed(seal.seal(layout))
+
+    assert replaced == [staged]
+    assert [path for _, path, _ in _finding(outcome, "version.carry_lost")] == [
+        ".benchhand/sealed/checks/v1/LMP-0002"
+    ]
+    assert _check_folders(layout, "v1") == ["LMP-0001", "LMP-0003"]
+
+
+def test_a_landed_check_replaced_between_recoverys_reads_is_check_conflict(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """bhn-r6qay: a carried check at its target replaced after recovery compared its manifest isn't accepted."""
+    layout = _staged_project(tmp_path / "project")
+    _killed(layout, "during_carried:1")
+    landed = ".benchhand/sealed/checks/v1/LMP-0001"
+    replaced = _replaced_between_reads(monkeypatch, layout, landed)
+    staging = _tree(layout.staging)
+
+    refused = _refused(seal.seal(layout))
+
+    assert replaced == [landed]
+    assert [(f.code, f.path) for f in refused.findings] == [("version.check_conflict", landed)]
+    assert _check_folders(layout, "v1") == ["LMP-0001"]
+    assert _tree(layout.staging) == staging
