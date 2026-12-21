@@ -234,18 +234,22 @@ def _layer_scan(layer: Layer | ShippedGuidelines) -> tuple[bool, _Scan]:
 def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
     """The catalog of the layers, the first holding an id winning (guidelines.py:312). A shipped layer that
     holds a valid set counts as read even when other layers win all its ids; a version's copy counts only
-    when it wins. A winner whose packet key an earlier id already has is refused at the file it was read from."""
+    when it wins. A winner whose packet key an earlier id already has is refused at the file it was read from.
+    `valid` keeps every valid set of every layer, the ones that lost an id or a packet key too, for what a caller
+    reads of the files rather than of the resolution."""
     winners: dict[str, GuidelineSet] = {}
     shown: dict[str, str] = {}
     blocked: set[str] = set()
     refused: list[Refusal] = []
     unlisted: list[str] = []
+    valid: list[GuidelineSet] = []
     has_shipped = False
     for layer in layers:
         shipped, scan = _layer_scan(layer)
         unlisted += [scan.unlisted] if scan.unlisted else []
         blocked |= scan.blocked
         refused += scan.refused
+        valid += scan.found.values()
         has_shipped = has_shipped or (shipped and scan.shipped)
         for ident, guideline in scan.found.items():
             if ident not in winners and ident not in blocked:
@@ -257,7 +261,7 @@ def discover(layers: Iterable[Layer | ShippedGuidelines]) -> GuidelineCatalog:
         Refusal(shown[ident], (f"{ident} has the packet key of another set",)) for ident in sorted(collisions)
     ]
     return GuidelineCatalog(
-        winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted)
+        winners, frozenset(blocked | collisions), has_shipped, tuple(refused), tuple(unlisted), tuple(valid)
     )
 
 

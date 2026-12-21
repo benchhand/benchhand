@@ -59,8 +59,10 @@ MODEL = "design/parts/LMP-0010/model.py"
 MANIFEST = ".benchhand/sealed/versions/v1/manifest.json"
 DECISIONS = "design/decisions"
 PRODUCT_YAML = "design/product.yaml"
-GUIDELINE = "design/manufacturing/guidelines/fdm.project.coupon.yaml"
+GUIDELINE_DIR = "design/manufacturing/guidelines"
+GUIDELINE = f"{GUIDELINE_DIR}/fdm.project.coupon.yaml"
 COUPON = "design/parts/LMP-0010/sources/coupon.txt"
+OTHER_COUPON = "design/parts/LMP-0010/sources/other.txt"
 SHIPPED = Path(__file__).parents[4] / "reference/skills/cad-record/assets/manufacturing/guidelines"
 README = "design/manufacturing/guidelines/README.md"
 LEGACY_V1 = "hw/versions/v1"
@@ -306,24 +308,42 @@ def test_a_cited_file_is_judged_by_the_bytes_the_scope_read(lamp_arm: Path) -> N
     ] == [INSERT]
 
 
+def _write_coupon(root: Path, name: str = COUPON) -> Path:
+    """The source file `name` a project guideline cites, with its first bytes."""
+    source = root / name
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("coupon run 1\n", encoding="utf-8")
+    return source
+
+
+def _write_guideline(root: Path, ident: str, *, cites: Path) -> Path:
+    """A valid project guideline file of id `ident` in the guidelines folder, whose first limit cites the source
+    `cites` by its bytes now; its path."""
+    guideline = yaml.safe_load((SHIPPED / "fdm.nozzle.d0_4.yaml").read_text(encoding="utf-8"))
+    guideline["id"] = ident
+    guideline.pop("extends", None)
+    citation = {
+        "kind": "test",
+        "reference": "coupon",
+        "artifact": cites.relative_to(root / "design").as_posix(),
+    }
+    guideline["limits"][0]["citations"] = [
+        {**citation, "sha256": hashlib.sha256(cites.read_bytes()).hexdigest()}
+    ]
+    path = root / GUIDELINE_DIR / f"{ident}.yaml"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(yaml.safe_dump(guideline, sort_keys=False), encoding="utf-8")
+    return path
+
+
 def test_a_sealed_guideline_deleted_and_its_cited_source_edited_names_both_paths(
     lamp_arm: Path, intent_flow: LoadedFlow
 ) -> None:
     """v1 seals a project guideline whose limit cites a source file. The guideline is deleted and the source edited:
     the current record cites neither, so the refusal takes the source from the guideline v1's snapshot holds."""
     _at(lamp_arm, "intent")
-    source = lamp_arm / COUPON
-    source.parent.mkdir(parents=True, exist_ok=True)
-    source.write_text("coupon run 1\n", encoding="utf-8")
-    guideline = yaml.safe_load((SHIPPED / "fdm.nozzle.d0_4.yaml").read_text(encoding="utf-8"))
-    guideline["id"] = "fdm.project.coupon"
-    guideline.pop("extends", None)
-    citation = {"kind": "test", "reference": "coupon", "artifact": COUPON.removeprefix("design/")}
-    guideline["limits"][0]["citations"] = [
-        {**citation, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
-    ]
-    (lamp_arm / GUIDELINE).parent.mkdir(parents=True, exist_ok=True)
-    (lamp_arm / GUIDELINE).write_text(yaml.safe_dump(guideline, sort_keys=False), encoding="utf-8")
+    source = _write_coupon(lamp_arm)
+    _write_guideline(lamp_arm, "fdm.project.coupon", cites=source)
     host_seal(lamp_arm, {})
     assert {
         f"record/{GUIDELINE.removeprefix('design/')}",
@@ -339,6 +359,37 @@ def test_a_sealed_guideline_deleted_and_its_cited_source_edited_names_both_paths
     assert _refusal(result) == [
         ("approval.scope_version_mismatch", DECISIONS),
         ("approval.scope_version_mismatch", GUIDELINE),
+        ("approval.scope_version_mismatch", COUPON),
+    ]
+    assert _project(lamp_arm) == before
+
+
+def test_a_colliding_sealed_guideline_deleted_and_its_cited_source_edited_names_both_paths(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """v1 seals fdm.project.cp.one and fdm.project.cp_one, which share the packet key fdm_project_cp_one, so
+    discovery resolves only the first. The first cites another source and the second a source no other file cites; it is deleted and the source
+    edited: the refusal still names the source, as the citations of a set that lost its key are kept."""
+    _at(lamp_arm, "intent")
+    source = _write_coupon(lamp_arm)
+    _write_guideline(lamp_arm, "fdm.project.cp.one", cites=_write_coupon(lamp_arm, OTHER_COUPON))
+    losing = _write_guideline(lamp_arm, "fdm.project.cp_one", cites=source)
+    host_seal(lamp_arm, {})
+    losing_path = losing.relative_to(lamp_arm).as_posix()
+    assert {
+        f"record/{losing_path.removeprefix('design/')}",
+        f"record/{COUPON.removeprefix('design/')}",
+    } <= _sealed_files(lamp_arm).keys()
+    losing.unlink()
+    source.write_text("coupon run 2\n", encoding="utf-8")
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert _refusal(result) == [
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", f"{GUIDELINE_DIR}/fdm.project.cp_one.yaml"),
         ("approval.scope_version_mismatch", COUPON),
     ]
     assert _project(lamp_arm) == before
