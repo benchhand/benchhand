@@ -1491,11 +1491,11 @@ def test_doctor_an_unselected_provider_keeps_its_manifest_facts_and_its_status(
     live.host.close()
     assert manifest.status is S
     assert manifest.reason == "providers.select doesn't name the provider, so it stays inert."
-    assert facts_of(manifest) == {
-        "kinds": "solver, kernel",
-        "hooks": "solver/solve, kernel/build",
-        "needs": "freecad, network",
-    }
+    assert [(fact.name, fact.value) for fact in manifest.facts or []] == [
+        ("kinds", "solver, kernel"),
+        ("hooks", "solver/solve, kernel/build"),
+        ("needs", "freecad, network"),
+    ]  # in this order, each once (spec 010 FR-045)
     assert fake_uv.commands() == []
 
 
