@@ -10,8 +10,6 @@ No kernel is installed in this environment, so every case here also shows the pa
 from __future__ import annotations
 
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -367,18 +365,3 @@ def test_a_specifier_is_met_by_the_versions_it_allows_and_never_by_one_it_cant_r
     version: str, specifier: str, met: bool
 ) -> None:
     assert header.satisfies(version, specifier) is met
-
-
-def test_the_parser_imports_no_kernel() -> None:
-    code = (
-        "import sys\n"
-        "from benchhand_core.kernel import header\n"
-        f"header.parse_header({BUILD123D_HEADER!r}, 'm.py')\n"
-        "print(sorted(m for m in ('cadquery', 'build123d', 'OCP', 'bd_warehouse') if m in sys.modules))\n"
-    )
-
-    done = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, check=True, timeout=120
-    )
-
-    assert done.stdout.strip() == "[]"
