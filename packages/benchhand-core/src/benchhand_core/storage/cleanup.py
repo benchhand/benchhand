@@ -35,7 +35,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
-from collections.abc import Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -50,7 +50,12 @@ from benchhand_core.storage.collection import COLLECTION_FAILED, collect
 from benchhand_core.storage.labels import claimed_build_digests
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.lock import ProjectLock
-from benchhand_core.storage.staging import CompletedBuild, is_complete, staged_builds_in_order
+from benchhand_core.storage.staging import (
+    CompletedBuild,
+    build_json_reads,
+    is_complete,
+    staged_builds_in_order,
+)
 
 CLEANUP_FAILED = "storage.cleanup_failed"
 BUILD_KEPT = "storage.build_kept"
@@ -163,24 +168,29 @@ class PlannedCleanup:
     intents: frozenset[str] = frozenset()  # the doomed job ids whose intent the plan found, to unlink first
 
 
-def clean_staging(
+def clean_staging(  # noqa: PLR0913 - the seal's build, claim and bundles, its plan, then where it reports reads
     layout: ProjectLayout,
     sealed: str,
     claim: Path,
     bundles: Sequence[Path],
     planned: PlannedCleanup | None = None,
+    *,
+    reads: Callable[[Mapping[str, str]], None] | None = None,
 ) -> Cleanup:
     """Remove the staged builds that the seal of the staged build `sealed` (a job id) leaves behind, `sealed` last.
     `claim` is the label claim file and `bundles` the carried bundle folders, synced before any intent goes. The
     builds are `planned`'s when given, else the ones `_doomed` finds now. A planned cleanup reads nothing of staging
     before it removes, so it counts no retained bytes: None. A failure is the warning `storage.cleanup_failed`; the
-    builds removed before it stay removed."""
+    builds removed before it stay removed. `reads` is handed the `build.json` of each build the listing read, with the
+    sha256 of its bytes, before anything is removed (spec 003, FR-051)."""
     removed: list[str] = []
     findings: list[Finding] = []
     doomed: list[str] = []
     try:
         _make_durable(claim, bundles)
         ordered = staged_builds_in_order(layout) if planned is None else []
+        if reads is not None:
+            reads(build_json_reads(layout, ordered))
         doomed, kept = (
             _doomed(layout, ordered, sealed)
             if planned is None

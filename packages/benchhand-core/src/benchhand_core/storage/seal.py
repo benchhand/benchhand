@@ -135,6 +135,7 @@ from benchhand_core.storage.recovery import (
 from benchhand_core.storage.staging import (
     BUILD_FOLDER,
     CompletedBuild,
+    build_json_reads,
     hand_back,
     input_keys_refused,
     staged_builds_in_order,
@@ -161,13 +162,13 @@ _AFTER_COMMIT = ("claim", "carried_checks", "managed_files")
 
 Reads = Callable[[Mapping[str, str]], None]
 """Where a seal reports the files it read, each by project-relative path with the sha256 of the bytes read (FR-051),
-as each step reads them: `design/product.yaml` as step 0 read it for the policy, the record files of step 4, the
-outputs of step 5 and `build.json`, and each staged result's manifest and every file of it that step 6 hashed
+as each step reads them: `design/product.yaml` as step 0 read it for the policy, the `build.json` of every completed
+staged build as step 2, step 6 and step 13 list them, the managed files step 2 compares, the record files of step 4,
+the outputs of step 5 and `build.json`, and each staged result's manifest and every file of it that step 6 hashed
 (`CarryJudgement.reads`). So a staged build or result the cleanup removes later was reported while it stood, and a
 file read twice is reported with the bytes of each read. Not reported, per spec 003 FR-051's scope note: the final
 snapshot recheck of step 7 and the label-claim and version-manifest reads that only decide a refusal or a build's
-eligibility; and, not yet stamped, the `build.json` of the other staged builds, the managed files' bytes read to
-choose which to restore, and the `staged_results` rows."""
+eligibility; and, not yet stamped, the `staged_results` rows, which are no file."""
 
 
 def _no_report(_reads: Mapping[str, str]) -> None:
@@ -309,10 +310,13 @@ def _no_staged_build(warnings: Sequence[Finding]) -> _Refused:
     )
 
 
-def _eligible_build(layout: ProjectLayout) -> CompletedBuild | None:
-    """Step 2: the latest completed staged build whose build digest no label claim names, None when there is none."""
+def _eligible_build(layout: ProjectLayout, reads: Reads = _no_report) -> CompletedBuild | None:
+    """Step 2: the latest completed staged build whose build digest no label claim names, None when there is none.
+    The `build.json` of each completed build the listing read is reported to `reads`: they choose the candidate."""
     claimed = claimed_build_digests(layout)
-    eligible = [build for build in staged_builds_in_order(layout) if build.digest not in claimed]
+    listed = staged_builds_in_order(layout)
+    reads(build_json_reads(layout, listed))
+    eligible = [build for build in listed if build.digest not in claimed]
     return eligible[-1] if eligible else None
 
 
@@ -714,7 +718,7 @@ def _complete(held: _Held, planned: _Planned) -> _Completed:
         raise _seal_incomplete(label, _AFTER_COMMIT[done:]) from None
     paths = tuple((layout.machine / name).relative_to(layout.root).as_posix() for name in restored.restored)
     bundles = [layout.root / item.entry.sealed_path for item in carried]
-    cleanup = clean_staging(layout, build.job_id, claim, bundles)  # step 13
+    cleanup = clean_staging(layout, build.job_id, claim, bundles, reads=held.reads)  # step 13
     collection = collect_garbage(layout, held.lock)
     return _Completed(version_sha256, paths, cleanup, restored.findings + cleanup.findings + collection)
 
@@ -767,10 +771,10 @@ def _recovered_only(held: _Held, recovery: Recovery) -> SealOutcome:
     )
 
 
-def _stale(layout: ProjectLayout, choice: Any) -> tuple[str, ...]:
-    """Step 2, before any write: the managed files step 12 restores. One that resolves outside the project refuses
-    the seal here (FR-063), before the commit point."""
-    stale = stale_managed_files(layout, choice)
+def _stale(held: _Held, choice: Any) -> tuple[str, ...]:
+    """Step 2, before any write: the managed files step 12 restores, with each managed file read for the comparison
+    reported. One that resolves outside the project refuses the seal here (FR-063), before the commit point."""
+    stale = stale_managed_files(held.layout, choice, reads=held.reads)
     if isinstance(stale, IgnoresRefused):
         raise _Refused(stale.finding)
     return stale
@@ -783,14 +787,14 @@ def _seal(held: _Held, environ: Mapping[str, str]) -> SealOutcome:
         choice = product.storage.sealed_binaries if product.storage else None
         recovery = recover(layout, held.lock, choice)  # step 1
         recovered = recovery.versions
-        build = _eligible_build(layout)
+        build = _eligible_build(layout, held.reads)
         if build is None:
             if recovered:
                 return _recovered_only(held, recovery)
             raise _no_staged_build(recovery.findings)
         label = next_label(layout)
         left_out = _check_tracking(layout, build, label, choice, environ)
-        stale = _stale(layout, choice)
+        stale = _stale(held, choice)
     attempt = _Attempt()
     with _rolled_back(held, build, attempt):
         staged, inputs, judgement = _assemble(held, build, label, choice, attempt, left_out)

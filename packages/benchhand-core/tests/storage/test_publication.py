@@ -333,9 +333,9 @@ def _next_seal_before_commit(layout: ProjectLayout, before: dict[str, bytes | No
     handed_back: list[dict[str, bytes | None]] = []
     real = seal._eligible_build
 
-    def eligible(layout: ProjectLayout) -> Any:
+    def eligible(layout: ProjectLayout, *reads: Any) -> Any:
         handed_back.append(_tree(layout.staging))
-        return real(layout)
+        return real(layout, *reads)
 
     with mock.patch.object(seal, "_eligible_build", eligible):
         outcome = _sealed(seal.seal(layout))

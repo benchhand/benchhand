@@ -57,9 +57,10 @@ What this module does not guard against (ADR-0026: honest mistakes, crashes and 
 
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
@@ -235,24 +236,50 @@ def _refused() -> Finding:
     )
 
 
-def _stale(machine: Path, choice: SealedBinaries | None) -> list[tuple[str, bytes]]:
-    """Each managed file, by name, that is absent or differs from its content for `choice`, with that content."""
-    return [
-        (name, text)
-        for name, text in managed_contents(choice)
-        if read_managed(machine / name, len(text)) != text
-    ]
+def _stale(
+    machine: Path, choice: SealedBinaries | None, seen: dict[str, bytes] | None = None
+) -> list[tuple[str, bytes]]:
+    """Each managed file, by name, that is absent or differs from its content for `choice`, with that content. The
+    bytes of each one read are added to `seen` by name."""
+    stale: list[tuple[str, bytes]] = []
+    for name, text in managed_contents(choice):
+        data = read_managed(machine / name, len(text))
+        if data is not None and seen is not None:
+            seen[name] = data
+        if data != text:
+            stale.append((name, text))
+    return stale
 
 
 def stale_managed_files(
-    layout: ProjectLayout, choice: SealedBinaries | None = None
+    layout: ProjectLayout,
+    choice: SealedBinaries | None = None,
+    *,
+    reads: Callable[[Mapping[str, str]], None] | None = None,
 ) -> tuple[str, ...] | IgnoresRefused:
     """The names of the managed files `restore_managed_files` would replace for `choice`, and nothing written. When a
-    managed file resolves outside the project folder the result is `IgnoresRefused`, as it is for the restore."""
+    managed file resolves outside the project folder the result is `IgnoresRefused`, as it is for the restore.
+    `reads` is handed each managed file the comparison read, by the project-relative path it resolves to, with the
+    sha256 of its bytes (spec 003, FR-051); one that is absent, larger than its content or not a regular file is not
+    read, so it isn't named."""
     machine = contained_machine(layout)
     if isinstance(machine, IgnoresRefused):
         return machine
-    return tuple(name for name, _ in _stale(machine, choice))
+    seen: dict[str, bytes] = {}
+    stale = tuple(name for name, _ in _stale(machine, choice, seen))
+    if reads is not None:
+        reads(_managed_reads(layout, seen))
+    return stale
+
+
+def _managed_reads(layout: ProjectLayout, seen: Mapping[str, bytes]) -> dict[str, str]:
+    """The managed files `seen`, by the project-relative path each resolves to, with the sha256 of its bytes."""
+    machine = layout.machine.relative_to(layout.root)
+    top = layout.root.resolve()
+    return {
+        inside(layout.root, machine / name).relative_to(top).as_posix(): hashlib.sha256(data).hexdigest()
+        for name, data in seen.items()
+    }
 
 
 def restore_managed_files(

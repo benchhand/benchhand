@@ -47,6 +47,7 @@ from benchhand_core.middleware.descriptors import defined_flags
 from benchhand_core.storage import bundles
 from benchhand_core.storage import seal as seal_module
 from benchhand_core.storage.bundles import bundles_naming
+from benchhand_core.storage.ignores import render_gitattributes
 from benchhand_core.storage.labels import write_label_claim
 from benchhand_core.storage.layout import ProjectLayout
 from benchhand_core.storage.objects import FilesystemObjectStore
@@ -374,6 +375,38 @@ def test_the_seal_stamp_lists_every_file_the_seal_read_with_the_sha256_of_its_by
         "design/sources/datasheet.pdf",
     ]
     assert stamp(wire)["providers"] == []
+
+
+def test_the_seal_stamp_names_the_build_json_of_the_other_staged_build_whose_check_it_lists_as_not_carried(
+    project: ProjectLayout,
+) -> None:
+    _build(project, "job-2", minute=1)  # the later build, which the seal seals; job-1 is listed and removed
+    other = (project.staged_build("job-1") / "build.json").read_bytes()
+    sealed = (project.staged_build("job-2") / "build.json").read_bytes()
+
+    shown = call(project.root, SEAL)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.ok
+    assert wire["payload"]["staging_removed"] == ["job-1", "job-2"]
+    stamped = stamped_inputs(wire)
+    assert stamped[".benchhand/staging/job-1/build.json"] == sha(other)
+    assert stamped[".benchhand/staging/job-2/build.json"] == sha(sealed)
+
+
+def test_the_seal_stamp_names_the_managed_files_it_compared_by_the_bytes_it_read(project: ProjectLayout) -> None:
+    stale = b"# an older managed file\n"
+    (project.machine / ".gitignore").write_bytes(stale)
+    (project.machine / ".gitattributes").write_bytes(render_gitattributes(None))
+
+    shown = call(project.root, SEAL)
+
+    wire = shown.to_wire()
+    assert shown.status is EnvelopeStatus.ok
+    assert wire["payload"]["managed_files_restored"] == [".benchhand/.gitignore"]
+    stamped = stamped_inputs(wire)
+    assert stamped[".benchhand/.gitignore"] == sha(stale)
+    assert stamped[".benchhand/.gitattributes"] == sha(render_gitattributes(None))
 
 
 @pytest.mark.usefixtures("over_threshold")

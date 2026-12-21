@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import hashlib
 import json
 import os
 import secrets
@@ -109,12 +110,21 @@ class StagingError(Exception):
 
 @dataclass(frozen=True)
 class CompletedBuild:
-    """A staged build that holds `build.json`: its job id, its folder, the manifest and the build digest."""
+    """A staged build that holds `build.json`: its job id, its folder, the manifest, the build digest and the sha256
+    of the raw bytes of `build.json` as they were read, which a seal reports as read (spec 003, FR-051)."""
 
     job_id: str
     folder: Path
     manifest: StagedBuildManifest
     digest: str
+    raw_sha256: str
+
+
+def build_json_reads(layout: ProjectLayout, builds: Iterable[CompletedBuild]) -> dict[str, str]:
+    """The `build.json` of each of `builds` by project-relative path, with the sha256 of the bytes the listing read."""
+    return {
+        _relative(layout, layout.staged_build_manifest(build.job_id)): build.raw_sha256 for build in builds
+    }
 
 
 def _relative(layout: ProjectLayout, path: Path) -> str:
@@ -514,7 +524,9 @@ def completed_build_from(layout: ProjectLayout, job_id: str, raw: bytes) -> Comp
         manifest = judge_manifest(data, len(raw), job_id)
     except ValueError:  # a ValidationError is a ValueError
         return None
-    return CompletedBuild(job_id, layout.staged_build(job_id), manifest, canonical_sha256(data))
+    return CompletedBuild(
+        job_id, layout.staged_build(job_id), manifest, canonical_sha256(data), hashlib.sha256(raw).hexdigest()
+    )
 
 
 def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:

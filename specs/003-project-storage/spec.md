@@ -672,20 +672,21 @@ seal the same label, merge them, and validate.
     else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its
     collision check read, as they decide its refusal.
 
-  Three inputs of `version.seal` are not left out by this note, and are not yet stamped. They are named here so
-  that the stamp isn't read as covering them, and a follow-up the lead files closes each:
-  - the `build.json` of each staged build other than the one sealed. Reading them selects the candidate, and
-    they decide which entry wins when two builds list the same kind and subject (`not_carried` itself is sorted
-    by key). They also give the cleanup fields `staging_removed` and `staging_retained_bytes` that the envelope
-    reports on success. They don't enter the published bundle, but they are inputs of those envelope summaries.
-    (The staged result manifests of those builds are stamped, as the listing read them.)
-  - the managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to
-    restore. They decide `managed_files_restored` in the success envelope. They aren't in the published bundle,
-    and no report names them.
+  The `build.json` of every completed staged build, which `version.seal` lists to select the candidate, to order
+  `not_carried` when two builds list the same kind and subject, and to give the cleanup fields `staging_removed` and
+  `staging_retained_bytes`, is stamped by the sha256 of the raw bytes each listing read, while it stands. So are the
+  managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to restore,
+  which decide `managed_files_restored`. A managed file that is absent, larger than its content or not a regular
+  file isn't read, so it isn't stamped.
+
+  One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
+  stamp isn't read as covering it, and a follow-up the lead files closes it:
   - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's
     writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
-    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it,
-    because the reports name files read and a row is not one.
+    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it: its
+    inputs name files by path and the sha256 of their bytes (spec 011, FR-049), and a row is not a file. The state
+    database can also lie outside every root (FR-042). Stamping it needs an input kind in spec 011's stamp that
+    isn't a file.
 - **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
   `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
   constitution V; RULE-08.)
