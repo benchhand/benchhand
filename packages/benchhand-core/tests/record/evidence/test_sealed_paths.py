@@ -155,23 +155,34 @@ def test_a_result_written_by_the_staged_result_writer_is_scratch_until_a_seal_ca
 
 # A written path below .benchhand/ outside sealed/, with a link in it that leads to the row's sealed check: the
 # citation is judged as written, so the link makes it no part of the record (review r1 of #595, P1). The dotdot
-# spelling checks that written_scratch normalizes `..` before the link resolves (spec 003, written path rule).
-@pytest.mark.parametrize(
-    "cited",
-    [".benchhand/logs/alias/result.json", "design/../.benchhand/logs/alias/result.json"],
-    ids=["alias", "dotdot"],
-)
+# spelling checks that written_scratch normalizes `..` before the link resolves (spec 003, written path rule). The
+# later sealed spelling has a `sealed` folder farther down a scratch path, which is not the .benchhand/sealed/ root.
+SCRATCH_ALIASES = {
+    "dotdot": (
+        "design/../.benchhand/logs/alias/result.json",
+        ".benchhand/logs/alias",
+        "../sealed/checks/v1/route",
+    ),
+    "later sealed": (
+        ".benchhand/logs/sealed/checks/v1/route/result.json",
+        ".benchhand/logs/sealed",
+        "../sealed",
+    ),
+}
+
+
+@pytest.mark.parametrize("spelling", sorted(SCRATCH_ALIASES))
 def test_a_scratch_path_linked_to_the_rows_sealed_check_is_scratch_and_earns_no_credit(
-    lamp_arm: Path, cited: str
+    lamp_arm: Path, spelling: str
 ) -> None:
     """A note of an otherwise credited check-backed row cites a path below .benchhand/logs/ that a link resolves to
     the row's own sealed check: the written path is scratch, so the row is refused with evidence.scratch_path and
     credits nothing."""
     root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha, {READBACK: "pass"})
-    link = root / ".benchhand/logs/alias"
-    link.parent.mkdir(parents=True, exist_ok=True)
-    link.symlink_to("../sealed/checks/v1/route", target_is_directory=True)
+    cited, link, target = SCRATCH_ALIASES[spelling]
+    (root / link).parent.mkdir(parents=True, exist_ok=True)
+    (root / link).symlink_to(target, target_is_directory=True)
     assert (root / cited).is_file()
     write_ledger(root, {**carried_entry(root, version_sha, citation), "note": f"see {cited}"})
 
