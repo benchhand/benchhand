@@ -614,7 +614,7 @@
 
 - id: S011-FR-022
   kind: cited
-  test: tests/test_call_path_imports.py
+  test: tests/test_import_contracts.py
   bound_sha256: 23486fd8c7331b3b53d68022034afd44340669fb8e90ef5bbe5bb5f58a271194
 
 - id: S011-FR-023
@@ -852,7 +852,7 @@
 - id: S011-FR-060
   kind: cited
   test: packages/benchhand-core/tests/api/test_chain_acceptance.py
-  bound_sha256: 591d284f0e210f35503149b0149493a0ad160d76910c734deea4287cc00993bc
+  bound_sha256: a7bdfe149d41da608e7b8a0f1ac550caf58453f11ba9a478524e5a8541e3521a
 
 - id: S011-FR-061
   kind: cited

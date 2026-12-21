@@ -5,7 +5,9 @@
 """The job runner: each hook call runs its FreeCAD work as one headless job of its own (spec 015, FR-027 to FR-031,
 FR-043, FR-047, FR-062, FR-066 to FR-068; research R8; data-model.md, FreeCAD job).
 
-``run_job(hook, script, params, ctx)`` makes a scratch folder private to the call in the provider's temp folder,
+``run_job(hook, script, params, ctx, environment)`` runs the job in the selected ``freecad`` environment, the built
+folder ``environment`` that holds ``site/``, ``user/`` and ``Mod/`` (FR-023, FR-069): the caller names it, and the
+runner never derives it from where its own code was imported. It makes a scratch folder private to the call in the provider's temp folder,
 outside ``outDir``, and writes a ``JobSpec`` there with a fresh ``run_id`` and a result path in the same folder. It
 starts the watchdog ``job_guard.py`` with ``start_new_session=True``, so the watchdog leads the job's own process
 group and session, and the watchdog starts ``freecadcmd <script>`` in that group. The provider holds the only write
@@ -24,9 +26,10 @@ The runner then reads the result until the first of:
 
 Whichever comes first, the runner stops the job before it returns or raises: ``SIGTERM`` to the watchdog, which ends
 its group with ``SIGTERM``, a fixed grace and ``SIGKILL``, a lingering child included; then the runner reaps the
-watchdog. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL`` to its own group. The runner
-signals only the watchdog and its group, never the provider's group, so the provider and its other calls keep
-running. A valid result found while the job ran is then read once more, with the group gone, and returned only if
+watchdog. A cancel that came while it stopped the job or removed the scratch folder still raises
+``RequestCancelled``, after that cleanup. A watchdog that hasn't ended within its grace and a margin gets ``SIGKILL``
+to its own group. The runner signals only the watchdog and its group, never the provider's group, so the provider and
+its other calls keep running. A valid result found while the job ran is then read once more, with the group gone, and returned only if
 that read gives the same result: a job that writes its result in place, against FR-028, can be read part way, and a
 result that went on to pass ``RESULT_MAX_BYTES`` or changed fails the hook. The scratch folder is removed after that
 and before the hook answers, so ``outDir`` holds only what the result lists (FR-068).
@@ -53,9 +56,10 @@ file in the scratch folder, and reads at most ``RESULT_MAX_BYTES`` (FR-068). A F
 fails the hook like any other invalid one.
 
 The job's environment (FR-067) is the provider's own, which is spec 010's allowlisted provider environment, without
-any ``PYTHON*`` or ``FREECAD*`` variable, and then: ``PYTHONPATH`` at the folder the provider's own packages were
-imported from (the environment's ``site/`` when FreeCAD runs the provider), the job's own FreeCAD user, data and
-temp folders in the scratch folder (FR-069), the job spec's path, and FreeCAD's headless setting. The job's stdin is
+any ``PYTHON*`` or ``FREECAD*`` variable, and then: ``PYTHONPATH`` at the selected environment's ``site/``,
+``PYTHONDONTWRITEBYTECODE=1``, so that an import writes no ``__pycache__`` into the shared ``site/`` or ``Mod/``
+(FR-069), the job's own FreeCAD user, data and temp folders in the scratch folder (FR-069), the job spec's path, and
+FreeCAD's headless setting. The job's stdin is
 ``/dev/null`` and its folder the scratch folder. Its stdout and stderr go to one pipe of the runner's own, never to
 the provider's protocol stream; the runner drains it, keeps the last ``OUTPUT_TAIL_BYTES`` and shows them as written
 in a ``freecad.job_result_invalid`` finding, where the host caps them at its sinks (spec 010 FR-073).
@@ -94,7 +98,6 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import AT_EXIT_SECONDS, Context, ExternalMissing, RequestCancelled
 
-import benchhand_cad_app_freecad
 from benchhand_cad_app_freecad import job_guard
 from benchhand_cad_app_freecad.job_main import JOB_SPEC_VARIABLE, RESULT_ID
 
@@ -126,6 +129,9 @@ SPEC_FILE, RESULT_FILE = "spec.json", "result.json"
 HEADLESS = {"QT_QPA_PLATFORM": "offscreen"}
 """FreeCAD's headless setting: Qt draws nowhere."""
 USER_HOME, USER_DATA, USER_TEMP = "FREECAD_USER_HOME", "FREECAD_USER_DATA", "FREECAD_USER_TEMP"
+NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}
+"""An import in a job writes no ``__pycache__``: ``site/`` and ``Mod/`` are shared and never written (FR-069)."""
+SITE_FOLDER, USER_FOLDER, MOD_FOLDER = "site", "user", "Mod"
 _REMOVED_PREFIXES = ("PYTHON", "FREECAD")
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
@@ -149,13 +155,17 @@ ResultRead = ValidResult | str
 """A read of the result: the valid result, or why there is none."""
 
 
-def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> JobResult:
-    """Run ``script`` as the FreeCAD job of ``hook`` with ``params``, and return its result, or a ``failed`` one
-    with ``freecad.job_result_invalid`` when it gave no valid result. Raises ``RequestCancelled`` once the job's
-    group is reaped after a cancel, or when the provider is exiting before the job starts, or its exit ended the job
-    without a valid result, and ``ExternalMissing`` when no ``freecadcmd`` is named or found."""
+def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context and the selected environment
+    hook: str, script: Path, params: HookParamsBase, ctx: Context, environment: Path
+) -> JobResult:
+    """Run ``script`` as the FreeCAD job of ``hook`` with ``params`` in the selected ``freecad`` environment
+    ``environment``, and return its result, or a ``failed`` one with ``freecad.job_result_invalid`` when it gave no
+    valid result. Raises ``RequestCancelled`` once the job's group is reaped after a cancel, when a cancel came
+    before the call returns, including during its cleanup, when the provider is exiting before the job starts, or
+    when its exit ended the job without a valid result; ``ExternalMissing`` when no ``freecadcmd`` is named or
+    found; and ``ValueError`` when ``environment`` isn't a built ``freecad`` environment."""
     program = freecadcmd()
-    spec, job = _JOBS.start(hook, [program, str(script)], params)
+    spec, job = _JOBS.start(hook, [program, str(script)], params, environment)
 
     def read() -> ResultRead:
         return read_result(job.folder / RESULT_FILE, job.folder, spec.run_id)
@@ -166,6 +176,7 @@ def run_job(hook: str, script: Path, params: HookParamsBase, ctx: Context) -> Jo
         found = settled(found, read)
     finally:
         _JOBS.finish(job)
+    ctx.raise_if_cancelled()  # a cancel that came after the result, or during the cleanup, still cancels
     if isinstance(found, str):
         if job.ended_by_exit:
             raise RequestCancelled()  # the provider's exit ended the job, not the job itself
@@ -208,40 +219,34 @@ def freecadcmd() -> str:
     return named
 
 
-def site_folder() -> Path:
-    """The folder the provider's own packages were imported from: the environment's ``site/`` when FreeCAD runs the
-    provider. The job imports ``job_main`` and the contracts from it."""
-    return Path(benchhand_cad_app_freecad.__file__).resolve().parent.parent
-
-
-def job_folders(scratch: Path, site: Path) -> dict[str, Path]:
-    """Make the job's own FreeCAD user, data and temp folders in ``scratch`` (FR-069). When ``site`` is a built
-    ``freecad`` environment's ``site/``, beside its ``user/`` and ``Mod/``, the user folder starts as a copy of the
-    ``user/`` template and ``Mod`` in the data folder links to ``Mod/``; nothing in the environment is written."""
+def job_folders(scratch: Path, environment: Path) -> dict[str, Path]:
+    """Make the job's own FreeCAD user, data and temp folders in ``scratch`` (FR-069). ``environment`` is a built
+    ``freecad`` environment: the user folder starts as a copy of its ``user/`` template and ``Mod`` in the data
+    folder links to its ``Mod/``; nothing in the environment is written. Raises ``ValueError`` when ``environment``
+    lacks ``site/``, ``user/`` or ``Mod/``, so a job never runs under a folder that isn't one."""
+    for name in (SITE_FOLDER, USER_FOLDER, MOD_FOLDER):
+        if not (environment / name).is_dir():
+            raise ValueError(f"{environment} isn't a built freecad environment: it has no {name}/ folder")
     user, data, temp = scratch / "user", scratch / "data", scratch / "temp"
-    template, mods = site.parent / "user", site.parent / "Mod"
-    if site.name == "site" and template.is_dir() and mods.is_dir():
-        shutil.copytree(template, user, symlinks=True)
-    else:
-        user.mkdir()
+    shutil.copytree(environment / USER_FOLDER, user, symlinks=True)
     data.mkdir()
     temp.mkdir()
-    if site.name == "site" and mods.is_dir():
-        (data / "Mod").symlink_to(mods, target_is_directory=True)
+    (data / MOD_FOLDER).symlink_to(environment / MOD_FOLDER, target_is_directory=True)
     return {USER_HOME: user, USER_DATA: data, USER_TEMP: temp}
 
 
 def job_environment(
-    environ: Mapping[str, str], folders: Mapping[str, Path], spec_path: Path
+    environ: Mapping[str, str], folders: Mapping[str, Path], spec_path: Path, environment: Path
 ) -> dict[str, str]:
     """The whole environment of the watchdog and the job (FR-067): ``environ`` without any ``PYTHON*`` or
-    ``FREECAD*`` variable, then ``PYTHONPATH``, the job's own folders, its temp folder as ``TMPDIR``, the spec's
-    path and FreeCAD's headless setting."""
+    ``FREECAD*`` variable, then ``PYTHONPATH`` at ``environment``'s ``site/``, ``PYTHONDONTWRITEBYTECODE``, the
+    job's own folders, its temp folder as ``TMPDIR``, the spec's path and FreeCAD's headless setting."""
     kept = {name: value for name, value in environ.items() if not name.startswith(_REMOVED_PREFIXES)}
     own = {name: str(path) for name, path in folders.items()}
     return {
         **kept,
-        "PYTHONPATH": str(site_folder()),
+        "PYTHONPATH": str(environment / SITE_FOLDER),
+        **NO_BYTECODE,
         **own,
         "TMPDIR": own[USER_TEMP],
         JOB_SPEC_VARIABLE: str(spec_path),
@@ -487,14 +492,20 @@ class _Jobs:
         self._pending: dict[Path, threading.Event] = {}
         self._ended = False
 
-    def start(self, hook: str, command: list[str], params: HookParamsBase) -> tuple[JobSpec, _Job]:
+    def start(
+        self, hook: str, command: list[str], params: HookParamsBase, environment: Path
+    ) -> tuple[JobSpec, _Job]:
         """Make the call's scratch folder in the provider's temp folder, write the job's spec there and start the
-        job in it (FR-068, FR-069). Raises ``RequestCancelled`` when the provider is exiting before the launch."""
+        job in it, under the selected ``environment`` (FR-068, FR-069). Raises ``RequestCancelled`` when the provider is
+        exiting before the launch."""
+        environment = environment.resolve()  # the data folder's link to Mod/ must not depend on the cwd
         folder, settled = self._reserve()
         try:
             spec = _write_spec(folder, hook, params)
-            environment = job_environment(os.environ, job_folders(folder, site_folder()), folder / SPEC_FILE)
-            job = self._launch(command, folder, environment)
+            variables = job_environment(
+                os.environ, job_folders(folder, environment), folder / SPEC_FILE, environment
+            )
+            job = self._launch(command, folder, variables)
         except BaseException:
             remove_scratch(folder)
             with self._lock:
@@ -514,12 +525,12 @@ class _Jobs:
             settled = self._pending[folder] = threading.Event()
         return folder, settled
 
-    def _launch(self, command: list[str], folder: Path, environment: dict[str, str]) -> _Job:
+    def _launch(self, command: list[str], folder: Path, variables: dict[str, str]) -> _Job:
         """Start the job in ``folder`` and move it from pending to running, unless the provider is exiting."""
         with self._lock:
             if self._ended:
                 raise RequestCancelled()
-            job = _Job.start(command, folder, environment)
+            job = _Job.start(command, folder, variables)
             self._running.append(job)
             self._pending.pop(folder).set()
         return job
