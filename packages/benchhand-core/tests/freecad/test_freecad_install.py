@@ -653,11 +653,13 @@ def test_a_dmg_mount_listing_stops_at_the_deadline(
     def listing_of(path: Any) -> Any:
         return recorded(scandir(path)) if Path(path) == mount else scandir(path)
 
-    monkeypatch.setattr(os, "scandir", listing_of)
-    _clock(monkeypatch, lambda: bool(listed))
-
-    with pytest.raises(ExtractRefused) as refused:
-        extract_dmg(image, staging, sha256=_sha256(image), deadline=50.0)
+    # Scoped to the call: `os.scandir` is process-wide, so it must be restored before tmp_path's cleanup lists
+    # directories by descriptor, which `listing_of` takes for a path.
+    with monkeypatch.context() as patched:
+        patched.setattr(os, "scandir", listing_of)
+        _clock(patched, lambda: bool(listed))
+        with pytest.raises(ExtractRefused) as refused:
+            extract_dmg(image, staging, sha256=_sha256(image), deadline=50.0)
 
     assert str(refused.value) == DEADLINE_PASSED
     assert not (staging / "FreeCAD.app").exists()

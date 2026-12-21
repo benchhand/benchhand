@@ -7,7 +7,8 @@ FR-060, FR-061, FR-064, SC-013; research R6 steps 1 and 8 and its publish bounda
 
 Each boundary test kills a seal in a process of its own (`fixtures/seal_in_process.py`) at one boundary, reads the
 store there with the evidence reader and verification, then runs the next seal, with the state database kept and
-with it deleted before that seal, `RUNS` times on a fresh project each. The evidence reader says what a reader may use; verification says
+with it deleted before that seal, once on a fresh project each (twice at step 11: killed after 1 and after 2 of the
+3 carried checks). The evidence reader says what a reader may use; verification says
 whether a missing claim or carried check is ever read as a pass."""
 
 from __future__ import annotations
@@ -55,7 +56,6 @@ from benchhand_core.storage.state import _SIDECAR_SUFFIXES
 from benchhand_core.storage.version_verify import verify_versions
 
 SEAL_IN_PROCESS = Path(__file__).parent.parent / "fixtures/seal_in_process.py"
-RUNS = 20
 KILL_WAIT_SECONDS = 120.0
 SUBJECTS = ("LMP-0001", "LMP-0002", "LMP-0003")
 STL = b"solid arm\nendsolid arm\n"
@@ -254,6 +254,11 @@ BOUNDARIES = {
 }
 
 
+# One case per boundary, and a second for step 11, which `_kill_point` kills after 1 carried check at variant 0 and
+# after 2 at variant 1 (SC-013, amended 2026-12-20).
+CASES = [(name, 0) for name in BOUNDARIES] + [("during_11", 1)]
+
+
 def _kill_point(boundary: Boundary, run: int) -> tuple[str, int]:
     """The kill point of `run` and the carried checks standing there: during step 11, after 1 or 2 of the 3."""
     if boundary.kill_at != "during_carried":
@@ -349,29 +354,28 @@ def _next_seal_before_commit(layout: ProjectLayout, before: dict[str, bytes | No
 
 
 @pytest.mark.parametrize("database", ["kept", "deleted"])
-@pytest.mark.parametrize("name", list(BOUNDARIES))
+@pytest.mark.parametrize(("name", "variant"), CASES)
 def test_a_seal_killed_at_each_boundary_reads_as_never_passed_and_the_next_seal_completes_it(
-    tmp_path: Path, name: str, database: str
+    tmp_path: Path, name: str, variant: int, database: str
 ) -> None:
-    """SC-013, FR-060: at every kill point of research R6's table, in `RUNS` runs each, no reader sees a version
+    """SC-013, FR-060: at every kill point of research R6's table, in one run each, no reader sees a version
     folder without its manifest, a missing claim or carried check is never a pass, and the next seal completes the
     claim, exactly the checks its intent lists and the cleanup before it takes its own label, or, before the
     commit point, hands staging back byte for byte."""
     boundary = BOUNDARIES[name]
-    for run in range(RUNS):
-        layout = _staged_project(tmp_path / f"run-{run}")
-        before = _tree(layout.staging)
-        kill_at, landed = _kill_point(boundary, run)
+    layout = _staged_project(tmp_path / "project")
+    before = _tree(layout.staging)
+    kill_at, landed = _kill_point(boundary, variant)
 
-        _killed(layout, kill_at)
+    _killed(layout, kill_at)
 
-        _read_at_kill(layout, boundary, landed)
-        if database == "deleted":
-            _delete_state(layout)
-        if boundary.committed:
-            _next_seal_after_commit(layout, boundary)
-        else:
-            _next_seal_before_commit(layout, before, database)
+    _read_at_kill(layout, boundary, landed)
+    if database == "deleted":
+        _delete_state(layout)
+    if boundary.committed:
+        _next_seal_after_commit(layout, boundary)
+    else:
+        _next_seal_before_commit(layout, before, database)
 
 
 def _store(layout: ProjectLayout) -> dict[str, dict[str, bytes | None]]:
