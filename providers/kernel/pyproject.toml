@@ -31,7 +31,7 @@ dependencies = ["benchhand-provider", "benchhand-sdk"]
 [project.urls]
 Homepage = "https://github.com/benchhand/benchhand"
 Source = "https://github.com/benchhand/benchhand/tree/main/providers/kernel"
-Documentation = "https://benchhand.github.io/benchhand/"
+Documentation = "https://benchhand.dev/"
 
 [tool.uv.sources]
 benchhand-provider = { workspace = true }

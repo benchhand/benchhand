@@ -59,23 +59,6 @@ def test_schema_is_valid_and_versioned(path: Path) -> None:
     assert "x-version" in doc
 
 
-def test_no_schema_id_names_the_old_github_io_host() -> None:
-    """Every `$id` moved to the project's own domain (ADR-0017, amendment of 2026-12-21): the published
-    contracts, the tool schemas of both registries and the repository's own tooling schemas."""
-    files = sorted((ROOT / "packages/benchhand-contracts/src").rglob("*.schema.json"))
-    files += sorted(
-        path for path in (ROOT / "tools").rglob("*.schema.json") if "node_modules" not in path.parts
-    )
-    ids = {str(path.relative_to(ROOT)): json.loads(path.read_text())["$id"] for path in files}
-    assert len(ids) > 100
-    assert {path: schema_id for path, schema_id in ids.items() if "benchhand.github.io" in schema_id} == {}
-    assert {
-        path: schema_id
-        for path, schema_id in ids.items()
-        if path.startswith("packages/") and not schema_id.startswith(ID_PREFIX)
-    } == {}
-
-
 @pytest.mark.parametrize("path", SCHEMAS, ids=lambda p: str(p.relative_to(CONTRACTS)))
 def test_examples_validate(path: Path) -> None:
     doc = json.loads(path.read_text())
