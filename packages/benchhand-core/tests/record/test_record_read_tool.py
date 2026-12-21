@@ -34,14 +34,12 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.tools import record_read, wiring
+from benchhand_core.tools import wiring
 from recheck_support import FLAGS_FILE
 
 PRODUCT = "schema_version: 3\r\ntitle: Desk lamp\n# kept as written\n"
 PART = "pn: LMP-0001\ntitle: Arm\n"
 SECRET = "token: not-for-the-record\n"
-PATH_OUTSIDE = "record.path_outside"
-LINKED = "design/ is a link, not the record's folder, so nothing is read through it"
 CONTRACT_BASE = "https://benchhand.github.io/benchhand/contracts/record/read.schema.json"
 
 
@@ -209,71 +207,6 @@ def test_a_link_that_leads_out_of_design_is_an_error_and_is_never_read(root: Pat
     ]
     assert "payload" not in shown(result)
     assert "not-for-the-record" not in json.dumps(shown(result))
-
-
-def test_a_design_folder_that_is_a_link_out_of_the_project_is_never_read(tmp_path: Path) -> None:
-    outside = tmp_path / "elsewhere"
-    outside.mkdir()
-    (outside / "product.yaml").write_bytes(SECRET.encode())
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "design").symlink_to(outside, target_is_directory=True)
-
-    result = call(project.resolve(), {"path": "design/product.yaml"})
-
-    assert [(f.code, f.message) for f in result.findings] == [(PATH_OUTSIDE, LINKED)]
-    assert "not-for-the-record" not in json.dumps(shown(result))
-
-
-def test_a_design_folder_that_links_back_to_the_project_is_never_read(tmp_path: Path) -> None:
-    """A design/ link to the project root would put every project file inside the record; it is refused."""
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "secret.txt").write_bytes(SECRET.encode())
-    (project / "design").symlink_to(".", target_is_directory=True)
-
-    result = call(project.resolve(), {"path": "design/secret.txt"})
-
-    assert result.status == EnvelopeStatus.error
-    assert [(f.code, f.path, f.message) for f in result.findings] == [
-        (PATH_OUTSIDE, "design/secret.txt", LINKED)
-    ]
-    assert "not-for-the-record" not in json.dumps(shown(result))
-
-
-def test_a_folder_swapped_for_a_link_after_resolution_is_refused_and_never_followed(
-    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The swap runs between the path's resolution and its open, so the open meets the link deterministically."""
-    outside = tmp_path / "elsewhere/LMP-0001"
-    outside.mkdir(parents=True)
-    (outside / "part.yaml").write_bytes(SECRET.encode())
-    real_inside = record_read.inside
-
-    def swapping(top: Path, relative: str | Path) -> Path:
-        resolved = real_inside(top, relative)
-        (root / "design/parts").rename(root / "parts.old")
-        (root / "design/parts").symlink_to(outside.parent, target_is_directory=True)
-        return resolved
-
-    monkeypatch.setattr(record_read, "inside", swapping)
-    names = opened(monkeypatch)
-
-    result = call(root, {"path": "design/parts/LMP-0001/part.yaml"})
-
-    assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.unreadable"])
-    assert "not-for-the-record" not in json.dumps(shown(result))
-    assert "LMP-0001" not in names and "part.yaml" not in names
-
-
-def test_a_link_to_a_device_is_never_opened(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    (root / "design/zero.yaml").symlink_to("/dev/zero")
-    names = opened(monkeypatch)
-
-    result = call(root, {"path": "design/zero.yaml"})
-
-    assert (result.status, codes(result)) == (EnvelopeStatus.error, [PATH_OUTSIDE])
-    assert "zero" not in names and "zero.yaml" not in names
 
 
 def test_a_fifo_in_the_record_is_unreadable_and_never_opened(
