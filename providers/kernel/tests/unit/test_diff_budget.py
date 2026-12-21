@@ -63,7 +63,7 @@ def _gone(pid: int, within_s: float = 5.0) -> bool:
     while time.monotonic() < end:
         try:
             state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):  # ENOENT: already gone; ESRCH: it exited during the read
             return True
         if state == "Z":
             return True
