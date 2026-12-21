@@ -353,6 +353,41 @@ def test_a_refused_packet_is_an_error_with_digest_unavailable_after_the_blocking
         assert result.payload is None
 
 
+def prototype_snapshot(root: Path) -> None:
+    """v1's sealed snapshot at the prototype's record_version 2, sealed again: a host-format seal under
+    .benchhand/sealed/ that no honest build writes, with no refused packet beside it."""
+    folder = root / ".benchhand/sealed/versions/v1"
+    product = folder / "record/product.yaml"
+    text = product.read_text(encoding="utf-8")
+    assert text.count("record_version: 3") == 1
+    product.write_text(text.replace("record_version: 3", "record_version: 2"), encoding="utf-8")
+    manifest = folder / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"]["record/product.yaml"] = hashlib.sha256(product.read_bytes()).hexdigest()
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+
+
+@pytest.mark.parametrize("tool", EVIDENCE_TOOLS)
+def test_a_v2_snapshot_under_the_sealed_root_is_an_error_naming_it_and_no_digest(
+    lamp_arm: Path, tool: str
+) -> None:
+    """The snapshot is refused before any digest forms, though no packet is refused beside it and the staleness
+    finding alone doesn't refuse the acceptance: the result carries `evidence.prototype_sealed` and the tool isn't ok."""
+    sealed(lamp_arm)
+    prototype_snapshot(lamp_arm)
+
+    result = call(lamp_arm, tool)
+
+    assert result.status is EnvelopeStatus.error
+    assert codes(result) == [
+        "evidence.staleness_not_computed",
+        "evidence.prototype_sealed",
+        "evidence.digest_unavailable",
+    ]
+    assert result.findings[1].path == ".benchhand/sealed/versions/v1/record/product.yaml"
+    assert_no_acceptance(result, tool)
+
+
 def carried_refused_packet(root: Path, refusal: str) -> None:
     """test_evidence's carried packet the assessment refuses, sealed for v1 and listed as carried: one whose pass
     result its fail outcome contradicts (test_a_packet_contradicting_itself_is_refused), or one that expects the

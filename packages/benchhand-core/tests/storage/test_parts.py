@@ -32,6 +32,7 @@ PROTOTYPE_PROJECT = Path(__file__).parents[4] / "reference/skills/cad-recheck/te
 STEP = b"ISO-10303-21;\n"
 GLB = b"glTF\n"
 METRICS = b'{"mass_g": 12}\n'
+PRODUCT = b"id: lamp\nrecord_version: 3\n"  # the version the seal of a current record carries
 BUILD_DIGEST = "6" * 64
 SOURCE_SHA = "3" * 64
 
@@ -84,7 +85,7 @@ def seal_version(
         store,
         path=f".benchhand/sealed/versions/{label}",
         kind=BundleKind.versions,
-        files={"record/product.yaml": b"id: lamp\n", "build/metrics.json": METRICS},
+        files={"record/product.yaml": PRODUCT, "build/metrics.json": METRICS},
         binaries={
             "build/parts/LMP-0001.step": put(store, layout, STEP),
             "build/parts/LMP-0001.glb": put(store, layout, GLB),
@@ -255,7 +256,7 @@ def test_the_files_read_are_every_input_the_read_took_in_with_their_sha256(
     assert parts.files_read == {
         f"{base}/manifest.json": sha((folder / "manifest.json").read_bytes()),
         f"{base}.{sha((folder / 'manifest.json').read_bytes())[:12]}.claim.json": sha(claim.read_bytes()),
-        f"{base}/record/product.yaml": sha(b"id: lamp\n"),
+        f"{base}/record/product.yaml": sha(PRODUCT),
         f"{base}/build/assembly.step": sha(STEP + b"assembly"),
         f"{base}/build/metrics.json": sha(METRICS),
         f"{base}/build/parts/LMP-0001.step": sha(STEP),

@@ -1,4 +1,4 @@
-module github.com/benchhand/benchhand-next/tools/celcheck
+module github.com/benchhand/benchhand/tools/celcheck
 
 go 1.27.5
 

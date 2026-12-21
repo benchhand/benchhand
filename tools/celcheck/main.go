@@ -24,8 +24,8 @@ import (
 
 	"cel.dev/cel-go/cel"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
 )
 
 const (

@@ -73,7 +73,7 @@ _Partly superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-00
 
 ## R4. The object store and its garbage collection
 
-_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-034 and FR-035. An object is written under a temp name and renamed to its sha256 name. GC holds the project lock (FR-069) and skips an unreferenced object younger than 24 hours. The pins, the link-count rule, the object-store fence and `storage.collect_deferred` below are history._
+_Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-034 and FR-035. An object is written under a temp name and renamed to its sha256 name. GC holds the project lock (FR-069) and skips an unreferenced object younger than 24 hours. The pins, the object-store fence and `storage.collect_deferred` below are history. The link-count rule stays as a safety net (lead decision, 2026-12-21, reversible): ADR-0026 removed the pins, not the guard's safe direction, and collection keeps an object whose link count isn't 1._
 
 - **Decision**:
   - **Layout**: an object is `.benchhand/objects/sha256/<sha256>`, in one flat folder, read-only (mode
@@ -525,8 +525,10 @@ _Superseded by [ADR-0026](../../docs/adr/0026-threat-model.md); see FR-046 to FR
 - **Decision**: each kind of test follows `docs/testing.md`, and every test uses a temporary project with
   synthetic files or a copy of the public lamp-arm fixture (`reference/examples/lamp-arm/`).
   - Real git, through the git CLI, appears only in tests: the managed-ignore, clone, branch and merge cases.
-  - Real processes appear in the kill and race tests. SC-007 and SC-014 run 20 times each (SC-013 runs once per case since 2026-12-20), and SC-008
-    runs 5 times, against the one project lock (FR-069).
+  - Real processes appear in the kill and race tests, against the one project lock (FR-069). SC-013 runs once
+    per boundary, database state and kill variant (since 2026-12-20). SC-007 runs once, SC-008 once for each
+    named outcome and SC-014 once for each of its two lock orderings; the counts of 20, 20 and 5 this decision
+    first gave are superseded by the amendments of 2026-12-20 in the spec (bead `bhn-4ryy0`).
   - One API test drives the whole path through the services: stage, check, seal, verify, clone, collect.
 
   The oracle cases ported, by file:

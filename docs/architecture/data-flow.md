@@ -142,12 +142,13 @@ sequenceDiagram
       E-->>S: BuiltVersionError, before any packet or snapshot read
     else built and sealed
       E->>E: read its bound packets in hw/checks/vN/, each seal verified on the bytes on disk
-      E->>E: upgrade a record_version 2 packet in memory with migrate's rules, nothing written back
-      alt a packet still breaks the v3 contract after the upgrade
+      alt a carried packet is at record_version 1 or 2, the prototype's (since 2026-12-21, bhn-g4zs0: no upgrade in memory)
         E->>E: finding packet.unupgradable, the packet counts as nothing
       end
-      E->>R: read the snapshot documents vN was built from, a record_version 2 snapshot upgraded in memory the same way
-      alt a snapshot document can't be upgraded
+      E->>R: read the snapshot documents vN was built from
+      alt the snapshot is at record_version 1 or 2 (since 2026-12-21, bhn-g4zs0: refused, never upgraded)
+        E->>E: finding evidence.prototype_sealed, build staleness NotComputed and no acceptance digest
+      else a snapshot document doesn't read
         E->>E: build staleness NotComputed
       end
       E-->>S: BuiltVersion
@@ -228,6 +229,8 @@ sequenceDiagram
 
 ## (e) Migrate
 
+*Amended 2026-12-21 (owner, bead bhn-g4zs0): `benchhand record migrate` and the `record-migration` flag are removed, and the evidence reader no longer upgrades a prototype snapshot in memory. The migrate code stays importable and unexposed. The text and the sequence below describe the code as it was; they are historical.*
+
 The first release offers no migration (owner, 2026-11-27). `benchhand record migrate` is behind the `record-migration` feature flag, which is off. With the flag off, the CLI reports `feature.disabled` and exits 1, and `migrate` never runs. The sequence shows the flag on.
 
 Migrate is deprecated (spec 003, FR-002): no benchhand code path writes under `hw/`, and migrate puts nothing in `design/`. Its dry run stays, and its apply, `--resume` and `--undo` refuse with `migrate.deprecated`.
@@ -274,7 +277,7 @@ sequenceDiagram
 - **Settled: provider request to job.** The owner decided on 2026-11-28 that a long provider call becomes a `JobService` job. Its work is one request on a connection that the host keeps open, and no command starts a provider of its own. The request runs through spec 004's `JobWork` seam, by the lead's decision 004-Q2 (`specs/010-provider-runtime/spec.md:44`).
 - **Settled: the cancel tool.** The owner decided on 2026-11-28 (spec 004, clarify) that `jobs.cancel` joins `jobs.start`, `jobs.status` and `jobs.result`. The plan names the first three and `jobs.*` for Phase 3, and no cancel tool. The catalogue plans it for Phase 3, with no flag (`contracts/jobs/tools.tsp:74`).
 - **Open: release refusals.** The plan names refusal checks and the acceptance digest against the freeze, and section 12a names the context and tooling refusal. It doesn't list the rest.
-- **Settled: migrate entry point.** The owner decided on 2026-11-27 that the first release offers no migration and no MCP tool for it. The CLI subcommand stays on `main` behind the `record-migration` flag, which is off. The plan's CLI list (D1) still has no `record migrate` (open question `cli-command-list`).
+- **Settled: migrate entry point.** The owner decided on 2026-11-27 that the first release offers no migration and no MCP tool for it. *Amended 2026-12-21 (bhn-g4zs0): the CLI subcommand and the `record-migration` flag are removed since; the first sentence is all that still holds.* The plan's CLI list (D1) has no `record migrate` (open question `cli-command-list`).
 - None of these are in the plan's [Open questions](../design-plan.md#open-questions).
 
 ## Sources
@@ -292,12 +295,12 @@ sequenceDiagram
   - `docs/design-plan.md`: [Steps (phased)](../design-plan.md#steps-phased), Phase 2 (version snapshots, seal and verify; decision records) and Phase 4 (providers); [11. Adaptive interaction layer (D8)](../design-plan.md#11-adaptive-interaction-layer-d8) (the human-gate row, `flow.record_decision`, "An empty or declined answer means no answer").
   - `contracts/record/product.tsp` (`flow.frozen`) and `contracts/record/decision.tsp` (gate decisions), on `main`.
   - Code on `main`: `packages/benchhand-core/src/benchhand_core/record/evidence/`. `reader.py` `read_built_version` only reads, and its `shipped_guidelines` is keyword-only. `assess.py` `_acceptance` can refuse without a digest. `digest.py` holds `acceptance_digest`, and `record/store.py` holds `load_record` and `read_document`.
-  - Prototype `benchhand/benchhand` at `release.toml` `reference_commit` `412b5d9`: [`skills/cad-flow/references/flow.md` "Gate control"](https://github.com/benchhand/benchhand/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#gate-control) (DESIGN freeze is a single human gate).
+  - Prototype `benchhand/benchhand-legacy` at `release.toml` `reference_commit` `412b5d9`: [`skills/cad-flow/references/flow.md` "Gate control"](https://github.com/benchhand/benchhand-legacy/blob/412b5d9ae2faa420f909c1f50cc98a696651539f/skills/cad-flow/references/flow.md#gate-control) (DESIGN freeze is a single human gate).
 - (d) Release:
   - `docs/design-plan.md`: [Steps (phased)](../design-plan.md#steps-phased), Phase 4 ("Release packaging (`hw/releases/<REV>/`, refusal checks and the acceptance digest against the freeze)"); [12a. Documentation set](../design-plan.md#12a-documentation-set-annotations-groups-materials-and-finish) (STEP AP242 as the primary deliverable, `product.step` and `product.glb`, the context and tooling refusal).
   - Prototype `skills/cad-flow/references/flow.md` "Gate control" at `412b5d9`: RELEASE is a single human gate, and a release decision that isn't approved is refused.
 - (e) Migrate:
-  - `docs/contract/record-migration.md`: [Dry run and apply](../contract/record-migration.md#dry-run-and-apply), on `main`: the ownership and lock order, the backup, the stopped apply, resume, undo, and "if that process was killed, delete the owner file by hand".
-  - Code on `main`: `packages/benchhand-core/src/benchhand_core/record/migrate/` (`service.py` `migrate`, `_lock_state`, `_run_for`, `_owned_apply`, `_write_all`, `_stopped`, `_current`, `undo`, `_owned_undo`, `_restore`, `MigrationStatus`; `recovery.py` `acquire_owner`, `release_owner`, `write_lock`, `write_backup`, `abandon`) and `packages/benchhand/src/benchhand/cli/app.py` (`record migrate`).
+  - `docs/contract/record-migration.md`: [Dry run and apply](../contract/record-migration.md#dry-run-and-apply), on `main`, as the code was before 2026-12-21: the ownership and lock order, the backup, the stopped apply, resume, undo, and "if that process was killed, delete the owner file by hand".
+  - Code on `main`: `packages/benchhand-core/src/benchhand_core/record/migrate/` (`service.py` `migrate`, `_lock_state`, `_run_for`, `_owned_apply`, `_write_all`, `_stopped`, `_current`, `undo`, `_owned_undo`, `_restore`, `MigrationStatus`; `recovery.py` `acquire_owner`, `release_owner`, `write_lock`, `write_backup`, `abandon`) and `packages/benchhand/src/benchhand/cli/app.py` (`record migrate`, removed 2026-12-21, bhn-g4zs0).
   - `docs/design-plan.md`: [Steps (phased)](../design-plan.md#steps-phased), Phase 1 ("typed reads and writes, validate, migrate and evidence").
   - `docs/phases/phase-0-1.md`: [Not built, which the plan puts in Phase 1](../phases/phase-0-1.md#not-built-which-the-plan-puts-in-phase-1).
