@@ -27,8 +27,9 @@ seal that answers before its kill point writes the answer to stdout and exits 3.
 Without ``kill_at`` it seals round after round, for the race tests. The JSON holds ``root`` (the project),
 ``folder``, ``name``, ``rounds`` and ``role``. In round ``n`` the process creates ``<folder>/ready-<name>-<n>``,
 waits for ``<folder>/go-<name>-<n>``, seals, and writes what the seal answered to
-``<folder>/result-<name>-<n>.json``: ``{"version", "manifest_sha256", "carried", "not_carried", "findings"}``
-for a published version, ``{"refused"}`` with the finding codes for a refusal.
+``<folder>/result-<name>-<n>.json``: ``{"version", "manifest_sha256", "carried", "not_carried", "findings",
+"elapsed"}`` for a published version, ``{"refused", "elapsed"}`` with the finding codes for a refusal; ``elapsed`` is
+the seconds the seal took.
 
 The ``holder`` pauses its seal, still under the project lock, at ``pause_at``: ``publish`` (the default), after its
 intent and before the version's publish (step 9), or ``claim``, after the publish and before the claim (step 10). It
@@ -235,7 +236,9 @@ def _rounds(config: dict[str, Any]) -> None:
         held.number = number
         (folder / f"ready-{name}-{number}").touch()
         _wait_for(folder / f"go-{name}-{number}")
-        answer = _answer(seal.seal(layout))
+        started = time.monotonic()
+        outcome = seal.seal(layout)
+        answer = _answer(outcome) | {"elapsed": time.monotonic() - started}
         written = folder / f"result-{name}-{number}.json.partial"
         written.write_text(json.dumps(answer))
         written.rename(folder / f"result-{name}-{number}.json")

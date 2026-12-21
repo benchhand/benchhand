@@ -275,8 +275,9 @@ def assert_hold_in_effect(heartbeat: Path) -> None:
     raise AssertionError("the provider's heartbeat never stopped: its GIL hold did not begin")
 
 
-def kill_outright(server: subprocess.Popen[bytes]) -> None:
-    """SIGKILL the server and its own group: nothing of it can clean up. Idempotent."""
+def kill_outright(server: subprocess.Popen[bytes]) -> float:
+    """SIGKILL the server and its own group: nothing of it can clean up. Idempotent. When it was sent."""
+    killed = time.monotonic()
     try:
         with suppress(ProcessLookupError, PermissionError):  # macOS: EPERM for a group that has just ended
             os.killpg(server.pid, signal.SIGKILL)
@@ -285,11 +286,16 @@ def kill_outright(server: subprocess.Popen[bytes]) -> None:
         for pipe in (server.stdin, server.stdout):
             if pipe is not None:
                 pipe.close()
+    return killed
 
 
-def assert_group_gone(group: int) -> None:
-    """Wait for process group `group` to have no live process; fail at the SC-003 bound."""
-    assert wait_until(lambda: not group_members(group), GROUP_GONE_SECONDS), "the provider's group survived"
+def assert_group_gone(group: int, killed: float) -> float:
+    """Wait for process group `group` to have no live process; fail at the SC-003 bound, counted from `killed`,
+    the time of the SIGKILL. How long it took."""
+    assert wait_until(lambda: not group_members(group), GROUP_GONE_SECONDS - (time.monotonic() - killed)), (
+        "the provider's group survived"
+    )
+    return time.monotonic() - killed
 
 
 def test_terminating_kills_a_provider_family_that_ignores_sigterm(
@@ -297,7 +303,9 @@ def test_terminating_kills_a_provider_family_that_ignores_sigterm(
 ) -> None:
     provider, family = hung(tmp_path, pids, providers, grace_seconds=0.5)
     with provider:
+        started = time.monotonic()
         code = provider.terminate()
+        assert time.monotonic() - started < 5
         assert code == -signal.SIGKILL
         pids.assert_gone(family.provider, family.child)
         assert provider.terminate() == code  # idempotent
@@ -312,15 +320,18 @@ def test_a_provider_that_exits_takes_its_group_with_it(tmp_path: Path, pids: Pid
         assert wait_until(lambda: not running(child), KILL_SECONDS), "the supervisor left the group's child"
 
 
-def test_kill_stops_a_hung_provider_at_once(
+def test_kill_stops_a_hung_provider_within_two_seconds_with_the_real_grace(
     tmp_path: Path, pids: Pids, providers: list[ProviderProcess]
 ) -> None:
-    """A protocol deadline ran out: the supervisor kills the group now, with no TERM grace."""
+    """A protocol deadline ran out: the supervisor kills the group now, with no TERM grace. The grace is the default."""
+    assert provider_process.DEFAULT_GRACE_SECONDS == 2.0
     provider, family = hung(tmp_path, pids, providers)
     with provider:
+        started = time.monotonic()
         code = provider.kill()
+        assert time.monotonic() - started < 2.0
         assert code == -signal.SIGKILL
-        assert_group_gone(family.group)
+        assert assert_group_gone(family.group, started) < 2.0 + KILL_SECONDS
         assert provider.kill() == code  # idempotent
 
 
@@ -357,9 +368,11 @@ def test_the_provider_family_is_gone_soon_after_terminate_or_close_returns(
     provider, family = hung(tmp_path, pids, providers, grace_seconds=0.3)
     with provider:
         SUPERVISOR_STATES[state](family)
+        started = time.monotonic()
         getattr(provider, ending)()
+        assert time.monotonic() - started < STARTUP_SECONDS
         assert not running(family.supervisor), "the supervisor was not reaped"
-        assert_group_gone(family.group)
+        assert assert_group_gone(family.group, started) < GROUP_GONE_SECONDS
         assert not running(family.provider) and not running(family.child)
 
 
@@ -370,7 +383,9 @@ def test_close_does_not_wait_for_a_detached_process_that_holds_stderr(
     file. The provider is gone, the reader stopped, and the detached process still runs."""
     provider = spawn(providers, python(DETACHER, str(shutdown)), project_root=shutdown.parent)
     detached = int(line_within(provider.stdout.fileno()))
+    started = time.monotonic()
     provider.close()
+    assert time.monotonic() - started < KILL_SECONDS + job_process.STOP_MARGIN_SECONDS
     assert provider.stderr.wait_closed(0), "the stderr reader was left running"
     assert running(detached), "the detached process was ended: it is not tracked"
     pids.known.append(detached)  # the shutdown fixture ends it; this is the fallback
@@ -382,8 +397,10 @@ def test_wait_takes_a_timeout_and_gives_up_at_it(
     provider, _ = hung(tmp_path, pids, providers)
     with pytest.raises(TypeError):
         provider.wait()  # type: ignore[call-arg]
+    started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
         provider.wait(0.2)
+    assert time.monotonic() - started < KILL_SECONDS
 
 
 def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
@@ -394,8 +411,10 @@ def test_a_supervisor_that_never_reports_fails_the_start_and_leaves_nothing(
     monkeypatch.setattr(job_process, "SUPERVISOR_SCRIPT", silent)
     monkeypatch.setattr(job_process, "START_SECONDS", 0.5)
     before = sorted(os.listdir("/dev/fd"))
+    started = time.monotonic()
     with pytest.raises(TimeoutError):
         ProviderProcess(python("pass"), project_root=tmp_path)
+    assert time.monotonic() - started < KILL_SECONDS + job_process.STOP_MARGIN_SECONDS
     assert sorted(os.listdir("/dev/fd")) == before
 
 
@@ -428,9 +447,11 @@ def test_closing_the_input_of_a_provider_that_reads_it_ends_it_without_a_signal(
     """FR-022: a provider exits as soon as its standard input closes. It is blocked reading when the host closes it."""
     provider = spawn(providers, python(READER), project_root=tmp_path)
     assert line_within(provider.stdout.fileno()) == "ready"  # it is reading now
+    started = time.monotonic()
     provider.stdin.close()
     assert line_within(provider.stdout.fileno()) == "eof"
     assert provider.wait(STARTUP_SECONDS) == 0  # its own exit, not a signal's
+    assert time.monotonic() - started < KILL_SECONDS
 
 
 def test_an_ordinary_end_of_file_leaves_no_fd_open(tmp_path: Path) -> None:
@@ -488,16 +509,16 @@ def test_no_group_process_is_left_after_the_server_is_killed_outright(
 ) -> None:
     server, family = start_hung_server(servers, tmp_path, pids, "sleep", "sleep")
     assert sorted(group_members(family.group)) == sorted([family.group, family.provider, family.child])
-    kill_outright(server)
-    assert_group_gone(family.group)
+    killed = kill_outright(server)
+    assert assert_group_gone(family.group, killed) < GROUP_GONE_SECONDS
 
 
 def test_a_provider_holding_the_gil_dies_with_its_killed_server(
     tmp_path: Path, pids: Pids, servers: list[subprocess.Popen[bytes]]
 ) -> None:
     server, family = start_hung_server(servers, tmp_path, pids, "gil", "sleep")
-    kill_outright(server)
-    assert_group_gone(family.group)
+    killed = kill_outright(server)
+    assert_group_gone(family.group, killed)
 
 
 def test_a_provider_that_answers_term_runs_its_cleanup_when_its_server_is_killed_outright(
@@ -669,7 +690,9 @@ def test_terminate_ends_a_provider_that_never_reads_and_has_filled_its_output(tm
         writer = threading.Thread(target=write_until_broken, args=(provider, writing), daemon=True)
         writer.start()
         assert writing.wait(KILL_SECONDS)  # a protocol write the provider never reads, about to block
+        started = time.monotonic()
         provider.terminate()
+        assert time.monotonic() - started < KILL_SECONDS + job_process.STOP_MARGIN_SECONDS
         writer.join(KILL_SECONDS)
         assert not writer.is_alive()
 

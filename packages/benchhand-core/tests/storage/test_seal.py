@@ -2280,6 +2280,8 @@ RACE_WAIT_SECONDS = 60.0
 REAP_SECONDS = 10.0
 HOLDER = "holder"
 CONTENDER = "contender"
+CONTENDER_POLLED_SECONDS = 0.4
+"""Most of the 0.5 s lock wait `seal_in_process.py` gives the contender: it polled the flock while the holder held."""
 WINNER_WARNINGS = frozenset({"ignores.restored", "storage.durability_unconfirmed"})
 """What a winner may also report: each managed file restored at the first seal, and a folder sync that failed."""
 STATE_FILES = ("state.sqlite", *("state.sqlite" + suffix for suffix in _SIDECAR_SUFFIXES))
@@ -2354,6 +2356,7 @@ def _race(folder: Path, children: dict[str, subprocess.Popen[bytes]], number: in
 
 def _assert_refused_busy_while_held(contender: dict[str, Any]) -> None:
     assert contender["refused"] == ["storage.busy"]
+    assert contender["elapsed"] >= CONTENDER_POLLED_SECONDS
 
 
 def _codes(winner: dict[str, Any]) -> list[str]:

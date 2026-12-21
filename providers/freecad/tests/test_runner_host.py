@@ -13,6 +13,7 @@ job does (``cad_app_job.MODES``).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -132,17 +133,21 @@ def test_stale_or_invalid_result_is_refused(world: World, mode: str, problem: st
 
 
 def test_fifo_result_refused(world: World) -> None:
+    began = time.monotonic()
     outcome = outcome_of(world, world.lease(), "fifo")
 
     assert_refused(outcome)
     assert "the result isn't a regular file" in reason_of(outcome)
+    assert time.monotonic() - began < 15
 
 
 def test_oversized_result_refused(world: World) -> None:
+    began = time.monotonic()
     outcome = outcome_of(world, world.lease(), "oversized")
 
     assert_refused(outcome)
     assert "the result is over 16777216 bytes" in reason_of(outcome)
+    assert time.monotonic() - began < 15
 
 
 # ---- siblings, deadlines and cancel (FR-030, FR-031, FR-062) ------------------------------------------------------

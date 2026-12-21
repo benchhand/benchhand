@@ -17,6 +17,7 @@ import shutil
 import ssl
 import subprocess
 import threading
+import time
 import urllib.error
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -432,9 +433,11 @@ def test_a_stalled_download_stops_at_the_deadline(stub: Stub, monkeypatch: pytes
         stub.release.wait(30)
 
     stub.routes["/f"] = stall
+    started = time.monotonic()
 
     with pytest.raises(download.PinsError, match="took longer than 1 s"):
         sha256_of_url(stub.url("/f"))
+    assert time.monotonic() - started < 6
 
 
 def test_a_redirect_to_https_is_followed_without_reading_its_body(
@@ -453,8 +456,10 @@ def test_a_redirect_to_https_is_followed_without_reading_its_body(
 
     stub.routes["/r"] = redirect_with_endless_body
     stub.routes["/f"] = lambda h: send(h, CCX_BYTES)
+    started = time.monotonic()
 
     assert sha256_of_url(stub.url("/r")) == CCX_SHA
+    assert time.monotonic() - started < 3
 
 
 def test_a_redirect_to_http_is_refused(stub: Stub) -> None:

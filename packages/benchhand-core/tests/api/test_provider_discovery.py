@@ -1320,7 +1320,10 @@ def test_host_close_that_two_providers_callbacks_run_ends_within_the_close_deadl
 
         queued.add_done_callback(close_from_the_callback)
         queued_calls.append(queued)
+    began = time.monotonic()
     host.close()
+    elapsed = time.monotonic() - began
+    assert elapsed < 4.0, f"host.close() took {elapsed:.1f} s: two stops waited on each other"
     for pid in supervisors:
         assert wait_until(lambda pid=pid: not running(pid) and group_gone(pid), WAIT_SECONDS)
     assert [call.result(WAIT_SECONDS).coverage for call in held_calls] == ["pass", "pass"]
@@ -1480,10 +1483,13 @@ def test_host_close_claims_each_providers_start_cancellation_once_and_leaves_no_
     for taker in takers:
         taker.start()
     assert wait_until(lambda: len(spawned) == 2, WAIT_SECONDS)  # both starts wait in their handshakes
+    began = time.monotonic()
     host.close()
+    elapsed = time.monotonic() - began
     supervisors_reaped = [reaped(process.pid) for process in spawned]
     for taker in takers:
         taker.join(WAIT_SECONDS)
+    assert elapsed < 10.0, f"host.close() took {elapsed:.1f} s"
     assert supervisors_reaped == [True, True]  # when close() returned
     assert len(signals) == 2
     assert len(set(signals)) == 2  # one SIGKILL for each provider's start, none twice
@@ -1521,7 +1527,9 @@ def test_host_close_that_the_callback_of_a_successful_reply_runs_doesnt_wait_and
 
     def close_from_the_callback() -> None:  # on the reader, which delivers the reply
         seen["thread"] = threading.current_thread().name
+        began = time.monotonic()
         host.close()
+        seen["elapsed"] = time.monotonic() - began
         closed.set()
 
     call.add_done_callback(close_from_the_callback)
@@ -1529,6 +1537,7 @@ def test_host_close_that_the_callback_of_a_successful_reply_runs_doesnt_wait_and
     assert closed.wait(WAIT_SECONDS)
     try:
         assert seen["thread"] == "provider-reader"
+        assert seen["elapsed"] < 1.0, f"the callback's host.close() took {seen['elapsed']:.1f} s"
         assert call.result(WAIT_SECONDS).coverage == "pass"
     finally:
         host.close()
@@ -1633,8 +1642,10 @@ def test_host_close_that_only_a_reply_callback_runs_reaps_the_provider_and_close
     log = folder / "received.log"
     assert wait_until(lambda: log.exists() and "kernel/build" in log.read_text(), WAIT_SECONDS)
     call.add_done_callback(host.close)  # the only close of the test
+    began = time.monotonic()
     (folder / "release" / "held").touch()
     assert wait_until(lambda: reaped(supervisor) and group_gone(supervisor) and warmer_closed.is_set(), 4.0)
+    assert time.monotonic() - began < 4.0
     assert call.result(WAIT_SECONDS).coverage == "pass"
     assert host.lease("synth").failure.code == "infra.provider.exited"  # type: ignore[union-attr]
 
@@ -2029,12 +2040,14 @@ def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_a
         with call_lease(host, "synth") as lease:
             blocker = calls.submit(lease.call, "kernel/build", params_of("blocker", hold="blocker"))
             assert held.writing.wait(WAIT_SECONDS)
+            started = time.monotonic()
             budgeted = calls.submit(
                 lease.call, "kernel/build", params_of("budgeted"), reply_headroom=HEADROOM
             )
             assert at_lock.wait(WAIT_SECONDS)  # it holds the second slot
             after = lease.call("kernel/build", params_of("after"))  # it waits for a slot
             outcome = budgeted.result(WAIT_SECONDS).result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
             assert not blocker.done()  # the write lock is still held
             held.go.set()
             assert after.result(WAIT_SECONDS).coverage == "pass"  # in the slot the budgeted request gave on
@@ -2047,6 +2060,7 @@ def test_a_request_held_at_the_write_lock_past_its_headroom_cutoff_is_not_sent_a
     assert outcome.coverage == "unknown"
     assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
     assert "reply headroom of 4.5 s: nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0  # at its cutoff, not its deadline
     assert sent_out_dirs(tmp_path) == ["/project/out/blocker", "/project/out/after"]
 
 
@@ -2059,8 +2073,10 @@ def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_no
     host = seam_host(tmp_path, site, project=SHORT)
     try:
         with call_lease(host, "synth") as lease:
+            started = time.monotonic()
             call = lease.call("kernel/build", params_of("budgeted"), reply_headroom=HEADROOM)
             outcome = call.result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
             after = lease.call("kernel/build", params_of("after")).result(WAIT_SECONDS)
     finally:
         host.close()
@@ -2068,6 +2084,7 @@ def test_a_request_whose_first_byte_would_go_out_after_its_headroom_cutoff_is_no
     assert outcome.coverage == "unknown"
     assert outcome.failure is not None and outcome.failure.diagnostic == "provider-timeout"
     assert "nothing was sent" in outcome.failure.message
+    assert elapsed < 6.0 - 1.0
     assert after.coverage == "pass", after.failure  # the slot went on
     assert sent_out_dirs(tmp_path) == ["/project/out/after"]
 
@@ -2125,12 +2142,15 @@ def test_an_unexpected_failure_in_the_send_gives_the_slot_and_the_out_dir_back(
     try:
         with call_lease(host, "synth") as lease:
             first = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
+            started = time.monotonic()
             second = lease.call("kernel/build", params_of("one")).result(WAIT_SECONDS)
+            elapsed = time.monotonic() - started
     finally:
         host.close()
     assert first.coverage == "unknown"
     assert first.failure is not None and "the host failed to send a request" in first.failure.message
     assert second.coverage == "pass", second.failure
+    assert elapsed < 3.0
     assert sent_out_dirs(tmp_path) == ["/project/out/one"]
 
 
