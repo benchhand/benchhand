@@ -29,3 +29,12 @@ def test_a_silent_child_fails_the_wait_at_the_bound_instead_of_hanging() -> None
             assert time.monotonic() - started < 10
         finally:
             process.kill()
+
+
+def test_a_child_that_says_something_else_fails_the_wait() -> None:
+    with _child("print('other', flush=True); import time; time.sleep(60)") as process:
+        try:
+            with pytest.raises(AssertionError):
+                expect_line(process, "stopped\n", wait=30)
+        finally:
+            process.kill()
