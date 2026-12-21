@@ -45,7 +45,7 @@ fixes. Neither mark says whether the feature works.
 - [x] CHK008 - Is the refresh's cost kept out of the transition, with its estimates and their measurement stated?
   [Non-functional: plan, Refresh cost and the write boundary; Performance Goals] **Pass (plan):** The currency
   fact is computed on read and runs no assessment. The assessment runs only when the digests differ. The earlier
-  estimates of 50 ms and 500 ms are no budgets since 2026-12-20 (bhn-92cn8); the closing test reports the times.
+  estimates of 50 ms and 500 ms are no budgets since 2026-12-20 (bhn-92cn8); the closing test reported the times once, and no test times them now (historical).
 
 ## The confirmation
 

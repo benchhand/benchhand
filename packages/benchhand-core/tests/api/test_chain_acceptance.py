@@ -6,8 +6,8 @@
 analyze C5): the Phase 2 entry check of FR-060. A synthetic read, write and sync-or-job tool, and a sync-or-job
 ``release`` tool, run through ``Chain.call`` with the real validation, policy, audit, provenance, cache and
 telemetry steps. The cache and telemetry slots hold stand-ins, the stage check follows the shipped flow, and a job
-runs as a real process of spec 004's ``JobService``, finalised through the chain's ``ResultFinaliser``. The test
-prints the chain's overhead per call, the plan's under-5-ms estimate, and doesn't fail on it."""
+runs as a real process of spec 004's ``JobService``, finalised through the chain's ``ResultFinaliser``. The chain's
+overhead is measured by ``tools/chain_run``, not here."""
 
 from __future__ import annotations
 
@@ -59,7 +59,7 @@ from pydantic import JsonValue
 
 READ, WRITE, JOB, RELEASE = "synthetic.read", "synthetic.write", "synthetic.job", "synthetic.release"
 START_INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
-"""Every synthetic tool's input contract: a ``kind`` and a free ``arguments`` object, so the overhead run can send
+"""Every synthetic tool's input contract: a ``kind`` and a free ``arguments`` object, so a call can send
 arguments near 10 KB that validate."""
 INPUT = "notes.txt"
 INPUT_BYTES = b"the lamp's sweep notes\n"
@@ -485,7 +485,7 @@ def test_a_body_that_changes_its_arguments_in_place_is_credited_with_the_validat
     assert bench.runs == [READ]
 
 
-def overhead_arguments() -> bytes:
+def arguments_near_10_kb() -> bytes:
     """Arguments just under 10 KB that the input contract accepts."""
     points: list[JsonValue] = []
     raw = encoded(arguments(points=points))
@@ -500,14 +500,13 @@ def overhead_arguments() -> bytes:
 def test_each_call_of_nearly_10_kb_arguments_leaves_one_audit_entry_and_a_checked_stamp(bench: Bench) -> None:
     """The write tool reads no input. Each call of arguments just under 10 KB is answered ok with a stamp that
     checks against its contract, and the audit holds exactly one entry for it, naming that stamp."""
-    raw = overhead_arguments()
-    bench.call(WRITE, raw)  # the first call creates and prunes the audit folder
+    raw = arguments_near_10_kb()
     made: list[tuple[str, Envelope]] = []  # each call's id and result
     for _ in range(AUDITED_CALLS):
         calling = bench.context()
         made.append((calling.call_id, bench.chain.call(WRITE, raw, calling)))
     entries = bench.audit()
-    assert len(entries) == AUDITED_CALLS + 1
+    assert len(entries) == AUDITED_CALLS
     for call_id, result in made:
         assert result.status is EnvelopeStatus.ok, result.findings
         [entry] = [entry for entry in entries if entry["call_id"] == call_id]  # exactly one entry per call

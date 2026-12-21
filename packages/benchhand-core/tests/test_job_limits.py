@@ -207,12 +207,13 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
     project: Path, services: ExitStack, monkeypatch: pytest.MonkeyPatch, spawns: list[Any]
 ) -> None:
     writer_limits(monkeypatch, writer_wait_ms=WRITER_WAIT_MS)
-    waits: list[int] = []
+    waits: list[tuple[int, int]] = []
 
     class RecordingDatabase(JobsStateDatabase):
         def connect(self, wait_ms: int) -> sqlite3.Connection:
-            waits.append(wait_ms)
-            return super().connect(wait_ms)
+            connection = super().connect(wait_ms)
+            waits.append((wait_ms, connection.execute("PRAGMA busy_timeout").fetchone()[0]))
+            return connection
 
     monkeypatch.setattr(service_module, "JobsStateDatabase", RecordingDatabase)
     service = open_service(project, services)
@@ -222,7 +223,8 @@ def test_a_start_that_waits_past_writer_wait_ms_answers_busy_and_spawns_nothing(
         other.execute("ROLLBACK")
 
     assert (busy.code, busy.status) == ("jobs.journal_busy", EnvelopeStatus.error)
-    assert waits == [WRITER_WAIT_MS]  # the configured wait was used, not the 5,000 ms default
+    # The configured wait was used, not the 5,000 ms default: the journal asked for it, and SQLite holds it.
+    assert waits == [(WRITER_WAIT_MS, WRITER_WAIT_MS)]
     assert (spawns, rows(project), service.list_jobs()) == ([], {}, [])
     assert service.journal_off_reason is None  # a lock is contention, not a failure
     retried = start_job(service, keyed(SLEEP))  # the same call, once the writer is free

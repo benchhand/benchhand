@@ -183,7 +183,7 @@ def test_deadline_a_bad_override_on_one_hook_refuses_a_hook_the_good_keys_name(t
 # ---- S6: the timer thread
 
 
-def test_deadlines_an_action_fires_once_after_its_seconds_on_a_thread_of_its_own() -> None:
+def test_deadlines_an_action_is_dispatched_once_on_the_provider_deadline_thread() -> None:
     timers = Deadlines()
     fired: list[str] = []
     done = threading.Event()

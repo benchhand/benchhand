@@ -85,7 +85,7 @@ FR-069). The chain is pure Python.
 **Project Type**: a library module in the uv workspace, with generated contract outputs and a dev-tool check.
 
 **Performance Goals**: chain overhead under 10 ms per call for an arguments object under 10 KB, input hashing
-excluded. This is an estimate, measured by the final-chain acceptance test and reported in the phase doc. The first
+excluded. This is an estimate, measured by `tools/chain_run` and reported in the phase doc. The first
 estimate was 5 ms; `bhn-gs4g4` measured the chain at 16 ms, cut the per-step copy of the arguments and input to one
 copy per call (about 2.2 times faster on the same host), and revised the goal to 10 ms (ruling recorded in
 `docs/phases/phase-2-tool-chain.md`, "Overhead per call"). Input
