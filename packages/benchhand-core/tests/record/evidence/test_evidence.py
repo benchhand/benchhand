@@ -470,6 +470,30 @@ def test_a_sealed_packet_whose_listed_binary_this_clone_lacks_still_counts(
     assert "packet.invalid" not in codes(result)
 
 
+def test_a_listed_binary_that_is_a_dangling_link_is_no_absent_binary_and_makes_its_packet_stale(
+    lamp_arm: Path, write_packet: WritePacket
+) -> None:
+    """Review delta3 of #562, P1: only a binary that is not there is skipped. One replaced by a link to a missing
+    file is a link, which sealing never writes: the packet is stale, and a row citing the bundle credits nothing."""
+    root, version_sha = lamp_arm, build(lamp_arm, carried=("cad",))
+    bundle = write_packet(root, "cad", packet(root, {READBACK: "pass"}), version_sha)
+    (bundle / "shot.png").write_bytes(b"\x89PNG")
+    manifest_sha256 = seal_check(bundle, version_manifest_sha256=version_sha, binaries=["shot.png"])
+    (bundle / "shot.png").unlink()
+    (bundle / "shot.png").symlink_to("missing.png")
+    citation = {"path": f"{SEALED_ROOT}/checks/v1/cad", "manifest_sha256": manifest_sha256}
+    write_ledger(root, carried_entry(root, version_sha, citation))
+    result = run(root)
+    assert statuses(result)[READBACK]["result"] == "unknown"
+    [invalid] = [f["message"] for f in result["findings"] if f["code"] == "packet.invalid"]
+    assert (
+        invalid
+        == f"{SEALED_ROOT}/checks/v1/cad: stale: {SEALED_ROOT}/checks/v1/cad/shot.png goes through a link"
+    )
+    [refused] = [f["message"] for f in result["findings"] if f["code"] == "evidence.hash_mismatch"]
+    assert refused == f"EV-001 cites {SEALED_ROOT}/checks/v1/cad, whose sealed content can't be confirmed"
+
+
 def test_a_sealed_packet_whose_present_binary_was_edited_is_stale_and_never_collected(
     lamp_arm: Path, write_packet: WritePacket
 ) -> None:
