@@ -23,12 +23,18 @@ on:
       - "tools/gen/**"
       - "release.toml"
       - ".github/workflows/docs-site.yml"
-  # Deploys run by hand until the owner enables GitHub Pages for the repository.
+  # Every merge to main deploys the site (bhn-h8mym). There is no paths filter, because the
+  # build reads more than the sources (uv.lock, the toolchain pins and the CLI), and a missed
+  # deploy would leave the site stale until the next one. A build takes a few minutes.
+  push:
+    branches: [main]
   workflow_dispatch:
 
 concurrency:
   group: docs-site-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a superseded PR run is cancelled. A run on main may be mid-deploy, and a
+  # cancelled deploy would leave the site half published; the `pages` group queues deploys.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -92,7 +98,7 @@ jobs:
           path: site/dist
 
   deploy:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
