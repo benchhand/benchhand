@@ -86,6 +86,21 @@ def decided(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
     return None
 
 
+STAGE_UNKNOWN = "chain.policy.stage_unknown"
+
+
+def sealed_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    """``version.seal`` on the stampable project is refused by the chain's policy step, which has no stage check."""
+    got = (
+        None if envelope is None else (envelope.get("status"), [f.get("code") for f in envelope["findings"]])
+    )
+    return (
+        None
+        if got == ("refused", [STAGE_UNKNOWN])
+        else f"version.seal gave {got}, not a {STAGE_UNKNOWN} refusal"
+    )
+
+
 SEEDS = {
     "record.write_decision": WriteToolSeed(
         tool="record.write_decision",
@@ -111,11 +126,20 @@ SEEDS = {
             Ordering.random: stamped_or_moved,
         },
     ),
+    "version.seal": WriteToolSeed(
+        tool="version.seal",
+        arguments=seed_arguments("version.seal"),
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset({"version.record_changed"}),
+        intended={ordering: sealed_refusal for ordering in Ordering},
+    ),
 }
 """Each write tool's F8 fixture: its arguments, the file the editor saves, its conflict finding and the intended
 result of each ordering. The stamp builds on the staged tree, so it stamps whatever the ordering, or refuses with
 its conflict finding when the snapshot moved under it. A new decision reads no record file, so the editor's save
-of another one never conflicts with it: the decision is written, and the save stays whole."""
+of another one never conflicts with it: the decision is written, and the save stays whole. The seal is refused by
+the chain's policy step, which has no stage check yet (``chain.policy.stage_unknown``, the seed's own result), so its
+body never runs on ``debug`` and it writes nothing: every ordering's save is the editor's and stays whole."""
 WRITTEN = {
     "record.write_decision": [
         ".benchhand/record-txn/generation",
@@ -123,11 +147,23 @@ WRITTEN = {
         "design/decisions/index.md",
     ],
     "recheck.stamp": [".benchhand/recheck.json"],
+    "version.seal": [],
 }
 """The files each write tool writes through ``write_atomic`` on its seed, which the scripted orderings observe. A
-record transaction creates a new decision file by a link that replaces nothing, so that file is not among them."""
+record transaction creates a new decision file by a link that replaces nothing, so that file is not among them. The
+seal's body doesn't run, so it writes none."""
 LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "after"}
 """Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
+
+
+STATUS = {"version.seal": "refused"}
+"""The status of each write tool's call on its seed, where it isn't ``ok``."""
+
+
+def landed_at(tool: str, ordering: Ordering) -> str:
+    """Where ``ordering``'s save lands for ``tool``: a tool that writes nothing has no first write, so ``during`` lands
+    at the call's return."""
+    return LANDED[ordering] if WRITTEN[tool] or ordering is not Ordering.during else "return"
 
 
 @pytest.fixture(scope="session")
@@ -184,8 +220,8 @@ def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
 
     assert example.judged.failure is None, example.judged.detail
     assert example.envelope is not None
-    assert example.envelope["status"] == "ok", example.envelope
-    assert example.landed["at"] == LANDED[ordering]
+    assert example.envelope["status"] == STATUS.get(tool, "ok"), example.envelope
+    assert example.landed["at"] == landed_at(tool, ordering)
     assert sorted(example.landed["written"]) == WRITTEN[tool]
     assert (
         example.final

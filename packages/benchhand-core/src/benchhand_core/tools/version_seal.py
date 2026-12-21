@@ -33,7 +33,10 @@ which a retry with its key replays.
 Every file the seal reads is reported with the sha256 of the bytes it read (FR-051), as it reads them:
 ``design/product.yaml`` as the policy read it, each record file, each output of the staged build and its
 ``build.json``, and each staged result's manifest and the files of it the carry-forward judgement hashed, so a staged
-build the seal's cleanup removes is reported while it stands. The seal calls no provider. A sealed version is ``ok`` with the ``VersionSealPayload`` and the seal's
+build the seal's cleanup removes is reported while it stands. The stamp names the files that can change the result
+(spec 003, FR-051, scope note of 2026-12-21): the seal's final ``snapshot()`` read, whose mismatch refuses with
+``version.record_changed``, and the label-claim files and other builds' ``build.json`` that only select the candidate and
+the label are not stamped. The seal calls no provider. A sealed version is ``ok`` with the ``VersionSealPayload`` and the seal's
 warnings and infos. A refusal is an envelope with no payload (FR-052): one of a precondition the user resolves (off the
 main line, no main line recorded, a label collision, the project lock held, no staged build to seal) is ``refused``
 with its first finding's message as the reason and its action as the next action; any other, such as
