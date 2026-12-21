@@ -145,6 +145,8 @@ class DigestRefusal(StrEnum):
     MALFORMED = "malformed"
     # a ledger entry cites a bundle manifest by a sha256 the manifest does not read as (FR-039)
     MISMATCHED = "mismatched"
+    # the version's record snapshot was sealed at the prototype's record version (`evidence.prototype_sealed`)
+    PROTOTYPE_SEALED = "prototype_sealed"
 
 
 @dataclass(frozen=True)

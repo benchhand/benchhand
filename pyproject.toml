@@ -281,8 +281,8 @@ omit = [
 # The CI shards run on hosted and on self-hosted runners, whose checkouts sit at different absolute paths; `coverage
 # combine` maps both onto this checkout, so `check` reports the shards together.
 [tool.coverage.paths]
-packages = ["packages/", "*/benchhand-next/benchhand-next/packages/"]
-tools = ["tools/", "*/benchhand-next/benchhand-next/tools/"]
+packages = ["packages/", "*/benchhand-next/benchhand-next/packages/", "*/benchhand/benchhand/packages/"]
+tools = ["tools/", "*/benchhand-next/benchhand-next/tools/", "*/benchhand/benchhand/tools/"]
 
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
@@ -326,6 +326,25 @@ unmatched_ignored_imports_alerting = "none"
 name = "The packages keep their layers"
 type = "layers"
 layers = ["benchhand", "benchhand_core", "benchhand_provider", "benchhand_contracts"]
+
+# The record migrate code is kept and unexposed (owner, 2026-12-21, bead bhn-g4zs0): a direct-import ban. No user
+# surface and no read path names a record.migrate module in an import. It is not a ban on reaching the package at run
+# time: `allow_indirect_imports` lets `project.record_profile` import record.profile.recorder, which imports
+# record.migrate.yaml_edit, a YAML text editor the migrate rules share, and Python then initializes the record.migrate
+# package. That import runs no migration and no upgrade-on-read.
+[[tool.importlinter.contracts]]
+name = "No surface or read path imports the record migrate code directly"
+type = "forbidden"
+source_modules = [
+  "benchhand",
+  "benchhand_core.tools",
+  "benchhand_core.middleware",
+  "benchhand_core.flow",
+  "benchhand_core.record.evidence",
+  "benchhand_core.record.impact",
+]
+forbidden_modules = ["benchhand_core.record.migrate"]
+allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
 name = "The edge reaches a tool body only through the gate"

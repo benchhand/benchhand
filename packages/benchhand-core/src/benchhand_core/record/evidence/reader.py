@@ -56,10 +56,10 @@ from benchhand_core.flow.expected import storage_subject
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.errors import (
     RECORD_VERSION,
+    SOURCE_VERSIONS,
     RecordError,
     RecordMissingError,
     RecordReadError,
-    RecordSchemaError,
     RecordTooLargeError,
     described,
 )
@@ -123,13 +123,7 @@ from benchhand_core.record.evidence.version_folder import (
 )
 from benchhand_core.record.evidence.view import RecordView, view
 from benchhand_core.record.finding import Finding
-from benchhand_core.record.formats import MAX_TEXT_BYTES
-from benchhand_core.record.migrate.sealed import (
-    UpgradeError,
-    snapshot_is_source_form,
-    upgrade_packet,
-    upgrade_snapshot_document,
-)
+from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
 from benchhand_core.record.model import MANUFACTURING_MODELS, Record, as_json
 from benchhand_core.record.rules.assembly import TOO_LARGE, inventory, refuse_too_large, too_large
 from benchhand_core.record.store import byte_limit, check_version, decoded_text, document_from_text
@@ -189,10 +183,10 @@ class BuiltVersionManifestError(BuiltVersionError):
 
 
 class SnapshotUpgradeError(RecordReadError):
-    """A document of a prototype snapshot that doesn't read once upgraded in memory (`migrate.sealed`): its read
-    failure (`read`), then each migrate rule finding that refused it (`gaps`), at its pointer in the document.
-    `upgrade_gaps` names the gap: the rules' findings, or the typed read failure when no rule refused it (a rule
-    that couldn't parse it, or an upgraded document that doesn't validate)."""
+    """A snapshot that is not read as the current record version: the prototype's (`PROTOTYPE_SEALED`), which is no
+    longer upgraded in memory (owner, 2026-12-21). Its read failure (`read`), then the finding that names the gap
+    (`gaps`), at its pointer in the document. `upgrade_gaps` names the gap, or the typed read failure when there
+    is no finding for it."""
 
     def __init__(
         self, path: str, message: str, gaps: tuple[Finding, ...], read: tuple[Finding, ...] = ()
@@ -200,11 +194,6 @@ class SnapshotUpgradeError(RecordReadError):
         super().__init__(path, message)
         self.gaps = tuple(gap.model_copy(update={"path": path}) for gap in gaps)
         self.read = read or tuple(super().findings())
-
-    @classmethod
-    def unvalidated(cls, failure: RecordReadError | RecordSchemaError) -> SnapshotUpgradeError:
-        """The upgrade gap of an upgraded document that doesn't read as its contract: its own findings."""
-        return cls(failure.path, failure.message, (), tuple(failure.findings()))
 
     @property
     def upgrade_gaps(self) -> tuple[Finding, ...]:
@@ -389,22 +378,23 @@ def _parsed_packet(raw: bytes) -> tuple[Any, str | None]:
     return data, None
 
 
-def _upgraded_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
-    """The packet as record version 3, upgraded in memory when it is the prototype's (nothing is written back),
-    and why it cannot be counted: it breaks the manufacturing-check-result contract (packet.invalid), or breaks it even upgraded (packet.unupgradable)."""
-    upgraded = upgrade_packet(data)
-    found = contracts.violations("manufacturing-check-result", upgraded)
+def _checked_packet(bundle: str, data: Any) -> tuple[Any, Finding | None]:
+    """The packet as it is, and why it cannot be counted: it is the prototype's, at a record_version this release
+    no longer upgrades in memory (packet.unupgradable, owner 2026-12-21), or it breaks the
+    manufacturing-check-result contract (packet.invalid)."""
+    version = data.get("record_version") if isinstance(data, dict) else None
+    if not isinstance(version, bool) and version in SOURCE_VERSIONS:
+        shown = (
+            f"result.json is record_version {version}, the prototype's, which is no longer upgraded in memory"
+        )
+        return data, _packet_invalid(bundle, shown, "packet.unupgradable")
+    found = contracts.violations("manufacturing-check-result", data)
     if not found:
-        return upgraded, None
+        return data, None
     problem = (
         f"result.json breaks manufacturing-check-result at {found[0].pointer or '/'}: {described(found[0])}"
     )
-    if upgraded is data:
-        return data, _packet_invalid(bundle, problem)
-    shown = (
-        f"result.json is record_version {data['record_version']}; upgraded in memory to {RECORD_VERSION}, "
-    )
-    return data, _packet_invalid(bundle, shown + problem.removeprefix("result.json "), "packet.unupgradable")
+    return data, _packet_invalid(bundle, problem)
 
 
 def _packet_invalid(bundle: str, message: str, code: str = "packet.invalid") -> Finding:
@@ -567,7 +557,7 @@ def _collect_sealed(
         found.refuse(_packet_invalid(bundle, problem), DigestRefusal.MALFORMED)
         return
     found.bound.append(bundle)
-    data, refusal = _upgraded_packet(bundle, data)
+    data, refusal = _checked_packet(bundle, data)
     if refusal is not None:
         found.refuse(refusal, DigestRefusal.MALFORMED)
         return
@@ -693,35 +683,89 @@ class _Snapshot:
         ]
 
 
-def _snapshot_document(
-    snapshot: _Snapshot, rel: str, contract: str, model: type[ContractModel], *, upgrade: bool = False
-) -> Any:
-    """One document of a sealed snapshot, upgraded in memory by migrate's rules when the snapshot was built
-    at the prototype's record version. SnapshotUpgradeError when the rules cannot upgrade it, or what they give
-    doesn't read as its contract."""
-    spec = documents.DocumentSpec(rel, contract, "yaml", model)
-    text = snapshot.text(rel)
-    if not upgrade:
-        return document_from_text(spec, text)
+PROTOTYPE_SEALED = "evidence.prototype_sealed"
+_PROTOTYPE_SEALED = "the version was sealed at the prototype's record_version, and the prototype's sealed history is no longer read"
+
+
+def _snapshot_document(snapshot: _Snapshot, rel: str, contract: str, model: type[ContractModel]) -> Any:
+    """One document of a sealed snapshot."""
+    return document_from_text(documents.DocumentSpec(rel, contract, "yaml", model), snapshot.text(rel))
+
+
+def _refuse_prototype_snapshot(product_text: str, *, strict: bool = False) -> None:
+    """SnapshotUpgradeError, with the `evidence.prototype_sealed` gap, when the snapshot's product.yaml says the
+    snapshot was built at a record version the prototype wrote (`SOURCE_VERSIONS`). A text that doesn't parse
+    passes (the read of product.yaml names it), or with `strict` raises its FormatError; so does `strict` for a
+    document without a recognised integer record_version (a source version or the current one)."""
     try:
-        text = upgrade_snapshot_document(rel, text)
-    except UpgradeError as failure:
-        raise SnapshotUpgradeError(rel, str(failure), failure.gaps) from failure
+        found = parse_yaml(product_text)
+    except FormatError:
+        if strict:
+            raise
+        return
+    version = found.get("record_version") if isinstance(found, dict) else None
+    if isinstance(version, bool) or version not in SOURCE_VERSIONS:
+        if strict and (isinstance(version, bool) or version != RECORD_VERSION):
+            raise FormatError("product.yaml has no recognised integer record_version")
+        return
+    gap = Finding.model_validate(
+        {
+            "code": PROTOTYPE_SEALED,
+            "severity": "error",
+            "path": "product.yaml",
+            "pointer": "/record_version",
+            "message": f"{_PROTOTYPE_SEALED}: record_version {version}",
+        }
+    )
+    raise SnapshotUpgradeError("product.yaml", _PROTOTYPE_SEALED, (gap,))
+
+
+SNAPSHOT_UNREADABLE = "evidence.snapshot_unreadable"
+_SNAPSHOT_PRODUCT = "record/product.yaml"
+
+
+def _unreadable_snapshot(path: str) -> Finding:
+    return Finding.model_validate(
+        {
+            "code": SNAPSHOT_UNREADABLE,
+            "severity": "error",
+            "path": path,
+            "message": "the version lists a record snapshot whose product.yaml is missing, past the read cap or "
+            "does not parse, so whether the prototype sealed it can't be told",
+        }
+    )
+
+
+def _prototype_gaps(tree: FileReader, snapshot: str, manifest: Mapping[str, Any]) -> tuple[Finding, ...]:
+    """The `PROTOTYPE_SEALED` gap, at its path under the snapshot folder `snapshot`, when the version's snapshot was
+    sealed at a record version the prototype wrote; the `SNAPSHOT_UNREADABLE` gap when the `manifest` lists the
+    snapshot's product.yaml and it can't be told (missing, past the text cap or not YAML); none when the manifest
+    lists no snapshot. product.yaml is read at the fixed text cap, as the seal verified it, so a product past the
+    record's own byte limit still names its version. The check every digest and assessment makes before it forms
+    anything over the version."""
+    path = f"{snapshot}/product.yaml"
+    listed = _SNAPSHOT_PRODUCT in (manifest.get("files") or {})
     try:
-        return document_from_text(spec, text)
-    except (RecordReadError, RecordSchemaError) as failure:
-        raise SnapshotUpgradeError.unvalidated(failure) from failure
+        data = tree.read(path, MAX_TEXT_BYTES)
+        _refuse_prototype_snapshot(decoded_text("product.yaml", data), strict=listed)
+    except SnapshotUpgradeError as refused:
+        return tuple(
+            gap.model_copy(update={"path": f"{snapshot}/{gap.path}"}) for gap in refused.upgrade_gaps
+        )
+    except (RecordError, OSError, FormatError):
+        return (_unreadable_snapshot(path),) if listed else ()
+    return ()
 
 
 def read_snapshot(tree: FileReader, snapshot: str, current: Record) -> Record:
     """The record a version was built from, the project folder `snapshot` (<sealed root>/versions/<V>/record/), with the
     current ledgers and decisions, which a snapshot does not hold. A snapshot built at the prototype's
-    record_version is upgraded in memory by migrate's rules, document by document. RecordError when a document
-    does not read, its path is refused, or it cannot be upgraded."""
+    record_version is refused (`PROTOTYPE_SEALED`). RecordError when a document does not read or its path is
+    refused."""
     product_spec = documents.PRODUCT
     folder = _Snapshot(tree, snapshot)
-    upgrade = snapshot_is_source_form(folder.text("product.yaml"))
-    document = partial(_snapshot_document, folder, upgrade=upgrade)
+    _refuse_prototype_snapshot(folder.text("product.yaml"))
+    document = partial(_snapshot_document, folder)
     product_data = document("product.yaml", product_spec.contract, product_spec.model)
     check_version(f"{snapshot}/product.yaml", product_data.model_dump(mode="json", by_alias=True))
     parts = {}
@@ -1153,6 +1197,9 @@ def _version_digest(
     check bundle's listed files, and `sealed_folder` the version folder, unless the caller passed it checked."""
     checked = checked_folder(source, version)
     manifest, version, root = checked.manifest, checked.version, checked.root
+    if gaps := _prototype_gaps(checked.snapshot, f"{root}/versions/{version}/record", manifest.data):
+        sealed = any(gap.code == PROTOTYPE_SEALED for gap in gaps)
+        return VersionDigest(refusal=DigestRefusal.PROTOTYPE_SEALED if sealed else DigestRefusal.UNFORMED)
     if _checks_refused(source, root, version):
         return VersionDigest(refusal=DigestRefusal.UNSEALED)
     collected = _collect(source, root, version, manifest.sha256, carried_checks(root, manifest.data))
@@ -1263,7 +1310,12 @@ def _built_version(
         bound_bundles=tuple(collected.bound),
         stale_bundles=tuple(collected.stale),
         current_geometry=geometry,
-        unread_inputs=(*unread_models, *_unlisted(guidelines), *_unlisted(built_guidelines)),
+        unread_inputs=(
+            *unread_models,
+            *_unlisted(guidelines),
+            *_unlisted(built_guidelines),
+            *_prototype_gaps(checked.snapshot, snapshot, manifest.data),
+        ),
         files=files,
         path_verdicts=verdicts,
         unstored_citations=_unstored_citations(source, view(record)),

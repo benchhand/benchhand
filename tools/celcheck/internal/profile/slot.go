@@ -9,7 +9,7 @@ import (
 
 	"cel.dev/cel-go/cel"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 // slotOutputTypes is the type each slot's expression computes: bool for a standalone slot, and a rule-list kind's

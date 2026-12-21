@@ -12,7 +12,8 @@ import tempfile
 from pathlib import Path
 
 from .chain import STAND_IN_STEPS, chain_steps
-from .run import Run, Step, run
+from .collection import run_collection
+from .run import Run, Step, WorkFolderRefused, run
 
 
 def render_step(step: Step) -> str:
@@ -65,7 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         "--record-copy", type=Path, required=True, help="a copy of a record folder, copied again as design/"
     )
     parser.add_argument(
-        "--work", type=Path, help="a folder that doesn't exist yet, for the repository and its clone"
+        "--work",
+        type=Path,
+        help="a folder that doesn't exist yet and isn't inside the record copy, for the repository and its clone",
     )
     parser.add_argument(
         "--convert-prototype",
@@ -77,20 +80,38 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="after the setup, call version.parts and version.seal through the chain, the seal in the call and as a job",
     )
+    parser.add_argument(
+        "--collect",
+        action="store_true",
+        help="run the collection gate instead of the Phase 2 steps: seal, collect, seal again, collect again "
+        "(not with --through-chain)",
+    )
     arguments = parser.parse_args(argv)
+    if arguments.collect and arguments.through_chain:
+        parser.error("--collect and --through-chain are different runs: give one")
     record, convert = resolve_record(
         arguments.record_copy, through_chain=arguments.through_chain, convert=arguments.convert_prototype
     )
     work = arguments.work or Path(tempfile.mkdtemp(prefix="storage-run-")) / "work"
     print(f"work folder: {work}")
-    result = run(
-        record,
-        work,
-        convert_record=convert,
-        report=lambda step: print(render_step(step), flush=True),
-        steps=chain_steps() if arguments.through_chain else None,
-    )
+    try:
+        if arguments.collect:
+            result = run_collection(
+                record, work, convert_record=convert, report=lambda step: print(render_step(step), flush=True)
+            )
+        else:
+            result = run(
+                record,
+                work,
+                convert_record=convert,
+                report=lambda step: print(render_step(step), flush=True),
+                steps=chain_steps() if arguments.through_chain else None,
+            )
+    except WorkFolderRefused as refused:
+        parser.error(str(refused))
     for line in render_call(result):
         print(line)
     print(summary(result))
+    if arguments.collect:
+        print("no borrowed-part roots: part sourcing isn't built (bhn-t5xe)")
     return 1 if result.stopped_at else 0

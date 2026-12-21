@@ -18,7 +18,7 @@ from benchhand.flag_provider import FlagsFileProvider
 from openfeature.exception import ErrorCode
 from openfeature.flag_evaluation import Reason
 
-KEY = flags.RECORD_MIGRATION.key
+KEY = flags.FLOW_MIGRATION.key
 
 
 def _flags_file(tmp_path: Path, body: str) -> Path:
@@ -28,7 +28,7 @@ def _flags_file(tmp_path: Path, body: str) -> Path:
 
 
 def _flag_body(**fields: str) -> str:
-    """A flags.yaml with the record-migration flag from these fields; an empty field is left out. "on" is quoted
+    """A flags.yaml with the flow-migration flag from these fields; an empty field is left out. "on" is quoted
     because bare, YAML reads it as true."""
     flag = {"state": "ENABLED", "variants": '{"on": true, "off": false}', "defaultVariant": '"on"'} | fields
     lines = "".join(f"    {name}: {value}\n" for name, value in flag.items() if value)
@@ -43,10 +43,16 @@ def test_the_shipped_flags_file_defines_each_flag_with_its_default_variant() -> 
         assert definition["variants"][definition["defaultVariant"]] is flag.default, flag.key
 
 
+def test_the_record_migration_flag_is_no_shipped_flag() -> None:
+    """The flag was removed with `record migrate` (owner, 2026-12-21, bead bhn-g4zs0)."""
+    shipped = yaml.safe_load(flags.FLAGS_FILE.read_text())["flags"]
+    assert "record-migration" not in shipped
+    assert "record-migration" not in {flag.key for flag in flags.FLAGS}
+
+
 def test_the_shipped_flags_file_decides_every_flag_off() -> None:
     decisions = flags.decide(flags.file_provider())
     assert decisions == flags.FlagDecisions(enabled=frozenset())
-    assert decisions.record_migration is False
 
 
 def _turned_on(key: str) -> str:
@@ -62,7 +68,6 @@ def test_a_flag_added_to_flags_is_decided_with_no_new_field(
     monkeypatch.setattr(flags, "FLAGS", (*flags.FLAGS, added))
     decisions = flags.decide(flags.file_provider(_flags_file(tmp_path, "flags:\n" + _turned_on(added.key))))
     assert decisions.enabled == {added.key}
-    assert decisions.record_migration is False
 
 
 def test_a_key_flags_yaml_turns_on_but_flags_lacks_is_never_enabled(tmp_path: Path) -> None:
@@ -73,10 +78,9 @@ def test_a_key_flags_yaml_turns_on_but_flags_lacks_is_never_enabled(tmp_path: Pa
     assert decisions.enabled == {KEY}
 
 
-def test_a_flags_file_with_record_migration_on_decides_it_on(tmp_path: Path) -> None:
+def test_a_flags_file_with_every_flag_on_decides_each_on(tmp_path: Path) -> None:
     body = flags.FLAGS_FILE.read_text().replace('defaultVariant: "off"', 'defaultVariant: "on"')
     decisions = flags.decide(flags.file_provider(_flags_file(tmp_path, body)))
-    assert decisions.record_migration is True
     assert decisions.enabled == {flag.key for flag in flags.FLAGS}
 
 
@@ -124,7 +128,7 @@ def test_a_flag_the_file_cannot_serve_gives_the_callers_default_with_an_error_co
         details = FlagsFileProvider(path).resolve_boolean_details(KEY, default)
         assert (details.value, details.reason, details.error_code) == (default, reason, code)
         assert details.error_message
-    assert flags.decide(FlagsFileProvider(path)).record_migration is False
+    assert flags.decide(FlagsFileProvider(path)).enabled == frozenset()
 
 
 def test_a_flag_asked_for_as_another_type_gives_the_default_with_a_type_mismatch(tmp_path: Path) -> None:
