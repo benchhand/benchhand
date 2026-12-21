@@ -787,13 +787,17 @@ def test_a_refused_parts_read_s_stamp_names_the_files_that_established_the_refus
     }
 
 
-def _sealed_at_record_version(layout: ProjectLayout, version: int, padding: int = 0) -> None:
-    """Put v4's sealed product.yaml at `record_version` (past `padding` bytes of YAML comments), list its new sha256
-    in the manifest and claim the new manifest, as a seal of a record at that version would leave it."""
+def _sealed_at_record_version(
+    layout: ProjectLayout, version: int, padding: int = 0, *, text: str | None = None
+) -> None:
+    """Put v4's sealed product.yaml at `record_version` (past `padding` bytes of YAML comments), or with `text` as
+    its whole content, list its new sha256 in the manifest and claim the new manifest, as a seal of a record at
+    that version would leave it."""
     folder = layout.root / ".benchhand/sealed/versions/v4"
     product = folder / "record/product.yaml"
     product.write_text(
-        f"id: lamp\nrecord_version: {version}\n" + "# pad\n" * (padding // 6), encoding="utf-8"
+        text if text is not None else f"id: lamp\nrecord_version: {version}\n" + "# pad\n" * (padding // 6),
+        encoding="utf-8",
     )
     manifest = folder / "manifest.json"
     fields = json.loads(manifest.read_text(encoding="utf-8"))
@@ -834,6 +838,18 @@ def _refused_with(versioned: ProjectLayout, code: str) -> None:
 def test_a_listed_snapshot_past_the_text_cap_lists_no_parts(versioned: ProjectLayout) -> None:
     """The product matches its manifest but can't be classified: no payload, not an `ok` with no version."""
     _sealed_at_record_version(versioned, 2, padding=5 * 1024 * 1024)
+
+    _refused_with(versioned, "evidence.snapshot_unreadable")
+
+
+@pytest.mark.parametrize(
+    "text", ["id: lamp\n", "id: lamp\nrecord_version: true\n", 'id: lamp\nrecord_version: "3"\n']
+)
+def test_a_listed_snapshot_with_no_recognised_record_version_lists_no_parts(
+    versioned: ProjectLayout, text: str
+) -> None:
+    """The product matches its manifest and is valid YAML, but names no integer version the reader knows."""
+    _sealed_at_record_version(versioned, 0, text=text)
 
     _refused_with(versioned, "evidence.snapshot_unreadable")
 

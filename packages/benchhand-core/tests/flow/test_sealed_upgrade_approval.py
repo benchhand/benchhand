@@ -2,11 +2,12 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""An approval on a version the prototype sealed is refused, not upgraded (owner, 2026-12-21; bead bhn-g4zs0).
+"""An auto approval on a version the prototype sealed is refused, not upgraded (owner, 2026-12-21; bead bhn-g4zs0).
 
 The reader once upgraded a prototype snapshot (record_version 2) in memory, so an approval could bind it (px53.3 G3,
 bead bhn-zvp10). It no longer does: the approval refuses with `approval.evidence_unavailable`, then the
-`evidence.prototype_sealed` finding that names the version's snapshot. Each case builds v1 of the lamp-arm record under
+`evidence.prototype_sealed` finding that names the version's snapshot. The human approval's case is in
+test_scope_version.py, the module spec 012 FR-024 cites. The case builds v1 of the lamp-arm record under
 hw/versions/, as the prototype sealed it, and puts its snapshot at record_version 2."""
 
 from __future__ import annotations
@@ -23,8 +24,6 @@ from record.evidence.conftest import build_legacy, seal
 
 from .test_transition import (
     POLICY_FILE,
-    _approval_request,
-    _approve,
     _at,
     _project,
     _stage_of,
@@ -33,12 +32,6 @@ from .test_transition import (
 from .test_transition import intent_flow as intent_flow  # noqa: F401 - the fixture
 
 VERSION = "hw/versions/v1"
-# The refusal of an approval whose version's snapshot doesn't upgrade (`transition._NOT_UPGRADED`).
-NOT_UPGRADED = (
-    "an approval needs the evidence digest of a built version, and the record snapshot of the version the call "
-    "names doesn't upgrade to the current record version, so it forms none; the findings after this one name "
-    "each upgrade gap"
-)
 
 
 def _built_as_prototype(root: Path) -> None:
@@ -65,21 +58,6 @@ EXPECTED_FINDINGS = [
     ("approval.evidence_unavailable", "design/decisions", "/version"),
     ("evidence.prototype_sealed", "hw/versions/v1/record/product.yaml", "/record_version"),
 ]
-
-
-def test_an_approval_on_a_prototype_sealed_version_is_refused_naming_the_gap(
-    lamp_arm: Path, intent_flow: LoadedFlow
-) -> None:
-    _built_as_prototype(lamp_arm)
-    before = _project(lamp_arm)
-
-    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
-
-    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.path, f.pointer) for f in result.findings] == EXPECTED_FINDINGS
-    assert result.findings[0].message == NOT_UPGRADED
-    assert _project(lamp_arm) == before
-    assert _stage_of(lamp_arm) == "intent"
 
 
 def test_an_auto_approval_on_a_prototype_sealed_version_is_refused_naming_the_gap(

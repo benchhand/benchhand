@@ -716,8 +716,14 @@
   bound_sha256: 70cccaa964738d676e35bcab8fd2432682c09e5c81d009c45e9d19b09bcb5ef6
 
 - id: S009-FR-018
-  kind: cited
-  test: packages/benchhand/tests/test_cli_help.py::test_record_migrate_is_no_command
+  kind: simple
+  surface: cli
+  expected:
+    requirement: '`record migrate` and the `record-migration` flag are
+      removed rather than kept behind the flag: the command is not in
+      the CLI and the flag is not among the shipped flags. This spec
+      builds nothing for migration. The migrate code stays importable
+      and unexposed.'
   bound_sha256: 148b52b6a580c3a38d920542b547149659f317b08e62fccc145b90f448d49c2c
 
 - id: S009-FR-019

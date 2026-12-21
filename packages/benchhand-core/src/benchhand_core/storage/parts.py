@@ -53,7 +53,7 @@ from benchhand_contracts.models.record.product_schema import SealedBinaries
 from benchhand_contracts.models.version.parts_schema import PartOutput, SealedPart, VersionPartsPayload
 from pydantic import ValidationError
 
-from benchhand_core.record.errors import SOURCE_VERSIONS
+from benchhand_core.record.errors import RECORD_VERSION, SOURCE_VERSIONS
 from benchhand_core.record.formats import MAX_TEXT_BYTES, FormatError, parse_yaml
 from benchhand_core.storage.bundles import MANIFEST, MANIFEST_CAP, PATH_REFUSED
 from benchhand_core.storage.inside import FileOverCapError, PathOutsideRootError, inside, read_regular
@@ -225,10 +225,11 @@ def _snapshot_version(
     layout: ProjectLayout, label: str, located: _Located, manifest: BundleManifest, reads: dict[str, str]
 ) -> object:
     """The `record_version` of the version's sealed product.yaml, None when the manifest lists no snapshot (a read of
-    the manifest alone stays valid) or the document names no version. The path is resolved inside the project before
+    the manifest alone stays valid). The path is resolved inside the project before
     it is read (`PATH_REFUSED` when it leaves it), and the file read must be the one the manifest lists, by its
     sha256, so the version checked is the one the seal covers. A listed product that is missing, can't be read,
-    is past the text cap or doesn't parse refuses (`SNAPSHOT_UNREADABLE`)."""
+    is past the text cap, doesn't parse or has no recognised integer `record_version` (a prototype's or the current
+    one) refuses (`SNAPSHOT_UNREADABLE`)."""
     listed = manifest.files.get(_SNAPSHOT_PRODUCT)
     if listed is None:
         return None
@@ -267,7 +268,10 @@ def _snapshot_version(
         found = parse_yaml(raw.decode("utf-8"))
     except (FormatError, UnicodeDecodeError):
         raise _snapshot_unreadable(label, path, "doesn't parse as YAML") from None
-    return found.get("record_version") if isinstance(found, dict) else None
+    version = found.get("record_version") if isinstance(found, dict) else None
+    if isinstance(version, bool) or version not in (*SOURCE_VERSIONS, RECORD_VERSION):
+        raise _snapshot_unreadable(label, path, "has no recognised integer record_version")
+    return version
 
 
 def _unprototype(

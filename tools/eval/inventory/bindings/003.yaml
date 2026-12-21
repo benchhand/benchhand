@@ -663,8 +663,15 @@
   bound_sha256: b618c4a1e1576ebdeeb35196d1773a7149dc3c839b53b57b78f8acdcea8ae10f
 
 - id: S003-FR-002
-  kind: cited
-  test: packages/benchhand-core/tests/api/test_version_tools.py::test_a_prototype_only_project_reads_nothing_under_hw
+  kind: simple
+  surface: cli
+  expected:
+    requirement: No benchhand code path MAY write under `hw/`. The
+      `record-migration` flag and `benchhand record migrate` are
+      removed, so the command is gone from the CLI and the shipped
+      flags, and nothing reads the prototype's `hw/` for a user. The
+      migrate code (`benchhand_core.record.migrate`) stays importable
+      and unexposed.
   bound_sha256: a9c419a05200de751ec1bffe0688620a982b17a724d3effc18a8a2e7b7e6ef32
 
 - id: S003-FR-003
@@ -683,8 +690,21 @@
   bound_sha256: 29e15ad2460d6c37bbd35b6531201452329d0cc380f36c81702243bcd3aa8fbd
 
 - id: S003-FR-005
-  kind: cited
-  test: packages/benchhand-core/tests/api/test_version_tools.py::test_a_version_sealed_at_a_prototype_record_version_lists_no_parts
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: With the `record-migration` flag removed,
+      `version.parts` reads nothing under `hw/`. The evidence reader
+      no longer upgrades a version sealed at record_version 1 or 2
+      in memory; it refuses one with `evidence.prototype_sealed`, and
+      a carried packet of that form with `packet.unupgradable`.
+      `version.parts` refuses a version under `.benchhand/sealed/`
+      whose sealed `record/product.yaml` is at record_version 1 or 2
+      with `evidence.prototype_sealed`, and no digest forms over one
+      in `evidence.assess`, `evidence.digest` or the evidence anchor
+      of `record.validate`. A manifest that lists no snapshot still
+      reads. The upgrade code (`migrate.sealed`) is kept and
+      unreferenced from the shipped path.
   bound_sha256: a94e16a1a9e514c964948b49dd9f5c1d2a697ab6f7c565e76664c2e874cd8c62
 
 - id: S003-FR-006

@@ -55,6 +55,7 @@ from pydantic import ValidationError
 from benchhand_core.flow.expected import storage_subject
 from benchhand_core.record import contracts, documents
 from benchhand_core.record.errors import (
+    RECORD_VERSION,
     SOURCE_VERSIONS,
     RecordError,
     RecordMissingError,
@@ -694,7 +695,8 @@ def _snapshot_document(snapshot: _Snapshot, rel: str, contract: str, model: type
 def _refuse_prototype_snapshot(product_text: str, *, strict: bool = False) -> None:
     """SnapshotUpgradeError, with the `evidence.prototype_sealed` gap, when the snapshot's product.yaml says the
     snapshot was built at a record version the prototype wrote (`SOURCE_VERSIONS`). A text that doesn't parse
-    passes (the read of product.yaml names it), or with `strict` raises its FormatError."""
+    passes (the read of product.yaml names it), or with `strict` raises its FormatError; so does `strict` for a
+    document without a recognised integer record_version (a source version or the current one)."""
     try:
         found = parse_yaml(product_text)
     except FormatError:
@@ -703,6 +705,8 @@ def _refuse_prototype_snapshot(product_text: str, *, strict: bool = False) -> No
         return
     version = found.get("record_version") if isinstance(found, dict) else None
     if isinstance(version, bool) or version not in SOURCE_VERSIONS:
+        if strict and (isinstance(version, bool) or version != RECORD_VERSION):
+            raise FormatError("product.yaml has no recognised integer record_version")
         return
     gap = Finding.model_validate(
         {

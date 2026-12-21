@@ -306,6 +306,34 @@ def test_a_v2_snapshot_under_the_sealed_root_forms_no_digest_at_either_level(lam
     assert "evidence.staleness_not_computed" in codes(result)
 
 
+def _product_without_a_version(root: Path) -> None:
+    """The sealed product.yaml of v1 without its record_version (valid YAML), the manifest listing its new hash."""
+    product = root / SEALED_VERSION / "record/product.yaml"
+    text = product.read_text(encoding="utf-8")
+    assert text.count("record_version: 3\n") == 1
+    product.write_text(text.replace("record_version: 3\n", ""), encoding="utf-8")
+    manifest = root / SEALED_VERSION / "manifest.json"
+    fields = json.loads(manifest.read_text(encoding="utf-8"))
+    fields["files"]["record/product.yaml"] = sha256(product)
+    manifest.write_text(json.dumps(fields, indent=1, sort_keys=True), encoding="utf-8")
+
+
+def test_a_listed_product_with_no_record_version_forms_no_digest_at_either_level(lamp_arm: Path) -> None:
+    """A hash-matching product.yaml that parses but names no record_version can't be classified, so it isn't taken
+    for a non-prototype snapshot: no digest forms and the assessment names it (`evidence.snapshot_unreadable`)."""
+    build(lamp_arm)
+    _product_without_a_version(lamp_arm)
+
+    refused = version_digest(lamp_arm, load_record(lamp_arm), "v1")
+
+    assert (refused.digest, refused.refusal) == (None, DigestRefusal.UNFORMED)
+    result = dumped(lamp_arm)
+    assert result["acceptance"]["status"] == "refused"
+    assert "evidence_sha256" not in result["acceptance"]
+    [gap] = [f for f in result["findings"] if f["code"] == "evidence.snapshot_unreadable"]
+    assert gap["path"] == f"{SEALED_VERSION}/record/product.yaml"
+
+
 def _padded_product_of(root: Path, *, record_version: int, comment_bytes: int) -> None:
     """The sealed product.yaml of v1 at `record_version`, padded with YAML comments to past `comment_bytes`, the
     manifest listing its new hash."""

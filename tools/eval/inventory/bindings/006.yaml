@@ -349,7 +349,6 @@
 - id: S006-US7-AS1
   kind: simple
   surface: mcp
-  test: packages/benchhand-core/tests/record/evidence/test_evidence_upgrade.py::test_a_v2_snapshot_is_refused_as_prototype_sealed_and_its_bytes_are_untouched
   expected:
     given: a sealed assembly written before `retained_by` existed,
       with a `place` step and no `retained_by`, in a snapshot sealed

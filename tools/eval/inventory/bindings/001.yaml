@@ -1392,8 +1392,20 @@
   bound_sha256: 5364387cfeb89d503e68ac8193006ef9a6736e28457ae904e3fe78a0ad217ce3
 
 - id: S001-FR-067
-  kind: cited
-  test: packages/benchhand-core/tests/flow/test_loader.py::test_the_hybrid_profile_loads_clean_on_the_stand_in
+  kind: simple
+  surface: mcp
+  expected:
+    requirement: Each phase of the profile MUST name its read-only view
+      and the record data the view reads. The engine MUST give each
+      view's data from one server-side assessment, so the page and the
+      agent read the same blockers, and the page MUST ask nothing.
+      The issue view holds the version's validated packets, at most
+      the packet bound (default 200; a version with more refuses the
+      view and names the bound). A packet at the prototype's
+      record_version is no longer upgraded in memory; the reader
+      refuses it as `packet.unupgradable`, so it is never in the view,
+      and a snapshot the prototype sealed is refused with
+      `evidence.prototype_sealed`.
   bound_sha256: 6a8d290ad9d73799e401cf016410a32bf8d37c2c36b756afb5c50eaae646ec99
 
 - id: S001-FR-068
