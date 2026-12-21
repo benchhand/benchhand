@@ -1,0 +1,72 @@
+# Managed CI: do not edit job logic here. Change parameters, or the shared workflows in srobroek/ci-workflows.
+#
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment; those lines exceed 80 columns.
+# yamllint disable rule:line-length
+name: bench
+# CodSpeed benchmarks (docs/testing.md, `benchmarks/`): the pure-Python hot paths, measured by instruction count in
+# CodSpeed's simulation mode, on x64 and arm64. Report-only: the "CodSpeed Performance Analysis" check and the PR
+# comment come from the CodSpeed app, and nothing here is a required check. Never on `merge_group`: the CodSpeed runner
+# rejects that event (CodSpeedHQ/action#126), and a required check that never reports would stall the queue.
+#
+# Interim: this is a local job until ci-workflows ships its CodSpeed workflow (a block for it is in progress), and
+# then this file shrinks to a call of it (bead grp-tmu.30.1). The repository is public, so the upload is
+# tokenless: no secret and no `id-token` grant, which a fork's pull request could not get anyway.
+#
+# `push` to `main` records the baseline a pull request compares against. `workflow_dispatch` also starts CodSpeed's
+# backtest of older commits. A release candidate calls this workflow (`workflow_call`) from its gate.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+  workflow_call:
+
+concurrency:
+  group: bench-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions: {}
+
+jobs:
+  codspeed:
+    name: codspeed (${{ matrix.arch }})
+    # `ubuntu-24.04`, not `ubuntu-latest`, so both architectures use the same CodSpeed valgrind build. The arm64
+    # runner is free on a public repository. Routing is best-effort: CodSpeed flags a base and a head that ran on
+    # different hardware.
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      # actions/setup-python, not a uv-installed Python: CodSpeed's tracing needs the runner's own interpreter.
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version-file: .python-version
+      - name: The benchmark dependencies
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        run: uv sync --all-packages --locked --group bench
+      - name: Benchmarks in CodSpeed's simulation mode
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
+        env:
+          UV_PYTHON_DOWNLOADS: never
+        with:
+          mode: simulation
+          run: just codspeed
