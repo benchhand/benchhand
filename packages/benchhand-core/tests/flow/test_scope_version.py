@@ -15,6 +15,7 @@ cited file, so it proves none, and the refusal says a new version is needed.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 from dataclasses import replace
@@ -23,11 +24,12 @@ from pathlib import Path
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.flow.approval_scope import item_scope
+from benchhand_core.flow.approval_scope import item_scope, side_scope
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.snapshot import Sealed, mismatched_paths, read_sealed
 from benchhand_core.flow.transition import FlowResult, transition
-from benchhand_core.record.evidence.built import FileState
+from benchhand_core.record.evidence.reader import file_state
+from benchhand_core.record.impact.sides import current_side
 from benchhand_core.record.store import load_record
 from record.evidence.conftest import build_legacy, host_seal, seal
 from record.selection.test_confirm import confirm, publish
@@ -57,6 +59,9 @@ MODEL = "design/parts/LMP-0010/model.py"
 MANIFEST = ".benchhand/sealed/versions/v1/manifest.json"
 DECISIONS = "design/decisions"
 PRODUCT_YAML = "design/product.yaml"
+GUIDELINE = "design/manufacturing/guidelines/fdm.project.coupon.yaml"
+COUPON = "design/parts/LMP-0010/sources/coupon.txt"
+SHIPPED = Path(__file__).parents[4] / "reference/skills/cad-record/assets/manufacturing/guidelines"
 README = "design/manufacturing/guidelines/README.md"
 LEGACY_V1 = "hw/versions/v1"
 
@@ -278,18 +283,62 @@ def test_a_prototype_version_that_holds_no_copy_of_a_cited_file_is_refused_until
     assert _project(lamp_arm) == before
 
 
-def test_a_cited_file_is_judged_by_the_bytes_the_scope_fingerprinted(lamp_arm: Path) -> None:
-    """The scope read the insert source with other bytes than the ones on disk now, which v1 holds, as an editor
-    that saved and then restored the file between the two reads leaves it: the comparison takes the scope's."""
+def test_a_cited_file_is_judged_by_the_bytes_the_scope_read(lamp_arm: Path) -> None:
+    """The scope reads the insert source, then an editor changes it before the comparison: the comparison takes the
+    bytes `side_scope` kept, which v1 holds, not the file as it reads on disk now."""
     _at(lamp_arm, "intent")
     host_seal(lamp_arm, {})
     record = load_record(lamp_arm)
     sealed = read_sealed(lamp_arm, record, "v1")
     assert isinstance(sealed, Sealed)
-    scope = item_scope(lamp_arm, record)
-    assert mismatched_paths(lamp_arm, sealed, record, scope) == ()
-    read = replace(scope, files={**scope.files, INSERT: FileState(sha256="0" * 64)})
+    side = current_side(lamp_arm, record)
+    (lamp_arm / INSERT).write_text(
+        "The insert requirement, edited after the scope read it.\n", encoding="utf-8"
+    )
+    assert file_state(lamp_arm, INSERT).sha256 != sealed.files[INSERT]
 
-    assert [(found.path, found.reseal) for found in mismatched_paths(lamp_arm, sealed, record, read)] == [
-        (INSERT, False)
+    scope = side_scope(record, side)
+
+    assert scope.files[INSERT].sha256 == sealed.files[INSERT]
+    assert mismatched_paths(lamp_arm, sealed, record, scope) == ()
+    assert [
+        found.path for found in mismatched_paths(lamp_arm, sealed, record, item_scope(lamp_arm, record))
+    ] == [INSERT]
+
+
+def test_a_sealed_guideline_deleted_and_its_cited_source_edited_names_both_paths(
+    lamp_arm: Path, intent_flow: LoadedFlow
+) -> None:
+    """v1 seals a project guideline whose limit cites a source file. The guideline is deleted and the source edited:
+    the current record cites neither, so the refusal takes the source from the guideline v1's snapshot holds."""
+    _at(lamp_arm, "intent")
+    source = lamp_arm / COUPON
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_text("coupon run 1\n", encoding="utf-8")
+    guideline = yaml.safe_load((SHIPPED / "fdm.nozzle.d0_4.yaml").read_text(encoding="utf-8"))
+    guideline["id"] = "fdm.project.coupon"
+    guideline.pop("extends", None)
+    citation = {"kind": "test", "reference": "coupon", "artifact": COUPON.removeprefix("design/")}
+    guideline["limits"][0]["citations"] = [
+        {**citation, "sha256": hashlib.sha256(source.read_bytes()).hexdigest()}
     ]
+    (lamp_arm / GUIDELINE).parent.mkdir(parents=True, exist_ok=True)
+    (lamp_arm / GUIDELINE).write_text(yaml.safe_dump(guideline, sort_keys=False), encoding="utf-8")
+    host_seal(lamp_arm, {})
+    assert {
+        f"record/{GUIDELINE.removeprefix('design/')}",
+        f"record/{COUPON.removeprefix('design/')}",
+    } <= _sealed_files(lamp_arm).keys()
+    (lamp_arm / GUIDELINE).unlink()
+    source.write_text("coupon run 2\n", encoding="utf-8")
+    before = _project(lamp_arm)
+
+    result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
+
+    assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
+    assert _refusal(result) == [
+        ("approval.scope_version_mismatch", DECISIONS),
+        ("approval.scope_version_mismatch", GUIDELINE),
+        ("approval.scope_version_mismatch", COUPON),
+    ]
+    assert _project(lamp_arm) == before
