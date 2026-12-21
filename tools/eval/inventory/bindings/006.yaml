@@ -979,7 +979,7 @@
 - id: S006-FR-055
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_budget.py
-  bound_sha256: 84a4e1b5ab9d2d70810320f8c872ed872a4be0681b8f1a3f7d0b450622b48058
+  bound_sha256: 87cafdae0fcd12761e4d92c9ea04337cd90444c04ec6fbede615926355f0ab30
 
 - id: S006-FR-056
   kind: simple

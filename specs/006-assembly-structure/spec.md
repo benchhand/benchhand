@@ -643,8 +643,10 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a
   record past this bound:
   - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting;
-  - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most
-    10,000 in total;
+  - occurrences: at most 5,000;
+  - subassemblies: at most 1,000;
+  - steps: at most 2,000;
+  - `retained_by` ids: at most 10,000 in total;
   - the order walk's per-step build states: at most 1,000,000 occurrence and closure references in total
     (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state
     with the step before it, so only a step after a change adds one. The walk stops before it makes the state that
@@ -781,10 +783,10 @@ Other specs own these, and this spec depends on them:
   FR-042, FR-041's product, `[Context]` and `[Tooling]`, FR-047's part body, `[Made]`, `[Purchased]`, `[Context]`
   and `[Tooling]`, and FR-045, FR-046 and FR-052 for the definitions, occurrences and groups they hold. It writes
   no other content of FR-041 to FR-047. The owner of each adds it to the request with a minor protocol version when
-  its producer lands: `[Joints]` and `[Poses]` (motion analysis); `[Envelopes]` and `[Findings]` with FR-043's
-  naming (checks, list item 31); `[Construction]` (no owner yet); FR-044's saved views and FR-047's section
-  views (renders and drawings, list item 35); and FR-052's stable ids of those items. The kernel also refuses a
-  record past FR-055's budget before any provider dispatch.
+  its producer lands. Motion analysis owns `[Joints]` and `[Poses]`. Checks (list item 31) own `[Envelopes]` and
+  `[Findings]` with FR-043's naming. `[Construction]` has no owner yet. Renders and drawings (list item 35) own
+  FR-044's saved views and FR-047's section views. The owner of each item also adds FR-052's stable ids of that
+  item. The kernel also refuses a record past FR-055's budget before any provider dispatch.
 - **Viewer (list item 39).** It filters by the categories of FR-051 and isolates one part by the identity of
   FR-052, from a part selector or a tab. It applies the hidden defaults itself, and opens a failing check with
   its `[Findings]` item, envelope, and joint or pose (FR-043). Its filter UI is its own.

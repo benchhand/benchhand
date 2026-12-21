@@ -11224,8 +11224,8 @@
         "file": "specs/006-assembly-structure/spec.md",
         "line": 643,
         "ref": "FR-055",
-        "text_sha256": "84a4e1b5ab9d2d70810320f8c872ed872a4be0681b8f1a3f7d0b450622b48058",
-        "text": "**FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a record past this bound: - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting; - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most 10,000 in total; - the order walk's per-step build states: at most 1,000,000 occurrence and closure references in total (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state with the step before it, so only a step after a change adds one. The walk stops before it makes the state that would pass the bound, and validate gives one `assembly.too_large` error that names the bound, with no order findings (CWE-400). The caps on occurrences and steps alone still let a walk hold millions. These are fixed bounds (ADR-0026; security cut S22 retired the settings `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`, and kept the numbers as constants). The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result. A build or export MUST run the same check before it dispatches anything to a provider, so a refused record reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.",
+        "text_sha256": "87cafdae0fcd12761e4d92c9ea04337cd90444c04ec6fbede615926355f0ab30",
+        "text": "**FR-055**: Validate and the resolver MUST refuse, with `assembly.too_large` naming the limit and the count, a record past this bound: - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting; - occurrences: at most 5,000; - subassemblies: at most 1,000; - steps: at most 2,000; - `retained_by` ids: at most 10,000 in total; - the order walk's per-step build states: at most 1,000,000 occurrence and closure references in total (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state with the step before it, so only a step after a change adds one. The walk stops before it makes the state that would pass the bound, and validate gives one `assembly.too_large` error that names the bound, with no order findings (CWE-400). The caps on occurrences and steps alone still let a walk hold millions. These are fixed bounds (ADR-0026; security cut S22 retired the settings `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and `assembly.max_retained_by_ids`, and kept the numbers as constants). The counts and the nesting MUST be counted before the inventory, the tree paths or the build state are built, and the nesting walk MUST be iterative. After the refusal no resolved occurrence, tree path, order report or evidence row is given, so no reader acts on a partial result. A build or export MUST run the same check before it dispatches anything to a provider, so a refused record reaches no kernel (Phase 4, the Build kernel, spec 29). (Source: security S2; analyze check S2.) The depth is a default, held in spec 009's limit registry with its ceiling, the non-tunable maximum. The user's file and `--limit` may raise the value up to its ceiling, and a project's file may lower it (009 FR-071, FR-072, FR-074; ADR-0024). Research R21 lists the entry.",
         "spec": "006"
       },
       "report_only": false
@@ -11235,7 +11235,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 662,
+        "line": 664,
         "ref": "FR-056",
         "text_sha256": "b3def6ff8d701dcaa49e1973434d06b5eadb00ca2a1c22ee87b92af3429ad0b2",
         "text": "**FR-056**: The build guide, the assembly sheets, the viewer and the CAD labels (Phase 4, specs 29, 37 and 39) MUST treat `instructions`, titles, labels and finding text as plain text, encoded for each output, and source references as data, never as markup or commands. Shared logs and public manifests MUST NOT copy raw instructions, credential-bearing source references or host paths. They reuse spec 011's logging and finding boundaries and add none of their own. (Source: security S3.)",
@@ -11248,7 +11248,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 667,
+        "line": 669,
         "ref": "FR-057",
         "text_sha256": "1ff674c60b14dadfdc035def361bff830fc9e480b05c2e140ba5f9031c342414",
         "text": "**FR-057**: Each case ported from a prototype PR MUST cite its merge revision: #333 at `2ef059f8`, #334 at `95999a32` and #337 at `2e840b64`. Only reviewed case data MAY be copied, after a licence and privacy check. The tests MUST run on local fixtures, and no test fetches or runs prototype code. The phase document MUST hold a case-to-test inventory, keyed by the pin and these revisions, that names the test for every oracle case or its named equivalent. (Source: security S5; ADR-0015.)",
@@ -11261,7 +11261,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 672,
+        "line": 674,
         "ref": "FR-058",
         "text_sha256": "84db37adff43f875d2899e98f20e8ed33d697c6d1dda639701ed3ab4f9d2c057",
         "text": "**FR-058**: The validator states `assembly.joint_tree` (error) when a part is the child of more than one joint, or when joints form a parent/child cycle. The finding names the joint by id and points at the second parent joint, or the first joint of the cycle in record order. It quotes no other record value, and the inventory is not refused. The validator gives no `assembly.joint_tree` finding at all when the inventory is refused or a joint has an end that resolves to no occurrence (that end is `assembly.joint_reference`). It gives no cycle finding when a joint is its own parent and child (also `assembly.joint_reference`) or when a part has a second parent joint: the duplicate-parent finding is given and the cycle check doesn't run. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)",
@@ -11274,7 +11274,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 679,
+        "line": 681,
         "ref": "FR-059",
         "text_sha256": "6d3636fd9c78992db18b5ceabddaae8ed028095d8e26194f9ed02e2faeac230d",
         "text": "**FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`, `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-iabc.)",
@@ -11287,7 +11287,7 @@
       "source": {
         "kind": "fr",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 685,
+        "line": 687,
         "ref": "FR-060",
         "text_sha256": "321c8558a1482373cd8ba7e7e1cd4c3d07e40ecc2d58f4633dfb2ef70e1c1d87",
         "text": "**FR-060**: A ledger entry that names an obligation the record doesn't expect credits nothing. The assessment states `evidence.unexpected_obligation` (warning) on the entry, pointing at its `obligation`, with the entry's id as subject and a fixed message that quotes no record value. The entry's own result is `unknown`, so it can't stand as replacement evidence, and it doesn't count toward its requirement. (Source: the lead's ruling of 2026-12-04 on the review of PR #191; bead bhn-mol-592.2.)",
@@ -11300,7 +11300,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 720,
+        "line": 722,
         "ref": "SC-001",
         "text_sha256": "2ae0ff5e5261c4b6ae3e72acb050d3fa5aa18a242a1e73fd08adf7aa6e4a9160",
         "text": "**SC-001**: Every case of the pin's `test_assembly_operations.py` passes in its port, which lands unchanged before the new kinds, except `JointTests`, whose cases pass in the existing `evidence/joints.py` tests that the case inventory names as their equivalents. Every case of #333, #334 and #337 that the inventory lists passes (FR-057).",
@@ -11313,7 +11313,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 724,
+        "line": 726,
         "ref": "SC-002",
         "text_sha256": "c00bb8bb165c548f065794fd54dd49c5e7f049dfe093e02ab73432119cb69635",
         "text": "**SC-002**: On the synthetic assembly of User Story 3, the product file holds 0 context or tooling occurrences and every product and kit occurrence. The scene file holds 100% of the occurrences.",
@@ -11326,7 +11326,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 726,
+        "line": 728,
         "ref": "SC-003",
         "text_sha256": "a9ff42fdd790c41047405d54522223c2d1413e6200d7e9da4f356b84ec1a7d00",
         "text": "**SC-003**: Every group node in the product file has no part number, and the BOM has no line for any group node.",
@@ -11339,7 +11339,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 728,
+        "line": 730,
         "ref": "SC-004",
         "text_sha256": "78af05b2d791f6318d2319ad2a8a956db149ed753e4a42f26161fe3210e2d01f",
         "text": "**SC-004**: FreeCAD import of each file shows each hidden-by-default item that the file holds hidden, each visible item that it holds visible, and no item that FR-035 leaves out of it.",
@@ -11352,7 +11352,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 730,
+        "line": 732,
         "ref": "SC-005",
         "text_sha256": "b1c591a599180d5a194b8d6152b88333a10650e2d258973d003728c69990ed94",
         "text": "**SC-005**: A single-part export and an assembly export use the same group names, and each group of the single part is one that FR-047 lists.",
@@ -11365,7 +11365,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 732,
+        "line": 734,
         "ref": "SC-006",
         "text_sha256": "1db8419781a60b9ac126362ae253f41d4a5a9be8294336bb9cf240dbb18442c5",
         "text": "**SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with 0 assembly errors after the documented hand edits, which include the conversions and refusals FR-031 lists. The original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still reads.",
@@ -11378,7 +11378,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 736,
+        "line": 738,
         "ref": "SC-007",
         "text_sha256": "30096ab55454451f776c7e46ddc2d227bf1e45378e93c7aeabb469b4261e2e16",
         "text": "**SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's contract changes, and no major bump.",
@@ -11391,7 +11391,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 738,
+        "line": 740,
         "ref": "SC-008",
         "text_sha256": "cf584f0954fbd728cc96fa357d364509a43dd25e7baf21dec833ca0c8cf0050d",
         "text": "**SC-008**: `just check` passes, with the ruff complexity limits unchanged.",
@@ -11404,7 +11404,7 @@
       "source": {
         "kind": "sc",
         "file": "specs/006-assembly-structure/spec.md",
-        "line": 739,
+        "line": 741,
         "ref": "SC-009",
         "text_sha256": "ad83abe9510041e72a97eb089fd60fa5f860f97f8ff6d650e19c4599a9509423",
         "text": "**SC-009**: On the synthetic assembly of User Story 3, each occurrence maps to exactly one filter category, and two builds of the unchanged record give the same identity to 100% of the definitions, occurrences and scene items.",
