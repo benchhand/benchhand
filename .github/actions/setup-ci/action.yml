@@ -8,12 +8,18 @@
 # does not install D2.
 name: CI toolchain
 description: >-
-  Install uv and just, and optionally pnpm with Node and the mise-pinned tools.
+  Install uv and just, and optionally Go, pnpm with Node and the mise-pinned tools.
 inputs:
   node:
     description: >-
       `true` installs pnpm and Node, with one pnpm store cached for both
       lockfiles.
+    required: false
+    default: "false"
+  go:
+    description: >-
+      `true` installs the Go toolchain of tools/celcheck/go.mod, with the module and build caches restored and saved
+      on go.sum. Go is not a `mise-tools` entry here: two installs would put two toolchains on the PATH.
     required: false
     default: "false"
   mise-tools:
@@ -47,6 +53,12 @@ runs:
         cache-dependency-path: |
           ui/pnpm-lock.yaml
           contracts/pnpm-lock.yaml
+    - if: inputs.go == 'true'
+      uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version-file: tools/celcheck/go.mod
+        cache: true
+        cache-dependency-path: tools/celcheck/go.sum
     - if: inputs.mise-tools != ''
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       env:

@@ -274,7 +274,8 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf vale go golangci-lint
+          go: "true"
+          mise-tools: d2 buf vale golangci-lint
       - run: uv sync --all-packages --locked
       - name: Prototype at release.toml's reference_commit (ADR-0015)
         run: |
@@ -537,7 +538,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup-ci
         with:
-          mise-tools: go
+          go: "true"
       - run: uv sync --all-packages --locked
       - name: The fuzz targets, serially; every example on a heavy-tier run, the fixed cases otherwise
         env:
@@ -581,7 +582,8 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf go vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint
+          go: "true"
+          mise-tools: d2 buf vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
