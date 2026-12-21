@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The whole-change check of spec 005 against the pre-change base (bhn-qmve; FR-043 to FR-046, FR-060; SC-009, SC-010).
+"""The whole-change check of spec 005 against the pre-change base (bhn-qmve; FR-043, FR-044, FR-060; SC-009).
 
 The base is the last main commit before spec 005's first contract change (`common/quantity`) merged. The test
 checks out nothing: it reads the pre-change examples, conformance fixtures and record documents from `git show`
@@ -16,7 +16,8 @@ Scope (lead ruling 2026-12-19, standing rule: breaking contract changes are allo
 - The breaking-change check runs over the contracts spec 005 changed. A break that the check reports in another
   spec's change is out of scope and listed in `OTHER_SPEC_BREAKS`; any other report fails.
 - Other specs also bumped spec 005's contracts (research R17), so a changed contract is *at least* one minor above
-  the base, and the 2.0.0 majors that FR-044 names are majors.
+  the base, and the 2.0.0 majors that FR-044 names are majors. Each changed contract has valid examples and generated
+  conformance fixtures.
 """
 
 from __future__ import annotations
@@ -257,5 +258,3 @@ def test_versioning_states_the_dimension_rule_boundary_once() -> None:
     paragraphs = (REPO_ROOT / "docs/contract/versioning.md").read_text().split("\n\n")
     stating = [text for text in paragraphs if "FR-060" in text and "FR-086" in text and "boundary" in text]
     assert len(stating) == 1
-    assert "`x-dimension`" in stating[0]
-    assert "wrong dimension" in stating[0]

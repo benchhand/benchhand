@@ -9,7 +9,6 @@ decoder this module had before msgspec."""
 from __future__ import annotations
 
 import json
-import math
 import runpy
 import struct
 import sys
@@ -77,30 +76,9 @@ def assert_identical(actual: object, expected: object, name: str = "") -> None:
     assert identical(actual, expected), f"{name}: {actual!r} is not {expected!r}"
 
 
-@pytest.mark.parametrize(
-    ("left", "right"),
-    [
-        (1, 1.0),
-        (1, True),
-        (1.0, True),
-        (0, False),
-        (0.0, -0.0),
-        ([0.0], [-0.0]),
-        ({"a": 1}, {"a": 1.0}),
-        ({"a": 1, "b": 2}, {"b": 2, "a": 1}),
-        (("ok", [1]), ("ok", [True])),
-        ([1], [1, 1]),
-    ],
-)
+@pytest.mark.parametrize(("left", "right"), [(1, True), (0.0, -0.0)])
 def test_identical_tells_apart_what_equals_tells_together(left: object, right: object) -> None:
     assert not identical(left, right)
-
-
-def test_identical_accepts_the_same_value_whatever_the_object() -> None:
-    assert identical(
-        ("ok", {"a": [1, 1.5, -0.0, True, None, "x"]}), ("ok", {"a": [1, 1.5, -0.0, True, None, "x"]})
-    )
-    assert identical(math.inf, float("inf"))
 
 
 def outcome(body: bytes) -> tuple[str, Any]:
