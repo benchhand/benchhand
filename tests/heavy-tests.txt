@@ -503,12 +503,10 @@ packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_print_in_
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_safety_critical_light_critique_and_fea_without_critique_sit_at_two_locations  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_safety_critical_service_class_conflicts_with_an_off_answer  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_safety_critical_service_class_conflicts_with_every_off_and_light_answer  # 1.6 s slowest of 1 case
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_secret_in_a_requirement_the_check_names_appears_in_no_finding  # 1.7 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_stack_up_case_shares_the_folder_but_is_not_an_fea_case  # 1.1 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_a_stack_up_case_with_a_contributor_list_empty_or_not_is_no_fea_case  # 1.1 s slowest of 3 cases
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_an_off_answer_under_both_safety_and_regulated_rigor_gives_one_conflict_naming_both  # 1.5 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_each_fea_key_beside_an_empty_contributor_list_conflicts  # 1.1 s slowest of 12 cases
-packages/benchhand-core/tests/record/profile/test_conflicts.py::test_entries_that_are_no_case_folder_with_a_case_id_conflict_once_at_the_case_folder  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_conflicts_with_a_requirement_that_fea_verifies  # 1.6 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_conflicts_with_an_authored_fea_case  # 1.3 s slowest of 1 case
 packages/benchhand-core/tests/record/profile/test_conflicts.py::test_fea_off_conflicts_with_each_fea_case_and_requirement_at_its_own_location  # 1.4 s slowest of 1 case
