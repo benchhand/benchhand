@@ -167,6 +167,7 @@ extraPaths = [
   "tools/cel_spec",
   "tools/eval",
   "tools/pins",
+  "tools/pytest_env",
   "tools/kernel_env",
 ]
 

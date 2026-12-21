@@ -47,7 +47,7 @@ permissions:
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check) runs beside them, in the fast stage. A pull request gets an answer fast and
-# leaves the slower jobs to the queue (bead bhn-3ea2p): three shards without the `heavy` tests, the fuzz corpus replay only, and
+# leaves the slower jobs to the queue (bead bhn-3ea2p): three shards without the `heavy` tests (six when the pull request has the heavy tier), the fuzz corpus replay only, and
 # no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels`
 # before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and the `tests` job judges
@@ -188,7 +188,7 @@ jobs:
             echo 'stages={"lint":"fast","wheels":"fast","shards":"fast","tests":"slow","fuzz":"slow","provider-conformance":"slow"}'
           } >> "$GITHUB_OUTPUT"
 
-  # The tests, side by side: six shards, with line coverage on a heavy-tier run and without it otherwise.
+  # The tests, side by side: the shards, with line coverage on a heavy-tier run and without it otherwise.
   # Stays local: the shards need
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
