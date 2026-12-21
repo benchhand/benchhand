@@ -9,7 +9,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
 )
 
 // Refusal is a manifest or environment the tool refuses, with one finding per refusal found at the step that

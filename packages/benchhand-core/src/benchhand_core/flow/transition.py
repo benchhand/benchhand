@@ -1847,9 +1847,14 @@ def _fresh(
 def _asked(call: TransitionState, result: FlowResult) -> FlowResult:
     """`result` with the owner's question for each finding of the call's version that goes to chat, the ones its
     `_load` derived, after its own next actions and each with no gate and its version (`with_escalations`; FR-040,
-    FR-070): a refusal and a write alike. An error, or a call whose record didn't read, lists none."""
+    FR-070): a refusal and a write alike. After its findings it shows, as information, the engine's notice of each
+    row out of scope on that version, or on every version the call read when it names none (`_scope_notices`;
+    FR-020, FR-021). An error, or a call whose record didn't read, lists none."""
     if result.status is EnvelopeStatus.error or call.context is None:
         return result
+    noticed = _scope_notices(call.context, _requested(call))
+    if noticed:
+        result = dataclasses.replace(result, findings=(*result.findings, *noticed))
     given = zip(result.next_actions, result.origins, result.bindings, strict=True)
     own = tuple(GateAction(action, gate, version) for action, gate, version in given)
     actions = with_escalations(own, call.context, _requested(call))
@@ -1861,6 +1866,13 @@ def _asked(call: TransitionState, result: FlowResult) -> FlowResult:
         origins=tuple(found.gate for found in actions),
         bindings=tuple(found.version for found in actions),
     )
+
+
+def _scope_notices(context: GateContext, version: str | None) -> tuple[Finding, ...]:
+    """The engine's information notices of the rows out of scope on `version`, or on every version `context` read
+    when it names none, in the order the call read them (`GateContext.scoped`)."""
+    labels = list(context.scoped) if version is None else [version]
+    return tuple(notice for label in labels for notice in context.scoped.get(label, ()))
 
 
 def _file_failure(failure: FlowFileError | RecordTooLargeError) -> FlowResult:
