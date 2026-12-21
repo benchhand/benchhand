@@ -429,7 +429,7 @@ def _staged(layout: ProjectLayout, folder: Path, listed_sha256: str) -> _StagedM
     raw = _read(folder / MANIFEST, MANIFEST_CAP)
     if raw is None or hashlib.sha256(raw).hexdigest() != listed_sha256:
         return None
-    if verify_bundle_strict(layout, _relative(layout, folder)):
+    if verify_bundle_strict(layout, _relative(layout, folder), listed_sha256):
         return None
     manifest = parse_manifest(raw)
     return _StagedManifest(raw, json.loads(raw), manifest) if manifest is not None else None
@@ -447,7 +447,9 @@ def _staged_texts(folder: Path, staged: _StagedManifest) -> dict[str, bytes] | N
 def _same_bytes(layout: ProjectLayout, entry: CarriedEntry, expected: bytes) -> bool:
     """Whether the bundle at `entry.sealed_path` holds `expected` as its manifest, and its files match it."""
     raw = _read(layout.root / entry.sealed_path / MANIFEST, MANIFEST_CAP)
-    return raw == expected and not verify_bundle_strict(layout, entry.sealed_path)
+    if raw != expected:
+        return False
+    return not verify_bundle_strict(layout, entry.sealed_path, hashlib.sha256(expected).hexdigest())
 
 
 def _conflict(path: str, message: str, action: str) -> RecoveryRefusedError:
@@ -498,7 +500,7 @@ def _judge_committed(
             f"{version}/{MANIFEST} has {published or 'no readable bytes'}, so nothing was changed.",
             f"Find out which seal published {version}, then remove the intent of staged build {item.job_id} by hand.",
         )
-    if findings := verify_bundle_strict(layout, version, choice):
+    if findings := verify_bundle_strict(layout, version, item.intent.manifest_sha256, choice):
         raise RecoveryRefusedError(*findings)
     assert raw is not None  # its sha256 is the intent's version digest
     return raw, tuple(_plan_listed(layout, item, check) for check in item.intent.carried)
@@ -524,7 +526,8 @@ def _stands(layout: ProjectLayout, claim: LabelClaim, choice: SealedBinaries | N
     found = _version_manifest(layout, claim.version)
     if found is None or hashlib.sha256(found[0]).hexdigest() != claim.manifest_sha256:
         return False
-    return not verify_bundle_strict(layout, _relative(layout, layout.sealed_version(claim.version)), choice)
+    folder = _relative(layout, layout.sealed_version(claim.version))
+    return not verify_bundle_strict(layout, folder, claim.manifest_sha256, choice)
 
 
 def _orphans(
@@ -562,10 +565,10 @@ def _unclaimed(
         manifest = _version_manifest(layout, label)
         if manifest is None or manifest[1].version != label or manifest[1].build_digest is None:
             continue
-        if verify_bundle_strict(layout, _relative(layout, layout.sealed_version(label)), choice):
+        raw, digest = manifest[0], hashlib.sha256(manifest[0]).hexdigest()
+        if verify_bundle_strict(layout, _relative(layout, layout.sealed_version(label)), digest, choice):
             continue
-        raw = manifest[0]
-        found.append(_Unclaimed(label, raw, hashlib.sha256(raw).hexdigest(), manifest[1].build_digest))
+        found.append(_Unclaimed(label, raw, digest, manifest[1].build_digest))
     return found
 
 
