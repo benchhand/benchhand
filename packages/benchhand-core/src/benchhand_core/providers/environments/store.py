@@ -52,6 +52,8 @@ CACHE_DIR_NOT_ABSOLUTE_MESSAGE = f"{CACHE_DIR_VARIABLE} must be an absolute path
 """Fixed text: it quotes no value of the variable."""
 _PINNED_READ = os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
 """A pinned file is opened once, never through a link, and a FIFO opens at once instead of waiting for a writer."""
+_NOT_A_FILE = frozenset({errno.ELOOP, errno.EMLINK, errno.EISDIR, errno.ENXIO})
+"""What opening gives for a link (``ELOOP``, ``EMLINK`` on some systems), a folder or a socket."""
 
 Availability = Literal["ready", "prebuilt"]
 
@@ -125,13 +127,13 @@ def _read_root_file(folder: Path, name: str, cap: int) -> bytes:
     resolves the environment it is given, and the file is opened directly, as the provider opens it
     (``benchhand_cad_app_freecad.runtime_report``): never through a link, without waiting for a writer, and needing
     only search permission on the folder, so a folder the provider can open from is one this reads from. A link, a
-    FIFO or a folder is ``NotRegularFileError``, a larger file ``FileOverCapError``. The type and size are those of
+    FIFO, a socket or a folder is ``NotRegularFileError``, a larger file ``FileOverCapError``. The type and size are those of
     the open descriptor, so a file swapped in after the open isn't the one judged."""
     path = folder.resolve() / name
     try:
         fd = os.open(path, _PINNED_READ)
     except OSError as error:
-        if error.errno == errno.ELOOP:  # O_NOFOLLOW met a link
+        if error.errno in _NOT_A_FILE:
             raise NotRegularFileError(f"{name}: not a regular file") from None
         raise
     try:

@@ -1314,14 +1314,15 @@ def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refuse
     lamp_arm: Path,
 ) -> None:
     """P1 (FR-081): a writer is killed after it replaced product.yaml, and product.yaml is then replaced by a link
-    to notes/other.yaml. The recovery resolves the journalled destination once more, finds another file, and
+    to notes/other.yaml, which holds the bytes the writer left in product.yaml, so the byte-conflict check would
+    allow a rollback onto it. The recovery resolves the journalled destination once more, finds another file, and
     refuses with `record.transaction_unrecoverable`: the other file and the link are untouched, and the journal
     stays."""
     writes = changed_pair(lamp_arm)
     interrupted(lamp_arm, writes, PRODUCT)
     (lamp_arm / "notes").mkdir()
     other = lamp_arm / "notes" / "other.yaml"
-    other.write_text("another file\n", encoding="utf-8")
+    other.write_text(writes[PRODUCT], encoding="utf-8")
     (lamp_arm / PRODUCT).unlink()
     (lamp_arm / PRODUCT).symlink_to(Path("..") / "notes" / other.name)
     before = project_files(lamp_arm)
@@ -1331,7 +1332,7 @@ def test_a_recovery_whose_journalled_file_now_resolves_to_another_file_is_refuse
 
     assert caught.value.code == "record.transaction_unrecoverable"
     assert project_files(lamp_arm) == before
-    assert other.read_text(encoding="utf-8") == "another file\n"
+    assert other.read_text(encoding="utf-8") == writes[PRODUCT]
     assert (lamp_arm / PRODUCT).is_symlink()
     assert (lamp_arm / store.TXN_JOURNAL).is_file()
 

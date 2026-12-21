@@ -11,5 +11,9 @@ dev tool, not packaged. Run it as::
 
     PYTHONPATH=tools/storage_run uv run python -m storage_run --record-copy <copy of a record folder>
 
+With `--through-chain` it stops after the setup, calls `version.parts` and `version.seal` through spec 011's registry
+and chain (the seal in the call and as a job), and checks each envelope against its bundled output schema (spec 003
+Phase 3 review gate, bead bhn-mol-9jv.5).
+
 A prototype `hw/` record is refused by the setup unless `--convert-prototype` converts it first.
 """

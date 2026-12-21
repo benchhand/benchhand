@@ -15,6 +15,7 @@ make that happen every time by keeping ``SIGKILL`` from their groups, and kill t
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -29,7 +30,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any, cast
+from typing import IO, Any, cast
 
 import pytest
 from benchhand_cad_app_freecad import job_main, runner
@@ -976,17 +977,17 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
     filesystem, as the removal checks that its folder is gone, doesn't hold ``end_jobs`` past it, and the folder it couldn't confirm
     gone is named as left."""
     probing, release = threading.Event(), threading.Event()
-    lexists = os.path.lexists
+    is_gone = runner._is_gone
     folder = tmp_path / "a"
     folder.mkdir()
 
-    def stalls(path: Any) -> bool:
-        if str(path) == str(folder):
+    def stalls(path: Path) -> bool:
+        if path == folder:
             probing.set()
             release.wait(3)
-        return lexists(path)
+        return is_gone(path)
 
-    monkeypatch.setattr(os.path, "lexists", stalls)
+    monkeypatch.setattr(runner, "_is_gone", stalls)
     jobs = runner._Jobs()
     jobs._running.append(cast(runner._Job, _Killed(folder)))
     began = time.monotonic()
@@ -998,6 +999,31 @@ def test_end_jobs_names_a_folder_whose_existence_check_outlasts_its_deadline(
 
     assert probing.is_set()
     assert took < KIT_EXIT_SECONDS
+    assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
+
+
+@pytest.mark.parametrize(
+    "failure", [PermissionError(errno.EACCES, "denied"), OSError(errno.EIO, "I/O error")]
+)
+def test_end_jobs_names_a_folder_whose_lookup_fails_other_than_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: OSError
+) -> None:
+    """A folder is confirmed gone only when its lookup says not found: one that fails with a permission or I/O error
+    says nothing about the folder, so ``end_jobs`` names it as left."""
+    lstat = os.lstat
+    folder = tmp_path / "a"
+    folder.mkdir()
+
+    def fails(path: Any, *args: Any, **kwargs: Any) -> os.stat_result:
+        if str(path) == str(folder):
+            raise failure
+        return lstat(path, *args, **kwargs)
+
+    monkeypatch.setattr(os, "lstat", fails)
+    jobs = runner._Jobs()
+    jobs._running.append(cast(runner._Job, _Killed(folder)))
+    jobs.end_all()
+
     assert capsys.readouterr().err == f"benchhand-freecad: scratch folders left at exit: {folder}\n"
 
 
@@ -1085,6 +1111,21 @@ def _hook_thread(request_id: int) -> threading.Thread:
     return thread
 
 
+def _close_wire(
+    provider: Provider, in_write: int, stdin: IO[bytes], stdout: IO[bytes], out_read: IO[bytes]
+) -> tuple[bool, bytes]:
+    """Tear down a provider served over pipes, whatever the test did: close the input first, so a serving thread
+    still reading it ends; stop the writer, bounded; close the output's write end, then read what was written and
+    close the read end. Return whether the writer stopped, and the bytes written."""
+    os.close(in_write)
+    stdin.close()
+    writer = provider._writer
+    stopped = writer is None or writer.stop(30)
+    stdout.close()
+    with out_read:
+        return stopped, out_read.read()
+
+
 def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
     jobs_of: Callable[[str], Path],
     scratch_in: Path,
@@ -1099,10 +1140,12 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
     FR-023), and no scratch folder is left."""
     script = jobs_of(PUBLISHES)
     parked, resume = threading.Event(), threading.Event()
+    read: list[Any] = []
     await_result = runner.await_result
 
     def parks_after_read(*args: Any, **kwargs: Any) -> Any:
         found = await_result(*args, **kwargs)
+        read.append(found)
         parked.set()
         assert resume.wait(30), "the hook was never released"
         return found
@@ -1122,7 +1165,8 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
     capabilities = {"hooks": ["cad-app"], "features": []}
     initialize = {"protocolVersion": 1, "host": host, "capabilities": capabilities, "limits": {}}
     in_read, in_write = os.pipe()
-    out_read, out_write = os.pipe()
+    out_read_fd, out_write = os.pipe()
+    out_read = os.fdopen(out_read_fd, "rb")
     stdin, stdout = os.fdopen(in_read, "rb"), os.fdopen(out_write, "wb", buffering=0)
     serving = threading.Thread(target=provider._serve, args=(stdin, stdout), daemon=True)
     serving.start()
@@ -1141,6 +1185,7 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
             ),
         )
         assert parked.wait(30), "the runner never read the job's result"
+        assert [type(each) for each in read] == [ValidResult]
         hook = _hook_thread(2)
         os.write(in_write, _wire({"jsonrpc": "2.0", "method": "exit"}))
         serving.join(30)
@@ -1149,14 +1194,11 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
         resume.set()
         hook.join(30)
         assert not hook.is_alive()
-        assert provider._writer is not None and provider._writer.stop(30)
     finally:
         resume.set()
-        for stream in (stdin, stdout):
-            stream.close()
-        os.close(in_write)
-    with os.fdopen(out_read, "rb") as written:
-        responses = _responses(written.read())
+        stopped, written = _close_wire(provider, in_write, stdin, stdout, out_read)
+    assert stopped, "the provider's writer did not stop"
+    responses = _responses(written)
 
     assert [(each["id"], "result" in each) for each in responses] == [(1, True)]
     assert list(scratch_in.iterdir()) == []

@@ -11,6 +11,7 @@ until the approvals spec), is read from tests/fixtures/cel/slot-expressions.yaml
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -28,7 +29,6 @@ from cel_crosscheck.run import (
     cross_check,
     host_checker,
     problems,
-    scope_names,
     tool_checker,
 )
 
@@ -69,36 +69,14 @@ def _run(celcheck: Path, flows: list[Path], capsys: pytest.CaptureFixture[str]) 
     return code, capsys.readouterr().out
 
 
-# --- the acceptance: the shipped flow, both checkers accept every expression ---------------------------------------------------------------
-
-
-def test_the_cross_check_exits_zero_on_the_shipped_flow(
-    celcheck: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    assert _run(celcheck, [FLOW, SLOTS_FILE], capsys) == (0, "63 expressions, 0 failed\n")
-
-
-def test_the_step_reads_the_shipped_flow_and_no_fixture_flow() -> None:
-    recipe = next(
-        line
-        for line in (REPO_ROOT / "justfile").read_text(encoding="utf-8").splitlines()
-        if line.startswith("cel-crosscheck flows=")
-    )
-    assert recipe == (
-        'cel-crosscheck flows="packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml '
-        'tests/fixtures/cel/slot-expressions.yaml": cel-tool'
-    )
-
-
-def test_both_checkers_accept_every_expression_of_the_shipped_flow_with_its_slots_type(
-    celcheck: Path,
-) -> None:
-    found = cases(FLOW)
-    scopes = {slot: scope for slot, scope in scope_names().items()}
-    outcomes = cross_check(found, tool_checker(celcheck, scopes), host_checker(scopes))
-    assert len(outcomes) == 62
-    assert [outcome.case.pointer for outcome in outcomes if outcome.problems] == []
-    assert {(o.tool, o.host) for o in outcomes} == {(Verdict(True, "bool"), Verdict(True, "bool"))}
+def test_just_check_runs_the_cross_check_on_the_shipped_flow_and_the_slot_file() -> None:
+    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
+    checks = re.search(r'^checks := "(.*)"$', justfile, flags=re.MULTILINE)
+    assert checks is not None
+    assert "cel-crosscheck" in checks[1].split()
+    recipe = re.search(r'^cel-crosscheck flows="([^"]*)"', justfile, flags=re.MULTILINE)
+    assert recipe is not None
+    assert recipe[1].split() == [path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, SLOTS_FILE)]
 
 
 def test_the_cases_cover_each_standalone_slot_that_has_a_scope() -> None:
@@ -131,6 +109,16 @@ def test_it_exits_nonzero_when_both_checkers_refuse_an_expression(
     assert _run(celcheck, [flow], capsys) == (
         1,
         "/void_scope (void_scope): both checkers refuse it\n62 expressions, 1 failed\n",
+    )
+
+
+def test_it_checks_every_file_it_is_given_not_only_the_first(
+    celcheck: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    flow = _flow_with(tmp_path, {"void_scope": "stage.nope > 1"})
+    assert _run(celcheck, [SLOTS_FILE, flow], capsys) == (
+        1,
+        "/void_scope (void_scope): both checkers refuse it\n63 expressions, 1 failed\n",
     )
 
 

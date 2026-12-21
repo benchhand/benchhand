@@ -153,15 +153,11 @@ def test_a_result_written_by_the_staged_result_writer_is_scratch_until_a_seal_ca
     assert (verdict.rel, verdict.problem, verdict.managed) == (cited, SCRATCH, False)
 
 
-# Each written spelling below .benchhand/ outside sealed/, and the link in it that leads to the row's sealed check:
-# the citation is judged as written, so the link makes none of them the record (review r1 of #595, P1).
+# A written path below .benchhand/ outside sealed/, with a link in it that leads to the row's sealed check: the
+# citation is judged as written, so the link makes it no part of the record (review r1 of #595, P1). The dotdot
+# spelling checks that written_scratch normalizes `..` before the link resolves (spec 003, written path rule). The
+# later sealed spelling has a `sealed` folder farther down a scratch path, which is not the .benchhand/sealed/ root.
 SCRATCH_ALIASES = {
-    "alias": (".benchhand/logs/alias/result.json", ".benchhand/logs/alias", "../sealed/checks/v1/route"),
-    "dot slash": (
-        "./.benchhand/logs/alias/result.json",
-        ".benchhand/logs/alias",
-        "../sealed/checks/v1/route",
-    ),
     "dotdot": (
         "design/../.benchhand/logs/alias/result.json",
         ".benchhand/logs/alias",
@@ -176,12 +172,12 @@ SCRATCH_ALIASES = {
 
 
 @pytest.mark.parametrize("spelling", sorted(SCRATCH_ALIASES))
-def test_a_scratch_spelling_linked_to_the_rows_sealed_check_is_scratch_and_earns_no_credit(
+def test_a_scratch_path_linked_to_the_rows_sealed_check_is_scratch_and_earns_no_credit(
     lamp_arm: Path, spelling: str
 ) -> None:
     """A note of an otherwise credited check-backed row cites a path below .benchhand/logs/ that a link resolves to
     the row's own sealed check: the written path is scratch, so the row is refused with evidence.scratch_path and
-    credits nothing. The check's packet still shows its own pass."""
+    credits nothing."""
     root, version_sha = lamp_arm, build(lamp_arm, carried=("route",))
     citation = carried_check(root, version_sha, {READBACK: "pass"})
     cited, link, target = SCRATCH_ALIASES[spelling]

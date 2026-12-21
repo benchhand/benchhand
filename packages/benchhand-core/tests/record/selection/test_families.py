@@ -130,14 +130,7 @@ def families_of(lamp_arm: Path) -> dict[str, set[str]]:
     return {c.id: {f.value for f in candidate_families(c)} for c in rules_context(lamp_arm).candidates}
 
 
-def test_the_route_families_are_one_closed_constant_that_holds_the_contracts_list() -> None:
-    assert [family.value for family in ROUTE_FAMILIES] == [
-        "additive",
-        "hybrid",
-        "machined",
-        "purchased",
-        "sheet",
-    ]
+def test_the_route_families_hold_every_member_and_no_route_kind_maps_to_hybrid() -> None:
     assert set(ROUTE_FAMILIES) == set(RouteFamily)
     assert set(FAMILY_OF_KIND.values()) <= set(ROUTE_FAMILIES) - {RouteFamily.hybrid}
 

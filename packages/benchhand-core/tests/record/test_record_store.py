@@ -179,6 +179,23 @@ def test_a_bom_with_columns_out_of_order_is_unreadable(lamp_arm: Path) -> None:
     assert finding.line == 1
 
 
+def test_a_bom_with_the_prototype_column_names_is_unreadable(lamp_arm: Path) -> None:
+    """The columns bom.csv had before record version 3: specification_ref and specification_rev."""
+    bom_path = lamp_arm / "design/bom.csv"
+    text = bom_path.read_text(encoding="utf-8")
+    assert "specification_reference,specification_revision" in text
+    bom_path.write_text(
+        text.replace(
+            "specification_reference,specification_revision", "specification_ref,specification_rev", 1
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(RecordReadError, match="expected CSV columns in order") as raised:
+        store.load_record(lamp_arm)
+    assert raised.value.path == "design/bom.csv"
+    assert raised.value.line == 1
+
+
 def test_a_yaml_key_given_twice_is_unreadable(lamp_arm: Path) -> None:
     path = lamp_arm / "design/interfaces.yaml"
     path.write_text("interfaces: []\ninterfaces: []\n", encoding="utf-8")

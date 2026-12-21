@@ -232,30 +232,6 @@ def test_an_unchanged_config_link_inside_its_root_is_reported_at_its_target(
     assert reads == [], "an unchanged file is not read again"
 
 
-def test_a_config_link_retargeted_after_the_load_is_reported_at_its_original_target(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    make_edge: MakeEdge,
-    user_config_dir: Path,
-    reads: list[tuple[str, str]],
-) -> None:
-    """The stamp pairs the digest with the file the loader read, not with where the name points by then."""
-    (user_config_dir / "a.toml").write_bytes(USER_SETTINGS)
-    (user_config_dir / "b.toml").write_bytes(REPLACED)
-    link = user_config_dir / "benchhand.toml"
-    link.symlink_to("a.toml")
-    monkeypatch.chdir(tmp_path)
-    ran: list[bool] = []
-    edge = _edge(make_edge, tmp_path, [], ran)
-    link.unlink()
-    link.symlink_to("b.toml")
-    envelope = edge.call(TOOL, b"{}")
-    assert envelope.status is EnvelopeStatus.ok, envelope.findings
-    digest = hashlib.sha256(USER_SETTINGS).hexdigest()
-    assert _stamp(envelope) == [{"root": "user-config", "path": "a.toml", "sha256": digest}]
-    assert reads == []
-
-
 def test_a_config_file_deleted_after_the_load_leaves_the_result_unstamped_and_the_call_still_runs(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,

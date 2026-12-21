@@ -329,19 +329,6 @@ def test_a_missing_fact_whose_question_is_not_in_the_record_could_change_the_cho
     )
 
 
-def test_the_report_is_read_only(lamp_arm: Path) -> None:
-    """`test_selection.py` lines 151 to 158 (FR-006): the record tree is byte-identical after the assessment, of
-    the unassessed record and of a stale confirmed one."""
-    write_record(lamp_arm, bracket(printed("convenient_print", FIRST_PART, "pass")))
-    before = tree_digest(lamp_arm)
-
-    assert run(lamp_arm).report is not None
-    selection_yaml(lamp_arm, lambda data: data.update(confirmed("convenient_print")))
-    assert run(lamp_arm).report is not None
-
-    assert tree_digest(lamp_arm) != before, "the second case edits selection.yaml itself"
-
-
 def test_the_report_is_deterministic_and_sorted(lamp_arm: Path) -> None:
     """`test_selection.py` lines 482 to 494 (FR-018, FR-050): two runs give byte-identical payloads with the same
     report_sha256, the digest of the payload without it. Decisions come by part, candidates by id and

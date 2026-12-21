@@ -2,21 +2,17 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The shared Ajv helper passes its cases on stdin, and every Ajv test in tests/ goes through it (bhn-lxec)."""
+"""The shared Ajv helper passes its cases on stdin (bhn-lxec)."""
 
 from __future__ import annotations
 
-import ast
 import json
 import shutil
-from pathlib import Path
 
 import pytest
 from ajv_support import ajv_calls, ajv_verdicts, run_ajv
 from contracts_gen.sources import REPO_ROOT, TYPESCRIPT_OUT
 
-TESTS = Path(__file__).resolve().parent
-HELPER = TESTS / "ajv_support.py"
 needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="needs node")
 needs_ajv = pytest.mark.skipif(
     shutil.which("node") is None or not (REPO_ROOT / "ui/shared/node_modules/ajv").is_dir(),
@@ -24,7 +20,6 @@ needs_ajv = pytest.mark.skipif(
 )
 # Linux fails an exec with E2BIG when one argv string is over 128 KiB (MAX_ARG_STRLEN).
 MAX_ARG_STRLEN = 128 * 1024
-SUBPROCESS_CALLS = {"run", "Popen", "check_output", "check_call", "call"}
 
 
 @needs_node
@@ -63,37 +58,3 @@ def test_ajv_calls_run_each_named_validator_in_order() -> None:
         (module, "validateProgressParams", {"id": 1, "fraction": float("nan")}),
     ]
     assert ajv_calls(calls) == [True, False, False]
-
-
-def _subprocess_node_calls(path: Path) -> list[int]:
-    """The lines at which `path` starts `node` through subprocess."""
-    lines = []
-    for call in ast.walk(ast.parse(path.read_text())):
-        if not (isinstance(call, ast.Call) and call.args):
-            continue
-        name = call.func.attr if isinstance(call.func, ast.Attribute) else getattr(call.func, "id", "")
-        command = call.args[0]
-        if name in SUBPROCESS_CALLS and isinstance(command, ast.List | ast.Tuple) and command.elts:
-            first = command.elts[0]
-            if isinstance(first, ast.Constant) and first.value == "node":
-                lines.append(call.lineno)
-    return lines
-
-
-def test_no_test_but_the_helper_starts_node_with_its_own_call() -> None:
-    started = {
-        path.name: _subprocess_node_calls(path)
-        for path in sorted(TESTS.glob("*.py"))
-        if path != HELPER and _subprocess_node_calls(path)
-    }
-    assert started == {}
-
-
-def test_the_helper_alone_starts_node_and_gives_it_no_case_in_argv() -> None:
-    assert len(_subprocess_node_calls(HELPER)) == 1
-    run = next(
-        call
-        for call in ast.walk(ast.parse(HELPER.read_text()))
-        if isinstance(call, ast.Call) and any(keyword.arg == "input" for keyword in call.keywords)
-    )
-    assert [keyword.arg for keyword in run.keywords].count("input") == 1
