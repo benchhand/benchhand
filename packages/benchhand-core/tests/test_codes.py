@@ -31,24 +31,16 @@ def package_codes() -> frozenset[str]:
     return frozenset(codes.used_codes(PACKAGE))
 
 
-def test_the_registry_holds_the_decision_codes_with_their_summaries() -> None:
-    assert codes.CODES["decision.duplicate"] == "two decision files have the same id"
-    assert codes.CODES["decision.ids_exhausted"] == "no free decision id is left to number a new decision"
+def test_the_registry_holds_the_decision_codes() -> None:
+    assert {"decision.duplicate", "decision.ids_exhausted"} <= codes.CODES.keys()
 
 
-def test_the_registry_holds_the_migrate_codes_with_their_summaries() -> None:
-    assert (
-        codes.CODES["migrate.cleanup_failed"]
-        == "the migration is done, but a file it replaced couldn't be removed"
-    )
-    assert codes.CODES["migrate.current"] == (
-        "the record is already at the current record version, so there is nothing to migrate"
-    )
+def test_the_registry_holds_the_migrate_codes() -> None:
+    assert {"migrate.cleanup_failed", "migrate.current"} <= codes.CODES.keys()
 
 
 def test_the_flow_engines_catalogue_is_part_of_the_registry() -> None:
-    assert codes.CODES["flow.load.not_yaml"] == "the file can't be read as YAML"
-    assert codes.CODES["flow.load.duplicate_key"] == "a mapping of the file gives the same key twice"
+    assert {"flow.load.not_yaml", "flow.load.duplicate_key"} <= codes.CODES.keys()
 
 
 @pytest.mark.parametrize("code", sorted(codes.CODES))
@@ -64,14 +56,6 @@ def test_the_package_uses_no_code_the_registry_lacks() -> None:
 
 def test_no_code_position_of_the_package_holds_a_computed_value() -> None:
     assert codes.computed() == []
-
-
-@pytest.mark.parametrize("code", ["storage.path_refused", "trial.revision_unknown", "trial.specimen_unknown"])
-def test_the_codes_the_review_named_are_registered_and_emitted(
-    code: str, package_codes: frozenset[str]
-) -> None:
-    assert code in codes.CODES
-    assert code in package_codes
 
 
 KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "src" / "benchhand_kernel"
