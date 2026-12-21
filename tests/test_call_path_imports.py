@@ -25,6 +25,7 @@ import dataclasses
 import importlib.util
 from collections import deque
 from collections.abc import Iterator, Mapping
+from functools import cache
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -186,21 +187,28 @@ def load_callers_outside_the_gate(modules: dict[str, Path]) -> list[str]:
     return sorted(name for name in registry_load_callers(modules) if not _in(name, GATE))
 
 
+@cache
+def repository_modules() -> tuple[dict[str, Path], dict[str, Path]]:
+    """Every module of the repository's packages and the edge packages' modules: one walk of the repository's own,
+    unchanging tree, shared by the tests that read it."""
+    return modules_under(PACKAGES), modules_under(PACKAGES, EDGE_PACKAGES)
+
+
 def test_no_edge_module_reaches_a_tool_body_outside_the_gate_through_an_initializer_or_a_dynamic_import() -> (
     None
 ):
-    all_modules = modules_under(PACKAGES)
-    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+    all_modules, edge_modules = repository_modules()
 
     assert {"benchhand.cli", "benchhand.cli.app"} <= set(edge_modules)  # the walk covers the command line
     assert tool_body_reaches(all_modules, edge_modules) == []
 
 
 def test_tool_registry_load_is_called_only_inside_the_gate() -> None:
-    callers = registry_load_callers(modules_under(PACKAGES))
+    all_modules, _edge_modules = repository_modules()
+    callers = registry_load_callers(all_modules)
 
     assert f"{GATE}.build" in callers  # the check sees the one production caller
-    assert load_callers_outside_the_gate(modules_under(PACKAGES)) == []
+    assert load_callers_outside_the_gate(all_modules) == []
 
 
 def _write(root: Path, relative: str, text: str = "") -> None:
@@ -348,7 +356,7 @@ def _literal_name(node: ast.expr) -> str | None:
 
 def test_no_edge_module_outside_the_command_line_opens_a_debug_entry() -> None:
     """Spec 014, FR-019: ``debug call`` keeps spec 009's edge as its one entry; no server module offers a second."""
-    edge_modules = modules_under(PACKAGES, EDGE_PACKAGES)
+    _all_modules, edge_modules = repository_modules()
 
     assert [
         name

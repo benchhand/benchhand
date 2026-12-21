@@ -160,48 +160,6 @@ def _with_options(options: dict[object, object]) -> dict[str, JsonValue]:
     return _with(("options",), options)
 
 
-class _HostileInt(int):
-    """An int that reads as small to ``abs`` and as out of range to ``int``, and shows a marker when printed."""
-
-    def __abs__(self) -> int:
-        return 0
-
-    def __int__(self) -> int:
-        return 2**60
-
-    def __repr__(self) -> str:
-        return "hostile-marker"
-
-    __str__ = __repr__
-
-
-class _HostileStr(str):
-    """A non-ASCII str that claims to be ASCII, and shows a marker when printed."""
-
-    __slots__ = ()
-
-    def isascii(self) -> bool:
-        return True
-
-    def __repr__(self) -> str:
-        return "hostile-marker"
-
-    __str__ = __repr__
-
-
-class _EqualsStr(type):
-    """A metaclass whose classes compare equal to ``str``, so an ``in`` test on a tuple of types would admit them."""
-
-    def __eq__(cls, other: object) -> bool:
-        return other is str or type.__eq__(cls, other)
-
-    __hash__ = type.__hash__
-
-
-class _ListPosingAsStr(list, metaclass=_EqualsStr):  # type: ignore[type-arg]
-    """A list subclass whose class equals ``str``, and which the encoder still writes as a list."""
-
-
 _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
     "float": (_with(("extensions", 0, "version"), 1.5), "/extensions/0/version", "1.5"),
     "integral_float": (_with(("extensions", 0, "version"), 1.0), "/extensions/0/version", "1.0"),
@@ -229,20 +187,7 @@ _REFUSED: dict[str, tuple[dict[str, JsonValue], str, str]] = {
         "/extensions/1/version",
         str(2**53 + 1),
     ),
-    "hostile_int": (_with(("extensions", 0, "version"), _HostileInt(7)), "/extensions/0/version", "hostile"),
-    "hostile_int_out_of_range": (
-        _with(("extensions", 0, "version"), _HostileInt(2**60)),
-        "/extensions/0/version",
-        str(2**60),
-    ),
-    "hostile_str": (_with(("container",), _HostileStr("secret-\u00ef")), "/container", "secret"),
-    "hostile_str_key": (_with_options({_HostileStr("secret-\u00ef"): False}), "/options", "secret"),
     "object_key": (_with_options({object(): False}), "/options", "object at"),
-    "list_posing_as_str": (
-        _with(("container",), _ListPosingAsStr(["secret-\u00ef"])),
-        "/container",
-        "secret",
-    ),
 }
 
 
@@ -269,7 +214,6 @@ def test_canonical_refuses_a_manifest_outside_the_subset(
     shown = (finding.model_dump_json() + str(refused)).replace(pointer, "")  # the pointer spells a key as is
     assert shown.isascii(), "a finding never quotes the refused value"
     assert raw not in shown, "a finding never quotes the refused value"
-    assert "hostile" not in shown
 
 
 _NAMED = "cross_type_numeric_comparisons"

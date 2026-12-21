@@ -13,8 +13,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
-from collections.abc import Callable
+import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -240,6 +242,64 @@ FEA_OFF_PROFILE = {
     },
     "fea": {"enabled": False},
 }
+
+
+def _tree(root: Path) -> dict[str, bytes]:
+    """Every file and folder under ``root`` by relative path: a file with its bytes, a folder (its path ends in
+    ``/``) with no bytes."""
+    return {
+        path.relative_to(root).as_posix() + ("" if path.is_file() else "/"): path.read_bytes()
+        if path.is_file()
+        else b""
+        for path in root.rglob("*")
+    }
+
+
+def test_plain_doctor_leaves_the_home_and_project_unchanged_apart_from_its_audit_entry(
+    tmp_path: Path,
+    machine: Path,
+    private_user_state: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """SC-003 (amended 2026-12-20, owner decision on #731): the temporary ``HOME`` and project, folders as well as
+    files, are the same before and after, but for the call's one audit entry, and the call starts only the fixed
+    local probe, ``uv --version``. No sandbox: the processes are the ones the call itself starts."""
+    _install_uv(machine)
+    project = _project(tmp_path / "project", FEA_OFF_PROFILE)
+    audit_folder = project / ".benchhand" / "logs" / "audit"
+    audit_folder.mkdir(parents=True)
+    monkeypatch.chdir(project)
+    home_before, project_before = _tree(private_user_state), _tree(project)
+    started: list[list[str]] = []
+    real_popen = subprocess.Popen
+
+    def recording_popen(args: Sequence[str], *rest: Any, **kwargs: Any) -> Any:
+        started.append([str(arg) for arg in args])
+        return real_popen(args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", recording_popen)
+
+    code, _out, _err = _run(["doctor"], capsys)
+
+    assert code == 1
+    assert started == [[str(machine / "uv"), "--version"]]
+    home_after, project_after = _tree(private_user_state), _tree(project)
+    changed = {
+        f"{where}/{name}"
+        for where, before, after in (
+            ("home", home_before, home_after),
+            ("project", project_before, project_after),
+        )
+        for name in before.keys() | after.keys()
+        if before.get(name) != after.get(name)
+    }
+    [audit] = changed
+    assert re.fullmatch(r"project/\.benchhand/logs/audit/\d{4}-\d{2}-\d{2}\.jsonl", audit)
+    entries = [
+        json.loads(line) for line in (project / audit.removeprefix("project/")).read_text().splitlines()
+    ]
+    assert [entry["tool"] for entry in entries] == ["env.doctor"]
 
 
 def _manifests(tmp_path: Path, user_config_dir: Path, version: str = "1.2.3") -> tuple[Path, Path]:
