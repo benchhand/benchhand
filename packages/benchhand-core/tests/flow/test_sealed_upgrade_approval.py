@@ -145,9 +145,9 @@ def test_an_approval_on_a_version_whose_limits_mm_differ_from_the_note_now_is_re
     result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
 
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
-        ("approval.evidence_unavailable", "/version", None),
-        ("approval.evidence_unavailable", "/version", "interface:IF-001"),
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [
+        ("approval.scope_version_mismatch", "design/decisions", "/version"),
+        ("approval.scope_version_mismatch", "design/interfaces.yaml", None),
     ]
     assert _project(lamp_arm) == before
 
@@ -196,9 +196,9 @@ def test_an_auto_approval_on_a_version_whose_limits_mm_differ_from_the_note_now_
     result = transition(_state(lamp_arm, intent_flow), to=Stage.specify, version="v1")
 
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
-        ("approval.evidence_unavailable", "/version", None),
-        ("approval.evidence_unavailable", "/version", "interface:IF-001"),
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [
+        ("approval.scope_version_mismatch", "design/decisions", "/version"),
+        ("approval.scope_version_mismatch", "design/interfaces.yaml", None),
     ]
     assert _project(lamp_arm) == before
     assert _stage_of(lamp_arm) == "intent"
@@ -227,9 +227,9 @@ def test_an_approval_on_a_version_whose_extension_field_holds_limits_mm_is_not_c
     result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
 
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
-        ("approval.evidence_unavailable", "/version", None),
-        ("approval.evidence_unavailable", "/version", "interface:IF-001"),
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [
+        ("approval.scope_version_mismatch", "design/decisions", "/version"),
+        ("approval.scope_version_mismatch", "design/interfaces.yaml", None),
     ]
     assert _project(lamp_arm) == before
 
@@ -251,9 +251,9 @@ def test_an_approval_on_a_version_whose_extension_value_is_another_json_type_now
     result = _approve(_state(lamp_arm, intent_flow), version="v1", request=_approval_request())
 
     assert (result.status, result.decision_id) == (EnvelopeStatus.refused, None)
-    assert [(f.code, f.pointer, f.subject) for f in result.findings] == [
-        ("approval.evidence_unavailable", "/version", None),
-        ("approval.evidence_unavailable", "/version", "interface:IF-001"),
+    assert [(f.code, f.path, f.pointer) for f in result.findings] == [
+        ("approval.scope_version_mismatch", "design/decisions", "/version"),
+        ("approval.scope_version_mismatch", "design/interfaces.yaml", None),
     ]
     assert _project(lamp_arm) == before
 

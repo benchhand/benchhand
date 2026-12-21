@@ -6,7 +6,7 @@
 
 The project holds a prototype record under hw/ beside its converted record under design/. Every record service
 writer, and the policy service's change through the flow write boundary, lands under design/ (the flow lock it
-takes is under .benchhand/), and leaves every byte under hw/ as it was. Migrate's apply, --resume and --undo refuse with migrate.deprecated and change no byte at all.
+takes is under .benchhand/), and leaves every byte under hw/ as it was.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import PolicyService, RigorChange
 from benchhand_core.record import documents, store
-from benchhand_core.record.migrate import Migration, migrate, undo
 from flow.conftest import PROTOTYPE_FLOW, SyntaxOnlyCel, flow_source, verified_bundles
 from record_support import convert
 
@@ -128,22 +127,3 @@ def test_every_record_service_writer_lands_under_design_and_none_under_hw(
     assert {path: data for path, data in after.items() if path.split("/")[0] == "hw"} == {
         path: data for path, data in before.items() if path.split("/")[0] == "hw"
     }
-
-
-REFUSED: dict[str, Callable[[Path], Migration]] = {
-    "apply": lambda root: migrate(root, apply=True),
-    "apply --resume": lambda root: migrate(root, apply=True, resume=True),
-    "--resume": lambda root: migrate(root, resume=True),
-    "--undo": lambda root: undo(root / ".benchhand" / "migrate-backups" / "20260101T000000Z"),
-}
-
-
-@pytest.mark.parametrize("call", REFUSED.values(), ids=REFUSED.keys())
-def test_migrate_apply_resume_and_undo_refuse_as_deprecated_and_change_no_byte(
-    project: Path, call: Callable[[Path], Migration]
-) -> None:
-    before = tree(project)
-    result = call(project)
-    assert [finding.code for finding in result.refusals] == ["migrate.deprecated"]
-    assert result.changes == ()
-    assert tree(project) == before

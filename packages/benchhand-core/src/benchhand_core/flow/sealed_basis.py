@@ -93,12 +93,16 @@ class History:
         return self._read[label]
 
     def __call__(self, commitment: Commitment) -> Sequence[Sequence[BasisItem]] | None:
-        since = _number(commitment.version)
         try:
             published = published_labels(ProjectLayout(self._root))
         except OSError:  # a listing that fails, such as one refused permission, says nothing of what changed
             return None
-        if since is None or commitment.kind not in BASIS_KINDS or commitment.version not in published:
+        # Published first: the version pattern has no length limit, so a label no seal published may be one int()
+        # refuses.
+        if commitment.kind not in BASIS_KINDS or commitment.version not in published:
+            return None
+        since = _number(commitment.version)
+        if since is None:
             return None
         numbered = ((_number(label), label) for label in published)
         labels = sorted(

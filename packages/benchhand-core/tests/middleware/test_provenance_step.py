@@ -774,7 +774,7 @@ def test_every_read_method_of_the_handle_is_digested(project: Project) -> None:
     assert stamp["inputs"][0]["sha256"] == sha256(data)
 
 
-def test_the_handle_cannot_seek(project: Project) -> None:
+def test_the_handle_cannot_seek_and_gives_no_descriptor(project: Project) -> None:
     project.write("part.yaml", b"abc")
 
     def body(call: CallState) -> Envelope:
@@ -782,12 +782,11 @@ def test_the_handle_cannot_seek(project: Project) -> None:
             assert not handle.seekable()
             with pytest.raises(OSError):
                 handle.seek(0)
+            with pytest.raises(OSError):
+                handle.fileno()
         return ok()
 
     assert chain(body).call(TOOL, encoded({}), context(project)).status is EnvelopeStatus.ok
-
-
-# --- a body that raises keeps what it reported (FR-048, FR-065) --------------------------------------------------
 
 
 def test_a_body_that_reads_an_input_and_then_raises_stamps_that_input(project: Project) -> None:
@@ -923,12 +922,6 @@ def test_the_stamp_digests_only_what_the_body_read_before_it_returned(project: P
     leaked[0].close()
 
     assert stamp["inputs"][0]["sha256"] == sha256(b"head")
-
-
-def test_the_handle_gives_no_descriptor(project: Project) -> None:
-    project.write("part.yaml", b"abc")
-    with ToolReport(context(project)).open_input("part.yaml") as handle, pytest.raises(OSError):
-        handle.fileno()
 
 
 def test_an_unknown_tool_is_marked_unknown_with_no_name_hash_or_contracts(project: Project) -> None:

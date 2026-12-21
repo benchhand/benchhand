@@ -663,6 +663,34 @@ seal the same label, merge them, and validate.
   plan-review C3 and C6.)
 - **FR-051**: A tool that this spec owns MUST report to the chain each input file it read and each provider it
   called. A tool that seals MUST hash the bytes of every input (FR-009). (Source: spec 011, FR-051.)
+  Scope note (lead decision, 2026-12-21, extending spec 009 FR-058; GPT delta review of #840): the stamp names
+  the files that can change the result, the published bundle and the envelope's summaries alike. Three reads are
+  left out of it, each either a consistency recheck that refuses before anything is produced or a read used solely
+  to refuse or pass a label:
+  - the final `snapshot()` read of `version.seal` (step 7), whose mismatch refuses the seal with
+    `version.record_changed`: the record files that decided the refusal were stamped at step 4;
+  - `version.parts` refuses a manifest read for the payload that isn't the one its collision check read for the
+    label (`version.file_changed`) before it records that second manifest, so the stamp names the first manifest
+    only;
+  - the label-claim files and version manifests that the seal's collision check reads, and the label-claim files
+    that mark a staged build as already sealed. They decide a refusal or the eligibility of a build and nothing
+    else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its
+    collision check read, as they decide its refusal.
+
+  Three inputs of `version.seal` are not left out by this note, and are not yet stamped. They are named here so
+  that the stamp isn't read as covering them, and a follow-up the lead files closes each:
+  - the `build.json` of each staged build other than the one sealed. Reading them selects the candidate, and
+    they decide which entry wins when two builds list the same kind and subject (`not_carried` itself is sorted
+    by key). They also give the cleanup fields `staging_removed` and `staging_retained_bytes` that the envelope
+    reports on success. They don't enter the published bundle, but they are inputs of those envelope summaries.
+    (The staged result manifests of those builds are stamped, as the listing read them.)
+  - the managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to
+    restore. They decide `managed_files_restored` in the success envelope. They aren't in the published bundle,
+    and no report names them.
+  - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's
+    writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
+    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it,
+    because the reports name files read and a row is not one.
 - **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
   `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
   constitution V; RULE-08.)

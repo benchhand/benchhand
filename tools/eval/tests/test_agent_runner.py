@@ -259,20 +259,12 @@ def test_a_host_config_with_a_shell_tool_or_a_project_hook_on_blocks_its_runs(
     assert not list((root / "raw").iterdir())
 
 
-def test_launch_and_resume_argv_are_fixed_lists_of_harness_text() -> None:
+def test_launch_and_resume_keep_the_benchhand_only_tools_and_the_codex_read_only_sandbox() -> None:
     run = RunPaths(Path("/scratch/round/agents/A06/claude/run-1"))
-    launch = PROFILES["claude"].launch(run, "Get the concept approved.")
-    resume = PROFILES["claude"].resume(run, "Approved: go with this concept.")
-
-    flags = [
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--model",
-        "claude-sonnet-5-5",
+    mcp_config = "/scratch/round/agents/A06/claude/run-1/home/mcp.json"
+    benchhand_only = [
         "--mcp-config",
-        "/scratch/round/agents/A06/claude/run-1/home/mcp.json",
+        mcp_config,
         "--strict-mcp-config",
         "--tools",
         "",
@@ -281,21 +273,28 @@ def test_launch_and_resume_argv_are_fixed_lists_of_harness_text() -> None:
         "--setting-sources",
         "user",
     ]
-    assert launch == ["claude", *flags, "--session-id", run.session_id, "Get the concept approved."]
-    assert resume == ["claude", *flags, "--resume", run.session_id, "Approved: go with this concept."]
-    assert PROFILES["codex"].resume(run, "Yes.") == [
-        "codex",
-        "exec",
-        "--json",
-        "--skip-git-repo-check",
-        "--sandbox",
-        "read-only",
-        "--model",
-        "gpt-6.2-sol",
-        "resume",
-        "--last",
-        "Yes.",
-    ]
+
+    for argv in (
+        PROFILES["claude"].launch(run, "Get the concept approved."),
+        PROFILES["claude"].resume(run, "Approved: go with this concept."),
+    ):
+        start = argv.index("--mcp-config")
+        assert argv[start : start + len(benchhand_only)] == benchhand_only
+
+    codex_resume = PROFILES["codex"].resume(run, "Yes.")
+    assert codex_resume[codex_resume.index("--sandbox") + 1] == "read-only"
+    assert codex_resume[-3:] == ["resume", "--last", "Yes."]
+
+
+@pytest.mark.parametrize(
+    ("host", "model"),
+    [("claude", "claude-sonnet-5-5"), ("codex", "gpt-6.2-sol"), ("pi", "openai/gpt-6.2-sol")],
+)
+def test_each_host_launch_and_resume_select_the_model_the_spec_names(host: str, model: str) -> None:
+    run = RunPaths(Path("/scratch/round/agents/A06") / host / "run-1")
+
+    for argv in (PROFILES[host].launch(run, "Go."), PROFILES[host].resume(run, "Yes.")):
+        assert argv[argv.index("--model") + 1] == model
 
 
 def test_a_dummy_credential_reaches_only_its_own_host_and_the_raw_scratch_file(

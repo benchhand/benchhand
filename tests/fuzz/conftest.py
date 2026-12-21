@@ -28,6 +28,9 @@ from typing import Any
 
 import pytest
 from benchhand.flags import FLAGS_FILE
+from benchhand_core.storage.hashing import snapshot
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.staging import BuildWriter
 from hypothesis import settings
 from hypothesis import strategies as st
 from release_eval.budget import BudgetCounter, load_profile, register_profiles
@@ -219,6 +222,29 @@ def stampable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
         recheck_support.TEMPLATE_HW, tmp_path_factory.mktemp("f08-template")
     )
     return recheck_support.make_sealed_project(tmp_path_factory.mktemp("f08-seed"), template)
+
+
+SEALABLE_STAGE = "layout"
+"""The stage the sealable seed records: a seal is allowed from ``layout`` (spec 001, FR-043)."""
+SEALABLE_JOB = "job-f08-seal"
+
+
+@pytest.fixture(scope="session")
+def sealable_project(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """F8's seed of ``version.seal``: the template record at stage ``layout``, outside git, with one completed staged
+    build of that record, so a seal that the stage check lets run finds an eligible build and publishes ``v1``."""
+    if not CORE_TESTS.is_dir():
+        pytest.fail(f"the sealable seed needs the checkout's {CORE_TESTS}")
+    recheck_support = _core_support("recheck_support")
+    root = tmp_path_factory.mktemp("f08-seal-seed") / "sealable"
+    root.mkdir()
+    _core_support("record_support").convert(recheck_support.TEMPLATE_HW, root)
+    recheck_support.set_stage(root, SEALABLE_STAGE)
+    layout = ProjectLayout(root.resolve())
+    writer = BuildWriter.start(layout, SEALABLE_JOB)
+    writer.write_output("metrics/report.json", b'{"mass_g": 41}')
+    writer.complete(snapshot(layout.root), {})
+    return root
 
 
 @pytest.fixture(scope="session")
