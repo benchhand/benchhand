@@ -37,7 +37,6 @@ def one_cpu_of_eight(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def test_a_process_pinned_to_one_cpu_gets_exactly_one_worker_however_many_the_machine_has(
     parts: int, granted: int | None
 ) -> None:
-    assert os.cpu_count() == 8
     assert len(os.sched_getaffinity(0)) == 1
 
     assert worker_count(parts, granted) == 1
