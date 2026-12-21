@@ -966,7 +966,7 @@
       object younger than 24 hours. It MUST work from the manifests,
       not from the object index alone, so this holds with the state
       database unavailable.
-  bound_sha256: 6f86532b6cf69fdd57138770562663337d49e6d6c45cb66ceb4507f4435fd1f7
+  bound_sha256: dddec45bdc05fde682d7afe60c6fa05f3264115a1314bced57a43d425a139d77
 
 - id: S003-FR-036
   kind: simple
