@@ -153,7 +153,16 @@ def freeze_record(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Loade
 
 @pytest.fixture
 def freeze_flow(freeze_record: tuple[Path, LoadedFlow]) -> LoadedFlow:
-    return freeze_record[1]
+    """The module's flow with its own gate and edge lists of its own gate and edge objects (a deep copy can't
+    pickle the compiled guard expressions), so a test that edits them in place can't reach another test."""
+    loaded = freeze_record[1]
+    flow = loaded.flow.model_copy(
+        update={
+            "gates": [gate.model_copy() for gate in loaded.flow.gates],
+            "edges": [edge.model_copy() for edge in loaded.flow.edges],
+        }
+    )
+    return replace(loaded, flow=flow)
 
 
 @pytest.fixture

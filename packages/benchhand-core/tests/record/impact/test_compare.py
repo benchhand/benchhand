@@ -1715,7 +1715,8 @@ def grown_arms(
     migrated_trees: dict[str, Path], tmp_path_factory: pytest.TempPathFactory
 ) -> Callable[[int], Path]:
     """The lamp arm grown to a part count, sealed as v1 and in another grade, built once per count for the
-    module. The scaling tests only read these roots (each comparison is checked to leave its tree unchanged)."""
+    module. The roots are read, never written: the call-count test compares copies, and `fingerprint_work` checks
+    the tree it measures is unchanged."""
     base = tmp_path_factory.mktemp("grown")
     arms: dict[int, Path] = {}
 
@@ -1733,12 +1734,18 @@ def grown_arms(
 
 
 def test_the_cost_of_a_comparison_grows_with_the_parts_not_with_their_square(
-    grown_arms: Callable[[int], Path],
+    grown_arms: Callable[[int], Path], tmp_path: Path
 ) -> None:
     """The plan's goal for 50 parts, as a count of function calls, which doesn't move with the host's load:
     doubling the parts from 25 to 50 must not much more than double the calls, where a quadratic walk over the
     parts would quadruple them."""
-    calls_25, calls_50 = python_calls(grown_arms(25)), python_calls(grown_arms(50))
+    counted: dict[int, int] = {}
+    # each count runs on a copy, so a comparison that writes cannot change the cached arm
+    for total in (25, 50):
+        root = tmp_path / f"parts-{total}"
+        shutil.copytree(grown_arms(total), root)
+        counted[total] = python_calls(root)
+    calls_25, calls_50 = counted[25], counted[50]
 
     assert calls_50 / calls_25 < 2.3
 

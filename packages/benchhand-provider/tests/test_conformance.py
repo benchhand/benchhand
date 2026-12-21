@@ -40,6 +40,7 @@ RAW_OPTIONS = [
     "--inputs",
     str(FIXTURES / "raw-inputs.json"),
 ]
+RAW_INPUTS_ONLY = ["--inputs", str(FIXTURES / "raw-inputs.json")]
 FAULTY_OPTIONS = [
     "--manifest",
     str(FIXTURES / "faulty-provider.toml"),
@@ -272,7 +273,8 @@ def test_conformant_behaviour_that_looks_like_a_fault_passes(
 def test_conformant_behaviour_of_a_provider_on_stdio_passes(
     capsys: pytest.CaptureFixture[str], mode: str, case: str, note: str
 ) -> None:
-    status, out = _kit(capsys, RAW, mode, *RAW_OPTIONS, only=case)
+    # inputs without a manifest: the cases that need a declared hook must still run, not need the manifest
+    status, out = _kit(capsys, RAW, mode, *RAW_INPUTS_ONLY, only=case)
     assert status == EXIT_PASSED, out
     assert note in out
 
@@ -497,6 +499,7 @@ class Wire:
     def __init__(self) -> None:
         self.objects: list[Any] = []
         self.frames: list[tuple[bytes, Any]] = []
+        self.origin_errors: list[str] = []
 
     def resolve(self, raw: bytes) -> Any:
         end = raw.find(b"\n\r\n")
@@ -526,7 +529,8 @@ class Wire:
 
 
 def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
-    """Record every message the kit makes or encodes, and every frame it writes, checked as it goes."""
+    """Record every message the kit makes or encodes, and every frame it writes. A frame that isn't a copy of
+    an example is recorded in `origin_errors` and still forwarded, so the provider judges it as it would."""
     wire = Wire()
     tag, dumps, send_bytes = kit_messages._tag, framing.dumps, Session.send_bytes
 
@@ -542,7 +546,10 @@ def _wire(monkeypatch: pytest.MonkeyPatch) -> Wire:
     def written(self: Session, raw: bytes, **options: Any) -> None:
         value = wire.resolve(raw)
         if value is not None:
-            _check_origin(value)
+            try:
+                _check_origin(value)
+            except AssertionError as error:
+                wire.origin_errors.append(str(error))
         wire.frames.append((raw, value))
         send_bytes(self, raw, **options)
 
@@ -623,6 +630,7 @@ def test_the_kit_refuses_to_send_a_message_that_isnt_a_copy_of_an_example(tmp_pa
 def test_each_frame_a_full_run_writes_is_a_copy_of_a_schema_example(full_run: tuple[int, str, Wire]) -> None:
     status, out, wire = full_run
     assert status == EXIT_PASSED, out
+    assert wire.origin_errors == []
     assert len(wire.frames) > 150
     raw_probes = [
         value for raw, value in wire.frames if value is None or not raw.startswith(b"Content-Length")
