@@ -20,6 +20,7 @@ from __future__ import annotations
 import dataclasses
 import hashlib
 import json
+import re
 import typing
 from dataclasses import dataclass, field
 from importlib.resources import files
@@ -71,6 +72,15 @@ UNKNOWN = f"seeded.{SECRET}"
 PROJECT_INPUT = "rules/list.celpolicy"
 CONFIG_INPUT = "profiles/default.toml"
 CONTENT = f"token = {SECRET}\n".encode()
+CREDENTIAL_WORDS = frozenset(
+    {"cookie", "session", "token", "secret", "password", "passwd", "credential", "credentials", "auth",
+     "authorization", "apikey", "bearer"}
+)  # fmt: skip
+"""Whole name tokens that name a credential. No contract carries a credential classification (no ``@secret``,
+``writeOnly`` or ``x-`` marker), so the guard matches the tokens of each property name."""
+CREDENTIAL_PAIRS = frozenset({("api", "key"), ("private", "key")})
+"""Two adjacent tokens that name a credential together: ``api_key``, ``apiKey``, ``private_key``."""
+
 # The allowlists as the spec writes them, independent of the code under test and of the generated models.
 AUDIT_ALLOWLIST = frozenset(
     {"time", "call_id", "tool", "unknown_tool", "access", "stage_gate_class", "arguments_sha256", "status",
@@ -284,6 +294,54 @@ def assert_metadata_unchanged(stamp: JsonObject) -> None:
 
 
 # --- the registry's input contracts (FR-066) ------------------------------------------------------------------
+
+
+def name_tokens(name: str) -> list[str]:
+    """The lowercase words of a property name, split at ``_``, ``-``, ``.`` and camelCase boundaries."""
+    return [word.lower() for word in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+", name)]
+
+
+def names_credential(name: str) -> bool:
+    """Whether a token of ``name``, or two adjacent tokens, name a credential."""
+    tokens = name_tokens(name)
+    pairs = set(zip(tokens, tokens[1:], strict=False))
+    return bool(CREDENTIAL_WORDS.intersection(tokens)) or bool(CREDENTIAL_PAIRS & pairs)
+
+
+def credential_fields(schema: Any) -> list[str]:
+    """Every property name anywhere in ``schema`` that names a credential."""
+    if isinstance(schema, list):
+        return [name for item in schema for name in credential_fields(item)]
+    if not isinstance(schema, dict):
+        return []
+    named = [name for name in schema.get("properties", {}) if names_credential(name)]
+    return named + [name for value in schema.values() for name in credential_fields(value)]
+
+
+def test_no_input_contract_in_the_registry_declares_a_credential_field() -> None:
+    registry = packaged(reads_nothing)
+    names = list(registry._tools_for_chain())  # noqa: SLF001
+
+    assert COMPILE in names
+    assert {name: credential_fields(registry.schemas(name).input_schema) for name in names} == dict.fromkeys(
+        names, []
+    )
+    # The check finds a credential field where one is declared, nested or not.
+    assert credential_fields({"properties": {"x": {"properties": {"api_key": {}}}}}) == ["api_key"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["cookie", "sessionToken", "session_id", "api_key", "apiKey", "APIKey", "private_key", "password", "passwd",
+     "authorization", "bearer", "client_secret", "auth", "credentials"],
+)  # fmt: skip
+def test_the_credential_guard_refuses_a_name_that_names_a_credential(name: str) -> None:
+    assert credential_fields({"properties": {name: {}}}) == [name]
+
+
+@pytest.mark.parametrize("name", ["author", "authored_by", "root", "keyboard", "passage", "tokenizer_kind"])
+def test_the_credential_guard_passes_a_name_that_only_contains_a_credential_word(name: str) -> None:
+    assert credential_fields({"properties": {name: {}}}) == []
 
 
 def test_the_spec_allowlists_are_the_contracts_fields() -> None:
