@@ -350,11 +350,12 @@ def inconsistent(bundle: SealedBundle) -> bool:
 def applicable_status(bundle: SealedBundle) -> str | None:
     """The status a gate reads for ``bundle``, the fast path's and the full path's alike. A pass comes only from
     the rows: every applicable row (due and in scope, FR-072; a row whose scope can't be told is in scope) passes,
-    the bundle is ``complete``, with an outcome for every obligation it expects, and it claims pass, or claims a
-    fail its rows show only outside either scope, which then blocks nothing. The claim only lowers the status: a
-    failed applicable row, or a claimed fail its rows don't show (``inconsistent``), is fail, any other claim that
-    contradicts the rows is unknown, and a claimed unknown or not_assessed stays so. A bundle that claims no status
-    gives None."""
+    and the bundle is ``complete``, with an outcome for every obligation it expects. Its claim must then agree with
+    its rows as it gives them: a claimed pass, or a claimed fail, unknown or not_assessed that its rows show only
+    outside either scope, is a pass, since a known out-of-scope result blocks nothing. The claim only lowers the
+    status: a failed applicable row, or a claimed fail its rows don't show (``inconsistent``), is fail, any other
+    claim that contradicts the rows is unknown, and an applicable row that is unknown or not_assessed keeps the
+    claim. A bundle that claims no status gives None."""
     if bundle.result is None:
         return None
     shown = _shown(replace(bundle, rows=tuple(row for row in bundle.rows if row.due and row.in_scope)))
@@ -363,7 +364,7 @@ def applicable_status(bundle: SealedBundle) -> str | None:
         return "fail"
     if contradicted:
         return "unknown"
-    return shown if bundle.result in ("pass", "fail") else bundle.result
+    return shown if shown == "pass" or bundle.result in ("pass", "fail") else bundle.result
 
 
 def _counts_for(check: str, bundle: SealedBundle) -> bool:

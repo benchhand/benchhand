@@ -255,6 +255,85 @@ def test_a_full_check_that_omits_an_expected_outcome_is_not_full_passed(
     assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
 
 
+def _out_of_scope_row(record: Any, row: str, claim: str, *, complete: bool = True) -> dict[str, Any]:
+    """A packet that expects LMP-0001's CAD readback, which passes, and a strength check of it, a family no
+    appearance_concept release resolves, whose outcome is `row`; it claims `claim` and says it is `complete`."""
+    readback = _packet(record, "pass")
+    strength = _strength(_packet(record, row))
+    if row == "not_assessed":
+        strength["outcomes"] = [outcome | {"reason": "calibration_off"} for outcome in strength["outcomes"]]
+    return readback | {
+        "expected": readback["expected"] + strength["expected"],
+        "outcomes": readback["outcomes"] + strength["outcomes"],
+        "complete": complete,
+        "result": claim,
+    }
+
+
+@pytest.mark.parametrize("row", ["unknown", "not_assessed"])
+def test_a_fast_check_whose_only_unresolved_row_is_out_of_scope_passes(lamp_arm: Path, row: str) -> None:
+    """v1 is sealed from an appearance_concept record. Its validate packet is complete, passes the CAD readback
+    and gives the strength check, out of scope for the class, as `row`, so it claims `row`, as its rows show: every
+    applicable row passed and a known out-of-scope result blocks nothing, so the fast check passes (FR-072)."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    _write_check(lamp_arm, sha, "validate", _out_of_scope_row(_record(lamp_arm), row, row), check="validate")
+
+    assert _fast_checks(lamp_arm) == [{"id": "validate", "status": "pass", "current": True}]
+
+
+@pytest.mark.parametrize("row", ["unknown", "not_assessed"])
+def test_a_full_check_whose_only_unresolved_row_is_out_of_scope_is_full_passed(
+    lamp_arm: Path, flow: LoadedFlow, row: str
+) -> None:
+    """The full check of the case above: the provisional layout gate is full_passed on v1 (FR-015, FR-072)."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    _write_check(lamp_arm, sha, "full", _out_of_scope_row(_record(lamp_arm), row, row))
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "full_passed"
+
+
+@pytest.mark.parametrize(
+    ("claim", "complete", "checks"),
+    [
+        pytest.param(
+            "unknown", False, [{"id": "validate", "status": "unknown", "current": True}], id="incomplete"
+        ),
+        pytest.param("not_assessed", True, INCOMPLETE, id="claim-contradicts-an-unknown-row"),
+    ],
+)
+def test_a_fast_check_whose_out_of_scope_row_is_unresolved_is_no_pass_when_incomplete_or_contradicted(
+    lamp_arm: Path, claim: str, complete: bool, checks: list[dict[str, Any]]
+) -> None:
+    """v1's validate packet passes the CAD readback and gives the out-of-scope strength check as unknown, but says
+    it is incomplete, so the fast check is unknown, or claims not_assessed, which its unknown row contradicts, so
+    the bundle is credited to no check and the fast checks are incomplete: neither is a pass."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("validate",))
+    data = _out_of_scope_row(_record(lamp_arm), "unknown", claim, complete=complete)
+    _write_check(lamp_arm, sha, "validate", data, check="validate")
+
+    assert _fast_checks(lamp_arm) == checks
+
+
+@pytest.mark.parametrize("complete", [False, True], ids=["incomplete", "claim-contradicts-the-rows"])
+def test_a_full_check_whose_out_of_scope_row_is_unresolved_is_not_full_passed_when_incomplete_or_contradicted(
+    lamp_arm: Path, flow: LoadedFlow, complete: bool
+) -> None:
+    """v1's full packet gives the out-of-scope strength check as unknown and claims not_assessed, and is incomplete
+    or contradicted by that row: the provisional layout gate stays provisional, never full_passed."""
+    _set_class(lamp_arm, "appearance_concept")
+    sha = build(lamp_arm, carried=("full",))
+    _decide(lamp_arm, 11, "layout_freeze", "provisional")
+    claim = "not_assessed" if complete else "unknown"
+    data = _out_of_scope_row(_record(lamp_arm), "unknown", claim, complete=complete)
+    _write_check(lamp_arm, sha, "full", data)
+
+    assert _gates(lamp_arm, flow, None, "v1")["layout_freeze"].state == "provisional"
+
+
 @pytest.mark.parametrize(("row", "state"), [("unknown", "provisional"), ("fail", "void")])
 def test_a_full_check_that_claims_a_pass_its_in_scope_rows_contradict_is_not_full_passed(
     lamp_arm: Path, flow: LoadedFlow, row: str, state: str
