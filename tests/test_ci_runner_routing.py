@@ -319,6 +319,18 @@ def test_every_shared_workflow_call_and_action_uses_one_pinned_release() -> None
     assert len(sha) == 40
 
 
+def test_the_plan_step_reads_the_heavy_tier_from_the_pinned_shared_plan_action() -> None:
+    tier = next(s for s in JOBS["changes"]["steps"] if s.get("id") == "tier")
+    steps = JOBS["changes"]["steps"]
+
+    assert str(tier["uses"]).startswith("sjors-agentic/ci-workflows/actions/plan@")
+    assert steps.index(tier) < steps.index(plan_step())
+    assert plan_step()["env"]["HEAVY"] == "${{ steps.tier.outputs.heavy }}"
+    assert JOBS["changes"]["outputs"]["heavy"] == "${{ steps.plan.outputs.heavy }}"
+    # The release-candidate PR carries no heavy tier of its own; the candidate's run does.
+    assert tier["with"]["release-pr-heavy"] is False
+
+
 def test_check_runs_the_gate_over_every_planned_job_and_folds_the_retry_into_the_tests_key(
     tmp_path: Path,
 ) -> None:

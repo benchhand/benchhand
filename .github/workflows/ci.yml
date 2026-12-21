@@ -34,7 +34,9 @@ on:
   workflow_call:
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # One group per pull request; every other run has a group of its own, so a queue entry, a nightly run or a candidate's
+  # call never waits for, or replaces, another run.
+  group: ci-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}-{2}', github.event_name, github.sha, github.run_id) }}
   # Cancel a superseded run on a PR branch only: every nightly run on main runs to the end.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
