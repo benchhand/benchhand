@@ -71,8 +71,8 @@ def run_inventory(root: Path, *, check: bool) -> str:
         return "\n".join(
             [f"eval-inventory: wrote {INVENTORY_FILE}, {data['summary']['total']} items", *report.lines()]
         )
-    committed = target.read_text(encoding="utf-8") if target.is_file() else None
-    if not _same_but_for_lines(committed, data):
+    committed = _read_committed(target, schema)
+    if committed is None or _normalised(committed) != _normalised(data):
         raise InventoryError(f"{INVENTORY_FILE} is out of date{_differences(committed, data)}; {REGENERATE}")
     report = check_bindings(root, data["items"], schema)
     if report.drifted:
@@ -82,31 +82,39 @@ def run_inventory(root: Path, *, check: bool) -> str:
     )
 
 
-def _without_lines(inventory: dict) -> dict:
-    """The inventory with each source's `line` dropped, so a source that only moved in its file compares equal.
-    Generating the inventory still writes the current lines (spec 017, FR-006)."""
-    return {**inventory, "items": [_without_line(item) for item in inventory["items"]]}
-
-
-def _without_line(item: dict) -> dict:
-    return {**item, "source": {key: value for key, value in item["source"].items() if key != "line"}}
-
-
-def _same_but_for_lines(committed: str | None, fresh: dict) -> bool:
-    """Whether the committed file holds the fresh inventory, apart from where each source sits in its file."""
+def _read_committed(target: Path, schema: dict) -> dict | None:
+    """The committed inventory, or None when the file is missing. A file that is not JSON or breaks the schema
+    (a missing or zero `line`, a `source` that is not an object) is an error with the regeneration hint."""
+    if not target.is_file():
+        return None
     try:
-        return _without_lines(json.loads(committed or "")) == _without_lines(fresh)
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return False
+        committed = json.loads(target.read_text(encoding="utf-8"))
+    except ValueError as error:
+        raise InventoryError(f"{INVENTORY_FILE} is not valid JSON ({error}); {REGENERATE}") from error
+    problems = [error.message for error in Draft202012Validator(schema).iter_errors(committed)]
+    if problems:
+        raise InventoryError(f"{INVENTORY_FILE} breaks {SCHEMA_FILE}: {problems[0]}; {REGENERATE}")
+    return committed
 
 
-def _differences(committed: str | None, fresh: dict) -> str:
-    """The ids that differ, as ': id, id, ...'; empty when the file is missing or not an inventory."""
-    try:
-        old = {item["id"]: _without_line(item) for item in json.loads(committed or "")["items"]}
-    except (ValueError, KeyError, TypeError):
+def _normalised(inventory: dict) -> dict:
+    """The inventory with each source's valid line number blanked, so a source that only moved in its file
+    compares equal. A gap item's null line stays null. Generating the inventory still writes the current lines
+    (spec 017, FR-006)."""
+    return {**inventory, "items": [_normalised_item(item) for item in inventory["items"]]}
+
+
+def _normalised_item(item: dict) -> dict:
+    source = item["source"]
+    return {**item, "source": {**source, "line": None if source["line"] is None else 0}}
+
+
+def _differences(committed: dict | None, fresh: dict) -> str:
+    """The ids that differ, as ': id, id, ...'; empty when there is no committed file."""
+    if committed is None:
         return ""
-    new = {item["id"]: _without_line(item) for item in fresh["items"]}
+    old = {item["id"]: item for item in _normalised(committed)["items"]}
+    new = {item["id"]: item for item in _normalised(fresh)["items"]}
     changed = sorted(id_ for id_ in old.keys() | new.keys() if old.get(id_) != new.get(id_))
     if not changed:
         return ""

@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
-from capability_specs.checks import joined_issues
+from capability_specs.checks import joined_issues, pointer_problem
 from capability_specs.cli import REPO_ROOT, run
 from capability_specs.render import waves
 from capability_specs.specs import (
@@ -520,6 +520,21 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
     assert f"{SPECS_DIR}/engine.md:{line}: {pointer}" in problems
     assert problem in problems
+
+
+@pytest.mark.parametrize("pointer", ["docs/plan.md:50", "docs/plan.md:40-60"])
+def test_a_line_pointer_past_the_end_of_its_file_is_still_a_source(repo: Repo, pointer: str) -> None:
+    repo.bodies["engine"][2] = f"- **REQ-1.** The flow loads. Source: `{pointer}`."
+    assert repo.check() == []
+
+
+def test_shortening_a_cited_file_leaves_its_pointer_resolving(tmp_path: Path) -> None:
+    page = tmp_path / "plan.md"
+    page.write_text("".join(f"line {n}\n" for n in range(1, 11)), encoding="utf-8")
+    assert pointer_problem(tmp_path, "plan.md:8-10") is None
+    page.write_text("line 1\n", encoding="utf-8")
+    assert pointer_problem(tmp_path, "plan.md:8-10") is None
+    assert pointer_problem(tmp_path, "gone.md:8-10") == "gone.md:8-10: no file gone.md"
 
 
 def test_a_heading_anchor_is_a_source_that_survives_the_headings_moving(repo: Repo) -> None:

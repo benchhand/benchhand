@@ -28,7 +28,6 @@ from capability_catalogue.render import render_page
 from mermaid_render import mermaid_blocks, needs_mermaid, render_markdown
 
 BASE = "https://benchhand.github.io/benchhand/contracts/"
-"""The plan's preview-hosting line: `preview.serve(kind, target)`, then `preview.stop` and `preview.list`."""
 
 
 def _catalogue() -> dict[str, Any]:
@@ -72,7 +71,7 @@ def _catalogue() -> dict[str, Any]:
                 "phase": 4,
                 "status": "planned",
                 "scope": "baseline",
-                "source": {"kind": "plan", "ref": "docs/design-plan.md:583"},
+                "source": {"kind": "plan", "ref": "docs/design-plan.md#12-build-api-d7"},
                 "owner": ["providers/kernel-cadquery"],
                 "prototype": ["skills/cad-model/scripts/cad_model.py"],
                 "depends_on": ["jobs"],
@@ -192,6 +191,22 @@ def test_a_pointer_anchor_resolves_as_github_renders_it(
 ) -> None:
     (tmp_path / "page.md").write_text(page, encoding="utf-8")
     assert (pointer_problem(tmp_path, f"page.md#{anchor}") is None) is resolves
+
+
+def test_a_line_pointer_still_resolves_after_its_file_is_shortened(tmp_path: Path) -> None:
+    page = tmp_path / "page.md"
+    page.write_text("".join(f"line {n}\n" for n in range(1, 11)), encoding="utf-8")
+    assert pointer_problem(tmp_path, "page.md:10") is None
+    page.write_text("line 1\n", encoding="utf-8")
+    assert pointer_problem(tmp_path, "page.md:10") is None
+    assert pointer_problem(tmp_path, "gone.md:10") == "gone.md:10: no file gone.md"
+
+
+@pytest.mark.parametrize("ref", ["docs/design-plan.md#12-build-api-d7", "docs/design-plan.md:1"])
+def test_a_planned_capability_may_cite_a_heading_anchor_or_a_line(ref: str) -> None:
+    data = _catalogue()
+    data["capabilities"][1]["source"]["ref"] = ref
+    assert _problems(data) == []
 
 
 def test_an_mcp_surface_without_a_baseline_tool_must_say_so_and_is_a_gap(tmp_path: Path) -> None:

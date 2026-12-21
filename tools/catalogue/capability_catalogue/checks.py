@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The cross-reference checks: every name the catalogue uses resolves, and every pointer points at a line
-that exists, in the repository, the reference map and the published contracts."""
+"""The cross-reference checks: every name the catalogue uses resolves, and every pointer points at a file, or a
+heading anchor, that exists, in the repository, the reference map and the published contracts. The checker does
+not read or validate a pointer's line number."""
 
 from __future__ import annotations
 
