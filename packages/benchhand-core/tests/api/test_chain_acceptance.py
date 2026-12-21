@@ -6,12 +6,15 @@
 analyze C5): the Phase 2 entry check of FR-060. A synthetic read, write and sync-or-job tool, and a sync-or-job
 ``release`` tool, run through ``Chain.call`` with the real validation, policy, audit, provenance, cache and
 telemetry steps. The cache and telemetry slots hold stand-ins, the stage check follows the shipped flow, and a job
-runs as a real process of spec 004's ``JobService``, finalised through the chain's ``ResultFinaliser``."""
+runs as a real process of spec 004's ``JobService``, finalised through the chain's ``ResultFinaliser``. The test
+prints the chain's overhead per call, the plan's under-5-ms estimate, and doesn't fail on it."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import statistics
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -58,7 +61,8 @@ from pydantic import JsonValue
 
 READ, WRITE, JOB, RELEASE = "synthetic.read", "synthetic.write", "synthetic.job", "synthetic.release"
 START_INPUT_ID = f"{CONTRACTS}jobs/tools.schema.json#/$defs/JobStartInput"
-"""Every synthetic tool's input contract: a ``kind`` and a free ``arguments`` object."""
+"""Every synthetic tool's input contract: a ``kind`` and a free ``arguments`` object, so the overhead run can send
+arguments near 10 KB that validate."""
 INPUT = "notes.txt"
 INPUT_BYTES = b"the lamp's sweep notes\n"
 OUTPUT_BUNDLE = json.loads((REGISTRY_FOLDER / "jobs.status.output.schema.json").read_text(encoding="utf-8"))
@@ -83,6 +87,9 @@ PAYLOAD: JsonObject = {
 INVALID_PAYLOAD: JsonObject = {"pairs": 30}
 """A payload the output contract refuses: it is no job handle."""
 WORKER = f"import os; open(os.environ['BENCHHAND_JOB_RESULT'], 'w').write({json.dumps(PAYLOAD)!r})"
+OVERHEAD_GOAL_MS = 10.0
+"""The plan's goal for the chain's overhead per call (plan.md, Performance Goals), an estimate the test reports."""
+OVERHEAD_CALLS = 200
 
 
 def arguments(*, as_job: bool = False, **extra: JsonValue) -> JsonObject:
@@ -160,6 +167,7 @@ class Bench:
     telemetry: StandInTelemetry
     cache: KeyedCache
     runs: list[str] = field(default_factory=list)
+    body_seconds: list[float] = field(default_factory=list)
     calls: int = 0
 
     def context(self) -> CallContext:
@@ -211,6 +219,7 @@ def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Env
     ``invalid_result``."""
 
     def body(call: CallState) -> Envelope:
+        started = time.perf_counter()
         bench = bench_of()
         bench.runs.append(name)
         assert call.arguments is not None and call.descriptor is not None
@@ -230,6 +239,7 @@ def _body(bench_of: Callable[[], Bench], name: str) -> Callable[[CallState], Env
         else:
             payload = INVALID_PAYLOAD if given.get("invalid_result") else PAYLOAD
             envelope = build(ResultParts(status=EnvelopeStatus.ok, payload=payload))
+        bench.body_seconds.append(time.perf_counter() - started)
         return envelope
 
     return body
@@ -480,3 +490,45 @@ def test_a_body_that_changes_its_arguments_in_place_is_credited_with_the_validat
     hit, _ = bench.call(READ, encoded(given))
     assert hit.provenance is not None and hit.provenance.cached
     assert bench.runs == [READ]
+
+
+def overhead_arguments() -> bytes:
+    """Arguments just under 10 KB that the input contract accepts."""
+    points: list[JsonValue] = []
+    raw = encoded(arguments(points=points))
+    while len(encoded(arguments(points=[*points, {"x": 0, "y": 0, "label": "p0000"}]))) < 10_000:
+        index = len(points)
+        points.append({"x": index, "y": index * 2, "label": f"p{index:04d}"})
+        raw = encoded(arguments(points=points))
+    assert 9_000 < len(raw) < 10_240
+    return raw
+
+
+def test_the_chains_overhead_per_call_is_reported(bench: Bench, capsys: pytest.CaptureFixture[str]) -> None:
+    """The write tool reads no input, so no input hashing is timed. The overhead is each call's time less its
+    body's, the audit append included. It is printed, never asserted: a loaded host times anything."""
+    raw = overhead_arguments()
+    bench.call(WRITE, raw)  # the first call creates and prunes the audit folder
+    bench.body_seconds.clear()
+    totals: list[float] = []
+    timed: list[tuple[str, Envelope]] = []  # each call's id and result, checked after the timing
+    for _ in range(OVERHEAD_CALLS):
+        calling = bench.context()
+        started = time.perf_counter()
+        result = bench.chain.call(WRITE, raw, calling)
+        totals.append(time.perf_counter() - started)
+        timed.append((calling.call_id, result))
+    overheads = sorted((total - body) * 1000 for total, body in zip(totals, bench.body_seconds, strict=True))
+    median = statistics.median(overheads)
+    p95 = overheads[int(len(overheads) * 0.95) - 1]
+    with capsys.disabled():
+        print(
+            f"\nchain overhead per call, {len(raw)}-byte arguments, {OVERHEAD_CALLS} calls: "
+            f"median {median:.2f} ms, p95 {p95:.2f} ms (goal under {OVERHEAD_GOAL_MS} ms, an estimate)"
+        )
+    entries = bench.audit()
+    assert len(entries) == OVERHEAD_CALLS + 1
+    for call_id, result in timed:
+        assert result.status is EnvelopeStatus.ok, result.findings
+        [entry] = [entry for entry in entries if entry["call_id"] == call_id]  # exactly one entry per call
+        checked_stamp(result, entry)
