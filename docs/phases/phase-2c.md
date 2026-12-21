@@ -1,8 +1,8 @@
 # Phase 2c: record core, release candidate 4
 
-Status: Awaiting the owner's sign-off of rc.4. Written 2026-12-21 against `main` at `103d52e71` (#844). The review gates of specs 003, 006 and 007 are run and merged. The Phase 2 gate of spec 005 is accepted, and its Phase 3 gate for the profile tools (`bhn-bohp`) is held by the owner until #841 lands.
+Status: Awaiting the owner's sign-off of rc.4. Written 2026-12-21 against `main` at `103d52e71` (#844), which stays the baseline for the lists below; [Since then on main](#since-then-on-main) covers what landed after it. The review gates of specs 003, 006 and 007 are run and merged. Both gates of spec 005 are accepted: Phase 2 on 2026-12-20 and Phase 3, for the profile tools (`bhn-bohp`), on 2026-12-21.
 
-Verdict: the record core of specs 003, 005, 006 and 007 is on `main`, carried over from rc.2: the object store, staged builds, the seal service with its recovery, `version.verify`, the assembly steps of spec 006, the profile tools of spec 005 and the record validation and evidence rules of spec 007. `rc4` proves the part of it that the installed wheels expose. The `version.seal` and `version.parts` tool bodies aren't built (#840, rc.7), so the acceptance seals through the storage service's Python calls.
+Verdict: the record core of specs 003, 005, 006 and 007 is on `main`, carried over from rc.2: the object store, staged builds, the seal service with its recovery, `version.verify`, the assembly steps of spec 006, the profile tools of spec 005 and the record validation and evidence rules of spec 007. `rc4` proves the part of it that the installed wheels expose. The `version.seal` and `version.parts` tool bodies landed on `main` after the baseline (#840), but the chain refuses `version.seal` until the flow stage check ships (`bhn-ibwg`, rc.5), so the acceptance still seals through the storage service's Python calls.
 
 ## What was built
 
@@ -15,7 +15,7 @@ All of it is merged on `main` at `103d52e71`, after `rc/v0.3.0-rc.3` (`2c3899195
 - Managed ignore and attribute files from the storage choice (`bhn-lzm6`, #189), and the setup entry point that records the main line and restores them (`bhn-xqpt`, #375).
 - Streamed record-tree hashing with the fixed junk rule set (`bhn-btc7`, #389).
 - The content-addressed object store, with no pins (`bhn-5852`, #404).
-- The staged-build writer: staging folders by job id with `build.json` as the marker (`bhn-l9w`, #411), the fd sync fix (`bhn-w7q9j`, #416), the refusal of a record changed by the writer's end (`bhn-dap`, #417), and the staged-build order and the results take (`bhn-mol-9jv.2`, #420).
+- The staged-build writer: staging folders by job id with `build.json` as the marker (`bhn-l9w`, #411), the fd sync fix (`bhn-w7q9j`, #416), the refusal of a record changed by the writer's end (`bhn-dap`, #417), and the staged-build order and the results take (`bhn-mol-9jv.2`, #420; the commit's `Bead-Id` trailer reads `bhn-9jv2`).
 - Bundles, assembled in staging and published by a no-replace rename (`bhn-q6ve`, #418), and their verification: changed, missing, unlisted, symlink and bytes-absent findings (`bhn-iiwk`, #419).
 - Labels: the next label, label claims and the collision check (`bhn-h9md`, #421).
 - Garbage collection from the manifests, `storage.collect` (`bhn-xgdg`, #422).
@@ -66,7 +66,7 @@ All of it is merged on `main` at `103d52e71`, after `rc/v0.3.0-rc.3` (`2c3899195
 - The review follow-ups: the T020 validate gate fails on any unallowed error (`bhn-tc9w8`, #568), the spec 006 lows (`bhn-x9id`, #567), the verify gaps (`bhn-mol-592.6`, #675), the assembly summary fields (`bhn-mol-592.12`, #679), gate-credit fingerprints, path containment and bounded step states (`bhn-mol-592.10`, #686), and the order and access joint inputs (`bhn-mol-592.13`, #693; `bhn-fmpgk`, #710; `bhn-3rq2n`, #712).
 - The anchor checks the assembly size bound first (`bhn-kvme6`, #691). The #334 cure hold sees only its sub-build (`bhn-fj1ch`, #649).
 - A cited interface missing from `interfaces.yaml` fails the step (`bhn-0r4i4`, #768), reported beside an unresolved place receiver (`bhn-f2gqs`, #790).
-- Spec and docs: FR-016 and FR-029 (`bhn-9u3j8`, #721), the QA findings (`bhn-tbldj`, #754), and the quickstart's migrate rows (`bhn-xjm8a`, #762). Also the verify-tasks report (#648), the retrospective (#793) and the spec aligned with `main` (#827).
+- Spec and docs: FR-016 and FR-029 (`bhn-9u3j8`, #721), the QA findings (`bhn-tbldj`, #754), and the quickstart's migrate rows (`bhn-xjm8a`, #762). Also the verify-tasks report (`bhn-mol-8ao`, #648), the retrospective (`bhn-mol-srq1`, #793) and the spec aligned with `main` (`bhn-mol-of10`, #827).
 - The spec 006 review-gate run on a copy of a real record (`bhn-956u`, #564), and the SC-006 rerun of all three hand conversions (`bhn-mol-592.7`, #673).
 
 **Spec 007, record validation and evidence**
@@ -81,29 +81,35 @@ All of it is merged on `main` at `103d52e71`, after `rc/v0.3.0-rc.3` (`2c3899195
 - The spec 007 lows (`bhn-otl0.1`, #576), the quickstart's real-record script (`bhn-vjqw8`, #743), and the FR-040 and FR-041 exceptions for spec 006 (`bhn-mol-opew.6`, #792).
 - The spec 007 Phase 2 review gate (`bhn-bnir`, #742), and its Phase 3 gate through the chain (`bhn-924f`, #767, labelled rc.7).
 
+### Since then on main
+
+Written against `origin/main` at `73d0ee865`. Neither landing below is part of the baseline, and neither means rc.4 tests the behavior it adds: `rc4` runs the profile tools and `version.verify`, and seals through the storage service.
+
+- `5bbb8f1a5` (#840, `bhn-mol-9jv.4` and `bhn-90es`): the `version.seal` and `version.parts` tool bodies. `version.seal` still can't run through the shipped chain, which has no stage check (`bhn-ibwg`, rc.5), so the acceptance doesn't use it.
+- `670327b12` (#841, `bhn-fkai8`): `project.record_profile` lists the new decision in `design/decisions/index.md` in the same transaction (spec 005 FR-006). This was the prerequisite the owner held spec 005's Phase 3 gate on, and it is satisfied.
+- The owner accepted spec 005's Phase 3 gate (`bhn-bohp`, record PR #824) on 2026-12-21, after the rerun that followed #841. That acceptance closes the gate. It isn't a sign-off of rc.4.
+
 ## Review gates
 
 | Spec | Gate | Bead | Pull request | Status |
 |---|---|---|---|---|
 | 003 | Phase 2: `storage_run` on a copy of a real record | `bhn-nsrm` | #674 | Accepted |
 | 005 | Phase 2: the record model on a copy of a real record | `bhn-okxu` | #738 | Accepted by the owner on 2026-12-20 |
-| 005 | Phase 3: the profile tools on a copy of a real record | `bhn-bohp` | none yet | Held by the owner until #841 lands (`bhn-fkai8`, the decision index) |
+| 005 | Phase 3: the profile tools on a copy of a real record | `bhn-bohp` | #824 | Accepted by the owner on 2026-12-21, after #841 landed |
 | 006 | Phase 2: the assembly structure on a copy of a real record | `bhn-956u` | #564, rerun #673 | Run and merged; its follow-ups landed in #568 and #570 |
 | 007 | Phase 2: validate and the assessment on a copy of a real record | `bhn-bnir` | #742 | Accepted by the owner on 2026-12-20 |
 
-The gate documents are [project storage](phase-2-project-storage.md), [record model extensions](phase-2-record-model-extensions.md), [assembly structure](phase-2-assembly-structure.md) and [record validation](phase-2-record-validation.md). `bhn-bohp` is labelled rc.7, so the profile tools' gate doesn't hold rc.4.
+The gate documents are [project storage](phase-2-project-storage.md), [record model extensions](phase-2-record-model-extensions.md), [assembly structure](phase-2-assembly-structure.md) and [record validation](phase-2-record-validation.md). `bhn-bohp` is labelled rc.7. Its acceptance on 2026-12-21 comes after the baseline, and doesn't sign off rc.4.
 
 ## What was left out and why
 
-- **The `version.seal` and `version.parts` tool bodies.** Both are placeholders in the wiring (`bhn-mol-9jv.4`, `bhn-90es`). #840 builds them for rc.7. Until then a version is sealed only by a Python call of the storage service.
+- **A seal through the `version.seal` tool.** #840 built the bodies of `version.seal` and `version.parts` after the baseline (`bhn-mol-9jv.4`, `bhn-90es`), but the policy step refuses a seal tool with `chain.policy.stage_unknown` while the flow stage check is the refusing default (`bhn-ibwg`, rc.5). Checked with `benchhand debug call version.seal` on this branch. The acceptance therefore seals through the storage service's Python calls, and adds no stand-in stage check.
 - **A kernel build.** No shipped tool writes a staged build, so the acceptance and the 003 gate stage a build with the staged-build writer directly.
 - **The flow stage check.** The policy step keeps the refusing `StageCheckUnavailable` default (`bhn-ibwg`, rc.5), as in rc.3.
-- **The decision index after a profile recording.** `project.record_profile` writes the decision file but doesn't list it in `design/decisions/index.md` (spec 005 FR-006). #841 fixes it.
 
 ## Known gaps
 
-- `bhn-79vg8`: the 007 Phase 3 gate's deferred item G1 reruns the three tools on a sealed copy of a real record once `version.seal` ships (rc.7).
-- `bhn-fkai8`: the decision index, as above. It is in progress in #841.
+- `bhn-79vg8`: the 007 Phase 3 gate's deferred item G1 reruns the three tools on a sealed copy of a real record once a sealed copy can be made through the tools (rc.7).
 - `bhn-t5xe`: the collection doesn't yet get the sealed files of borrowed library parts from part sourcing (Phase 4).
 - The 003 gate ran on one real record on one machine, under the default `ignored` storage choice only. `lfs` and `git` weren't run.
 - On a large record, a failed `version.verify` result can go over its size bound. #678 puts a by-code summary of the findings in the fallback, and the full result stays retrievable through `result.retrieve`.
@@ -111,7 +117,7 @@ The gate documents are [project storage](phase-2-project-storage.md), [record mo
 
 ## How it was verified
 
-The `rc4` acceptance (`tests/test_acceptance_rc4.py`, run by `pytest -m rc4`) installs every workspace wheel into a fresh venv. It converts the reference lamp-arm `hw/` record to `design/` with the installed wheels' `migrate` and runs each test on its own copy, never on the original. Every tool call runs the installed `benchhand debug call TOOL --json`, the shipped registry and the chain, and the test judges the envelope it prints. At the end of each test, a script in the venv checks every envelope against `envelope` and its stamp against `tool/provenance`. It checks each audit line against `tool/audit` and asserts that the installed `benchhand_core` isn't the checkout's.
+The `rc4` acceptance (`tests/test_acceptance_rc4.py`, run by `pytest -m rc4`) installs every workspace wheel into a fresh venv. It converts the reference lamp-arm `hw/` record to `design/` with the installed wheels' `migrate` and runs each test on its own copy, never on the original. Every tool call runs the installed `benchhand debug call TOOL --json`, the shipped registry and the chain, and the test judges the envelope it prints. Each test that calls a tool ends with a script in the venv that checks every envelope it kept against `envelope` and its stamp against `tool/provenance`, and each audit line of the project copies it names against `tool/audit`. The sealing test audits the project whose fixture called `project.questions` and `project.record_profile`, and the verify test audits both `project` and the `changed` copy where the failing verify ran. The script asserts that the installed `benchhand_core` isn't the checkout's.
 
 1. **The record reads and validates.** `record.read` returns `design/product.yaml` as written, with the file in its stamp. `record.validate` gives `ok`, verdict `pass` and no finding. A broken product document gives verdict `fail` with `record.unreadable`, so the empty list isn't the validator doing nothing.
 2. **The assembly structure and steps validate.** The record reader types the assembly with 3 occurrences, 2 subassemblies, 12 joints and 9 operations, and `record.validate` passes it. A joint whose child isn't a part of the record gives exactly `assembly.joint_reference` at `/joints/0/child`. A retaining-ring step moved onto a part not yet installed gives exactly `assembly.into_absent` at `/operations/4`.

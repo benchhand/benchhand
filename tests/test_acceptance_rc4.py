@@ -15,9 +15,11 @@ broken joint and a broken step, run the three profile tools of spec 005 through 
 record, check), stage a build and seal it through spec 003's seal service, and pass `version.verify` on the
 sealed version and fail it on a changed snapshot.
 
-Left out because main does not give the wheels a public way to do it: the `version.seal` and `version.parts` tool
-bodies (#840, rc.7), so the build is staged and sealed by Python calls of the storage service and only the verify
-goes through a tool call, and a kernel build, so the staged build holds a written output and a binary from a file.
+Left out because main does not give the wheels a public way to do it: a seal through the `version.seal` tool, whose
+body is on main (#840) but which the chain's policy step refuses with `chain.policy.stage_unknown` until the flow
+stage check ships (`bhn-ibwg`, rc.5), so the build is staged and sealed by Python calls of the storage service and
+only the verify goes through a tool call, and a kernel build, so the staged build holds a written output and a
+binary from a file.
 
 The wheels come from tests/_rc_wheels.py: with BENCHHAND_RC_DIST set, the release's own.
 """
@@ -361,13 +363,17 @@ def test_the_profile_tools_run_through_the_chain(project: Path, calls: Calls) ->
     ]
 
 
-def test_a_build_is_staged_and_sealed_through_the_seal_service(sealed: dict[str, Any]) -> None:
+def test_a_build_is_staged_and_sealed_through_the_seal_service(
+    sealed: dict[str, Any], project: Path, calls: Calls
+) -> None:
     assert sealed["staged"] == {"carried": True, "findings": []}
     assert (sealed["version"], sealed["path"], sealed["same_build"]) == ("v1", SEALED, True)
     assert (sealed["carried"], sealed["not_carried"]) == (["rc4-check"], [])
     assert sealed["staging_removed"] == ["rc4-build"]
     assert sealed["findings"] == []
     assert sealed["record_snapshot_is_design"] is True
+    # The fixture's two tool calls, their envelopes and audit lines against the contracts in the installed wheels.
+    assert calls.audit(project) == [["project.questions", "ok"], ["project.record_profile", "ok"]]
 
 
 def test_version_verify_passes_on_the_sealed_version(
@@ -387,4 +393,13 @@ def test_version_verify_passes_on_the_sealed_version(
     assert (refused["status"], refused["verdict"]) == ("ok", "fail")
     assert codes(refused) == [("version.file_changed", "error", f"{SEALED}/record/product.yaml", None)]
     assert [bundle["verdict"] for bundle in refused["payload"]["bundles"]] == ["fail", "pass"]
-    assert [tool for tool, _status in calls.audit(project)][-1] == "version.verify"
+    # `changed` is a copy of `project` made after the first verify, so its audit starts with the same three lines.
+    assert calls.audit(project, changed) == [
+        ["project.questions", "ok"],
+        ["project.record_profile", "ok"],
+        ["version.verify", "ok"],
+        ["project.questions", "ok"],
+        ["project.record_profile", "ok"],
+        ["version.verify", "ok"],
+        ["version.verify", "ok"],
+    ]
