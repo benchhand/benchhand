@@ -28,7 +28,8 @@ SHIPPED_COPY = "shipped--"
 
 @dataclass(frozen=True)
 class GuidelineSet:
-    """One valid guideline set: what matching reads of it, and the sha256 of its file (guidelines.py:121)."""
+    """One valid guideline set: what matching reads of it, the sha256 of its file (guidelines.py:121), the name of
+    the file and the path, relative to design/, of each source artifact its limits cite."""
 
     id: str
     revision: int
@@ -36,6 +37,8 @@ class GuidelineSet:
     abstract: bool
     scope: JsonMap
     sha256: str
+    file: str = ""
+    artifacts: tuple[str, ...] = ()
 
     @property
     def ref(self) -> str:
