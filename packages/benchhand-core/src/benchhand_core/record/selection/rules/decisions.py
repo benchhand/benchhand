@@ -56,7 +56,7 @@ def _assess(ctx: Context, view: PartView) -> Assessed:
     results = [
         *part_results(view),
         *route_results(ctx, view),
-        *see_through(ctx, view),
+        *see_through(view),
         *requirement_results(ctx, view),
     ]
     return Assessed(view.candidate, tuple(results), candidate_status(results))

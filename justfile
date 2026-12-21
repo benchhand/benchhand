@@ -344,9 +344,14 @@ test-durations:
 test-fuzz:
     uv run pytest -p no:xdist -p no:randomly --timeout=0 -m fuzz tests/fuzz
 
+# The corpus replay of every fuzz target alone (spec 017 FR-030): the one item that runs before any generation. A pull
+# request's `fuzz` job runs it.
+test-fuzz-replay:
+    uv run pytest -p no:xdist -m fuzz tests/fuzz/test_f00_replay.py
+
 # The fixed cases of the fuzz targets, serially: the seeds, the matrices, the corpus replay and the harness checks,
-# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A pull
-# request's `fuzz` job runs it; every other CI run runs `test-fuzz`.
+# without the cells marked `fuzz_generation`, which spend the target's budget on generated examples. A merge group's
+# `fuzz` job runs it; a heavy-tier run runs `test-fuzz`.
 test-fuzz-matrix:
     uv run pytest -p no:xdist -p no:randomly --timeout=0 -m 'fuzz and not fuzz_generation' tests/fuzz
 

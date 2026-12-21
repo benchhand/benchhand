@@ -65,6 +65,8 @@ from benchhand_core.record.profile.check import check_profile
 from benchhand_core.record.profile.recorder import Recording, record_profile
 from benchhand_core.record.store import read_record
 
+from .conftest import approve_answers
+
 PRODUCT = documents.PRODUCT.path
 FDM = "processes/fdm"
 MACHINING_ASKED = ["fea", "stack_up", "critique", "storage/sealed_binaries"]
@@ -86,6 +88,7 @@ def edit(root: Path, path: str, change: Callable[[Any], None]) -> None:
     data = yaml.safe_load(file.read_text(encoding="utf-8"))
     change(data)
     file.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    approve_answers(root)
 
 
 def edit_profile(root: Path, change: Callable[[Any], None]) -> None:
@@ -167,6 +170,20 @@ def test_a_cited_decision_that_does_not_approve_gives_the_approvals_reason(machi
     assert codes(findings) == [("decision.not_approving", PRODUCT, "/flow/profile/decision")]
     assert "flow/profile cites DR-001, a design decision with status proposed" in findings[0].message
     assert "only an approving decision sets the flow profile" in findings[0].message
+
+
+def test_an_answer_changed_after_its_decision_is_one_stale_decision_finding(machining: Path) -> None:
+    """The recorded decision approved `stack_up: auto` as an accepted default; an edit to `off`, answered by the
+    user, that records nothing leaves it approving other answers (record/decision 2.4.0, `subject_digest`), so the
+    check names it at the citation."""
+    file = machining / PRODUCT
+    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    data["flow"]["profile"]["stack_up"] = "off"
+    data["flow"]["profile"]["asked"]["stack_up"] = "user"
+    file.write_text(yaml.safe_dump(data, sort_keys=False), encoding="utf-8")
+    findings = check_profile(machining)
+    assert codes(findings) == [("profile.decision_stale", PRODUCT, "/flow/profile/decision")]
+    assert "DR-001" in findings[0].message
 
 
 def test_only_the_cited_decision_is_judged(machining: Path) -> None:
@@ -391,6 +408,7 @@ def test_a_bare_word_is_the_value_of_a_two_state_field(
     text = text.replace("    asked:\n", f"    asked:\n{clearances}")
     assert text.count(line) == 1
     file.write_text(text.replace(line, bare), encoding="utf-8")
+    approve_answers(printing)
     read = read_record(printing)
     assert read.product is not None
     node: Any = as_json(read.product)["flow"]["profile"]

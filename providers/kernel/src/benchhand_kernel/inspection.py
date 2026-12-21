@@ -2,7 +2,8 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The operations of ``kernel/inspect`` except ``diff`` (spec 016, FR-034 to FR-038, FR-070; IR-125, IR-201).
+"""The operations of ``kernel/inspect`` except ``diff`` (spec 016, FR-034 to FR-038, FR-070; IR-125, IR-201). The
+``diff`` is ``benchhand_kernel.diff``'s, which reads its input files with this module's helpers.
 
 ``serve_inspect`` answers one request with one operation's exact values from OCCT (``benchhand_kernel.measure``), or
 with one finding and no value. It measures and never judges: no output holds a verdict over the record, and the
@@ -138,14 +139,24 @@ def scratch(out_dir: Path) -> Iterator[Path]:
             parent.rmdir()
 
 
-def load_step(ref: KernelFileRef, work: Path, what: str) -> list[Any]:
-    """The top-level shapes of the STEP file ``ref`` names, read from its verified bytes."""
+def verified_copy(ref: KernelFileRef, work: Path, what: str) -> Path:
+    """The verified bytes of the file ``ref`` names, written to ``work`` for OCCT to read."""
     verified = work / f"{ref.sha256}.step"
     verified.write_bytes(read_verified(ref, what))
+    return verified
+
+
+def read_copy(verified: Path, what: str) -> list[Any]:
+    """The top-level shapes of a verified copy."""
     try:
         return [shape for _, shape in step.read_shapes(verified)]
     except step.StepError as failure:
         raise Refusal("kernel.input_unreadable", f"{what}: {failure}") from None
+
+
+def load_step(ref: KernelFileRef, work: Path, what: str) -> list[Any]:
+    """The top-level shapes of the STEP file ``ref`` names, read from its verified bytes."""
+    return read_copy(verified_copy(ref, work, what), what)
 
 
 class Parts:
@@ -370,7 +381,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
 """The served operations by their input model. ``diff`` is not among them."""
 
 
-def _refused(operation: str, refusal: Refusal, kernel: KernelIdentity) -> HookResultBase:
+def refused(operation: str, refusal: Refusal, kernel: KernelIdentity) -> HookResultBase:
     output = KernelInspectOutput.model_validate(
         {
             "operation": operation,
@@ -411,9 +422,9 @@ def serve_inspect(
             outcome = OPERATIONS[type(request)](request, work)
         coverage, artifacts = _deliver(outcome, ctx)
     except Refusal as refusal:
-        return _refused(request.operation, refusal, kernel)
+        return refused(request.operation, refusal, kernel)
     except measure.MeasureError as failure:
-        return _refused(request.operation, Refusal(QUERY_INVALID, str(failure)), kernel)
+        return refused(request.operation, Refusal(QUERY_INVALID, str(failure)), kernel)
     output = KernelInspectOutput.model_validate(
         {
             "operation": request.operation,

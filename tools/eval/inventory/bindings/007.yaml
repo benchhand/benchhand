@@ -778,12 +778,12 @@
 - id: S007-FR-040
   kind: cited
   test: packages/benchhand-core/tests/config/test_limits.py::test_a_project_may_lower_or_raise_a_record_limit_within_its_range
-  bound_sha256: cc18947ff2c8a2516fb18dc89b9099c74d4422162ab66f50ce2285c347b2b689
+  bound_sha256: 08a9b4d817cdf8a72758c0a4e5760292a9b626248d9d0ca08d41fd75d191e17e
 
 - id: S007-FR-041
   kind: cited
   test: packages/benchhand-core/tests/record/test_record_read_caps.py
-  bound_sha256: 626c03ca064ee2a7f06c89bff4e804a15937c84ae0c393ea3a0aa4dc258bfc3e
+  bound_sha256: 132e1cb9c514d08dec55b8861891d7c8410483b43d3aa8a6e987e8b166c49754
 
 - id: S007-FR-042
   kind: simple

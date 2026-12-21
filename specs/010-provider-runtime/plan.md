@@ -193,6 +193,8 @@ tests/test_provider_contracts.py
 
 **Structure decision**: no new package. The runtime and the kit are in `benchhand-provider`, the host is the `benchhand_core.providers` subpackage, and the mount is one module of the CLI (research R1).
 
+**Provider exit (FR-022)**: `Provider.run()` serves until `exit` or end of input, runs the functions registered with `Provider.at_exit` and then calls `os._exit` with the protocol's status, so hook threads and a blocked writer never hold up the exit. The functions run in order on one daemon thread and have `AT_EXIT_SECONDS` (1.0 s, exported by `benchhand_provider`) together: half the host's 2 s wait before it kills the process group. That is a constant, not a setting, and it has no entry in spec 009's limit registry. No function starts at or after `AT_EXIT_SECONDS` less 0.1 s, the time kept for the note. When they haven't finished, one line on standard error says they ran out of time, and the process exits with them still running. The first user is the FreeCAD runner (spec 015), which ends its job's process group there.
+
 ## Contracts (TypeSpec under `contracts/`)
 
 The fields are in [data-model.md](data-model.md). This section lists the models, their files and their versions.

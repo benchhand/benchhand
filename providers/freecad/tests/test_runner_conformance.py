@@ -8,10 +8,9 @@ FR-056, FR-068).
 ``just provider-conformance --manifest providers/freecad/tests/cad_app/freecad-test.toml`` runs the same kit,
 and finds ``freecadcmd`` on ``PATH`` as this test puts it there.
 
-Spec 010's host doesn't offer the ``artifacts`` feature yet (``negotiation.HOST_FEATURES``), so no provider can
-list an artifact through it. The listed-artifact case runs through the kit, which offers the feature and checks
-that the call wrote nothing outside ``outDir`` and nothing there it didn't list, and then hands the provider's
-answer to the host's own verification, ``calls.outcome_of``.
+The listed-artifact case runs through the kit, which offers the ``artifacts`` feature and checks that the call
+wrote nothing outside ``outDir`` and nothing there it didn't list, and then hands the provider's answer to the
+host's own verification, ``calls.outcome_of``.
 """
 
 from __future__ import annotations
