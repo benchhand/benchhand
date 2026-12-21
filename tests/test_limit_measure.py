@@ -31,11 +31,21 @@ from limit_measure.registry import FIXED, fixed_table, registry_table
 PAGE = Path(__file__).resolve().parents[1] / "docs" / "phases" / "limits-remeasure.md"
 
 
+def _table_in(page: str, rendered: str) -> str:
+    """The whole Markdown table of the page that starts with the rendered table's header row."""
+    lines = page.splitlines()
+    start = lines.index(rendered.splitlines()[0])
+    end = start
+    while end < len(lines) and lines[end].startswith("|"):
+        end += 1
+    return "\n".join(lines[start:end])
+
+
 def test_the_page_quotes_the_registry_and_the_fixed_constants_as_the_code_has_them() -> None:
     page = PAGE.read_text(encoding="utf-8")
 
-    assert registry_table() in page
-    assert fixed_table() in page
+    assert _table_in(page, registry_table()) == registry_table()
+    assert _table_in(page, fixed_table()) == fixed_table()
 
 
 @pytest.mark.parametrize(
