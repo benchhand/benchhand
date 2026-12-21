@@ -60,7 +60,10 @@ def test_a_python_name_resolves_only_where_each_part_nests_in_the_one_before(
     assert names_symbol(tmp_path / "gate.py", name) is found
 
 
-@pytest.mark.parametrize(("name", "found"), [("FlowEdge", True), ("flowGuideTool", True), ("Flow", False)])
+@pytest.mark.parametrize(
+    ("name", "found"),
+    [("FlowEdge", True), ("flowGuideTool", True), ("Flow", False), ("Missing.", False), (".FlowEdge", False)],
+)
 def test_a_typespec_name_is_a_whole_word_of_the_file(tmp_path: Path, name: str, found: bool) -> None:
     (tmp_path / "flow.tsp").write_text(TYPESPEC, encoding="utf-8")
     assert names_symbol(tmp_path / "flow.tsp", name) is found

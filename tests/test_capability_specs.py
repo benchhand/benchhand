@@ -515,6 +515,8 @@ def test_an_id_that_doesnt_exist_is_a_problem(
         ("docs/missing.py#Gate", "no file docs/missing.py"),
         ("pkg/gate.py#Gate.close", "pkg/gate.py has no symbol Gate.close"),
         ("pkg/gate.py#Gate:open", "a symbol is letters, digits"),
+        ("pkg/gate.py#Gate.", "pkg/gate.py has no symbol Gate."),
+        ("pkg/gate.py#.bad", "a symbol is letters, digits"),
     ],
 )
 def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
@@ -526,6 +528,15 @@ def test_a_pointer_that_doesnt_resolve_is_a_problem_on_its_line(
     line = next(number for number, text in enumerate(lines, start=1) if pointer in text)
     assert f"{SPECS_DIR}/engine.md:{line}: {pointer}" in problems
     assert problem in problems
+
+
+def test_a_typespec_pointer_ending_in_a_dot_is_not_a_source(repo: Repo) -> None:
+    (repo.root / "docs").mkdir(parents=True, exist_ok=True)
+    (repo.root / "docs/flow.tsp").write_text("model Missing {}\n", encoding="utf-8")
+    repo.bodies["engine"][2] = "- **REQ-1.** The flow loads. Source: `docs/flow.tsp#Missing.`."
+    problems = "\n".join(repo.check())
+    assert "docs/flow.tsp has no symbol Missing." in problems
+    assert "REQ-1 cites no source" in problems
 
 
 def test_a_symbol_of_a_file_that_is_not_markdown_is_a_source(repo: Repo) -> None:

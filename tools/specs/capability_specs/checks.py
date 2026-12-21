@@ -35,9 +35,9 @@ _SYMBOL_POINTER = re.compile(
     r"^(?P<path>[A-Za-z0-9_.][A-Za-z0-9_./-]*\.(?!md#)[A-Za-z]+)#(?P<anchor>[A-Za-z0-9_][A-Za-z0-9_./-]*)$"
 )
 """A pointer to a symbol of a file that is not Markdown: `path.py#Class.method` (see `file_symbols`)."""
-_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z]+#(?:[A-Za-z0-9_]|$)")
+_CITATION_SHAPED = re.compile(r"^[^\s:]+:[0-9]|^[^\s:#]+\.md#|^[^\s:#]+\.[A-Za-z]+#(?:[A-Za-z0-9_.]|$)")
 """A span that reads as a pointer, a path then a colon and a digit, a Markdown path then `#` (whatever follows),
-or a path with another extension then `#` and a symbol or nothing, whether or not it is a well-formed one."""
+or a path with another extension then `#` and a symbol (one that starts with a dot included) or nothing, whether or not it is a well-formed one."""
 _ORACLE_PATH = re.compile(r"^reference/[A-Za-z0-9_./-]+\.[A-Za-z]+$")
 """A whole-file citation of a prototype oracle: a literal path under `reference/`, with no `#`."""
 _BARE_FILE = re.compile(r"^[A-Za-z0-9_.][A-Za-z0-9_./-]*/[A-Za-z0-9_.-]+\.[A-Za-z]+$")

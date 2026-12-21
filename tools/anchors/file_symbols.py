@@ -12,7 +12,9 @@ path that keys the entry (`IR-044`, `skills/cad-record/scripts/emit.py`). How it
   `ReadTests.test_x` fails when `test_x` belongs to another class. A file that does not parse names nothing.
 - YAML and JSON: the file is parsed, and the whole name, dots included, is one entire scalar or key of it, so
   a word inside a longer note does not count.
-- Any other code file (TypeSpec, TOML): the last part appears as a whole word. The file is not parsed."""
+- Any other code file (TypeSpec, TOML): the last part appears as a whole word. The file is not parsed.
+
+In a code file a name with an empty part (`Missing.`, `.bad`, `a..b`) names nothing."""
 
 from __future__ import annotations
 
@@ -32,6 +34,8 @@ _Scope = ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
 def names_symbol(path: Path, name: str) -> bool:
     """Whether the file at ``path`` declares ``name``, resolved as the file's kind says (see the module docs)."""
     text = path.read_text(encoding="utf-8")
+    if path.suffix not in _DATA_SUFFIXES and not all(name.split(".")):
+        return False
     if path.suffix == ".py":
         try:
             tree = ast.parse(text)
