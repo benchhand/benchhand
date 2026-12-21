@@ -739,9 +739,6 @@ tools/eval/tests/test_agent_runner.py::test_the_host_check_names_a_host_that_lis
 tools/eval/tests/test_agent_runner.py::test_the_host_check_needs_a_known_launch_session  # 1.1 s slowest of 1 case
 tools/eval/tests/test_agent_runner.py::test_the_host_check_needs_the_resumed_session_to_answer_the_reply_it_was_sent  # 2.1 s slowest of 1 case
 tools/eval/tests/test_agent_runner.py::test_the_host_check_prints_the_listed_tools_and_the_resume_result  # 2.2 s slowest of 1 case
-tools/eval/tests/test_bindings.py::test_bindings_check_mode_fails_on_drift_and_names_the_item  # 2.6 s slowest of 1 case
-tools/eval/tests/test_bindings.py::test_bindings_every_committed_cited_test_is_collected  # 13.9 s slowest of 1 case
-tools/eval/tests/test_bindings.py::test_bindings_the_committed_tree_has_no_drift  # 2.9 s slowest of 1 case
 tools/eval/tests/test_debug_worker.py::test_a_dropped_projects_edge_and_registry_are_freed  # 4.2 s slowest of 1 case
 tools/eval/tests/test_debug_worker.py::test_a_project_served_again_keeps_its_edge_and_is_dropped_last  # 2.8 s slowest of 1 case
 tools/eval/tests/test_debug_worker.py::test_the_worker_keeps_the_edges_of_the_last_eight_projects_only  # 3.6 s slowest of 1 case
@@ -757,14 +754,6 @@ tools/eval/tests/test_install_runner.py::test_a_noisy_child_stops_its_step_at_th
 tools/eval/tests/test_install_runner.py::test_a_request_to_a_child_that_stops_reading_meets_its_deadline  # 1.2 s slowest of 1 case
 tools/eval/tests/test_install_runner.py::test_a_session_child_that_streams_skipped_lines_without_end_meets_its_deadline  # 2.2 s slowest of 1 case
 tools/eval/tests/test_install_runner.py::test_a_timeout_reaps_every_process_the_child_launched  # 1.2 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_check_fails_after_one_fr_bullet_of_a_spec_is_edited  # 3.6 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_check_fails_when_a_spec_item_has_a_null_line  # 1.0 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_check_fails_when_a_spec_item_has_no_valid_line  # 1.4 s slowest of 2 cases
-tools/eval/tests/test_sources.py::test_sources_check_fails_with_a_hint_when_a_source_is_not_an_object  # 1.0 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_check_passes_after_a_blank_line_moves_every_item_of_a_spec  # 3.0 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_check_passes_before_the_committed_copy_is_edited  # 3.1 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_check_passes_when_a_committed_line_differs_but_is_valid  # 2.6 s slowest of 1 case
-tools/eval/tests/test_sources.py::test_sources_the_committed_file_is_current_and_valid  # 2.8 s slowest of 1 case
 
 # Second list (2026-12-21): every function with a case of 1 s or more in tests/.test_durations that the first list missed
 # (the first list did not cover most of tests/, the always-run directory). Same rules: a parking-lot entry, 48 h to a verdict.
