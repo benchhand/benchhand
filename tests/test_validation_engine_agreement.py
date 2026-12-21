@@ -4,9 +4,9 @@
 
 """The Python validator (jsonschema-rs) and the generated TypeScript validators (Ajv) give one verdict.
 
-A pull request runs a smoke: the first valid and first invalid fixture of every contract, each with its expected
-verdict. The full run (``tests/heavy-tests.txt``) takes the corpus of every example and invalid fixture of every
-contract, and mutations of each (a key dropped, a value
+A pull request runs a smoke: the first valid and first invalid fixture of a few roots and ``$defs``, each with its
+expected verdict. The full run (``tests/heavy-tests.txt``) takes the same first fixtures of every contract, then the
+corpus of every example and invalid fixture of every contract with mutations of each (a key dropped, a value
 replaced by another type, an extra key, an array emptied or doubled), judged by both. The patterns are judged
 apart: jsonschema-rs reads them with Rust's regex engine and Ajv with ECMAScript's, so each pattern of every
 contract meets strings that those engines read differently (a final newline, accents, other digits, astral
@@ -34,6 +34,7 @@ needs_ajv = pytest.mark.skipif(
 )
 CONTRACTS = "https://benchhand.github.io/benchhand/contracts/"
 REPLACEMENTS: list[Any] = [None, True, 0, -1, 1.5, "", "x", "Bad Name!", "a\n", [], {}, ["x", "x"], "é"]
+SMOKE_CONTRACTS = ["common/check", "common/url", "jobs/tools"]
 MUTANTS_PER_EXAMPLE = 60
 CALLS_PER_NODE_RUN = 20_000
 
@@ -95,12 +96,17 @@ def _corpus() -> list[tuple[Path, str, str, Any]]:
     return corpus
 
 
-def _smoke_corpus() -> list[tuple[Path, str, str, Any, bool]]:
+def _first_fixtures(stems: list[str] | None = None) -> list[tuple[Path, str, str, Any, bool]]:
     """``(validator module, schema id, export name, instance, expected verdict)``: a case's first valid and first
-    invalid fixture."""
+    invalid fixture, for the contracts named by ``stems`` or for every contract."""
     corpus = []
     root = REPO_ROOT / EXAMPLES_OUT
-    for fixture in sorted(root.rglob("*.examples.json")):
+    fixtures = (
+        sorted(root.rglob("*.examples.json"))
+        if stems is None
+        else [root / f"{s}.examples.json" for s in stems]
+    )
+    for fixture in fixtures:
         stem = fixture.relative_to(root).as_posix().removesuffix(".examples.json")
         module = REPO_ROOT / TYPESCRIPT_OUT / f"{stem}.validate.js"
         for case in json.loads(fixture.read_text())["cases"]:
@@ -113,18 +119,32 @@ def _smoke_corpus() -> list[tuple[Path, str, str, Any, bool]]:
     return corpus
 
 
-@needs_ajv
-def test_python_and_ajv_give_the_expected_verdict_to_the_first_fixtures_of_every_contract() -> None:
-    corpus = _smoke_corpus()
+def _expected_verdict_misses(corpus: list[tuple[Path, str, str, Any, bool]]) -> list[tuple[Any, ...]]:
     ajv_says = ajv_calls([(module, export, instance) for module, _, export, instance, _ in corpus])
     wrong = []
     for (_, schema_id, _, instance, expected), ajv in zip(corpus, ajv_says, strict=True):
         python = violations(schema_id, instance) == []
         if not python == ajv == expected:
             wrong.append((schema_id, instance, expected, python, ajv))
-    assert wrong[:3] == []
-    assert len(corpus) > 100
+    return wrong
+
+
+@needs_ajv
+def test_python_and_ajv_give_the_expected_verdict_to_a_few_root_and_defs_fixtures() -> None:
+    corpus = _first_fixtures(SMOKE_CONTRACTS)
+    assert {schema_id.partition("#")[2] == "" for _, schema_id, *_ in corpus} == {
+        True,
+        False,
+    }  # roots and $defs
     assert {expected for *_, expected in corpus} == {True, False}
+    assert _expected_verdict_misses(corpus)[:3] == []
+
+
+@needs_ajv
+def test_python_and_ajv_give_the_expected_verdict_to_the_first_fixtures_of_every_contract() -> None:
+    corpus = _first_fixtures()
+    assert len(corpus) > 100
+    assert _expected_verdict_misses(corpus)[:3] == []
 
 
 @needs_ajv
