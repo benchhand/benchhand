@@ -20,3 +20,4 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/benchhand_contracts"]
+# scratch: proves the wheels plan (grp-bhn-ci); close without merging
