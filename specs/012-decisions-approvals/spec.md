@@ -386,8 +386,8 @@ equal, and run the migrate reference test.
 - **FR-012**: A written decision MUST read back equal to what the writer was given. Source: oracle
   `test_a_written_record_reads_back_equal_to_its_input`; constitution VI.
 - **FR-013**: The writer MUST update an existing decision in the same call for a retitle and a status change. A
-  retitle whose slug changes MUST rename the file and rewrite every link to the old file name in the record and the
-  index. A status change to `superseded` MUST write `superseded_by`, whose entries name other existing decisions. A
+  retitle whose slug changes MUST rename the file and rewrite every inline and reference link to the old file name,
+  skipping fenced and inline code, in the record and the index (amended 2026-12-21, owner: no further CommonMark scope). A status change to `superseded` MUST write `superseded_by`, whose entries name other existing decisions. A
   superseding decision rewritten in place MUST leave the decisions it supersedes valid. Source: REQ-21, IR-214,
   bead `bhn-uoi`.
 - **FR-014**: A rewrite of a decision MUST go through FR-013's update, keep its number, and keep every citation of it
