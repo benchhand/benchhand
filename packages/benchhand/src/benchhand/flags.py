@@ -32,13 +32,6 @@ class BooleanFlag:
     remove_by: date
 
 
-RECORD_MIGRATION = BooleanFlag(
-    key="record-migration", default=False, kind="release", owner="sjors", remove_by=date(2027, 2, 26)
-)
-"""`benchhand record migrate`, prototype record version 2 to 3. Not offered at the first release (owner,
-2026-11-27): prototype record v2 exists only inside the benchhand repositories. The evidence reader's
-in-memory upgrade of sealed v2 snapshots uses the migrate rules directly and is not behind this flag."""
-
 # remove_by is provisional (lead, 2026-12-03).
 FLOW_MIGRATION = BooleanFlag(
     key="flow-migration", default=False, kind="release", owner="sjors", remove_by=date(2027, 6, 30)
@@ -61,7 +54,7 @@ KERNEL_TOOLS = BooleanFlag(
 the end-to-end build of lamp-arm through MCP passes, then removed (spec 016, plan.md, Closing). sdk.describe isn't
 gated."""
 
-FLAGS = (RECORD_MIGRATION, FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS)
+FLAGS = (FLOW_MIGRATION, JOBS_START, KERNEL_TOOLS)
 
 
 @dataclass(frozen=True)
@@ -73,11 +66,6 @@ class FlagDecisions:
     enabled: frozenset[str]
     """The key of every flag in ``FLAGS`` that is on. A key flags.yaml defines but ``FLAGS`` doesn't is never
     decided, so it is never here."""
-
-    @property
-    def record_migration(self) -> bool:
-        """Whether `benchhand record migrate` is on."""
-        return RECORD_MIGRATION.key in self.enabled
 
 
 def file_provider(path: Path = FLAGS_FILE) -> FeatureProvider:

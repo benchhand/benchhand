@@ -11,10 +11,10 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/descriptorpb"
 
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/contracts"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/lint"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/policy"
-	"github.com/benchhand/benchhand-next/tools/celcheck/internal/profile"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/contracts"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/lint"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/policy"
+	"github.com/benchhand/benchhand/tools/celcheck/internal/profile"
 )
 
 // presenceLint runs the presence lint (FR-031) over each checked expression against the descriptor set of the

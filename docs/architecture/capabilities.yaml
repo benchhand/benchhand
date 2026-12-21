@@ -398,14 +398,12 @@ capabilities:
     phase: 1
     status: built
     scope: deferred
-    note: 'The code exists behind the record-migration feature flag, off
-      by default (owner 2026-11-27: no migration offered at first release).
-      The evidence reader''s in-memory upgrade of sealed v2 snapshots
-      uses the same rules and is not behind the flag.'
+    note: 'The code is kept importable and unexposed (owner 2026-12-21,
+      bhn-g4zs0): the CLI command and the record-migration flag are
+      removed, and the evidence reader no longer upgrades sealed v2
+      snapshots in memory.'
     evidence:
       - packages/benchhand-core/src/benchhand_core/record/migrate/service.py:330
-      - packages/benchhand/src/benchhand/cli/app.py:80
-      - packages/benchhand/src/benchhand/flags.py:35
     owner:
       - packages/benchhand-core
       - packages/benchhand
@@ -1270,7 +1268,7 @@ capabilities:
   - id: cli-app
     title: The benchhand CLI
     purpose: A thin Typer launcher and admin tool. On main it has
-      `version`, `record migrate` and `config list|get|set`; Phase 3
+      `version`, `doctor`, `debug call` and `config list|get|set`; Phase 3
       adds the launcher and the other admin subcommands.
     layer: cli
     container: containers.md:cli
@@ -1279,12 +1277,9 @@ capabilities:
     scope: baseline
     evidence:
       - packages/benchhand/src/benchhand/cli/app.py:21
-    note: Only version, doctor, record migrate, config and debug call are on
-      main; the plan's other subcommands arrive in Phases 3 to 6.
+    note: Only version, doctor, config and debug call are on main; the plan's other subcommands arrive in Phases 3 to 6.
     owner:
       - packages/benchhand
-    depends_on:
-      - record-migrate
     open_questions:
       - read-only-cli
     adrs:
@@ -4990,17 +4985,15 @@ cli:
       ref: packages/benchhand/src/benchhand/cli/app.py:64
   - name: record migrate
     capability: record-migrate
-    status: built
-    evidence:
-      - packages/benchhand/src/benchhand/cli/app.py:80
+    status: dropped
     phase: 1
     access: write
     role: admin
     source:
       kind: code
-      ref: packages/benchhand/src/benchhand/cli/app.py:79
-    note: Behind the record-migration feature flag, off by default; with
-      it off the command refuses with feature.disabled.
+      ref: packages/benchhand/src/benchhand/cli/app.py:20
+    note: 'Removed (owner 2026-12-21, bhn-g4zs0): the command and the
+      record-migration flag are gone, and the code is kept unexposed.'
   - name: mcp
     capability: mcp-server
     status: planned

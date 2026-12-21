@@ -363,6 +363,7 @@ seal the same label, merge them, and validate.
   `--resume` and `--undo` MUST refuse with a finding and write nothing. A future migrate apply copies `hw/` to
   `design/` and leaves `hw/` untouched; nothing is built for it now. (Source: ADR-0023 Consequences; bead
   `bhn-aef`; owner answer 003-Q4.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* The `record-migration` flag and `benchhand record migrate` are removed: the command is gone from the CLI and the shipped flags, and nothing reads the prototype's `hw/` for a user any more, so the flag-on read of a prototype record above is no longer offered. The migrate code (`benchhand_core.record.migrate`) is kept importable and unexposed, for a later use. The owner: "delete the command, but keep its code without exposing it to users as we may want to use it in the future"; "we don't have any prototypes".
 - **FR-003**: benchhand MUST write machine data only under `.benchhand/`, to these places: `sealed/<kind>/`,
   `objects/sha256/` (FR-035), the state database, the staging area `staging/` outside `sealed/`,
   `work/<unit>/`, `logs/` with `logs/jobs/` for job result files (spec 004) and `logs/audit/` (spec 011),
@@ -378,6 +379,7 @@ seal the same label, merge them, and validate.
 - **FR-005**: The prototype's sealed history under `hw/` MUST be read where it lies and never moved or
   rewritten. This applies only with the `record-migration` flag on. (Source: ADR-0023 Decision 10;
   `docs/contract/record-migration.md:89`.)
+  *Amended 2026-12-21 (owner, bead `bhn-g4zs0`).* With the `record-migration` flag removed, `version.parts` reads nothing under `hw/`, and the evidence reader no longer upgrades a version the prototype sealed at record_version 1 or 2 in memory: it refuses one with `evidence.prototype_sealed`, and a carried packet of that form with `packet.unupgradable`. The sealed-folder edge case of the prototype above is historical. `version.parts` refuses a version under `.benchhand/sealed/` whose sealed `record/product.yaml` is at record_version 1 or 2 with `evidence.prototype_sealed`, and no digest forms over one in `evidence.assess`, `evidence.digest` or the evidence anchor of `record.validate`. A manifest that lists no snapshot still reads. The upgrade code (`migrate.sealed`) is kept and unreferenced from the shipped path.
 
 **Sealed bundles**
 
@@ -551,6 +553,11 @@ seal the same label, merge them, and validate.
   part names. It MUST NOT remove an unreferenced object younger than 24 hours. It MUST work from the
   manifests, not from the object index alone, so this holds with the state database unavailable. (Source:
   ADR-0023 Decision 5 (`objects_index` is derivable), IR-202, plan-review S3, analyze check S3 and ADR-0026.)
+  _Note, 2026-12-21 (lead decision, reversible): ADR-0026 removed the pins, not the link-count guard. Collection
+  still keeps an object whose link count isn't 1, as a safety net that errs on the side of keeping: a bundle's
+  hard link, a staging folder's link or a copy in progress holds the object even when no manifest names it
+  yet. The guard adds no requirement beyond the three above; `storage/collection.py` and
+  `docs/contract/storage.md` apply it._
 - **FR-036**: The object store MUST belong to one project and sit inside it, so that copying the project
   folder copies every object. (Source: ADR-0023 Decision 8.)
 - **FR-037**: A freeze or a release MUST be refused while a cited artifact's bytes are absent, and the refusal
@@ -672,20 +679,31 @@ seal the same label, merge them, and validate.
     else, and `version.seal` doesn't stamp them; `version.parts` stamps the claim files and manifests its
     collision check read, as they decide its refusal.
 
-  Three inputs of `version.seal` are not left out by this note, and are not yet stamped. They are named here so
-  that the stamp isn't read as covering them, and a follow-up the lead files closes each:
-  - the `build.json` of each staged build other than the one sealed. Reading them selects the candidate, and
-    they decide which entry wins when two builds list the same kind and subject (`not_carried` itself is sorted
-    by key). They also give the cleanup fields `staging_removed` and `staging_retained_bytes` that the envelope
-    reports on success. They don't enter the published bundle, but they are inputs of those envelope summaries.
-    (The staged result manifests of those builds are stamped, as the listing read them.)
-  - the managed files' bytes (`.gitignore` and `.gitattributes`) that the seal reads to choose which of them to
-    restore. They decide `managed_files_restored` in the success envelope. They aren't in the published bundle,
-    and no report names them.
+  `version.seal` stamps these inputs by the sha256 of the raw bytes it read, while each file stands. It names each
+  file by the path that file resolves to inside the project, where the seal read it:
+  - the `build.json` of each completed staged build that a listing reads. The listings select the candidate,
+    choose which entry wins when two builds list the same kind and subject, and give the cleanup fields
+    `staging_removed` and `staging_retained_bytes`. The order of `not_carried` is by key. The carry-forward
+    listing names only the builds other than the sealed one. The seal's choice and its read of the sealed build's
+    outputs name that one;
+  - the managed files (`.gitignore` and `.gitattributes`) that the seal compares to choose which of them to
+    restore. They decide `managed_files_restored`;
+  - both kinds of input as recovery's plan read them, reported before recovery acts. So a seal that only
+    completes an interrupted one stamps what decided its cleanup and its restore;
+  - the `build.json` that the estimate read to choose between an answer in the call and a job. The call's own
+    answer stamps it, a `pending` answer included.
+
+  A managed file that is absent or not a regular file gives no bytes. A read of a managed file that exceeds the
+  length of its content gives no complete bytes. The seal stamps neither, and restores both.
+
+  One input of `version.seal` is not left out by this note, and is not yet stamped. It is named here so that the
+  stamp isn't read as covering it, and a follow-up the lead files closes it:
   - the `staged_results` rows of the state database, which `version.seal` looks up to trust a carried check's
     writer. A row that is missing or differs makes the result `writer_unverified`, so the lookup decides the
-    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it,
-    because the reports name files read and a row is not one.
+    published manifest's `carried` list: it is an input of the published bundle. The stamp doesn't record it: its
+    inputs name files by path and the sha256 of their bytes (spec 011, FR-049), and a row is not a file. The state
+    database can also lie outside every root (FR-042). Stamping it needs an input kind in spec 011's stamp that
+    isn't a file.
 - **FR-052**: Every refusal in this spec MUST be an envelope: `refused` with a reason and a next action, or
   `error` with named findings, the first actionable one first. None MAY be a raised error. (Source: spec 011;
   constitution V; RULE-08.)
@@ -929,6 +947,8 @@ seal the same label, merge them, and validate.
   files, a supplier STEP included.
 - **SC-004**: For every pattern of the junk rule set, a planted file enters 0 snapshots. A junk file written
   into a sealed folder afterwards stales 0 versions.
+
+  *Amended 2026-12-21 (bead `bhn-ci0qo`, owner decision 2026-12-20).* One case per distinct behaviour: a planted file for each kind of junk rule (name, folder, glob, whatever the set distinguishes), and, written into one sealed fixture afterwards, both post-seal junk paths: a loose junk file the manifest doesn't list (skipped) and an ordinary file under a junk folder (pruned with the folder). Each stales 0 versions. The full listing of the set's patterns is checked once statically against the shipped rule file. Each pattern isn't planted on its own.
 - **SC-005**: N sealed versions that share a byte-identical binary hold 1 copy of it in the object store.
 - **SC-006**: After the state database is deleted at any point of a session, 0 sealed versions, decisions or
   logs are lost, and the next call of an operation that doesn't need the job journal succeeds.

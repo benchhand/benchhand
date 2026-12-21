@@ -28,10 +28,10 @@ _CLASSES = (
 
 
 def render_function_map(reference: ReferenceMap) -> str:
-    lines = ["# Function map: prototype to benchhand-next", "", GENERATED_NOTICE, ""]
+    lines = ["# Function map: prototype to benchhand", "", GENERATED_NOTICE, ""]
     lines += [
         f"Each diagram follows one area of the prototype at `{reference.reference_commit[:7]}`. "
-        "A prototype file is on the left and its home in benchhand-next is on the right. "
+        "A prototype file is on the left and its home in benchhand is on the right. "
         "The arrow names the phase that builds the home: `P1` is Phase 1 of the design plan. "
         "`phase open` means the home waits on an open question.",
         "",
@@ -122,7 +122,7 @@ def _flowchart(area: str, entries: list[Entry]) -> list[str]:
         *left,
         "    end",
     ]
-    lines += ['    subgraph next["benchhand-next"]']
+    lines += ['    subgraph next["benchhand"]']
     for target, node in right.items():
         lines.append(f"        {node}[{_label(target)}]")
     lines += ["    end", *edges, *classes]

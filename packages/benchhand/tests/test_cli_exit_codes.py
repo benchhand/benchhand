@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import shutil
-from collections.abc import Callable
 from dataclasses import replace
 from pathlib import Path
 from typing import NamedTuple
@@ -23,7 +22,6 @@ from benchhand.cli import edge as edge_module
 from benchhand.cli import main
 from benchhand.cli.edge import REGISTRY_UNREADABLE, Edge, Host
 from benchhand.cli.exit_codes import exit_code
-from benchhand.flags import RECORD_MIGRATION
 from benchhand_contracts import Envelope
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus, Verdict
 from benchhand_core.config.limits import (
@@ -32,10 +30,8 @@ from benchhand_core.config.limits import (
 )
 from benchhand_core.config.load import SETTINGS_RETIRED_KEY
 from benchhand_core.middleware.registry import REGISTRY_FILE
-from openfeature.provider.in_memory_provider import InMemoryFlag, InMemoryProvider
 from platformdirs import user_config_path
 from provider_world import CLI_RUN, SYNTHETIC, manifest_text
-from typer.testing import CliRunner
 
 LAMP_ARM_HW = Path(__file__).resolve().parents[3] / "reference" / "examples" / "lamp-arm" / "hw"
 
@@ -124,30 +120,6 @@ def test_the_envelope_has_no_exit_code_field() -> None:
     assert "exit" not in str(Envelope.model_json_schema()["properties"]).lower()
 
 
-Invoke = Callable[..., object]
-
-
-def _invoke(make_edge: Callable[..., Edge], args: list[str]):  # noqa: ANN202
-    flag = InMemoryFlag("on", {"on": True, "off": False})
-    provider = InMemoryProvider({RECORD_MIGRATION.key: flag})
-    edge = make_edge(args, provider=lambda: provider)
-    return CliRunner().invoke(app, args, obj=edge)
-
-
-def test_ir085_malformed_record_no_traceback(
-    tmp_path: Path, make_edge: Callable[..., Edge], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A record whose product.yaml isn't valid YAML gives a named finding and exit 1, with no traceback."""
-    shutil.copytree(LAMP_ARM_HW, tmp_path / "hw")
-    (tmp_path / "hw" / "product.yaml").write_text("record_version: [unclosed\n")
-    monkeypatch.chdir(tmp_path)
-    result = _invoke(make_edge, ["record", "migrate", "hw"])
-    assert result.exit_code == 1, result.output
-    assert "Traceback" not in result.output
-    assert "error record." in result.output
-    assert "product.yaml" in result.output
-
-
 def _leaf_commands() -> list[list[str]]:
     """The argument path of every registered leaf command."""
     paths: list[list[str]] = []
@@ -168,21 +140,12 @@ USAGE = 2
 REFUSED = 1
 OK = 0
 SWEEP = [
-    # (command, extra arguments, exit code, text the output must hold). A usage error holds Click's message;
-    # the migrate rows with a message from app.py reach record_migrate's own argument checks, past the flag.
+    # (command, extra arguments, exit code, text the output must hold). A usage error holds Click's message.
     (["version"], [], OK, "0."),
     (["version"], ["--no-such-option"], USAGE, "No such option"),
     (["version"], ["\x00", "not/a/path"], USAGE, "unexpected extra argument"),
     (["version"], ["--undo"], USAGE, "No such option"),
     (["version"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "No such option"),
-    (["record", "migrate"], [], USAGE, "expected the project's hw/ directory"),
-    (["record", "migrate"], ["--no-such-option"], USAGE, "No such option"),
-    (["record", "migrate"], ["\x00", "not/a/path"], USAGE, "embedded null character"),
-    (["record", "migrate"], ["--undo"], USAGE, "requires an argument"),
-    (["record", "migrate"], ["--apply", "--resume", "--undo", "x", "y"], USAGE, "takes no HW"),
-    (["record", "migrate"], ["--resume", "hw"], REFUSED, "error migrate.deprecated hw"),
-    (["record", "migrate"], ["--undo", "x", "hw"], USAGE, "takes no HW, --apply or --resume"),
-    (["record", "migrate"], ["not-hw"], USAGE, "expected the project's hw/ directory"),
     (["doctor"], [], REFUSED, "chromium (required)"),
     (["debug", "call"], [], USAGE, "Missing argument"),
     (["debug", "call"], ["no.such.tool", "{}"], USAGE, "It offers:"),
@@ -217,9 +180,7 @@ SWEEP = [
 @pytest.fixture
 def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A host that is all under ``tmp_path``: HOME, the XDG directories and the working directory, which holds a
-    synthetic project. Nothing of the real user's configuration or state is read or written. The record-migration
-    flag is on, through the flag provider the edge reads its flags from (the shipped flags.yaml has it off), so
-    ``record migrate`` reaches its argument checks."""
+    synthetic project. Nothing of the real user's configuration or state is read or written."""
     for name, folder in {
         "HOME": "home",
         "XDG_CONFIG_HOME": "xdg/config",
@@ -233,8 +194,6 @@ def isolated_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     shutil.copytree(LAMP_ARM_HW, project / "hw")
     (project / "design").mkdir()  # the record folder marks the project (spec 003, FR-001)
     monkeypatch.chdir(project)
-    provider = InMemoryProvider({RECORD_MIGRATION.key: InMemoryFlag("on", {"on": True, "off": False})})
-    monkeypatch.setattr(edge_module, "file_provider", lambda: provider)
     return project
 
 
@@ -305,7 +264,7 @@ def test_the_sweep_covers_every_registered_command() -> None:
     """The sweep can fail by vacuity: every registered leaf command has a row, and the two known ones exist."""
     leaves = _leaf_commands()
     assert ["version"] in leaves
-    assert ["record", "migrate"] in leaves
+    assert ["doctor"] in leaves
     assert ["config", "list"] in leaves
     assert {tuple(path) for path, *_ in SWEEP} == {tuple(leaf) for leaf in leaves}
 
@@ -364,7 +323,7 @@ BAD_LIMIT_VALUES: dict[str, tuple[str, str, str, str]] = {
     ),
     "below-minimum": ("[flow]\nmax_issues = -5\n", SETTINGS_LIMIT_OUT_OF_RANGE, "flow.max_issues", "-5"),
 }
-LIMIT_READERS = [["version"], ["record", "migrate", "hw"]]
+LIMIT_READERS = [["version"], ["config", "list"]]
 """Every registered command: each one loads both files, and the edge resolves every registered limit for it."""
 LAYER_LABELS = {"user": "<user-config>/benchhand.toml", "project": "benchhand.toml"}
 """How a finding names each layer's file (FR-065)."""

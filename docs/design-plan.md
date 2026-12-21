@@ -104,6 +104,8 @@ History: `git filter-repo` brings over the test suites, examples, schemas and ha
 3. Move the open beads, the issues that should survive, and the release tags to keep.
 4. Update the Claude plugin marketplace (`/plugin marketplace add benchhand/benchhand`), the PyPI project URLs, the GHCR image path and the docs links.
 
+> **Done, 2026-12-21.** The swap happened (PR #891): `benchhand/benchhand-next` is now `benchhand/benchhand` and the prototype is archived as `benchhand/benchhand-legacy`. The text above and the "temporary repo" wording elsewhere in this plan record the plan as written before the swap, and its `benchhand-next` names are history.
+
 Until the swap, everything that carries the repo name reads it from one place, `release.toml` (ADR-0015), in CI and in the templates: the plugin marketplace, the image tags and the docs links. The swap is then a single change.
 
 ### 3. Transport: stdio vs localhost HTTP (D10)
