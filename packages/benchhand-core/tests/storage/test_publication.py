@@ -1506,7 +1506,7 @@ def _replaced_between_reads(monkeypatch: pytest.MonkeyPatch, layout: ProjectLayo
     return replaced
 
 
-def test_a_version_replaced_between_recoverys_reads_refuses_the_seal_and_credits_nothing(
+def test_a_version_replaced_between_the_recovery_reads_refuses_the_seal_and_credits_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bhn-r6qay: a committed intent's version replaced after recovery checked its digest is never completed."""
@@ -1526,7 +1526,7 @@ def test_a_version_replaced_between_recoverys_reads_refuses_the_seal_and_credits
     assert _tree(layout.staging) == staging
 
 
-def test_an_unclaimed_version_replaced_between_recoverys_reads_gets_no_claim(
+def test_an_unclaimed_version_replaced_between_the_recovery_reads_gets_no_claim(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bhn-r6qay: a version folder that no claim or intent names gets no claim from a manifest it no longer holds."""
@@ -1542,7 +1542,7 @@ def test_an_unclaimed_version_replaced_between_recoverys_reads_gets_no_claim(
     assert _claims(layout) == []
 
 
-def test_a_version_replaced_between_recoverys_reads_after_a_kill_in_cleanup_is_not_resumed(
+def test_a_version_replaced_between_the_recovery_reads_after_a_kill_in_cleanup_is_not_resumed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bhn-r6qay: a cleanup killed after the intent's removal isn't finished for a version replaced meanwhile."""
@@ -1557,7 +1557,7 @@ def test_a_version_replaced_between_recoverys_reads_after_a_kill_in_cleanup_is_n
     assert layout.staged_build_manifest("job-1").is_file()
 
 
-def test_a_staged_check_replaced_between_recoverys_reads_is_carry_lost(
+def test_a_staged_check_replaced_between_the_recovery_reads_is_carry_lost(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bhn-r6qay: a staged result replaced after recovery checked its listed sha256 is never carried."""
@@ -1575,7 +1575,7 @@ def test_a_staged_check_replaced_between_recoverys_reads_is_carry_lost(
     assert _check_folders(layout, "v1") == ["LMP-0001", "LMP-0003"]
 
 
-def test_a_landed_check_replaced_between_recoverys_reads_is_check_conflict(
+def test_a_landed_check_replaced_between_the_recovery_reads_is_check_conflict(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """bhn-r6qay: a carried check at its target replaced after recovery compared its manifest isn't accepted."""
