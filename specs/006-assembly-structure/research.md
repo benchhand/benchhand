@@ -22,7 +22,7 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   - `record/rules/interfaces.py` and `record/rules/bom.py` (changed) hold #333's interface guard and the BOM
     quantity rule of R10.
   - `record/evidence/` (changed) holds the obligation rows, the record-decided outcomes and the fingerprints.
-  - `record/migrate/` (changed) holds the three rows, the membership rule and the two splices.
+  - `record/migrate/` (changed) holds the rows, the membership rule and the splices.
 - **Why.** The reference map gives `assembly_operations.py` the home `record/rules/assembly.py`, in Phase 2.
   That file already has 267 lines of inventory and joint rules. #334's order module has 493 lines. One file
   for both would be too big to review. So the order checks get their own module beside it, and the map entry
@@ -224,6 +224,9 @@ other specs at the tips listed in [plan.md, Cross-spec interfaces](plan.md#cross
   (`assembly-bench-sub-build`, `assembly-place-retained-by`, `assembly-install-place`), the kinds design's
   membership rule and the two YAML splices are recorded in the record-migration epic's notes (`bhn-m2vc`), for a
   future apply that copies `hw/` into `design/` and leaves `hw/` untouched (FR-031, FR-032).
+- **Outcome.** Main later registered `assembly-bench-unit` (the conversion), `assembly-bench-sub-build` and
+  `assembly-place-retained-by` (refusals) in `record/migrate/rules.py`, with `insert_after` and `replace_text`
+  splices, and no `assembly-install-place`. `apply` stays deprecated. FR-031 and FR-032 state what shipped.
 - **Why.** Spec 003 FR-002 forbids writes under `hw/`, and running apply on a copy doesn't change that
   (critique C1). Sealed snapshots still go through the in-memory upgrade (`migrate/sealed.py`), which checks the
   schema, not the validator. So a snapshot with an unretained `place` still reads (FR-019, FR-033). The upgrade

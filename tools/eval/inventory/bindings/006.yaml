@@ -338,9 +338,9 @@
   kind: journey
   surface: mcp
   expected:
-    outcome: The test project's assembly forms are recorded for
-      a future migrate
-  bound_sha256: a7243e88153dea1059bf1cec96f3f75922838b48ffd92d7e779083a85a5bbb62
+    outcome: The test project's assembly forms are covered for a
+      future migrate
+  bound_sha256: 20534ddd98d9c0446b82c9956e96245d41e9bbdbf66f6abb62d7df54aefd93c8
 
 - id: S006-US7-AS1
   kind: simple
@@ -356,13 +356,12 @@
   kind: simple
   surface: mcp
   expected:
-    given: the record-migration epic
-    when: its notes are read
-    then: they list `assembly-bench-sub-build` with its refusals
-      `migrate.sub_build_nested` and `migrate.sub_build_id_taken`,
-      `assembly-place-retained-by`, `assembly-install-place` and
-      the two splices, each citing ADR-0021 §9.
-  bound_sha256: 04c72e22526cc6c154198df0a783d172af7145d5e993a66993983e3a10fa0e70
+    given: a copy of a record whose bench step opens a unit installed
+      into another open unit
+    when: '`assembly-bench-unit` runs on it'
+    then: it refuses with `migrate.sub_build_nested`, and a unit
+      key that another subassembly or unit has gives `migrate.sub_build_id_taken`.
+  bound_sha256: 2549e89750f9d02880eb789300928aa012fd879474319166e021af21649fe672
 
 - id: S006-US7-AS3
   kind: simple
@@ -620,7 +619,7 @@
 - id: S006-FR-008
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_existing_equipment_stays_in_the_main_build_and_off_the_bench
-  bound_sha256: 3409a1fcd5f6fbcd5a1227d277afdbd0f3000a7a4c8e90205c61b4b6a2db93a6
+  bound_sha256: 35c852f2bf7d36fcaab70ae70c79ef726f107dc47b1c1be4274bc4414488f6da
 
 - id: S006-FR-009
   kind: cited
@@ -660,7 +659,7 @@
 - id: S006-FR-016
   kind: cited
   test: tests/test_assembly_contract.py
-  bound_sha256: bff62cc98a63e67bb301c502f8c6ad7189cef13bf9724a8cfb10a1b00417b07f
+  bound_sha256: 532ef6107ab98b562d3a91959a38ff9b3927898f1010cdfce2802fceb749f818
 
 - id: S006-FR-017
   kind: cited
@@ -722,7 +721,7 @@
 - id: S006-FR-025
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_steps.py::test_magnets_bonded_then_cured_then_the_hanger_installed_is_clean
-  bound_sha256: 0ee10fd91a81b865ac1f544da2e058cabc51b5dda14ad4777997ef96e09dda2b
+  bound_sha256: 704f2770d64db5c5eafaa145a33bc3978daa9eea35c33a6fb47620816874a83d
 
 - id: S006-FR-026
   kind: cited
@@ -763,29 +762,42 @@
   kind: simple
   surface: mcp
   expected:
-    requirement: 'Migrate is deprecated (owner decision 003-Q4),
-      so this spec MUST NOT build a migrate row. It MUST record
-      three rows for a future apply that copies `hw/` into `design/`
-      and leaves `hw/` untouched: - `assembly-bench-sub-build` adds
-      `sub_build` to each `bench` step and to every step of its
-      unit, and sets a unit install''s `part` to the sub-build id,
-      by the membership rule of the kinds design. It refuses with
-      `migrate.sub_build_nested` and `migrate.sub_build_id_taken`.
-      - `assembly-place-retained-by` turns `retained_by: <id>` into
-      `[<id>]`. - `assembly-install-place` turns `kind: install`
-      into `kind: place`. The record goes in the notes of the record-migration
-      spec''s epic.'
-  bound_sha256: 98d3b1eb303e66ae00623d80e8d90fec37e8169abab57bd81eebfd385a8bba52
+    requirement: 'Migrate is deprecated (owner decision 003-Q4):
+      `apply` and `resume` refuse with `migrate.deprecated` and
+      read nothing. The assembly forms are still covered by three
+      rows that main registers in `record/migrate/rules.py`, for
+      a future apply that copies `hw/` into `design/` and leaves
+      `hw/` untouched: - `assembly-bench-unit` is the conversion.
+      It adds `sub_build` to each `bench` step and to every step
+      of its unit, keys the unit to a subassembly that holds exactly
+      its members or writes a child subassembly that takes them,
+      and sets the install step''s `part` to the key, by the membership
+      rule of the kinds design. It refuses with `migrate.sub_build_nested`,
+      `migrate.sub_build_id_taken` and its other `migrate.sub_build_*`
+      findings. - `assembly-bench-sub-build` is a refusal row. A
+      `bench` step with no `sub_build` that `assembly-bench-unit`
+      leaves as it is gives `migrate.bench_sub_build`, one finding
+      per step, and the file stays unchanged. - `assembly-place-retained-by`
+      is a refusal row. A step whose `retained_by` is one step id
+      gives `migrate.retained_by_scalar`, one finding per step,
+      until the user writes it as a list. The file stays unchanged.
+      No row `assembly-install-place` exists: the prototype''s `install`
+      kind is not covered, and validate reports an unretained unit.
+      The rows are listed in `docs/contract/record-migration.md`.'
+  bound_sha256: b660405064e0f1c4b7efc1c542443a0a51c69176310028a85844cb04967891ed
 
 - id: S006-FR-032
   kind: simple
   surface: mcp
   expected:
-    requirement: 'This spec MUST NOT add a YAML editor splice. It
-      MUST record the two that a future apply needs, with the same
-      record as FR-031: a key added to a block mapping, and a flow
-      sequence put where a scalar was.'
-  bound_sha256: 9aa805adc648794812e71e01755075e8283e731e8424e7111bd4f5c9b6a68d6f
+    requirement: The YAML editor splices that main has are `insert_after`,
+      which adds a key to a mapping (`sub_build` after `kind` in
+      each step of a unit), and `replace_text`, which replaces a
+      scalar's text (the installing step's `part` becomes the key),
+      both in `record/migrate/yaml_edit.py`. The splice that would
+      put a flow sequence where a scalar was is not built, because
+      `assembly-place-retained-by` refuses and edits nothing.
+  bound_sha256: ab0c63180ce7628037af64c099e13cd2400976766068c82a9ec21e4b07ee55d8
 
 - id: S006-FR-033
   kind: simple
@@ -967,7 +979,7 @@
 - id: S006-FR-055
   kind: cited
   test: packages/benchhand-core/tests/record/test_assembly_budget.py
-  bound_sha256: 7f7a9e022d24ee3f58a84ef71a72529feaa9d9249844aeea2233947d51ca8d8e
+  bound_sha256: 84a4e1b5ab9d2d70810320f8c872ed872a4be0681b8f1a3f7d0b450622b48058
 
 - id: S006-FR-056
   kind: simple
@@ -1001,13 +1013,19 @@
   kind: simple
   surface: internal
   expected:
-    requirement: The validator states `assembly.joint_tree` (error)
+    requirement: 'The validator states `assembly.joint_tree` (error)
       when a part is the child of more than one joint, or when joints
       form a parent/child cycle. The finding names the joint by
       id and points at the second parent joint, or the first joint
       of the cycle in record order. It quotes no other record value,
-      and the inventory is not refused.
-  bound_sha256: 3413c0f563433d4d3d6985d77adf2bd382a89f99c3fc10aa2407876241e406e7
+      and the inventory is not refused. The validator gives no `assembly.joint_tree`
+      finding at all when the inventory is refused or a joint has
+      an end that resolves to no occurrence (that end is `assembly.joint_reference`).
+      It gives no cycle finding when a joint is its own parent and
+      child (also `assembly.joint_reference`) or when a part has
+      a second parent joint: the duplicate-parent finding is given
+      and the cycle check doesn''t run.'
+  bound_sha256: 84db37adff43f875d2899e98f20e8ed33d697c6d1dda639701ed3ab4f9d2c057
 
 - id: S006-FR-059
   kind: simple
@@ -1084,10 +1102,11 @@
   expected:
     requirement: A copy of the test project's record, in a `mktemp
       -d` folder, validates with 0 assembly errors after the documented
-      hand edits, which include the three conversions FR-031 records.
-      The original record and every sealed snapshot of the fixtures
-      keep their bytes, and every sealed snapshot still reads.
-  bound_sha256: d335c4a6a330fbb418d08bf4538b0bb317064df853c1b81902747c700602b45b
+      hand edits, which include the conversions and refusals FR-031
+      lists. The original record and every sealed snapshot of the
+      fixtures keep their bytes, and every sealed snapshot still
+      reads.
+  bound_sha256: 1db8419781a60b9ac126362ae253f41d4a5a9be8294336bb9cf240dbb18442c5
 
 - id: S006-SC-007
   kind: simple

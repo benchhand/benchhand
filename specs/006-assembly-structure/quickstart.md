@@ -128,7 +128,7 @@ reports them:
 - `assembly-place-retained-by` is a refusal. A `place` step whose `retained_by` is one step id is refused until the
   user writes it as a list.
 
-The record-migration epic's notes hold the splices for a future apply.
+The splices are `insert_after` and `replace_text` in `record/migrate/yaml_edit.py`.
 
 At the phase review, copy the test project's record into a `mktemp -d` folder, check that no symlink in the copy
 resolves outside it, and apply the documented hand edits there (kinds design, "Test project outcome"), the

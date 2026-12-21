@@ -244,26 +244,27 @@ Compare its two trees with an assembly export.
 
 ---
 
-### User Story 7 - The test project's assembly forms are recorded for a future migrate (Priority: P3)
+### User Story 7 - The test project's assembly forms are covered for a future migrate (Priority: P3)
 
 The test project uses `bench` steps without `sub_build`, `retained_by` as one id, and the prototype's
-`install`. Migrate is deprecated (owner decision 003-Q4), so this spec builds no migrate row. It records the three
-conversions and the two YAML splices for a future apply that copies `hw/` into `design/` and leaves `hw/`
-untouched. Sealed snapshots still read, and a copy of the record validates after the documented hand edits.
+`install`. Migrate is deprecated (owner decision 003-Q4), so `apply` and `resume` refuse. Main registers the
+conversion `assembly-bench-unit` and the refusal rows `assembly-bench-sub-build` and `assembly-place-retained-by`
+(FR-031), for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched. Sealed snapshots still
+read, and a copy of the record validates after the documented hand edits.
 
 **Why this priority**: The test project's record can't validate until one design covers every form (ADR-0021),
 and a future apply needs the conversions written down.
 
-**Independent Test**: Read every sealed snapshot fixture after the contract bumps, and check that the
-record-migration epic's notes hold the three conversions and the two splices.
+**Independent Test**: Read every sealed snapshot fixture after the contract bumps, and check that
+`record/migrate/rules.py` registers the three rows.
 
 **Acceptance Scenarios**:
 
 1. **Given** a sealed assembly written before `retained_by` existed, with a `place` step and no `retained_by`,
    **When** it is read through the in-memory upgrade, **Then** it reads with no error and its bytes don't change.
-2. **Given** the record-migration epic, **When** its notes are read, **Then** they list `assembly-bench-sub-build`
-   with its refusals `migrate.sub_build_nested` and `migrate.sub_build_id_taken`, `assembly-place-retained-by`,
-   `assembly-install-place` and the two splices, each citing ADR-0021 §9.
+2. **Given** a copy of a record whose bench step opens a unit installed into another open unit, **When**
+   `assembly-bench-unit` runs on it, **Then** it refuses with `migrate.sub_build_nested`, and a unit key that
+   another subassembly or unit has gives `migrate.sub_build_id_taken`.
 3. **Given** the package source, **When** it is searched for the three row ids, **Then** `record/migrate/rules.py`
    registers `assembly-bench-sub-build` and `assembly-place-retained-by` as refusal rows only: each returns its file
    unchanged and reports `migrate.bench_sub_build` or `migrate.retained_by_scalar`, one finding per step. The bench
@@ -357,8 +358,8 @@ finding.
   of a build or a member of a sub-build. (Source: ADR-0021 §7; prototype #333 and #334.)
 - **FR-008**: An existing occurrence MAY be the `part` of a `place` or a `disassemble` only. A `place` of it
   MUST come after a `disassemble` of it in the same build, or validate gives `assembly.installed_twice`. As
-  the `part` of a joining kind, `close` or `bench`, it gives `existing.installed`. As the `part` of an `adjust` or
-  `inspect` step, an existing occurrence gives `existing.equipment_operated` (lead ruling 2026-12-04, bhn-jv5p).
+  the `part` of a joining kind, `close` or `bench`, it gives `existing.installed`. As the `part` of an `adjust`, `inspect` or
+  `hold` step, an existing occurrence gives `existing.equipment_operated` (lead ruling 2026-12-04, bhn-jv5p).
   (Source: ADR-0021 §7; the kinds design D4, owner question 1.)
 - **FR-009**: The `existing.interface_missing` guard of prototype #333 MUST be ported with its tests as cases,
   resolving `@occurrence` references through the assembly inventory. (Source: port survey #333.)
@@ -395,7 +396,7 @@ finding.
   kinds are `press_fit`, `heat_set`, `retaining_ring`, `insert`, `fasten` and `join`. (Source: ADR-0021 §1.)
 - **FR-016**: A `place` step MUST install its `part` without a joint. It requires `into`, `direction` and
   `acceptance`, and allows `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`,
-  `predecessors` and `instructions`. It MUST NOT carry `edge_distance`, `engagement`, `torque`, `retention`,
+  `consumables`, `verify_joint`, `inspection`, `predecessors` and `instructions`. It MUST NOT carry `edge_distance`, `engagement`, `torque`, `retention`,
   `closes` or the `hold` fields. An interface it cites MUST have the placed part at one end. When the interface id repeats, the check reads the first entry of that id, and the sequence digest that every step's `assembly.order` row holds takes that entry's `from`, `to` and `pair` and nothing else of it. For that digest a description-only edit leaves it unchanged, and an edit of an end or the pair, or an earlier entry of the same id with other ends, changes it; an earlier entry identical in its ends changes nothing. The digest is not the only input: when an end of the cited interface names an occurrence a step operates, that occurrence's inputs hash the interface whole, so any edit of it stales the row. (Source: ADR-0021
   §2; the kinds design, "Per kind: place".)
 - **FR-017**: `retained_by` MUST be a list of at least one unique step id, or an open fact (`unknown` with a
@@ -439,7 +440,8 @@ finding.
   bhn-gh8m). (Source: ADR-0021 §2;
   the kinds design D1, owner question 2.)
 - **FR-025**: A `hold` step MUST carry `duration`, `fixture` and `orientation`, and MAY carry
-  `cure: {time, temperature}`. It MUST NOT carry `into`, `direction`, `path`, `edge_distance` or
+  `cure: {time, temperature}`, and the shared `consumables`, `verify_joint` and `inspection` that the contract
+  accepts on `place` too. It MUST NOT carry `into`, `direction`, `path`, `edge_distance` or
   `retained_by`. A cure figure MUST count only as a known fact with a datasheet source, or validate gives
   `assembly.cure_unsourced`. Validate MUST give #334's `assembly.hold_short` in #334's cases. A known duration
   in a unit that isn't a time unit MUST be refused, as spec 005 refuses a quantity of the wrong dimension, and
@@ -476,22 +478,27 @@ finding.
 
 **Migration and contract versions**
 
-- **FR-031**: Migrate is deprecated (owner decision 003-Q4), so this spec MUST NOT build a migrate row. It MUST
-  record three rows for a future apply that copies `hw/` into `design/` and leaves
-  `hw/` untouched:
-  - `assembly-bench-sub-build` adds `sub_build` to each `bench` step and to every step of its unit, and sets a
-    unit install's `part` to the sub-build id, by the membership rule of the kinds design. It refuses
-    with `migrate.sub_build_nested` and `migrate.sub_build_id_taken`.
-    (the conversion row is `assembly-bench-unit`; `assembly-bench-sub-build` is the refusal row; see
-    docs/contract/record-migration.md)
-  - `assembly-place-retained-by` turns `retained_by: <id>` into `[<id>]`.
-  - `assembly-install-place` turns `kind: install` into `kind: place`.
+- **FR-031**: Migrate is deprecated (owner decision 003-Q4): `apply` and `resume` refuse with
+  `migrate.deprecated` and read nothing. The assembly forms are still covered by three rows that main registers in
+  `record/migrate/rules.py`, for a future apply that copies `hw/` into `design/` and leaves `hw/` untouched:
+  - `assembly-bench-unit` is the conversion. It adds `sub_build` to each `bench` step and to every step of its unit,
+    keys the unit to a subassembly that holds exactly its members or writes a child subassembly that takes them,
+    and sets the install step's `part` to the key, by the membership rule of the kinds design. It refuses with
+    `migrate.sub_build_nested`, `migrate.sub_build_id_taken` and its other `migrate.sub_build_*` findings.
+  - `assembly-bench-sub-build` is a refusal row. A `bench` step with no `sub_build` that `assembly-bench-unit` leaves
+    as it is gives `migrate.bench_sub_build`, one finding per step, and the file stays unchanged.
+  - `assembly-place-retained-by` is a refusal row. A step whose `retained_by` is one step id gives
+    `migrate.retained_by_scalar`, one finding per step, until the user writes it as a list. The file stays
+    unchanged.
 
-  The record goes in the notes of the record-migration spec's epic. (Source: ADR-0021 §9; owner decision
-  003-Q4; critique C1.)
-- **FR-032**: This spec MUST NOT add a YAML editor splice. It MUST record the two that a future apply needs, with
-  the same record as FR-031: a key added to a block mapping, and a flow sequence put where a scalar was. (Source:
-  ADR-0021 §9; owner decision 003-Q4.)
+  No row `assembly-install-place` exists: the prototype's `install` kind is not covered, and validate reports an
+  unretained unit. The rows are listed in `docs/contract/record-migration.md`. (Source: ADR-0021 §9; owner decision
+  003-Q4; critique C1; `record/migrate/rules.py`.)
+- **FR-032**: The YAML editor splices that main has are `insert_after`, which adds a key to a mapping (`sub_build`
+  after `kind` in each step of a unit), and `replace_text`, which replaces a scalar's text (the installing step's
+  `part` becomes the key), both in `record/migrate/yaml_edit.py`. The splice that would put a flow sequence where a
+  scalar was is not built, because `assembly-place-retained-by` refuses and edits nothing. (Source: ADR-0021 §9;
+  owner decision 003-Q4.)
 - **FR-033**: Each contract change MUST be an additive minor bump under `docs/contract/versioning.md`, and
   never a major bump. A patch bump for a change that accepts the same instances, such as B4's `flow/flow`
   0.2.1, whose `NonblankText` became a bare `$ref` to `record/common`'s `nonblank_text`, meets this rule and
@@ -637,7 +644,14 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   record past this bound:
   - subassembly nesting: default 32 levels (registry entry `assembly.max_depth`; ceiling 256), the one setting;
   - occurrences: at most 5,000; subassemblies: at most 1,000; steps: at most 2,000; `retained_by` ids: at most
-    10,000 in total. These are fixed bounds (ADR-0026; security cut S22 retired the settings
+    10,000 in total;
+  - the order walk's per-step build states: at most 1,000,000 occurrence and closure references in total
+    (`MAX_STEP_STATE` in `record/rules/assembly_steps.py`). A step that changes nothing shares its build's state
+    with the step before it, so only a step after a change adds one. The walk stops before it makes the state that
+    would pass the bound, and validate gives one `assembly.too_large` error that names the bound, with no order
+    findings (CWE-400). The caps on occurrences and steps alone still let a walk hold millions.
+
+  These are fixed bounds (ADR-0026; security cut S22 retired the settings
     `assembly.max_occurrences`, `assembly.max_subassemblies`, `assembly.max_steps` and
     `assembly.max_retained_by_ids`, and kept the numbers as constants).
 
@@ -658,7 +672,10 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **FR-058**: The validator states `assembly.joint_tree` (error) when a part is the child of more than one joint, or
   when joints form a parent/child cycle. The finding names the joint by id and points at the second parent joint,
   or the first joint of the cycle in record order. It quotes no other record value, and the inventory is not
-  refused. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)
+  refused. The validator gives no `assembly.joint_tree` finding at all when the inventory is refused or a joint
+  has an end that resolves to no occurrence (that end is `assembly.joint_reference`). It gives no cycle finding
+  when a joint is its own parent and child (also `assembly.joint_reference`) or when a part has a second parent
+  joint: the duplicate-parent finding is given and the cycle check doesn't run. (Source: the pin's check_joints and joint_tree at 412b5d9; ADR-0015; bead bhn-z5nd.)
 - **FR-059**: A ledger entry that names an obligation the record decides (an existing part's `existing.purchase`,
   `existing.route`, `existing.process`, `existing.form` or `existing.manufacture`) credits nothing. The assessment
   states `evidence.record_decided` (warning) on the entry, pointing at its `obligation`, with the entry's id as
@@ -713,7 +730,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
 - **SC-005**: A single-part export and an assembly export use the same group names, and each group of the
   single part is one that FR-047 lists.
 - **SC-006**: A copy of the test project's record, in a `mktemp -d` folder, validates with
-  0 assembly errors after the documented hand edits, which include the three conversions FR-031 records. The
+  0 assembly errors after the documented hand edits, which include the conversions and refusals FR-031 lists. The
   original record and every sealed snapshot of the fixtures keep their bytes, and every sealed snapshot still
   reads.
 - **SC-007**: The contracts check records only minor bumps, or patch bumps that FR-033 allows, for this spec's
@@ -729,7 +746,7 @@ The viewer spec (list item 39) consumes these. Its filter and part-selector UI i
   lands, the record is under `hw/`.
 - **Phases.** Phase 2 builds the record side: FR-001 to FR-030, FR-033, FR-049, the category mapping of FR-051,
   FR-053's and FR-054's record halves, FR-055's record half, FR-057 and the resolver every export reads. FR-031
-  and FR-032 are recorded, not built. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half and the
+  and FR-032 are the rows and splices main registers (`record/migrate/`), with `apply` deprecated. FR-034 to FR-048, FR-050, FR-052, FR-056, FR-055's dispatch half and the
   check halves of FR-010, FR-026, FR-053 and FR-054 are Phase 4 acceptance. Other specs own that build, check,
   export, documentation, viewer and release work (plan, "Phase 4 owner trace"). Their tests run
   with the end-to-end tests, because they need a kernel (constitution IX). No Phase 2 task waits on them.
@@ -759,7 +776,14 @@ Other specs own these, and this spec depends on them:
   Its completeness rule counts BOM rows only for occurrences that resolve to `product` or `kit` (FR-048).
 - **The CEL rules pipeline (spec 002) and the flow engine (spec 001).** Gates read the obligations, and this
   spec adds rows to them. Nothing else changes there.
-- **Build kernel (later spec).** It writes the STEP and GLB files to FR-034 to FR-047 and FR-052, and refuses a
+- **Build kernel (spec 016).** It writes the product and scene files from an assembly request that carries the
+  occurrences and the groups that hold them, and nothing else (spec 016 FR-021). That is FR-034 to FR-040 and
+  FR-042, FR-041's product, `[Context]` and `[Tooling]`, FR-047's part body, `[Made]`, `[Purchased]`, `[Context]`
+  and `[Tooling]`, and FR-045, FR-046 and FR-052 for the definitions, occurrences and groups they hold. It writes
+  no other content of FR-041 to FR-047. The owner of each adds it to the request with a minor protocol version when
+  its producer lands: `[Joints]` and `[Poses]` (motion analysis); `[Envelopes]` and `[Findings]` with FR-043's
+  naming (checks, list item 31); `[Construction]` (no owner yet); FR-044's saved views and FR-047's section
+  views (renders and drawings, list item 35); and FR-052's stable ids of those items. The kernel also refuses a
   record past FR-055's budget before any provider dispatch.
 - **Viewer (list item 39).** It filters by the categories of FR-051 and isolates one part by the identity of
   FR-052, from a part selector or a tab. It applies the hidden defaults itself, and opens a failing check with
@@ -768,8 +792,8 @@ Other specs own these, and this spec depends on them:
   names no tool. A tool that later reads these structures declares its descriptor in the spec that owns it.
 - **Project storage (spec 003).** Its path controls (bead `bhn-kumu`) own the rooted read boundary for sealed
   and legacy reads (FR-033).
-- **Record migration (spec 46).** It holds FR-031's and FR-032's recorded rows and splices until migrate apply
-  comes back.
+- **Record migration (spec 46).** It holds FR-031's rows and FR-032's splices in `record/migrate/`, and `apply`
+  stays deprecated until it comes back.
 - **Check orchestration, interference and access (Phase 4).** They read the scene. The interference check
   applies RULE-39, and FR-030 gives it the step's declarations. The access check sweeps a whole sub-build as
   one body (IR-088), measures a hold's cited tool (FR-026), resolves a project-part envelope (FR-053) and

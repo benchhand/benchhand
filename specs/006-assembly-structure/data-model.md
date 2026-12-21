@@ -69,9 +69,9 @@ is a second source of a shape.
 
   | Kind | Requires | Allows besides `id`, `kind`, `part` | Forbids |
   |---|---|---|---|
-  | `place` | `into`, `direction`, `acceptance` | `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`, `predecessors`, `instructions` | `edge_distance`, `engagement`, `torque`, `retention`, `closes`, the hold fields |
+  | `place` | `into`, `direction`, `acceptance` | `interface`, `path`, `retained_by`, `sub_build`, `tools`, `tool_access`, `consumables`, `verify_joint`, `inspection`, `predecessors`, `instructions` | `edge_distance`, `engagement`, `torque`, `retention`, `closes`, the hold fields |
   | `bench` | `sub_build` | `fixture`, `orientation`, `instructions` | everything else |
-  | `hold` | `duration`, `fixture`, `orientation` | `cure`, `sub_build`, `tools`, `tool_access`, `predecessors`, `instructions` | `into`, `direction`, `path`, `edge_distance`, `retained_by` |
+  | `hold` | `duration`, `fixture`, `orientation` | `cure`, `sub_build`, `tools`, `tool_access`, `consumables`, `verify_joint`, `inspection`, `predecessors`, `instructions` | `into`, `direction`, `path`, `edge_distance`, `retained_by` |
   | the pin's 10 | as today | as today, plus `sub_build` and `instructions` | `retained_by`, the hold fields |
 
 - **Frame**: `direction` and `path` are in the receiving part's model frame (FR-028). The contract's
@@ -146,17 +146,21 @@ record. The implementer keeps a prototype code wherever #333 or #334 has one for
 
 Fingerprint changes are in [research R8](research.md#r8-fingerprints).
 
-## Migrate rows, recorded for a future apply (not built)
+## Migrate rows, registered for a future apply
 
-Migrate is deprecated (owner decision 003-Q4). These rows and the two YAML splices go into the notes of the
-record-migration epic (`bhn-m2vc`) for a future apply that copies `hw/` into `design/` and leaves `hw/`
-untouched. Nothing is added to `record/migrate/rules.py` or `yaml_edit.py` (FR-031, FR-032).
+Migrate is deprecated (owner decision 003-Q4): `apply` and `resume` refuse with `migrate.deprecated`. Main registers
+these rows in `record/migrate/rules.py` for a future apply that copies `hw/` into `design/` and leaves `hw/`
+untouched (FR-031, FR-032). `docs/contract/record-migration.md` lists them.
 
 | Id | Document | Changes | Refuses |
 |---|---|---|---|
-| `assembly-bench-sub-build` | `hw/assembly.yaml` | adds `sub_build` to each `bench` step and to every step of its unit, by the kinds design's membership rule; sets a unit install's `part` to the sub-build id | `migrate.sub_build_nested`, `migrate.sub_build_id_taken` |
-| `assembly-place-retained-by` | `hw/assembly.yaml` | `retained_by: <id>` becomes `[<id>]` | nothing |
-| `assembly-install-place` | `hw/assembly.yaml` | `kind: install` becomes `kind: place` | nothing; validate reports an unretained unit |
+| `assembly-bench-unit` | `hw/assembly.yaml` | adds `sub_build` to each `bench` step and to every step of its unit, by the kinds design's membership rule; keys the unit to a subassembly and sets the installing step's `part` to the key | `migrate.sub_build_nested`, `migrate.sub_build_id_taken` and its other `migrate.sub_build_*` findings |
+| `assembly-bench-sub-build` | `hw/assembly.yaml` | nothing: the file stays unchanged | a `bench` step with no `sub_build` that `assembly-bench-unit` leaves, `migrate.bench_sub_build` |
+| `assembly-place-retained-by` | `hw/assembly.yaml` | nothing: the file stays unchanged | a `retained_by` that is one step id, `migrate.retained_by_scalar` |
+
+No row `assembly-install-place` exists: validate reports an unretained unit. The splices are `insert_after` (a key
+added to a mapping) and `replace_text` (a scalar's text replaced) in `record/migrate/yaml_edit.py`. The splice for a
+flow sequence where a scalar was isn't built.
 
 The `fit-limits-mm` row is out of scope (spec, Out of scope).
 

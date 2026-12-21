@@ -25,8 +25,8 @@ and scene trees. The plan builds it in this order:
 4. The step-kinds contract and its checks: `place`, `bench`, `hold`, `sub_build`, `retained_by`,
    `instructions`, and the tool envelope that cites a project part and states its frame (FR-053, FR-054).
 5. The assembly evidence: the `not_applicable` rows, the retaining-step staleness and `cad.product_exports`.
-6. Sealed compatibility. Migrate is deprecated (owner decision 003-Q4), so the three migrate rows and the two
-   YAML splices are recorded for a future apply, not built.
+6. Sealed compatibility. Migrate is deprecated (owner decision 003-Q4): `apply` refuses. Main registers
+   `assembly-bench-unit`, `assembly-bench-sub-build` and `assembly-place-retained-by` for a future apply (FR-031).
 
 Blocks 1 to 6 are Phase 2 and run without a kernel. The product and scene files of FR-034 to FR-048, FR-050 and
 FR-052, and the check halves of FR-010, FR-026, FR-053 and FR-054, are Phase 4 acceptance that other specs own
@@ -94,7 +94,7 @@ estimate until measured.
 - No new flag (research R16).
 
 **Scale/Scope**: 57 FRs. Phase 2 covers FR-001 to FR-030, FR-033, FR-049, FR-051, FR-055's record half, FR-057,
-the resolver half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are recorded, not built.
+the resolver half of FR-052 and the record halves of FR-053 and FR-054. FR-031 and FR-032 are the migrate rows and splices that main registers, with `apply` deprecated.
 The synthetic fixtures stay under 100 steps, and FR-055's budget is far above them.
 
 ## Constitution Check (before design)
@@ -276,7 +276,8 @@ What each block holds, with its tasks:
 - **B6** (FR-031 to FR-033):
   - the sealed-snapshot reads in `test_evidence_upgrade.py`, with the bytes unchanged and no path opened
     (`bhn-y8ap`);
-  - the three migrate rows and the two splices, recorded in the record-migration epic's notes, not built
+  - the migrate rows `assembly-bench-unit`, `assembly-bench-sub-build` and `assembly-place-retained-by`, and the
+    `insert_after` and `replace_text` splices they use (`bhn-7w98`); no row `assembly-install-place`
     (research R12; `bhn-7w98`).
 - **Review gate** (`bhn-956u`): waits on every task above. It runs validate on a `mktemp -d` copy of the test
   project after the documented hand edits. A fail-closed containment check runs on the copy, once a synthetic
