@@ -157,7 +157,9 @@ def test_renovate_has_no_log_level_remap_and_keeps_the_pyright_simple_index_rule
     config = renovate()
 
     assert "logLevelRemap" not in config
-    pyright_rules = [rule for rule in config["packageRules"] if "pyright" in rule.get("matchPackageNames", [])]
+    pyright_rules = [
+        rule for rule in config["packageRules"] if "pyright" in rule.get("matchPackageNames", [])
+    ]
     assert [rule["registryUrls"] for rule in pyright_rules] == [["https://pypi.org/simple/"]]
 
 
