@@ -16,7 +16,7 @@ from release_gate import provenance
 from release_gate.provenance import CANDIDATE_WORKFLOW, check_stable
 
 ROOT = Path(__file__).resolve().parents[1]
-REPO = "benchhand/benchhand-next"
+REPO = "benchhand/benchhand"
 STABLE_SHA, RC1_SHA, RC2_SHA = "a" * 40, "b" * 40, "c" * 40
 
 

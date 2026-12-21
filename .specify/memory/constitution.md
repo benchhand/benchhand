@@ -83,7 +83,7 @@
 
 ### VIII. Rewrite to the Prototype's Behaviour
 
-- The prototype `benchhand/benchhand` is a behavioural reference, not code to port (ADR-0012).
+- The prototype `benchhand/benchhand-legacy` is a behavioural reference, not code to port (ADR-0012).
 - `reference/` MUST stay read-only. Its cases are ported into new tests.
 - Every prototype issue and bead MUST be tracked in `docs/migration/issue-register.yaml`. The
   register's design rules are binding product rules.
