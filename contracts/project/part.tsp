@@ -8,6 +8,7 @@
 // checks (M2.7), not schema rules. The schema holds one pairing: an mpn needs its manufacturer.
 
 import "@typespec/json-schema";
+import "../common/quantity.tsp";
 import "../process/fdm.tsp";
 import "./shared.tsp";
 
@@ -76,6 +77,15 @@ model PartFile {
   @minLength(1)
   designation?: string;
 
+  /** Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10) */
+  sourcing?: PartSourcing;
+
+  /** The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c)) */
+  furnished?: PartFurnished;
+
+  /** The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it */
+  drawing?: PartDrawing;
+
   /** The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2) */
   @extension("propertyNames", PartParameterName)
   parameters?: Record<PartParameter>;
@@ -93,6 +103,53 @@ union PartSupply {
   "buy",
   "existing",
 }
+
+/** How a bought part is sourced when it has no supplier, mpn or eligible designation: unresolved, or to_drawing, ordered against its own drawing */
+@extension("if", #{ properties: #{ status: #{ `const`: "unresolved" } } })
+@extension("then", #{ required: #["reason"] })
+model PartSourcing {
+  status: PartSourcingStatus;
+
+  /** Why it is unresolved, such as "no catalogue M10x1 heat-set insert found" */
+  @minLength(1)
+  reason?: string;
+
+  /** The requirement the part serves, if any */
+  @pattern("^REQ-[0-9]{3}$")
+  requirement?: string;
+}
+
+/** unresolved: nothing is ordered yet. to_drawing: the part is ordered against its own [drawing] table */
+union PartSourcingStatus {
+  "unresolved",
+  "to_drawing",
+}
+
+/** The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2) */
+model PartFurnished {
+  @minLength(1)
+  description?: string;
+
+  ranges?: PartFurnishedRange[];
+}
+
+/** One range of customer-furnished equipment, with where the figures come from */
+model PartFurnishedRange {
+  /** What the range measures, such as hole_pitch */
+  @minLength(1)
+  dimension: string;
+
+  min: float64;
+  max: float64;
+  unit: Common.Quantity.units;
+
+  /** Where the range comes from, such as the customer's drawing */
+  @minLength(1)
+  basis: string;
+}
+
+/** The part's drawing table. Its fields are M4.11's: until then the table is kept as it is */
+model PartDrawing is Record<unknown>;
 
 /** A file in the part's folder or below it, with / separators: not absolute, and no . or .. segment */
 @pattern("^[^/\\\\\\u0000][^\\\\\\u0000]*$")

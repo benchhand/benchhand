@@ -16,6 +16,10 @@ export type ProjectVec3 = [number, number, number];
  * An interface id, IF- and three digits
  */
 export type ProjectInterfaceId = string;
+/**
+ * An end of an interface
+ */
+export type ProjectFitEnd = "a" | "b";
 
 /**
  * Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2)
@@ -30,10 +34,7 @@ export interface ProjectInterface {
   kind: ProjectInterfaceKind;
   a: ProjectInterfaceEnd;
   b: ProjectInterfaceEnd;
-  /**
-   * The fit designation, such as H7/g6
-   */
-  fit?: string;
+  fit?: ProjectFit;
   /**
    * The intended clearance, in millimetres
    */
@@ -65,4 +66,41 @@ export interface ProjectInterfaceEnd {
 export interface ProjectRegion {
   min: ProjectVec3;
   max: ProjectVec3;
+}
+/**
+ * The declared fit of a fit interface
+ */
+export interface ProjectFit {
+  /**
+   * The end that is the hole: a or b
+   */
+  hole: "a" | "b";
+  designation?: string;
+  limits?: ProjectFitLimits;
+}
+/**
+ * The limits of each side of a fit
+ */
+export interface ProjectFitLimits {
+  a?: ProjectFitSide;
+  b?: ProjectFitSide;
+}
+/**
+ * One side's size and limit deviations, in millimetres
+ */
+export interface ProjectFitSide {
+  size_mm: number;
+  lower_mm: number;
+  upper_mm: number;
+}
+/**
+ * A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)
+ */
+export interface ProjectFit1 {
+  /**
+   * The end that is the hole: a or b
+   */
+  hole: "a" | "b";
+  designation?: string;
+  limits?: ProjectFitLimits;
 }

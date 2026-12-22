@@ -22,9 +22,37 @@ direction: right
     "mpn": "string"
     "supplier": "string"
     "designation": "string"
+    "sourcing": "PartSourcing"
+    "furnished": "PartFurnished"
+    "drawing": "PartDrawing"
     "parameters": "PartParameter by key"
     "inputs": "PartInputName by key"
     "hints": "PartHints"
+  }
+  "project_part__PartSourcing": {
+    class: owned
+    label: "PartSourcing  «type»"
+    shape: sql_table
+    "status": "PartSourcingStatus = unresolved|to_drawing" { constraint: "req" }
+    "reason": "string"
+    "requirement": "string"
+  }
+  "project_part__PartFurnished": {
+    class: owned
+    label: "PartFurnished  «type»"
+    shape: sql_table
+    "description": "string"
+    "ranges": "PartFurnishedRange[]"
+  }
+  "project_part__PartFurnishedRange": {
+    class: owned
+    label: "PartFurnishedRange  «type»"
+    shape: sql_table
+    "dimension": "string" { constraint: "req" }
+    "min": "number" { constraint: "req" }
+    "max": "number" { constraint: "req" }
+    "unit": "units" { constraint: "req" }
+    "basis": "string" { constraint: "req" }
   }
   "project_part__PartParameterRange": {
     class: owned
@@ -48,6 +76,9 @@ direction: right
   link: "../../process/fdm/01-fdmmachine.svg"
 }
 
+"aggregate__project_part"."project_part"."sourcing" -> "aggregate__project_part"."project_part__PartSourcing": "sourcing [0..1]" { class: composition }
+"aggregate__project_part"."project_part__PartFurnished"."ranges" -> "aggregate__project_part"."project_part__PartFurnishedRange": "ranges [0..*]" { class: composition }
+"aggregate__project_part"."project_part"."furnished" -> "aggregate__project_part"."project_part__PartFurnished": "furnished [0..1]" { class: composition }
 "aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..*]" { class: composition }
 "aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
 "aggregate__project_part"."project_part"."hints" -> "aggregate__project_part"."project_part__PartHints": "hints [0..1]" { class: composition }
