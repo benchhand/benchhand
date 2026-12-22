@@ -15,12 +15,20 @@ is written under ``.benchhand/exports/<version>/`` (``<version>`` is the label, 
 atomically, and never into the record, staging or ``.benchhand/sealed/`` (FR-055, FR-065). A file whose mesh is open,
 wound inward or cracked, or that has no check, is not kept, and the call ends in an ``error`` with one finding for it
 that names the part, the format and the condition; its check is still in the payload, and so are the files that were
-kept. Nothing is written for a call the provider answered with no output.
+kept. A file that is empty, 0 bytes or a mesh with no triangle, is not kept either, whatever its check says, with
+``kernel.export_empty``. Nothing is written for a call the provider answered with no output.
+
+Before anything is sent, the export is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused with
+``kernel.job_required``, as no job service runs yet.
 
 The files can be rebuilt byte for byte from the version, and no evidence credits them: they are machine data."""
 
 from __future__ import annotations
 
+import io
+import re
+import struct
+import zipfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +46,7 @@ from benchhand_contracts.models.provider.protocol_schema import Check as ExportC
 
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.kernel.common import error_envelope, geometry_of, no_project, resolved, selector_of
+from benchhand_core.kernel.estimate import job_required, pass_seconds, step_bytes
 from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
 from benchhand_core.kernel.replies import answer_export, finding_of
 from benchhand_core.kernel.staging import (
@@ -53,10 +62,16 @@ from benchhand_core.record.finding import Severity
 from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
 
-__all__ = ["EXPORT_MESH_FAILED", "export_body", "role_of"]
+__all__ = ["EXPORT_EMPTY", "EXPORT_MESH_FAILED", "export_body", "role_of"]
 
 TOOL = "model.export"
 EXPORT_MESH_FAILED = "kernel.export_mesh_failed"
+EXPORT_EMPTY = "kernel.export_empty"
+_STL_HEAD = 80
+_TRIANGLE = re.compile(rb"<(?:[A-Za-z_][\w.-]*:)?triangle[\s/>]")
+_CHUNK = 1 << 20
+_MODEL_READ = 1 << 30
+"""The most bytes of a 3MF's model part the emptiness check inflates, 1 GiB, the bound of a staged copy."""
 _FORMAT_ORDER = {"stl": 0, "3mf": 1}
 MEDIA_TYPES = {"stl": "model/stl", "3mf": "model/3mf"}
 
@@ -74,6 +89,7 @@ class Request:
     formats: list[str]
     expected: list[ExpectedOutput]
     model: KernelExportInput
+    seconds: float
 
 
 def _parts_of(arguments: ExportInput, version: ResolvedVersion) -> list[str]:
@@ -121,7 +137,8 @@ def _request(arguments: ExportInput, version: ResolvedVersion, out_dir: Path) ->
             ],
         }
     )
-    return Request(pns, formats, expected, model)
+    seconds = pass_seconds("export", [step_bytes(version.geometry[pn].step) for pn in pns], len(formats))
+    return Request(pns, formats, expected, model, seconds)
 
 
 def _condition(check: ExportCheck | None) -> str:
@@ -139,6 +156,40 @@ def _condition(check: ExportCheck | None) -> str:
 def _failure(pn: str, fmt: str, check: ExportCheck | None) -> Finding:
     message = f"the {fmt} of {pn} {_condition(check)}, so it isn't kept"
     return finding_of(EXPORT_MESH_FAILED, Severity.error, pn, message)
+
+
+def _model_has_triangle(package: zipfile.ZipFile, name: str) -> bool:
+    """Whether the model part ``name`` holds a triangle element, read in chunks up to ``_MODEL_READ`` bytes."""
+    tail, read = b"", 0
+    with package.open(name) as stream:
+        while read < _MODEL_READ and (chunk := stream.read(_CHUNK)):
+            read += len(chunk)
+            if _TRIANGLE.search(tail + chunk):
+                return True
+            tail = chunk[-64:]
+    return False
+
+
+def _emptiness(fmt: str, data: bytes) -> str | None:
+    """Why a file holds no mesh, or None when it holds a triangle: 0 bytes, an STL whose count is 0, or a 3MF whose
+    model parts hold no triangle element."""
+    if not data:
+        return "is empty, 0 bytes"
+    if fmt == "stl":
+        if len(data) < _STL_HEAD + 4 or struct.unpack_from("<I", data, _STL_HEAD)[0] == 0:
+            return "holds no triangle"
+        return None
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as package:
+            models = [each for each in package.namelist() if each.lower().endswith(".model")]
+            found = any(_model_has_triangle(package, name) for name in models)
+    except (zipfile.BadZipFile, OSError, RuntimeError, EOFError, ValueError):
+        return "isn't a 3MF package that reads"
+    return None if found else "holds no triangle"
+
+
+def _empty(pn: str, fmt: str, reason: str) -> Finding:
+    return finding_of(EXPORT_EMPTY, Severity.error, pn, f"the {fmt} of {pn} {reason}, so it isn't kept")
 
 
 def _publish(version: ResolvedVersion, pn: str, fmt: str, saved: VerifiedArtifact) -> Path:
@@ -181,6 +232,9 @@ def _kept(
             check = checks.get((pn, fmt))
             if check is None or not (check.closed and check.outward):
                 failures.append(_failure(pn, fmt, check))
+                continue
+            if (emptiness := _emptiness(fmt, saved.data)) is not None:
+                failures.append(_empty(pn, fmt, emptiness))
                 continue
             target = _publish(version, pn, fmt, saved)
             files.append(
@@ -235,9 +289,12 @@ def _planned(
     if isinstance(version, Envelope):
         return version
     try:
-        return version, _request(arguments, version, out_dir)
+        request = _request(arguments, version, out_dir)
     except KernelStagingError as refused:
         return error_envelope([finding_of(refused.code, Severity.error, TOOL, refused.message)])
+    if refused_call := job_required(TOOL, request.seconds):
+        return error_envelope([refused_call, *version.findings])
+    return version, request
 
 
 def export_body(link: KernelLink) -> ToolBody:

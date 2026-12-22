@@ -24,7 +24,7 @@ from benchhand_core.providers import InputRoots, ProviderHost
 from benchhand_core.providers.discovery import discover
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
-from api.kernel_support import lamp_arm, publish
+from api.kernel_support import lamp_arm, publish, said
 from api.test_provider_discovery import listed, load, write_manifest
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
@@ -117,7 +117,8 @@ def test_model_export_keeps_the_provider_s_verified_files_under_the_versions_exp
     assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
     folder = tmp_path / "project" / ".benchhand" / "exports" / "v1"
     assert sorted(path.name for path in folder.iterdir()) == ["LMP-0001.3mf", "LMP-0001.stl"]
-    assert (folder / "LMP-0001.stl").read_bytes() == b"stl of LMP-0001\n"
+    assert said((folder / "LMP-0001.stl").read_bytes(), "stl") == "stl of LMP-0001"
+    assert said((folder / "LMP-0001.3mf").read_bytes(), "3mf") == "3mf of LMP-0001"
     assert not list((tmp_path / "project" / ".benchhand" / "work" / "kernel").iterdir())
 
 

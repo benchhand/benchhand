@@ -5,16 +5,20 @@
 """The version a kernel tool reads, resolved once per call (spec 016, FR-035, FR-037, FR-065).
 
 ``resolve`` turns the version a call names, a sealed label or ``{staged: job_id}``, into what the provider is sent:
-each built part's STEP and GLB with the sha256 the version's manifest lists, and the declarations that the tool reads
-of its record, a part's colour, its material and its material's density. No provider resolves a label, and nothing
-here reads the working tree for a sealed version: the geometry is the version's own outputs (spec 003's reader
-checks their bytes against the manifest) and the declarations are its record snapshot's, so an edit after the seal
-changes neither.
+each built part's STEP and GLB with the sha256 the version's manifest lists, the declarations that the tool reads
+of its record, a part's colour, its material, its material's density and its process, and the assembly and parts its
+occurrences are placed from. No provider resolves a label, and nothing here reads the working tree for a sealed
+version: the geometry is the version's own outputs (spec 003's reader checks their bytes against the manifest) and
+the declarations and placements are its record snapshot's, so an edit after the seal changes none of them.
 
 A staged build has no snapshot of the record. Its ``build.json`` lists the sha256 of each record file it read, so a
 part's declarations come from the working record only while the part's ``part.yaml`` (and, for its density,
 ``manufacturing/materials.yaml``) still hash as the build read them; a part that moved gets no declarations and one
-warning names it. Nothing is guessed (never a wrong pass).
+warning names it. Its placements come from the working record only while ``assembly.yaml`` and every part's
+``part.yaml`` hash as the build read them, as the product tree reads them all; else, or when the build read none of
+them, ``placements`` is the ``kernel.placements_moved`` finding, and a tool that places occurrences refuses with it.
+Nothing is guessed (never a wrong pass). The staged selectors and every record-file lookup stay here, so no tool body
+reads a record file's path.
 
 The refusals are ``VersionRefused`` with the findings of the call: spec 003's own for a sealed version that doesn't
 read, ``kernel.geometry_missing`` for a part with no built geometry, ``kernel.version_unknown`` for a staged build
@@ -36,7 +40,7 @@ from benchhand_core.flow.snapshot import sealed_record
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError
 from benchhand_core.record.finding import Severity, error
-from benchhand_core.record.model import Part, Record
+from benchhand_core.record.model import Assembly, Part, Record
 from benchhand_core.record.store import load_record
 from benchhand_core.record.units import Unknown, to_canonical
 from benchhand_core.storage.inside import read_regular
@@ -46,9 +50,11 @@ from benchhand_core.storage.staging import BUILD_FOLDER, CompletedBuild, Staging
 
 __all__ = [
     "GEOMETRY_MISSING",
+    "PLACEMENTS_MOVED",
     "VERSION_UNKNOWN",
     "Declaration",
     "PartFiles",
+    "Placements",
     "ResolvedVersion",
     "VersionRefused",
     "resolve",
@@ -57,12 +63,16 @@ __all__ = [
 GEOMETRY_MISSING = "kernel.geometry_missing"
 VERSION_UNKNOWN = "kernel.version_unknown"
 DECLARATION_MOVED = "kernel.declaration_moved"
+PLACEMENTS_MOVED = "kernel.placements_moved"
 EXPORT_REFUSED = "kernel.export_refused"
 
 _STEP, _GLB = ".step", ".glb"
 _RECORD_READ = 1 << 22
 """The most bytes of a record file the staged check hashes, the bound of a record text file."""
 _KG_M3_PER_G_CM3 = 1000.0
+_ASSEMBLY_KEY = "assembly.yaml"
+_NAMED = 5
+"""The most record files a ``kernel.placements_moved`` message names."""
 
 
 class VersionRefused(Exception):
@@ -88,25 +98,35 @@ class PartFiles:
 
 @dataclass(frozen=True)
 class Declaration:
-    """What a tool reads of a part's record: its print colour as ``#RRGGBB``, its material text and its material's
-    density in g/cm3, each None where the record holds none (or, for a staged build, none that still holds)."""
+    """What a tool reads of a part's record: its print colour as ``#RRGGBB``, its material text, its material's
+    density in g/cm3 and its primary process, each None where the record holds none (or, for a staged build, none
+    that still holds)."""
 
     colour: str | None = None
     material: str | None = None
     density_g_cm3: float | None = None
+    process: str | None = None
+
+
+@dataclass(frozen=True)
+class Placements:
+    """What the version's occurrences are placed from: its assembly and its parts, as the build read them."""
+
+    assembly: Assembly
+    parts: Mapping[str, Part]
 
 
 @dataclass(frozen=True)
 class ResolvedVersion:
     """A version as one call reads it. ``key`` names the label, or the job id of a staged build, and ``exports`` its
-    folder under ``.benchhand/exports/``. ``record`` is the snapshot's record for a sealed version, the working record for a
-    staged one."""
+    folder under ``.benchhand/exports/``. ``placements`` is what its occurrences are placed from, or the finding that
+    says why they can't be known."""
 
     key: str
     exports: Path
     geometry: Mapping[str, PartFiles]
     declarations: Mapping[str, Declaration]
-    record: Record
+    placements: Placements | Finding
     reads: Mapping[str, str] = field(default_factory=dict)
     findings: tuple[Finding, ...] = ()
 
@@ -161,7 +181,7 @@ def _density(record: Record, part: Part) -> float | None:
 def _declaration(record: Record, part: Part) -> Declaration:
     intent = part.intent
     colour = None if intent is None or intent.color is None else intent.color.upper()
-    return Declaration(colour, part.material, _density(record, part))
+    return Declaration(colour, part.material, _density(record, part), str(part.process.value))
 
 
 def _declarations(record: Record, pns: Mapping[str, PartFiles]) -> dict[str, Declaration]:
@@ -202,8 +222,9 @@ def _sealed(root: Path, label: str, choice: SealedBinaries | None) -> ResolvedVe
             ],
             read.files_read,
         )
+    placements = Placements(record.assembly, record.parts)
     return ResolvedVersion(
-        label, layout.export(label), geometry, _declarations(record, geometry), record, read.files_read
+        label, layout.export(label), geometry, _declarations(record, geometry), placements, read.files_read
     )
 
 
@@ -248,7 +269,11 @@ def _staged_declarations(
             moved.append(pn)
             continue
         declaration = _declaration(record, record.parts[pn])
-        found[pn] = declaration if materials_kept else Declaration(declaration.colour, declaration.material)
+        found[pn] = (
+            declaration
+            if materials_kept
+            else Declaration(declaration.colour, declaration.material, process=declaration.process)
+        )
     if not moved:
         return found, ()
     warning = Finding.model_validate(
@@ -258,12 +283,47 @@ def _staged_declarations(
             "subject": build.job_id,
             "message": (
                 f"the record of {', '.join(moved)} changed since the build {build.job_id} read it, so its "
-                "colour, material and mass are left out"
+                "colour, material, process and mass are left out"
             ),
             "action": "Build again to have the record's declarations read.",
         }
     )
     return found, (warning,)
+
+
+def _named(keys: list[str]) -> str:
+    shown = ", ".join(f"{documents.DESIGN}/{key}" for key in keys[:_NAMED])
+    return shown + (f" and {len(keys) - _NAMED} more" if len(keys) > _NAMED else "")
+
+
+def _staged_placements(root: Path, build: CompletedBuild, record: Record) -> Placements | Finding:
+    """The working record's assembly and parts, when ``assembly.yaml`` and every part's ``part.yaml``, those of the
+    working record and those the build read, hash as the build read them; else the finding that names the files."""
+    design = root / documents.DESIGN
+    inputs = build.manifest.inputs
+    read_parts = {key for key in inputs if key.startswith("parts/") and key.endswith("/part.yaml")}
+    keys = sorted({_ASSEMBLY_KEY, *(f"parts/{pn}/part.yaml" for pn in record.parts), *read_parts})
+    unread = [key for key in keys if key not in inputs]
+    moved = [key for key in keys if key in inputs and _sha256_of(design / key) != inputs[key]]
+    if not unread and not moved:
+        return Placements(record.assembly, record.parts)
+    why = []
+    if unread:
+        why.append(f"the build read no {_named(unread)}")
+    if moved:
+        why.append(f"{_named(moved)} changed since the build read it")
+    return Finding.model_validate(
+        {
+            "code": PLACEMENTS_MOVED,
+            "severity": Severity.error,
+            "subject": build.job_id,
+            "message": (
+                f"the placements of the staged build {build.job_id} can't be known: {' and '.join(why)}, so its "
+                "occurrences aren't placed"
+            ),
+            "action": "Build again, then call again with the new build's job id, or name a sealed version.",
+        }
+    )
 
 
 def _staged(root: Path, job_id: str) -> ResolvedVersion:
@@ -288,7 +348,8 @@ def _staged(root: Path, job_id: str) -> ResolvedVersion:
             "Name the version by its label, or a staged build whose job id isn't one.",
         ) from None
     reads = {build.read_path: build.raw_sha256}
-    return ResolvedVersion(job_id, exports, geometry, found, record, reads, findings)
+    placements = _staged_placements(root, build, record)
+    return ResolvedVersion(job_id, exports, geometry, found, placements, reads, findings)
 
 
 def resolve(root: Path, selector: str | Mapping[str, str], choice: SealedBinaries | None) -> ResolvedVersion:

@@ -12,10 +12,13 @@ area and no edge worth counting, as the poles of a tessellated sphere give, so i
   has the edges of the triangle that is missing, and a non-manifold edge has more than two.
 - **winding_consistent** is false when two triangles that share an edge run along it the same way, as one triangle
   that was turned over does.
-- **outward** is true when the winding is consistent and every shell, a set of triangles joined edge to edge, has a
-  positive signed volume. A shell wound inward has the same triangles and a negative volume, so a mesh with one is
-  refused even when another shell's volume outweighs it. A sealed cavity's walls face into the cavity and so give a
-  negative shell too: this check refuses them as well.
+- **outward** is true when the winding is consistent and every shell, a set of triangles joined edge to edge, is
+  wound as its nesting asks: a shell inside an even number of the others (0 for an outer skin) has a positive signed
+  volume, and one inside an odd number (the walls of a sealed cavity) a negative one, its normals pointing out of
+  the material and into the void. A shell wound the other way is turned inside out, so a mesh with one is refused
+  even when another shell's volume outweighs it. Whether one shell lies inside another is the generalised winding
+  number of the other shell at a point of this one's largest triangle, taken only when the other's bounding box holds
+  this one's.
 
 ``broken_conditions`` names what a report breaks, in that order, and ``crack`` of the report describes the first open
 edge, for the finding. ``read_stl`` reads a binary STL as indexed triangles, merging the vertices whose coordinates
@@ -119,6 +122,78 @@ def _shells(triangles: Sequence[Triangle]) -> list[list[Triangle]]:
     return list(groups.values())
 
 
+Box = tuple[Vertex, Vertex]
+
+
+def _box(vertices: Sequence[Sequence[float]], triangles: Sequence[Triangle]) -> Box:
+    used = [vertices[index] for index in sorted({index for triangle in triangles for index in triangle})]
+    return (
+        (min(v[0] for v in used), min(v[1] for v in used), min(v[2] for v in used)),
+        (max(v[0] for v in used), max(v[1] for v in used), max(v[2] for v in used)),
+    )
+
+
+def _holds(outer: Box, inner: Box) -> bool:
+    return all(outer[0][i] <= inner[0][i] and inner[1][i] <= outer[1][i] for i in range(3))
+
+
+def _probe(vertices: Sequence[Sequence[float]], shell: Sequence[Triangle]) -> Vertex:
+    """The centroid of the shell's largest triangle: a point on this shell that lies on no other closed shell."""
+
+    def area(triangle: Triangle) -> float:
+        return _volume_and_area(vertices, [triangle])[1]
+
+    a, b, c = (vertices[index] for index in max(shell, key=area))
+    return ((a[0] + b[0] + c[0]) / 3.0, (a[1] + b[1] + c[1]) / 3.0, (a[2] + b[2] + c[2]) / 3.0)
+
+
+def _winding(point: Vertex, vertices: Sequence[Sequence[float]], shell: Sequence[Triangle]) -> float:
+    """The generalised winding number of ``shell`` at ``point``: about +1 or -1 inside a closed shell, by its winding,
+    and about 0 outside it (the solid angle of each triangle, after Van Oosterom and Strackee)."""
+    total = 0.0
+    px, py, pz = point
+    for a, b, c in shell:
+        (ax, ay, az), (bx, by, bz), (cx, cy, cz) = vertices[a], vertices[b], vertices[c]
+        ax, ay, az, bx, by, bz, cx, cy, cz = (
+            ax - px,
+            ay - py,
+            az - pz,
+            bx - px,
+            by - py,
+            bz - pz,
+            cx - px,
+            cy - py,
+            cz - pz,
+        )
+        la, lb, lc = math.hypot(ax, ay, az), math.hypot(bx, by, bz), math.hypot(cx, cy, cz)
+        triple = ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx)
+        dots = (
+            (ax * bx + ay * by + az * bz) * lc
+            + (ax * cx + ay * cy + az * cz) * lb
+            + (bx * cx + by * cy + bz * cz) * la
+        )
+        total += 2.0 * math.atan2(triple, la * lb * lc + dots)
+    return total / (4.0 * math.pi)
+
+
+def _wound_as_nested(vertices: Sequence[Sequence[float]], shells: Sequence[Sequence[Triangle]]) -> bool:
+    """Whether each shell's signed volume has the sign its nesting depth asks: positive at an even depth, negative
+    at an odd one."""
+    boxes = [_box(vertices, shell) for shell in shells]
+    for position, shell in enumerate(shells):
+        probe: Vertex | None = None
+        depth = 0
+        for other, around in enumerate(shells):
+            if other == position or not _holds(boxes[other], boxes[position]):
+                continue
+            probe = probe or _probe(vertices, shell)
+            depth += abs(_winding(probe, vertices, around)) > 0.5
+        volume = _volume_and_area(vertices, shell)[0]
+        if (volume > 0.0) != (depth % 2 == 0):
+            return False
+    return True
+
+
 def measure(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[int]]) -> MeshReport:
     """The report of an indexed mesh. An index past ``vertices`` is a ``MeshError``."""
     solid = _solid(triangles)
@@ -131,18 +206,20 @@ def measure(vertices: Sequence[Sequence[float]], triangles: Sequence[Sequence[in
     consistent = all(count == 1 for count in directed.values())
     volume, area = _volume_and_area(vertices, solid)
     shells = _shells(solid)
-    every_shell_outward = all(_volume_and_area(vertices, shell)[0] > 0.0 for shell in shells)
-    used = [vertices[index] for index in sorted({index for triangle in solid for index in triangle})]
-    box = (
-        (min(v[0] for v in used), min(v[1] for v in used), min(v[2] for v in used)),
-        (max(v[0] for v in used), max(v[1] for v in used), max(v[2] for v in used)),
-    )
+    if (
+        open_edges
+    ):  # an open shell holds no inside, so it has no nesting to judge: each shell must be positive
+        wound = all(_volume_and_area(vertices, shell)[0] > 0.0 for shell in shells)
+    else:
+        wound = _wound_as_nested(vertices, shells)
+    outward = consistent and wound
+    box = _box(vertices, solid)
     return MeshReport(
         triangles=len(solid),
         shells=len(shells),
         closed=not open_edges,
         winding_consistent=consistent,
-        outward=consistent and every_shell_outward,
+        outward=outward,
         volume_mm3=volume,
         area_mm2=area,
         bbox_mm=box,

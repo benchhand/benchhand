@@ -281,9 +281,19 @@ model InspectPartsPayload {
     faces: integer;
 
     bounds_mm: InspectBounds;
+
+    /** Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's */
+    process_checks?: InspectProcessNotApplicable;
   }[];
 
   step?: Provider.Protocol.KernelStepQueryValues;
+}
+
+/** A process with no process checks, and the reason no check applies */
+model InspectProcessNotApplicable {
+  status: "not_applicable";
+  process: Records.Common.primary_process;
+  reason: Provider.Protocol.KernelText;
 }
 
 /** Axis-aligned bounds, in mm */

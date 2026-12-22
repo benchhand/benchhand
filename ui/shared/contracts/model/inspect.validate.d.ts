@@ -16,4 +16,5 @@ export declare const validateSectionPayload: ValidateFunction;
 export declare const validateMassPropsPayload: ValidateFunction;
 export declare const validateInterferencePayload: ValidateFunction;
 export declare const validateInspectPartsPayload: ValidateFunction;
+export declare const validateInspectProcessNotApplicable: ValidateFunction;
 export declare const validateInspectBounds: ValidateFunction;

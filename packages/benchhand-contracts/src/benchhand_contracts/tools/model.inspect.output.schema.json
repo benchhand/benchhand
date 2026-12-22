@@ -1181,6 +1181,10 @@
               },
               "bounds_mm": {
                 "$ref": "#/$defs/model.inspect.InspectBounds"
+              },
+              "process_checks": {
+                "description": "Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's",
+                "$ref": "#/$defs/model.inspect.InspectProcessNotApplicable"
               }
             }
           }
@@ -1242,6 +1246,27 @@
           }
         }
       ]
+    },
+    "model.inspect.InspectProcessNotApplicable": {
+      "description": "A process with no process checks, and the reason no check applies",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "process",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "not_applicable"
+        },
+        "process": {
+          "$ref": "#/$defs/record.common.primary_process"
+        },
+        "reason": {
+          "$ref": "#/$defs/provider.protocol.KernelText"
+        }
+      }
     },
     "provider.protocol.AbsPath": {
       "description": "Absolute POSIX path.",
@@ -1416,6 +1441,23 @@
       "description": "A part number",
       "type": "string",
       "pattern": "^[A-Z]{2,5}-[0-9]{4}$"
+    },
+    "record.common.primary_process": {
+      "description": "The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown",
+      "enum": [
+        "fdm",
+        "resin",
+        "cnc",
+        "laser",
+        "waterjet",
+        "plasma",
+        "sheet_forming",
+        "casting",
+        "moulding",
+        "extrusion",
+        "purchased",
+        "other"
+      ]
     },
     "tool.descriptor.ToolName": {
       "description": "A tool's name, such as flow.guide: lowercase words of letters, digits and underscores, joined by dots. A next action names a tool by it",

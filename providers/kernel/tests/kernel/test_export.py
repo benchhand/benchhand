@@ -19,8 +19,10 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+import pytest
 from _builds import SUITE
 from benchhand_kernel import mesh, step, threemf
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox
 from OCP.gp import gp_Pln, gp_Pnt
@@ -32,6 +34,14 @@ RED, BLUE = "#FF0000", "#0000FF"
 
 def box(size: tuple[float, float, float]) -> Any:
     return BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), *size).Shape()
+
+
+def box_with_cavity() -> Any:
+    """A 20 mm cube with a sealed 4 mm cube of void at its middle: one solid of two shells, the inner one wound into
+    the void."""
+    outer = BRepPrimAPI_MakeBox(gp_Pnt(0, 0, 0), 20.0, 20.0, 20.0).Shape()
+    void = BRepPrimAPI_MakeBox(gp_Pnt(8, 8, 8), 4.0, 4.0, 4.0).Shape()
+    return BRepAlgoAPI_Cut(outer, void).Shape()
 
 
 def open_face() -> Any:
@@ -163,6 +173,25 @@ def test_the_3mf_holds_the_triangles_the_stl_holds(tmp_path: Path) -> None:
         {"pn": BLOCK, "format": "stl", "closed": True, "outward": True},
     ]
     assert result.result["coverage"] == {"status": "pass"}
+
+
+def test_a_solid_with_a_sealed_cavity_passes_its_mesh_check(tmp_path: Path) -> None:
+    """The cavity's walls face into the void, so its shell's signed volume is negative, as a correct solid's is."""
+    world = World(tmp_path)
+    geometry = [world.part(BLOCK, box_with_cavity())]
+
+    result = world.export(world.request(geometry, [declared(BLOCK)]))
+
+    report = mesh.measure(*mesh.read_stl(world.exported(BLOCK, "stl")))
+    assert (report.shells, report.closed, report.outward) == (2, True, True)
+    assert report.volume_mm3 == pytest.approx(8000.0 - 64.0)
+    assert result.result["coverage"] == {"status": "pass"}
+    assert [
+        (each["format"], each["closed"], each["outward"]) for each in result.result["output"]["checks"]
+    ] == [
+        ("3mf", True, True),
+        ("stl", True, True),
+    ]
 
 
 def test_each_file_is_listed_at_its_destination_with_its_digest_and_as_an_artifact(tmp_path: Path) -> None:

@@ -21,8 +21,16 @@ What each operation reads of the version:
 - ``section`` and ``inspect``: the parts named, else every part with geometry.
 - ``mass_props``: the same, and each part's density from its record's material (none where the record has none, so
   that part has no mass).
-- ``interference``: the placed occurrences of the version's product tree whose part has geometry. An occurrence
-  whose part has none is left out and named in the result's ``envelope.items_left_out`` warning."""
+- ``interference``: the placed occurrences of the version's product tree whose part has geometry, placed as the
+  version's build placed them (``ResolvedVersion.placements``). An occurrence whose part has none is left out and
+  named in the result's ``envelope.items_left_out`` warning. A staged build whose placements can't be known is
+  refused with ``kernel.placements_moved``, and nothing is sent.
+- ``inspect`` of parts: also each part's process. A part whose declared process has no process checks gets
+  ``process_checks``, ``not_applicable`` with its reason, beside the provider's values and apart from the strict
+  Boolean report (FR-038).
+
+Before anything is sent, the call's work is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused
+with ``kernel.job_required``, as no job service runs yet."""
 
 from __future__ import annotations
 
@@ -59,6 +67,7 @@ from pydantic import BaseModel
 
 from benchhand_core.envelope.builder import LeftOut, ResultParts, build
 from benchhand_core.kernel.common import error_envelope, geometry_of, no_project, resolved, selector_of
+from benchhand_core.kernel.estimate import interference_seconds, job_required, pass_seconds, step_bytes
 from benchhand_core.kernel.link import KernelLink, KernelReply, request_root
 from benchhand_core.kernel.replies import Answer, answer_inspect, finding_of
 from benchhand_core.kernel.staging import (
@@ -71,6 +80,7 @@ from benchhand_core.kernel.trees import TreeRefusedError, assembly_tree
 from benchhand_core.kernel.versions import GEOMETRY_MISSING, PartFiles, ResolvedVersion
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
 from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.record.evidence.obligations import PROCESS_CHECKS
 from benchhand_core.record.finding import Severity
 from benchhand_core.storage.atomic import make_dirs, write_atomic
 from benchhand_core.storage.layout import ProjectLayout
@@ -85,6 +95,9 @@ STEP_READ_CAP = 1 << 30
 """The most bytes of a STEP file a query reads, 1 GiB (FR-070)."""
 STEP_INVALID = "kernel.step_unreadable"
 _INSPECT = "inspect"
+_TREE_MODEL = "interference"
+"""The model name of the tree an interference reads its leaves from: a fixed slug, as a staged build's job id isn't
+one, and only the leaves are sent."""
 
 
 class RequestRefused(Exception):
@@ -97,12 +110,13 @@ class RequestRefused(Exception):
 
 @dataclass(frozen=True)
 class Plan:
-    """One request: the tool's payload ``operation``, the ``request`` model, the ``svg`` destination of a section,
-    the occurrences it ``left_out``, and the operation ``asked`` of the provider when it isn't the payload's (a STEP
-    query is asked as ``step_query`` and answered as ``inspect``)."""
+    """One request: the tool's payload ``operation``, the ``request`` model, the ``seconds`` its work is estimated
+    at, the ``svg`` destination of a section, the occurrences it ``left_out``, and the operation ``asked`` of the
+    provider when it isn't the payload's (a STEP query is asked as ``step_query`` and answered as ``inspect``)."""
 
     operation: str
     request: BaseModel
+    seconds: float
     svg: Path | None = None
     left_out: LeftOut | None = None
     asked: str | None = None
@@ -128,29 +142,32 @@ def _dumped(models: Sequence[BaseModel]) -> list[dict[str, Any]]:
     return [each.model_dump(mode="json", by_alias=True) for each in models]
 
 
+def _seconds(operation: str, files: Sequence[PartFiles]) -> float:
+    return pass_seconds(operation, [step_bytes(each.step) for each in files])
+
+
 def _measure(arguments: MeasureInput, version: ResolvedVersion, _out: Path) -> Plan:
     named = [each.pn for each in (arguments.from_, arguments.to) if not isinstance(each, KernelPointRef)]
+    files = _select(version, named or None, "model.measure")
     request = KernelMeasureInput(
-        operation="measure",
-        geometry=geometry_of(_select(version, named or None, "model.measure")),
-        from_=arguments.from_,
-        to=arguments.to,
+        operation="measure", geometry=geometry_of(files), from_=arguments.from_, to=arguments.to
     )
-    return Plan("measure", request)
+    return Plan("measure", request, _seconds("measure", files))
 
 
 def _section(arguments: SectionInput, version: ResolvedVersion, out_dir: Path) -> Plan:
     svg = out_dir / SVG_NAME
+    files = _select(version, arguments.parts, "model.section")
     request = KernelSectionInput.model_validate(
         {
             "operation": "section",
-            "geometry": _dumped(geometry_of(_select(version, arguments.parts, "model.section"))),
+            "geometry": _dumped(geometry_of(files)),
             "plane": arguments.plane.model_dump(mode="json"),
             "parts": arguments.parts,
             "svg": str(svg),
         }
     )
-    return Plan("section", request, svg=svg)
+    return Plan("section", request, _seconds("section", files), svg=svg)
 
 
 def _mass_props(arguments: MassPropsInput, version: ResolvedVersion, _out: Path) -> Plan:
@@ -168,7 +185,7 @@ def _mass_props(arguments: MassPropsInput, version: ResolvedVersion, _out: Path)
             "densities": densities or None,
         }
     )
-    return Plan("mass_props", request)
+    return Plan("mass_props", request, _seconds("mass_props", files))
 
 
 def _leaves(node: ExportTreeNode) -> Iterator[ExportTreeLeaf]:
@@ -180,9 +197,13 @@ def _leaves(node: ExportTreeNode) -> Iterator[ExportTreeLeaf]:
 
 
 def _occurrences(version: ResolvedVersion) -> tuple[list[ExportTreeLeaf], list[str]]:
-    """The product tree's leaves whose part has geometry, and the occurrence of each leaf that is left out."""
+    """The product tree's leaves whose part has geometry, and the occurrence of each leaf that is left out. A
+    version whose placements can't be known is refused with their finding."""
+    placements = version.placements
+    if isinstance(placements, Finding):
+        raise RequestRefused(placements)
     try:
-        tree = assembly_tree(version.key, version.record.assembly, version.record.parts)
+        tree = assembly_tree(_TREE_MODEL, placements.assembly, placements.parts)
     except TreeRefusedError as refused:
         raise _refuse(refused.code, version.key, str(refused)) from None
     leaves = list(_leaves(tree.product))
@@ -199,12 +220,16 @@ def _interference(arguments: InterferenceInput, version: ResolvedVersion, _out: 
             f"{version.key} has fewer than two placed occurrences with built geometry to check",
         )
     pairs = None if arguments.pairs is None else [{"a": each.a, "b": each.b} for each in arguments.pairs]
+    files = [version.geometry[pn] for pn in dict.fromkeys(leaf.pn for leaf in kept)]
+    seconds = interference_seconds(
+        {each.pn: step_bytes(each.step) for each in files},
+        {leaf.occurrence: leaf.pn for leaf in kept},
+        None if arguments.pairs is None else [(each.a, each.b) for each in arguments.pairs],
+    )
     request = KernelInterferenceInput.model_validate(
         {
             "operation": "interference",
-            "geometry": _dumped(
-                geometry_of([version.geometry[pn] for pn in dict.fromkeys(leaf.pn for leaf in kept)])
-            ),
+            "geometry": _dumped(geometry_of(files)),
             "occurrences": [leaf.model_dump(mode="json", by_alias=True) for leaf in kept],
             "pairs": pairs,
         }
@@ -218,16 +243,13 @@ def _interference(arguments: InterferenceInput, version: ResolvedVersion, _out: 
         if dropped
         else None
     )
-    return Plan("interference", request, left_out=left_out)
+    return Plan("interference", request, seconds, left_out=left_out)
 
 
 def _parts(arguments: InspectInput1, version: ResolvedVersion, _out: Path) -> Plan:
-    request = KernelInspectPartsInput(
-        operation="inspect",
-        geometry=geometry_of(_select(version, arguments.parts, "model.inspect")),
-        parts=arguments.parts,
-    )
-    return Plan("inspect", request)
+    files = _select(version, arguments.parts, "model.inspect")
+    request = KernelInspectPartsInput(operation="inspect", geometry=geometry_of(files), parts=arguments.parts)
+    return Plan("inspect", request, _seconds("inspect", files))
 
 
 _BUILDERS: Mapping[str, Callable[[Any, ResolvedVersion, Path], Plan]] = {
@@ -240,8 +262,8 @@ _BUILDERS: Mapping[str, Callable[[Any, ResolvedVersion, Path], Plan]] = {
 INSPECT_TOOLS = frozenset(_BUILDERS)
 
 
-def _step_file(call: CallState, relative: str) -> KernelFileRef:
-    """The STEP file ``relative``, opened through the call's step interface and hashed as read."""
+def _step_file(call: CallState, relative: str) -> tuple[KernelFileRef, int]:
+    """The STEP file ``relative``, opened through the call's step interface and hashed as read, and its size."""
     try:
         handle = call.report.open_input(relative)
     except InputOutsideRoots as refused:
@@ -256,7 +278,7 @@ def _step_file(call: CallState, relative: str) -> KernelFileRef:
         raise _refuse(STEP_INVALID, relative, "the STEP file is over 1 GiB, so it isn't read")
     root = call.context.project_root
     assert root is not None  # an opened input needs a project root
-    return KernelFileRef(path=str(root / relative), sha256=digest.hexdigest())
+    return KernelFileRef(path=str(root / relative), sha256=digest.hexdigest()), len(data)
 
 
 # --------------------------------------------------------------------------- the reply
@@ -284,14 +306,31 @@ def _drawing(plan: Plan, out_dir: Path, reply: KernelReply) -> VerifiedArtifact 
     return matched[SVG_ROLE][SVG_ROLE]
 
 
-def _payload(answer: Answer, plan: Plan, svg: str | None) -> dict[str, Any]:
-    """The tool's payload from the reply's values: the drawing's project-relative path replaces the provider's."""
+def _process_checks(version: ResolvedVersion, pn: str) -> dict[str, str] | None:
+    """The ``process_checks`` of part ``pn``: ``not_applicable`` when the process its record declares has no process
+    checks (FR-038), else None. A part with no declared process (a staged part whose record moved) gets none."""
+    found = version.declarations.get(pn)
+    process = None if found is None else found.process
+    if process is None or process in PROCESS_CHECKS:
+        return None
+    reason = f"the process {process} of {pn} has no process checks, so none applies to it"
+    return {"status": "not_applicable", "process": process, "reason": reason}
+
+
+def _payload(answer: Answer, plan: Plan, svg: str | None, version: ResolvedVersion | None) -> dict[str, Any]:
+    """The tool's payload from the reply's values: the drawing's project-relative path replaces the provider's, and a
+    static inspection's rows carry each part's process applicability from the version's declarations."""
     values = answer.output.values.model_dump(mode="json", by_alias=True, exclude_none=True)  # type: ignore[attr-defined]
     values.pop("svg", None)
     if svg is not None:
         values["svg"] = svg
     if plan.asked == "step_query":
         return {"operation": plan.operation, "step": values}
+    if plan.operation == "inspect" and version is not None:
+        for row in values.get("parts", []):
+            checks = _process_checks(version, row["pn"])
+            if checks is not None:
+                row["process_checks"] = checks
     return {"operation": plan.operation, **values}
 
 
@@ -319,7 +358,7 @@ def _finish(
         write_atomic(version.exports / SVG_NAME, saved.data)
         relative = (version.exports / SVG_NAME).relative_to(root).as_posix()
         artifacts.append(_artifact_of(version.exports, saved))
-    payload = _payload(answer, plan, relative)
+    payload = _payload(answer, plan, relative, version)
     return build(
         ResultParts(
             status=EnvelopeStatus.ok,
@@ -338,10 +377,9 @@ def _finish(
 def _step_plan(call: CallState, arguments: InspectInput) -> Plan:
     root = arguments.root
     assert root.step is not None and root.select is not None  # the contract holds step and select together
-    request = KernelStepQueryInput(
-        operation="step_query", step=_step_file(call, root.step), select=root.select
-    )
-    return Plan("inspect", request, asked="step_query")
+    step, size = _step_file(call, root.step)
+    request = KernelStepQueryInput(operation="step_query", step=step, select=root.select)
+    return Plan("inspect", request, pass_seconds("step_query", [size]), asked="step_query")
 
 
 def _planned(call: CallState, tool: str, out_dir: Path) -> tuple[ResolvedVersion | None, Plan] | Envelope:
@@ -349,17 +387,22 @@ def _planned(call: CallState, tool: str, out_dir: Path) -> tuple[ResolvedVersion
     arguments = call.input
     try:
         if isinstance(arguments, InspectInput) and arguments.root.step is not None:
-            return None, _step_plan(call, arguments)
+            step = _step_plan(call, arguments)
+            if refused := job_required(tool, step.seconds):
+                return error_envelope([refused])
+            return None, step
         named = arguments.root if isinstance(arguments, InspectInput) else arguments
         version = resolved(call, selector_of(named.version))  # type: ignore[attr-defined]
         if isinstance(version, Envelope):
             return version
         prepared = _BUILDERS[tool](named, version, out_dir)
+        if refused := job_required(tool, prepared.seconds):
+            return error_envelope([refused, *version.findings])
         if prepared.svg is not None:
             prepare_destinations(str(out_dir), [ExpectedOutput(SVG_ROLE, SVG_ROLE, str(prepared.svg))])
         return version, prepared
     except RequestRefused as refused:
-        return error_envelope(refused.findings)
+        return error_envelope(refused.findings)  # nothing was sent
     except KernelStagingError as refused:
         return error_envelope([finding_of(refused.code, Severity.error, tool, refused.message)])
 

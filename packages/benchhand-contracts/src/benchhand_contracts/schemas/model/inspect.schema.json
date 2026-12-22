@@ -557,6 +557,10 @@
               },
               "bounds_mm": {
                 "$ref": "#/$defs/InspectBounds"
+              },
+              "process_checks": {
+                "description": "Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's",
+                "$ref": "#/$defs/InspectProcessNotApplicable"
               }
             }
           }
@@ -618,6 +622,27 @@
           }
         }
       ]
+    },
+    "InspectProcessNotApplicable": {
+      "description": "A process with no process checks, and the reason no check applies",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "process",
+        "reason"
+      ],
+      "properties": {
+        "status": {
+          "const": "not_applicable"
+        },
+        "process": {
+          "$ref": "../record/common.schema.json#/$defs/primary_process"
+        },
+        "reason": {
+          "$ref": "../provider/protocol.schema.json#/$defs/KernelText"
+        }
+      }
     },
     "InspectBounds": {
       "description": "Axis-aligned bounds, in mm",

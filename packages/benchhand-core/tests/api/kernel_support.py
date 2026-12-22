@@ -13,8 +13,11 @@ ones."""
 from __future__ import annotations
 
 import hashlib
+import io
 import itertools
 import shutil
+import struct
+import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -50,6 +53,41 @@ _DENSITY_YAML = """    properties:
           temperature: {{status: not_applicable, reason: a bulk property}}
           conditioning: unknown
 """
+
+
+_ONE_TRIANGLE = struct.pack("<12fH", 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0)
+_MODEL = (
+    '<model xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><metadata name="fake">{text}</metadata>'
+    '<resources><object id="1"><mesh><vertices><vertex x="0" y="0" z="0"/><vertex x="1" y="0" z="0"/>'
+    '<vertex x="0" y="1" z="0"/></vertices><triangles><triangle v1="0" v2="1" v3="2"/></triangles></mesh></object>'
+    "</resources></model>"
+)
+_MODEL_PART = "3D/3dmodel.model"
+
+
+def mesh_bytes(fmt: str, text: str) -> bytes:
+    """A fake export of one triangle that says ``text``: a binary STL whose header holds it, or a 3MF whose model
+    part's metadata does."""
+    if fmt == "stl":
+        return text.encode().ljust(80, b" ")[:80] + struct.pack("<I", 1) + _ONE_TRIANGLE
+    return package_of(_MODEL.format(text=text))
+
+
+def package_of(model: str) -> bytes:
+    """A 3MF package, a zip, whose one model part holds ``model``."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as package:
+        package.writestr(zipfile.ZipInfo(_MODEL_PART, (2026, 1, 1, 0, 0, 0)), model)
+    return buffer.getvalue()
+
+
+def said(data: bytes, fmt: str) -> str:
+    """What a fake export of ``fmt`` says: the text ``mesh_bytes`` put in it."""
+    if fmt == "stl":
+        return data[:80].decode().rstrip()
+    with zipfile.ZipFile(io.BytesIO(data)) as package:
+        model = package.read(_MODEL_PART).decode()
+    return model.split('<metadata name="fake">')[1].split("</metadata>")[0]
 
 
 def step_bytes(volume: float) -> bytes:
@@ -113,7 +151,7 @@ def publish(root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUME
 
 def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> None:
     """A complete staged build of job ``job_id``: each part's STEP, GLB and record, and the sha256 of the record files
-    the build read, which are each part's ``part.yaml`` and the material profiles."""
+    the build read, which are the assembly, every part's ``part.yaml`` and the material profiles."""
     writer = BuildWriter.start(ProjectLayout(root), job_id)
     rows: dict[str, Any] = {}
     for pn, volume in volumes.items():
@@ -125,11 +163,35 @@ def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> No
         for name, data in names.items():
             writer.write_output(name, data)
         rows[pn] = {"source_sha256": "0" * 64, "rev": "X1", "outputs": sorted(names)}
-    keys = [*(f"parts/{pn}/part.yaml" for pn in volumes), "manufacturing/materials.yaml"]
+    every_part = sorted(path.parent.name for path in (root / "design" / "parts").glob("*/part.yaml"))
+    keys = [
+        "assembly.yaml",
+        *(f"parts/{pn}/part.yaml" for pn in every_part),
+        "manufacturing/materials.yaml",
+    ]
     inputs = {key: sha256(root / "design" / key) for key in keys}
     from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart  # noqa: PLC0415
 
     writer.complete(inputs, {pn: VersionPart.model_validate(row) for pn, row in rows.items()})
+
+
+def move_occurrence(root: Path) -> None:
+    """Turn the elbow joint J-002 of the working assembly to another nominal angle, which moves every occurrence
+    beyond it."""
+    path = root / "design" / "assembly.yaml"
+    text = path.read_text(encoding="utf-8")
+    assert text.count("nominal: -30") == 1, "the assembly holds no single J-002 nominal of -30"
+    path.write_text(text.replace("nominal: -30", "nominal: -20"), encoding="utf-8")
+
+
+def set_process(root: Path, pn: str, process: str) -> None:
+    """The primary process of part ``pn``."""
+    path = root / f"design/parts/{pn}/part.yaml"
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    found = [index for index, line in enumerate(lines) if line.startswith("process: ")]
+    assert len(found) == 1, "the part holds no single process line"
+    lines[found[0]] = f"process: {process}\n"
+    path.write_text("".join(lines), encoding="utf-8")
 
 
 def tree_digest(root: Path, *folders: str) -> dict[str, str]:
@@ -150,11 +212,13 @@ def _volume(geometry: Mapping[str, Any]) -> float:
 @dataclass
 class FakeKernel:
     """A kernel provider behind the link. ``refuse`` makes each inspection give its one named refusal, ``cracked``
-    names the exports (``(pn, format)``) whose mesh check fails, and ``requests`` holds each request it was sent as
+    names the exports (``(pn, format)``) whose mesh check fails, ``written`` gives the bytes of an export file
+    (``(pn, format)``) in place of its own, with a passing check, and ``requests`` holds each request it was sent as
     ``(hook, input)``. An export writes the exact bytes ``export_bytes`` of its file."""
 
     refuse: str | None = None
     cracked: Sequence[tuple[str, str]] = ()
+    written: Mapping[tuple[str, str], bytes] = field(default_factory=dict)
     requests: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     pending: list[Callable[[], None]] = field(default_factory=list)
 
@@ -248,20 +312,18 @@ class FakeKernel:
         files, checks, artifacts = [], [], []
         for output in request["outputs"]:
             pn, fmt, path = output["pn"], output["format"], Path(output["path"])
-            text = f"{fmt} {pn} volume={volumes[pn]} {declared[pn].get('colour')} {declared[pn].get('material')}\n"
-            path.write_bytes(text.encode())
-            digest = hashlib.sha256(text.encode()).hexdigest()
+            text = (
+                f"{fmt} {pn} volume={volumes[pn]} {declared[pn].get('colour')} {declared[pn].get('material')}"
+            )
+            data = self.written.get((pn, fmt), mesh_bytes(fmt, text))
+            path.write_bytes(data)
+            digest = hashlib.sha256(data).hexdigest()
             artifacts.append(
                 VerifiedArtifact(
-                    str(path.relative_to(out_dir)),
-                    f"model/{fmt}",
-                    f"export-{fmt}",
-                    len(text),
-                    digest,
-                    text.encode(),
+                    str(path.relative_to(out_dir)), f"model/{fmt}", f"export-{fmt}", len(data), digest, data
                 )
             )
-            files.append({"pn": pn, "format": fmt, "path": str(path), "sha256": digest, "bytes": len(text)})
+            files.append({"pn": pn, "format": fmt, "path": str(path), "sha256": digest, "bytes": len(data)})
             check: dict[str, Any] = {
                 "pn": pn,
                 "format": fmt,
@@ -292,10 +354,15 @@ __all__ = [
     "FakeKernel",
     "copy_of",
     "lamp_arm",
+    "mesh_bytes",
+    "move_occurrence",
+    "package_of",
     "publish",
     "record_snapshot",
+    "said",
     "set_colour",
     "set_density",
+    "set_process",
     "stage",
     "step_bytes",
     "tree_digest",

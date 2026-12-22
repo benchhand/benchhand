@@ -383,6 +383,7 @@ Type: object
 | `parts[].strict_boolean.failures` | array of [`KernelText`](../provider/protocol.md#kerneltext) | yes | `maxItems: 64` |
 | `parts[].faces` | integer | yes | `minimum: 0` |
 | `parts[].bounds_mm` | [`InspectBounds`](#inspectbounds) | yes |  |
+| `parts[].process_checks` | [`InspectProcessNotApplicable`](#inspectprocessnotapplicable) | no | Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's |
 | `step` | [`KernelStepQueryValues`](../provider/protocol.md#kernelstepqueryvalues) | no |  |
 
 No other properties are allowed.
@@ -440,6 +441,20 @@ Example:
   }
 }
 ```
+
+### `InspectProcessNotApplicable`
+
+A process with no process checks, and the reason no check applies
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `status` | `"not_applicable"` | yes |  |
+| `process` | [`primary_process`](../record/common.md#primary_process) | yes |  |
+| `reason` | [`KernelText`](../provider/protocol.md#kerneltext) | yes |  |
+
+No other properties are allowed.
 
 ### `InspectBounds`
 
