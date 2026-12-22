@@ -11,7 +11,7 @@ direction: right
     "kind": "ProjectInterfaceKind = fit|fastened|contact" { constraint: "req" }
     "a": "ProjectInterfaceEnd" { constraint: "req" }
     "b": "ProjectInterfaceEnd" { constraint: "req" }
-    "fit": "string"
+    "fit": "ProjectFit"
     "clearance_mm": "number"
     "fasteners": "ProjectEntityId[]"
   }
@@ -30,7 +30,33 @@ direction: right
     "min": "ProjectVec3" { constraint: "req" }
     "max": "ProjectVec3" { constraint: "req" }
   }
+  "project_interfaces__ProjectFit": {
+    class: owned
+    label: "ProjectFit  «type»"
+    shape: sql_table
+    "hole": "ProjectFitEnd = a|b" { constraint: "req" }
+    "designation": "string"
+    "limits": "ProjectFitLimits"
+  }
+  "project_interfaces__ProjectFitLimits": {
+    class: owned
+    label: "ProjectFitLimits  «type»"
+    shape: sql_table
+    "a": "ProjectFitSide"
+    "b": "ProjectFitSide"
+  }
+  "project_interfaces__ProjectFitSide": {
+    class: owned
+    label: "ProjectFitSide  «type»"
+    shape: sql_table
+    "size_mm": "number" { constraint: "req" }
+    "lower_mm": "number" { constraint: "req" }
+    "upper_mm": "number" { constraint: "req" }
+  }
 }
 
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterfaceEnd"."region" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectRegion": "region [0..1]" { class: composition }
 "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterface" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterfaceEnd": "a, b [1]" { class: composition }
+"aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitLimits" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitSide": "a, b [0..1]" { class: composition }
+"aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFit"."limits" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFitLimits": "limits [0..1]" { class: composition }
+"aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterface"."fit" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectFit": "fit [0..1]" { class: composition }

@@ -36,7 +36,10 @@
           "occ": "LMP-0008",
           "feature": "outer_diameter"
         },
-        "fit": "H7/p6"
+        "fit": {
+          "hole": "a",
+          "designation": "H7/p6"
+        }
       }
     }
   ],
@@ -66,9 +69,8 @@
           "$ref": "#/$defs/ProjectInterfaceEnd"
         },
         "fit": {
-          "description": "The fit designation, such as H7/g6",
-          "type": "string",
-          "minLength": 1
+          "description": "The declared fit of a fit interface",
+          "$ref": "#/$defs/ProjectFit"
         },
         "clearance_mm": {
           "description": "The intended clearance, in millimetres",
@@ -80,6 +82,68 @@
           "items": {
             "$ref": "shared.schema.json#/$defs/ProjectEntityId"
           }
+        }
+      }
+    },
+    "ProjectFit": {
+      "description": "A declared fit: which end is the hole, an ISO 286 designation such as H7/g6, and the limits of each side. A fit is declared, never assessed by a save check (design-v8.7 §2, C-20)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "hole"
+      ],
+      "properties": {
+        "hole": {
+          "description": "The end that is the hole: a or b",
+          "$ref": "#/$defs/ProjectFitEnd"
+        },
+        "designation": {
+          "type": "string",
+          "minLength": 1
+        },
+        "limits": {
+          "$ref": "#/$defs/ProjectFitLimits"
+        }
+      }
+    },
+    "ProjectFitEnd": {
+      "description": "An end of an interface",
+      "enum": [
+        "a",
+        "b"
+      ]
+    },
+    "ProjectFitLimits": {
+      "description": "The limits of each side of a fit",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "a": {
+          "$ref": "#/$defs/ProjectFitSide"
+        },
+        "b": {
+          "$ref": "#/$defs/ProjectFitSide"
+        }
+      }
+    },
+    "ProjectFitSide": {
+      "description": "One side's size and limit deviations, in millimetres",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "size_mm",
+        "lower_mm",
+        "upper_mm"
+      ],
+      "properties": {
+        "size_mm": {
+          "type": "number"
+        },
+        "lower_mm": {
+          "type": "number"
+        },
+        "upper_mm": {
+          "type": "number"
         }
       }
     },

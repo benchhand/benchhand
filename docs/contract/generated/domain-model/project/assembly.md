@@ -6,7 +6,7 @@ Provisional: one assembly file, assembly.toml or assembly/\<sub>.toml. Every tab
 
 ## Diagrams
 
-5 types in 1 diagrams.
+6 types in 1 diagrams.
 
 ### 1. `assembly`
 
@@ -19,6 +19,7 @@ Relationships in diagram 1:
 | assembly | composition via `subassembly` | ProjectSubassembly | 0..* |
 | ProjectOccurrence | association via `rot` | ProjectRotation (project/shared) | 0..1 |
 | assembly | composition via `occurrence` | ProjectOccurrence | 0..* |
+| ProjectJoint | composition via `mount` | ProjectMount | 0..1 |
 | assembly | composition via `joint` | ProjectJoint | 0..* |
 | assembly | composition via `kit` | ProjectKitLine | 0..* |
 
@@ -71,6 +72,15 @@ A joint between two instance paths. Every field is required (design-v8.3 §2): n
 | `origin` | `ProjectVec3` | yes | The axis origin, in the parent's frame |
 | `nominal` | `number` | yes | The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one |
 | `range` | `number[2]` | yes | The travel, [min, max] |
+| `mount` | `ProjectMount` | no | Where the child is mounted on the parent, for a fixed joint. Any other joint type, or a mount without point, is refused by the schema save check (design-v8.7 §2, O28) |
+
+### `ProjectMount`
+
+The point of a mount, in the parent occurrence's frame
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `point` | `ProjectVec3` | no |  |
 
 ### `ProjectKitLine`
 

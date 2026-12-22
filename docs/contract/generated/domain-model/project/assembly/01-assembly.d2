@@ -43,6 +43,13 @@ direction: right
     "origin": "ProjectVec3" { constraint: "req" }
     "nominal": "number" { constraint: "req" }
     "range": "number[2]" { constraint: "req" }
+    "mount": "ProjectMount"
+  }
+  "project_assembly__ProjectMount": {
+    class: owned
+    label: "ProjectMount  «type»"
+    shape: sql_table
+    "point": "ProjectVec3"
   }
   "project_assembly__ProjectKitLine": {
     class: owned
@@ -62,5 +69,6 @@ direction: right
 "aggregate__project_assembly"."project_assembly"."subassembly" -> "aggregate__project_assembly"."project_assembly__ProjectSubassembly": "subassembly [0..*]" { class: composition }
 "aggregate__project_assembly"."project_assembly__ProjectOccurrence"."rot" -> "stub__project_shared__ProjectRotation": "rot [0..1]" { class: association }
 "aggregate__project_assembly"."project_assembly"."occurrence" -> "aggregate__project_assembly"."project_assembly__ProjectOccurrence": "occurrence [0..*]" { class: composition }
+"aggregate__project_assembly"."project_assembly__ProjectJoint"."mount" -> "aggregate__project_assembly"."project_assembly__ProjectMount": "mount [0..1]" { class: composition }
 "aggregate__project_assembly"."project_assembly"."joint" -> "aggregate__project_assembly"."project_assembly__ProjectJoint": "joint [0..*]" { class: composition }
 "aggregate__project_assembly"."project_assembly"."kit" -> "aggregate__project_assembly"."project_assembly__ProjectKitLine": "kit [0..*]" { class: composition }

@@ -3,7 +3,7 @@
 kind = "fit"
 a = { occ = "base", feature = "bushing_bore", region = { min = [-5, -5, 0], max = [5, 5, 12] } }
 b = { occ = "LMP-0008", feature = "outer_diameter" }
-fit = "H7/p6"
+fit = { hole = "a", designation = "H7/p6", limits = { a = { size_mm = 8.0, lower_mm = 0.0, upper_mm = 0.015 }, b = { size_mm = 8.0, lower_mm = 0.019, upper_mm = 0.028 } } }
 
 [IF-002]
 kind = "fastened"

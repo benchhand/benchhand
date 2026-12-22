@@ -6,6 +6,10 @@
  */
 export type PartSupply = "make" | "buy" | "existing";
 /**
+ * unresolved: nothing is ordered yet. to_drawing: the part is ordered against its own [drawing] table
+ */
+export type PartSourcingStatus = "unresolved" | "to_drawing";
+/**
  * A build parameter: a number or a vector in project units, a string of at most 256 characters, a boolean, or the long form of a number with its range. Strings and booleans are passed as they are (design-v8.3 §2)
  */
 export type PartParameter = number | PartParameterVector | PartParameterText | boolean | PartParameterRange;
@@ -90,6 +94,9 @@ export interface PartFile {
    * A commodity designation, such as DIN 471 5x0.6
    */
   designation?: string;
+  sourcing?: PartSourcing;
+  furnished?: PartFurnished;
+  drawing?: PartDrawing;
   /**
    * The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2)
    */
@@ -103,6 +110,92 @@ export interface PartFile {
     [k: string]: PartInputName;
   };
   hints?: PartHints;
+}
+/**
+ * Why a bought part has no supplier, mpn or eligible designation yet, or that it is ordered against its own drawing (design-v8.7 §2, C-10)
+ */
+export interface PartSourcing {
+  status: PartSourcingStatus;
+  /**
+   * Why it is unresolved, such as "no catalogue M10x1 heat-set insert found"
+   */
+  reason?: string;
+  /**
+   * The requirement the part serves, if any
+   */
+  requirement?: string;
+}
+/**
+ * The customer-furnished ranges of an existing part: authored, never checked (design-v8.7 §2, Q3 (c))
+ */
+export interface PartFurnished {
+  description?: string;
+  ranges?: PartFurnishedRange[];
+}
+/**
+ * One range of customer-furnished equipment, with where the figures come from
+ */
+export interface PartFurnishedRange {
+  /**
+   * What the range measures, such as hole_pitch
+   */
+  dimension: string;
+  min: number;
+  max: number;
+  /**
+   * The closed unit set. x-units gives each unit its dimension and its factor to the dimension's canonical unit (canonical = value * factor + offset; only deg_C has an offset), and each dimension its canonical unit. An unlisted unit is refused, never guessed
+   */
+  unit:
+    | "mm"
+    | "um"
+    | "m"
+    | "mm2"
+    | "mm3"
+    | "deg"
+    | "rad"
+    | "N"
+    | "kN"
+    | "N_mm"
+    | "N_m"
+    | "MPa"
+    | "GPa"
+    | "bar"
+    | "g"
+    | "kg"
+    | "kg_m3"
+    | "g_cm3"
+    | "deg_C"
+    | "K"
+    | "s"
+    | "min"
+    | "h"
+    | "d"
+    | "cycles"
+    | "count"
+    | "rpm"
+    | "Hz"
+    | "mm_s"
+    | "m_s"
+    | "percent"
+    | "dimensionless"
+    | "J"
+    | "J_m"
+    | "kJ_m2"
+    | "W"
+    | "kW"
+    | "W_m_K"
+    | "um_m_K"
+    | "per_K";
+  /**
+   * Where the range comes from, such as the customer's drawing
+   */
+  basis: string;
+}
+/**
+ * The part's drawing table, typed by M4.11. The save checks read only whether it is there, as a to_drawing part needs it
+ */
+export interface PartDrawing {
+  [k: string]: unknown;
 }
 /**
  * A number with the range the schema save check reads: a value above max or below min is out of range, and one on a bound is in range
@@ -159,4 +252,31 @@ export interface FdmHints {
 export interface ProjectRotation {
   axis: ProjectVec3;
   deg: number;
+}
+/**
+ * How a bought part is sourced when it has no supplier, mpn or eligible designation: unresolved, or to_drawing, ordered against its own drawing
+ */
+export interface PartSourcing1 {
+  status: PartSourcingStatus;
+  /**
+   * Why it is unresolved, such as "no catalogue M10x1 heat-set insert found"
+   */
+  reason?: string;
+  /**
+   * The requirement the part serves, if any
+   */
+  requirement?: string;
+}
+/**
+ * The equipment a customer furnishes for an existing part, with the ranges the product is modelled over. The ranges are authored and never checked (design-v8.7 §2)
+ */
+export interface PartFurnished1 {
+  description?: string;
+  ranges?: PartFurnishedRange[];
+}
+/**
+ * The part's drawing table. Its fields are M4.11's: until then the table is kept as it is
+ */
+export interface PartDrawing1 {
+  [k: string]: unknown;
 }

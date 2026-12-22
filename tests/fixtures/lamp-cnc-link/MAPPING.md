@@ -49,6 +49,11 @@ the bead's list doesn't name.
   `availability` note), so `supplier` is omitted. The titles keep the catalogue names. The BOM's `unit` is
   derived.
 - LMP-0010: no `manufacturer`, no `mpn` and no `supplier`, because the reference names none. See `README.md`.
+  `sourcing = { status = "unresolved", reason }` states that gap (design-v8.7 §2, C-10): `reason` is the
+  reference's `procurement.open.manufacturer` note, word for word (`part.yaml:19-21`). It names no `requirement`,
+  because no REQ of `requirements.toml` is about the lampholder insert; the insert requirement is a source file of
+  the part (`sources/lampholder-insert-requirement.md`), not a REQ. The save check `references` is therefore
+  `unknown` with `part.sourcing_unresolved`, never a pass.
 - LMP-0003 is `supply = "make"` with `process = "cnc"` and material `aluminium`, from `parts/LMP-0003/part.yaml:4-8`. The reference's CNC route (`intent.route`) has no field.
 
 ## Units and frames
