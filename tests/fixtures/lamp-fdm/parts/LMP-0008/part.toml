@@ -1,0 +1,18 @@
+# LMP-0008: see ../../MAPPING.md for where each field comes from.
+title = "Bushing SPIROL CMPL 4 X 8 EK CL8000"
+supply = "buy"
+material = "brass-c36000"
+finish = "Plain"
+mass_target_g = 2.0
+supplier = "SPIROL International Corporation"
+mpn = "CMPL 4 X 8 EK CL8000"
+designation = "Compression limiter CL8000, M4 x 8, brass (E), plain (K)"
+model = "model.py"
+
+[parameters]
+origin = [0.0, 0.0, 40.0]  # J-001 origin
+axis = [0.0, 0.0, -1.0]  # installed end -> far end
+face_offset = 10.5  # installed end along `axis` from the origin: the boss top z 29.5
+length = 8.0  # L, +0/-0.15
+bore_d = 5.10  # A 5.05/5.15 mid-limit
+knurl_d = 7.97  # C nominal; always larger than the 7.81 maximum hole

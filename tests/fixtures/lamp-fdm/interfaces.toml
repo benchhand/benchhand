@@ -1,0 +1,22 @@
+# IF-001, IF-003 and IF-005 are the reference's heat-set interfaces of the same ids; IF-006 is new and is the one end
+# of LMP-0003, the existing part, that design-v8.6 §2 (INV-4) requires. See MAPPING.md.
+[IF-001]
+kind = "fit"
+a = { occ = "base", feature = "seat" }
+b = { occ = "base-bushing", feature = "knurl" }
+
+[IF-003]
+kind = "fit"
+a = { occ = "head", feature = "seat" }
+b = { occ = "head-bushing", feature = "knurl" }
+
+[IF-005]
+kind = "fit"
+a = { occ = "head", feature = "insert_hole" }
+b = { occ = "head-insert", feature = "knurl" }
+
+[IF-006]
+kind = "fit"
+a = { occ = "upper-link", feature = "head_clevis" }
+b = { occ = "head", feature = "knuckle_seating_face" }
+clearance_mm = 0.2

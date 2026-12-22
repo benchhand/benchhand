@@ -1,0 +1,28 @@
+# LMP-0003: see ../../MAPPING.md for where each field comes from.
+title = "Upper link"
+supply = "make"
+material = "aluminium"
+process = "cnc"
+finish = "As machined; deburred"
+mass_target_g = 138
+model = "model.py"
+
+[parameters]
+elbow_origin = [160.0, 0.0, 40.0]
+tip_origin = [360.0, 0.0, 40.0]
+end_r = 10.5
+sag_half_h = 8.5
+tongue_half_w = 5.0  # turns inside the 10.4 mm lower-link slot
+tongue_to_x = 182.0  # thin out to 22 mm from the elbow axis so the fold clears the clevis
+body_from_x = 200.0
+body_half_w = 8.5
+flare_fillet = 8.0
+sag_blend = 40.0  # radius of the blend where the sagging runs meet mid-span
+edge_fillet = 1.5
+elbow_bore_d = 5.009  # 5 H8 mid-limit from cad-fits (5.000..5.018); turns on pin 5 f7
+tip_bore_d = 5.006  # 5 H7 mid-limit from cad-fits (5.000..5.012); pin press band 5 p6
+bore_chamfer = 0.5
+slot_w = 7.4  # head tongue 7 mm + 0.2 mm side clearance
+slot_end_x = 334.0
+pocket = [212.0, 318.0, 8.0, 44.5]  # x0, x1, width, floor z
+cable_channel = [210.0, 320.0, 3.0, 34.5]  # x0, x1, ball radius, ball-centre z

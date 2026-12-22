@@ -2083,6 +2083,11 @@ disposition = "keep"
 reason = "kernel provider package; kept"
 
 [[module]]
+path = "tests/test_lamp_fixtures.py"
+disposition = "keep"
+reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load through the M1.4 loaders and agree with the reference lamp on the pinned values"
+
+[[module]]
 path = "tests/test_label_claim_contract.py"
 disposition = "retire"
 reason = "label claims are dropped (§13)"
