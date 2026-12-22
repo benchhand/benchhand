@@ -84,15 +84,17 @@ def _write_all(fd: int, data: bytes) -> None:
         view = view[os.write(fd, view) :]
 
 
-def _synced_temporary(path: Path, data: bytes, *, keep_mode: bool) -> Path:
+def _synced_temporary(path: Path, data: bytes, *, keep_mode: bool, mode: int | None = None) -> Path:
     """A temporary file beside `path` holding `data`, synced; it takes `path`'s permission bits when `keep_mode`
-    and `path` is there. A failure removes it, then raises."""
+    and `path` is there, and exactly `mode` when that is given. A failure removes it, then raises."""
     temporary = path.parent / f".{path.name}.{secrets.token_hex(8)}.tmp"
     fd = os.open(temporary, _TEMPORARY, _NEW_FILE_MODE)
     try:
         if keep_mode:
             with contextlib.suppress(FileNotFoundError):
                 os.fchmod(fd, stat.S_IMODE(os.stat(path).st_mode))
+        if mode is not None:
+            os.fchmod(fd, mode)
         _write_all(fd, data)
         _sync(fd)
     except BaseException:
@@ -140,13 +142,14 @@ def write_atomic(path: Path, data: bytes, *, before_replace: Callable[[], None] 
     _sync_published(path.parent)
 
 
-def write_new(path: Path, data: bytes) -> None:
+def write_new(path: Path, data: bytes, *, mode: int | None = None) -> None:
     """Create `path` holding `data` whole, never replacing anything there: a temporary file in the same folder,
     synced, hard-linked to `path`, then removed, and the folder synced. A name that anything holds already,
     a link included, raises `FileExistsError` and leaves it as it was; the temporary file is removed either
-    way. A failure of the folder sync after the link raises `PublishedSyncError`. `create_synced_files`
+    way. A failure of the folder sync after the link raises `PublishedSyncError`. `mode`, when given, is the
+    file's exact permission bits; otherwise it gets the user's default. `create_synced_files`
     creates files in a folder nobody reads yet, leaving the folder's sync to its caller."""
-    temporary = _synced_temporary(path, data, keep_mode=False)
+    temporary = _synced_temporary(path, data, keep_mode=False, mode=mode)
     try:
         os.link(temporary, path)
     finally:

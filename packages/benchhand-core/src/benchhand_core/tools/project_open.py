@@ -95,8 +95,13 @@ def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
                 "read_only": False,
             }
         )
+    findings = [] if opened is None else list(opened.findings)
     return build(
-        ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json", exclude_none=True))
+        ResultParts(
+            status=EnvelopeStatus.ok,
+            payload=payload.model_dump(mode="json", exclude_none=True),
+            findings=findings,
+        )
     )
 
 

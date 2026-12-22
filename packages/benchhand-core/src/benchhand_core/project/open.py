@@ -4,8 +4,10 @@
 
 """Open and init a project folder (design-v8.7 §§1, 5 Open; bead bhn-yxm1r.6).
 
-:func:`open_project` runs Open's first two steps; the recovery of step 3 onward lands with the beads that write
-what it recovers (M2.2b, M2.8, M2.10). Each step below runs under the folder lock
+:func:`open_project` runs Open's first two steps and, of step 3, the report of ``<W>/intent``: an interrupted write
+plan is ``write.interrupted``, a warning of the open, and an intent whose format this benchhand doesn't read refuses
+the open with ``store.format_unknown``, before anything is written (bead bhn-gp6tx.2) [C-40]. The rest of step 3
+lands with the beads that write what it recovers (M2.2b, M2.8, M2.10). Each step below runs under the folder lock
 (:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
 opens of one folder that start before it has an id or a repository settle on one id.
 
@@ -47,7 +49,10 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project import store as stores
 from benchhand_core.project.edit import set_key
+from benchhand_core.project.plan import interrupted
+from benchhand_core.project.plan_records import PlanSite
 from benchhand_core.project.read import read_text
+from benchhand_core.project.refs import WorktreeState
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.store import Store
 from benchhand_core.storage.atomic import write_atomic, write_new
@@ -103,6 +108,7 @@ class Opened:
     stage: str | None = None
     created_repo: bool = False
     initialised: bool = False
+    findings: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -383,6 +389,10 @@ def _open(examined: _Examined, *, init: bool) -> Opened | Refused:
             return Refused(recorded)
         if recorded is not None and recorded != examined.project_path:
             return _moved(store, recorded, examined.folder)
+        site = PlanSite(store, WorktreeState(project_id, worktree_id), examined.folder, examined.project_path)
+        pending = interrupted(site)
+        if pending is not None and pending.severity == Severity.error:
+            return Refused(pending)
         edited = _write_settings(examined, project_id if examined.project_id is None else None, created_repo)
         if isinstance(edited, Finding):
             return Refused(edited)
@@ -396,6 +406,7 @@ def _open(examined: _Examined, *, init: bool) -> Opened | Refused:
         examined.stage,
         created_repo=created_repo,
         initialised=examined.project_id is None,
+        findings=() if pending is None else (pending,),
     )
 
 
