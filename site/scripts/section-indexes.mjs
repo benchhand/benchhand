@@ -39,6 +39,7 @@ const AREAS = [
   { dir: "validation", title: "Validation", intro: "The arguments and payload of `record.validate`, `evidence.assess` and `evidence.digest`: the record's validation, a sealed version's evidence assessment and its acceptance digest." },
   { dir: "process", title: "Process", intro: "What the process plugins contribute: one check's result on one subject, and the FDM process's machine, material and part hints." },
   { dir: "project", title: "Project", intro: "The arguments and payloads of `project.questions`, `project.record_profile` and `project.check_profile`: the project-start questions, the recorded profile and its check." },
+  { dir: "store", title: "Store", intro: "The records benchhand keeps in the git repository beside the project: the worktree's location of its project." },
   { dir: "server", title: "Server", intro: "The arguments and payloads of `project.open` and `contracts.describe`: the session's project, and a published schema or the accepted values of one of its fields." },
   { dir: "version", title: "Version", intro: "The arguments and payloads of `version.parts`, `version.seal` and `version.verify`: a sealed version's parts, the seal that writes it, and the check that re-hashes its bundles." },
   { dir: "kernel", title: "Kernel", intro: "The `kernel` settings table of `benchhand.toml`: the limits of the build kernel interface." },

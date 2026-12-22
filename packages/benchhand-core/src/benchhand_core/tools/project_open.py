@@ -1,0 +1,123 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``project.open`` tool body (spec 014, FR-027 to FR-029; design-v8.7 §§1, 5 Open; bead bhn-yxm1r.6).
+
+Without ``folder`` it opens the session's bound project, or reports that none is bound. With ``folder`` it opens
+that folder and binds the session to it when none is bound. A session holds one project: a folder other than the
+bound one is refused with ``project.session_bound`` before anything is opened, and the session keeps its project.
+
+:func:`~benchhand_core.project.open.open_project` does the opening. A refusal it gives with a call that goes on,
+``project.not_found``'s ``init`` and ``project.pending_recovery``'s plain open, is the envelope's ``refused`` with
+that call as its next action; every other one is ``error`` with its finding. A refused open writes nothing.
+
+An open writes before the session binds, so a session that takes no binding after start, a run of one command,
+refuses the bind after the folder's worktree id and location are written. They are the records the next open
+writes anyway.
+
+STUB(M1.7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give; until
+the server reports it, it is false."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction, EnvelopeStatus
+from benchhand_contracts.models.server.project_open_schema import ProjectOpenInput, ProjectOpenPayload
+
+from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.middleware import (
+    BindRefused,
+    CallState,
+    Envelope,
+    ProjectBinding,
+    ProjectSession,
+    ToolBody,
+)
+from benchhand_core.project.open import Opened, Refused, open_project
+
+__all__ = ["SESSION_BOUND", "TOOL", "project_open_body"]
+
+TOOL = "project.open"
+SESSION_BOUND = "project.session_bound"
+_BOUND_MESSAGE = (
+    "this session works on another project, and keeps it; start a new session in this folder to work on it"
+)
+_UNBOUND_MESSAGE = "this session takes no project after it started; start it in this folder to work on it"
+_REPORT_REASON = "report the project this session works on"
+
+
+def _action(arguments: dict[str, object], reason: str, *, needs_user: bool) -> EnvelopeNextAction:
+    return EnvelopeNextAction(tool=TOOL, arguments=arguments, reason=reason, needs_user=needs_user)
+
+
+def _session_bound(message: str) -> Envelope:
+    finding = Finding(code=SESSION_BOUND, severity=Severity.error, subject="project", message=message)
+    action = _action({}, _REPORT_REASON, needs_user=False)
+    return build(
+        ResultParts(status=EnvelopeStatus.refused, findings=[finding], reason=message, next_actions=[action])
+    )
+
+
+def _refused(refused: Refused) -> Envelope:
+    finding = refused.finding
+    if refused.next_arguments is None:
+        return build(ResultParts(status=EnvelopeStatus.error, findings=[finding]))
+    arguments = dict(refused.next_arguments)
+    # Creating a project is the user's choice; going on with an open of the same folder isn't.
+    action = _action(arguments, finding.message, needs_user=bool(arguments.get("init")))
+    return build(
+        ResultParts(
+            status=EnvelopeStatus.refused, findings=[finding], reason=finding.message, next_actions=[action]
+        )
+    )
+
+
+def _payload(binding: ProjectBinding | None, opened: Opened | None) -> Envelope:
+    if binding is None or opened is None:
+        payload = ProjectOpenPayload(read_only=False)
+    else:
+        payload = ProjectOpenPayload.model_validate(
+            {
+                "root": str(binding.root),
+                "source": binding.source,
+                "project_id": opened.project_id,
+                "read_only": False,
+            }
+        )
+    return build(
+        ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json", exclude_none=True))
+    )
+
+
+def project_open_body(session: ProjectSession) -> ToolBody:
+    """The body of ``project.open`` over the session's project binding ``session``."""
+
+    def body(call: CallState) -> Envelope:
+        arguments = call.input
+        if not isinstance(arguments, ProjectOpenInput):
+            raise TypeError("project.open runs only on its validated arguments")
+        binding = session.binding()
+        if arguments.folder is None:
+            if binding is None:
+                return _payload(None, None)
+            folder = binding.root
+        else:
+            folder = Path(os.path.realpath(arguments.folder))
+            if binding is not None and folder != binding.root:
+                return _session_bound(_BOUND_MESSAGE)
+        opened = open_project(folder, init=bool(arguments.init))
+        if isinstance(opened, Refused):
+            return _refused(opened)
+        if binding is None:
+            try:
+                binding = session.bind(folder)
+            except BindRefused:
+                return _session_bound(_UNBOUND_MESSAGE)
+        return _payload(binding, opened)
+
+    return body

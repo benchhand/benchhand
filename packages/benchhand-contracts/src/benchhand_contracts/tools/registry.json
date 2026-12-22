@@ -691,13 +691,13 @@
       "descriptor": {
         "name": "project.open",
         "title": "Open a project",
-        "description": "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
-        "access": "read",
+        "description": "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, or reports that none is bound. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only.",
+        "access": "write",
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
         "annotations": {
-          "read_only": true,
+          "read_only": false,
           "destructive": false,
           "idempotent": true,
           "open_world": false
@@ -705,11 +705,11 @@
       },
       "input": {
         "id": "https://benchhand.dev/contracts/server/project-open.schema.json",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/server/project-open.schema.json#/$defs/ProjectOpenPayload",
-        "version": "0.2.0"
+        "version": "0.3.0"
       },
       "input_schema": "project.open.input.schema.json",
       "output_schema": "project.open.output.schema.json"

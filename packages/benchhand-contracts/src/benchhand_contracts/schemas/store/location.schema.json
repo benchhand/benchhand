@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/location.schema.json",
+  "title": "WorktreeLocation",
+  "description": "Provisional: where this worktree's project lives, the blob that <W>/location names. project_path is the project folder's path relative to the worktree root, with / separators, and \".\" for the root itself. The object is closed (design-v8.7 §1, Project location)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "project_path"
+  ],
+  "properties": {
+    "project_path": {
+      "anyOf": [
+        {
+          "$ref": "../config/benchhand.schema.json#/$defs/ProjectRelativePath"
+        },
+        {
+          "const": "."
+        }
+      ]
+    }
+  },
+  "examples": [
+    {
+      "project_path": "hw/lamp"
+    },
+    {
+      "project_path": "."
+    }
+  ]
+}

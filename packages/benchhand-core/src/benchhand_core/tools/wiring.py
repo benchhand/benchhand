@@ -32,12 +32,14 @@ from benchhand_core.record.finding import Severity
 from benchhand_core.record.rules import run_limits
 from benchhand_core.tools.evidence_job import JobThresholds
 from benchhand_core.tools.evidence_tools import evidence_assess_body, evidence_digest_body
+from benchhand_core.tools.flow_guide import flow_guide_body
 from benchhand_core.tools.flow_migrate import flow_migrate_body
 from benchhand_core.tools.profile_tools import (
     project_check_profile_body,
     project_questions_body,
     project_record_profile_body,
 )
+from benchhand_core.tools.project_open import project_open_body
 from benchhand_core.tools.provider_cli import provider_cli_body
 from benchhand_core.tools.recheck_stamp import recheck_stamp_body
 from benchhand_core.tools.recheck_verify import recheck_verify_body
@@ -202,6 +204,18 @@ def _version_seal(inputs: RunInputs) -> ToolBody:
     return built_factory(lambda: version_seal_body(jobs=inputs.jobs))(inputs)
 
 
+def _project_open(inputs: RunInputs) -> ToolBody:
+    """The ``project.open`` body over the run's session, the ``session`` of the edge's inputs (spec 014, FR-027;
+    design-v8.7 §5 Open)."""
+    return built_factory(lambda: project_open_body(inputs.session))(inputs)
+
+
+def _flow_guide(inputs: RunInputs) -> ToolBody:
+    """Spec 008's ``flow.guide`` body over the run's session: the guide of the bound project's stage, or the
+    open-project guide (design-v8.7 §5 Flow graph)."""
+    return built_factory(lambda: flow_guide_body(inputs.session))(inputs)
+
+
 _sdk_describe = built_factory(sdk_describe_body)
 """Spec 016's ``sdk.describe`` body, ``part-sdk``'s baseline tool. It reads the SDK's signature listing."""
 
@@ -217,7 +231,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "env.warm": _not_built("env.warm"),  # STUB(bhn-mol-rk7c.1)
         "evidence.assess": _evidence_assess,
         "evidence.digest": _evidence_digest,
-        "flow.guide": _placeholder("flow.guide"),  # STUB(bhn-itwi)
+        "flow.guide": _flow_guide,
         "flow.impact": _not_built("flow.impact"),  # STUB(bhn-wn9bm)
         "flow.migrate": _flow_migrate,
         "jobs.cancel": _not_built("jobs.cancel"),  # STUB(bhn-3ca0.1)
@@ -234,7 +248,7 @@ BODIES: Mapping[str, BodyFactory] = MappingProxyType(
         "model.mass_props": _kernel_tool("model.mass_props"),
         "model.measure": _kernel_tool("model.measure"),
         "model.section": _kernel_tool("model.section"),
-        "project.open": _placeholder("project.open"),  # STUB(bhn-mzzfr)
+        "project.open": _project_open,
         "project.check_profile": _project_check_profile,
         "project.questions": _project_questions,
         "project.record_profile": _project_record_profile,

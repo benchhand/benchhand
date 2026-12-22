@@ -7,6 +7,10 @@
         {},
         {
           "folder": "/home/dev/lamp"
+        },
+        {
+          "folder": "/home/dev/lamp",
+          "init": true
         }
       ],
       "invalid": [
@@ -42,6 +46,25 @@
           "instance": {
             "folder": 12345
           }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "folder": "/home/dev/lamp",
+            "init": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "wrong-type",
+          "pointer": "/folder",
+          "instance": {
+            "folder": 12345,
+            "init": true
+          }
         }
       ]
     },
@@ -54,11 +77,13 @@
         {
           "root": "/home/dev/lamp",
           "source": "project_open",
+          "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
           "read_only": false
         },
         {
           "root": "/home/dev/lamp",
           "source": "root",
+          "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
           "read_only": true
         }
       ],
@@ -92,6 +117,7 @@
           "pointer": "/root",
           "instance": {
             "source": "project_open",
+            "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
             "read_only": false
           }
         },
@@ -102,6 +128,7 @@
           "instance": {
             "root": "/home/dev/lamp",
             "source": "project_open",
+            "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
             "read_only": false,
             "x-conformance-unknown": true
           }
@@ -113,6 +140,7 @@
           "instance": {
             "root": 12345,
             "source": "project_open",
+            "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
             "read_only": false
           }
         },
@@ -122,6 +150,7 @@
           "pointer": "/root",
           "instance": {
             "source": "root",
+            "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
             "read_only": true
           }
         },
@@ -132,6 +161,7 @@
           "instance": {
             "root": "/home/dev/lamp",
             "source": "root",
+            "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
             "read_only": true,
             "x-conformance-unknown": true
           }
@@ -143,6 +173,7 @@
           "instance": {
             "root": 12345,
             "source": "root",
+            "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
             "read_only": true
           }
         }

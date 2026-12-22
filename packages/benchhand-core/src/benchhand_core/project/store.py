@@ -1,0 +1,216 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The project's place in its git repository (design-v8.7 §§1, 3; bead bhn-yxm1r.6): the repository that holds the
+folder, the worktree id and the location ref.
+
+- **The repository.** :func:`find_store` asks ``pygit2.discover_repository`` for the repository that holds the
+  folder and opens it. A bare repository, and one libgit2 can't open, such as one with reftable refs
+  (``unsupported extension name extensions.refstorage``), give ``git.unsupported_repo``. :func:`create_store` runs
+  ``init_repository(folder, initial_head="main")``, so ``main`` stays unborn until the first named save.
+- **The worktree id.** ``<gitdir>/benchhand/worktree-id``, where ``<gitdir>`` is the worktree's own git dir:
+  ``.git/`` for the main worktree and ``.git/worktrees/<wt>/`` for a linked one. The first open writes a random id
+  there, create-only (a synced temporary file, then ``link()``), so two first opens agree on one id.
+- **The location ref.** ``<W>/location`` = ``refs/benchhand/<project-id>/wt/<wtid>/location``, in git's common dir
+  and never under ``refs/worktree/``, so every worktree's ``git gc`` sees it as a root [E13]. It names a blob, the
+  ``store/location`` contract's ``WorktreeLocation``: the project folder's path relative to the worktree root.
+  It is created once, create-only; this module never moves it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import secrets
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+import pydantic
+import pygit2
+from benchhand_contracts import Finding
+from benchhand_contracts.models.common.finding_schema import Severity
+from benchhand_contracts.models.store.location_schema import WorktreeLocation
+
+from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.storage.atomic import write_new
+from benchhand_core.storage.inside import read_regular
+
+__all__ = [
+    "LOCATION_INVALID",
+    "UNSUPPORTED_REPO",
+    "WORKTREE_ID_INVALID",
+    "Store",
+    "create_store",
+    "create_location",
+    "ensure_worktree_id",
+    "find_location",
+    "find_store",
+    "location_ref",
+    "new_ulid",
+    "read_location",
+    "read_worktree_id",
+]
+
+UNSUPPORTED_REPO = "git.unsupported_repo"
+LOCATION_INVALID = "project.location_invalid"
+WORKTREE_ID_INVALID = "project.worktree_id_invalid"
+
+INITIAL_BRANCH = "main"
+REF_ROOT = "refs/benchhand/"
+WORKTREE_ID_FOLDER = "benchhand"
+WORKTREE_ID_NAME = "worktree-id"
+_LOCATION_SUFFIX = "location"
+_ID_CAP = 64  # bytes of a worktree-id file read; an id is 26
+_BLOB_CAP = 64 * 1024  # bytes of a location blob read; one holds a path
+_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+_ULID_CHARS = frozenset(_CROCKFORD)
+_ULID_LENGTH = 26
+
+
+def new_ulid() -> str:
+    """A new ULID: 48 bits of the time in milliseconds, then 80 random bits, in Crockford's base32."""
+    value = (time.time_ns() // 1_000_000) << 80 | secrets.randbits(80)
+    return "".join(_CROCKFORD[(value >> shift) & 31] for shift in range(125, -1, -5))
+
+
+def _is_ulid(text: str) -> bool:
+    return len(text) == _ULID_LENGTH and set(text) <= _ULID_CHARS and text[0] in "01234567"
+
+
+@dataclass(frozen=True)
+class Store:
+    """An open repository that holds a project folder: the worktree's own git dir, git's common dir, which every
+    worktree shares, and the worktree root. Each path is resolved."""
+
+    repo: pygit2.Repository
+    git_dir: Path
+    common_dir: Path
+    workdir: Path
+
+
+def _unsupported(message: str) -> Finding:
+    return Finding(code=UNSUPPORTED_REPO, severity=Severity.error, subject="repository", message=message)
+
+
+def find_store(folder: Path) -> Store | Finding | None:
+    """The repository that holds ``folder``, or None when none does. A repository libgit2 can't open, and a bare
+    one, give ``git.unsupported_repo``; nothing is written either way."""
+    found = pygit2.discover_repository(str(folder))
+    if found is None:
+        return None
+    try:
+        repo = pygit2.Repository(found)
+    except pygit2.GitError as failed:
+        return _unsupported(f"benchhand can't open the git repository that holds this folder: {failed}")
+    if repo.is_bare or repo.workdir is None:
+        return _unsupported(
+            "the git repository that holds this folder is bare, so it has no worktree to open"
+        )
+    return _store(repo)
+
+
+def create_store(folder: Path) -> Store:
+    """A new repository at ``folder`` whose ``HEAD`` names the unborn ``main``."""
+    return _store(pygit2.init_repository(str(folder), initial_head=INITIAL_BRANCH))
+
+
+def _store(repo: pygit2.Repository) -> Store:
+    git_dir = Path(os.path.realpath(repo.path))
+    return Store(repo, git_dir, _common_dir(git_dir), Path(os.path.realpath(repo.workdir)))
+
+
+def _common_dir(git_dir: Path) -> Path:
+    """Git's common dir: the folder that a linked worktree's ``commondir`` file names, relative to its git dir,
+    or the git dir itself for the main worktree."""
+    try:
+        named = read_regular(git_dir / "commondir", _BLOB_CAP).decode().strip()
+    except FileNotFoundError:
+        return git_dir
+    return Path(os.path.realpath(git_dir / named))
+
+
+def _id_file(store: Store) -> Path:
+    return store.git_dir / WORKTREE_ID_FOLDER / WORKTREE_ID_NAME
+
+
+def read_worktree_id(store: Store) -> str | Finding | None:
+    """This worktree's id, or None before its first open; a file that holds no id gives
+    ``project.worktree_id_invalid``."""
+    path = _id_file(store)
+    try:
+        text = read_regular(path, _ID_CAP).decode("ascii", errors="replace").strip()
+    except FileNotFoundError:
+        return None
+    if not _is_ulid(text):
+        message = "this worktree's id file holds no worktree id; it is benchhand's, and isn't edited by hand"
+        return Finding(
+            code=WORKTREE_ID_INVALID, severity=Severity.error, host_path=str(path), message=message
+        )
+    return text
+
+
+def ensure_worktree_id(store: Store) -> str | Finding:
+    """This worktree's id, written create-only on its first open. When another open writes it first, its id is
+    the one this returns."""
+    existing = read_worktree_id(store)
+    if existing is not None:
+        return existing
+    path = _id_file(store)
+    path.parent.mkdir(exist_ok=True)
+    try:
+        write_new(path, f"{new_ulid()}\n".encode())
+    except FileExistsError:
+        pass
+    written = read_worktree_id(store)
+    assert written is not None  # the file exists now, whoever wrote it
+    return written
+
+
+def location_ref(project_id: str, worktree_id: str) -> str:
+    """The name of ``<W>/location`` for this project and worktree, a ref in git's common dir."""
+    return f"{REF_ROOT}{project_id}/wt/{worktree_id}/{_LOCATION_SUFFIX}"
+
+
+def read_location(store: Store, ref: str) -> str | Finding | None:
+    """The ``project_path`` that the location ref ``ref`` records, or None when the ref is absent. A ref that
+    names no location blob gives ``project.location_invalid``."""
+    reference = store.repo.references.get(ref)
+    if reference is None:
+        return None
+    try:
+        blob = store.repo[reference.target]
+        if not isinstance(blob, pygit2.Blob) or blob.size > _BLOB_CAP:
+            raise ValueError("not a location blob")
+        return WorktreeLocation.model_validate(json.loads(blob.data)).project_path
+    except (KeyError, ValueError, pydantic.ValidationError):
+        message = f"the ref {ref} names no location record of the store/location contract"
+        return Finding(code=LOCATION_INVALID, severity=Severity.error, subject="repository", message=message)
+
+
+def create_location(store: Store, ref: str, project_path: str) -> str | Finding:
+    """Create the location ref ``ref`` naming ``project_path``, create-only, and return the path it records: when
+    another open created it first, the path that one recorded."""
+    data = canonical_json(WorktreeLocation(project_path=project_path).model_dump(mode="json"))
+    oid = store.repo.create_blob(data)
+    try:
+        store.repo.references.create(ref, oid)
+    except pygit2.AlreadyExistsError:
+        pass
+    recorded = read_location(store, ref)
+    assert recorded is not None  # the ref exists now, whoever created it
+    return recorded
+
+
+def find_location(store: Store, worktree_id: str, project_path: str) -> str | None:
+    """The id of the project whose location ref of this worktree records ``project_path``, or None when none does
+    (design-v8.7 §1, A displaced benchhand.toml [C-14]). A ref that names no location record names no folder."""
+    suffix = f"/wt/{worktree_id}/{_LOCATION_SUFFIX}"
+    for name in store.repo.references:
+        if not (name.startswith(REF_ROOT) and name.endswith(suffix)):
+            continue
+        project_id = name[len(REF_ROOT) : -len(suffix)]
+        if _is_ulid(project_id) and read_location(store, name) == project_path:
+            return project_id
+    return None

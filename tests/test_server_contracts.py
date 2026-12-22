@@ -30,6 +30,8 @@ PRODUCT_ID = f"{CONTRACTS}record/product.schema.json"
 COMMON_ID = f"{CONTRACTS}record/common.schema.json"
 DIGEST = "9f2c4e1a7b3d5f6e8091a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f7"
 READ_HINTS = {"read_only": True, "destructive": False, "idempotent": True, "open_world": False}
+WRITE_HINTS = {"read_only": False, "destructive": False, "idempotent": True, "open_world": False}
+PROJECT_ID = "01KDFZ8Q3M6V0R5T2N7XWJ4C9B"
 SHAPES = ("ProjectOpenInput", "ProjectOpenPayload", "DescribeInput", "DescribePayload")
 
 
@@ -55,46 +57,61 @@ def _pointed(schema: dict[str, Any], pointer: str) -> Any:
     return node
 
 
-@pytest.mark.parametrize(
-    ("tool", "input_id", "payload_id"),
-    [("project.open", PROJECT_OPEN, OPEN_PAYLOAD), ("contracts.describe", DESCRIBE, DESCRIBE_PAYLOAD)],
-)
-def test_the_registry_holds_each_tool_as_a_read_sync_phase_3_tool_with_no_flag(
-    tool: str, input_id: str, payload_id: str
-) -> None:
+_REGISTERED = {
+    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS, "0.3.0"),
+    "contracts.describe": (DESCRIBE, DESCRIBE_PAYLOAD, "read", READ_HINTS, "0.2.0"),
+}
+
+
+@pytest.mark.parametrize("tool", list(_REGISTERED))
+def test_the_registry_holds_each_tool_as_a_sync_phase_3_tool_with_no_flag(tool: str) -> None:
+    """project.open writes from 0.3.0: the worktree id, the location ref and, with init, benchhand.toml
+    (design-v8.7 §5 Open); contracts.describe stays a read tool."""
+    input_id, payload_id, access, hints, version = _REGISTERED[tool]
     entry = _entries()[tool]
     descriptor = entry["descriptor"]
 
     assert {
         key: descriptor.get(key) for key in ("access", "stage_gate_class", "execution_mode", "phase")
     } == {
-        "access": "read",
+        "access": access,
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
     }
     assert "flag" not in descriptor
     assert "idempotency_key" not in descriptor
-    assert descriptor["annotations"] == READ_HINTS
-    assert entry["input"] == {"id": input_id, "version": "0.2.0"}
-    assert entry["payload"] == {"id": payload_id, "version": "0.2.0"}
+    assert descriptor["annotations"] == hints
+    assert entry["input"] == {"id": input_id, "version": version}
+    assert entry["payload"] == {"id": payload_id, "version": version}
     assert (entry["input_schema"], entry["output_schema"]) == (
         f"{tool}.input.schema.json",
         f"{tool}.output.schema.json",
     )
 
 
-@pytest.mark.parametrize("path", ["project-open.schema.json", "contracts-describe.schema.json"])
-def test_each_contract_is_new_at_0_1_0_and_provisional(path: str) -> None:
+@pytest.mark.parametrize(
+    ("path", "version"), [("project-open.schema.json", "0.3.0"), ("contracts-describe.schema.json", "0.2.0")]
+)
+def test_each_contract_is_provisional_at_its_version(path: str, version: str) -> None:
     schema = _published(path)
-    assert (schema["x-version"], schema["x-status"]) == ("0.2.0", "provisional")
+    assert (schema["x-version"], schema["x-status"]) == (version, "provisional")
 
 
 # C1: project.open
 
 
-@pytest.mark.parametrize("arguments", [{}, {"folder": "/home/dev/lamp"}, {"folder": "C:\\Users\\dev\\lamp"}])
-def test_project_open_takes_no_argument_or_an_absolute_folder(arguments: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {},
+        {"folder": "/home/dev/lamp"},
+        {"folder": "C:\\Users\\dev\\lamp"},
+        {"folder": "/home/dev/lamp", "init": True},
+        {"init": False},
+    ],
+)
+def test_project_open_takes_no_argument_or_an_absolute_folder_and_init(arguments: dict[str, Any]) -> None:
     assert violations(PROJECT_OPEN, arguments) == []
 
 
@@ -107,8 +124,17 @@ def test_project_open_takes_no_argument_or_an_absolute_folder(arguments: dict[st
         {"folder": "/home/dev/la\nmp"},
         {"folder": 3},
         {"folder": "/home/dev/lamp", "create": True},
+        {"folder": "/home/dev/lamp", "init": "yes"},
     ],
-    ids=["relative", "dot-relative", "empty", "control-character", "not-a-string", "unknown-key"],
+    ids=[
+        "relative",
+        "dot-relative",
+        "empty",
+        "control-character",
+        "not-a-string",
+        "unknown-key",
+        "init-not-boolean",
+    ],
 )
 def test_project_open_refuses_a_relative_folder_and_any_other_key(arguments: dict[str, Any]) -> None:
     assert violations(PROJECT_OPEN, arguments) != []
@@ -117,7 +143,7 @@ def test_project_open_refuses_a_relative_folder_and_any_other_key(arguments: dic
 def test_project_open_payload_names_the_root_and_its_source_or_neither() -> None:
     assert violations(OPEN_PAYLOAD, {"read_only": False}) == []
     for source in ("option", "root", "working_directory", "project_open"):
-        bound = {"root": "/home/dev/lamp", "source": source, "read_only": True}
+        bound = {"root": "/home/dev/lamp", "source": source, "project_id": PROJECT_ID, "read_only": True}
         assert violations(OPEN_PAYLOAD, bound) == [], source
 
 
@@ -126,6 +152,9 @@ def test_project_open_payload_names_the_root_and_its_source_or_neither() -> None
     [
         {},
         {"root": "/home/dev/lamp", "read_only": False},
+        {"root": "/home/dev/lamp", "source": "option", "read_only": False},
+        {"project_id": PROJECT_ID, "read_only": False},
+        {"root": "/home/dev/lamp", "source": "option", "project_id": "lamp", "read_only": False},
         {"source": "option", "read_only": False},
         {"root": "/home/dev/lamp", "source": "cwd", "read_only": False},
         {"root": "lamp", "source": "option", "read_only": False},
@@ -135,6 +164,9 @@ def test_project_open_payload_names_the_root_and_its_source_or_neither() -> None
     ids=[
         "no-read-only",
         "root-alone",
+        "no-project-id",
+        "project-id-alone",
+        "project-id-not-a-ulid",
         "source-alone",
         "unknown-source",
         "relative-root",

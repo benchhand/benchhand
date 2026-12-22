@@ -258,19 +258,16 @@ def test_result_retrieve_is_bound_listed_and_refuses_an_unknown_handle(
 
 
 @pytest.mark.parametrize("surface", list(Surface))
-def test_flow_guide_is_a_placeholder_listed_on_no_surface_and_refused_as_an_unknown_tool(
+def test_flow_guide_is_bound_listed_on_every_surface_and_names_project_open_with_no_project(
     surface: Surface, tmp_path: Path
 ) -> None:
-    """Its descriptor ships before its body binding (bhn-itwi), so the shipped registry neither lists nor runs it."""
-    assert isinstance(wiring.BODIES["flow.guide"](Inputs()), PlaceholderBody)
+    """M1.6 binds flow.guide's body over the run's session: with no project bound, it names project.open."""
+    assert not isinstance(wiring.BODIES["flow.guide"](Inputs()), PlaceholderBody)
     registry, chain = build_chain(Inputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=SHIPPED_FLAGS)
-    assert registry.schemas("flow.guide").input.id
-    assert "flow.guide" not in registry.view(surface)
+    assert "flow.guide" in registry.view(surface)
     result = chain.call("flow.guide", b'{"role": "lead"}', _context(tmp_path, surface))
-    assert result.status.value == "error"
-    assert result.payload is None
-    assert result.findings[0].code == "chain.dispatch.unknown_tool"
-    assert "tool.not_built" not in [finding.code for finding in result.findings]
+    assert result.status.value == "ok"
+    assert [action.tool for action in result.next_actions] == ["project.open"]
 
 
 def test_a_placeholder_is_unlisted_and_undispatched_while_a_real_body_is_both(tmp_path: Path) -> None:
@@ -294,7 +291,6 @@ WIRING_SOURCE = [line.strip() for line in Path(wiring.__file__).read_text(encodi
 @pytest.mark.parametrize(
     ("tool", "bead", "arguments"),
     [
-        ("project.open", "bhn-mzzfr", b'{"folder": "/home/dev/lamp"}'),
         (
             "contracts.describe",
             "bhn-o6zcf",
@@ -302,11 +298,12 @@ WIRING_SOURCE = [line.strip() for line in Path(wiring.__file__).read_text(encodi
         ),
     ],
 )
-def test_spec_014_s_two_tools_are_hidden_placeholders_until_their_bodies_land(
+def test_spec_014_s_placeholder_tools_stay_hidden_until_their_bodies_land(
     tool: str, bead: str, arguments: bytes, tmp_path: Path
 ) -> None:
     """Spec 014, B1 (FR-062; task review T8): each descriptor ships bound to the hidden placeholder, marked with the
-    bead that builds its body, so the registry loads and no surface, mcp included, lists or runs it."""
+    bead that builds its body, so the registry loads and no surface, mcp included, lists or runs it. project.open's
+    body landed in M1.6 (``tests/api/test_project_open.py``)."""
     assert tool in SHIPPED_TOOLS
     assert wiring.BODIES[tool].__qualname__.split(".")[0] == "_placeholder"
     assert f'"{tool}": _placeholder("{tool}"),  # STUB({bead})' in WIRING_SOURCE

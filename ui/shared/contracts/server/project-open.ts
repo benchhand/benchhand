@@ -11,16 +11,20 @@ export type BindingSource = "option" | "root" | "working_directory" | "project_o
 export type ProjectFolder = string;
 
 /**
- * Provisional: the arguments of project.open, which reports or sets the session's project and writes nothing in it (spec 014, FR-027 and FR-028). Without folder it reports the bound project; with folder it binds the session to that folder when none is bound and the folder holds a record. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. A folder with no record, and a folder other than the bound project, are refused with a reason and a next action, never a payload
+ * Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload
  */
 export interface ProjectOpenInput {
   /**
-   * The folder to bind the session to, an absolute path; absent reports the bound project
+   * The folder to bind the session to, an absolute path; absent opens the bound project
    */
   folder?: string;
+  /**
+   * Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout
+   */
+  init?: boolean;
 }
 /**
- * The session's project: its folder and what set it, both absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
+ * The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule
  */
 export interface ProjectOpenPayload {
   /**
@@ -28,6 +32,10 @@ export interface ProjectOpenPayload {
    */
   root?: string;
   source?: BindingSource;
+  /**
+   * The project id from benchhand.toml, a ULID; absent when no project is bound
+   */
+  project_id?: string;
   /**
    * Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029)
    */

@@ -1,0 +1,324 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""Open and init a project folder on real git (design-v8.7 §§1, 3, 5 Open; M1.6, bead bhn-yxm1r.6).
+
+Each case builds its repository with git itself: ``git init``, ``git worktree add``, and ``--ref-format=reftable``.
+A refusal is checked by its finding, and by a snapshot of every file and ref under the test's folder, the git dir
+included, taken before and after: a refused open writes nothing."""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import tomllib
+from pathlib import Path
+
+import pytest
+from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
+from benchhand_core.project.store import new_ulid
+from benchhand_core.storage.lock import hold_store_lock
+from git_support import git, lamp, plain_git, refs, repository, snapshot
+
+__all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
+
+ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
+
+
+def _opened(result: Opened | Refused) -> Opened:
+    assert isinstance(result, Opened), result
+    return result
+
+
+def _refused(result: Opened | Refused, code: str) -> Refused:
+    assert isinstance(result, Refused), result
+    assert result.finding.code == code, result.finding
+    return result
+
+
+def _settings(folder: Path) -> dict[str, object]:
+    return tomllib.loads((folder / "benchhand.toml").read_text(encoding="utf-8"))
+
+
+def _location(folder: Path, project_id: str, worktree_id: str) -> dict[str, object]:
+    blob = git(folder, "cat-file", "-p", f"refs/benchhand/{project_id}/wt/{worktree_id}/location")
+    return json.loads(blob)
+
+
+# --- no repository: an unborn main ------------------------------------------------------------------------------
+
+
+def test_init_in_a_folder_with_no_repository_makes_an_unborn_main_and_records_the_project(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+
+    opened = _opened(open_project(folder, init=True))
+
+    assert ULID.match(opened.project_id) and ULID.match(opened.worktree_id)
+    assert (opened.created_repo, opened.initialised, opened.project_path) == (True, True, ".")
+    assert _settings(folder) == {"project": {"id": opened.project_id}, "git": {"branch": "always"}}
+    assert git(folder, "symbolic-ref", "HEAD") == "refs/heads/main"
+    assert git(folder, "for-each-ref", "refs/heads") == ""  # main is unborn
+    assert (folder / ".git" / "benchhand" / "worktree-id").read_text() == f"{opened.worktree_id}\n"
+    assert (folder / ".git" / "benchhand" / f"{opened.project_id}.lock").is_file()
+    assert _location(folder, opened.project_id, opened.worktree_id) == {"project_path": "."}
+
+
+def test_init_of_the_lamp_with_no_repository_adds_the_id_and_branch_and_keeps_every_other_byte(
+    tmp_path: Path,
+) -> None:
+    folder = lamp(tmp_path / "lamp")
+    before = (folder / "benchhand.toml").read_text(encoding="utf-8")
+
+    opened = _opened(open_project(folder, init=True))
+
+    after = (folder / "benchhand.toml").read_text(encoding="utf-8")
+    settings = _settings(folder)
+    assert settings["project"] == {"title": "Lamp arm", "units": "mm", "id": opened.project_id}
+    assert settings["git"] == {"branch": "always"}
+    added = {f'id = "{opened.project_id}"', "[git]", 'branch = "always"', ""}
+    assert set(after.splitlines()) - set(before.splitlines()) <= added
+    assert set(before.splitlines()) <= set(after.splitlines())
+
+
+def test_a_reopen_writes_nothing_and_gives_the_same_ids(tmp_path: Path) -> None:
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    first = _opened(open_project(folder, init=True))
+    before = snapshot(tmp_path)
+
+    again = _opened(open_project(folder))
+    with_init = _opened(open_project(folder, init=True))
+
+    assert (again.project_id, again.worktree_id) == (first.project_id, first.worktree_id)
+    assert (with_init.project_id, with_init.created_repo, with_init.initialised) == (
+        first.project_id,
+        False,
+        False,
+    )
+    assert snapshot(tmp_path) == before
+
+
+def test_a_folder_with_no_project_is_not_found_with_the_init_call_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    folder = lamp(tmp_path / "lamp")
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder), "project.not_found")
+
+    assert refused.next_arguments == {"folder": str(folder), "init": True}
+    assert not (folder / ".git").exists()
+    assert snapshot(tmp_path) == before
+
+
+# --- an existing repository ---------------------------------------------------------------------------------
+
+
+def test_init_in_a_subfolder_of_a_repository_records_the_subfolder_and_leaves_the_branch(
+    tmp_path: Path,
+) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp")
+    tip = git(root, "rev-parse", "main")
+
+    opened = _opened(open_project(folder, init=True))
+
+    assert (opened.created_repo, opened.project_path) == (False, "hw/lamp")
+    assert "git" not in _settings(folder)  # the user's repository keeps [git] branch's default
+    assert _location(root, opened.project_id, opened.worktree_id) == {"project_path": "hw/lamp"}
+    assert (root / ".git" / "benchhand" / "worktree-id").is_file()
+    assert (git(root, "rev-parse", "main"), git(root, "symbolic-ref", "HEAD")) == (tip, "refs/heads/main")
+
+
+def test_a_linked_worktree_keeps_its_id_in_its_own_git_dir_and_its_location_in_the_common_refs(
+    tmp_path: Path,
+) -> None:
+    """E13: <W>/location is <P>/wt/<wtid>/location in the common dir, never a refs/worktree/ ref, so the main
+    worktree lists it."""
+    main = repository(tmp_path / "main")
+    project = _opened(open_project(lamp(main / "hw" / "lamp"), init=True))
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "lamp")
+    git(main, "worktree", "add", "-q", "-b", "side", str(tmp_path / "side"))
+    linked = tmp_path / "side" / "hw" / "lamp"
+
+    opened = _opened(open_project(linked))
+
+    id_file = main / ".git" / "worktrees" / "side" / "benchhand" / "worktree-id"
+    assert id_file.read_text() == f"{opened.worktree_id}\n"
+    assert (opened.project_id, opened.project_path) == (project.project_id, "hw/lamp")
+    assert opened.worktree_id != project.worktree_id
+    ref = f"refs/benchhand/{opened.project_id}/wt/{opened.worktree_id}/location"
+    assert ref in git(main, "for-each-ref", "--format=%(refname)").splitlines()
+    assert _location(main, opened.project_id, opened.worktree_id) == {"project_path": "hw/lamp"}
+    assert git(tmp_path / "side", "for-each-ref", "refs/worktree") == ""
+    assert (main / ".git" / "benchhand" / f"{opened.project_id}.lock").is_file()
+
+
+# --- refusals that write nothing --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("init", [False, True], ids=["open", "init"])
+def test_a_reftable_repository_is_unsupported_and_nothing_is_written(tmp_path: Path, init: bool) -> None:
+    root = repository(tmp_path / "repo", "--ref-format=reftable")
+    folder = lamp(root / "lamp")
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder, init=init), "git.unsupported_repo")
+
+    assert "extensions.refstorage" in refused.finding.message
+    assert refused.next_arguments is None
+    assert snapshot(tmp_path) == before
+
+
+def test_a_folder_inside_a_bare_repository_is_unsupported_and_nothing_is_written(tmp_path: Path) -> None:
+    bare = tmp_path / "store.git"
+    bare.mkdir()
+    git(bare, "init", "-q", "--bare")
+    folder = lamp(bare / "lamp")
+    before = snapshot(tmp_path)
+
+    _refused(open_project(folder, init=True), "git.unsupported_repo")
+
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize("init", [False, True], ids=["open", "init"])
+def test_a_copy_opened_in_the_same_worktree_is_moved_naming_both_folders_and_writes_nothing(
+    tmp_path: Path, init: bool
+) -> None:
+    root = repository(tmp_path / "repo")
+    original = lamp(root / "lamp")
+    _opened(open_project(original, init=True))
+    copy = root / "lamp-copy"
+    shutil.copytree(original, copy)
+    before, refs_before = snapshot(tmp_path), refs(root)
+
+    refused = _refused(open_project(copy, init=init), "project.moved")
+
+    assert str(original) in refused.finding.message and str(copy) in refused.finding.message
+    assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
+
+
+def _displaced(tmp_path: Path) -> tuple[Path, Opened]:
+    """A project opened in a repository, its benchhand.toml then moved out of the folder, as a write's rename
+    leaves it before its install."""
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    opened = _opened(open_project(folder, init=True))
+    (folder / "benchhand.toml").rename(tmp_path / "benchhand.toml.aside")
+    return folder, opened
+
+
+def test_init_where_the_location_ref_names_the_folder_is_pending_recovery_and_writes_nothing(
+    tmp_path: Path,
+) -> None:
+    """C-14: an init never writes a new id over a pending recovery."""
+    folder, opened = _displaced(tmp_path)
+    before, refs_before = snapshot(tmp_path), refs(folder)
+
+    refused = _refused(open_project(folder, init=True), "project.pending_recovery")
+
+    assert opened.project_id in refused.finding.message
+    assert refused.next_arguments == {"folder": str(folder)}
+    assert (snapshot(tmp_path), refs(folder)) == (before, refs_before)
+
+
+def test_open_without_benchhand_toml_finds_the_project_id_through_the_location_ref(tmp_path: Path) -> None:
+    """C-14: the location ref gives the id, and open names that project; M2.2b's recovery then puts the file back,
+    so until it lands the open stops with project.pending_recovery and writes nothing."""
+    folder, opened = _displaced(tmp_path)
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder), "project.pending_recovery")
+
+    assert opened.project_id in refused.finding.message
+    assert refused.next_arguments is None
+    assert snapshot(tmp_path) == before
+
+
+def test_open_without_benchhand_toml_takes_the_lock_of_the_project_the_ref_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """C-14: with that project's lock held, the open waits for it and gives storage.busy naming that lock's file.
+    flock blocks across two open handles in one process, so the holder is this test."""
+    folder, opened = _displaced(tmp_path)
+    monkeypatch.setattr("benchhand_core.storage.lock.LOCK_WAIT_SECONDS", 0.05)
+
+    with hold_store_lock(tmp_path / "repo" / ".git", opened.project_id) as held:
+        refused = _refused(open_project(folder), "storage.busy")
+
+    assert refused.finding.host_path == str(held)
+    assert held == tmp_path / "repo" / ".git" / "benchhand" / f"{opened.project_id}.lock"
+
+
+OLD_LAYOUTS = {
+    "design": ["design/product.yaml"],
+    "sealed": [".benchhand/sealed/versions/.keep"],
+    "both-layouts": ["design/product.yaml", "benchhand.toml"],
+}
+
+
+@pytest.mark.parametrize("init", [False, True], ids=["open", "init"])
+@pytest.mark.parametrize("layout", list(OLD_LAYOUTS))
+def test_a_folder_in_the_prototype_s_layout_is_old_layout_and_nothing_is_written(
+    tmp_path: Path, layout: str, init: bool
+) -> None:
+    """C-33: there is no importer, so open and init both refuse, and a folder that holds both layouts too."""
+    folder = tmp_path / "lamp"
+    for relative in OLD_LAYOUTS[layout]:
+        (folder / relative).parent.mkdir(parents=True, exist_ok=True)
+        (folder / relative).write_text(
+            f'[project]\nid = "{new_ulid()}"\n' if relative.endswith(".toml") else ""
+        )
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder, init=init), "project.old_layout")
+
+    expected = "design/" if layout != "sealed" else ".benchhand/sealed/"
+    assert expected in refused.finding.message
+    assert refused.next_arguments is None
+    assert snapshot(tmp_path) == before
+
+
+def test_a_missing_folder_is_refused_and_nothing_is_created(tmp_path: Path) -> None:
+    _refused(open_project(tmp_path / "absent", init=True), "project.folder_missing")
+
+    assert list(tmp_path.iterdir()) == []
+
+
+# --- inspect: what a reader sees, writing nothing -------------------------------------------------------------
+
+
+def test_inspect_reports_an_opened_project_and_writes_nothing(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    assert isinstance(_refused(inspect_project(folder), "project.not_found"), Refused)
+    opened = _opened(open_project(folder, init=True))
+    before = snapshot(tmp_path)
+
+    seen = _opened(inspect_project(folder))
+
+    assert (seen.project_id, seen.worktree_id, seen.project_path) == (
+        opened.project_id,
+        opened.worktree_id,
+        "lamp",
+    )
+    assert snapshot(tmp_path) == before
+
+
+def test_inspect_of_a_project_not_yet_opened_in_this_worktree_names_the_open_call(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    (folder / "benchhand.toml").write_text(f'[project]\nid = "{new_ulid()}"\n')
+    before = snapshot(tmp_path)
+
+    refused = _refused(inspect_project(folder), "project.not_opened")
+
+    assert refused.next_arguments == {"folder": str(folder)}
+    assert snapshot(tmp_path) == before
