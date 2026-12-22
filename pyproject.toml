@@ -34,6 +34,7 @@ dev = [
   "pint==0.25.3",                  # test oracle for the unit table (tests/test_quantity_pint_oracle.py); never a runtime dependency
   "pytest-randomly==5.1.0",
   "pytest-timeout==2.4.0",
+  "pytest-codspeed==5.1.0",        # the CodSpeed benchmarks in tests/benchmarks (docs/testing.md)
   "pytest-socket==0.7.0",
 ]
 
@@ -127,6 +128,7 @@ markers = [
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",
   "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out",
   "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
+  "not_on_pr: a CodSpeed benchmark that a pull request run leaves out (`-m \"not not_on_pr\"` in codspeed.yml); a push to main, nightly and release candidates run it",
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "agent: an agent-driven eval task (spec 017); never in CI",
   "freecad_compat: a check of spec 015's compatibility workflow that uses the network, such as the version list against FreeCAD's published checksums; never in the PR job",
