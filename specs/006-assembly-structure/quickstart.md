@@ -20,9 +20,9 @@ Each scenario names its commands and expected outcomes, not code. The test files
 ## 1. The contracts compile and stay additive (B1, B4; FR-033; SC-007)
 
 ```sh
-just contracts
-just contracts-drift
-just contracts-check
+task contracts
+task contracts-drift
+task contracts-check
 uv run pytest tests/test_part_contract.py tests/test_assembly_contract.py
 ```
 
@@ -193,7 +193,7 @@ These run with the end-to-end tests, once the Build kernel spec writes the files
 ## Full check
 
 ```sh
-just check
+task check
 ```
 
 Expected: it passes, with the ruff complexity limits unchanged (SC-008).

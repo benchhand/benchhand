@@ -20,8 +20,8 @@ Each scenario below names its commands and expected outcomes, not code. The test
 ## 1. The finding names a file or an argument (B1; FR-007, FR-043, FR-044; SC-014)
 
 ```sh
-just contracts          # compile, normalise, generate
-just contracts-drift    # fails if a generated file differs from the tree
+task contracts          # compile, normalise, generate
+task contracts-drift    # fails if a generated file differs from the tree
 uv run pytest tests/test_finding_contract.py
 ```
 
@@ -81,7 +81,7 @@ the file's project path, its 1-based line and the offending value in its message
 ## 5. The provenance part and the tool name (B3; FR-045, FR-046; SC-014)
 
 ```sh
-just contracts
+task contracts
 uv run pytest tests/test_envelope_contract.py -k "provenance or tool_name"
 ```
 
@@ -181,10 +181,10 @@ Expected:
 ## 10. The whole check
 
 ```sh
-just check
+task check
 ```
 
-Expected: it passes, including the contract drift check, `just capabilities` with `bounded-results` planned, and
+Expected: it passes, including the contract drift check, `task capabilities` with `bounded-results` planned, and
 the ruff complexity limits.
 
 ## Phase gate

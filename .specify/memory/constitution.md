@@ -130,7 +130,7 @@ Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
 - Every prototype issue and bead MUST be tracked in `docs/migration/issue-register.yaml`. The
   register's design rules are binding product rules.
 - `release.toml` `reference_commit` MUST record the last prototype commit reflected here.
-  `just reference-changes` lists what landed after it (ADR-0015).
+  `task reference-changes` lists what landed after it (ADR-0015).
 - Parity is per supported behaviour, from the M1.2 inventory. The golden run is the M5.6 journey
   on `lamp-fdm` (owner, 2026-12-22).
 
@@ -150,7 +150,7 @@ Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
 ### X. Public by Default
 
 - The repository is public. Tracked files, beads and specs MUST carry no test-project data and no
-  home-directory paths. `just issues` enforces the private patterns.
+  home-directory paths. `task issues` enforces the private patterns.
 - Every source file MUST carry SPDX headers, and `reuse lint` MUST pass. Owned code is MPL-2.0.
 - Third-party code keeps its licence. A design from another project MUST be rewritten unless the
   owner approves porting that file (RULE-46).
@@ -161,16 +161,16 @@ Sync Impact Report (2026-12-22, bead bhn-yxm1r.1)
 - **Languages:** a Python host and core, kernel and FreeCAD providers in their own Python
   environments, and TypeScript for the browser UIs. Rust is not used (ADR-0012).
 - **Workspaces:** a uv workspace for Python and a pnpm workspace for the UIs and contracts.
-- **Complexity:** functions MUST stay within the ruff complexity limits. `just lint` enforces the
+- **Complexity:** functions MUST stay within the ruff complexity limits. `task lint` enforces the
   limits at their configured values, and a change that exceeds them is refactored.
-- **Types:** `just typecheck` (pyright and the UI type check) MUST pass with no errors.
+- **Types:** `task typecheck` (pyright and the UI type check) MUST pass with no errors.
 - **Tools:** the repo's tools are pinned through mise. End users do not need mise.
 - **FreeCAD:** each release lists its supported FreeCAD versions in `freecad-versions.toml`,
   and only those are supported (ADR-0005).
 - **Feature flags:** new behaviour that is not ready ships behind an OpenFeature flag in
   `packages/benchhand/src/benchhand/flags.json`, in flagd JSON, off by default. Only the CLI or server edge
   evaluates a flag, once per run. Each flag names its owner and removal date.
-- **The full check:** `just check` MUST pass before a commit is merged into `main`.
+- **The full check:** `task check` MUST pass before a commit is merged into `main`.
 
 ## Development Workflow
 

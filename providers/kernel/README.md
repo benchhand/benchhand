@@ -27,26 +27,26 @@ Each lock is exported from a small uv project under `locks/<suite>/`, whose `uv.
 
 A test lock is its suite's lock plus pytest, from the same `uv.lock`. The CadQuery and build123d test locks add benchhand-core too, so a kernel suite can start the provider through the real host's handshake and artifact check.
 
-The workspace packages, `benchhand-kernel`, `benchhand-provider`, `benchhand-contracts` and `benchhand-sdk`, aren't published yet, so no lock names them. `just kernel-env` builds a wheel of each one the suite needs from this checkout, and adds each wheel to the lock as a direct `file:` pin with its sha256. Spec 010's environment builder then builds the environment from that text, so the environment key covers those wheels too. Once list item 42 publishes the packages, the locks pin them from the index instead.
+The workspace packages, `benchhand-kernel`, `benchhand-provider`, `benchhand-contracts` and `benchhand-sdk`, aren't published yet, so no lock names them. `task kernel-env` builds a wheel of each one the suite needs from this checkout, and adds each wheel to the lock as a direct `file:` pin with its sha256. Spec 010's environment builder then builds the environment from that text, so the environment key covers those wheels too. Once list item 42 publishes the packages, the locks pin them from the index instead.
 
 To change a pin, edit the project's `pyproject.toml`, then:
 
 ```sh
-just kernel-lock            # uv lock, then export each lock and set each manifest's sha256
-just kernel-lock --check    # exits 1 when a lock, a test lock, or a manifest's lock sha256, requires-python or pins have drifted
+task kernel-lock            # uv lock, then export each lock and set each manifest's sha256
+task kernel-lock -- --check    # exits 1 when a lock, a test lock, or a manifest's lock sha256, requires-python or pins have drifted
 ```
 
 ## Environments and tests
 
 ```sh
-just kernel-env build123d                                    # build kernel-build123d's environment, print its folder
-just kernel-test build123d                                   # its suite, tests/kernel
-just kernel-test cadquery -- providers/kernel/tests/kernel   # named paths
-just kernel-test standalone                                  # tests/standalone, with the bare environment
-just kernel-conformance cadquery                             # the conformance kit's cases, in its environment
+task kernel-env -- build123d                                    # build kernel-build123d's environment, print its folder
+task kernel-test -- build123d                                   # its suite, tests/kernel
+task kernel-test -- cadquery providers/kernel/tests/kernel   # named paths
+task kernel-test -- standalone                                  # tests/standalone, with the bare environment
+task kernel-conformance -- cadquery                             # the conformance kit's cases, in its environment
 ```
 
-`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest --inputs`), with the kernel's `conformance-inputs.json`: `initialize`, `coverage` and `call`. `call` puts each typed case twice: both stages of `kernel/build`, `kernel/export` and every `kernel/inspect` operation, `diff` included. Each of the two replies must be a result (an error on the second fails too) whose `output` exists and matches the contract's typed definition (`KernelBuildOutput`, `KernelExportOutput`, `KernelInspectOutput`), and whose coverage, artifacts and values are those of the case's `expect` entry; a `nondeterministic` result is exempt from the equality of the two replies and from nothing else. It does not run the `slow`, `overlap`, cancel or timeout cases, so a pass is not a pass of the whole kit. CI runs both recipes in the heavy `provider-conformance` job. An input names its files with `${inputsDir}` (the folder of the inputs file) and the kit's `${outDir}`; the geometry's sha256 values are those of the committed files, so a changed file needs its digest changed too.
+`kernel-env` builds from the manifest's lock. `kernel-test` builds from the suite's test lock and runs pytest with that environment's Python. `kernel-conformance` builds from the manifest's lock and runs spec 010's conformance kit with that environment's Python, through the kit's per-manifest runner (`provider_conformance --manifest --inputs`), with the kernel's `conformance-inputs.json`: `initialize`, `coverage` and `call`. `call` puts each typed case twice: both stages of `kernel/build`, `kernel/export` and every `kernel/inspect` operation, `diff` included. Each of the two replies must be a result (an error on the second fails too) whose `output` exists and matches the contract's typed definition (`KernelBuildOutput`, `KernelExportOutput`, `KernelInspectOutput`), and whose coverage, artifacts and values are those of the case's `expect` entry; a `nondeterministic` result is exempt from the equality of the two replies and from nothing else. It does not run the `slow`, `overlap`, cancel or timeout cases, so a pass is not a pass of the whole kit. CI runs both tasks in the heavy `provider-conformance` job. An input names its files with `${inputsDir}` (the folder of the inputs file) and the kit's `${outDir}`; the geometry's sha256 values are those of the committed files, so a changed file needs its digest changed too.
 
 ## Not built yet
 

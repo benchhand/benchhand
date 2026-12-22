@@ -134,4 +134,4 @@ uv run benchhand-provider conformance \
   -- python "$PWD/packages/benchhand-provider/examples/echo/provider.py"
 ```
 
-`just provider-conformance` runs the same kit against the reference provider and every built-in provider.
+`task provider-conformance` runs the same kit against the reference provider and every built-in provider.

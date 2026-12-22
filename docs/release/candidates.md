@@ -43,7 +43,7 @@ Each candidate is one review gate. The phase summary is the file that the gate n
 
 The repository needs these settings before the first candidate tag. They are repository settings, so the owner makes them.
 
-- **A tag ruleset nobody can bypass, on the release tags.** Publication requires it. The repository's ruleset is `release-tags` (id 28763779): target tags, enforcement Active, include `refs/tags/rc/v*` and `refs/tags/v*`, no exclusions, no bypass actors, and the rules Restrict updates and Restrict deletions. A release workflow checks where the tag points and then publishes, in two API calls. Only a ruleset that nobody can get around keeps the tag on the validated commit between them. So `release-candidate.yml` runs the gate's ruleset check against the live API right before it publishes a candidate, and it publishes nothing unless the check exits 0. The check accepts only that known-safe shape, and an exclusion fails it, as does a bypass actor in a bypass list the API returns (see [the tag ruleset](readiness-gate.md#the-tag-ruleset)). CI does not verify bypass actors; the repository admin keeps the `release-tags` ruleset's bypass list empty (owner decision 2026-12-04). The API returns that list only to a token that can administer the ruleset, and the workflow's `GITHUB_TOKEN` can't, so the check reports it as not checked rather than empty. The ruleset step needs only the Metadata read permission, which every `GITHUB_TOKEN` has, and no secret. `just release-gate` runs the same check: exit 1 when no tag ruleset has the shape, exit 2 when it can't read the rulesets.
+- **A tag ruleset nobody can bypass, on the release tags.** Publication requires it. The repository's ruleset is `release-tags` (id 28763779): target tags, enforcement Active, include `refs/tags/rc/v*` and `refs/tags/v*`, no exclusions, no bypass actors, and the rules Restrict updates and Restrict deletions. A release workflow checks where the tag points and then publishes, in two API calls. Only a ruleset that nobody can get around keeps the tag on the validated commit between them. So `release-candidate.yml` runs the gate's ruleset check against the live API right before it publishes a candidate, and it publishes nothing unless the check exits 0. The check accepts only that known-safe shape, and an exclusion fails it, as does a bypass actor in a bypass list the API returns (see [the tag ruleset](readiness-gate.md#the-tag-ruleset)). CI does not verify bypass actors; the repository admin keeps the `release-tags` ruleset's bypass list empty (owner decision 2026-12-04). The API returns that list only to a token that can administer the ruleset, and the workflow's `GITHUB_TOKEN` can't, so the check reports it as not checked rather than empty. The ruleset step needs only the Metadata read permission, which every `GITHUB_TOKEN` has, and no secret. `task release-gate` runs the same check: exit 1 when no tag ruleset has the shape, exit 2 when it can't read the rulesets.
 - **Pages deployments from `v*` tags.** The `github-pages` environment must allow them ([release-docs.yml](../../.github/workflows/release-docs.yml)): a published `v*` release's `release` event deploys from its tag. That workflow deploys from a stable tag only.
 - **The release app's credentials.** [release-please.yml](../../.github/workflows/release-please.yml) mints a GitHub App token from the variable `RELEASE_APP_CLIENT_ID` and the secret `RELEASE_APP_PRIVATE_KEY`. Both are set at the organization level, with a third variable, `RELEASE_APP_BOT_LOGIN`, which holds the app's bot login, `<app-slug>[bot]` (the slug is on the app's settings page). `release-candidate.yml` adopts a draft only when that login made it, and fails the `release` job when the variable is unset. The app needs Contents and Pull requests read and write. With `GITHUB_TOKEN`, CI would not run on the release PR, and the tag would not start `release-candidate.yml`. The `release-tags` ruleset restricts only updates and deletions, so the app can create the tag.
 - **Conventional Commit titles that govern the history.** release-please reads only Conventional Commits on `main`. `pr-title.yml` fails a title that isn't one, but a failed check blocks a merge only when it is required, and the title becomes the squash subject only when the repository says so. The ruleset can't require `pr-title / check`: the title check doesn't run on a merge queue entry, so a queue that required it would wait for it forever. `delivery_land` (`requireGreenChecks`) requires it on the head it enqueues instead. The owner sets the other two things: allow squash merges only, and set the squash commit title to the pull request title (`PR_TITLE`). Put a hold on a label.
@@ -51,7 +51,7 @@ The repository needs these settings before the first candidate tag. They are rep
 
 ## What a candidate needs
 
-Before release-please tags `rc/vX.Y.Z-rc.N`, `just release-gate rc/vX.Y.Z-rc.N` must exit 0 on the release PR's head. In order:
+Before release-please tags `rc/vX.Y.Z-rc.N`, `task release-gate -- rc/vX.Y.Z-rc.N` must exit 0 on the release PR's head. In order:
 
 1. Every bead labelled `release:X.Y.Z` and `rc.N` is closed, except the candidate's cut bead, "Cut X.Y.Z-rc.N".
 2. The phase summary of the candidate is merged: `docs/phases/phase-N.md`, as the design plan's Steps describe.
@@ -66,7 +66,7 @@ Nobody pushes a candidate tag by hand. On each push to `main`, release-please (`
 1. At the gate, the lead checks out the release PR's head and runs the gate on it. That commit's parent must be the tip of `main`:
 
    ```sh
-   just release-gate rc/v0.3.0-rc.2
+   task release-gate -- rc/v0.3.0-rc.2
    ```
 
 2. The release PR is squash-merged.
@@ -161,7 +161,7 @@ No workflow publishes a stable release yet. A `vX.Y.Z` tag starts `release-candi
 
 What already exists for it:
 
-- `just release-gate vX.Y.Z` checks a stable tag in full: every `release:X.Y.Z` bead is closed except those in `allowed_open`, no `stub` bead of the release is open, and the owner signed off every candidate.
+- `task release-gate -- vX.Y.Z` checks a stable tag in full: every `release:X.Y.Z` bead is closed except those in `allowed_open`, no `stub` bead of the release is open, and the owner signed off every candidate.
 - The provenance rule (`release-provenance.yml`, backed by `python -m release_gate check-stable`) requires all of these:
   - The stable tag still points at the commit being checked.
   - A tag `rc/vX.Y.Z-rc.N` of the same version exists, and its tree equals the stable tag's tree. A squash merge keeps a tree.

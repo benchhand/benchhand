@@ -28,10 +28,10 @@ is in [plan.md](plan.md#build-order-and-phases). Each scenario names the block t
 ```bash
 uv run pytest packages/benchhand/tests packages/benchhand-core/tests/env packages/benchhand-core/tests/config
 uv run pytest tests/test_config_contract.py tests/test_env_contracts.py tests/test_readonly_commands.py
-just check
+task check
 ```
 
-Expected: all pass, and `just check` reports no lint, type or drift errors.
+Expected: all pass, and `task check` reports no lint, type or drift errors.
 
 ### 2. The configuration file (B1)
 

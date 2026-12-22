@@ -344,6 +344,6 @@ def test_every_flowchart_of_the_function_map_renders(tmp_path: Path) -> None:
     assert len(render_markdown(text, tmp_path)) == mermaid_blocks(text)
 
 
-def test_the_map_file_and_the_diagram_file_are_where_the_justfile_expects() -> None:
+def test_the_map_file_and_the_diagram_file_are_where_the_taskfile_expects() -> None:
     assert (REPO_ROOT / MAP_FILE).is_file()
     assert (REPO_ROOT / OUTPUT_FILE).is_file()

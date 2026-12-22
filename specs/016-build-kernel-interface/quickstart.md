@@ -11,13 +11,13 @@ How a reviewer checks that the spec is met once its blocks have landed. The shap
 ## Prerequisites
 
 - A checkout with `uv sync --all-packages` done.
-- For the kernel suites, the two kernel environments, built by `just kernel-env cadquery` and `just kernel-env build123d` from each provider's lock.
+- For the kernel suites, the two kernel environments, built by `task kernel-env -- cadquery` and `task kernel-env -- build123d` from each provider's lock.
 - For the end-to-end run, the flag `kernel-tools` turned on: `benchhand --flag kernel-tools=on mcp`.
 
 ## 1. The contracts (K1)
 
 ```sh
-just contracts-check
+task contracts-check
 uv run pytest -q tests/test_kernel_contracts.py
 ```
 
@@ -26,8 +26,8 @@ Expected: no drift, and every example of the ten changed or new contracts valida
 ## 2. The part SDK (K2)
 
 ```sh
-just kernel-test cadquery -- packages/benchhand-sdk/tests
-just kernel-test build123d -- packages/benchhand-sdk/tests
+task kernel-test -- cadquery packages/benchhand-sdk/tests
+task kernel-test -- build123d packages/benchhand-sdk/tests
 ```
 
 Expected:
@@ -41,8 +41,8 @@ Expected:
 
 ```sh
 uv run pytest -q providers/kernel/tests/unit
-just provider-conformance kernel-cadquery
-just provider-conformance kernel-build123d
+task provider-conformance -- kernel-cadquery
+task provider-conformance -- kernel-build123d
 ```
 
 Expected: both providers pass spec 010's kit (SC-001). A model with no header, or two headers, is refused before any kernel runs.
@@ -50,7 +50,7 @@ Expected: both providers pass spec 010's kit (SC-001). A model with no header, o
 ## 4. A build (K4)
 
 ```sh
-just kernel-test build123d -- providers/kernel/tests/kernel/test_build.py providers/kernel/tests/kernel/test_assemble.py
+task kernel-test -- build123d providers/kernel/tests/kernel/test_build.py providers/kernel/tests/kernel/test_assemble.py
 uv run pytest -q packages/benchhand-core/tests/kernel/test_coordinator.py packages/benchhand-core/tests/kernel/test_keys.py
 uv run pytest -q packages/benchhand-core/tests/api/test_model_tools.py -k build
 ```
@@ -80,7 +80,7 @@ Until spec 010's preflight accessor lands on `bhn-cy83`, the build reuses nothin
 
 ```sh
 uv run pytest -q providers/kernel/tests/unit/test_threemf.py providers/kernel/tests/unit/test_mesh.py
-just kernel-test build123d -- providers/kernel/tests/kernel/test_inspect.py providers/kernel/tests/kernel/test_diff.py
+task kernel-test -- build123d providers/kernel/tests/kernel/test_inspect.py providers/kernel/tests/kernel/test_diff.py
 uv run pytest -q providers/kernel/tests/unit/test_diff_budget.py packages/benchhand-core/tests/api/test_model_tools.py -k diff
 ```
 
@@ -96,7 +96,7 @@ Expected:
 ## 6. The standalone script (K8)
 
 ```sh
-just kernel-test standalone
+task kernel-test -- standalone
 ```
 
 Expected: a synthetic build123d part rebuilds in a fresh environment that holds only build123d and the `benchhand-sdk` version its header pins. Until list item 42 publishes the SDK, in Phase 7, that version is a locally built wheel (spec A-11), and the rc.9 gate repeats it with the candidate's prerelease wheel. An out-of-range parameter is refused (SC-009).

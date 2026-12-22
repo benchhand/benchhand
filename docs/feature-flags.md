@@ -44,4 +44,4 @@ Switch to `openfeature-provider-flagd` when one of these is true:
 - **Targeting.** A flag must serve different variants by user, project or percentage, which needs the flagd rules engine.
 - **A hosted flag service.** The team moves to a service that speaks flagd or has its own OpenFeature provider. The service's provider then replaces this one.
 
-Until then, keep the in-repo provider: the `flags.yaml` format is already flagd's, so a switch changes only the provider that `flags.py` binds, not the flag file. A switch also adds `grpcio` and `protobuf` to every install, including the wheel that `just test-wheel` builds.
+Until then, keep the in-repo provider: the `flags.yaml` format is already flagd's, so a switch changes only the provider that `flags.py` binds, not the flag file. A switch also adds `grpcio` and `protobuf` to every install, including the wheel that `task test-wheel` builds.

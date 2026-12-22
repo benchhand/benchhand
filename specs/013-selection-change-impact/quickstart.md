@@ -102,7 +102,7 @@ Expected: the ported cases pass. Among them:
 ## 7. Contracts and the catalogue (B7; FR-039, FR-041, FR-042)
 
 ```sh
-just contracts
+task contracts
 uv run pytest -q tests/test_capability_catalogue.py tests/test_capability_specs.py
 ```
 

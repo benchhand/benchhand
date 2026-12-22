@@ -13,11 +13,11 @@ Read [`CONTRIBUTING.md`](repo:CONTRIBUTING.md) before you open a pull request: i
 ```sh
 uv sync --all-packages
 mise install        # the pinned tools: d2, buf, prek, typos, taplo, gitleaks, actionlint, zizmor, pinact, osv-scanner, reuse
-just hooks-install  # git hooks; they call the same recipes CI does (docs/tooling.md)
-just check
+task hooks-install  # git hooks; they call the same tasks CI does (docs/tooling.md)
+task check
 ```
 
-`just check` runs every check that CI runs, and the git hooks run the same recipes.
+`task check` runs every check that CI runs, and the git hooks run the same tasks.
 
 ## Where the design lives
 

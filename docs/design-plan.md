@@ -224,7 +224,7 @@ Every boundary has one machine-readable contract, and no hand-written copy of it
   - `flow.yaml`, the rule lists, `hw/policy.yaml`, `benchhand.toml` and `benchhand-provider.toml`;
   - the CEL environment profile manifest and the rules bundle, one per rule list (ADR-0020);
   - the preview-host HTTP API and the App `postMessage` payloads.
-- **Generated, never edited** (one `just contracts` / `benchhand-dev gen` task):
+- **Generated, never edited** (one `task contracts` / `benchhand-dev gen` task):
   - pydantic v2 models and validators in `packages/benchhand-contracts` (`datamodel-code-generator`);
   - TypeScript types and runtime validators in `ui/shared/contracts` (`json-schema-to-typescript` + Ajv standalone);
   - MCP tool `inputSchema` and `outputSchema`, registered from the same files;
@@ -547,7 +547,7 @@ Every phase ends at a review gate, and each gate is a release candidate ([docs/r
 - [ ] **Phase 1: contracts and core.**
   - Write `contracts/` (record, envelope, provider protocol, flow, policy) and the codegen with its CI drift check.
   - Build `benchhand-contracts` and the record service against it: typed reads and writes, validate, migrate and evidence. Versioning (snapshot, seal, verify) moves to Phase 2 with the freeze, and release packaging to Phase 4 with the outputs it packages (owner decision, 2026-11-25).
-  - The prototype is still changing. Migrate and evidence port its behaviour as of `release.toml` `reference_commit`, and stay extendable. Every prototype change that merges later is ported by its own reviewed step (ADR-0015, `just reference-changes`): a contract change, a new migrate rule with a fixture, and an evidence rule if it applies. The migrate rules are a table, one row per prototype change, so a new row needs no restructuring.
+  - The prototype is still changing. Migrate and evidence port its behaviour as of `release.toml` `reference_commit`, and stay extendable. Every prototype change that merges later is ported by its own reviewed step (ADR-0015, `task reference-changes`): a contract change, a new migrate rule with a fixture, and an evidence rule if it applies. The migrate rules are a table, one row per prototype change, so a new row needs no restructuring.
   - Port the record test cases from `cad-agent` as acceptance fixtures.
   - Add the job service, built on the kept process-identity rules. [ADR-0023](adr/0023-storage-layout.md) replaces its per-job JSON store with in-memory jobs and the `jobs` table of `.benchhand/state.sqlite` (bead `bhn-5qa`).
 - [ ] **Phase 2: flow engine.**

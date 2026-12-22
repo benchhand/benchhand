@@ -149,7 +149,7 @@ flowchart LR
   celTypes["CEL FileDescriptorSet, profile manifest and env YAML<br/>per structural rule scope<br/>Phase 2"]:::planned
   celcheck["tools/celcheck: pinned cel-go tool<br/>compiles flow/*.celpolicy into the rules bundle in CI: Phase 2<br/>benchhand-celcheck wheel for rules compile: Phase 3"]:::planned
   openapi["OpenAPI 3.2, hey-api TypeScript and Zod<br/>open: arrive with the first HTTP or Zod consumer"]:::open
-  ci["just contracts-check<br/>format, metaschema and lint, drift, breaking change"]:::impl
+  ci["task contracts-check<br/>format, metaschema and lint, drift, breaking change"]:::impl
 
   tsp --> bundle --> normalise --> published
   later -.-> tsp

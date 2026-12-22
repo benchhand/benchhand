@@ -22,8 +22,8 @@ synthetic files or a copy of `reference/examples/lamp-arm/`.
 ## 1. The contracts compile and generate (B2; FR-007, FR-028, FR-050, FR-054)
 
 ```sh
-just contracts
-just contracts-drift
+task contracts
+task contracts-drift
 uv run pytest tests/test_contracts.py tests/test_contracts_gen_breaking.py
 ```
 
@@ -230,5 +230,5 @@ runs the collection with a borrowed part. Their task beads name their commands.
 ## Full check
 
 ```sh
-just check
+task check
 ```

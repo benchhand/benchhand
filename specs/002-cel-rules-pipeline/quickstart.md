@@ -15,16 +15,16 @@ outcome to expect. Run everything from the repository root.
 
 - `mise install`, which installs the pinned `go`, `buf` and `golangci-lint` with the other tools.
 - `uv sync --all-packages`.
-- `just cel-tool`, which builds `tools/celcheck/` into its build path (research R11).
+- `task cel-tool`, which builds `tools/celcheck/` into its build path (research R11).
 
 ## 1. The generated profiles match the contracts (B2)
 
 ```bash
-just contracts        # regenerates the schemas, models and the CEL profiles
-just contracts-check  # the drift check, the CEL outputs included
+task contracts        # regenerates the schemas, models and the CEL profiles
+task contracts-check  # the drift check, the CEL outputs included
 ```
 
-Expected: no drift. Edit one byte of a generated `<scope>.profile.json` and run `just contracts-check` again: it
+Expected: no drift. Edit one byte of a generated `<scope>.profile.json` and run `task contracts-check` again: it
 reports that file as `changed` and fails (US1, scenario 3).
 
 ## 2. A scope that can't be typed exactly is refused (B2)
@@ -104,17 +104,17 @@ dispatch list with no handler gives `"unknown"`, `cel.dispatch.unknown` and the 
 
 ```bash
 uv run pytest packages/benchhand-core/tests/cel/test_shipped_rule_lists.py -q
-just cel-bundles-check
+task cel-bundles-check
 ```
 
 Expected: the oracle cases pass through the shipped bundles (SC-004). Change one character of a shipped
-`.celpolicy` without recompiling, and `just cel-bundles-check` fails and names that list (SC-007). Restore it with
+`.celpolicy` without recompiling, and `task cel-bundles-check` fails and names that list (SC-007). Restore it with
 `git checkout`.
 
 ## 9. Both engines agree (B9)
 
 ```bash
-just cel-conformance
+task cel-conformance
 ```
 
 Expected: both engines pass their role's cases. Every standalone expression of the shipped flow checks on both
@@ -125,7 +125,7 @@ fails (US7, scenario 1).
 ## 10. The whole check
 
 ```bash
-just check
+task check
 ```
 
 Expected: it passes, with `cel-bundles-check` and `cel-conformance` among its steps.

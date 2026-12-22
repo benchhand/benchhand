@@ -20,8 +20,8 @@ and the block contents are in [plan.md](plan.md#build-order-and-phases).
 ## Every block
 
 ```bash
-just contracts-check   # B1, B2, B7, B12: generated artefacts current, breaking check passes
-just check             # lint at the ruff limits, pyright, every test
+task contracts-check   # B1, B2, B7, B12: generated artefacts current, breaking check passes
+task check             # lint at the ruff limits, pyright, every test
 ```
 
 Expected: both exit 0. The breaking check reports `record/verification-row` at 2.0.0 (lead, 007-Q3),

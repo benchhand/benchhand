@@ -181,7 +181,7 @@ Size S. Depends on `user-bundle-location`, which this block answers for the bund
 
 **Scope.** Write the two contracts in TypeSpec with their examples. Regenerate the schemas, models, types and reference pages. Pick the path and file name of a project's bundle and of a provider package's bundle, next to the sources each covers, and record the choice in the bundle contract's page and in ADR-0020's open items.
 
-**Acceptance.** `just contracts-check` is clean. Contract tests validate each example and refuse a manifest without `descriptor_set` and a bundle entry without its source SHA-256. The bundle contract's page names both locations, and ADR-0020's open item on them is marked decided.
+**Acceptance.** `task contracts-check` is clean. Contract tests validate each example and refuse a manifest without `descriptor_set` and a bundle entry without its source SHA-256. The bundle contract's page names both locations, and ADR-0020's open item on them is marked decided.
 
 ### CP-3: The descriptor set for each scope
 

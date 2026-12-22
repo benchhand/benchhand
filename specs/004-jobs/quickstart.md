@@ -17,7 +17,7 @@ This guide says how to prove the feature works once its blocks land. It names co
 ## 1. The contract (B1, B6)
 
 ```sh
-just contracts-check
+task contracts-check
 uv run pytest tests/test_contracts_gen.py tests/test_contracts_gen_domain.py tests/test_tool_contracts.py
 ```
 
@@ -86,7 +86,7 @@ Expected:
 ## 6. The full check
 
 ```sh
-just check
+task check
 ```
 
 Expected: lint at the complexity limits, the type check, the tests, the contract checks and the prose check all pass.
