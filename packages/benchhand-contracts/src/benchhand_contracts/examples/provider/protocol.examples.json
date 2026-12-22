@@ -7584,26 +7584,6 @@
       ]
     },
     {
-      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverVec3",
-      "valid": [
-        [
-          0,
-          0,
-          -10
-        ]
-      ],
-      "invalid": [
-        {
-          "example": 0,
-          "mutation": "wrong-type",
-          "pointer": "",
-          "instance": {
-            "not": "an-array"
-          }
-        }
-      ]
-    },
-    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverMeshInput",
       "valid": [
         {

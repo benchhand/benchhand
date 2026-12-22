@@ -3168,16 +3168,6 @@ Type: array of number
 
 Constraints: `minItems: 3`, `maxItems: 3`
 
-Example:
-
-```json
-[
-  0,
-  0,
-  -10
-]
-```
-
 ### `SolverMeshInput`
 
 What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The

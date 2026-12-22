@@ -3166,8 +3166,6 @@ union ErrorCodes {
   }
 );
 
-@@example(SolverVec3, #[0, 0, -10]);
-
 @@example(SolverElasticMaterial, #{ eMpa: 2000, nu: 0.35 });
 
 @@example(SolverDensityLoad, #{ group: 2, forceN: #[0, 0, -10] });

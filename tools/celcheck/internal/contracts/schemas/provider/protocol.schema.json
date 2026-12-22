@@ -4266,14 +4266,7 @@
         "type": "number"
       },
       "maxItems": 3,
-      "minItems": 3,
-      "examples": [
-        [
-          0,
-          0,
-          -10
-        ]
-      ]
+      "minItems": 3
     },
     "SolverMeshInput": {
       "description": "What a `solver/mesh` request carries in `input`: one design space to mesh, with the groups to mark on it. The\nhost checks `input` against this definition before it sends the request, and refuses a `mesh` or `groupMap`\nthat isn't a plain path beneath the request's `outDir`. A feature that resolves to no face is a `fail` with no\n`output`, as `fea.feature_unknown`.",

@@ -1526,7 +1526,7 @@ class SolverDensityLoad(ContractModel):
     """
     A physical group's id, which the core chooses so the mesh request and the density request name the same group. It is the group's gmsh physical tag
     """
-    force_n: Annotated[list[float], Field(alias="forceN", examples=[[0, 0, -10]], max_length=3, min_length=3)]
+    force_n: Annotated[list[float], Field(alias="forceN", max_length=3, min_length=3)]
     """
     A vector [x, y, z]
     """
