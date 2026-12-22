@@ -12,5 +12,5 @@ uv run python -m drawing_layer /tmp/approved --decisions fixtures/bracket/issue-
 uv run pytest
 ```
 
-The spike has its own environment and lock. The repository's `just check`
+The spike has its own environment and lock. The repository's `task check`
 lints it but does not run its tests.

@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # kernel-build123d: benchhand-kernel's build123d provider, on OCP 8.0, with bd_warehouse and bd_materials (spec 016,
-# FR-006, FR-009). Its environment is CPython 3.12 from locks/kernel-build123d.txt, beside this file, which `just
+# FR-006, FR-009). Its environment is CPython 3.12 from locks/kernel-build123d.txt, beside this file, which `task
 # kernel-lock` exports from ../locks/build123d/; `dependencies` is that project's, with benchhand-kernel pinned at
 # this release. Not resident (FR-052): list item 30 adds resident kernels.
 name = "kernel-build123d"

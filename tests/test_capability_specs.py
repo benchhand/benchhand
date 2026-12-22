@@ -464,7 +464,7 @@ def test_the_mcp_server_spec_has_the_sourced_requirements_and_block_sections_of_
     assert [r.id for r in spec.requirements()] == [f"REQ-{n}" for n in range(1, 18)]
 
 
-def test_the_index_and_the_page_are_where_the_justfile_expects() -> None:
+def test_the_index_and_the_page_are_where_the_taskfile_expects() -> None:
     assert (REPO_ROOT / INDEX_FILE).is_file()
     assert (REPO_ROOT / PAGE_FILE).is_file()
 
