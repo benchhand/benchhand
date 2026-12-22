@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-109 types in 13 diagrams.
+110 types in 13 diagrams.
 
 ### 1. `protocol`
 
@@ -48,11 +48,40 @@ Relationships in diagram 2:
 | KernelBuildInput | inheritance (the source is the parent) | KernelBuildPartsInput | — |
 | KernelBuildInput | inheritance (the source is the parent) | KernelBuildAssembleInput | — |
 
-### 3. `KernelInspectOutput`
+### 3. `KernelInspectInput`
 
-![Diagram 3 of provider/protocol, KernelInspectOutput: the table below lists its relationships](protocol/03-kernelinspectoutput.svg)
+![Diagram 3 of provider/protocol, KernelInspectInput: the table below lists its relationships](protocol/03-kernelinspectinput.svg)
 
 Relationships in diagram 3:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| PartGeometry | composition via `step` | KernelFileRef | 1 |
+| PartGeometry | composition via `glb` | KernelFileRef | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
+| KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
+| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
+| KernelInterferenceInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelInterferenceInput | composition via `occurrences` | KernelInterferenceOccurrence | 2..5000 |
+| KernelInterferenceInput | composition via `pairs` | KernelInterferenceInput.pairs | 0..10000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
+| KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelInspectPartsInput | — |
+| KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
+| KernelDiffPair | composition via `a` | PartGeometry | 0..1 |
+| KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
+| KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..10000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
+
+### 4. `KernelInspectOutput`
+
+![Diagram 4 of provider/protocol, KernelInspectOutput: the table below lists its relationships](protocol/04-kernelinspectoutput.svg)
+
+Relationships in diagram 4:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
@@ -75,36 +104,6 @@ Relationships in diagram 3:
 | KernelQueryInvalidOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelQueryInvalidOutput | composition via `invalid` | KernelQueryInvalidOutput.invalid | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelQueryInvalidOutput | — |
-
-### 4. `KernelInspectInput`
-
-![Diagram 4 of provider/protocol, KernelInspectInput: the table below lists its relationships](protocol/04-kernelinspectinput.svg)
-
-Relationships in diagram 4:
-
-| Source | Relation | Target | Cardinality |
-|---|---|---|---|
-| ExportTreeChild | inheritance (the source is the parent) | ExportTreeLeaf | — |
-| PartGeometry | composition via `step` | KernelFileRef | 1 |
-| PartGeometry | composition via `glb` | KernelFileRef | 1 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
-| KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelSectionInput | — |
-| KernelMassPropsInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelMassPropsInput | composition via `densities` | KernelMassPropsInput.densities | 0..5000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelMassPropsInput | — |
-| KernelInterferenceInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelInterferenceInput | composition via `occurrences` | ExportTreeLeaf | 2..5000 |
-| KernelInterferenceInput | composition via `pairs` | KernelInterferenceInput.pairs | 0..10000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
-| KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..5000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelInspectPartsInput | — |
-| KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
-| KernelDiffPair | composition via `a` | PartGeometry | 0..1 |
-| KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
-| KernelDiffInput | composition via `pairs` | KernelDiffPair | 1..10000 |
-| KernelInspectInput | inheritance (the source is the parent) | KernelDiffInput | — |
 
 ### 5. `KernelStepQueryInput`
 
@@ -435,6 +434,18 @@ A child of a tree node: another node, or a leaf
 
 No fields of its own.
 
+### `ExportTreeLeaf`
+
+In diagram 2.
+
+One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `occurrence` | `KernelInstancePath` | yes | The occurrence's instance path; an occurrence at the top of a model has its id alone |
+| `pn` | `KernelPartNumber` | yes |  |
+| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
+
 ### `KernelBuildAssembleInput.outputs`
 
 In diagram 2.
@@ -457,139 +468,9 @@ What a `kernel/build` request carries in `input`: a `parts` stage, one per kerne
 |---|---|---|---|
 | `stage` | `discriminator` | yes |  |
 
-### `KernelFileRef`
-
-In diagram 2.
-
-A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `path` | `KernelAbsPath` | yes |  |
-| `sha256` | `Sha256` | yes |  |
-
-### `KernelInspectOutput` «union»
-
-In diagram 3.
-
-What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
-
-No fields of its own.
-
-### `KernelMeasureOutput`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const measure` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelMeasureOutput.values`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `distance_mm` | `number` | yes |  |
-| `method` | `const exact` | yes |  |
-
-### `KernelSectionOutput`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const section` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelSectionOutput.values`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `area_mm2` | `number` | yes |  |
-| `perimeter_mm` | `number` | yes |  |
-| `svg` | `KernelAbsPath` | no | The section drawing at the request's svg, also listed as an artifact |
-
-### `KernelInterferenceOutput`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const interference` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `values` | `object` | yes |  |
-
-### `KernelInterferenceOutput.values`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pairs` | `object[0..10000]` | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 |
-
-### `KernelInterferenceOutput.values.pairs`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `a` | `KernelSlug` | yes |  |
-| `b` | `KernelSlug` | yes |  |
-| `overlap_mm3` | `number` | yes |  |
-
-### `KernelDiffOutput`
-
-In diagram 3.
-
-The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `const diff` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `rows` | `DiffRow[1..10000]` | yes |  |
-
-### `KernelQueryInvalidOutput`
-
-In diagram 3.
-
-An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `operation` | `enum` | yes |  |
-| `kernel` | `KernelIdentity` | yes |  |
-| `invalid` | `object` | yes |  |
-
-### `KernelQueryInvalidOutput.invalid`
-
-In diagram 3.
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `code` | `KernelRefusalCode = kernel.query_invalid\|kernel.input_missing\|kernel.input_unreadable\|kernel.input_too_large\|kernel.geometry_mismatch` | yes |  |
-| `message` | `KernelText` | yes |  |
-
-### `KernelIdentity`
-
-In diagram 3.
-
-The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `name` | `KernelName = cadquery\|build123d` | yes |  |
-| `version` | `string` | yes |  |
-
 ### `KernelInspectInput` «abstract»
 
-In diagram 4.
+In diagram 3.
 
 What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
 
@@ -599,7 +480,7 @@ What a `kernel/inspect` request carries in `input`: one operation. Each takes th
 
 ### `KernelSectionInput`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -611,7 +492,7 @@ In diagram 4.
 
 ### `KernelSectionInput.plane`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -620,7 +501,7 @@ In diagram 4.
 
 ### `KernelMassPropsInput`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -631,7 +512,7 @@ In diagram 4.
 
 ### `KernelMassPropsInput.densities`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -640,18 +521,30 @@ In diagram 4.
 
 ### `KernelInterferenceInput`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `operation` | `const interference` | yes |  |
 | `geometry` | `PartGeometry[1..5000]` | yes |  |
-| `occurrences` | `ExportTreeLeaf[2..5000]` | yes | The placed occurrences to check |
+| `occurrences` | `KernelInterferenceOccurrence[2..5000]` | yes | The placed occurrences to check |
 | `pairs` | `object[0..10000]` | no | The pairs to check, by occurrence; absent checks every pair |
+
+### `KernelInterferenceOccurrence`
+
+In diagram 3.
+
+One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `occurrence` | `KernelSlug` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
 
 ### `KernelInterferenceInput.pairs`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -660,7 +553,7 @@ In diagram 4.
 
 ### `KernelInspectPartsInput`
 
-In diagram 4.
+In diagram 3.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -670,7 +563,7 @@ In diagram 4.
 
 ### `KernelDiffInput`
 
-In diagram 4.
+In diagram 3.
 
 The diff operation: the parts the host's fast path couldn't decide, each with its geometry in either version, and the budget in force, above 0 (FR-039, FR-040, FR-065; research R13). It names no version and has no top-level geometry: each pair carries its resolved geometry, and the host keeps the version labels
 
@@ -682,7 +575,7 @@ The diff operation: the parts the host's fast path couldn't decide, each with it
 
 ### `KernelDiffPair`
 
-In diagram 4.
+In diagram 3.
 
 One part's two geometries, as the host resolved them: a in version a, b in version b, each absent where that version lacks the part, and at least one present (FR-065)
 
@@ -694,7 +587,7 @@ One part's two geometries, as the host resolved them: a in version a, b in versi
 
 ### `PartGeometry`
 
-In diagram 4.
+In diagram 3.
 
 A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
 
@@ -705,17 +598,124 @@ A part's verified geometry: a host verified copy (spec 010 FR-015), a stored out
 | `glb` | `KernelFileRef` | yes |  |
 | `source` | `enum built\|reused` | yes |  |
 
-### `ExportTreeLeaf`
+### `KernelInspectOutput` «union»
 
 In diagram 4.
 
-One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
+What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
+
+No fields of its own.
+
+### `KernelMeasureOutput`
+
+In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | `KernelInstancePath` | yes | The occurrence's instance path; an occurrence at the top of a model has its id alone |
-| `pn` | `KernelPartNumber` | yes |  |
-| `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
+| `operation` | `const measure` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelMeasureOutput.values`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `distance_mm` | `number` | yes |  |
+| `method` | `const exact` | yes |  |
+
+### `KernelSectionOutput`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const section` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelSectionOutput.values`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `area_mm2` | `number` | yes |  |
+| `perimeter_mm` | `number` | yes |  |
+| `svg` | `KernelAbsPath` | no | The section drawing at the request's svg, also listed as an artifact |
+
+### `KernelInterferenceOutput`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const interference` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelInterferenceOutput.values`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pairs` | `object[0..10000]` | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 |
+
+### `KernelInterferenceOutput.values.pairs`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `KernelSlug` | yes |  |
+| `b` | `KernelSlug` | yes |  |
+| `overlap_mm3` | `number` | yes |  |
+
+### `KernelDiffOutput`
+
+In diagram 4.
+
+The diff's rows, one per pair the host sent, and nothing else. The host builds model.diff's VersionDiffResult: it merges these rows with its fast-path rows in part-number order, and adds the version labels a and b, the budget in force and complete (FR-039 to FR-041)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const diff` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `rows` | `DiffRow[1..10000]` | yes |  |
+
+### `KernelQueryInvalidOutput`
+
+In diagram 4.
+
+An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `enum` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `invalid` | `object` | yes |  |
+
+### `KernelQueryInvalidOutput.invalid`
+
+In diagram 4.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `code` | `KernelRefusalCode = kernel.query_invalid\|kernel.input_missing\|kernel.input_unreadable\|kernel.input_too_large\|kernel.geometry_mismatch` | yes |  |
+| `message` | `KernelText` | yes |  |
+
+### `KernelIdentity`
+
+In diagram 4.
+
+The kernel a provider ran, as it reports it: the kernel's name and version, and nothing more (FR-005). The pinned distributions never come from a provider's reply: the host takes them from the selected environment's resolved inputs, which spec 010's accessor gives, and the provenance stamp is checked against those (FR-072). A reply that names pins is refused, because the model is closed
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `name` | `KernelName = cadquery\|build123d` | yes |  |
+| `version` | `string` | yes |  |
 
 ### `KernelStepSelect` «abstract»
 
@@ -891,6 +891,17 @@ In diagram 6.
 |---|---|---|---|
 | `model` | `KernelModelName` | yes |  |
 | `files` | `KernelFileRef[1..4]` | yes |  |
+
+### `KernelFileRef`
+
+In diagram 6.
+
+A file with the sha256 the provider checks: it reads the file once, at most 1 GiB, hashes those bytes and uses only them (FR-070)
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `path` | `KernelAbsPath` | yes |  |
+| `sha256` | `Sha256` | yes |  |
 
 ### `KernelStepQueryValues` «union»
 

@@ -97,7 +97,7 @@ export type KernelModelName = string;
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
 /**
- * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug
+ * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators
  */
 export type KernelInstancePath = string;
 /**
@@ -853,7 +853,7 @@ export interface KernelInterferenceInput {
    * @minItems 2
    * @maxItems 5000
    */
-  occurrences: [ExportTreeLeaf, ExportTreeLeaf, ...ExportTreeLeaf[]];
+  occurrences: [KernelInterferenceOccurrence, KernelInterferenceOccurrence, ...KernelInterferenceOccurrence[]];
   /**
    * The pairs to check, by occurrence; absent checks every pair
    *
@@ -863,6 +863,37 @@ export interface KernelInterferenceInput {
     a: KernelSlug;
     b: KernelSlug;
   }[];
+}
+/**
+ * One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)
+ */
+export interface KernelInterferenceOccurrence {
+  occurrence: KernelSlug;
+  pn: KernelPartNumber;
+  /**
+   * A 4×4 row-major matrix, in mm
+   *
+   * @minItems 16
+   * @maxItems 16
+   */
+  placement: [
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number,
+    number
+  ];
 }
 export interface KernelInspectPartsInput {
   operation: "inspect";

@@ -70,6 +70,7 @@ export declare const validateKernelPointRef: ValidateFunction;
 export declare const validateKernelMeasureInput: ValidateFunction;
 export declare const validateKernelSectionInput: ValidateFunction;
 export declare const validateKernelMassPropsInput: ValidateFunction;
+export declare const validateKernelInterferenceOccurrence: ValidateFunction;
 export declare const validateKernelInterferenceInput: ValidateFunction;
 export declare const validateKernelInspectPartsInput: ValidateFunction;
 export declare const validateKernelStepQueryInput: ValidateFunction;

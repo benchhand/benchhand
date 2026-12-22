@@ -163,7 +163,8 @@ def test_the_product_tree_holds_as_many_leaves_of_a_part_as_the_bom_places(tmp_p
 
 
 def fan_out(per_mid: int, mids: int, extra: int = 0) -> str:
-    """``mids`` placements of one subassembly that holds ``per_mid`` parts, and ``extra`` more at the top."""
+    """``mids`` placements of one subassembly that holds ``per_mid`` parts, and ``extra`` more at the top:
+    ``mids * (per_mid + 1) + extra`` occurrence paths, as each placing occurrence has a path of its own."""
     parts = "".join(f'[occurrence.p{n}]\npn = "LMP-0011"\nparent = "mid"\n\n' for n in range(per_mid))
     places = "".join(f'[occurrence.m{n}]\nsub = "mid"\n\n' for n in range(mids))
     tops = "".join(f'[occurrence.x{n}]\npn = "LMP-0011"\n\n' for n in range(extra))
@@ -171,18 +172,32 @@ def fan_out(per_mid: int, mids: int, extra: int = 0) -> str:
 
 
 def test_a_subassembly_placed_repeatedly_up_to_the_cap_builds(tmp_path: Path) -> None:
-    """Builds 5,000 leaves: the cap itself is the contract (spec 006 FR-055), so a PR must catch a wrong bound."""
-    built = scene(tmp_path, fan_out(per_mid=50, mids=100))
-    assert len(built.instances) == CAP
-    assert len(leaves(built.tree.product)) == CAP
-    assert built.bom[0].placed == CAP
+    """4,900 part paths and 100 placing paths are 5,000 occurrence paths, the one bound of spec 006 FR-055."""
+    built = scene(tmp_path, fan_out(per_mid=49, mids=100))
+    assert len(built.instances) == CAP - 100
+    assert len(leaves(built.tree.product)) == CAP - 100
+    assert built.bom[0].placed == CAP - 100
 
 
-def test_one_instance_path_over_the_cap_gives_assembly_too_large(tmp_path: Path) -> None:
-    [finding] = refusal(tmp_path, fan_out(per_mid=50, mids=100, extra=1)).findings
+def test_one_occurrence_path_over_the_cap_gives_assembly_too_large(tmp_path: Path) -> None:
+    [finding] = refusal(tmp_path, fan_out(per_mid=49, mids=100, extra=1)).findings
     assert finding.code == "assembly.too_large"
-    assert (
-        finding.message == "assembly.toml expands to 5,001 part instance paths, past the fixed bound of 5,000"
+    assert finding.message == (
+        "assembly.toml expands to 5,001 occurrence instance paths (4,901 of parts, 100 of subassemblies), "
+        "past the fixed bound of 5,000"
+    )
+
+
+def test_grouping_subassemblies_are_counted_in_each_copy_before_the_tree_is_built(tmp_path: Path) -> None:
+    """1,001 copies of a module with one part and 20 unplaced groups are 2,002 occurrence paths, within the cap,
+    but a scene of 22,023 nodes and leaves: refused by the count, not by the tree's bound once it is made."""
+    groups = "".join(f'[subassembly.g{n}]\ntitle = "G{n}"\nparent = "module"\n\n' for n in range(20))
+    copies = "".join(f'[occurrence.c{n}]\nsub = "module"\n\n' for n in range(1001))
+    text = f'[subassembly.module]\ntitle = "Module"\n\n{groups}[occurrence.part]\npn = "LMP-0011"\nparent = "module"\n\n{copies}'
+    [finding] = refusal(tmp_path, text).findings
+    assert finding.code == "assembly.too_large"
+    assert finding.message == (
+        "assembly.toml expands to a scene tree of 22,023 nodes and leaves, past the fixed bound of 20,000"
     )
 
 
@@ -202,7 +217,43 @@ def test_the_paths_are_counted_before_any_tree_is_built(tmp_path: Path) -> None:
     """Ten levels of ten placements are 10**10 part paths, refused at once: counting is over the subassemblies."""
     [finding] = refusal(tmp_path, chain(depth=10, width=10)).findings
     assert finding.code == "assembly.too_large"
-    assert "expands to 10,000,000,000 part instance paths" in finding.message
+    assert "(10,000,000,000 of parts, 1,111,111,111 of subassemblies)" in finding.message
+
+
+def test_instance_nesting_past_the_depth_limit_is_refused_before_any_tree_is_built(tmp_path: Path) -> None:
+    [finding] = refusal(tmp_path, chain(depth=33, width=1)).findings
+    assert finding.code == "assembly.too_large"
+    assert finding.message == (
+        "assembly.toml nests subassembly instances 33 levels deep, past the limit of 32 (assembly.max_depth)"
+    )
+
+
+def nested(ids: list[str]) -> str:
+    """Each id places the next subassembly inside the last, and the innermost holds a ring."""
+    tables = ""
+    for level, ident in enumerate(ids):
+        parent = f'parent = "s{level - 1}"\n' if level else ""
+        tables += f'[subassembly.s{level}]\ntitle = "S{level}"\n\n[occurrence.{ident}]\nsub = "s{level}"\n{parent}\n'
+    return tables + f'[occurrence.ring]\npn = "LMP-0011"\nparent = "s{len(ids) - 1}"\n'
+
+
+def test_a_group_label_is_the_local_id_so_a_shallow_long_path_builds(tmp_path: Path) -> None:
+    ids = [f"{letter}{'x' * 49}" for letter in "abcd"]
+    built = scene(tmp_path, nested(ids))
+    [leaf] = leaves(built.tree.scene)
+    assert leaf.occurrence == "/".join([*ids, "ring"])
+    node = built.tree.scene
+    for ident in ids:
+        [node] = [child for child in node.children if isinstance(child, ExportTreeNode)]
+        assert (node.key, node.label) == (ident, ident)
+
+
+def test_an_instance_path_at_the_default_nesting_limit_fits_the_leaf_contract(tmp_path: Path) -> None:
+    """32 placing ids of 64 characters, the default nesting limit, give a path of 2,116 characters."""
+    ids = [f"p{n:02d}{'x' * 61}" for n in range(32)]
+    [instance] = scene(tmp_path, nested(ids)).instances
+    assert instance.path == "/".join([*ids, "ring"])
+    assert len(instance.path) == 32 * 65 + 4
 
 
 def test_a_subassembly_that_nests_in_a_cycle_is_refused_not_dropped() -> None:
@@ -250,6 +301,28 @@ def test_an_occurrence_takes_its_own_role_else_its_subassembly_s(tmp_path: Path)
         "bag/screw": "kit",
         "screw-kit-in-tooling": "product",
     }
+
+
+BOX_AS_TOOLING = """
+[subassembly.box]
+title = "Box"
+
+[occurrence.screw]
+pn = "LMP-0005"
+parent = "box"
+
+[occurrence.box-1]
+sub = "box"
+role = "tooling"
+"""
+
+
+def test_a_placing_occurrence_s_role_does_not_reach_the_parts_of_its_subassembly(tmp_path: Path) -> None:
+    """A bought screw with no role in a role-less box is product, wherever the box is placed (spec 006 R4)."""
+    built = scene(tmp_path, BOX_AS_TOOLING)
+    assert [(each.path, each.role.value) for each in built.instances] == [("box-1/screw", "product")]
+    assert [each.occurrence for each in leaves(built.tree.product)] == ["box-1/screw"]
+    assert [(each.pn, each.placed, each.qty) for each in built.bom] == [("LMP-0005", 1, 1)]
 
 
 def test_an_existing_part_that_would_ship_is_refused(tmp_path: Path) -> None:

@@ -37,6 +37,7 @@ The stable API:
 - ``kernel_tree_bounds(tree)`` returns why a kernel export tree breaks its depth or node bound, the
   ``x-max-depth`` and ``x-max-nodes`` annotations of ``provider/protocol.schema.json``'s ``ExportTreeNode``, or
   None. JSON Schema can't count either, so the host calls it before dispatch and the provider on receipt.
+  ``kernel_tree_limits()`` gives the two bounds, ``(max_depth, max_nodes)``, to a builder that counts first.
 
 The schemas ship as package data in ``benchhand_contracts/schemas`` and the conformance fixtures in
 ``benchhand_contracts/examples``, so an installed wheel needs no repository checkout.
@@ -47,7 +48,7 @@ from .checked import ContractRefusal, SchemaCheckedModel
 from .envelope import Envelope
 from .evidence_assessment import EvidenceAssessment
 from .finding import Finding
-from .kernel_tree import kernel_tree_bounds
+from .kernel_tree import kernel_tree_bounds, kernel_tree_limits
 from .provenance import ProvenanceStamp
 from .provider_manifest import ProviderManifest
 from .seal_intent import SealIntent
@@ -68,6 +69,7 @@ __all__ = [
     "UnknownSchemaError",
     "VerificationRow",
     "kernel_tree_bounds",
+    "kernel_tree_limits",
     "schema_at",
     "validate",
     "violations",

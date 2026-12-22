@@ -13,21 +13,25 @@ records, and gives one ``ExportTree`` for the kernel's ``assemble`` stage plus t
   ``arm-r/ring``. A subassembly that no occurrence places is expanded once, where its ``parent`` puts it, and adds
   no segment to a path. An occurrence's world transform is its container's, composed with its own ``at`` and
   ``rot``. Units are millimetres (``benchhand.toml`` takes no other in v1).
-- **Roles.** An occurrence takes its own ``role``, else the role of the subassembly it sits in (that subassembly's
-  ``parent`` chain, while it is unplaced), else the role of the occurrence that placed the instance it sits in,
-  else ``context`` for an ``existing`` part and ``product`` for any other. A part that is ``existing`` can't be
-  ``product`` or ``kit``: it would ship, so it is refused.
+- **Roles.** An occurrence takes its own ``role``, else the role of the nearest subassembly that states one: the
+  subassembly it sits in, then the one that holds that instance, and so on to the top (design-v8.7 §2; spec 006
+  FR-002, R4). Else it is ``context`` for an ``existing`` part and ``product`` for any other. The occurrence that
+  places a subassembly gives its instance no role. A part that is ``existing`` can't be ``product`` or ``kit``:
+  it would ship, so it is refused.
 - **Two trees.** The product tree holds the ``product`` and ``kit`` occurrences, and the scene tree holds every
   occurrence. A group is a subassembly instance: its key is the subassembly id, or for a placed instance the id of
-  the occurrence that placed it, and an instance's label is its path. The product tree leaves out groups that hold
+  the occurrence that placed it, and its label is that key, so a label stays short however deep its path. The product tree leaves out groups that hold
   no leaf. A leaf's ``occurrence`` is its instance path (``KernelInstancePath``).
 - **BOM.** Each part number with a placed ``product`` or ``kit`` occurrence or a kit line gets one row: ``placed``
   is the number of placed occurrences (the leaves of the product tree) and ``spare`` the sum of its kit lines'
   ``qty``. For every part number the product tree's leaf count equals ``placed``, since both come from the same
   expanded occurrences.
-- **Size.** The expanded part paths and the expanded subassembly paths are counted from the subassembly graph
-  before any instance, node or matrix is made, each against the fixed bound of spec 006 FR-055 (5,000).
-  Past either, or past the authored bounds, nothing is built and the refusal is ``assembly.too_large``.
+- **Size.** Before any instance, node or matrix is made, the subassembly graph gives the instance nesting, every
+  expanded occurrence path (``pn`` and ``sub`` alike) and the scene tree's nodes, unplaced groups included. The
+  nesting is held to ``assembly.max_depth`` and the paths to the one fixed bound of spec 006 FR-055 (5,000);
+  the nodes to the contract's 20,000. Past any, or past the authored bounds, nothing is built and the refusal is
+  ``assembly.too_large``. At the nesting ceiling of 256 a path has at most 257 ids, which ``KernelInstancePath``
+  holds.
 
 A record that can't be placed (a reference to nothing, a cycle, a rotation about no axis), a leaf the contract
 refuses or a tree past its bounds is refused with ``kernel.tree_refused``. Nothing is guessed."""
@@ -41,7 +45,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final
 
-from benchhand_contracts import Finding, kernel_tree_bounds
+from benchhand_contracts import Finding, kernel_tree_bounds, kernel_tree_limits
 from benchhand_contracts.models.project.assembly_schema import (
     AssemblyFile,
     ProjectOccurrence1,
@@ -55,7 +59,8 @@ from pydantic import ValidationError
 from benchhand_core.project.assembly import ASSEMBLY_FILE, load_assembly
 from benchhand_core.project.load import load_part
 from benchhand_core.record.finding import error
-from benchhand_core.record.rules.assembly import MAX_OCCURRENCES, MAX_SUBASSEMBLIES
+from benchhand_core.record.rules import run_limits
+from benchhand_core.record.rules.assembly import MAX_OCCURRENCES, MAX_SUBASSEMBLIES, SizeLimits
 
 TOO_LARGE: Final = "assembly.too_large"
 TREE_REFUSED: Final = "kernel.tree_refused"
@@ -201,13 +206,37 @@ def _authored(assembly: AssemblyFile) -> None:
 _OPEN, _DONE = 1, 2
 
 
-def _expanded(layout: _Layout) -> tuple[int, int]:
-    """How many part paths and how many subassembly paths the assembly expands to, counted over the subassembly
-    graph alone, one pass over each container and no recursion: a container's totals are its own parts plus the
-    totals of each frame below it, and a placed frame adds its own path. A cycle, or a subassembly that no walk
-    from the top reaches, is refused."""
-    leaves: dict[str | None, int] = {}
-    paths: dict[str | None, int] = {}
+@dataclass(frozen=True)
+class _Size:
+    """What one instance of a container expands to: its part occurrence paths, the paths of the occurrences that
+    place a subassembly, its groups (one per subassembly instance below it, placed or not, at any depth) and the
+    number of subassembly instances on its longest chain."""
+
+    parts: int = 0
+    placings: int = 0
+    groups: int = 0
+    depth: int = 0
+
+    @property
+    def paths(self) -> int:
+        """Every occurrence path, ``pn`` and ``sub`` alike: FR-055 bounds them together."""
+        return self.parts + self.placings
+
+    def holding(self, below: _Size, placed: bool) -> _Size:
+        """This size with one more subassembly instance below it, whose own size is ``below``."""
+        return _Size(
+            self.parts + below.parts,
+            self.placings + placed + below.placings,
+            self.groups + 1 + below.groups,
+            max(self.depth, 1 + below.depth),
+        )
+
+
+def _expanded(layout: _Layout) -> _Size:
+    """What the assembly expands to, counted over the subassembly graph alone, one pass over each container and no
+    recursion: a container's size is its own parts plus the size of each instance below it. A cycle, or a
+    subassembly that no walk from the top reaches, is refused."""
+    sizes: dict[str | None, _Size] = {}
     state: dict[str | None, int] = {}
     stack: list[str | None] = [_TOP]
     while stack:
@@ -223,24 +252,43 @@ def _expanded(layout: _Layout) -> tuple[int, int]:
             stack.extend(waiting)
             continue
         own = sum(1 for ident in layout.members.get(node, ()) if layout.occurrences[ident].pn is not None)
-        leaves[node] = own + sum(leaves[sub] for sub, _ in layout.children(node))
-        paths[node] = sum((placer is not None) + paths[sub] for sub, placer in layout.children(node))
+        size = _Size(parts=own)
+        for sub, placer in layout.children(node):
+            size = size.holding(sizes[sub], placer is not None)
+        sizes[node] = size
         state[node] = _DONE
         stack.pop()
     if unreached := sorted(set(layout.subs) - state.keys()):
         raise _refuse(f"the subassemblies {', '.join(unreached)} nest in a cycle, so nothing places them")
-    return leaves[_TOP], paths[_TOP]
+    return sizes[_TOP]
 
 
 def _bound(layout: _Layout) -> None:
-    """``assembly.too_large`` unless both expanded counts are within FR-055's bound; nothing is built before."""
-    leaves, paths = _expanded(layout)
-    for what, count in (("part instance paths", leaves), ("subassembly instance paths", paths)):
-        if count > MAX_OCCURRENCES:
-            message = (
-                f"{ASSEMBLY_FILE} expands to {count:,} {what}, past the fixed bound of {MAX_OCCURRENCES:,}"
-            )
-            raise _refuse(message, TOO_LARGE)
+    """``assembly.too_large`` unless the expanded assembly keeps FR-055's nesting limit and its one bound on
+    occurrence paths, and its scene tree keeps the contract's node bound; nothing is built before. The nesting is
+    checked first, so the counts it bounds stay small enough to print."""
+    size = _expanded(layout)
+    limit = run_limits.max_depth(SizeLimits.max_depth)
+    _, max_nodes = kernel_tree_limits()
+    nodes = 1 + size.groups + size.parts
+    for broken, message in (
+        (
+            size.depth > limit,
+            f"nests subassembly instances {size.depth:,} levels deep, past the limit of {limit:,} "
+            "(assembly.max_depth)",
+        ),
+        (
+            size.paths > MAX_OCCURRENCES,
+            f"expands to {size.paths:,} occurrence instance paths ({size.parts:,} of parts, "
+            f"{size.placings:,} of subassemblies), past the fixed bound of {MAX_OCCURRENCES:,}",
+        ),
+        (
+            nodes > max_nodes,
+            f"expands to a scene tree of {nodes:,} nodes and leaves, past the fixed bound of {max_nodes:,}",
+        ),
+    ):
+        if broken:
+            raise _refuse(f"{ASSEMBLY_FILE} {message}", TOO_LARGE)
 
 
 def _rotation(axis: list[float], degrees: float, who: str) -> Matrix:
@@ -366,12 +414,13 @@ def _open(parent: _Frame, child: _Frame, key: str, label: str) -> _Frame:
 
 
 def _placed(layout: _Layout, frame: _Frame, placing: tuple[str, str, Occurrence]) -> _Frame:
-    """The frame of the subassembly that occurrence ``ident`` places, at its own path and placement."""
+    """The frame of the subassembly that occurrence ``ident`` places, at its own path and placement. Its group is
+    labelled ``ident``, so a label stays short however deep the path; the path is the frame's prefix. The role it
+    gives down is the nearest subassembly's that states one, never the placing occurrence's (spec 006 R4)."""
     ident, sub, each = placing
-    path = _path(frame, ident)
-    role = each.role or _sub_role(layout, frame.container) or frame.inherited
+    role = _sub_role(layout, frame.container) or frame.inherited
     world = _compose(frame.world, _local(ident, each))
-    return _open(frame, _Frame(sub, path, world, role), ident, path)
+    return _open(frame, _Frame(sub, _path(frame, ident), world, role), ident, ident)
 
 
 def _nested(layout: _Layout, frame: _Frame) -> list[_Frame]:

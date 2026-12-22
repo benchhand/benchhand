@@ -313,6 +313,18 @@ def test_an_assemble_leaf_names_its_part_and_carries_no_path() -> None:
     assert _paths(_def("ExportTreeLeaf"), leaf) == [("", f"{_def('ExportTreeLeaf')}/additionalProperties")]
 
 
+def test_a_tree_leaf_takes_an_instance_path_but_an_interference_occurrence_only_an_id() -> None:
+    """Interference pairs, asked and answered, name an occurrence by KernelSlug, so an interference request holds
+    only those until M3.3b widens the pairs with it (design-v8.7 §14)."""
+    leaf = {**_example("ExportTreeLeaf"), "occurrence": "arm-l/ring"}
+    assert _paths(_def("ExportTreeLeaf"), leaf) == []
+    request = _example("KernelInterferenceInput")
+    request["occurrences"][0]["occurrence"] = "arm-l/ring"
+    assert [where for where, _ in _paths(_def("KernelInterferenceInput"), request)] == [
+        "/occurrences/0/occurrence"
+    ]
+
+
 def test_a_placement_is_sixteen_numbers() -> None:
     leaf = _example("ExportTreeLeaf")
     leaf["placement"] = leaf["placement"][:12]
