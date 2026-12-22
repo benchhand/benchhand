@@ -85,8 +85,14 @@ class SceneRefusedError(Exception):
         self.finding = finding
 
 
-def _refuse(message: str, code: str = TREE_REFUSED) -> SceneRefusedError:
-    return SceneRefusedError(error(code, ASSEMBLY_FILE, message))
+def _refuse(message: str) -> SceneRefusedError:
+    """``kernel.tree_refused`` for the assembly file."""
+    return SceneRefusedError(error(TREE_REFUSED, ASSEMBLY_FILE, message))
+
+
+def _too_large(message: str) -> SceneRefusedError:
+    """``assembly.too_large`` for the assembly file."""
+    return SceneRefusedError(error(TOO_LARGE, ASSEMBLY_FILE, message))
 
 
 @dataclass(frozen=True)
@@ -198,9 +204,7 @@ def _authored(assembly: AssemblyFile) -> None:
         ("subassemblies", len(assembly.subassembly or {}), MAX_SUBASSEMBLIES),
     ):
         if count > bound:
-            raise _refuse(
-                f"{ASSEMBLY_FILE} has {count:,} {what}, past the fixed bound of {bound:,}", TOO_LARGE
-            )
+            raise _too_large(f"{ASSEMBLY_FILE} has {count:,} {what}, past the fixed bound of {bound:,}")
 
 
 _OPEN, _DONE = 1, 2
@@ -288,7 +292,7 @@ def _bound(layout: _Layout) -> None:
         ),
     ):
         if broken:
-            raise _refuse(f"{ASSEMBLY_FILE} {message}", TOO_LARGE)
+            raise _too_large(f"{ASSEMBLY_FILE} {message}")
 
 
 def _rotation(axis: list[float], degrees: float, who: str) -> Matrix:
