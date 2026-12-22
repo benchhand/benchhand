@@ -73,7 +73,7 @@ def _run(celcheck: Path, flows: list[Path], capsys: pytest.CaptureFixture[str]) 
 def test_task_check_runs_the_cross_check_on_the_shipped_flow_and_the_slot_file() -> None:
     assert "cel-crosscheck" in taskfile_support.checks()
     script = taskfile_support.commands("cel-crosscheck")[-1]
-    flows = re.search(r"^flows=\$\{1:-([^}]*)\}$", script, flags=re.MULTILINE)
+    flows = re.search(r"^\s*if \[ \$# -eq 0 \]; then\n\s*set -- ([^\n]*)\n", script, flags=re.MULTILINE)
     assert flows is not None
     assert flows[1].split() == [path.relative_to(REPO_ROOT).as_posix() for path in (FLOW, SLOTS_FILE)]
 

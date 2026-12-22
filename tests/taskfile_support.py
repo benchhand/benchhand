@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -22,8 +23,10 @@ def taskfile() -> dict[str, Any]:
 
 
 def checks() -> list[str]:
-    """The tasks `task check` runs side by side."""
-    return taskfile()["vars"]["checks"].split()
+    """The tasks `task check` runs side by side: the `checks="..."` line of its script."""
+    found = re.search(r'^\s*checks="([^"]+)"$', commands("check")[0], flags=re.MULTILINE)
+    assert found is not None, "task check no longer names its checks in a `checks=` line"
+    return found[1].split()
 
 
 def _cmds(name: str) -> list[Any]:

@@ -778,4 +778,7 @@ def test_ci_runs_the_recompile_check() -> None:
 
 def test_task_check_runs_the_bundle_check() -> None:
     taskfile = yaml.safe_load((REPO_ROOT / "Taskfile.yml").read_text(encoding="utf-8"))
-    assert "cel-bundles-check" in taskfile["vars"]["checks"].split()
+    script = taskfile["tasks"]["check"]["cmds"][0]
+    found = re.search(r'^\s*checks="([^"]+)"$', script, flags=re.MULTILINE)
+    assert found is not None
+    assert "cel-bundles-check" in found[1].split()

@@ -11,6 +11,13 @@
 # An empty optional argument counts as none, as it did under just: CI passes `-- "$TAG"` with the tag empty. The
 # interpreter splits a quoted "$1" inside `${1:+--tag "$1"}`, so an optional flag is built with `set --` instead.
 #
+# Nothing that selects a check, a test, an input or a write target is a Task variable: the checks `check` runs, the
+# shard seed, the pull request's marks, the rule lists and where they are, the compile tool's folder and the contract
+# directories are written into the commands that use them. A Task variable is open to `NAME=value` after the task
+# name, and a variable not declared falls back to the environment, so a value kept there could change what CI runs or
+# where a task writes. (On Task 3.55.0 an inherited environment variable does not override a declared variable; that
+# is no reason to keep one. tests/test_taskfile_inline_values.py holds the line.)
+#
 # Task runs each command in its own shell interpreter with errexit always on, so a command stops at its first failure.
 # A script that must go on after a failure (`check`, `cel-bundles-check`, `cel-bundles-recompile`) starts with
 # `set +e`. A failed task exits 201, whatever its command's exit code was: a caller that needs the code (1 for a
@@ -19,41 +26,6 @@ version: '3.55'
 
 # Every command runs with nounset.
 set: [nounset]
-
-vars:
-  # Every recipe `check` runs side by side (see `check`). `audit`, `secrets-history` and `lint-workflows-online` need
-  # the network and run in CI. The committed function map, inventory, issue register, catalogue and specs are checked
-  # by tests in tests/, so `test` covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`.
-  checks: >-
-    test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions
-    cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows
-    dead-code import-lint
-  # The CEL compile tool, tools/celcheck/ (ADR-0020), a Go module. GOTOOLCHAIN=local keeps `go` from fetching another
-  # toolchain than the one mise.toml pins.
-  celcheck: tools/celcheck
-  # benchhand's own rule lists (spec 002, FR-032), the stems of the `*.celpolicy` files in the flow's package data. A
-  # stem's kind is the stem with `-` read as `_`, and its scope is `rule_list.<kind>`.
-  rule_lists_dir: packages/benchhand-core/src/benchhand_core/flow/data
-  rule_list_stems: checks-by-iteration dispatch fidelity rigor
-  # The pytest-randomly seed every shard and the completeness check use. A shard's membership comes from the order
-  # pytest-split sees the tests in, and tests of equal recorded duration tie on that order. A fixed seed gives every
-  # separate pytest session (each CI job) the same order, so the shards neither share a test nor drop one. Local
-  # runs of the other tasks keep a random seed each time.
-  shard_seed: '0'
-  # The marks the default `addopts` leaves out, plus `heavy`: the tests a pull request does not run. A second `-m`
-  # replaces the one in `addopts`, so the whole expression is repeated here.
-  pr_marks: not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy
-  # The published contract schemas, generated from contracts/*.tsp.
-  schemas: packages/benchhand-contracts/src/benchhand_contracts/schemas
-  # Every directory `task contracts` writes.
-  generated: >-
-    packages/benchhand-contracts/src/benchhand_contracts/schemas
-    packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples
-    packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools
-    packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated
-    tools/celcheck/internal/contracts
-  # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
-  bin: contracts/node_modules/.bin
 
 tasks:
   default:
@@ -73,7 +45,10 @@ tasks:
 
   # Lint, type-check and test everything, and check the generated contract code. The git hooks
   # (.pre-commit-config.yaml) and CI (.github/workflows/ci.yml) call the same tasks; docs/tooling.md maps each
-  # check to where it runs. It runs the tasks in `checks` side by side, each into its own log. It prints the log of
+  # check to where it runs. `audit`, `secrets-history` and `lint-workflows-online` need the network and run in CI. The
+  # committed function map, inventory, issue register, catalogue and specs are checked by tests in tests/, so `test`
+  # covers `reference-map`, `inventory`, `issues`, `capabilities` and `specs`. It runs the tasks in `checks` (the
+  # list in the script) side by side, each into its own log. It prints the log of
   # each task that failed, then one line per task with its time, and fails if any task failed. The tests come first
   # in `checks` because they take longest.
   check:
@@ -83,11 +58,12 @@ tasks:
       - |
         set +e
         set -uo pipefail
+        checks="test test-fuzz test-wheel provider-conformance provider-sheet-flatmat test-go cel-conformance cel-extensions cel-crosscheck cel-spec cel-bundles-check contracts-check typecheck reuse lint spell lint-toml lint-workflows dead-code import-lint"
         # The tasks run side by side, so reuse must not see bytecode the tests write mid-scan: its ignore list
         # is read once at the start, and a .pyc created after it counts as an unlicensed file.
         export PYTHONDONTWRITEBYTECODE=1
         logs=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-check.XXXXXX")
-        for recipe in {{.checks}}; do
+        for recipe in $checks; do
             (
                 start=$(date +%s)
                 "{{.TASK_EXE}}" "$recipe" > "$logs/$recipe.log" 2>&1
@@ -96,7 +72,7 @@ tasks:
         done
         wait
         failed=""
-        for recipe in {{.checks}}; do
+        for recipe in $checks; do
             read -r code _ < "$logs/$recipe.status"
             if [ "$code" -ne 0 ]; then
                 failed="$failed $recipe"
@@ -105,7 +81,7 @@ tasks:
             fi
         done
         echo
-        for recipe in {{.checks}}; do
+        for recipe in $checks; do
             read -r code seconds < "$logs/$recipe.status"
             if [ "$code" -eq 0 ]; then status=ok; else status=FAILED; fi
             printf '%-16s %-7s %4ss\n' "$recipe" "$status" "$seconds"
@@ -124,8 +100,12 @@ tasks:
       - uv run ruff check .
       - uv run ruff format --check .
 
+  # The CEL compile tool, tools/celcheck/ (ADR-0020), is a Go module. GOTOOLCHAIN=local keeps `go` from fetching
+  # another toolchain than the one mise.toml pins.
+  #
   # Build the compile tool into the path given after `--` (default build/celcheck/benchhand-celcheck, which git
-  # ignores): `task cel-tool -- /tmp/benchhand-celcheck`. A relative path is relative to tools/celcheck/.
+  # ignores): `task cel-tool -- /tmp/benchhand-celcheck`. A relative path is relative to tools/celcheck/. Only an
+  # omitted path takes the default: an explicit empty one passes `-o ""`, as just did, and Go names the executable.
   cel-tool:
     desc: 'Build the compile tool into the path given after `--` (default build/celcheck/benchhand-celcheck).'
     cmds:
@@ -134,7 +114,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -le 1 ] || { echo "cel-tool takes at most one argument: task cel-tool -- [OUT]" >&2; exit 1; }
-        cd {{.celcheck}} && GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o "${1:-{{.ROOT_DIR}}/build/celcheck/benchhand-celcheck}" .
+        cd tools/celcheck && GOTOOLCHAIN=local CGO_ENABLED=0 go build -trimpath -o "${1-{{.ROOT_DIR}}/build/celcheck/benchhand-celcheck}" .
 
   # The Go tests of the compile tool.
   test-go:
@@ -142,7 +122,7 @@ tasks:
     cmds:
       - task: _need
         vars: {tool: go}
-      - cd {{.celcheck}} && GOTOOLCHAIN=local go test ./...
+      - cd tools/celcheck && GOTOOLCHAIN=local go test ./...
 
   # The extension proofs (spec 002, FR-042, SC-011): each function of each enabled extension checks and evaluates on
   # both engines, cel-go through the compile tool's checker and cel-expr-python through the host, over the shared
@@ -154,7 +134,7 @@ tasks:
     cmds:
       - task: _need
         vars: {tool: go}
-      - cd {{.celcheck}} && GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .
+      - cd tools/celcheck && GOTOOLCHAIN=local go test -count=1 -run '^TestExtensions' .
       - uv run pytest packages/benchhand-core/tests/cel/test_extensions.py
 
   # The supported-profile conformance run (spec 002, FR-035; SC-001, SC-005, SC-006): the shared case sets of
@@ -168,25 +148,32 @@ tasks:
     cmds:
       - task: _need
         vars: {tool: go}
-      - cd {{.celcheck}} && GOTOOLCHAIN=local go test -count=1 -run '^TestConformance' .
+      - cd tools/celcheck && GOTOOLCHAIN=local go test -count=1 -run '^TestConformance' .
       - uv run pytest packages/benchhand-core/tests/cel/test_conformance.py
 
   # Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
   # ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks
   # or on its type, when both refuse it, and when both accept a type other than the slot's. It runs on spec 001's
   # shipped flow.yaml and on the slot that flow leaves empty (reapproval_scope, refused by the loader until the
-  # approvals spec). The flows to check are one argument after `--`, space-separated. The script exits 1 on a failed
-  # expression and 2 on a check that couldn't run; through Task both are 201. It builds the compile tool first, with
-  # its own `task cel-tool`.
+  # approvals spec). The flows to check are the arguments after `--`, one path each, so a path may hold a space or a
+  # quote; none means the two files above. An empty argument names no flow, and when no flow is left the checker
+  # refuses with its own usage error (exit 2). The script exits 1 on a failed expression and 2 on a check that couldn't
+  # run; through Task both are 201. It builds the compile tool first, with its own `task cel-tool`.
   cel-crosscheck:
     desc: Both checkers of record on every standalone expression the flow ships (spec 002, FR-036).
     cmds:
       - '"{{.TASK_EXE}}" cel-tool'
       - |
         set -- {{.CLI_ARGS}}
-        [ $# -le 1 ] || { echo "cel-crosscheck takes at most one argument: task cel-crosscheck -- [FLOWS]" >&2; exit 1; }
-        flows=${1:-packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml tests/fixtures/cel/slot-expressions.yaml}
-        PYTHONPATH=tools/cel_crosscheck uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck $flows
+        if [ $# -eq 0 ]; then
+            set -- packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml tests/fixtures/cel/slot-expressions.yaml
+        else
+            for flow in "$@"; do
+                shift
+                if [ -n "$flow" ]; then set -- "$@" "$flow"; fi
+            done
+        fi
+        PYTHONPATH=tools/cel_crosscheck uv run --all-packages --locked python -m cel_crosscheck --tool build/celcheck/benchhand-celcheck "$@"
 
   # The CEL specification's simple tests on both engines, against the failure baselines beside the suite
   # (tests/fixtures/cel/spec-simple/; spec 002, FR-037). It builds the compile tool first. It fails when an engine
@@ -213,20 +200,24 @@ tasks:
         vars: {tool: go}
       - cmd: |
           set -euo pipefail
+          # benchhand's own rule lists (spec 002, FR-032), the stems of the `*.celpolicy` files in the flow's package
+          # data. A stem's kind is the stem with `-` read as `_`, and its scope is `rule_list.<kind>`.
+          lists=packages/benchhand-core/src/benchhand_core/flow/data
+          stems="checks-by-iteration dispatch fidelity rigor"
           tool=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")/benchhand-celcheck
           trap 'rm -rf "$(dirname "$tool")"' EXIT
           "{{.TASK_EXE}}" cel-tool -- "$tool"
-          for stem in {{.rule_list_stems}}; do
+          for stem in $stems; do
               kind="${stem//-/_}"
               "$tool" compile --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
-                  --kind "$kind" "{{.rule_lists_dir}}/$stem.celpolicy"
+                  --kind "$kind" "$lists/$stem.celpolicy"
           done
         silent: true
 
   # Fail when a shipped rule list's bundle is stale (spec 002, FR-021, SC-007): `verify` judges each bundle as the host
   # does, so an edited list, a changed scope profile and a checker other than the one of record each fail. It writes
   # nothing; `task cel-bundles` repairs it. The folder of the lists is the argument after `--` (default the flow's
-  # package data). Every list is judged, and the script exits 1 if any failed.
+  # package data when there is none; an empty folder is refused). Every list is judged, and the script exits 1 if any failed.
   cel-bundles-check:
     desc: Fail when a shipped rule list's bundle is stale (spec 002, FR-021, SC-007).
     cmds:
@@ -237,12 +228,16 @@ tasks:
           set -uo pipefail
           set -- {{.CLI_ARGS}}
           [ $# -le 1 ] || { echo "cel-bundles-check takes at most one argument: task cel-bundles-check -- [DIR]" >&2; exit 1; }
-          dir=${1:-{{.rule_lists_dir}}}
+          # The folder of benchhand's own rule lists (spec 002, FR-032) and their stems, as in `cel-bundles`. Only an
+          # omitted folder takes the default: an empty one would name `/<stem>.celpolicy`, so it is refused.
+          dir=${1-packages/benchhand-core/src/benchhand_core/flow/data}
+          [ -n "$dir" ] || { echo "cel-bundles-check: the folder is empty: name a folder, or give none for the shipped lists" >&2; exit 1; }
+          stems="checks-by-iteration dispatch fidelity rigor"
           tool=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")/benchhand-celcheck
           trap 'rm -rf "$(dirname "$tool")"' EXIT
           "{{.TASK_EXE}}" cel-tool -- "$tool" || exit 1
           status=0
-          for stem in {{.rule_list_stems}}; do
+          for stem in $stems; do
               kind="${stem//-/_}"
               if ! "$tool" verify --scope "packages/benchhand-contracts/src/benchhand_contracts/cel/rule_list.$kind.profile.json" \
                   "$dir/$stem.celpolicy"; then
@@ -256,7 +251,8 @@ tasks:
   # Compile each shipped rule list from a temporary copy and require the result to match the committed bundle byte for
   # byte (spec 002, FR-021, FR-041). Unlike `cel-bundles`, it writes nothing into the checkout. CI runs it beside
   # `cel-bundles-check`, so the pinned tool both compiles and verifies the lists. The folder of the lists is the
-  # argument after `--` (default the flow's package data). Every list is judged, and the script exits 1 if any differed.
+  # argument after `--` (default the flow's package data when there is none; an empty folder is refused). Every list is
+  # judged, and the script exits 1 if any differed.
   cel-bundles-recompile:
     desc: Compile each shipped rule list from a copy and require the committed bundle byte for byte (spec 002, FR-041).
     cmds:
@@ -267,12 +263,16 @@ tasks:
           set -uo pipefail
           set -- {{.CLI_ARGS}}
           [ $# -le 1 ] || { echo "cel-bundles-recompile takes at most one argument: task cel-bundles-recompile -- [DIR]" >&2; exit 1; }
-          dir=${1:-{{.rule_lists_dir}}}
+          # The folder of benchhand's own rule lists (spec 002, FR-032) and their stems, as in `cel-bundles`. Only an
+          # omitted folder takes the default: an empty one would name `/<stem>.celpolicy`, so it is refused.
+          dir=${1-packages/benchhand-core/src/benchhand_core/flow/data}
+          [ -n "$dir" ] || { echo "cel-bundles-recompile: the folder is empty: name a folder, or give none for the shipped lists" >&2; exit 1; }
+          stems="checks-by-iteration dispatch fidelity rigor"
           work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-cel-bundles.XXXXXX")
           trap 'rm -rf "$work"' EXIT
           "{{.TASK_EXE}}" cel-tool -- "$work/benchhand-celcheck" || exit 1
           status=0
-          for stem in {{.rule_list_stems}}; do
+          for stem in $stems; do
               kind="${stem//-/_}"
               mkdir -p "$work/$stem"
               if ! cp "$dir/$stem.celpolicy" "$work/$stem/" \
@@ -317,7 +317,7 @@ tasks:
         vars: {tool: go}
       - task: _need
         vars: {tool: golangci-lint}
-      - cd {{.celcheck}} && GOTOOLCHAIN=local golangci-lint run ./...
+      - cd tools/celcheck && GOTOOLCHAIN=local golangci-lint run ./...
 
   # Licence and copyright data on every file (SPDX headers, REUSE.toml, LICENSES/).
   # `uvx` runs the REUSE tool at the version that .pre-commit-config.yaml pins for the hook (move them together). It is
@@ -503,7 +503,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard takes two arguments: task test-shard -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed={{.shard_seed}} --cov --cov-report= --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 --cov --cov-report= --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
 
   # One shard of the tests as `test-shard` deals them, without coverage: the merge queue's `test-shard` matrix job.
   test-shard-no-cov:
@@ -512,7 +512,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-no-cov takes two arguments: task test-shard-no-cov -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed={{.shard_seed}} --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
 
   # One shard of a pull request's tests: the default tests without the `heavy` ones (tests/heavy-tests.txt), without
   # coverage. The merge queue, the nightly run and a release candidate run `test-shard-no-cov` or `test-shard` instead.
@@ -522,7 +522,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -eq 2 ] || { echo "test-shard-pr takes two arguments: task test-shard-pr -- GROUP SPLITS" >&2; exit 1; }
-        uv run pytest -n auto --randomly-seed={{.shard_seed}} -m "{{.pr_marks}}" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
+        uv run pytest -n auto --randomly-seed=0 -m "not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not heavy" --splits "$2" --group "$1" --splitting-algorithm least_duration --durations-path tests/.test_durations
 
   # Fail unless the SPLITS shards of `test-shard` together collect exactly the tests `test` collects: every test
   # in one shard, none in two. A mismatch would mean a test CI never runs. CI runs it in the `shards` job, for the
@@ -539,7 +539,7 @@ tasks:
         work=$(mktemp -d "${TMPDIR:-/tmp}/benchhand-shards.XXXXXX")
         trap 'rm -rf "$work"' EXIT
         # addopts in pyproject.toml already holds one -q; a second turns the node ids into per-file counts.
-        collect() { uv run pytest --collect-only --randomly-seed={{.shard_seed}} "$@" | grep '::' | sort; }
+        collect() { uv run pytest --collect-only --randomly-seed=0 "$@" | grep '::' | sort; }
         collect > "$work/full"
         : > "$work/union"
         for group in $(seq 1 "$splits"); do
@@ -751,9 +751,10 @@ tasks:
     cmds:
       - |
         set -euo pipefail
+        # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
         for tool in tsp jsonschema; do
-            if [ ! -x "{{.bin}}/$tool" ]; then
-                echo "contracts: {{.bin}}/$tool is missing; run \`pnpm --dir contracts install --frozen-lockfile\`" >&2
+            if [ ! -x "contracts/node_modules/.bin/$tool" ]; then
+                echo "contracts: contracts/node_modules/.bin/$tool is missing; run \`pnpm --dir contracts install --frozen-lockfile\`" >&2
                 exit 1
             fi
         done
@@ -786,7 +787,7 @@ tasks:
   contracts-format:
     desc: Fail on unformatted TypeSpec.
     cmds:
-      - cd contracts && ../{{.bin}}/tsp format --check "**/*.tsp"
+      - cd contracts && node_modules/.bin/tsp format --check "**/*.tsp"
 
   # Meta-validate the emitted bundle (an unpublished intermediate, in contracts/tsp-output/) and the published
   # schemas, and lint the published schemas, which are what consumers and generators read. The bundle isn't
@@ -808,15 +809,19 @@ tasks:
     cmds:
       - |
         set -euo pipefail
-        (cd contracts && ../{{.bin}}/tsp compile . --warn-as-error --output-dir tsp-output > /dev/null)
-        {{.bin}}/jsonschema metaschema contracts/tsp-output {{.schemas}}
-        {{.bin}}/jsonschema lint --resolve {{.schemas}} \
+        # contracts/package.json pins the TypeSpec compiler and emitter and the Sourcemeta JSON Schema CLI.
+        bin=contracts/node_modules/.bin
+        # The published contract schemas, generated from contracts/*.tsp.
+        schemas=packages/benchhand-contracts/src/benchhand_contracts/schemas
+        (cd contracts && node_modules/.bin/tsp compile . --warn-as-error --output-dir tsp-output > /dev/null)
+        $bin/jsonschema metaschema contracts/tsp-output $schemas
+        $bin/jsonschema lint --resolve $schemas \
             --exclude description_trailing_period --exclude enum_with_type --exclude enum_to_const \
             --exclude oneof_to_anyof_disjoint_types --exclude unnecessary_allof_wrapper \
             --exclude unnecessary_allof_ref_wrapper_modern --exclude orphan_definitions \
-            --exclude required_properties_in_properties --exclude simple_properties_identifiers {{.schemas}}
+            --exclude required_properties_in_properties --exclude simple_properties_identifiers $schemas
         # The lint exits 2 when it reports a finding; lint-allowed decides whether that one is kept.
-        report=$({{.bin}}/jsonschema lint --json --resolve {{.schemas}} --only required_properties_in_properties {{.schemas}} || [ $? -eq 2 ])
+        report=$($bin/jsonschema lint --json --resolve $schemas --only required_properties_in_properties $schemas || [ $? -eq 2 ])
         PYTHONPATH=tools/gen uv run python -m contracts_gen lint-allowed <<< "$report"
 
   # CI: regenerate in place and fail if any generated file changed, then run the version-bump gate. Locally
@@ -828,7 +833,9 @@ tasks:
       - task: contracts
       - cmd: |
           set -euo pipefail
-          changed=$(git status --porcelain -- {{.generated}})
+          # Every directory `task contracts` writes.
+          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
+          changed=$(git status --porcelain -- $generated)
           if [ -n "$changed" ]; then
               echo "contracts: generated files are out of date; run \`task contracts\` and commit:" >&2
               echo "$changed" >&2
@@ -851,8 +858,10 @@ tasks:
         vars: {tool: go}
       - cmd: |
           set -euo pipefail
+          # Every directory `task contracts` writes.
+          generated="packages/benchhand-contracts/src/benchhand_contracts/schemas packages/benchhand-contracts/src/benchhand_contracts/models packages/benchhand-contracts/src/benchhand_contracts/examples packages/benchhand-contracts/src/benchhand_contracts/tools packages/benchhand-contracts/src/benchhand_contracts/internal_tools packages/benchhand-contracts/src/benchhand_contracts/cel ui/shared/contracts docs/contract/generated tools/celcheck/internal/contracts"
           # What is pushed is what is committed: an uncommitted correction mustn't stand in for a stale commit.
-          dirty=$(git status --porcelain --untracked-files=all -- {{.generated}})
+          dirty=$(git status --porcelain --untracked-files=all -- $generated)
           if [ -n "$dirty" ]; then
               echo "contracts: commit or stash these generated files, then push again:" >&2
               echo "$dirty" >&2
