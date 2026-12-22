@@ -45,6 +45,15 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
+    "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
+}
+
+# Each owner scenario runs one trusted argv too, pinned the same way. A scenario runs the milestone gate on the
+# owner's own record, which is private and never in this repository, so only the full gate runs it, on the lead's
+# machine (`task release-gate -- TAG`), for each candidate the tag covers; `--commands-only`, as CI runs it, doesn't.
+# Its test fails, never skips, when the record isn't given, so a tag can't pass the gate without the real record.
+TRUSTED_SCENARIOS: dict[str, tuple[str, ...]] = {
+    "gate-m1": ("uv", "run", "--locked", "pytest", "-m", "m1_gate", "-p", "no:cacheprovider"),
 }
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}
@@ -65,6 +74,8 @@ class Candidate:
     summary: str
     acceptance: str
     cut: str
+    owner_scenario: str = ""
+    """The id of the candidate's owner scenario, a `[[scenario]]` entry, or "" when it has none."""
 
 
 def run_process(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
@@ -75,11 +86,11 @@ def run_process(argv: Sequence[str]) -> subprocess.CompletedProcess[str]:
 # --- configuration -----------------------------------------------------------------------------------------
 
 
-def _commands(config: dict) -> tuple[dict[str, dict], list[str]]:
-    """The command entries by id, and what is wrong with the list."""
+def _commands(config: dict, key: str = "command") -> tuple[dict[str, dict], list[str]]:
+    """The command entries by id, or with `key` the `scenario` entries, and what is wrong with the list."""
     entries: dict[str, dict] = {}
     problems: list[str] = []
-    for entry in config.get("command", []):
+    for entry in config.get(key, []):
         if not isinstance(entry, dict):
             problems.append("a command entry is not a table")
         elif not isinstance(entry.get("id"), str):
@@ -91,9 +102,11 @@ def _commands(config: dict) -> tuple[dict[str, dict], list[str]]:
     return entries, problems
 
 
-def _pin_problem(command_id: str, argv: object) -> str | None:
-    """Why `argv` is not the trusted argv of `command_id`, or None."""
-    trusted = TRUSTED_COMMANDS[command_id]
+def _pin_problem(
+    command_id: str, argv: object, pins: dict[str, tuple[str, ...]] = TRUSTED_COMMANDS
+) -> str | None:
+    """Why `argv` is not the trusted argv of `command_id` in `pins`, or None."""
+    trusted = pins[command_id]
     if not isinstance(argv, list) or not all(isinstance(word, str) for word in argv):
         return "run must be a list of strings"
     if tuple(argv) != trusted:
@@ -101,24 +114,32 @@ def _pin_problem(command_id: str, argv: object) -> str | None:
     return None
 
 
-def check_commands_configured(config: dict) -> Result:
-    """Fail unless every trusted command is configured with its trusted argv, and nothing else is."""
-    title = "Every pinned command is configured as trusted"
-    entries, problems = _commands(config)
-    missing = [command for command in TRUSTED_COMMANDS if command not in entries]
+def _configured_problems(config: dict, key: str, pins: dict[str, tuple[str, ...]]) -> list[str]:
+    """What is wrong with the `key` entries against `pins`: a missing, extra, duplicate or unpinned entry."""
+    entries, problems = _commands(config, key)
+    missing = [command for command in pins if command not in entries]
     if missing:
         problems.append(f"missing: {', '.join(missing)}")
-    extra = [command for command in entries if command not in TRUSTED_COMMANDS]
+    extra = [command for command in entries if command not in pins]
     if extra:
-        problems.append(f"not a trusted command: {', '.join(extra)}")
-    for command in TRUSTED_COMMANDS:
+        problems.append(f"not a trusted {key}: {', '.join(extra)}")
+    for command in pins:
         if command in entries:
-            bad = _pin_problem(command, entries[command].get("run"))
+            bad = _pin_problem(command, entries[command].get("run"), pins)
             if bad:
                 problems.append(f"{command}: {bad}")
+    return problems
+
+
+def check_commands_configured(config: dict) -> Result:
+    """Fail unless every trusted command and owner scenario is configured with its trusted argv, and nothing else
+    is."""
+    title = "Every pinned command is configured as trusted"
+    problems = _configured_problems(config, "command", TRUSTED_COMMANDS)
+    problems += _configured_problems(config, "scenario", TRUSTED_SCENARIOS)
     if problems:
         return Result("commands-configured", title, FAIL, "; ".join(problems))
-    return Result("commands-configured", title, PASS, ", ".join(TRUSTED_COMMANDS))
+    return Result("commands-configured", title, PASS, ", ".join([*TRUSTED_COMMANDS, *TRUSTED_SCENARIOS]))
 
 
 def _candidate(entry: object) -> Candidate:
@@ -133,7 +154,10 @@ def _candidate(entry: object) -> Candidate:
         )
     if cut is not None and not isinstance(cut, str):
         raise ValueError(f"candidate {n}: `cut` must be a bead id")
-    return Candidate(n, summary, acceptance, cut or "")
+    scenario = entry.get("owner_scenario", "")
+    if not isinstance(scenario, str):
+        raise ValueError(f"candidate {n}: `owner_scenario` must be a scenario id")
+    return Candidate(n, summary, acceptance, cut or "", scenario)
 
 
 def candidates(config: dict) -> list[Candidate]:
@@ -162,11 +186,16 @@ def release_label(config: dict) -> str:
 # --- the tag against the configured candidates -------------------------------------------------------------
 
 
-def _candidate_problems(candidate: Candidate, commands: dict[str, dict]) -> tuple[list[str], list[str]]:
+def _candidate_problems(
+    candidate: Candidate, commands: dict[str, dict], scenarios: dict[str, dict]
+) -> tuple[list[str], list[str]]:
     """What is wrong with a candidate's entry, and what it still lacks before its tag: a phase summary in the
-    tree, and an acceptance command once the lead sets one. An empty `summary` or `acceptance` is not set yet."""
+    tree, and an acceptance command once the lead sets one. An empty `summary` or `acceptance` is not set yet. An
+    owner scenario, when the candidate names one, must be configured."""
     name = f"rc.{candidate.n}"
     problems, pending = [], []
+    if candidate.owner_scenario and candidate.owner_scenario not in scenarios:
+        problems.append(f"{name}: its owner scenario {candidate.owner_scenario} is not configured")
     if not candidate.acceptance:
         pending.append(f"{name}: no acceptance command is set yet")
     elif candidate.acceptance not in commands:
@@ -215,10 +244,11 @@ def check_candidate(config: dict, tag_name: str | None) -> Result:
     if refusal is not None:
         return Result("candidate", title, FAIL, refusal)
     commands, _ = _commands(config)
+    scenarios, _ = _commands(config, "scenario")
     problems: list[str] = []
     missing: list[str] = []
     for candidate in covered:
-        found, pending = _candidate_problems(candidate, commands)
+        found, pending = _candidate_problems(candidate, commands, scenarios)
         problems += found
         missing += pending
     if problems or (missing and tag is not None):
@@ -252,6 +282,21 @@ def _command_results(config: dict, runner: Runner) -> list[Result]:
         check_command(runner, entry)
         for command_id, entry in entries.items()
         if command_id in TRUSTED_COMMANDS and _pin_problem(command_id, entry.get("run")) is None
+    ]
+
+
+def _scenario_results(config: dict, runner: Runner, tag: Tag) -> list[Result]:
+    """Run the owner scenario of each candidate `tag` covers, when it is configured as trusted. Full mode only:
+    a scenario needs the owner's private record, which the lead's machine holds and CI doesn't."""
+    covered, _, refusal = _covered(config, tag)
+    if refusal is not None:
+        return []
+    entries, _ = _commands(config, "scenario")
+    wanted = [c.owner_scenario for c in covered if c.owner_scenario in entries]
+    return [
+        check_command(runner, entries[scenario])
+        for scenario in dict.fromkeys(wanted)
+        if _pin_problem(scenario, entries[scenario].get("run"), TRUSTED_SCENARIOS) is None
     ]
 
 
@@ -471,7 +516,8 @@ def run_gate(
     tag: str | None = None,
 ) -> list[Result]:
     """Every item, or with `commands_only` the configuration, candidate and command items. Full mode needs a tag,
-    and reads the tag rulesets of the repository release.toml names."""
+    reads the tag rulesets of the repository release.toml names, and runs the owner scenario of each candidate
+    the tag covers."""
     results = [check_commands_configured(config), check_candidate(config, tag)]
     if not commands_only:
         try:
@@ -483,6 +529,7 @@ def run_gate(
             "sign-offs", "Recorded sign-offs", lambda: check_sign_offs(config, release, evidence)
         )
         results += tag_ruleset_results(runner, release_repo())
+        results += _guard("scenarios", "Owner scenarios", lambda: _scenario_results(config, runner, release))
     return results + _command_results(config, runner)
 
 

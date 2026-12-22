@@ -1,0 +1,57 @@
+# yamllint disable rule:line-length
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# Each action is pinned to a full SHA with its version as a comment, which zizmor and Renovate read; those lines
+# exceed 80 columns.
+name: macos
+# The macOS job of design-v8.7 §14 (M1.7, bead bhn-yxm1r.7): the M1 suites and the rc.5 installed-wheel acceptance on
+# a hosted macOS runner. Authoring runs on macOS and Linux (design-v8.7 §1, Hosts), and ci.yml runs every job on
+# ubuntu-latest.
+#
+# It is report-only: keep it out of the `main` ruleset, out of ci.yml's `check` and out of every required list. A
+# hosted macOS start queues longer than an Ubuntu one, and the job builds and installs every wheel, so it would break
+# the pull request's ~3 minute target (docs/testing.md, "Test tiers"). It runs where the heavy tier runs, nightly, on a
+# release-candidate tag and on a dispatch, and on a pull request only when the pull request changes this file. From
+# M2.1 on, CI runs on macOS and Linux (§14), and that bead widens the suites below.
+on:
+  pull_request:
+    paths: [".github/workflows/macos.yml"]
+  push:
+    tags: ["rc/v[0-9]*"]
+  schedule:
+    - cron: "17 3 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: macos-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('{0}-{1}', github.event_name, github.run_id) }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    name: macos (M1 suites, rc.5 wheels)
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci
+      - run: uv sync --all-packages --locked
+      # M1's code: the v8 project open and its store lock, record.read on the v8 layout, and benchhand mcp over stdio.
+      - name: M1 suites
+        run: >-
+          uv run pytest -n auto
+          packages/benchhand-core/tests/project
+          packages/benchhand-core/tests/api/test_project_open.py
+          packages/benchhand-core/tests/storage/test_project_lock.py
+          packages/benchhand-core/tests/record/test_record_read_tool.py
+          packages/benchhand/tests/api/test_server_stdio.py
+          packages/benchhand/tests/server
+      # The M1 gate's candidate from wheels installed into a fresh venv (tests/test_acceptance_rc5.py).
+      - name: rc.5 acceptance from installed wheels
+        run: uv run pytest --timeout=0 -m rc5 -p no:cacheprovider

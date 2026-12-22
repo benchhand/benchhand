@@ -133,8 +133,15 @@ SPEC_014 = importlib.util.find_spec("benchhand_core.middleware.bound") is not No
 SURFACES = ("debug", "stdio") if SPEC_014 else ("debug",)
 
 
+SEED_OVERRIDES: dict[str, Any] = {"record.read": {"path": "design/product.yaml"}}
+"""The seed of a tool whose first schema example names a file the seeded project doesn't hold. ``record.read`` reads
+any file of the project folder (``record/read`` 0.3.0, bead bhn-yxm1r.7), and its examples name v8 files such as
+``benchhand.toml``, while the seeded project is still the prototype's lamp-arm under ``design/``."""
+
+
 def seed_arguments(tool: str) -> Any:
-    return SCHEMAS[tool]["examples"][0]
+    """The tool's valid seed: its override, else its schema's first example."""
+    return SEED_OVERRIDES.get(tool, SCHEMAS[tool]["examples"][0])
 
 
 def invalid_seed(tool: str) -> Any:

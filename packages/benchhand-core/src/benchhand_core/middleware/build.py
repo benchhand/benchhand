@@ -111,13 +111,19 @@ def build_chain(
 ) -> tuple[ToolRegistry, Chain]:
     """The registry in ``folder`` with every factory of the wiring bound to ``inputs``, and its chain over ``slots``
     (the run's argument bounds and audit settings, spec 009 FR-072), which hands each call ``enabled_flags``
-    (``CallFacts.enabled_flags``). Raises what ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
+    (``CallFacts.enabled_flags``). When the run's session binds only a v8 project (``ProjectSession.v8_layout``),
+    the registry holds only the tools that work on the v8 layout (``ToolRegistry.load``'s ``v8_only``). Raises what
+    ``ToolRegistry.load`` raises, such as ``RegistryRefused``."""
     # Imported here, not at the top: the wiring imports tool bodies, which import this package.
     from benchhand_core.tools import wiring  # noqa: PLC0415
 
     bodies = {name: factory(inputs) for name, factory in wiring.BODIES.items()}
     registry = ToolRegistry.load(
-        bodies, defined_flags=defined_flags, enabled_flags=enabled_flags, folder=folder
+        bodies,
+        defined_flags=defined_flags,
+        enabled_flags=enabled_flags,
+        folder=folder,
+        v8_only=inputs.session.v8_layout,
     )
     flagged = dataclasses.replace(slots or ChainSlots(), enabled_flags=frozenset(enabled_flags))
     return registry, registry.chain(flagged)

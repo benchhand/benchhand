@@ -290,6 +290,7 @@ def _limit_facts(limits: ResolvedLimits) -> list[DoctorFact]:
 _FEA_OFF = "The project's profile doesn't enable FEA."
 _FEA_NO_PROFILE = "The project's product.yaml has no profile, so no profile enables FEA."
 _FEA_NO_PROJECT = "No project is open, so no profile enables FEA."
+_FEA_V8 = "The project's files have no FEA setting yet, so no profile enables FEA."
 _SOLVER_MISSING = "The solver provider isn't installed."
 _SOLVER_FIX = "Upgrade benchhand to a version with the solver provider."
 _RECORD_MESSAGES = {
@@ -311,7 +312,8 @@ def _value_free(finding: Finding) -> Finding:
 class FeaSolverCheck:
     """``fea.solver`` (owner ``solver-provider``): passive. It reads ``flow.profile.fea.enabled`` from the
     project's ``product.yaml`` through the record service (FR-025, IR-164). ``skip`` with no project, no profile
-    or FEA off; ``fail`` with the record's finding codes and locations, under the doctor's own messages, when
+    or FEA off, and on a v8 project, one with no ``design/`` folder, whose files hold no FEA setting until the solver
+    beads (design-v8.7 §6; bead bhn-yxm1r.7); ``fail`` with the record's finding codes and locations, under the doctor's own messages, when
     ``product.yaml`` can't be read as its contract; otherwise ``unknown`` until the solver provider lands
     (bhn-he29). The contract's default, FEA on, holds for ``fea.enabled`` inside a profile, not for a product
     with no profile."""
@@ -332,6 +334,8 @@ class FeaSolverCheck:
         identity = {"id": self.id, "title": self.title, "owner": self.owner, "required": self.required}
         if self._root is None:
             return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_NO_PROJECT)]
+        if not (self._root / documents.DESIGN).is_dir():
+            return [DoctorCheck(**identity, status=CheckStatus.skip, reason=_FEA_V8)]
         try:
             data = store.read_bytes(self._root, documents.PRODUCT.path)
             if self._on_read is not None:

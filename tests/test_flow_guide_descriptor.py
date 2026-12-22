@@ -53,6 +53,7 @@ def test_the_registry_holds_flow_guide_as_a_sync_read_tool_of_phase_3_with_no_fl
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": True,
     }
 
 

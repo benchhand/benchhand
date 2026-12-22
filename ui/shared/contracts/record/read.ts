@@ -2,11 +2,11 @@
 // Source: contracts/record/read.tsp
 
 /**
- * Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside design/ is a tool rule: a design/ that is itself a link, or a path that a link leads out of design/, is an error with record.path_outside, and is never read
+ * Provisional: the arguments of record.read (bead bhn-1co8s; spec 014, FR-033; bead bhn-yxm1r.7). The root carries the recordReadTool descriptor, and the payload is RecordReadPayload. That the path, with links followed, stays inside the project folder and out of .git/ and of .benchhand/ other than .benchhand/version/ is a tool rule: a path that breaks it is an error with record.path_outside, and is never read
  */
 export interface RecordReadInput {
   /**
-   * The file to read, such as design/product.yaml
+   * The file to read, such as parts/LMP-0001/part.toml
    */
   path: string;
 }

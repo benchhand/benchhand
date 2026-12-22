@@ -169,6 +169,7 @@ def test_every_registered_command_takes_limit(project: Path) -> None:
     assert [path for path, _ in leaves] == [
         "version",
         "doctor",
+        "mcp",
         "config list",
         "config get",
         "config set",

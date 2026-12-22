@@ -186,7 +186,7 @@ _OWN: Mapping[str, str] = {
     "project.location_ambiguous": "benchhand.toml is missing and more than one of this worktree's location refs names the folder, so which project to recover is unknown, and nothing is written",
     "project.location_invalid": "this worktree's location ref of the project names no location record, or the folder's path can't be recorded as one",
     "project.moved": "this worktree's project lives in another folder, so the one opened is a copy, and nothing is written",
-    "project.not_found": "the folder holds no project, no benchhand.toml with a project id; project.open with init creates one",
+    "project.not_found": "the folder holds no project: it has no benchhand.toml, or one with no [project] id; project.open with init creates one",
     "project.not_opened": "the folder's project isn't opened in this worktree yet",
     "project.old_layout": "the folder holds the prototype's layout, design/ or .benchhand/sealed/, which benchhand no longer opens, so nothing is written",
     "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder, so a write that replaces it is pending",

@@ -785,8 +785,8 @@ def test_main_reads_the_state_directory_from_the_process_environment(
 ) -> None:
     built: list[Edge] = []
 
-    def build(given: Path | None, host: Host, limits: Mapping[str, int]) -> Edge:
-        built.append(edge_module.build_edge(given, host, limits))
+    def build(given: Path | None, host: Host, limits: Mapping[str, int], *, server: bool = False) -> Edge:
+        built.append(edge_module.build_edge(given, host, limits, server=server))
         return built[-1]
 
     monkeypatch.setattr(cli_module, "build_edge", build)

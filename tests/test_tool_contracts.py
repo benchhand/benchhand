@@ -104,7 +104,7 @@ def test_an_admin_descriptor_may_name_its_command_line() -> None:
     # bhn-mol-rk7c.11: tool/descriptor 0.2.0 adds the optional cli_command.
     descriptor = {**_descriptor("admin"), "cli_command": "benchhand <provider> <admin-cmd>"}
 
-    assert _schema("tool/descriptor")["x-version"] == "0.3.0"
+    assert _schema("tool/descriptor")["x-version"] == "0.4.0"
     assert violations(DESCRIPTOR_ID, descriptor) == []
     model = ToolDescriptor.model_validate(descriptor)
     assert model.cli_command == "benchhand <provider> <admin-cmd>"

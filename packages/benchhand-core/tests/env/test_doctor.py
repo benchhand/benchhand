@@ -1087,9 +1087,21 @@ def test_a_malformed_profile_fails_with_its_validation_finding(
 
 
 def test_a_missing_product_fails_with_the_record_finding(tmp_path: Path) -> None:
-    (tmp_path / "project").mkdir()
+    (tmp_path / "project" / "design").mkdir(parents=True)
     check = only(FeaSolverCheck(tmp_path / "project"))
     assert (check.status, facts_of(check)["code"]) == (F, "record.missing")
+
+
+def test_a_v8_project_skips_because_its_files_hold_no_fea_setting(tmp_path: Path) -> None:
+    """A v8 project has no design/ folder and no product.yaml (design-v8.7 §1), so nothing enables FEA yet."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "benchhand.toml").write_text('[project]\ntitle = "Lamp"\n', encoding="utf-8")
+    check = only(FeaSolverCheck(project))
+    assert (check.status, check.reason) == (
+        S,
+        "The project's files have no FEA setting yet, so no profile enables FEA.",
+    )
 
 
 # placeholders

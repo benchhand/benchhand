@@ -222,8 +222,16 @@ def _displaced(examined: _Examined, *, init: bool) -> str | Refused | None:
     return project_id
 
 
-def _not_found(folder: Path) -> Refused:
-    message = "this folder holds no project: no benchhand.toml with a [project] id"
+NO_PROJECT_ID = "benchhand.toml has no [project] id, so this folder isn't a project yet"
+"""``project.not_found`` of a folder whose ``benchhand.toml`` is there but names no project id."""
+NO_PROJECT_FILE = "this folder has no benchhand.toml, so it holds no project"
+"""``project.not_found`` of a folder with no ``benchhand.toml``."""
+
+
+def _not_found(folder: Path, *, settings_present: bool) -> Refused:
+    """``project.not_found``, its text telling a ``benchhand.toml`` with no ``[project] id`` from no file at all,
+    with the ``init`` call that makes the project as its next action."""
+    message = NO_PROJECT_ID if settings_present else NO_PROJECT_FILE
     return Refused(_finding(NOT_FOUND, message, path=CONFIG_FILE), {"folder": str(folder), "init": True})
 
 
@@ -286,7 +294,7 @@ def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:
             return displaced
         if displaced is not None:
             return _pending_recovery(examined, displaced)
-        return None if init else _not_found(examined.folder)
+        return None if init else _not_found(examined.folder, settings_present=examined.settings_present)
     if examined.store is None:
         return None
     # A copy is refused before anything is written, the store lock's file included; _open checks again under the
@@ -439,7 +447,7 @@ def inspect_project(folder: Path) -> Opened | Refused:
         displaced = _displaced(examined, init=False)
         if isinstance(displaced, str):
             return _pending_recovery_unlocked(displaced)
-        return displaced or _not_found(folder)
+        return displaced or _not_found(folder, settings_present=examined.settings_present)
     seen = _Recorded(None, None) if store is None else _recorded(store, examined.project_id)
     if isinstance(seen, Refused):
         return seen

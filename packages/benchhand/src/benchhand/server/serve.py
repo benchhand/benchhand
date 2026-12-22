@@ -1,0 +1,160 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""``serve()``: the MCP server over stdio that ``benchhand mcp`` hands over to (spec 014, FR-001, FR-004, FR-005,
+FR-010 to FR-025; design-v8.7 §14, M1.7; bead bhn-yxm1r.7).
+
+The edge is built once before the server starts, by spec 009's edge builder with a ``ServerSession`` (FR-019,
+FR-025, FR-026), so a registry that doesn't load ends the start before any message is read (FR-004). The server
+then runs the SDK's low-level ``Server`` over ``bounded_stdio_server``:
+
+- **Instructions.** ``initialize`` gives spec 008's bootstrap text, byte for byte (FR-010).
+- **Listing.** ``tools/list`` is ``ToolRegistry.view(mcp)``: each tool's name, title and description from its
+  descriptor, its input and output schemas from its registry entry's bundled schemas, and its annotations from the
+  descriptor's (FR-011, FR-012). Nothing is written here: the descriptors and schemas are generated from
+  ``contracts/`` (ADR-0017).
+- **Calls.** ``tools/call`` passes the chain the name as sent, the ``arguments`` bytes the reader kept, and a call
+  context on surface ``mcp`` whose project root is the session's binding at that moment (FR-015, FR-017, FR-018).
+  An unknown or ``admin`` name reaches the chain like any other, which answers it. The result carries the chain's
+  envelope unchanged, as structured content and as one compact JSON text block, and is a tool error exactly when
+  the status is ``error`` (FR-021 to FR-024). The chain runs on a worker thread; a client's cancel doesn't
+  interrupt it (FR-020).
+- **End.** End of input ends the server with exit status 0 (FR-006).
+
+Not built here, each with its bead: the client's roots and profiles (``bhn-5c5i7``), so the working directory binds
+at start and ``project.open`` reports ``read_only`` false; the binding snapshot, so a later ``project.open`` binds
+the session but keeps the configuration, limits and provider host of the start (``bhn-8c6eo``); the call budgets,
+so calls run one at a time and none waits in a bounded queue (``bhn-l4na2``); the shutdown grace and signals
+(``bhn-q4i2r``); resources and prompts (``bhn-726en``, ``bhn-5xset``); and ``--http`` (``bhn-soroj``).
+
+No module here imports a tool body (FR-014): the server reaches a body only through the edge's registry and chain."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from importlib.metadata import version
+from typing import Any, BinaryIO
+
+import anyio
+import anyio.to_thread
+from benchhand_contracts import Envelope
+from benchhand_core.guide.bootstrap import SERVER_INSTRUCTIONS
+from benchhand_core.middleware import Surface
+from mcp.server.context import ServerRequestContext
+from mcp.server.lowlevel.server import Server
+from mcp.shared.exceptions import MCPError
+from mcp_types import (
+    INTERNAL_ERROR,
+    CallToolRequestParams,
+    CallToolResult,
+    ListToolsResult,
+    PaginatedRequestParams,
+    TextContent,
+    Tool,
+    ToolAnnotations,
+)
+
+from benchhand.cli.edge import APP_NAME, Edge
+from benchhand.cli.output import envelope_wire
+from benchhand.server.stdio import ArgumentsGone, KeptRequest, bounded_stdio_server
+
+__all__ = ["listed_tools", "serve"]
+
+REQUEST_BOUND = "server.max_request_bytes"
+"""The registered limit of one request's bytes, which the stdio reader enforces (FR-038)."""
+NO_ARGUMENTS = "the request holds no arguments bytes, so the call wasn't made"
+
+
+def listed_tools(edge: Edge) -> list[Tool]:
+    """The ``tools/list`` entries: ``ToolRegistry.view(mcp)``, in name order, each from its descriptor and the
+    bundled schemas of its registry entry (FR-011, FR-012)."""
+    tools: list[Tool] = []
+    for name, descriptor in sorted(edge.registry.view(Surface.mcp).items()):
+        schemas = edge.registry.schemas(name)
+        hints = descriptor.annotations
+        tools.append(
+            Tool(
+                name=name,
+                title=descriptor.title,
+                description=descriptor.description,
+                input_schema=schemas.input_schema,
+                output_schema=schemas.output_schema,
+                annotations=ToolAnnotations(
+                    read_only_hint=hints.read_only,
+                    destructive_hint=hints.destructive,
+                    idempotent_hint=hints.idempotent,
+                    open_world_hint=hints.open_world,
+                ),
+            )
+        )
+    return tools
+
+
+def _result(envelope: Envelope) -> CallToolResult:
+    """The tool result of ``envelope``: the envelope as structured content and as one compact JSON text block,
+    a tool error exactly when its status is ``error`` (FR-021 to FR-024)."""
+    wire = envelope_wire(envelope)
+    return CallToolResult(
+        content=[TextContent(type="text", text=json.dumps(wire, separators=(",", ":")))],
+        structured_content=wire,
+        is_error=wire.get("status") == "error",
+    )
+
+
+class _Handlers:
+    """The server's request handlers over one edge. Calls run one at a time on a worker thread."""
+
+    def __init__(self, edge: Edge) -> None:
+        self._edge = edge
+        self._tools = listed_tools(edge)
+        self._one_at_a_time = anyio.CapacityLimiter(1)
+
+    async def list_tools(
+        self, _ctx: ServerRequestContext[Any, Any], _params: PaginatedRequestParams | None
+    ) -> ListToolsResult:
+        return ListToolsResult(tools=[tool.model_copy(deep=True) for tool in self._tools])
+
+    async def call_tool(
+        self, ctx: ServerRequestContext[Any, Any], params: CallToolRequestParams
+    ) -> CallToolResult:
+        kept = ctx.request
+        try:
+            if not isinstance(kept, KeptRequest):
+                raise ArgumentsGone(NO_ARGUMENTS)
+            raw = kept.take_arguments()
+        except ArgumentsGone:
+            raise MCPError(INTERNAL_ERROR, NO_ARGUMENTS) from None
+        envelope = await anyio.to_thread.run_sync(self._call, params.name, raw, limiter=self._one_at_a_time)
+        return _result(envelope)
+
+    def _call(self, name: str, raw: bytes) -> Envelope:
+        """``name`` through the chain on surface ``mcp``, with the session's binding as the call's project root."""
+        binding = self._edge.session.binding()
+        context = replace(
+            self._edge.context(Surface.mcp), project_root=None if binding is None else binding.root
+        )
+        return self._edge.chain.call(name, raw, context)
+
+
+def serve(edge: Edge, *, stdin: BinaryIO | None = None, stdout: anyio.AsyncFile[str] | None = None) -> int:
+    """Serve MCP over ``edge`` until end of input, and give the exit status, 0 (FR-001, FR-006): on descriptors 0
+    and 1, which the transport claims, or on ``stdin`` and ``stdout`` when given. Diagnostics go to stderr, never
+    stdout (FR-005)."""
+    handlers = _Handlers(edge)
+    server = Server(
+        APP_NAME,
+        version=version(APP_NAME),
+        instructions=SERVER_INSTRUCTIONS,
+        on_list_tools=handlers.list_tools,
+        on_call_tool=handlers.call_tool,
+    )
+    bound = edge.limits.values[REQUEST_BOUND].value
+
+    async def run() -> None:
+        async with bounded_stdio_server(bound, stdin=stdin, stdout=stdout) as (read, write):
+            await server.run(read, write, server.create_initialization_options())
+
+    anyio.run(run)
+    return 0

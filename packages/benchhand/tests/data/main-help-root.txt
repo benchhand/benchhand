@@ -14,6 +14,7 @@
 ╭─ Commands ───────────────────────────────────────────────────────────────────╮
 │ version  Print the benchhand version.                                        │
 │ doctor   Check this machine and say how to fix what isn't met.               │
+│ mcp      Serve the benchhand tools over MCP on stdin and stdout.             │
 │ config   Read and write the limits in benchhand.toml.                        │
 │ debug    Call a tool through the chain, as an MCP client would.              │
 │ parts    Read-only parts commands.                                           │

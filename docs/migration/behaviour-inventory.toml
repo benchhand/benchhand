@@ -1734,6 +1734,12 @@ bead = "M5.6"
 reason = "§13: replaced by the M5.6 installed-wheel journey; today it runs migrate and the seal service"
 
 [[module]]
+path = "tests/test_acceptance_rc5.py"
+disposition = "keep"
+bead = "M1.7"
+reason = "new v8 test module: the M1 gate's rc.5 acceptance, benchhand mcp from installed wheels listing the tools and opening a copy of lamp-fdm"
+
+[[module]]
 path = "tests/test_adr_resident_kernels.py"
 disposition = "keep"
 reason = "ADR index text; not touched by v8"
@@ -2039,6 +2045,12 @@ reason = "FreeCAD job contract; parked, kept"
 path = "tests/test_freecad_package.py"
 disposition = "keep"
 reason = "FreeCAD provider package; parked, kept"
+
+[[module]]
+path = "tests/test_gate_m1.py"
+disposition = "keep"
+bead = "M1.7"
+reason = "new v8 test module: the M1 gate's owner scenario, benchhand mcp from installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
 
 [[module]]
 path = "tests/test_hypothesis_cache_licensed.py"
