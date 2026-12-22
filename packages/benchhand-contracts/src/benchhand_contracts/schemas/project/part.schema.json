@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/project/part.schema.json",
   "title": "PartFile",
-  "description": "Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)",
+  "description": "Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
   "x-version": "0.1.0",
   "type": "object",
@@ -54,13 +54,18 @@
       "type": "number",
       "exclusiveMinimum": 0
     },
-    "supplier": {
-      "description": "The supplier of a bought part; it needs mpn",
+    "manufacturer": {
+      "description": "The manufacturer of a bought part, who owns its mpn",
       "type": "string",
       "minLength": 1
     },
     "mpn": {
-      "description": "The supplier's part number",
+      "description": "The manufacturer's part number; it needs manufacturer",
+      "type": "string",
+      "minLength": 1
+    },
+    "supplier": {
+      "description": "The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1",
       "type": "string",
       "minLength": 1
     },
@@ -92,6 +97,11 @@
     "hints": {
       "$ref": "#/$defs/PartHints"
     }
+  },
+  "dependentRequired": {
+    "mpn": [
+      "manufacturer"
+    ]
   },
   "not": {
     "required": [

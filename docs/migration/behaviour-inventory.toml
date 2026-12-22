@@ -1146,7 +1146,7 @@ reason = "recheck/ is dropped after M5 (§13)"
 path = "packages/benchhand-core/tests/record/test_record_bom_commodity.py"
 disposition = "port"
 bead = "M2.7"
-reason = "INV-3: a bought part needs supplier and mpn or an eligible designation (part.sourcing_missing, part.designation_ineligible) under references"
+reason = "INV-3: a bought part needs manufacturer and mpn or an eligible designation (part.sourcing_missing, part.designation_ineligible) under references"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_record_commitments.py"
@@ -2081,6 +2081,11 @@ reason = "kernel contracts; kept, M3.3b and M3.4 extend them"
 path = "tests/test_kernel_package.py"
 disposition = "keep"
 reason = "kernel provider package; kept"
+
+[[module]]
+path = "tests/test_lamp_fixtures.py"
+disposition = "keep"
+reason = "new v8 test module: the lamp-fdm and lamp-cnc-link fixtures load through the M1.4 loaders and agree with the reference lamp on the pinned values"
 
 [[module]]
 path = "tests/test_label_claim_contract.py"

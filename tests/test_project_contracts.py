@@ -246,6 +246,24 @@ def test_a_made_part_names_its_process_and_no_other_part_does(
     assert _refusals("project/part", part) == refusals
 
 
+@pytest.mark.parametrize(
+    ("sourcing", "refusals"),
+    [
+        ({"manufacturer": "SPIROL", "mpn": "CMPL 4 X 8 EK CL8000"}, []),
+        ({"supplier": "Desk Co"}, []),
+        ({"manufacturer": "SPIROL", "mpn": "CMPL 4 X 8 EK CL8000", "supplier": "Desk Co"}, []),
+        ({"supplier": "SPIROL", "mpn": "CMPL 4 X 8 EK CL8000"}, [("", "dependentRequired", None)]),
+    ],
+)
+def test_an_mpn_is_the_manufacturer_s_and_needs_it_while_a_supplier_stands_alone(
+    sourcing: dict[str, str], refusals: list[tuple[str, str, str | None]]
+) -> None:
+    """A manufacturer part number belongs to its manufacturer; the supplier is who sells it and may be unset."""
+    part = _without(_fixture("part-fdm.toml"), "process") | {"supply": "buy"} | sourcing
+
+    assert _refusals("project/part", part) == refusals
+
+
 JOINT = {
     "type": "revolute",
     "parent": "arm_sub/arm",

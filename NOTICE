@@ -25,3 +25,11 @@ Third-party files keep their own licences. The licence texts are in LICENSES/.
       LICENSE.test_suites beside them). xml.xsd there is the W3C XML namespace
       schema, (c) World Wide Web Consortium, under the W3C Document License
       (LICENSES/LicenseRef-W3C-Document-2023.txt). It is shipped unmodified.
+
+  tests/fixtures/lamp-fdm/assets/fonts/base-engraving.ttf
+  tests/fixtures/lamp-cnc-link/assets/fonts/base-engraving.ttf
+      Droid Sans Bold, (c) 2005-2008 The Android Open Source Project,
+      Apache-2.0 (LICENSES/Apache-2.0.txt), from the google-droid-sans-fonts
+      package 20200215, unmodified. The font's name table adds: "Digitized
+      data copyright (c) 2007, Google Corporation." The lamp fixtures'
+      engraving font.

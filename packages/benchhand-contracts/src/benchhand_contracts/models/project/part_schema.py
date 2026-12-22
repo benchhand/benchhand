@@ -62,7 +62,7 @@ class PartHints(ContractModel):
 
 class PartFile(ContractModel):
     """
-    Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
+    Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
     """
 
     model_config = ConfigDict(
@@ -101,13 +101,17 @@ class PartFile(ContractModel):
     """
     The density in g/cm3; omitted, the material's
     """
-    supplier: Annotated[str | None, Field(min_length=1)] = None
+    manufacturer: Annotated[str | None, Field(min_length=1)] = None
     """
-    The supplier of a bought part; it needs mpn
+    The manufacturer of a bought part, who owns its mpn
     """
     mpn: Annotated[str | None, Field(min_length=1)] = None
     """
-    The supplier's part number
+    The manufacturer's part number; it needs manufacturer
+    """
+    supplier: Annotated[str | None, Field(min_length=1)] = None
+    """
+    The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1
     """
     designation: Annotated[str | None, Field(min_length=1)] = None
     """

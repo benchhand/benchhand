@@ -206,3 +206,15 @@ path = "tools/gen/contracts_gen/cel_expr/cel/expr/*.proto"
 precedence = "override"
 SPDX-FileCopyrightText = "2023 Google LLC"
 SPDX-License-Identifier = "Apache-2.0"
+
+# Droid Sans Bold, which the lamp fixtures bind as LMP-0001's engraving font (tests/fixtures/lamp-*/README.md), as the
+# Android Open Source Project published it, unmodified. The second line is the font's own credit, from its name
+# table: "Digitized data copyright © 2007, Google Corporation."
+[[annotations]]
+path = "tests/fixtures/lamp-*/assets/fonts/base-engraving.ttf"
+precedence = "override"
+SPDX-FileCopyrightText = [
+  "2005-2008 The Android Open Source Project",
+  "2007 Google Corporation (digitized data)",
+]
+SPDX-License-Identifier = "Apache-2.0"

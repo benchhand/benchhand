@@ -1,0 +1,366 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The lamp fixtures, ``lamp-fdm`` and ``lamp-cnc-link`` (design-v8.6 §14, M1.5; bead bhn-yxm1r.5).
+
+Both are hand-authored TOML copies of part of the public lamp under ``reference/examples/lamp-arm/``. The tests
+load every file of each through M1.4's loaders, check what the bead's acceptance names (the string parameter and its
+font binding, the made CNC link, the hooks that read ``params``), and pin values that the reference YAML and the new
+TOML must agree on: the reference is read, never copied, so a drift in either is a failure here.
+"""
+
+from __future__ import annotations
+
+import ast
+import csv
+from collections import Counter
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from benchhand_core.project import load
+from benchhand_core.project.assembly import load_assembly
+from benchhand_core.project.settings import load_project_settings
+
+HERE = Path(__file__).resolve().parent
+FIXTURES = HERE / "fixtures"
+REFERENCE = HERE.parent / "reference" / "examples" / "lamp-arm" / "hw"
+LAMPS = ["lamp-fdm", "lamp-cnc-link"]
+PARTS = ["LMP-0001", "LMP-0003", "LMP-0004", "LMP-0008", "LMP-0009", "LMP-0010"]
+NOTES = {"README.md", "MAPPING.md", "spec.md"}
+"""The files that are prose about a fixture, not part of the project's record."""
+
+
+def reference_yaml(relative: str) -> Any:
+    return yaml.safe_load((REFERENCE / relative).read_text(encoding="utf-8"))
+
+
+def reference_part(pn: str) -> dict[str, Any]:
+    return reference_yaml(f"parts/{pn}/part.yaml")
+
+
+def reference_params(pn: str) -> dict[str, Any]:
+    """The ``PARAMS`` literal of the reference model, read without importing it (it needs cadquery)."""
+    tree = ast.parse((REFERENCE / "parts" / pn / "model.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and getattr(node.targets[0], "id", "") == "PARAMS":
+            return ast.literal_eval(node.value)
+    raise AssertionError(f"{pn} has no PARAMS")
+
+
+def fixture_part(lamp: str, pn: str) -> dict[str, Any]:
+    loaded = load.load_part(FIXTURES / lamp, pn)
+    assert loaded.document is not None
+    return loaded.document
+
+
+def document(loaded: load.Loaded[Any]) -> dict[str, Any]:
+    assert loaded.document is not None, loaded.findings
+    return loaded.document
+
+
+@pytest.fixture(scope="module")
+def assembly() -> dict[str, Any]:
+    return document(load_assembly(FIXTURES / "lamp-fdm"))
+
+
+@pytest.mark.parametrize("lamp", LAMPS)
+def test_every_file_of_the_project_loads_and_validates_against_the_generated_models(lamp: str) -> None:
+    root = FIXTURES / lamp
+    loaded: list[load.Loaded[Any]] = [
+        load.load_requirements(root),
+        load.load_materials(root),
+        load.load_interfaces(root),
+        load.load_flow(root),
+        load_assembly(root),
+        load_project_settings(root),
+        *(load.load_part(root, pn) for pn in PARTS),
+    ]
+
+    assert [(each.path, each.findings) for each in loaded if each.findings or each.model is None] == []
+    assert sorted(path.name for path in (root / "parts").iterdir()) == PARTS
+
+
+def test_the_base_engraving_is_a_string_parameter_and_font_path_binds_the_font() -> None:
+    part = fixture_part("lamp-fdm", "LMP-0001")
+    settings = document(load_project_settings(FIXTURES / "lamp-fdm"))
+
+    assert part["parameters"]["engraving"] == "LMP"
+    assert part["inputs"] == {"font_path": "font"}
+    font = FIXTURES / "lamp-fdm" / settings["build"]["inputs"]["font"]
+    assert font.read_bytes()[:4] == b"\x00\x01\x00\x00", "a TrueType file"
+
+
+def test_the_two_fonts_are_the_same_bytes() -> None:
+    paths = [FIXTURES / lamp / "assets" / "fonts" / "base-engraving.ttf" for lamp in LAMPS]
+
+    assert paths[0].read_bytes() == paths[1].read_bytes()
+
+
+def test_lamp_fdm_has_the_upper_link_as_an_existing_part_and_lamp_cnc_link_makes_it_on_the_cnc() -> None:
+    fdm = fixture_part("lamp-fdm", "LMP-0003")
+    cnc = fixture_part("lamp-cnc-link", "LMP-0003")
+    reference = reference_part("LMP-0003")
+
+    assert (fdm["supply"], "process" in fdm, fdm["material"]) == ("existing", False, "aluminium")
+    assert (cnc["supply"], cnc["process"], cnc["material"]) == ("make", "cnc", "aluminium")
+    assert (reference["make_buy"], reference["process"]) == ("make", "cnc")
+
+
+def test_lamp_cnc_link_differs_from_lamp_fdm_in_the_upper_link_s_part_file_alone() -> None:
+    def files(lamp: str) -> dict[str, bytes]:
+        root = FIXTURES / lamp
+        return {
+            str(path.relative_to(root)): path.read_bytes()
+            for path in root.rglob("*")
+            if path.is_file() and path.name not in NOTES
+        }
+
+    fdm, cnc = files("lamp-fdm"), files("lamp-cnc-link")
+
+    assert sorted(fdm) == sorted(cnc)
+    assert [name for name in fdm if fdm[name] != cnc[name]] == ["parts/LMP-0003/part.toml"]
+
+
+@pytest.mark.parametrize("lamp", LAMPS)
+def test_no_model_script_of_the_fixture_reads_params_through_the_prototype_s_defaults(lamp: str) -> None:
+    """``rg -n 'PARAMS' <fixture>/parts/*/model.py`` finds nothing, while the reference lamp base still merges
+    them (:104 and :200), so the two copies are told apart by it (design-v8.6 §2, V7-16)."""
+    found = [
+        f"{path}:{number}"
+        for path in (FIXTURES / lamp / "parts").glob("*/model.py")
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
+        if "PARAMS" in line
+    ]
+    reference = (REFERENCE / "parts" / "LMP-0001" / "model.py").read_text(encoding="utf-8").splitlines()
+
+    assert found == []
+    assert [reference[104 - 1].strip(), reference[200 - 1].strip()] == ["p = {**PARAMS, **params}"] * 2
+
+
+@pytest.mark.parametrize("pn", PARTS)
+def test_a_model_script_differs_from_the_reference_in_its_hooks_defaults_and_flag_alone(pn: str) -> None:
+    """Whatever the fixture's script keeps is the reference's line, and each hook reads ``params`` where the
+    reference merged ``PARAMS`` under it."""
+    kept = (FIXTURES / "lamp-fdm" / "parts" / pn / "model.py").read_text(encoding="utf-8").splitlines()
+    original = (REFERENCE / "parts" / pn / "model.py").read_text(encoding="utf-8").splitlines()
+
+    assert Counter(kept) - Counter(original) == Counter({"    p = params": 2})
+
+
+@pytest.mark.parametrize("pn", PARTS)
+def test_the_toml_parameters_are_the_reference_defaults(pn: str) -> None:
+    """TOML is authoritative, so each model default of the reference is a ``[parameters]`` value, none more."""
+    parameters = fixture_part("lamp-fdm", pn)["parameters"]
+
+    assert parameters == reference_params(pn)
+
+
+@pytest.mark.parametrize("pn", PARTS)
+def test_a_part_keeps_the_reference_s_title_finish_and_mass_target_in_grams(pn: str) -> None:
+    part, reference = fixture_part("lamp-fdm", pn), reference_part(pn)
+
+    assert (part["title"], part["finish"], part["mass_target_g"]) == (
+        reference["title"],
+        reference["finish"],
+        reference["mass_target"],
+    )
+
+
+@pytest.mark.parametrize("pn", PARTS)
+def test_a_part_s_material_is_the_reference_string_and_its_supply_is_make_buy_or_existing(pn: str) -> None:
+    part, reference = fixture_part("lamp-fdm", pn), reference_part(pn)
+    materials = document(load.load_materials(FIXTURES / "lamp-fdm"))
+
+    assert materials[part["material"]]["name"] == reference["material"]
+    expected = "existing" if pn == "LMP-0003" else reference["make_buy"]
+    assert part["supply"] == expected
+
+
+def test_the_fdm_parts_are_the_reference_s_and_print_in_the_pose_it_proposes() -> None:
+    for pn in ["LMP-0001", "LMP-0004"]:
+        part, reference = fixture_part("lamp-fdm", pn), reference_part(pn)
+        route = reference["intent"]["route"][0]
+
+        assert (part["process"], part["hints"]["fdm"]["orientation"]) == ("fdm", "as-modelled")
+        assert (reference["process"], route["orientation"]["rotation"]["quaternion"]) == ("fdm", [1, 0, 0, 0])
+
+
+@pytest.mark.parametrize("lamp", LAMPS)
+@pytest.mark.parametrize("pn", ["LMP-0008", "LMP-0009"])
+def test_a_bushing_keeps_the_reference_s_manufacturer_and_mpn_and_selects_no_supplier(
+    lamp: str, pn: str
+) -> None:
+    """The reference names SPIROL as the manufacturer, with its part number, and selects no supplier."""
+    part, reference = fixture_part(lamp, pn), reference_part(pn)
+    procurement = reference["procurement"]
+
+    assert (part["manufacturer"], part["mpn"], part["designation"]) == (
+        procurement["manufacturer"],
+        procurement["manufacturer_part_number"],
+        procurement["designation"],
+    )
+    assert reference["supplier"] is None
+    assert "supplier" not in part
+
+
+@pytest.mark.parametrize("lamp", LAMPS)
+def test_the_lampholder_insert_stays_unsourced_as_the_reference_has_it(lamp: str) -> None:
+    part, reference = fixture_part(lamp, "LMP-0010"), reference_part("LMP-0010")
+    procurement = reference["procurement"]
+
+    assert {"manufacturer", "mpn", "supplier"}.isdisjoint(part)
+    assert reference["supplier"] is None
+    assert {"manufacturer", "manufacturer_part_number"}.isdisjoint(procurement)
+    assert "no catalogue" in procurement["open"]["manufacturer"]
+    assert part["designation"] == procurement["designation"]
+
+
+def test_the_joints_keep_the_reference_numbers_in_lower_case(assembly: dict[str, Any]) -> None:
+    joints = {each["id"].lower(): each for each in reference_yaml("assembly.yaml")["joints"]}
+    occurrences = assembly["occurrence"]
+
+    assert sorted(assembly["joint"]) == ["j-003", "j-007", "j-008", "j-009"]
+    for name, joint in assembly["joint"].items():
+        old = joints[name]
+        assert occurrences[joint["parent"]]["pn"] == old["parent"]
+        assert occurrences[joint["child"]]["pn"] == old["child"]
+        assert (joint["type"], joint["axis"], joint["origin"], joint["nominal"]) == (
+            old["type"],
+            old["axis"],
+            old["origin"],
+            old["nominal"],
+        )
+        assert joint["range"] == [old["min"], old["max"]]
+
+
+def test_the_head_tilt_is_the_reference_s_revolute_joint_that_the_freecad_document_reads(
+    assembly: dict[str, Any],
+) -> None:
+    """design-v8.6 §22 reads J-003: revolute, range -45 to 45, nominal 0, upper link to head."""
+    joint = assembly["joint"]["j-003"]
+
+    assert (joint["type"], joint["axis"], joint["origin"], joint["range"], joint["nominal"]) == (
+        "revolute",
+        [0, 1, 0],
+        [360, 0, 40],
+        [-45, 45],
+        0,
+    )
+    assert (assembly["occurrence"][joint["parent"]]["pn"], assembly["occurrence"][joint["child"]]["pn"]) == (
+        "LMP-0003",
+        "LMP-0004",
+    )
+
+
+def reference_placements() -> Counter[tuple[str, str]]:
+    """Each (PN, subassembly) of the reference with its count: one for each ``parts`` entry, and one for each
+    named occurrence (``@ring-base``) the subassembly lists."""
+    document = reference_yaml("assembly.yaml")
+    named = {each["id"]: each["PN"] for each in document["occurrences"]}
+    counts: Counter[tuple[str, str]] = Counter()
+    for sub in document["subassemblies"]:
+        counts.update((pn, sub["id"]) for pn in sub["parts"])
+        counts.update((named[name.removeprefix("@")], sub["id"]) for name in sub.get("occurrences", []))
+    return counts
+
+
+def reference_bom() -> Counter[str]:
+    with (REFERENCE / "bom.csv").open(encoding="utf-8", newline="") as handle:
+        return Counter({row["PN"]: int(row["qty"]) for row in csv.DictReader(handle)})
+
+
+def test_the_reference_placements_add_up_to_its_bom_quantities() -> None:
+    """Guards the count the fixture is held to: the reference's subassemblies place each PN its BOM qty times."""
+    by_pn: Counter[str] = Counter()
+    for (pn, _), count in reference_placements().items():
+        by_pn[pn] += count
+
+    assert by_pn == reference_bom()
+
+
+@pytest.mark.parametrize("lamp", LAMPS)
+def test_each_kept_part_is_placed_as_often_and_in_the_subassembly_the_reference_places_it(lamp: str) -> None:
+    root = FIXTURES / lamp
+    assembly = document(load_assembly(root))
+    kept = {path.name for path in (root / "parts").iterdir()}
+    placed = Counter((each["pn"], each["parent"]) for each in assembly["occurrence"].values())
+    expected = Counter({key: count for key, count in reference_placements().items() if key[0] in kept})
+
+    assert "kit" not in assembly, "a kit's qty would add to the counts"
+    assert placed == expected
+    assert Counter(pn for pn, _ in placed.elements()) == Counter(
+        {pn: qty for pn, qty in reference_bom().items() if pn in kept}
+    )
+
+
+def test_every_part_sits_at_the_zero_pose(assembly: dict[str, Any]) -> None:
+    assert all("at" not in each and "rot" not in each for each in assembly["occurrence"].values())
+
+
+def test_the_existing_upper_link_is_an_end_of_an_interface_whose_other_end_is_not_existing(
+    assembly: dict[str, Any],
+) -> None:
+    """design-v8.6 §2, INV-4: the existing part needs an interface to a part that isn't existing."""
+    interfaces = document(load.load_interfaces(FIXTURES / "lamp-fdm"))
+    occurrences = assembly["occurrence"]
+    supply = {pn: fixture_part("lamp-fdm", pn)["supply"] for pn in PARTS}
+
+    def part(end: dict[str, Any]) -> str:
+        return occurrences[end["occ"]]["pn"]
+
+    others = [
+        supply[part(each["b"] if part(each["a"]) == "LMP-0003" else each["a"])]
+        for each in interfaces.values()
+        if "LMP-0003" in (part(each["a"]), part(each["b"]))
+    ]
+
+    assert others == ["make"]
+
+
+def test_the_heat_set_interfaces_keep_the_reference_s_ids_and_part_pairs(assembly: dict[str, Any]) -> None:
+    interfaces = document(load.load_interfaces(FIXTURES / "lamp-fdm"))
+    reference = {each["id"]: each for each in reference_yaml("interfaces.yaml")["interfaces"]}
+    pairs = {
+        name: tuple(sorted(assembly["occurrence"][interfaces[name][end]["occ"]]["pn"] for end in "ab"))
+        for name in ["IF-001", "IF-003", "IF-005"]
+    }
+
+    for name, pair in pairs.items():
+        assert pair == tuple(sorted(reference[name]["limits"]["heat_set"][0]["pair"]))
+    assert interfaces["IF-001"]["a"]["feature"] == reference["IF-001"]["limits"]["heat_set"][0]["feature"]
+
+
+def test_the_clevis_clearance_is_the_reference_s_slot_less_the_knuckle_per_side() -> None:
+    interfaces = document(load.load_interfaces(FIXTURES / "lamp-fdm"))
+    slot = reference_params("LMP-0003")["slot_w"]
+    knuckle = reference_params("LMP-0004")["knuckle_t"]
+
+    assert interfaces["IF-006"]["clearance_mm"] == pytest.approx((slot - knuckle) / 2)
+
+
+def test_the_requirements_are_the_reference_s_with_could_read_as_may() -> None:
+    requirements = document(load.load_requirements(FIXTURES / "lamp-fdm"))
+    reference = reference_yaml("requirements.yaml")["requirements"]
+    priority = {"could": "may"}
+
+    assert sorted(requirements) == [each["id"] for each in reference]
+    for each in reference:
+        new = requirements[each["id"]]
+        assert (new["text"], new["rationale"], new["criteria"]) == (
+            each["text"],
+            each["rationale"],
+            each["verification"]["criteria"],
+        )
+        assert new["priority"] == priority.get(each["priority"], each["priority"])
+
+
+def test_the_h2d_is_the_machine_the_reference_prints_on() -> None:
+    settings = document(load_project_settings(FIXTURES / "lamp-fdm"))
+    profiles = reference_yaml("manufacturing/capabilities.yaml")["profiles"]
+    product = reference_yaml("product.yaml")
+
+    assert settings["machines"] == {"fdm": profiles[0]["id"]} == {"fdm": "h2d"}
+    assert settings["project"]["units"] == product["units"] == "mm"
