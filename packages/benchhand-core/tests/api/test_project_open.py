@@ -213,9 +213,8 @@ def test_a_copy_is_an_error_with_project_moved_and_the_session_stays_unbound(
     root = repository(tmp_path / "repo")
     original = lamp(root / "lamp")
     first = ServerSession()
-    assert (
-        _call(chain_for(first), "project.open", {"folder": str(original), "init": True}).status.value == "ok"
-    )
+    arguments = {"folder": str(original), "init": True, "adopt_repository": True}
+    assert _call(chain_for(first), "project.open", arguments).status.value == "ok"
     copy = root / "copy"
     copy.mkdir()
     (copy / "benchhand.toml").write_bytes((original / "benchhand.toml").read_bytes())
@@ -289,7 +288,7 @@ def _copy(tmp_path: Path) -> Path:
     """A copy of a project opened in the same worktree."""
     root = repository(tmp_path / "repo")
     original = lamp(root / "lamp")
-    assert isinstance(open_project(original, init=True), Opened)
+    assert isinstance(open_project(original, init=True, adopt_repository=True), Opened)
     copy = root / "copy"
     copy.mkdir()
     (copy / "benchhand.toml").write_bytes((original / "benchhand.toml").read_bytes())
@@ -328,7 +327,8 @@ def test_the_guide_of_an_open_project_gives_its_stage_and_names_the_next_action(
     session = ServerSession()
     chain = chain_for(session)
     folder = lamp(repository(tmp_path / "repo") / "lamp")
-    assert _call(chain, "project.open", {"folder": str(folder), "init": True}).status.value == "ok"
+    arguments = {"folder": str(folder), "init": True, "adopt_repository": True}
+    assert _call(chain, "project.open", arguments).status.value == "ok"
 
     guided = _sent(_call(chain, "flow.guide", {}))
 
@@ -419,3 +419,63 @@ def test_the_guide_of_the_run_s_own_project_that_doesn_t_open_writes_nothing_int
     assert guided["payload"]["fragment"] == "guides/open-project.md"
     assert snapshot(tmp_path) == before
     assert [entry["tool"] for entry in _audit_lines(state)[entries:]] == ["flow.guide"]
+
+
+def test_a_first_open_below_the_repository_s_root_asks_the_user_and_the_confirmed_call_binds(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
+) -> None:
+    """Design-v8.7 §1: the refusal names the root, and adopting the repository is the user's call."""
+    session = ServerSession()
+    chain = chain_for(session)
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp")
+    before = snapshot(tmp_path)
+
+    asked = _sent(_call(chain, "project.open", {"folder": str(folder), "init": True}))
+
+    assert asked["status"] == "refused"
+    assert [(finding["code"], finding["host_path"]) for finding in asked["findings"]] == [
+        ("git.enclosing_repo", str(root))
+    ]
+    confirm = {"folder": str(folder), "adopt_repository": True, "init": True}
+    assert [(action["arguments"], action["needs_user"]) for action in asked["next_actions"]] == [
+        (confirm, True)
+    ]
+    assert session.bound is None
+    assert snapshot(tmp_path) == before
+
+    adopted = _sent(_call(chain, "project.open", confirm))
+
+    assert adopted["status"] == "ok"
+    assert session.bound == ProjectBinding(folder.resolve(), "project_open")
+
+
+def test_the_guide_of_a_bound_folder_below_an_unadopted_root_names_the_confirming_call(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
+) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp").resolve()
+    (folder / "benchhand.toml").write_text('[project]\nid = "01KDFZ8Q3M6V0R5T2N7XWJ4C9B"\n', encoding="utf-8")
+    session = OneShotSession(ProjectBinding(folder, "root"))
+
+    guided = _sent(_call(chain_for(session), "flow.guide", {}, project_root=folder))
+
+    assert [(action["arguments"], action["needs_user"]) for action in guided["next_actions"]] == [
+        ({"adopt_repository": True}, True)
+    ]
+
+
+def test_a_refused_open_of_a_folder_holding_the_user_state_folder_writes_nothing_into_it(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refused open's audit entry goes to the user state folder, never into the refused folder; when that
+    folder holds the user state folder, as a refused open of the home folder does, the entry is dropped with
+    chain.audit.not_written instead."""
+    folder = _prototype(tmp_path).resolve()
+    monkeypatch.setenv("XDG_STATE_HOME", str(folder / ".local" / "state"))
+    before = snapshot(tmp_path)
+
+    result = _sent(_call(chain_for(ServerSession()), "project.open", {"folder": str(folder)}))
+
+    assert [finding["code"] for finding in result["findings"]][0] == "project.old_layout"
+    assert snapshot(tmp_path) == before

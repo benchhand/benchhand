@@ -21,16 +21,18 @@ opens of one folder that start before it has an id or a repository settle on one
    makes one and anything else is ``project.not_found``. A project this worktree records in another folder is
    ``project.moved``, naming both, before any write.
 3. **The repository.** With no repository holding the folder, Open creates one with an unborn ``main`` and sets
-   ``[git] branch = "always"``.
+   ``[git] branch = "always"``. A repository whose root lies above the folder is adopted only once the user says
+   so (design-v8.7 §1; ADR-0032, decision 5): the first open of the folder in a worktree without
+   ``adopt_repository`` is ``git.enclosing_repo``, naming the root, before any write. The answer is worktree state,
+   recorded by the open it lets through: ``<W>/location``, which that open creates, so a later open in the same
+   worktree goes on without asking, and another worktree or clone asks once for itself.
 4. **Under the store lock** (:func:`~benchhand_core.storage.lock.hold_store_lock`): the worktree id, written on the
    first open, then ``<W>/location``, checked again for ``project.moved``. Only then does ``init`` write
    ``benchhand.toml``, and the first open create the location.
 
 :func:`inspect_project` runs the same checks and writes nothing, for a reader such as ``flow.guide``.
 
-STUB(M2.2b): the ``benchhand.toml`` edits use ``write_new`` and ``write_atomic`` until M2.2b's one-path write.
-Not built yet: when the repository's root lies above the folder, the design asks the user once; this open adopts
-the enclosing repository without asking until that ask-once step lands."""
+STUB(M2.2b): the ``benchhand.toml`` edits use ``write_new`` and ``write_atomic`` until M2.2b's one-path write."""
 
 from __future__ import annotations
 
@@ -57,6 +59,7 @@ from benchhand_core.storage.lock import (
 )
 
 __all__ = [
+    "ENCLOSING_REPO",
     "FOLDER_MISSING",
     "LOCATION_AMBIGUOUS",
     "MOVED",
@@ -79,6 +82,7 @@ NOT_OPENED = "project.not_opened"
 FOLDER_MISSING = "project.folder_missing"
 LOCATION_AMBIGUOUS = "project.location_ambiguous"
 SPARSE_CHECKOUT = "git.sparse_checkout"
+ENCLOSING_REPO = "git.enclosing_repo"
 
 OLD_LAYOUT_MARKERS = ("design", ".benchhand/sealed")
 """The prototype's layout: its record tree and its sealed store (``docs/adr/0032-git-store-and-project-format.md``)."""
@@ -227,44 +231,97 @@ def _resolved(folder: Path) -> Path:
     return Path(os.path.realpath(folder))
 
 
-def open_project(folder: Path, *, init: bool = False) -> Opened | Refused:
+def open_project(folder: Path, *, init: bool = False, adopt_repository: bool = False) -> Opened | Refused:
     """Open the project in ``folder``, an absolute path, and with ``init`` create it when the folder holds none.
-    A refusal writes nothing.
+    ``adopt_repository`` is the user's confirmation that a repository whose root lies above the folder holds the
+    project. A refusal writes nothing.
 
     Every open of one folder runs under the folder lock (:func:`~benchhand_core.storage.lock.hold_folder_lock`),
     from reading ``benchhand.toml`` to publishing the location, so two first inits agree on one id: the second
-    reads the id the first wrote and opens it."""
+    reads the id the first wrote and opens it. Two location refs that name the folder are refused before that lock
+    too, so the refusal never waits on another open."""
     folder = _resolved(folder)
     if not folder.is_dir():
         return Refused(_finding(FOLDER_MISSING, "the project folder doesn't exist or isn't a folder"))
+    if (ambiguous := _ambiguous(folder)) is not None:
+        return ambiguous
     try:
         with hold_folder_lock(folder):
-            return _open_examined(folder, init=init)
+            return _open_examined(folder, init=init, adopt_repository=adopt_repository)
     except StorageBusyError as busy:
         return Refused(busy.finding())
 
 
-def _open_examined(folder: Path, *, init: bool) -> Opened | Refused:
+def _ambiguous(folder: Path) -> Refused | None:
+    """``project.location_ambiguous``, read before the folder lock: the refs come from earlier opens, so no open
+    running now makes it. Anything else the read finds is left to the checks under the lock, which a first open
+    running now can change."""
+    examined = _examine(folder)
+    if isinstance(examined, Refused) or examined.project_id is not None:
+        return None
+    displaced = _displaced(examined, init=False)
+    if isinstance(displaced, Refused) and displaced.finding.code == LOCATION_AMBIGUOUS:
+        return displaced
+    return None
+
+
+def _open_examined(folder: Path, *, init: bool, adopt_repository: bool) -> Opened | Refused:
     examined = _examine(folder)
     if isinstance(examined, Refused):
         return examined
+    location = _checked(examined, init=init)
+    if isinstance(location, Refused):
+        return location
+    if location is None and not adopt_repository and (asked := _enclosing(examined, init=init)) is not None:
+        return asked
+    return _open(examined, init=init)
+
+
+def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:
+    """The folder this worktree's location ref of the project records, None when there is none yet, or the
+    refusal that comes before any write: a pending recovery, no project, or a copy."""
     if examined.project_id is None:
         displaced = _displaced(examined, init=init)
         if isinstance(displaced, Refused):
             return displaced
         if displaced is not None:
             return _pending_recovery(examined, displaced)
-        if not init:
-            return _not_found(folder)
-    elif examined.store is not None:
-        # A copy is refused before anything is written, the store lock's file included; _open checks again
-        # under the lock.
-        seen = _recorded(examined.store, examined.project_id)
-        if isinstance(seen, Refused):
-            return seen
-        if seen.location is not None and seen.location != examined.project_path:
-            return _moved(examined.store, seen.location, folder)
-    return _open(examined, init=init)
+        return None if init else _not_found(examined.folder)
+    if examined.store is None:
+        return None
+    # A copy is refused before anything is written, the store lock's file included; _open checks again under the
+    # lock.
+    seen = _recorded(examined.store, examined.project_id)
+    if isinstance(seen, Refused):
+        return seen
+    if seen.location is not None and seen.location != examined.project_path:
+        return _moved(examined.store, seen.location, examined.folder)
+    return seen.location
+
+
+def _enclosing(examined: _Examined, *, init: bool) -> Refused | None:
+    """``git.enclosing_repo`` when the repository that holds the folder has its root above it, with the call that
+    confirms it as the next one (design-v8.7 §1; ADR-0032, decision 5); None for a folder at the root, or with no
+    repository yet."""
+    store = examined.store
+    if store is None or examined.project_path == ROOT_PATH:
+        return None
+    message = (
+        f"the git repository that holds this folder has its root at {store.workdir}, above this folder; benchhand "
+        "keeps the project's history in it, so confirm that this repository is the one to use: open the folder "
+        "again with adopt_repository"
+    )
+    finding = Finding(
+        code=ENCLOSING_REPO,
+        severity=Severity.error,
+        message=message,
+        host_path=str(store.workdir),
+        subject="repository",
+    )
+    arguments: dict[str, Any] = {"folder": str(examined.folder), "adopt_repository": True}
+    if init:
+        arguments["init"] = True
+    return Refused(finding, arguments)
 
 
 @dataclass(frozen=True)
@@ -387,6 +444,8 @@ def inspect_project(folder: Path) -> Opened | Refused:
     if isinstance(seen, Refused):
         return seen
     if store is None or seen.worktree_id is None or seen.location is None:
+        if store is not None and (asked := _enclosing(examined, init=False)) is not None:
+            return asked
         message = "this folder's project isn't opened in this worktree yet"
         return Refused(_finding(NOT_OPENED, message), {"folder": str(folder)})
     if seen.location != examined.project_path:

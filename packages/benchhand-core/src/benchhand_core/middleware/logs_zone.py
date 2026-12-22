@@ -28,10 +28,16 @@ STATE_LOGS = Path("logs")  # FR-045: fixed at <state>/logs/audit/, independent o
 """The logs zone of a call with no project, relative to the user state directory (FR-045)."""
 
 
+class InsideRefusedError(OSError):
+    """The call's logs zone lies at or below the folder it refused to open, so nothing is written there."""
+
+
 def make_dirs(context: CallContext, *private: str, refused: Path | None = None) -> Path:
     """The call's logs zone, or the folder ``private`` names inside it, made when missing. Raises ``OSError`` when a
     folder can't be made. A project root at or below ``refused``, a folder the call refused to open as a project
-    (``CallState.refused_folder``), gets nothing: the zone is then the user state directory's."""
+    (``CallState.refused_folder``), gets nothing: the zone is then the user state directory's. When that directory
+    lies at or below ``refused`` too, such as a refused open of the home folder, nothing is made and
+    :class:`InsideRefusedError` is raised, so a refused open writes nothing into its folder."""
     root = context.project_root
     if root is not None and refused is not None and root.resolve().is_relative_to(refused):
         root = None
@@ -41,6 +47,8 @@ def make_dirs(context: CallContext, *private: str, refused: Path | None = None) 
         # STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into CallContext.state_dir;
         # until it does, a no-project MCP call writes under the platform user state folder.
         folder = user_folders(context.state_dir).state / STATE_LOGS
+        if refused is not None and folder.resolve().is_relative_to(refused):
+            raise InsideRefusedError
     folder = folder.joinpath(*private)
     make_dirs_synced(folder)
     return folder

@@ -22,7 +22,7 @@ import pytest
 from benchhand_core.project import open as opening
 from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.store import new_ulid
-from benchhand_core.storage.lock import hold_store_lock
+from benchhand_core.storage.lock import hold_folder_lock, hold_store_lock
 from git_support import git, lamp, plain_git, refs, repository, snapshot
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
@@ -129,7 +129,7 @@ def test_init_in_a_subfolder_of_a_repository_records_the_subfolder_and_leaves_th
     folder = lamp(root / "hw" / "lamp")
     tip = git(root, "rev-parse", "main")
 
-    opened = _opened(open_project(folder, init=True))
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
 
     assert (opened.created_repo, opened.project_path) == (False, "hw/lamp")
     assert "git" not in _settings(folder)  # the user's repository keeps [git] branch's default
@@ -144,13 +144,13 @@ def test_a_linked_worktree_keeps_its_id_in_its_own_git_dir_and_its_location_in_t
     """E13: <W>/location is <P>/wt/<wtid>/location in the common dir, never a refs/worktree/ ref, so the main
     worktree lists it."""
     main = repository(tmp_path / "main")
-    project = _opened(open_project(lamp(main / "hw" / "lamp"), init=True))
+    project = _opened(open_project(lamp(main / "hw" / "lamp"), init=True, adopt_repository=True))
     git(main, "add", "-A")
     git(main, "commit", "-q", "-m", "lamp")
     git(main, "worktree", "add", "-q", "-b", "side", str(tmp_path / "side"))
     linked = tmp_path / "side" / "hw" / "lamp"
 
-    opened = _opened(open_project(linked))
+    opened = _opened(open_project(linked, adopt_repository=True))
 
     id_file = main / ".git" / "worktrees" / "side" / "benchhand" / "worktree-id"
     assert id_file.read_text() == f"{opened.worktree_id}\n"
@@ -197,7 +197,7 @@ def test_a_copy_opened_in_the_same_worktree_is_moved_naming_both_folders_and_wri
 ) -> None:
     root = repository(tmp_path / "repo")
     original = lamp(root / "lamp")
-    opened = _opened(open_project(original, init=True))
+    opened = _opened(open_project(original, init=True, adopt_repository=True))
     copy = root / "lamp-copy"
     shutil.copytree(original, copy)
     _lock_file(root, opened.project_id).unlink()  # the check comes before the lock, which would create it
@@ -218,7 +218,7 @@ def _displaced(tmp_path: Path) -> tuple[Path, Opened]:
     leaves it before its install. Its store lock's file is removed, so a refusal that created it would show."""
     root = repository(tmp_path / "repo")
     folder = lamp(root / "lamp")
-    opened = _opened(open_project(folder, init=True))
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
     (folder / "benchhand.toml").rename(tmp_path / "benchhand.toml.aside")
     _lock_file(root, opened.project_id).unlink()
     return folder, opened
@@ -316,13 +316,13 @@ def _branch_switched(tmp_path: Path) -> tuple[Path, Opened, Opened]:
     too: this worktree then has two location refs that name hw/lamp."""
     root = repository(tmp_path / "repo")
     folder = lamp(root / "hw" / "lamp")
-    first = _opened(open_project(folder, init=True))
+    first = _opened(open_project(folder, init=True, adopt_repository=True))
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "lamp A")
     git(root, "switch", "-q", "-c", "other")
     (folder / "benchhand.toml").write_text(f'[project]\nid = "{new_ulid()}"\n', encoding="utf-8")
     git(root, "commit", "-q", "-am", "lamp B")
-    second = _opened(open_project(folder))
+    second = _opened(open_project(folder, adopt_repository=True))
     return folder, first, second
 
 
@@ -360,7 +360,7 @@ def _settled(folder: Path, init: bool) -> list[Opened | Refused | BaseException]
     def run() -> None:
         barrier.wait()
         try:
-            results.append(open_project(folder, init=init))
+            results.append(open_project(folder, init=init, adopt_repository=True))
         except BaseException as failed:  # noqa: BLE001 - a thread's failure is the test's evidence
             results.append(failed)
 
@@ -406,7 +406,7 @@ def test_a_folder_path_with_a_colon_is_recorded_as_the_host_names_it(tmp_path: P
     root = repository(tmp_path / "repo")
     folder = lamp(root / "hw" / "lamp:rev-b")
 
-    opened = _opened(open_project(folder, init=True))
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
 
     assert opened.project_path == "hw/lamp:rev-b"
     assert _location(root, opened.project_id, opened.worktree_id) == {"project_path": "hw/lamp:rev-b"}
@@ -452,7 +452,7 @@ def test_a_folder_whose_source_sparse_checkout_hides_is_refused_and_nothing_is_w
 def test_a_sparse_checkout_that_hides_only_other_folders_opens_the_project(tmp_path: Path) -> None:
     folder = _sparse(tmp_path, "/*", "!/docs/")
 
-    opened = _opened(open_project(folder, init=True))
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
 
     assert opened.project_path == "hw/lamp"
 
@@ -464,7 +464,7 @@ def test_inspect_reports_an_opened_project_and_writes_nothing(tmp_path: Path) ->
     root = repository(tmp_path / "repo")
     folder = lamp(root / "lamp")
     assert isinstance(_refused(inspect_project(folder), "project.not_found"), Refused)
-    opened = _opened(open_project(folder, init=True))
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
     before = snapshot(tmp_path)
 
     seen = _opened(inspect_project(folder))
@@ -478,8 +478,7 @@ def test_inspect_reports_an_opened_project_and_writes_nothing(tmp_path: Path) ->
 
 
 def test_inspect_of_a_project_not_yet_opened_in_this_worktree_names_the_open_call(tmp_path: Path) -> None:
-    root = repository(tmp_path / "repo")
-    folder = lamp(root / "lamp")
+    folder = repository(lamp(tmp_path / "lamp"))
     (folder / "benchhand.toml").write_text(f'[project]\nid = "{new_ulid()}"\n')
     before = snapshot(tmp_path)
 
@@ -487,3 +486,123 @@ def test_inspect_of_a_project_not_yet_opened_in_this_worktree_names_the_open_cal
 
     assert refused.next_arguments == {"folder": str(folder)}
     assert snapshot(tmp_path) == before
+
+
+# --- a repository whose root lies above the folder: asked once (design-v8.7 §1; ADR-0032, decision 5) -----------
+
+
+@pytest.mark.parametrize("with_id", [False, True], ids=["init", "project"])
+def test_a_first_open_below_the_repository_s_root_names_the_root_and_writes_nothing(
+    tmp_path: Path, with_id: bool
+) -> None:
+    """Without the user's confirmation, neither an init nor an open of a folder that holds a project adopts the
+    repository: the finding names its root, the next call confirms it, and no file or ref is written."""
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp")
+    if with_id:
+        (folder / "benchhand.toml").write_text(f'[project]\nid = "{new_ulid()}"\n', encoding="utf-8")
+    before, refs_before = snapshot(tmp_path), refs(root)
+
+    refused = _refused(open_project(folder, init=not with_id), "git.enclosing_repo")
+
+    assert refused.finding.host_path == str(root)
+    assert str(root) in refused.finding.message
+    expected = {"folder": str(folder), "adopt_repository": True}
+    assert refused.next_arguments == (expected if with_id else {**expected, "init": True})
+    assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
+
+
+def test_an_open_with_the_confirmation_adopts_the_repository_above_the_folder(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp")
+
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
+
+    assert (opened.created_repo, opened.initialised, opened.project_path) == (False, True, "hw/lamp")
+    assert not (folder / ".git").exists()
+    assert _location(root, opened.project_id, opened.worktree_id) == {"project_path": "hw/lamp"}
+
+
+def test_the_answer_is_this_worktree_s_location_so_a_later_open_doesn_t_ask_again(tmp_path: Path) -> None:
+    """The location ref the confirmed open records is the answer: a later open and inspect in this worktree go on
+    without it, and another worktree of the repository asks once for itself."""
+    main = repository(tmp_path / "main")
+    folder = lamp(main / "hw" / "lamp")
+    first = _opened(open_project(folder, init=True, adopt_repository=True))
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "lamp")
+    before = snapshot(tmp_path)
+
+    again = _opened(open_project(folder))
+    seen = _opened(inspect_project(folder))
+
+    assert (again.project_id, again.worktree_id) == (first.project_id, first.worktree_id)
+    assert seen.project_id == first.project_id
+    assert snapshot(tmp_path) == before
+    git(main, "worktree", "add", "-q", "-b", "side", str(tmp_path / "side"))
+    linked = tmp_path / "side" / "hw" / "lamp"
+    _refused(open_project(linked), "git.enclosing_repo")
+
+
+def test_inspect_of_a_folder_below_the_root_not_yet_adopted_names_the_confirming_call(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    (folder / "benchhand.toml").write_text(f'[project]\nid = "{new_ulid()}"\n', encoding="utf-8")
+    before = snapshot(tmp_path)
+
+    refused = _refused(inspect_project(folder), "git.enclosing_repo")
+
+    assert refused.next_arguments == {"folder": str(folder), "adopt_repository": True}
+    assert snapshot(tmp_path) == before
+
+
+# --- review notes on M1.6 (bead bhn-fiqn8) -----------------------------------------------------------------------
+
+
+def test_two_location_refs_naming_the_folder_are_refused_without_waiting_for_the_folder_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ambiguity comes from earlier opens, so it is refused before the folder lock: with another holder of that
+    lock, the open still gives project.location_ambiguous, not storage.busy."""
+    folder, first, second = _branch_switched(tmp_path)
+    (folder / "benchhand.toml").rename(tmp_path / "benchhand.toml.aside")
+    monkeypatch.setattr("benchhand_core.storage.lock.LOCK_WAIT_SECONDS", 0.05)
+
+    with hold_folder_lock(folder):
+        refused = _refused(open_project(folder), "project.location_ambiguous")
+
+    assert first.project_id in refused.finding.message and second.project_id in refused.finding.message
+
+
+def test_a_location_blob_the_store_location_schema_refuses_is_location_invalid_on_read(
+    tmp_path: Path,
+) -> None:
+    """The generated model drops the schema's ban on a .. segment, so the read checks the blob against the JSON
+    Schema: a ref naming ../lamp is project.location_invalid, not a folder elsewhere (project.moved)."""
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
+    blob = tmp_path / "location.json"
+    blob.write_text('{"project_path":"../lamp"}', encoding="utf-8")
+    ref = f"refs/benchhand/{opened.project_id}/wt/{opened.worktree_id}/location"
+    git(root, "update-ref", ref, git(root, "hash-object", "-w", str(blob)))
+    before, refs_before = snapshot(tmp_path), refs(root)
+
+    refused = _refused(open_project(folder), "project.location_invalid")
+
+    assert ref in refused.finding.message
+    assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
+
+
+def test_a_tracked_file_deleted_in_a_sparse_checkout_isn_t_taken_for_a_hidden_one(tmp_path: Path) -> None:
+    """Sparse checkout marks what it keeps out with the index's skip-worktree bit; a file the user deleted has
+    none, so the open goes on."""
+    folder = _sparse(tmp_path, "/*", "!/docs/")
+    deleted = next(
+        path for path in sorted(folder.rglob("*")) if path.is_file() and path.name != "benchhand.toml"
+    )
+    deleted.unlink()
+
+    opened = _opened(open_project(folder, init=True, adopt_repository=True))
+
+    assert opened.project_path == "hw/lamp"

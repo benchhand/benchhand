@@ -14,7 +14,7 @@ namespace Server.ProjectOpen;
 const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
   name: "project.open",
   title: "Open a project",
-  description: "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, or reports that none is bound. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only.",
+  description: "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, or reports that none is bound. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml. When the repository's root lies above the folder, the first open in a worktree asks the user once: it refuses with a finding that names the root until a call with `adopt_repository` true confirms that repository, and the location it then records is the answer. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only.",
   access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
@@ -30,7 +30,7 @@ const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
 /** Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload */
 @summary("project.open arguments, provisional")
 @id("https://benchhand.dev/contracts/server/project-open.schema.json")
-@extension("x-version", "0.3.0")
+@extension("x-version", "0.4.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ProjectOpenTool)
 @extension("x-tool-payload", ProjectOpenPayload)
@@ -40,6 +40,9 @@ model ProjectOpenInput {
 
   /** Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout */
   `init`?: boolean;
+
+  /** The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing */
+  adopt_repository?: boolean;
 }
 
 /** The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
@@ -76,6 +79,10 @@ scalar project_folder extends string;
 @@example(ProjectOpenInput, #{});
 @@example(ProjectOpenInput, #{ folder: "/home/dev/lamp" });
 @@example(ProjectOpenInput, #{ folder: "/home/dev/lamp", `init`: true });
+@@example(
+  ProjectOpenInput,
+  #{ folder: "/home/dev/repo/hw/lamp", `init`: true, adopt_repository: true }
+);
 @@example(ProjectOpenPayload, #{ read_only: false });
 @@example(
   ProjectOpenPayload,

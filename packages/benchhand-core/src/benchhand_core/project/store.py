@@ -15,9 +15,13 @@ folder, the worktree id and the location ref.
 - **The location ref.** ``<W>/location`` = ``refs/benchhand/<project-id>/wt/<wtid>/location``, in git's common dir
   and never under ``refs/worktree/``, so every worktree's ``git gc`` sees it as a root [E13]. It names a blob, the
   ``store/location`` contract's ``WorktreeLocation``: the project folder's path relative to the worktree root.
-  It is created once, create-only; this module never moves it.
+  It is created once, create-only; this module never moves it. A blob is checked against the contract's JSON
+  Schema both ways, because the generated model drops the schema's ``not``, which refuses a ``.`` or ``..`` segment.
 - **Sparse checkout.** libgit2 doesn't apply it, so :func:`sparse_hidden` lists the folder's tracked paths that it
-  keeps out of the worktree, which Open refuses as ``git.sparse_checkout`` (design-v8.7 §1, RI-13).
+  keeps out of the worktree, which Open refuses as ``git.sparse_checkout`` (design-v8.7 §1, RI-13). A path is
+  hidden when its index entry has the skip-worktree bit that ``git sparse-checkout`` sets, so a tracked file the user
+  deleted isn't taken for one. pygit2's ``IndexEntry`` doesn't expose the entry's flags, so they are read through
+  pygit2's own cffi binding of ``git_index_get_byindex``.
 """
 
 from __future__ import annotations
@@ -34,6 +38,8 @@ import pygit2
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.location_schema import WorktreeLocation
+from benchhand_contracts.validation import violations
+from pygit2.ffi import C, ffi
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.storage.atomic import write_new
@@ -71,6 +77,8 @@ _BLOB_CAP = 64 * 1024  # bytes of a location blob read; one holds a path
 _CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 _ULID_CHARS = frozenset(_CROCKFORD)
 _ULID_LENGTH = 26
+LOCATION_SCHEMA = "https://benchhand.dev/contracts/store/location.schema.json"
+_SKIP_WORKTREE = 1 << 14  # GIT_INDEX_ENTRY_SKIP_WORKTREE, in an index entry's extended flags
 
 
 def new_ulid() -> str:
@@ -187,7 +195,10 @@ def read_location(store: Store, ref: str) -> str | Finding | None:
         blob = store.repo[reference.target]
         if not isinstance(blob, pygit2.Blob) or blob.size > _BLOB_CAP:
             raise ValueError("not a location blob")
-        return WorktreeLocation.model_validate(json.loads(blob.data)).project_path
+        recorded = json.loads(blob.data)
+        if violations(LOCATION_SCHEMA, recorded):
+            raise ValueError("not a location record")
+        return WorktreeLocation.model_validate(recorded).project_path
     except (KeyError, ValueError, pydantic.ValidationError):
         message = f"the ref {ref} names no location record of the store/location contract"
         return Finding(code=LOCATION_INVALID, severity=Severity.error, subject="repository", message=message)
@@ -226,9 +237,7 @@ def find_locations(store: Store, worktree_id: str, project_path: str) -> list[st
 def check_location(project_path: str) -> Finding | None:
     """``project.location_invalid`` when the ``store/location`` contract can't record ``project_path``, so an open
     refuses it before it writes anything; None when it can."""
-    try:
-        WorktreeLocation(project_path=project_path)
-    except pydantic.ValidationError:
+    if violations(LOCATION_SCHEMA, {"project_path": project_path}):
         message = "this folder's path in its worktree can't be recorded as a project location"
         return Finding(code=LOCATION_INVALID, severity=Severity.error, subject="repository", message=message)
     return None
@@ -237,16 +246,27 @@ def check_location(project_path: str) -> Finding | None:
 def sparse_hidden(store: Store, project_path: str) -> list[str]:
     """The tracked paths of the folder ``project_path`` that sparse checkout keeps out of this worktree, in index
     order; empty when ``core.sparseCheckout`` is off (design-v8.7 §1). libgit2 doesn't apply sparse checkout, so a
-    path is hidden when its index entry has no file or folder in the worktree. In a sparse index, a folder outside
-    the checkout is one entry, ending in ``/``, that can hold the project folder itself."""
+    path is hidden when its index entry has the skip-worktree bit and nothing is at its place in the worktree; a
+    tracked file deleted from the worktree has no such bit. In a sparse index, a folder outside the checkout is one
+    entry, ending in ``/``, that can hold the project folder itself."""
     config = store.repo.config
     if "core.sparseCheckout" not in config or not config.get_bool("core.sparseCheckout"):
         return []
     prefix = "" if project_path == "." else f"{project_path}/"
-    hidden: list[str] = []
-    for entry in store.repo.index:
-        path = os.fspath(entry.path)
-        inside = path.startswith(prefix) or (path.endswith("/") and prefix.startswith(path))
-        if inside and not os.path.lexists(store.workdir / path):
-            hidden.append(path)
-    return hidden
+    return [
+        path
+        for path in _skipped(store.repo.index)
+        if (path.startswith(prefix) or (path.endswith("/") and prefix.startswith(path)))
+        and not os.path.lexists(store.workdir / path)
+    ]
+
+
+def _skipped(index: pygit2.Index) -> list[str]:
+    """The path of each entry of ``index`` that has the skip-worktree bit, in index order."""
+    handle = index._index  # noqa: SLF001 - pygit2 exposes no entry flags; its own binding reads them
+    skipped: list[str] = []
+    for position in range(C.git_index_entrycount(handle)):
+        entry = C.git_index_get_byindex(handle, position)
+        if entry.flags_extended & _SKIP_WORKTREE:
+            skipped.append(os.fsdecode(ffi.string(entry.path)))
+    return skipped
