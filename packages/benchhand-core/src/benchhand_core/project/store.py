@@ -45,7 +45,7 @@ from pygit2.ffi import C, ffi
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.refs import REF_ROOT, WorktreeRef, WorktreeState, create_ref
-from benchhand_core.project.ulid import is_ulid, new_ulid
+from benchhand_core.project.ulid import is_project_id, is_ulid, new_ulid
 from benchhand_core.storage.atomic import write_new
 from benchhand_core.storage.inside import read_regular
 
@@ -201,10 +201,12 @@ def worktree_state(store: Store, project_id: str) -> WorktreeState | Finding | N
 def project_store_dir(store: Store, project_id: str) -> Path:
     """The ``<C>`` resolver: ``<git-common-dir>/benchhand/<project-id>/``, the project's local store of large files,
     live-job pins and part-cache entries, one folder that every worktree of the repository resolves alike
-    (design-v8.7 §1) [C-07]. It names the folder and creates nothing. A project id that isn't a ULID raises
-    ``ValueError``."""
-    if not is_ulid(project_id):
-        raise ValueError("a project's local store is keyed by its id, a ULID")
+    (design-v8.7 §1) [C-07]. It names the folder and creates nothing. A project id that the ``config/benchhand``
+    contract refuses raises ``ValueError``."""
+    if not is_project_id(project_id):
+        raise ValueError(
+            "a project's local store is keyed by its id, as benchhand.toml's [project] id holds one"
+        )
     return store.common_dir / WORKTREE_ID_FOLDER / project_id
 
 
@@ -252,7 +254,7 @@ def find_locations(store: Store, worktree_id: str, project_path: str) -> list[st
         if not (name.startswith(REF_ROOT) and name.endswith(suffix)):
             continue
         project_id = name[len(REF_ROOT) : -len(suffix)]
-        if is_ulid(project_id) and read_location(store, name) == project_path:
+        if is_project_id(project_id) and read_location(store, name) == project_path:
             found.append(project_id)
     return sorted(found)
 

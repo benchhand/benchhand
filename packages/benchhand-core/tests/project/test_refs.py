@@ -24,7 +24,7 @@ from benchhand_core.project.refs import (
     update_ref,
     write_tag,
 )
-from benchhand_core.project.store import Store, create_store, find_store, new_ulid
+from benchhand_core.project.store import Store, create_store, find_store, new_ulid, project_store_dir
 from benchhand_core.storage import atomic
 from git_support import git, plain_git, repository
 
@@ -142,6 +142,30 @@ def test_a_matching_delete_after_an_external_move_is_refused_and_the_ref_keeps_i
     with pytest.raises(RefMovedError):
         delete_ref(store, name, first)
 
+    assert git(store.workdir, "rev-parse", str(name)) == str(moved)
+
+
+def test_a_move_between_the_helper_s_read_and_its_delete_is_refused_by_libgit2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """libgit2 compares the ref again under its lock when it deletes, so a move that lands after the helper read
+    the ref keeps its target."""
+    store = _store(tmp_path / "repo")
+    name = _state().ref("intent")
+    first, moved = _commit(store, "plan", []), _commit(store, "another plan", [])
+    create_ref(store, name, first)
+    real = refs._matching
+
+    def move_after_the_read(*args: object) -> pygit2.Reference:
+        reference = real(*args)  # type: ignore[arg-type]
+        git(store.workdir, "update-ref", str(name), str(moved))
+        return reference
+
+    monkeypatch.setattr(refs, "_matching", move_after_the_read)
+    with pytest.raises(RefMovedError) as caught:
+        delete_ref(store, name, first)
+
+    assert caught.value.found == moved
     assert git(store.workdir, "rev-parse", str(name)) == str(moved)
 
 
@@ -291,6 +315,24 @@ def test_the_resolver_names_each_state_ref_of_one_worktree_and_refuses_any_other
         WorktreeState(project_id, "main")
     with pytest.raises(ValueError):
         WorktreeState("..", worktree_id)
+
+
+@pytest.mark.parametrize("first", ["8", "9", "Z"])
+def test_the_resolvers_take_every_project_id_the_contract_takes_and_a_worktree_id_only_as_benchhand_makes_it(
+    tmp_path: Path, first: str
+) -> None:
+    """config/benchhand takes any 26 Crockford characters as a project id, so a project whose id starts above 7
+    keeps its <W> refs and its <C> folder; a worktree id is benchhand's own ULID, which starts at most at 7."""
+    store = _store(tmp_path / "repo")
+    project_id, worktree_id = first + new_ulid()[1:], new_ulid()
+    state = WorktreeState(project_id, worktree_id)
+
+    assert WorktreeState.of(state.ref("head"), project_id) == (state, "head")
+    assert project_store_dir(store, project_id) == store.common_dir / "benchhand" / project_id
+    with pytest.raises(ValueError):
+        WorktreeState(project_id, first + worktree_id[1:])
+    with pytest.raises(ValueError):
+        project_store_dir(store, project_id[:-1] + "U")  # no Crockford character
 
 
 def test_the_tag_object_writer_writes_the_object_and_no_ref_and_a_create_publishes_it(tmp_path: Path) -> None:

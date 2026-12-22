@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING
 import pygit2
 from pygit2.enums import ObjectType
 
-from benchhand_core.project.ulid import is_ulid
+from benchhand_core.project.ulid import is_project_id, is_ulid
 from benchhand_core.storage.atomic import sync_file, sync_folder
 
 if TYPE_CHECKING:
@@ -79,15 +79,16 @@ class WorktreeRef(str):
 
 @dataclass(frozen=True)
 class WorktreeState:
-    """The ``<W>`` resolver: the state refs of the worktree ``worktree_id`` in the project ``project_id``. Both ids
-    are ULIDs; anything else raises ``ValueError``, so no name of another worktree's state can be made from them."""
+    """The ``<W>`` resolver: the state refs of the worktree ``worktree_id`` in the project ``project_id``. The
+    project id is one the ``config/benchhand`` contract takes, and the worktree id a ULID as benchhand writes one;
+    anything else raises ``ValueError``, so no name of another worktree's state can be made from them."""
 
     project_id: str
     worktree_id: str
 
     def __post_init__(self) -> None:
-        if not (is_ulid(self.project_id) and is_ulid(self.worktree_id)):
-            raise ValueError("a worktree's state is keyed by a project id and a worktree id, each a ULID")
+        if not (is_project_id(self.project_id) and is_ulid(self.worktree_id)):
+            raise ValueError("a worktree's state is keyed by a project id and a worktree id, a ULID")
 
     @property
     def prefix(self) -> str:

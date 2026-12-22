@@ -242,6 +242,33 @@ def test_a_live_worktree_s_unreadable_id_file_stops_the_sweep_with_root_unreadab
     assert _state_refs(main.folder, project_id) == before
 
 
+@pytest.mark.parametrize("whose", ["live", "gone"])
+def test_a_state_ref_naming_a_missing_object_stops_the_sweep_before_a_separate_gone_worktree_is_cleared(
+    tmp_path: Path, whose: str
+) -> None:
+    """The sweep reads every <W> ref of the project before its first delete, a live worktree's too, so a ref whose
+    object was lost stops it with root_unreadable and the state of the other gone worktree stays."""
+    project_id = new_ulid()
+    main = _open(repository(tmp_path / "main"))
+    a, e = _linked(main.folder, tmp_path / "a"), _linked(main.folder, tmp_path / "e")
+    for worktree in (main, a, e):
+        _write_state(worktree, project_id)
+    git(main.folder, "worktree", "remove", str(e.folder))  # e's state is gone, and would be cleared
+    if whose == "gone":
+        git(main.folder, "worktree", "remove", str(a.folder))
+    lost = str(a.written["head"])
+    (main.store.common_dir / "objects" / lost[:2] / lost[2:]).unlink()
+    before = _state_refs(main.folder, project_id)
+
+    refused = _sweep(_open(main.folder), project_id)
+
+    assert isinstance(refused, Finding)
+    assert refused.code == "gc.root_unreadable"
+    assert str(WorktreeState(project_id, a.worktree_id).ref("head")) in refused.message
+    assert _state_refs(main.folder, project_id) == before
+    assert {WorktreeState(project_id, e.worktree_id).ref(kind) for kind in WORKTREE_REF_KINDS} <= set(before)
+
+
 def test_a_sweep_with_every_worktree_live_clears_nothing(tmp_path: Path) -> None:
     """A worktree whose folder was deleted by hand stays live until ``git worktree prune``, and so does one that
     has no id yet."""

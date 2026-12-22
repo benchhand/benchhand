@@ -12,9 +12,11 @@ with the admin dir.
 
 :func:`sweep_gone_worktrees` deletes each ref of a gone ``<W>`` (``location``, ``head``, ``intent``,
 ``pending-save``) by matching delete, each followed by B2, and writes nothing else: a pending save of a gone
-worktree is never resumed, and the version tag it published, if any, stays a tag-only version. If the worktree list,
-a live worktree's id file or a ref can't be read, it stops with ``gc.root_unreadable`` and deletes nothing. Its
-caller holds the project lock (Open step 3, Delete, ``benchhand gc``).
+worktree is never resumed, and the version tag it published, if any, stays a tag-only version. Before its first
+delete it reads every root it rests on: the worktree list, each live worktree's id file, and each ``<W>`` ref of the
+project, a live worktree's too, which must name an object the store holds. If one can't be read, it stops with
+``gc.root_unreadable`` and deletes nothing. Its caller holds the project lock (Open step 3, Delete,
+``benchhand gc``).
 
 STUB(M2.8): a cleared pending save's published version, and STUB(M2.2a): a cleared intent's ``from`` draft, join
 ``worktree.gone_cleared`` with the beads that write those records."""
@@ -118,19 +120,30 @@ def _live_ids(store: Store) -> set[str] | Finding:
 def _gone_refs(
     store: Store, project_id: str, live: set[str]
 ) -> dict[str, list[tuple[WorktreeRef, pygit2.Oid]]] | Finding:
-    """Each ref of a gone worktree's state of the project, with the target it names, by worktree id."""
+    """Each ref of a gone worktree's state of the project, with the target it names, by worktree id. Every ``<W>``
+    ref of the project is read first, a live worktree's too: one that names no object the store holds is
+    ``gc.root_unreadable``."""
     gone: dict[str, list[tuple[WorktreeRef, pygit2.Oid]]] = {}
     try:
         for name in list(store.repo.references):
             parsed = WorktreeState.of(name, project_id)
-            if parsed is None or parsed[0].worktree_id in live:
+            if parsed is None:
                 continue
-            state, kind = parsed
-            reference = store.repo.references.get(name)
-            target = None if reference is None else reference.target
-            if not isinstance(target, pygit2.Oid):
+            target = _held_target(store, name)
+            if target is None:
                 return _unreadable(f"the ref {name}")
-            gone.setdefault(state.worktree_id, []).append((state.ref(kind), target))
+            state, kind = parsed
+            if state.worktree_id not in live:
+                gone.setdefault(state.worktree_id, []).append((state.ref(kind), target))
     except pygit2.GitError:
         return _unreadable("the repository's refs")
     return gone
+
+
+def _held_target(store: Store, name: str) -> pygit2.Oid | None:
+    """The object the ref ``name`` names, or None when it is gone, symbolic, or names an object the store lacks."""
+    reference = store.repo.references.get(name)
+    target = None if reference is None else reference.target
+    if not isinstance(target, pygit2.Oid) or target not in store.repo:
+        return None
+    return target
