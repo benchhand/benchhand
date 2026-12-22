@@ -18,8 +18,8 @@ This is the benchhand rewrite: agent-guided mechanical CAD as an MCP server with
 ```sh
 uv sync --all-packages
 mise install        # the pinned tools: d2, buf, prek, typos, taplo, gitleaks, actionlint, zizmor, pinact, osv-scanner, reuse
-just hooks-install  # git hooks; they call the same recipes CI does (docs/tooling.md)
-just check
+task hooks-install  # git hooks; they call the same tasks CI does (docs/tooling.md)
+task check
 ```
 
 ## Licence

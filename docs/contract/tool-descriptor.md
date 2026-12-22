@@ -183,7 +183,7 @@ model PartRenamePayload {
 
 ## Regenerate and find the entry
 
-`just contracts` runs the generator. It compiles the contracts and lifts `x-tool`, `x-tool-payload`, `x-tool-registry` and `x-tool-result` off each input model, so that no published schema carries them. It checks every descriptor, then writes `registry.json` and the bundled schemas of each tool into `packages/benchhand-contracts/src/benchhand_contracts/tools/`. `just contracts-drift` fails when any file there differs from a fresh run.
+`task contracts` runs the generator. It compiles the contracts and lifts `x-tool`, `x-tool-payload`, `x-tool-registry` and `x-tool-result` off each input model, so that no published schema carries them. It checks every descriptor, then writes `registry.json` and the bundled schemas of each tool into `packages/benchhand-contracts/src/benchhand_contracts/tools/`. `task contracts-drift` fails when any file there differs from a fresh run.
 
 The registry holds one entry per tool, sorted by name. The entry for `part.summary` reads:
 

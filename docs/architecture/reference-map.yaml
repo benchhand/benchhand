@@ -1,7 +1,7 @@
 # Where each piece of the prototype (benchhand/benchhand-legacy, the local
 # cad-agent) ends up in this repository. One entry per prototype script,
 # skill, agent and harness module, plus the resource directories they use.
-# `just reference-map` checks it against the reference copy and writes
+# `task reference-map` checks it against the reference copy and writes
 # docs/architecture/function-map.md.
 #
 # The reference copy is the prototype at reference_commit, read-only, named

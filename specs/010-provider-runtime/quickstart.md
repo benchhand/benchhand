@@ -18,7 +18,7 @@ Each scenario names its commands and the outcomes to expect, not code. The test 
 ## 1. The catalogue settles `provider-job` (B1; FR-067, FR-068)
 
 ```sh
-just capabilities
+task capabilities
 uv run pytest tests/test_capability_catalogue.py
 ```
 
@@ -27,8 +27,8 @@ Expected: `provider-host` has phase 4 and lists neither `no-phase` nor `provider
 ## 2. The contracts compile and generate (B2, B3; FR-029, FR-044, FR-053, FR-071)
 
 ```sh
-just contracts
-just contracts-check
+task contracts
+task contracts-check
 uv run pytest tests/test_provider_contracts.py tests/test_contracts.py
 ```
 
@@ -44,7 +44,7 @@ Expected:
 
 ```sh
 uv run pytest packages/benchhand-provider/tests
-just provider-conformance
+task provider-conformance
 ```
 
 Expected:
@@ -178,7 +178,7 @@ Record the commands and their output in `docs/phases/phase-4.md`: the warm-up ti
 ## 12. Everything together
 
 ```sh
-just check
+task check
 ```
 
 Expected: exit 0.

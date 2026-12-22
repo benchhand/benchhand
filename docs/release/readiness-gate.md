@@ -3,8 +3,8 @@
 `tools/release/release_gate/` checks that a tag may be cut, and prints one row of evidence per item. It reads `tools/release/release-gate.toml`, uses the standard library only, and runs from any directory.
 
 ```sh
-just release-gate rc/v0.3.0-rc.1   # every item, before the tag is pushed
-just release-gate-ci               # the command items, as CI runs them; the tag is optional
+task release-gate -- rc/v0.3.0-rc.1   # every item, before the tag is pushed
+task release-gate-ci               # the command items, as CI runs them; the tag is optional
 PYTHONPATH=tools/release uv run python -m release_gate gate --json --commands-only --tag v0.3.0
 ```
 
@@ -70,7 +70,7 @@ Each command item runs one trusted argv. The `run` array of its entry in `releas
 
 The full test suite isn't a command item: the candidate workflow runs all of `ci.yml` on the tagged commit instead.
 
-The acceptance tests carry the `wheel` marker as well as their candidate's marker. The default `pytest` run skips them, and `just test-wheel` and the CI `wheels` job run them on every pull request. A change that breaks a candidate's acceptance therefore fails before any tag.
+The acceptance tests carry the `wheel` marker as well as their candidate's marker. The default `pytest` run skips them, and `task test-wheel` and the CI `wheels` job run them on every pull request. A change that breaks a candidate's acceptance therefore fails before any tag.
 
 ### Add a candidate's acceptance
 

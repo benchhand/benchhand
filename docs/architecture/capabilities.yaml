@@ -2,11 +2,11 @@
 # commands that expose them, and the prototype commands they replace. The
 # single source that the per-feature specs split into work blocks.
 #
-# `just capabilities` checks this file against
+# `task capabilities` checks this file against
 # tools/catalogue/capability_catalogue/capabilities.schema.json and its cross
 # references (capabilities, tools, the reference map, the published contracts,
 # the ADRs and every pointer), checks prototype_commands against
-# docs/architecture/prototype-inventory.json, and `just capabilities --write`
+# docs/architecture/prototype-inventory.json, and `task capabilities -- --write`
 # regenerates docs/architecture/capabilities.md from it.
 #
 # Conventions:

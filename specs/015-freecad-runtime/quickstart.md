@@ -18,7 +18,7 @@ These runs prove each block once it lands. The test files are named in the plan'
 ## 1. The list and the contracts (F1)
 
 ```sh
-just contracts-check
+task contracts-check
 uv run pytest -q tests/test_freecad_contracts.py packages/benchhand-core/tests/freecad/test_freecad_versions.py
 ```
 

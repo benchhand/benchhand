@@ -20,8 +20,8 @@ The test files are the ones in [plan.md, Project Structure](plan.md#source-code-
 ## 1. The descriptor contract compiles and generates (B1; US1; FR-001 to FR-014)
 
 ```sh
-just contracts          # compile, normalise, generate
-just contracts-drift    # fails if a generated file differs from the tree
+task contracts          # compile, normalise, generate
+task contracts-drift    # fails if a generated file differs from the tree
 uv run pytest tests/test_tool_contracts.py tests/test_contracts_gen_tools.py
 ```
 
@@ -56,13 +56,13 @@ A tool whose flag is off is absent from the registry's MCP view.
 ## 3. The catalogue agrees with the descriptors (B1; FR-015 to FR-019, FR-059; SC-003)
 
 ```sh
-just capabilities
+task capabilities
 uv run pytest tests/test_capability_catalogue.py
 ```
 
 Expected:
 
-- `just capabilities` passes;
+- `task capabilities` passes;
 - no writing tool has `gate: unspecified`, and `job-handle` is gone;
 - `policy.set` is no longer an MCP tool;
 - `middleware-chain` is phase 2;
@@ -251,7 +251,7 @@ Expected:
 ## 14. Everything together
 
 ```sh
-just check
+task check
 ```
 
 Expected: exit 0, including `lint`, which enforces the ruff complexity limits, `typecheck`, `contracts-check`,

@@ -22,8 +22,8 @@ Each scenario below names its commands and expected outcomes, not code. The test
 ## 1. The contracts compile, and the key-gate rule is in the schema (B1; FR-027, FR-045)
 
 ```sh
-just contracts
-just contracts-drift
+task contracts
+task contracts-drift
 uv run pytest tests/test_flow_contract.py tests/test_policy_contract.py tests/test_flow_activation_contract.py
 ```
 
@@ -34,7 +34,7 @@ Expected:
   `gates.release.mode: auto` is refused, and `default: auto` with its decision is accepted.
 - `flow/activation.schema.json` exists. Every variable that the fixture's expressions and rule lists read is
   declared in it.
-- `just contracts-drift` reports no difference.
+- `task contracts-drift` reports no difference.
 
 ## 2. A broken flow fails at load with every issue located (B2; US2; FR-003, FR-004, SC-003)
 
@@ -54,7 +54,7 @@ Expected:
 
 ```sh
 uv run pytest packages/benchhand-core/tests/flow/test_shipped_flow.py
-just test-wheel
+task test-wheel
 ```
 
 Expected:
@@ -192,7 +192,7 @@ same tool with `--through-chain`, and Phase 4 with the late facts' producers.
 
 ```sh
 uv run pytest packages/benchhand-core/tests/api/test_flow_tools.py
-just capabilities
+task capabilities
 ```
 
 Expected:

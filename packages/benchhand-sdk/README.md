@@ -68,8 +68,8 @@ rod = printed_thread(
 Most tests need a kernel, so they run in each kernel provider's environment:
 
 ```sh
-just kernel-test cadquery -- packages/benchhand-sdk/tests
-just kernel-test build123d -- packages/benchhand-sdk/tests
+task kernel-test -- cadquery packages/benchhand-sdk/tests
+task kernel-test -- build123d packages/benchhand-sdk/tests
 ```
 
 The workspace run skips them and runs `tests/test_imports.py`, which imports every module without a kernel, and the fillet cases that use a stand-in shape.

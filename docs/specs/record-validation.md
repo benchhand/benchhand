@@ -218,7 +218,7 @@ Size M. No dependencies.
 
 **Scope.** Add `not_applicable` to the verification-row result in TypeSpec, with a reason or a decision id that the schema requires, and regenerate. Row coverage counts a justified row. The evidence assessment's verification check accepts it and reports an unexplained row or an unknown decision id. The release integration is `release-packaging`'s.
 
-**Acceptance.** The IR-055 test in the table above: a row with its reason is accepted by the assessment's verification check and covers its requirement, and one that cites a decision the record doesn't have is a finding. Contract tests: a `not_applicable` row without a reason or decision fails the schema. `just contracts-check` records the minor bump.
+**Acceptance.** The IR-055 test in the table above: a row with its reason is accepted by the assessment's verification check and covers its requirement, and one that cites a decision the record doesn't have is a finding. Contract tests: a `not_applicable` row without a reason or decision fails the schema. `task contracts-check` records the minor bump.
 
 ### RV-3: Evidence paths that name a current file
 
@@ -274,7 +274,7 @@ Size S. After RV-4.
 
 **Scope.** Add the three types to `torque_path` in `contracts/record/assembly.tsp` and regenerate. Require a joining operation on the route for each.
 
-**Acceptance.** The IR-094 test in the table above. `just contracts-check` records the minor bump.
+**Acceptance.** The IR-094 test in the table above. `task contracts-check` records the minor bump.
 
 ### RV-6: Missing inputs only from the stage that produces them
 

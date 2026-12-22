@@ -21,8 +21,8 @@ lamp-arm fixture under `reference/examples/`.
 ## 1. The quantity contract has one source (B1; FR-049 to FR-051, FR-059, FR-061; SC-011, SC-014)
 
 ```sh
-just contracts          # compile, normalise, generate
-just contracts-drift    # fails if a generated file differs from the tree
+task contracts          # compile, normalise, generate
+task contracts-drift    # fails if a generated file differs from the tree
 uv run pytest tests/test_quantity_contract.py tests/test_contracts.py
 PYTHONPATH=tools/gen uv run python -m contracts_gen breaking --base main
 ```
@@ -196,7 +196,7 @@ Expected:
 ## 12. Everything at once
 
 ```sh
-just check
+task check
 ```
 
 Expected: lint, the type check, the contracts check (drift and breaking) and the full test suite pass. For the phase

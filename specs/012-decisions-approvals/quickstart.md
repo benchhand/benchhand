@@ -11,12 +11,12 @@ fixes the files.
 
 ## Prerequisites
 
-- `uv sync --all-packages`, and `just contracts` after B1.
+- `uv sync --all-packages`, and `task contracts` after B1.
 - Synthetic records only, built in each test's temporary folder.
 
 ## 1. The contracts (B1; US1, US7; FR-001 to FR-004, FR-015, FR-018, FR-046, FR-047)
 
-Run `just contracts-check`. It records one `record/decision` minor bump and the `flow/flow` provisional bump. The
+Run `task contracts-check`. It records one `record/decision` minor bump and the `flow/flow` provisional bump. The
 contract tests accept a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its
 approval. They accept spec 001's exact release action, `to: release` with the frozen version and `decision: {gate:
 release, status: approved}` (FR-062). They refuse `form`, `auto` and a blank `by` or `quote` in a request, the
@@ -74,4 +74,4 @@ real record outside the suite, and report the outcome in the phase document.
 
 ## Checks before merge
 
-`just check`: ruff, pyright, the contract check, typos, REUSE and the suite.
+`task check`: ruff, pyright, the contract check, typos, REUSE and the suite.

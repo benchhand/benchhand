@@ -117,7 +117,7 @@ The prototype had no MCP server: agents ran skill scripts from prose (`specs/014
 
 ## Issue register
 
-No Phase 2 register entry is joined to these two capabilities: the join looks at Phase 2 entries, and both capabilities are Phase 3. The spec closes none and defers none. `just specs` reports a joined entry as soon as the register has one.
+No Phase 2 register entry is joined to these two capabilities: the join looks at Phase 2 entries, and both capabilities are Phase 3. The spec closes none and defers none. `task specs` reports a joined entry as soon as the register has one.
 
 ## Prototype behaviour replaced
 
@@ -150,7 +150,7 @@ Size M. No dependencies.
 
 **Scope.** The TypeSpec sources of `project.open` and `contracts.describe` with their descriptors, the five `server.*` limit entries, and the ports a body takes from its edge (`ProjectSession`, `JobServicePort`) on `RunInputs`, extending `build_chain` without a second seam. The generated models and `registry.json` follow, and each new name is bound as the registry's hidden placeholder until MS-3, never as a listed body that answers `tool.not_built`.
 
-**Acceptance.** `just contracts-check` is clean. The registry loads with both names, access `read`, mode `sync`, phase 3 and no flag. The limit tests list the five entries with their defaults, minima and ceilings.
+**Acceptance.** `task contracts-check` is clean. The registry loads with both names, access `read`, mode `sync`, phase 3 and no flag. The limit tests list the five entries with their defaults, minima and ceilings.
 
 ### MS-2: The stdio server
 

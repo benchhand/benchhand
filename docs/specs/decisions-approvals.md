@@ -193,7 +193,7 @@ Size S. No dependencies.
 
 **Scope.** In TypeSpec, `TransitionRequest` replaces the old gate-decision request as the request of `flow.transition`, as REQ-20 gives it (superseded by `bhn-e8i`; history: "`GateDecisionRequest` becomes the request of `flow.transition` as REQ-20 gives it"), and the generated files and the reference pages follow. The envelope example that names `flow.record_provisional` (`contracts/envelope/envelope.tsp#Envelope`) names `flow.transition`.
 
-**Acceptance.** `just contracts-check` is clean and records the bump. Contract tests validate a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its approval, and refuse `form` and a blank quote.
+**Acceptance.** `task contracts-check` is clean and records the bump. Contract tests validate a provisional step with only `to` and `version`, a human-gate approval, and a `void` with its approval, and refuse `form` and a blank quote.
 
 ### AP-1: The decision writer
 
@@ -227,7 +227,7 @@ Size M. No dependencies.
 
 **Scope.** Add the chosen options and the carry-forward disposition to `design_decision` in TypeSpec, and regenerate, with the field names REQ-6 leaves to this block. The writer and the reader handle them.
 
-**Acceptance.** The IR-084 test in the table above. `just contracts-check` records the minor bump, and the migrate reference test still passes.
+**Acceptance.** The IR-084 test in the table above. `task contracts-check` records the minor bump, and the migrate reference test still passes.
 
 ### AP-4: Recording a provisional approval
 
@@ -272,4 +272,4 @@ Size M. After AP-7.
 
 **Scope.** A migrated record reached its stage through prototype gate decisions that migrate turned into design decisions (`docs/contract/record-migration.md`). Find those decisions after a reload, treat them as covering no items, and list them on the gate card of the next human gate. The user's approval through `flow.transition` confirms them, and the decision it writes records which ones it confirmed, in a new optional list of `gate_decision` (TypeSpec, regenerated, a minor bump). Refuse a freeze while any is unconfirmed, and name them in the refusal. How the engine finds them again is this block's design, because migrate leaves only an info finding and a `kind: design` decision.
 
-**Acceptance.** A test on a migrated synthetic record that holds a former gate approval and an ordinary design decision. After a reload, the gate card of the next human gate lists only the former. A freeze is refused and the refusal names it. The user's approval through `flow.transition` writes a decision that records it as confirmed, and the freeze then goes through. `just contracts-check` records the minor bump.
+**Acceptance.** A test on a migrated synthetic record that holds a former gate approval and an ordinary design decision. After a reload, the gate card of the next human gate lists only the former. A freeze is refused and the refusal names it. The user's approval through `flow.transition` writes a decision that records it as confirmed, and the freeze then goes through. `task contracts-check` records the minor bump.

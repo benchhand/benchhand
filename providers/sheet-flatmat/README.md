@@ -39,10 +39,10 @@ This is a small, single-purpose provider rather than a hook of the build123d ker
 ## Tests
 
 ```sh
-just provider-sheet-flatmat
+task provider-sheet-flatmat
 ```
 
-The recipe runs `uv run --project providers/sheet-flatmat --locked pytest`. `just check` and CI run it too.
+The task runs `uv run --project providers/sheet-flatmat --locked pytest`. `task check` and CI run it too.
 
 ## Bumping flatmat
 
@@ -51,12 +51,12 @@ The recipe runs `uv run --project providers/sheet-flatmat --locked pytest`. `jus
 3. Run `uv lock --project providers/sheet-flatmat`.
 4. Run `uv run --project providers/sheet-flatmat python providers/sheet-flatmat/lock.py`. It rewrites `locks/requirements.txt` and the manifest's `sha256`.
 5. Bump `version` in `pyproject.toml`, in `benchhand-provider.toml` and in `provider.py` (`VERSION`), so the provider's stamp shows the change.
-6. Run `just provider-sheet-flatmat`. Each expected value in `tests/test_unfold.py` is flatmat's own answer. When one changes, check the new value against the analytic flat length of the part (`tests/parts.py`). Change the test only when the new value is the right one, and give the reason in the commit.
-7. If the bend kinds changed, change the `CadAppUnfoldBend` kind enum in `contracts/provider/protocol.tsp` and run `just contracts`. `test_the_contracts_bend_kinds_are_flatmats_bend_kinds` fails until they agree.
+6. Run `task provider-sheet-flatmat`. Each expected value in `tests/test_unfold.py` is flatmat's own answer. When one changes, check the new value against the analytic flat length of the part (`tests/parts.py`). Change the test only when the new value is the right one, and give the reason in the commit.
+7. If the bend kinds changed, change the `CadAppUnfoldBend` kind enum in `contracts/provider/protocol.tsp` and run `task contracts`. `test_the_contracts_bend_kinds_are_flatmats_bend_kinds` fails until they agree.
 
 ## Not built yet
 
 - The flat STEP, extruded from the pattern's outline and holes.
-- The conformance kit's `call`, `coverage`, cancellation and timeout cases. These need the kit to name `outDir` in its inputs, and a slow input. Once the kit can do that, the manifest moves under `benchhand_core/providers/builtin/`, where `just provider-conformance` runs it.
+- The conformance kit's `call`, `coverage`, cancellation and timeout cases. These need the kit to name `outDir` in its inputs, and a slow input. Once the kit can do that, the manifest moves under `benchhand_core/providers/builtin/`, where `task provider-conformance` runs it.
 - The golden fixtures for the five trial parts and a vendor STEP, with FreeCAD SheetMetal as the oracle.
 - A probe of formed features.

@@ -36,7 +36,7 @@ speckit:
 
 A spec turns one or more capabilities of the [catalogue](../architecture/capabilities.md) into requirements and work blocks. Each block is the size of one pull request. The catalogue says what exists and which phase builds the rest. The [issue register](../migration/issue-register.md) says what the prototype got wrong. The spec says what to build, in which order, and how a reviewer knows it is done.
 
-`just specs` checks every spec, and `just specs --write` regenerates [phase-2.md](phase-2.md), the Phase 2 index. `just check` runs `just specs`.
+`task specs` checks every spec, and `task specs -- --write` regenerates [phase-2.md](phase-2.md), the Phase 2 index. `task check` runs `task specs`.
 
 ## Files
 
@@ -106,7 +106,7 @@ The owner decided on 2026-11-27 that the authored record folder `hw/` becomes `d
 
 A Phase 2 register entry is joined to a spec when one of its `prototype_paths` matches a prototype path that the catalogue lists for one of the spec's capabilities. It matches when it is the same file, or a file under a listed directory. The spec closes each joined entry, or defers it to the capability whose work closes it. A spec may also close an entry that isn't joined to it, when its blocks do the work. phase-2.md lists every Phase 2 entry that no spec closes.
 
-## What `just specs` checks
+## What `task specs` checks
 
 - The index and each spec's front matter match their schemas, and each spec's id is its file name. A front-matter key given twice is refused, so a second key can't hide the first. Every Markdown file in `docs/specs/` is a listed spec, this page or the generated page.
 - Every capability, open question, design rule and register id exists in the catalogue or the register, in the front matter and in the body.
@@ -117,7 +117,7 @@ A Phase 2 register entry is joined to a spec when one of its `prototype_paths` m
 - The spec has a `## Requirements` section. Every top-level bullet in it is a well-formed REQ bullet, and no REQ bullet sits outside it. Each requirement cites a source that exists (a register id, a pointer that resolves, or `**Proposal**`), appears once and belongs to a block. Each block names only requirements of its spec.
 - Each block has exactly one section, with its scope and its acceptance.
 - A register entry is closed once, by a block of the closing spec. Specs that defer one entry agree on its capability. A deferral to a covered capability is closed by that capability's spec, and an entry that one spec closes isn't deferred by another to an uncovered capability. Each joined entry is closed or deferred.
-- `phase-2.md` matches what `just specs --write` generates.
+- `phase-2.md` matches what `task specs -- --write` generates.
 
 ## Status
 
