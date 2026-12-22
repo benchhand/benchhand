@@ -1,0 +1,12 @@
+# Not a design-v8.3 example: a press fit localised to a region, and a fastened joint.
+[IF-001]
+kind = "fit"
+a = { occ = "base", feature = "bushing_bore", region = { min = [-5, -5, 0], max = [5, 5, 12] } }
+b = { occ = "LMP-0008", feature = "outer_diameter" }
+fit = "H7/p6"
+
+[IF-002]
+kind = "fastened"
+a = { occ = "head", feature = "insert_bore" }
+b = { occ = "LMP-0003", feature = "mount_hole" }
+fasteners = ["screw-head"]

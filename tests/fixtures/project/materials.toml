@@ -1,0 +1,16 @@
+# Not a design-v8.3 example: a material with its FDM sub-table and one for a process that has no plugin.
+[petg]
+name = "PETG"
+density_g_cm3 = 1.27
+
+[petg.fdm]
+nozzle_c = [230, 250]
+bed_c = [70, 90]
+enclosure = "none"
+
+[aluminium]
+name = "Aluminium 6061"
+density_g_cm3 = 2.7
+
+[aluminium.cnc]
+machinability = "good"

@@ -1,0 +1,52 @@
+...@../../classes
+direction: right
+
+"aggregate__project_part": {
+  class: aggregate
+  label: "part"
+  "project_part": {
+    class: document
+    label: "part  «document»"
+    shape: sql_table
+    "title": "string" { constraint: "req" }
+    "supply": "PartSupply = make|buy|existing" { constraint: "req" }
+    "material": "ProjectMaterialId"
+    "process": "ProjectProcessId"
+    "kernel": "string"
+    "finish": "string"
+    "mass_target_g": "number"
+    "model": "PartFilePath"
+    "step": "PartFilePath"
+    "density_g_cm3": "number"
+    "supplier": "string"
+    "mpn": "string"
+    "designation": "string"
+    "parameters": "PartParameter by key"
+    "inputs": "PartInputName by key"
+    "hints": "PartHints"
+  }
+  "project_part__PartParameterRange": {
+    class: owned
+    label: "PartParameterRange  «type»"
+    shape: sql_table
+    "value": "number" { constraint: "req" }
+    "min": "number"
+    "max": "number"
+  }
+  "project_part__PartHints": {
+    class: owned
+    label: "PartHints  «type»"
+    shape: sql_table
+    "fdm": "FdmHints"
+    "[key]": "object"
+  }
+}
+"stub__process_fdm__FdmHints": {
+  class: stub
+  label: "FdmHints\n(process/fdm)"
+  link: "../../process/fdm/01-fdmmachine.svg"
+}
+
+"aggregate__project_part"."project_part"."parameters" -> "aggregate__project_part"."project_part__PartParameterRange": "parameters [0..*]" { class: composition }
+"aggregate__project_part"."project_part__PartHints"."fdm" -> "stub__process_fdm__FdmHints": "fdm [0..1]" { class: association }
+"aggregate__project_part"."project_part"."hints" -> "aggregate__project_part"."project_part__PartHints": "hints [0..1]" { class: composition }

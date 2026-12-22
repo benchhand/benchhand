@@ -1,0 +1,108 @@
+...@../../classes
+direction: right
+
+"process_fdm__FdmMachine": {
+  class: owned
+  label: "FdmMachine  «type»"
+  shape: sql_table
+  "process": "const fdm" { constraint: "req" }
+  "build_volume_mm": "FdmAxisMm[3]" { constraint: "req" }
+  "nozzle_mm": "FdmNozzleMm[1..*]" { constraint: "req" }
+  "layer_min_mm": "number"
+  "layer_max_mm": "number"
+  "hotend_max_c": "FdmCelsius" { constraint: "req" }
+  "bed_max_c": "FdmCelsius"
+  "heated_chamber": "boolean"
+  "chamber_max_c": "FdmCelsius"
+  "enclosed": "boolean"
+  "vented": "boolean"
+  "hotends": "integer"
+  "material_slots": "integer"
+  "materials": "FdmMaterialName[]"
+  "slicer_profile": "string"
+  "notes": "string"
+  "calibrated": "FdmCalibration"
+}
+"process_fdm__FdmMachineOverride": {
+  class: owned
+  label: "FdmMachineOverride  «type»"
+  shape: sql_table
+  "process": "const fdm"
+  "build_volume_mm": "FdmAxisMm[3]"
+  "nozzle_mm": "FdmNozzleMm[1..*]"
+  "layer_min_mm": "number"
+  "layer_max_mm": "number"
+  "hotend_max_c": "FdmCelsius"
+  "bed_max_c": "FdmCelsius"
+  "heated_chamber": "boolean"
+  "chamber_max_c": "FdmCelsius"
+  "enclosed": "boolean"
+  "vented": "boolean"
+  "hotends": "integer"
+  "material_slots": "integer"
+  "materials": "FdmMaterialName[]"
+  "slicer_profile": "string"
+  "notes": "string"
+  "calibrated": "FdmCalibration"
+}
+"process_fdm__FdmMachineFields": {
+  class: owned
+  label: "FdmMachineFields  «type»"
+  shape: sql_table
+  "build_volume_mm": "FdmAxisMm[3]" { constraint: "req" }
+  "nozzle_mm": "FdmNozzleMm[1..*]" { constraint: "req" }
+  "layer_min_mm": "number"
+  "layer_max_mm": "number"
+  "hotend_max_c": "FdmCelsius" { constraint: "req" }
+  "bed_max_c": "FdmCelsius"
+  "heated_chamber": "boolean"
+  "chamber_max_c": "FdmCelsius"
+  "enclosed": "boolean"
+  "vented": "boolean"
+  "hotends": "integer"
+  "material_slots": "integer"
+  "materials": "FdmMaterialName[]"
+  "slicer_profile": "string"
+  "notes": "string"
+  "calibrated": "FdmCalibration"
+}
+"process_fdm__FdmMaterial": {
+  class: owned
+  label: "FdmMaterial  «type»"
+  shape: sql_table
+  "nozzle_c": "FdmCelsiusRange" { constraint: "req" }
+  "bed_c": "FdmCelsiusRange" { constraint: "req" }
+  "enclosure": "FdmEnclosure = none|recommended|required|heated" { constraint: "req" }
+  "chamber_c": "FdmCelsiusRange"
+}
+"process_fdm__FdmHints": {
+  class: owned
+  label: "FdmHints  «type»"
+  shape: sql_table
+  "nozzle_mm": "FdmNozzleMm"
+  "layer_height_mm": "number"
+  "walls": "integer"
+  "infill_pct": "number"
+  "orientation": "FdmOrientation"
+  "supports": "FdmSupports = none|auto|tree"
+}
+"process_fdm__FdmCalibration": {
+  class: owned
+  label: "FdmCalibration  «type»"
+  shape: sql_table
+  "hole_offset_mm": "number"
+  "shaft_offset_mm": "number"
+  "min_feature_mm": "number"
+  "xy_accuracy_mm": "number"
+  "z_accuracy_mm": "number"
+}
+"stub__project_shared__ProjectRotation": {
+  class: stub
+  label: "ProjectRotation\n(project/shared)"
+  link: "../../project/shared/01-projectrotation.svg"
+}
+
+"process_fdm__FdmMachine"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
+"process_fdm__FdmMachineOverride"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
+"process_fdm__FdmMachineFields"."calibrated" -> "process_fdm__FdmCalibration": "calibrated [0..1]" { class: composition }
+"process_fdm__FdmHints"."orientation" -> "stub__project_shared__ProjectRotation": "orientation [0..1]" { class: composition }

@@ -1,0 +1,17 @@
+title = "Lamp head housing"
+supply = "make"
+material = "petg"
+process = "fdm"
+mass_target_g = 60
+model = "model.py"
+
+[parameters]
+wall = { value = 2.4, min = 1.6, max = 4.0 }
+
+[hints.fdm]
+nozzle_mm = 0.4
+layer_height_mm = 0.2
+walls = 3
+infill_pct = 25
+orientation = "as-modelled"
+supports = "auto"

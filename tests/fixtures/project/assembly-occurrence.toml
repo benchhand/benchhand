@@ -1,0 +1,5 @@
+[occurrence.ring-elbow]
+pn = "LMP-0011"
+parent = "arm_sub"
+at = [160, -11.005, 40]
+rot = { axis = [1, 0, 0], deg = 90 }

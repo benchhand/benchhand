@@ -3,14 +3,67 @@
 
 from __future__ import annotations
 
-from typing import Annotated
-from pydantic import ConfigDict, Field
+from typing import Annotated, Literal
+from pydantic import ConfigDict, Field, StringConstraints
 from benchhand_contracts.base import ContractModel
+from enum import Enum
 from ..provider import settings_schema
 from ..jobs import job_schema
 from ..tool import audit_schema
 from ..envelope import envelope_schema
 from ..kernel import settings_schema as settings_schema_1
+
+
+class SourceSettings(ContractModel):
+    """
+    The source table of benchhand.toml (design-v8.3 §§1, 10)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    extra: (
+        list[Annotated[str, StringConstraints(pattern=r'^[^/\\:<>"|\u0000-\u001f][^\\:<>"|\u0000-\u001f]*$')]]
+        | None
+    ) = None
+    """
+    Globs of more files a version captures, beyond the authored files, lib/** and assets/**
+    """
+    no_redistribute: (
+        list[Annotated[str, StringConstraints(pattern=r'^[^/\\:<>"|\u0000-\u001f][^\\:<>"|\u0000-\u001f]*$')]]
+        | None
+    ) = None
+    """
+    Globs of source that is committed but left out of the handover zip
+    """
+
+
+class BuildSettings(ContractModel):
+    """
+    The build table of benchhand.toml (design-v8.3 §§1, 2)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    kernel: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The kernel a part builds on when its part.toml names none
+    """
+    inputs: (
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_-]*$")],
+            Annotated[
+                str, StringConstraints(pattern=r'^[^/\\:<>"|?*\u0000-\u001f][^\\:<>"|?*\u0000-\u001f]*$')
+            ],
+        ]
+        | None
+    ) = None
+    """
+    The files a model opens while it builds, by input name. Each is source; a part binds a model parameter to one in its [inputs] table, and the build hands the kernel a staged copy
+    """
 
 
 class FlowSettings(ContractModel):
@@ -37,6 +90,10 @@ class FlowSettings(ContractModel):
     max_view_packets: Annotated[int, Field(ge=1)] = 200
     """
     The most packets the issue view holds (spec 001, FR-067)
+    """
+    stage: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
+    """
+    The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)
     """
 
 
@@ -166,6 +223,70 @@ class FreecadSettings(ContractModel):
     """
 
 
+class GitBranchMode(Enum):
+    """
+    Whether a named save moves the checked-out branch: ask once, always, or never
+    """
+
+    ask = "ask"
+    always = "always"
+    never = "never"
+
+
+class ProjectSettings(ContractModel):
+    """
+    The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str | None, Field(pattern="^[0-9A-HJKMNP-TV-Z]{26}$")] = None
+    """
+    The project id, a ULID; it names the private refs and the lock, so renaming the folder keeps its history
+    """
+    units: Literal["mm"] = "mm"
+    """
+    The length unit of parameters and placements; v1 takes mm only
+    """
+    title: str | None = None
+    """
+    The product's title
+    """
+    maker: str | None = None
+    """
+    Who makes the product
+    """
+    contact: str | None = None
+    """
+    How to reach the maker
+    """
+    licensor: str | None = None
+    """
+    Who licenses the design
+    """
+
+
+class GitSettings(ContractModel):
+    """
+    The git table of benchhand.toml (design-v8.3 §§1, 4, 12)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    branch: GitBranchMode | None = None
+    """
+    Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always
+    """
+    tag_prefix: Annotated[str, Field(pattern="^[A-Za-z0-9._-]+$")] = "v"
+    """
+    The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
+    """
+
+
 class BenchhandConfig(ContractModel):
     """
     Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
@@ -223,4 +344,30 @@ class BenchhandConfig(ContractModel):
     kernel: settings_schema_1.KernelSettings | None = None
     """
     The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)
+    """
+    project: ProjectSettings | None = None
+    """
+    The project table of a project's benchhand.toml: its id and units, and the product identity the report shows (design-v8.3 §§1, 2)
+    """
+    machines: (
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")],
+            Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]*$")],
+        ]
+        | None
+    ) = None
+    """
+    The machines table: the machine id each process uses, one per process, such as fdm = "h2d" (design-v8.3 §7)
+    """
+    source: SourceSettings | None = None
+    """
+    The source table: what a version captures beyond the authored files, and what the handover zip leaves out (design-v8.3 §§1, 10)
+    """
+    build: BuildSettings | None = None
+    """
+    The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2)
+    """
+    git: GitSettings | None = None
+    """
+    The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12)
     """

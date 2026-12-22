@@ -226,6 +226,8 @@ ignore_names = [
   "evolve",                        # LegacyValidator.evolve (benchhand_contracts/_legacy_engine.py), called by jsonschema
   "parent_schema",                 # jsonschema-rs's KeywordValidator protocol names it (validation.py _XDimension); unused
   "schema_path",                   # the same protocol's third argument of a keyword's constructor
+  # The project TOML parse (benchhand_core/project/toml.py); called by the project loaders of M1.4 (bhn-yxm1r.4).
+  "parse_toml",
   # The profile digest (benchhand_core/cel/profile.py); called by the profile generator once bhn-8un lands and by
   # the CEL host (spec 002 B3).
   "profile_canonical_json",

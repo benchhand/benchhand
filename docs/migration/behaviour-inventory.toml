@@ -2139,6 +2139,11 @@ disposition = "retire"
 reason = "product storage block (sealed binaries, main line); seals and the recorded main line are gone"
 
 [[module]]
+path = "tests/test_project_contracts.py"
+disposition = "keep"
+reason = "new v8 test module: the project-file and check-result contracts against design-v8.3's own examples"
+
+[[module]]
 path = "tests/test_project_profile_contracts.py"
 disposition = "retire"
 reason = "three profile tools; M1.7 ships project.open, flow.guide, record.read and env.doctor, and start questions ride in flow.guide"

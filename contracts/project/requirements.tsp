@@ -1,0 +1,103 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// requirements.toml (design-v8.3 §2; bead bhn-yxm1r.3): one table per requirement, keyed REQ-nnn. Whether a
+// verified_by check establishes the quantity, and whether the limit's unit has the quantity's dimension, are
+// save checks (M2.7), not schema rules.
+
+import "@typespec/json-schema";
+import "../common/quantity.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/project/requirements/")
+namespace Project.Requirements;
+
+/** Provisional: requirements.toml, the requirements by id. The object is closed (design-v8.3 §2) */
+@summary("RequirementsFile")
+@id("https://benchhand.dev/contracts/project/requirements.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("propertyNames", ProjectRequirementId)
+model RequirementsFile is Record<ProjectRequirement>;
+
+/** A requirement id, REQ- and three digits */
+@pattern("^REQ-[0-9]{3}$")
+scalar ProjectRequirementId extends string;
+
+/** One requirement. status = "met" is the author's assertion; credit comes only from verified_by and limit (design-v8.3 §2 Requirements) */
+model ProjectRequirement {
+  @minLength(1)
+  text: string;
+
+  /** Why the requirement exists */
+  @minLength(1)
+  rationale?: string;
+
+  priority: ProjectRequirementPriority;
+
+  /** The author's status; omitted, open */
+  status?: ProjectRequirementStatus = "open";
+
+  /** What a check would measure, such as mass */
+  @pattern("^[a-z][a-z0-9_]*$")
+  quantity?: string;
+
+  limit?: ProjectRequirementLimit;
+
+  /** The (check, subject) pairs that verify it */
+  verified_by?: ProjectCheckSubject[];
+
+  /** The acceptance criteria, in prose */
+  @minLength(1)
+  criteria?: string;
+}
+
+/** The bound a measured value must lie within: max, min or both, in unit */
+@extension("anyOf", #[#{ required: #["max"] }, #{ required: #["min"] }])
+@extension("x-keyword-order", #["anyOf", "properties"])
+model ProjectRequirementLimit {
+  min?: float64;
+  max?: float64;
+  unit: Common.Quantity.units;
+}
+
+/** A check and the subject it ran on */
+model ProjectCheckSubject {
+  /** The check id, such as mass_target or fdm.enclosure */
+  @pattern("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$")
+  check: string;
+
+  /** The subject, such as a part number */
+  @minLength(1)
+  subject: string;
+}
+
+/** A requirement's priority: must, should or may */
+union ProjectRequirementPriority {
+  "must",
+  "should",
+  "may",
+}
+
+/** The author's status of a requirement: open, met or not-met */
+union ProjectRequirementStatus {
+  "open",
+  "met",
+  "not-met",
+}
+
+@@example(
+  RequirementsFile,
+  #{
+    `REQ-007`: #{
+      text: "The head weighs at most 50 g",
+      priority: "must",
+      quantity: "mass",
+      limit: #{ max: 50, unit: "g" },
+      verified_by: #[#{ check: "mass_target", subject: "LMP-0004" }],
+    },
+  }
+);

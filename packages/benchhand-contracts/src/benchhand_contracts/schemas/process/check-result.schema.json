@@ -1,0 +1,131 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/process/check-result.schema.json",
+  "title": "CheckResult",
+  "description": "Provisional: one check's result on one subject. not_applicable needs a reason. The object is closed (design-v8.3 §2 Check results)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "milestone",
+    "check",
+    "subject",
+    "status",
+    "message"
+  ],
+  "properties": {
+    "milestone": {
+      "$ref": "#/$defs/CheckResultMilestone"
+    },
+    "check": {
+      "description": "The check id, such as mass_target or fdm.enclosure",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)?$"
+    },
+    "subject": {
+      "description": "What the check ran on, such as a part number or a scene pair",
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "$ref": "#/$defs/CheckResultStatus"
+    },
+    "basis": {
+      "$ref": "#/$defs/CheckResultBasis"
+    },
+    "reason": {
+      "description": "The code that says why, such as wall.sampled, process.unsupported or check.not_run; required for not_applicable",
+      "$ref": "../common/finding.schema.json#/$defs/FindingCode"
+    },
+    "measured": {
+      "$ref": "#/$defs/CheckResultMeasured"
+    },
+    "message": {
+      "description": "What the report shows for this result",
+      "type": "string",
+      "minLength": 1
+    },
+    "report": {
+      "description": "The check's own detail for the report section",
+      "type": "object"
+    }
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "not_applicable"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "reason"
+    ]
+  },
+  "examples": [
+    {
+      "milestone": "build",
+      "check": "mass_target",
+      "subject": "LMP-0004",
+      "status": "pass",
+      "measured": {
+        "quantity": "mass",
+        "value": 58.2,
+        "unit": "g"
+      },
+      "message": "58.2 g, within 10 % of the 60 g target"
+    }
+  ],
+  "$defs": {
+    "CheckResultMilestone": {
+      "description": "The milestone whose checks the result belongs to",
+      "enum": [
+        "save",
+        "build",
+        "release"
+      ]
+    },
+    "CheckResultStatus": {
+      "description": "A result's status: pass, fail, warn, unknown or not_applicable. An aggregate over passes and unknowns is never pass (constitution V)",
+      "enum": [
+        "pass",
+        "fail",
+        "warn",
+        "unknown",
+        "not_applicable"
+      ]
+    },
+    "CheckResultBasis": {
+      "description": "Where a limit came from: the machine's field, its calibration, or a stated generic rule",
+      "enum": [
+        "machine",
+        "calibrated",
+        "generic"
+      ]
+    },
+    "CheckResultMeasured": {
+      "description": "The scalar quantity a check establishes, with its value and unit, such as a part's mass (design-v8.3 §2 Requirements)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "quantity",
+        "value",
+        "unit"
+      ],
+      "properties": {
+        "quantity": {
+          "description": "The quantity's name, as a requirement's quantity names it, such as mass",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "value": {
+          "type": "number"
+        },
+        "unit": {
+          "$ref": "../common/quantity.schema.json#/$defs/units"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+# v4's part shape: process names the plugin, then [process.fdm] reopens process as a table, which TOML refuses.
+title = "Lamp head housing"
+make_buy = "make"
+material = "petg"
+process = "fdm"
+
+[process.fdm]
+nozzle_mm = 0.4

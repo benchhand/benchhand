@@ -12,6 +12,7 @@ never read as a key."""
 from __future__ import annotations
 
 import re
+import tomllib
 from bisect import bisect_right
 from dataclasses import dataclass
 
@@ -22,6 +23,8 @@ _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)", re.DOTALL)
 _SIMPLE_ESCAPES = {"b": "\b", "t": "\t", "n": "\n", "f": "\f", "r": "\r", "e": "\x1b", '"': '"', "\\": "\\"}
 _SCALAR_END = ",]}#\r\n"
+_FINAL_POSITION = re.compile(r"\(at line (\d+), column (\d+)\)\Z")
+_END_OF_DOCUMENT = "(at end of document)"
 
 
 @dataclass(frozen=True)
@@ -232,3 +235,30 @@ def _unescape(raw: str) -> str:
         return _SIMPLE_ESCAPES.get(escape, escape)
 
     return _ESCAPE.sub(replace, raw)
+
+
+def parse_error_position(error: ValueError | RecursionError, text: str) -> tuple[int | None, int | None]:
+    """A parse error's 1-based line and column, from the error's own fields (Python 3.14 has ``lineno`` and
+    ``colno``) or from the suffix that ends the message. Text earlier in the message, such as a quoted key, is
+    never read. An error at the end of the document is on the last line."""
+    if not isinstance(error, tomllib.TOMLDecodeError):
+        return None, None
+    line, column = getattr(error, "lineno", None), getattr(error, "colno", None)
+    if isinstance(line, int) and isinstance(column, int) and line >= 1 and column >= 1:
+        return line, column
+    message = str(error)
+    match = _FINAL_POSITION.search(message)
+    if match is not None and int(match.group(1)) >= 1 and int(match.group(2)) >= 1:
+        return int(match.group(1)), int(match.group(2))
+    if message.endswith(_END_OF_DOCUMENT):
+        return _end_position(text)
+    return None, None
+
+
+def _end_position(text: str) -> tuple[int, int]:
+    """The line and column just after the last character, counting only TOML's newlines, LF and CRLF, so a
+    character such as U+2028 in a comment starts no line. A final newline ends the last line rather than
+    starting one."""
+    normal = text.replace("\r\n", "\n").removesuffix("\n")
+    last_line = normal.rpartition("\n")[2]
+    return normal.count("\n") + 1, len(last_line) + 1

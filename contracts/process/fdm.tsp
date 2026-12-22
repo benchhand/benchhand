@@ -1,0 +1,226 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The FDM process plugin's shapes (design-v8.3 §§6, 7; bead bhn-yxm1r.3): the machine
+// (benchhand.machine.fdm/1) and a project's override of one, a material's [<id>.fdm] sub-table, and a
+// part's [hints.fdm] table. The plugin's machine_model, material_model and hints_model are the models
+// generated from these. Checks that compare two fields, such as a layer range against the largest nozzle,
+// are the plugin's, not the schema's.
+
+import "@typespec/json-schema";
+import "../project/shared.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/process/fdm/")
+namespace Process.Fdm;
+
+/** Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions */
+@summary("FdmProcess")
+@id("https://benchhand.dev/contracts/process/fdm.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+union FdmProcess {
+  unknown,
+}
+
+/** A temperature in degrees Celsius, from 0 to 500 */
+@minValue(0)
+@maxValue(500)
+scalar FdmCelsius extends float64;
+
+/** A temperature range [min, max] in degrees Celsius */
+@minItems(2)
+@maxItems(2)
+model FdmCelsiusRange is FdmCelsius[];
+
+/** A nozzle diameter in millimetres, from 0.1 to 2.0 */
+@minValue(0.1)
+@maxValue(2.0)
+scalar FdmNozzleMm extends float64;
+
+/** A build-volume axis in millimetres, over 0 */
+@minValueExclusive(0)
+scalar FdmAxisMm extends float64;
+
+/** A material id */
+@minLength(1)
+scalar FdmMaterialName extends string;
+
+/** The values a machine's calibration prints measured. Each field is omitted until it is measured, and a check that needs an omitted one uses a stated generic basis or records unknown (design-v8.3 §§6, 7) */
+model FdmCalibration {
+  /** The hole compensation, in millimetres; slicer advice only */
+  hole_offset_mm?: float64;
+
+  /** The shaft compensation, in millimetres; slicer advice only */
+  shaft_offset_mm?: float64;
+
+  /** The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated */
+  @minValueExclusive(0)
+  min_feature_mm?: float64;
+
+  /** The measured accuracy in X and Y, in millimetres */
+  @minValueExclusive(0)
+  xy_accuracy_mm?: float64;
+
+  /** The measured accuracy in Z, in millimetres */
+  @minValueExclusive(0)
+  z_accuracy_mm?: float64;
+}
+
+/** A complete FDM machine, benchhand.machine.fdm/1: a library entry, or a project entry whose id the library lacks. process, build_volume_mm, nozzle_mm and hotend_max_c are required, and every other field stays omitted until it is known; a check that needs an omitted field records unknown or uses a stated generic basis. chamber_max_c needs heated_chamber = true. Unknown fields are refused (design-v8.3 §7; design-v4 §7 Validation) */
+@extension("if", #{ required: #["chamber_max_c"] })
+@extension(
+  "then",
+  #{
+    required: #["heated_chamber"],
+    properties: #{ heated_chamber: #{ `const`: true } },
+  }
+)
+model FdmMachine {
+  /** The process plugin id */
+  process: "fdm";
+
+  ...FdmMachineFields;
+}
+
+/** A project's machines.toml entry over the library entry of the same id: any subset of the machine's fields, merged field by field (design-v8.3 §7). Each field is checked alone, so an override may set chamber_max_c without heated_chamber; the merged machine must be a complete FdmMachine */
+model FdmMachineOverride {
+  /** The process plugin id */
+  process?: "fdm";
+
+  ...OptionalProperties<FdmMachineFields>;
+}
+
+/** The fields of an FDM machine after process */
+model FdmMachineFields {
+  /** The build volume, [x, y, z] in millimetres, each over 0 */
+  @minItems(3)
+  @maxItems(3)
+  build_volume_mm: FdmAxisMm[];
+
+  /** The nozzle diameters the machine takes, in millimetres, each once */
+  @minItems(1)
+  @uniqueItems
+  nozzle_mm: FdmNozzleMm[];
+
+  /** The thinnest layer, in millimetres */
+  @minValueExclusive(0)
+  layer_min_mm?: float64;
+
+  /** The thickest layer, in millimetres */
+  @minValueExclusive(0)
+  layer_max_mm?: float64;
+
+  /** The hotend's highest temperature, in degrees Celsius */
+  hotend_max_c: FdmCelsius;
+
+  /** The bed's highest temperature, in degrees Celsius; omitted while unknown */
+  bed_max_c?: FdmCelsius;
+
+  /** Whether the chamber is heated */
+  heated_chamber?: boolean;
+
+  /** The heated chamber's highest temperature, in degrees Celsius; on a complete machine it needs heated_chamber = true */
+  chamber_max_c?: FdmCelsius;
+
+  /** Whether the machine is enclosed */
+  enclosed?: boolean;
+
+  /** Whether the enclosure has an exhaust */
+  vented?: boolean;
+
+  /** How many hotends the machine has */
+  @minValue(1)
+  hotends?: integer;
+
+  /** How many filaments it can load at once, 1 without a material system */
+  @minValue(1)
+  material_slots?: integer;
+
+  /** The material ids the machine prints; omitted, fdm.material_supported only warns */
+  @uniqueItems
+  materials?: FdmMaterialName[];
+
+  /** The slicer profile name, copied into print/hints.json */
+  @minLength(1)
+  slicer_profile?: string;
+
+  /** Free text, such as where the values came from */
+  notes?: string;
+
+  calibrated?: FdmCalibration;
+}
+
+/** Whether a material needs an enclosure: none, recommended, required (enclosed or vented) or heated (a heated chamber) */
+union FdmEnclosure {
+  "none",
+  "recommended",
+  "required",
+  "heated",
+}
+
+/** A material's [<id>.fdm] sub-table in materials.toml: the nozzle and bed ranges, the enclosure it needs, and an optional chamber range (design-v8.3 §6) */
+model FdmMaterial {
+  /** The nozzle temperature range */
+  nozzle_c: FdmCelsiusRange;
+
+  /** The bed temperature range */
+  bed_c: FdmCelsiusRange;
+
+  enclosure: FdmEnclosure;
+
+  /** The chamber temperature range */
+  chamber_c?: FdmCelsiusRange;
+}
+
+/** How the part lies on the bed: as-modelled, or a rotation from the modelled pose */
+union FdmOrientation {
+  "as-modelled",
+  Project.Shared.ProjectRotation,
+}
+
+/** A part's [hints.fdm] table in part.toml: how it should be printed. Every field is optional, and a part without the table has no hints (design-v8.3 §6; M3.6) */
+model FdmHints {
+  /** The nozzle diameter to print with, in millimetres; fdm.nozzle_layer checks it against the machine */
+  nozzle_mm?: FdmNozzleMm;
+
+  /** The layer height, in millimetres */
+  @minValueExclusive(0)
+  layer_height_mm?: float64;
+
+  /** The number of perimeter walls */
+  @minValue(1)
+  walls?: integer;
+
+  /** The infill, in percent from 0 to 100 */
+  @minValue(0)
+  @maxValue(100)
+  infill_pct?: float64;
+
+  orientation?: FdmOrientation;
+
+  /** The support style: none, auto or tree */
+  supports?: FdmSupports;
+}
+
+/** The support style: none, auto or tree */
+union FdmSupports {
+  "none",
+  "auto",
+  "tree",
+}
+
+@@example(
+  FdmProcess,
+  #{
+    nozzle_mm: 0.4,
+    layer_height_mm: 0.2,
+    walls: 3,
+    infill_pct: 25,
+    orientation: "as-modelled",
+    supports: "auto",
+  }
+);
