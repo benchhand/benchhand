@@ -145,3 +145,7 @@ scalar ReportFilePath extends string;
   ],
   total_bytes: 12,
 });
+
+@@example(RecoveredListInput, #{ folder: "/home/ada/hw/lamp" });
+@@example(RecoveredClearInput, #{ folder: "/home/ada/hw/lamp", plan_id: "01JH0000000000000000000002" });
+@@example(RecoveredClearInput, #{ folder: "/home/ada/hw/lamp", all: true });

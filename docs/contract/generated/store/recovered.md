@@ -56,6 +56,14 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "folder": "/home/ada/hw/lamp"
+}
+```
+
 ### `RecoveredClearInput`
 
 The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing
@@ -69,6 +77,24 @@ Type: object
 | `all` | boolean | no |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "folder": "/home/ada/hw/lamp",
+  "plan_id": "01JH0000000000000000000002"
+}
+```
+
+Example:
+
+```json
+{
+  "folder": "/home/ada/hw/lamp",
+  "all": true
+}
+```
 
 ### `SlotReport`
 

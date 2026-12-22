@@ -70,6 +70,108 @@
           }
         }
       ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredListInput",
+      "valid": [
+        {
+          "folder": "/home/ada/hw/lamp"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/folder",
+          "instance": {}
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "folder": "/home/ada/hw/lamp",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/folder",
+          "instance": {
+            "folder": 12345
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredClearInput",
+      "valid": [
+        {
+          "folder": "/home/ada/hw/lamp",
+          "plan_id": "01JH0000000000000000000002"
+        },
+        {
+          "folder": "/home/ada/hw/lamp",
+          "all": true
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/folder",
+          "instance": {
+            "plan_id": "01JH0000000000000000000002"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "folder": "/home/ada/hw/lamp",
+            "plan_id": "01JH0000000000000000000002",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/folder",
+          "instance": {
+            "folder": 12345,
+            "plan_id": "01JH0000000000000000000002"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/folder",
+          "instance": {
+            "all": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "folder": "/home/ada/hw/lamp",
+            "all": true,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/folder",
+          "instance": {
+            "folder": 12345,
+            "all": true
+          }
+        }
+      ]
     }
   ]
 }

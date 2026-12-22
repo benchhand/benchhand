@@ -56,7 +56,12 @@
         "folder": {
           "$ref": "#/$defs/ProjectFolder"
         }
-      }
+      },
+      "examples": [
+        {
+          "folder": "/home/ada/hw/lamp"
+        }
+      ]
     },
     "RecoveredClearInput": {
       "description": "The arguments of recovered.clear, which benchhand recovered clear runs: folder is the project folder, as for recovered.list; plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing",
@@ -75,7 +80,17 @@
         "all": {
           "type": "boolean"
         }
-      }
+      },
+      "examples": [
+        {
+          "folder": "/home/ada/hw/lamp",
+          "plan_id": "01JH0000000000000000000002"
+        },
+        {
+          "folder": "/home/ada/hw/lamp",
+          "all": true
+        }
+      ]
     },
     "SlotReport": {
       "description": "One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them",

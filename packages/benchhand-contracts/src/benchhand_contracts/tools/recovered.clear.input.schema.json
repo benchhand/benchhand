@@ -23,6 +23,16 @@
       "type": "boolean"
     }
   },
+  "examples": [
+    {
+      "folder": "/home/ada/hw/lamp",
+      "plan_id": "01JH0000000000000000000002"
+    },
+    {
+      "folder": "/home/ada/hw/lamp",
+      "all": true
+    }
+  ],
   "$defs": {
     "store.recovered.PlanUlid": {
       "description": "A ULID, 26 characters of Crockford's base 32",
