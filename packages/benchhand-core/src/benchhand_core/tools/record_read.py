@@ -13,8 +13,10 @@ reading it. Git's and benchhand's own state isn't the record: a path into ``.git
 than the committed ``.benchhand/version/``, named or resolved, is ``record.path_outside`` too, so a remote's
 credentials in ``.git/config`` never reach a result.
 
-The read itself is M1.4's, ``project.read.read_bytes``, the bounded read every v8 loader uses, under the same
-cap (``TOML_CAP_BYTES``), so its refusals are the loaders' and name the path as given: ``record.missing``,
+The path is resolved once, and that one target is checked against the private-path rule, read and reported, so a link
+swapped meanwhile can't make the bytes and the reported path disagree. The read itself is M1.4's bounded one that
+every v8 loader uses (``project.read.read_resolved``, which ``read_bytes`` runs after its own resolution), under the
+same cap (``TOML_CAP_BYTES``), so its refusals are the loaders' and name the path as given: ``record.missing``,
 ``record.path_refused`` for a folder, a FIFO (refused before it is opened) or another file that isn't regular,
 ``record.too_large``, refused unread, and ``record.unreadable`` for a file the system won't read or a link loop.
 Text that isn't UTF-8 is ``record.unreadable`` too, since a file the agent reads need not be TOML. Each is an
@@ -38,7 +40,7 @@ from benchhand_contracts.models.record.read_schema import RecordReadInput, Recor
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
-from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_bytes
+from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_resolved
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 
@@ -93,10 +95,11 @@ def _resolved(root: Path, path: str) -> tuple[Path, Path]:
     return top, file
 
 
-def _text(root: Path, path: str) -> str | Finding:
-    """The text of the project file ``path`` below ``root``, read by M1.4's bounded read, or the finding of the
-    refusal: an empty file is the empty text, and bytes that aren't UTF-8 are ``record.unreadable``."""
-    data = read_bytes(root, path, cap=CAP_BYTES)
+def _text(file: Path, path: str) -> str | Finding:
+    """The text of ``file``, the one resolution of the project path ``path``, read by M1.4's bounded read, or the
+    finding of the refusal, which names ``path``: an empty file is the empty text, and bytes that aren't UTF-8 are
+    ``record.unreadable``."""
+    data = read_resolved(file, path, cap=CAP_BYTES)
     if isinstance(data, Refused):
         return "" if data.finding.code == _EMPTY else data.finding
     try:
@@ -143,7 +146,7 @@ def record_read_body() -> ToolBody:
             return _error([error(PATH_OUTSIDE, path, outside.message, action=outside.action)])
         except OSError as failure:  # a link loop, which no path resolves through
             return _error([_loop(path, failure)])
-        text = _text(root, path)
+        text = _text(file, path)
         if isinstance(text, Finding):
             return _error([text])
         _report(call, top, file, text)
