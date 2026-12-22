@@ -171,3 +171,27 @@ def test_a_one_part_scene_gives_a_document_and_a_read_back_tree_with_one_app_par
             },
         ],
     }
+
+
+def test_a_project_named_with_a_colon_keeps_its_name_as_the_label_and_the_file_stem(
+    built: tuple[Path, Path], tmp_path: Path
+) -> None:
+    """``lamp:rev-b`` is a valid project basename (``store/location``): design §22 uses it verbatim for both."""
+    environment, step = built
+    kit = Kit(
+        command=command(environment),
+        scratch=(tmp_path / "kit").resolve(),
+        env=provider_environment([]),
+        manifest=load_manifest(SHIPPED),
+        inputs={METHOD: {"call": scene(step) | {"project": "lamp:rev-b"}}},
+    )
+    kit.scratch.mkdir()
+    with kit.ready() as (session, _):
+        params = kit.hook_params(session, METHOD)
+        result = kit.checked_call(session, METHOD, params).message["result"]
+        document = Path(params["outDir"]) / "cad" / "lamp:rev-b.FCStd"
+
+    assert result["coverage"] == {"status": "pass"}
+    assert [each["path"] for each in result["artifacts"]] == [str(document)]
+    assert result["output"]["label"] == "lamp:rev-b"
+    assert document.is_file()

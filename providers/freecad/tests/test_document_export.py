@@ -16,8 +16,10 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from benchhand_core.freecad.host import Host
@@ -27,7 +29,7 @@ from benchhand_provider import contract
 from benchhand_provider.conformance import Timers, load_manifest, run_conformance
 from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.runner import Report
-from benchhand_provider.conformance.session import provider_environment
+from benchhand_provider.conformance.session import Reply, Session, provider_environment
 from freecad_stand_in import (
     WAIT,
     assert_gone,
@@ -63,6 +65,11 @@ def read(path):
     while True:
         time.sleep(0.1)
 """
+UNREADABLE_PART = """\
+def read(path):
+    raise RuntimeError("not a STEP file FreeCAD can read")
+"""
+EARLIER_DOCUMENT = b"PK an earlier run's document, which this call must not touch"
 CANDIDATE_LIST = """
 [[versions]]
 version = "1.1.4"
@@ -101,14 +108,14 @@ def scene(step: Path) -> dict[str, Any]:
 class HungKit:
     """The kit over the shipped manifest, run under a stand-in FreeCAD that hangs in ``Part.read``."""
 
-    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, part: str = HUNG_PART) -> None:
         stand_in = make_stand_in(tmp_path / "freecad")
         self.root, self.program = tmp_path, stand_in.freecadcmd
         lib = stand_in.freecadcmd.parent.parent / "lib"
         self.note = tmp_path / "job.pid"
         with (lib / "FreeCAD.py").open("a") as module:
             module.write(HUNG_FREECAD)
-        (lib / "Part.py").write_text(HUNG_PART.format(note=str(self.note)))
+        (lib / "Part.py").write_text(part.format(note=str(self.note)))
         monkeypatch.setenv("PATH", f"{stand_in.freecadcmd.parent}:{os.environ['PATH']}")
         monkeypatch.delenv("FREECADCMD", raising=False)
         environment = make_environment(tmp_path / "environment")
@@ -140,6 +147,42 @@ def hung(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
     return HungKit(tmp_path, monkeypatch)
 
 
+@pytest.fixture
+def unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
+    """The same kit, whose FreeCAD raises in ``Part.read``: a regular STEP file it can't read."""
+    return HungKit(tmp_path, monkeypatch, part=UNREADABLE_PART)
+
+
+def answer(kit: Kit, session: Session, params: Any) -> Reply:
+    """The reply to one call, without the kit's reconcile of ``outDir`` with the artifacts: it counts a file that
+    was there before the call, as these tests put one, as an unlisted write of the provider's."""
+    request = session.request(METHOD, params)
+    with patch.object(Session, "_reconcile"):
+        return session.await_call(request, time.monotonic() + kit.timers.hook_seconds(METHOD))
+
+
+def call_over(kit: HungKit, which: str, earlier: bytes | None) -> tuple[dict[str, Any], Path]:
+    """One ``document-export`` call, in an ``outDir`` that holds ``earlier`` at ``cad/cube.FCStd`` when given: the
+    call's structured result, and the destination."""
+    run = Kit(
+        command=kit.command,
+        scratch=(kit.root / "kit").resolve(),
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+        manifest=load_manifest(SHIPPED),
+        inputs=kit.inputs,
+    )
+    run.scratch.mkdir()
+    with run.ready() as (session, _):
+        params = run.hook_params(session, METHOD, which)
+        destination = Path(params["outDir"]) / "cad" / "cube.FCStd"
+        if earlier is not None:
+            destination.parent.mkdir()
+            destination.write_bytes(earlier)
+        reply = answer(run, session, params)
+    return reply.message["result"], destination
+
+
 def processes_under(program: Path) -> list[int]:
     """The processes whose command line names ``program``."""
     listing = subprocess.run(["ps", "-eo", "pid=,args="], capture_output=True, text=True, check=True).stdout
@@ -148,6 +191,77 @@ def processes_under(program: Path) -> list[int]:
 
 def statuses(report: Report) -> dict[str, str]:
     return {result.name: result.status for result in report.results}
+
+
+def test_a_failed_export_over_an_earlier_document_is_unknown_and_keeps_that_document_byte_for_byte(
+    unreadable: HungKit,
+) -> None:
+    """A rerun in a retained ``outDir``: FreeCAD can't read the STEP, and the answer is ``unknown`` while the
+    earlier ``.FCStd`` is what it was. The call names the taken destination and starts no job."""
+    result, destination = call_over(unreadable, "slow", EARLIER_DOCUMENT)
+
+    assert destination.read_bytes() == EARLIER_DOCUMENT
+    assert result["coverage"]["status"] == "unknown"
+    assert str(destination) in result["coverage"]["reason"]
+    assert "output" not in result
+    assert result["artifacts"] == []
+    assert not unreadable.note.exists()
+
+
+def test_a_taken_destination_is_unknown_and_starts_no_job_and_keeps_the_file(hung: HungKit) -> None:
+    result, destination = call_over(hung, "slow", EARLIER_DOCUMENT)
+
+    assert result["coverage"]["status"] == "unknown"
+    assert "already taken" in result["coverage"]["reason"]
+    assert destination.read_bytes() == EARLIER_DOCUMENT
+    assert not hung.note.exists()
+
+
+def test_a_cad_folder_that_isnt_a_folder_is_unknown_and_the_file_there_is_kept(hung: HungKit) -> None:
+    run = Kit(
+        command=hung.command,
+        scratch=(hung.root / "kit").resolve(),
+        env=provider_environment([]),
+        timers=FAST_TIMERS,
+        manifest=load_manifest(SHIPPED),
+        inputs=hung.inputs,
+    )
+    run.scratch.mkdir()
+    with run.ready() as (session, _):
+        params = run.hook_params(session, METHOD, "slow")
+        folder = Path(params["outDir"]) / "cad"
+        folder.write_bytes(EARLIER_DOCUMENT)
+        result = answer(run, session, params).message["result"]
+
+    assert result["coverage"]["status"] == "unknown"
+    assert "not a plain folder" in result["coverage"]["reason"]
+    assert folder.read_bytes() == EARLIER_DOCUMENT
+    assert not hung.note.exists()
+
+
+def test_a_failed_export_in_a_fresh_outdir_leaves_nothing_behind(unreadable: HungKit) -> None:
+    """The job runs, FreeCAD can't read the STEP, the answer is ``unknown`` with FreeCAD's reason, and ``outDir``
+    holds no ``cad`` folder."""
+    result, destination = call_over(unreadable, "slow", None)
+
+    assert result["coverage"]["status"] == "unknown"
+    assert "couldn't read the STEP of CUB-0001" in result["coverage"]["reason"]
+    assert not destination.parent.exists()
+
+
+@pytest.mark.parametrize("name", ["lamp:rev-b", "lamp rev", "Lamp.v2", "..lamp", "ünï", "a" * 128])
+def test_the_input_takes_any_single_segment_basename_as_the_project(name: str) -> None:
+    """``store/location`` keeps ``:`` and the like in a project path, so its basename is a valid project name."""
+    given = scene(Path("/tmp/cube.step")) | {"project": name}
+
+    assert contract.check("CadAppDocumentExportInput", given) == []
+
+
+@pytest.mark.parametrize("name", ["", ".", "..", "hw/lamp", "lamp\nrev", "lamp\x7f", "a" * 129])
+def test_the_input_refuses_a_project_that_isnt_a_single_path_segment(name: str) -> None:
+    given = scene(Path("/tmp/cube.step")) | {"project": name}
+
+    assert contract.check("CadAppDocumentExportInput", given) != []
 
 
 def test_the_manifest_declares_the_hook_and_its_id_has_the_hook_id_grammar() -> None:

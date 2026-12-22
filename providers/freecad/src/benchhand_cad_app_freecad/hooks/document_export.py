@@ -14,13 +14,17 @@ What it answers:
 - an ``input`` that breaks ``CadAppDocumentExportInput`` is ``invalid-params``;
 - with no selected environment, or a host that didn't offer ``artifacts``, it is ``unknown`` and no job starts;
 - a part whose STEP isn't a regular file is outside its coverage: ``unknown``, and no job starts;
+- a destination that is already occupied, by a file of an earlier run or anything else, or a ``cad`` folder that
+  isn't a plain directory, is ``unknown`` naming it, and no job starts: the hook never writes over or deletes
+  what it didn't create;
 - a job that gives no valid result, or a STEP FreeCAD can't read, is ``unknown`` with the job's reason and no
   ``output``;
 - otherwise ``pass``, with the document as an artifact of role ``document``, the read-back tree in ``output``, and
   ``nondeterministic``, because FreeCAD stamps each save with a fresh Uid and time.
 
 A document that is written but not listed, because the readback failed or the call was cancelled, is removed, so
-``outDir`` holds only what the result lists.
+``outDir`` holds only what the result lists. Only a destination that was free when the call began is ever removed, and
+the ``cad`` folder only when this call made it and it is empty.
 """
 
 from __future__ import annotations
@@ -53,6 +57,8 @@ JOBS = Path(__file__).resolve().parent
 EXPORT_JOB = JOBS / "document_export_job.py"
 READBACK_JOB = JOBS / "document_readback_job.py"
 NO_ENVIRONMENT = "no built freecad environment was handed to the provider, so no FreeCAD job can run and no document was written"
+OCCUPIED = "the document's destination {path} is already taken, so nothing was written; remove it or use a fresh outDir"
+NOT_A_FOLDER = "{path} is not a plain folder, so no document was written under it"
 NO_ARTIFACTS = "the host didn't offer the artifacts feature, so the document can't be handed over"
 
 Hook = Callable[[HookParamsBase, Context], HookResultBase]
@@ -70,13 +76,16 @@ def document_export(environment: Path | None) -> Hook:
         if (problem := unreadable_step(scene)) is not None:
             return unknown(problem)
         target = document_path(params.out_dir, scene["project"])
+        if (problem := occupied(target)) is not None:
+            return unknown(problem)
+        made_folder = not target.parent.exists()
         try:
             answer = exported(params, ctx, environment, target)
         except BaseException:
-            discard(target)
+            discard(target, made_folder=made_folder)
             raise
         if not answer.artifacts:
-            discard(target)
+            discard(target, made_folder=made_folder)
         return answer
 
     return run
@@ -130,6 +139,24 @@ def unreadable_step(scene: dict[str, Any]) -> str | None:
     return None
 
 
+def occupied(target: Path) -> str | None:
+    """Why ``target`` isn't free to write, or None: its ``cad`` folder is there and isn't a plain directory, or
+    anything, even a dangling link, is at ``target``. The check comes before any job, so what the hook later
+    removes is only what it wrote."""
+    folder = target.parent
+    try:
+        mode = folder.lstat().st_mode
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return NOT_A_FOLDER.format(path=folder) + f" ({error.strerror})"
+    if not stat.S_ISDIR(mode):
+        return NOT_A_FOLDER.format(path=folder)
+    if os.path.lexists(target):
+        return OCCUPIED.format(path=target)
+    return None
+
+
 def checked_output(output: Any) -> dict[str, Any]:
     """The readback's ``output``, or ``internal-error`` when it breaks the definition: never a result the host
     refuses."""
@@ -143,8 +170,10 @@ def checked_output(output: Any) -> dict[str, Any]:
     return output
 
 
-def discard(target: Path) -> None:
-    """Remove an unlisted document and its folder when that is empty."""
+def discard(target: Path, *, made_folder: bool) -> None:
+    """Remove an unlisted document that this call wrote, and its folder when this call made it and it is empty.
+    ``occupied`` found ``target`` free, so it is this call's."""
     target.unlink(missing_ok=True)
-    with contextlib.suppress(OSError):  # a folder that holds anything else stays
-        target.parent.rmdir()
+    if made_folder:
+        with contextlib.suppress(OSError):  # a folder that holds anything else stays
+            target.parent.rmdir()

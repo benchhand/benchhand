@@ -173,7 +173,7 @@ export type KernelRefusalCode =
   | "kernel.input_too_large"
   | "kernel.geometry_mismatch";
 /**
- * The project's name: the basename of the project path that the version's manifest recorded at save. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`
+ * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
  */
 export type CadAppProjectName = string;
 /**
@@ -1439,7 +1439,7 @@ export interface CadAppDocumentObject {
  */
 export interface CadAppDocumentExportOutput {
   /**
-   * The project's name: the basename of the project path that the version's manifest recorded at save. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`
+   * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
    */
   label: string;
   /**

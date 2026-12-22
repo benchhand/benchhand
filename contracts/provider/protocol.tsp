@@ -1170,10 +1170,11 @@ union CadAppDocumentExportResult {
 // reads the saved file back into `output`. Every string and array has a maximum, with the kernel's counts: at most
 // 5,000 parts, 5,000 occurrences, 1,000 subassemblies and 5,000 joints.
 
-/** The project's name: the basename of the project path that the version's manifest recorded at save. It is the document's Label and the stem of its file name, `cad/<project>.FCStd` */
+/** The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept */
 @minLength(1)
 @maxLength(128)
-@pattern("^[A-Za-z0-9][A-Za-z0-9._-]*$")
+@pattern("^[^/\\u0000-\\u001f\\u007f]+$")
+@extension("not", #{ pattern: "^\\.{1,2}$" })
 scalar CadAppProjectName extends string;
 
 /** A version name, such as 0.1.0 or 2.0.0-quiet.1 */
