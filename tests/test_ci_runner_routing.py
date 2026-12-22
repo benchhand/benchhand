@@ -30,8 +30,9 @@ FULL_ONLY = {"shards", "wheels"}
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
-# An org owns this many heavy runners (gh-runner-pool): a `tests` matrix larger than it could never route to the pool.
-HEAVY_RUNNERS_PER_ORG = 6
+# The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs fit in it with room for
+# a pull request beside a merge group, so the test matrix stops here (bead grp-tmu.40.1).
+MAX_SHARDS_PER_RUN = 8
 
 
 def plan_step() -> dict[str, Any]:
@@ -212,10 +213,10 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
 @pytest.mark.parametrize(
     ("heavy", "event", "mode_and_splits", "recipes"),
     [
-        ("true", "pull_request", ("pr", "6"), ["test-shard 3 6", "test-fuzz"]),
-        ("false", "pull_request", ("pr", "3"), ["test-shard-pr 3 3", "test-fuzz-replay"]),
-        ("false", "pull_request", ("full", "6"), ["test-shard-no-cov 3 6", "test-fuzz-replay"]),
-        ("false", "merge_group", ("full", "6"), ["test-shard-no-cov 3 6", "test-fuzz-matrix"]),
+        ("true", "pull_request", ("pr", "8"), ["test-shard 3 8", "test-fuzz"]),
+        ("false", "pull_request", ("pr", "6"), ["test-shard-pr 3 6", "test-fuzz-replay"]),
+        ("false", "pull_request", ("full", "8"), ["test-shard-no-cov 3 8", "test-fuzz-replay"]),
+        ("false", "merge_group", ("full", "8"), ["test-shard-no-cov 3 8", "test-fuzz-matrix"]),
     ],
 )
 def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
@@ -249,10 +250,10 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
 @pytest.mark.parametrize(
     ("event", "expected"),
     [
-        # A pull request runs the default tests without the heavy ones, in three shards.
-        ("pull_request", ("pr", "3")),
-        ("merge_group", ("full", "6")),
-        ("schedule", ("full", "6")),
+        # A pull request runs the default tests without the heavy ones, in six shards.
+        ("pull_request", ("pr", "6")),
+        ("merge_group", ("full", "8")),
+        ("schedule", ("full", "8")),
     ],
 )
 def test_a_pull_request_leaves_out_the_heavy_tests_and_every_other_event_runs_them_all(
@@ -266,16 +267,16 @@ def test_a_pull_request_leaves_out_the_heavy_tests_and_every_other_event_runs_th
 def test_a_pull_request_with_the_heavy_label_runs_every_test(tmp_path: Path) -> None:
     outputs = run_plan(tmp_path, "pull_request", "true", ("docs/a.md",))
 
-    assert outputs["splits"] == "6"
+    assert outputs["splits"] == "8"
 
 
-def test_the_shard_count_has_one_source_and_fits_the_heavy_runners_of_an_org(tmp_path: Path) -> None:
+def test_the_shard_count_has_one_source_and_fits_the_jobs_an_org_runs_at_once(tmp_path: Path) -> None:
     outputs = run_plan(tmp_path, "merge_group")
     count = int(outputs["splits"])
 
     assert json.loads(outputs["matrix"]) == {"splits": [count], "group": list(range(1, count + 1))}
     assert JOBS["test-shard"]["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.matrix) }}"
-    assert count == HEAVY_RUNNERS_PER_ORG
+    assert count == MAX_SHARDS_PER_RUN
 
 
 def test_no_job_selects_a_runner() -> None:
