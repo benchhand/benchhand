@@ -1,0 +1,90 @@
+---
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+// A section's index page: one link card per page of the section, with the page's one-line description.
+// The list is the sidebar group that holds this page, in the sidebar's order, and the descriptions are the
+// pages' front matter, so the list follows the pages and is never a copy. A subgroup is a heading and its
+// pages. A page without a description fails the build: say what the page is for, in its `description`.
+// scripts/folder-indexes.test.mjs checks that every folder of the built site has an index.
+import { LinkCard } from "@astrojs/starlight/components";
+import { getCollection } from "astro:content";
+
+type Link = { type: "link"; label: string; href: string; isCurrent: boolean };
+type Group = { type: "group"; label: string; entries: (Link | Group)[] };
+
+const { sidebar } = Astro.locals.starlightRoute;
+
+// The innermost group that holds a link to this page.
+function findGroup(entries: (Link | Group)[]): Group | undefined {
+  for (const entry of entries) {
+    if (entry.type !== "group") continue;
+    if (entry.entries.some((child) => child.type === "link" && child.isCurrent)) return entry;
+    const inner = findGroup(entry.entries);
+    if (inner) return inner;
+  }
+  return undefined;
+}
+
+const group = findGroup(sidebar as (Link | Group)[]);
+if (!group) throw new Error(`${Astro.url.pathname}: the sidebar has no group with a link to this page; add the page to its section in astro.config.mjs`);
+
+// href → front matter description, by the page's id ("guides/migration"; a folder's index is the folder).
+const base = import.meta.env.BASE_URL.replace(/\/$/, "");
+const idOf = (href: string) => href.slice(base.length).replace(/^\/+|\/+$/g, "");
+const descriptions = new Map((await getCollection("docs")).map((entry) => [entry.id.replace(/\/index$/, ""), entry.data.description]));
+
+function card(link: Link) {
+  const description = descriptions.get(idOf(link.href));
+  if (!description) throw new Error(`${link.href} has no description in its front matter; the section index lists it with one`);
+  return { title: link.label, href: link.href, description };
+}
+
+// A group's own pages, without the index page itself. A deeper group is flattened into its parent's list.
+function pagesOf(entries: (Link | Group)[]): Link[] {
+  return entries.flatMap((entry) => (entry.type === "group" ? pagesOf(entry.entries) : entry.isCurrent ? [] : [entry]));
+}
+
+// A subgroup's index, when it has one, is the "Contents" page: the heading links to it.
+const contentsOf = (sub: Group) => pagesOf(sub.entries).find((link) => link.label === "Contents");
+const entries = group.entries.filter((entry) => entry.type === "group" || !entry.isCurrent);
+---
+
+<div class="bh-section-index not-content">
+  {
+    entries.map((entry) => {
+      if (entry.type === "link") return <LinkCard {...card(entry)} />;
+      const contents = contentsOf(entry);
+      return (
+        <section>
+          <h2>{contents ? <a href={contents.href}>{entry.label}</a> : entry.label}</h2>
+          {pagesOf(entry.entries)
+            .filter((link) => link !== contents)
+            .map((link) => <LinkCard {...card(link)} />)}
+        </section>
+      );
+    })
+  }
+</div>
+
+<style>
+  .bh-section-index {
+    display: grid;
+    gap: 0.75rem;
+  }
+  section {
+    display: grid;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+  }
+  h2 {
+    margin: 0;
+    font: 600 0.8rem/1.4 var(--__sl-font-mono);
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--sl-color-gray-3);
+  }
+  h2 a {
+    color: inherit;
+  }
+</style>

@@ -21,7 +21,7 @@ import { gfm } from "micromark-extension-gfm";
 import { visit } from "unist-util-visit";
 
 import { base, repoRoot, repoUrl, schemaIdPrefix, schemaServedPath, schemaSources, site } from "../site-url.mjs";
-import { contractsIndexPage } from "./section-indexes.mjs";
+import { contractsIndexPage, folderIndexPage } from "./section-indexes.mjs";
 
 const siteRoot = fileURLToPath(new URL("..", import.meta.url));
 const docsOut = path.join(siteRoot, "src/content/docs");
@@ -199,6 +199,29 @@ function convertPage(source, dest, plan, rewrites) {
   return `${frontMatter.join("\n")}\n${body.replace(/^\s*\n/, "\n")}`;
 }
 
+// Every folder of synced pages with no index of its own (the generated contracts, by area) gets one that lists its pages,
+// so its URL is not a 404. `written` maps each destination so far to its page title; an index is written deepest folder
+// first, so a folder's index can list its subfolders' indexes. A folder with a page beside it (`flow.md` beside `flow/`)
+// already answers at its URL, and a second page would claim the route twice. Returns how many it wrote.
+function writeFolderIndexes(written) {
+  const root = "reference/contracts";
+  const dirs = new Set();
+  for (const dest of written.keys()) {
+    for (let dir = path.posix.dirname(dest); dir.startsWith(`${root}/`); dir = path.posix.dirname(dir)) dirs.add(dir);
+  }
+  const missing = [...dirs].filter((dir) => !written.has(`${dir}/index.md`) && !written.has(`${dir}.md`)).sort((a, b) => b.length - a.length);
+  for (const dir of missing) {
+    const items = [...written]
+      .filter(([dest]) => path.posix.dirname(dest) === dir || (path.posix.dirname(path.posix.dirname(dest)) === dir && dest.endsWith("/index.md")))
+      .map(([dest, title]) => ({ route: routeOf(dest), title, dest }))
+      .sort((a, b) => (a.dest < b.dest ? -1 : 1));
+    const page = folderIndexPage(dir, items);
+    write(`${dir}/index.md`, page);
+    written.set(`${dir}/index.md`, JSON.parse(page.match(/^title: (.*)$/m)[1]));
+  }
+  return missing.length;
+}
+
 function write(dest, content) {
   const file = path.join(docsOut, dest);
   mkdirSync(path.dirname(file), { recursive: true });
@@ -259,7 +282,12 @@ function main() {
   for (const output of OUTPUTS) rmSync(path.join(siteRoot, output), { recursive: true, force: true });
   const plan = planCopies();
   const rewrites = [];
-  for (const [source, dest] of plan.pages) write(dest, convertPage(source, dest, plan, rewrites));
+  const written = new Map();
+  for (const [source, dest] of plan.pages) {
+    const page = convertPage(source, dest, plan, rewrites);
+    write(dest, page);
+    written.set(dest, JSON.parse(page.match(/^title: (.*)$/m)[1]));
+  }
   for (const [source, dest] of plan.assets) {
     mkdirSync(path.dirname(path.join(docsOut, dest)), { recursive: true });
     cpSync(path.join(repoRoot, source), path.join(docsOut, dest));
@@ -267,13 +295,16 @@ function main() {
   const schemaCount = syncSchemas();
   // The contracts index is a table built from its sources, in place of the synced README.
   write("reference/contracts/index.md", contractsIndexPage(schemasSource));
+  written.set("reference/contracts/index.md", "Contracts");
+  written.set("reference/contracts/schemas.md", "JSON Schemas");
+  const indexCount = writeFolderIndexes(written);
 
   mkdirSync(path.join(siteRoot, ".cache"), { recursive: true });
   const tsv = ["source\trule\tfrom\tto", ...rewrites.map((row) => row.join("\t"))].join("\n");
   writeFileSync(path.join(siteRoot, ".cache/link-rewrites.tsv"), `${tsv}\n`);
 
   const byRule = Map.groupBy(rewrites, (row) => row[1]);
-  console.log(`synced ${plan.pages.size} pages, ${plan.assets.size} images and ${schemaCount} schemas`);
+  console.log(`synced ${plan.pages.size} pages, ${plan.assets.size} images and ${schemaCount} schemas, and wrote ${indexCount} folder indexes`);
   for (const [rule, rows] of byRule) console.log(`  ${rows.length} links: ${rule}`);
   console.log(`  every rewrite: ${toPosix(path.relative(process.cwd(), path.join(siteRoot, ".cache/link-rewrites.tsv")))}`);
 }

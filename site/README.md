@@ -33,6 +33,11 @@ Because the default follows `release.toml`, a rename of the repository moves the
 3. Set the repository variable `DOCS_URL` to `https://docs.example.org/`. The base becomes `/`, so no path prefix remains.
 4. Run the `release-docs` workflow again, or the `docs-site` workflow by hand, to rebuild with the new URL.
 
+### Section indexes
+
+Every folder of the site answers at its URL. A hand-written section has an `index.mdx` that holds `<SectionIndex />` ([`SectionIndex.astro`](src/components/SectionIndex.astro)): it lists the pages of the sidebar group that holds the index, in the sidebar's order, with each page's front matter `description`. Add a new section's index to its sidebar group, and give every page a `description`, or the build fails. The sync writes an index for each generated folder under `reference/contracts/`.
+`pnpm test` runs [`folder-indexes.test.mjs`](scripts/folder-indexes.test.mjs), which fails when a folder of `dist/` that holds pages has no `index.html`.
+
 ### The schema `$id`s
 
 Every schema's `$id` is `https://benchhand.dev/contracts/<name>` (owner decision, 2026-12-21, which moved the `$id`s to a domain the project owns; ADR-0017), and the site serves `<name>` at `/contracts/<name>` below its root.
