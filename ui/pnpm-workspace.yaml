@@ -1,3 +1,7 @@
 packages:
   - "*"
   - "!node_modules"
+# esbuild's install script only swaps in its binary,
+# which the optional platform package already holds.
+allowBuilds:
+  esbuild: false
