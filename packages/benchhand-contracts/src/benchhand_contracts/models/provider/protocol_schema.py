@@ -923,6 +923,26 @@ class KernelInspectPartsInput(ContractModel):
     """
 
 
+class KernelWallThicknessInput(ContractModel):
+    """
+    The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["wall_thickness"]
+    geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
+    parts: Annotated[
+        list[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9-]{1,31}$")]] | None,
+        Field(max_length=5000),
+    ] = None
+    """
+    At most 5,000 part numbers
+    """
+
+
 class KernelStepFaces(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1173,6 +1193,53 @@ class KernelInspectPartsOutput(ContractModel):
     values: Values4
 
 
+class KernelWallThicknessStatus(Enum):
+    """
+    Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
+    """
+
+    sampled = "sampled"
+    indeterminate = "indeterminate"
+
+
+class KernelWallThicknessPart(ContractModel):
+    """
+    One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    status: KernelWallThicknessStatus
+    sampled_min_mm: Annotated[float | None, Field(ge=0.0)] = None
+    at: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    samples: Annotated[int, Field(ge=0)]
+    coverage: Annotated[float, Field(ge=0.0, le=1.0)]
+
+
+class Values5(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    parts: Annotated[list[KernelWallThicknessPart], Field(max_length=5000)]
+
+
+class KernelWallThicknessOutput(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    operation: Literal["wall_thickness"]
+    kernel: KernelIdentity
+    values: Values5
+
+
 class KernelStepFacesValue(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -1218,6 +1285,7 @@ class Operation(Enum):
     mass_props = "mass_props"
     interference = "interference"
     inspect = "inspect"
+    wall_thickness = "wall_thickness"
     step_query = "step_query"
     diff = "diff"
 
@@ -1873,6 +1941,7 @@ class KernelInspectOutput(
         | KernelMassPropsOutput
         | KernelInterferenceOutput
         | KernelInspectPartsOutput
+        | KernelWallThicknessOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
         | KernelQueryInvalidOutput
@@ -1884,6 +1953,7 @@ class KernelInspectOutput(
         | KernelMassPropsOutput
         | KernelInterferenceOutput
         | KernelInspectPartsOutput
+        | KernelWallThicknessOutput
         | KernelStepQueryOutput
         | KernelDiffOutput
         | KernelQueryInvalidOutput
@@ -1917,6 +1987,7 @@ class KernelInspectInput(
         | KernelMassPropsInput
         | KernelInterferenceInput
         | KernelInspectPartsInput
+        | KernelWallThicknessInput
         | KernelStepQueryInput
         | KernelDiffInput
     ]
@@ -1927,6 +1998,7 @@ class KernelInspectInput(
         | KernelMassPropsInput
         | KernelInterferenceInput
         | KernelInspectPartsInput
+        | KernelWallThicknessInput
         | KernelStepQueryInput
         | KernelDiffInput,
         Field(

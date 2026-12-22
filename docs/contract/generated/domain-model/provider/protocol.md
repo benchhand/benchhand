@@ -6,7 +6,7 @@ Message shapes of the benchhand provider protocol. Prose rules: docs/contract/pr
 
 ## Diagrams
 
-110 types in 13 diagrams.
+114 types in 13 diagrams.
 
 ### 1. `protocol`
 
@@ -56,8 +56,6 @@ Relationships in diagram 3:
 
 | Source | Relation | Target | Cardinality |
 |---|---|---|---|
-| PartGeometry | composition via `step` | KernelFileRef | 1 |
-| PartGeometry | composition via `glb` | KernelFileRef | 1 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelMeasureInput | — |
 | KernelSectionInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelSectionInput | composition via `plane` | KernelSectionInput.plane | 1 |
@@ -71,6 +69,8 @@ Relationships in diagram 3:
 | KernelInspectInput | inheritance (the source is the parent) | KernelInterferenceInput | — |
 | KernelInspectPartsInput | composition via `geometry` | PartGeometry | 1..5000 |
 | KernelInspectInput | inheritance (the source is the parent) | KernelInspectPartsInput | — |
+| KernelWallThicknessInput | composition via `geometry` | PartGeometry | 1..5000 |
+| KernelInspectInput | inheritance (the source is the parent) | KernelWallThicknessInput | — |
 | KernelInspectInput | inheritance (the source is the parent) | KernelStepQueryInput | — |
 | KernelDiffPair | composition via `a` | PartGeometry | 0..1 |
 | KernelDiffPair | composition via `b` | PartGeometry | 0..1 |
@@ -92,11 +92,12 @@ Relationships in diagram 4:
 | KernelSectionOutput | composition via `values` | KernelSectionOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelSectionOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
-| KernelInterferenceOutput | composition via `kernel` | KernelIdentity | 1 |
-| KernelInterferenceOutput.values | composition via `pairs` | KernelInterferenceOutput.values.pairs | 0..10000 |
-| KernelInterferenceOutput | composition via `values` | KernelInterferenceOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelInspectPartsOutput | — |
+| KernelWallThicknessOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelWallThicknessOutput.values | composition via `parts` | KernelWallThicknessPart | 0..5000 |
+| KernelWallThicknessOutput | composition via `values` | KernelWallThicknessOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelWallThicknessOutput | — |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelStepQueryOutput | — |
 | KernelDiffOutput | composition via `kernel` | KernelIdentity | 1 |
 | KernelDiffOutput | association via `rows` | DiffRow (model/diff) | 1..10000 |
@@ -240,13 +241,22 @@ Relationships in diagram 12:
 | KernelMassPropsOutput.values | composition via `parts` | KernelMassPropsOutput.values.parts | 0..5000 |
 | KernelMassPropsOutput | composition via `values` | KernelMassPropsOutput.values | 1 |
 | KernelInspectOutput | inheritance (the source is the parent) | KernelMassPropsOutput | — |
+| KernelInterferenceOutput | composition via `kernel` | KernelIdentity | 1 |
+| KernelInterferenceOutput.values | composition via `pairs` | KernelInterferenceOutput.values.pairs | 0..10000 |
+| KernelInterferenceOutput | composition via `values` | KernelInterferenceOutput.values | 1 |
+| KernelInspectOutput | inheritance (the source is the parent) | KernelInterferenceOutput | — |
 | CliRunParams | composition via `input` | CliRunInput | 1 |
 
-### 13. `KernelBuildPartResult`
+### 13. `ProgressParams`
 
-![Diagram 13 of provider/protocol, KernelBuildPartResult: the table below lists its relationships](protocol/13-kernelbuildpartresult.svg)
+![Diagram 13 of provider/protocol, ProgressParams: the table below lists its relationships](protocol/13-progressparams.svg)
 
-Diagram 13 has no relationships.
+Relationships in diagram 13:
+
+| Source | Relation | Target | Cardinality |
+|---|---|---|---|
+| PartGeometry | composition via `step` | KernelFileRef | 1 |
+| PartGeometry | composition via `glb` | KernelFileRef | 1 |
 
 Types of other contracts, drawn as stubs: [`common/runtime`](../common/runtime.md), [`model/diff`](../model/diff.md), [`provider/freecad-job`](freecad-job.md).
 
@@ -561,6 +571,18 @@ In diagram 3.
 | `geometry` | `PartGeometry[1..5000]` | yes |  |
 | `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
 
+### `KernelWallThicknessInput`
+
+In diagram 3.
+
+The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const wall_thickness` | yes |  |
+| `geometry` | `PartGeometry[1..5000]` | yes |  |
+| `parts` | `KernelPartNumber[0..5000]` | no | At most 5,000 part numbers |
+
 ### `KernelDiffInput`
 
 In diagram 3.
@@ -584,19 +606,6 @@ One part's two geometries, as the host resolved them: a in version a, b in versi
 | `pn` | `KernelPartNumber` | yes |  |
 | `a` | `PartGeometry` | no |  |
 | `b` | `PartGeometry` | no |  |
-
-### `PartGeometry`
-
-In diagram 3.
-
-A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
-
-| Field | Type | Required | Description |
-|---|---|---|---|
-| `pn` | `KernelPartNumber` | yes |  |
-| `step` | `KernelFileRef` | yes |  |
-| `glb` | `KernelFileRef` | yes |  |
-| `source` | `enum built\|reused` | yes |  |
 
 ### `KernelInspectOutput` «union»
 
@@ -645,33 +654,38 @@ In diagram 4.
 | `perimeter_mm` | `number` | yes |  |
 | `svg` | `KernelAbsPath` | no | The section drawing at the request's svg, also listed as an artifact |
 
-### `KernelInterferenceOutput`
+### `KernelWallThicknessOutput`
 
 In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `operation` | `const interference` | yes |  |
+| `operation` | `const wall_thickness` | yes |  |
 | `kernel` | `KernelIdentity` | yes |  |
 | `values` | `object` | yes |  |
 
-### `KernelInterferenceOutput.values`
+### `KernelWallThicknessOutput.values`
 
 In diagram 4.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `pairs` | `object[0..10000]` | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 |
+| `parts` | `KernelWallThicknessPart[0..5000]` | yes |  |
 
-### `KernelInterferenceOutput.values.pairs`
+### `KernelWallThicknessPart`
 
 In diagram 4.
 
+One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast, each from inside a valid closed solid of the part against that solid's own boundary, and `coverage` is the fraction of them that hit an opposite face, from 0 to 1; a face outside every such solid casts none. A sampled part has cast at least one ray and has a coverage of at least 0.95. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `a` | `KernelSlug` | yes |  |
-| `b` | `KernelSlug` | yes |  |
-| `overlap_mm3` | `number` | yes |  |
+| `pn` | `KernelPartNumber` | yes |  |
+| `status` | `KernelWallThicknessStatus = sampled\|indeterminate` | yes |  |
+| `sampled_min_mm` | `number` | no |  |
+| `at` | `number[3]` | no |  |
+| `samples` | `integer` | yes |  |
+| `coverage` | `number` | yes |  |
 
 ### `KernelDiffOutput`
 
@@ -1278,6 +1292,34 @@ In diagram 12.
 | `mass_g` | `number` | no | Absent when the part has no density |
 | `centre_mm` | `number[3]` | yes |  |
 
+### `KernelInterferenceOutput`
+
+In diagram 12.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `const interference` | yes |  |
+| `kernel` | `KernelIdentity` | yes |  |
+| `values` | `object` | yes |  |
+
+### `KernelInterferenceOutput.values`
+
+In diagram 12.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pairs` | `object[0..10000]` | yes | Each requested pair, or each overlapping pair when the request named none; at most 10,000 |
+
+### `KernelInterferenceOutput.values.pairs`
+
+In diagram 12.
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `a` | `KernelSlug` | yes |  |
+| `b` | `KernelSlug` | yes |  |
+| `overlap_mm3` | `number` | yes |  |
+
 ### `KernelPartDiagnostics`
 
 In diagram 12.
@@ -1342,7 +1384,7 @@ In diagram 12.
 
 ### `ProgressParams`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1353,7 +1395,7 @@ In diagram 12.
 
 ### `LogParams`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1363,7 +1405,7 @@ In diagram 12.
 
 ### `KernelBuildPart`
 
-In diagram 12.
+In diagram 13.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
@@ -1398,6 +1440,19 @@ What a `cad-app/unfold` request carries in `input`: one folded sheet-metal part 
 | `dxf` | `AbsPath` | yes | Where the provider writes the flat pattern's DXF, under `outDir`. Its artifact role is `dxf`. |
 | `flatStep` | `AbsPath` | no | Where the provider writes a flat STEP, extruded from the pattern's outline and holes, under `outDir`. Its artifact role is `flat-step`. Without it, no flat STEP is made. |
 
+### `PartGeometry`
+
+In diagram 13.
+
+A part's verified geometry: a host verified copy (spec 010 FR-015), a stored output that passed the reuse check (FR-020), or a version's snapshot output (FR-065). The provider reads each file once, hashes those bytes, uses only them, and fails the request with kernel.geometry_mismatch on a difference (FR-070). source is for the log and the payload only
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `pn` | `KernelPartNumber` | yes |  |
+| `step` | `KernelFileRef` | yes |  |
+| `glb` | `KernelFileRef` | yes |  |
+| `source` | `enum built\|reused` | yes |  |
+
 ## Enums
 
 Named enum definitions, and the enums of fields that have more than 6 values, which the field's type does not spell out. Enums have no colour in the diagrams.
@@ -1409,7 +1464,8 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 | `KernelPartStatus` | `pass`, `fail` | A part's build: pass or fail |
 | `KernelExportFormat` | `stl`, `3mf` | An export format |
 | `KernelStrictBooleanStatus` | `pass`, `fail`, `not_run` | OCCT's strict Boolean argument check: pass, fail, or not_run when the part has no Boolean to check |
+| `KernelWallThicknessStatus` | `sampled`, `indeterminate` | Whether a part's sampled thickness is a measurement: sampled when every face of the part belongs to a valid closed solid and has a sample point, and at least 95 % of the rays hit an opposite face; indeterminate otherwise. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14) |
 | `KernelRefusalCode` | `kernel.query_invalid`, `kernel.input_missing`, `kernel.input_unreadable`, `kernel.input_too_large`, `kernel.geometry_mismatch` | The code of an inspection the provider refused |
 | `Method` | `initialize`, `initialized`, `shutdown`, `exit`, `$/cancelRequest`, `$/progress`, `$/log`, `kernel/build`, `kernel/export`, `kernel/inspect`, `cad-app/drawing`, `cad-app/assembly`, `cad-app/fem`, `cad-app/unfold`, `solver/solve`, `collision/check`, `collision/sweep`, `renderer/render`, `renderer/snapshot`, `viewer/show`, `viewer/compare`, `viewer/capture`, `process-check/check`, `store/put`, `store/get`, `store/list`, `policy/evaluate`, `cli/run` |  |
 | `ErrorObject.data.code` | `parse-error`, `invalid-request`, `method-not-found`, `invalid-params`, `internal-error`, `protocol-version-unsupported`, `required-feature-missing`, `not-initialized`, `message-too-large`, `request-cancelled`, `input-unsupported`, `external-missing` |  |
-| `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `step_query`, `diff` |  |
+| `KernelQueryInvalidOutput.operation` | `measure`, `section`, `mass_props`, `interference`, `inspect`, `wall_thickness`, `step_query`, `diff` |  |
