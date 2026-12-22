@@ -356,7 +356,10 @@ def test_the_time_bound_ends_the_freecadcmd_job(hung: HungKit) -> None:
     report = hung.run("timeout", probe_deadline=1.5)
 
     assert statuses(report) == {"timeout": "pass"}, report.results[0].detail
-    assert_gone([int(hung.note.read_text())])
+    # On a slow host the deadline can pass before the job reaches Part.read and writes its pid; the call is still
+    # answered in time, and no process of the job may be left either way.
+    if hung.note.exists():
+        assert_gone([int(hung.note.read_text())])
     assert processes_under(hung.program) == []
 
 
