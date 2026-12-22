@@ -43,12 +43,8 @@ SCRATCH_SAMPLE_SECONDS = 1.0
 REAP_SECONDS = 5.0
 BUILD_SECONDS = 600.0
 _PS_SECONDS = 5.0
-MAX_CENSUS_MISSES = 3
-"""The most consecutive failed censuses a watch tolerates: one miss is a transient, this many is no monitoring."""
-MAX_UNSAMPLED_SECONDS = 15.0
-"""The longest a watch goes without a successful census before it gives up on monitoring."""
 CLEANUP_CENSUS_ATTEMPTS = 2
-"""How many times cleanup asks ``ps`` when it times out: one retry, each wait bounded by ``_PS_SECONDS``."""
+"""How many times one cleanup census asks ``ps`` when it times out: one retry, within the census's budget."""
 _CHUNK_BYTES = 65536
 _LINES_PER_SAMPLE = 1024
 """The most queued lines a request reads between two watchdog samples."""
@@ -60,8 +56,6 @@ class Breach(StrEnum):
     deadline = "deadline"
     memory = "memory"
     scratch_total = "scratch_total"
-    unmonitored = "unmonitored"
-    """The census kept failing, so the call's memory was not observed: neither a breach nor a pass."""
 
 
 class OutsideScratchError(ValueError):
@@ -194,6 +188,9 @@ class ContainedRun:
     caller doesn't say, which reads as the call's own limit."""
     ended_at: float | None = None
     """The wall time the call ended, before any shutdown grace; None when the runner didn't observe it."""
+    monitored: bool = True
+    """Every census until the call ended succeeded, and at least one did: its memory was watched throughout. A
+    census in the shutdown grace can still find a memory breach, but never makes a call monitored."""
 
 
 class _BoundedStream:
@@ -276,15 +273,17 @@ class _Watch:
     """How many processes of the group the last sample found."""
     samples: int = 0
     """How many censuses succeeded."""
-    _misses: int = 0
-    _last_sample: float | None = None
+    misses: int = 0
+    """How many censuses failed or timed out."""
     _next_scratch: float = field(default=0.0)
+
+    @property
+    def monitored(self) -> bool:
+        return self.samples > 0 and self.misses == 0
 
     def breach(self, now: float, end: float) -> Breach | None:
         if now >= end:
             return Breach.deadline
-        if self._last_sample is None:
-            self._last_sample = now
         if self._census(now, end) is Breach.memory:
             return Breach.memory
         # The scratch check doesn't depend on the census: a host that can't list processes still has its disk
@@ -293,21 +292,21 @@ class _Watch:
             self._next_scratch = now + SCRATCH_SAMPLE_SECONDS
             if scratch_bytes(self.scratch_root) > self.limits.scratch_total_bytes:
                 return Breach.scratch_total
-        if self._misses >= MAX_CENSUS_MISSES or now - self._last_sample >= MAX_UNSAMPLED_SECONDS:
-            return Breach.unmonitored
         return None
 
     def _census(self, now: float, end: float) -> Breach | None:
-        """Sample the group's memory. A census the host couldn't give in time is a missed sample, not a failed
-        call, until ``MAX_CENSUS_MISSES`` in a row or ``MAX_UNSAMPLED_SECONDS`` pass without one. The wait is
-        bounded by what the call has left. Cleanup (`reap`) verifies through ps too and fails closed."""
+        """Sample the group's memory, the wait bounded by what is left until ``end``. A census the host couldn't
+        give is counted as a miss and never ends the call: the call ends unmonitored instead. One that ``end``
+        itself cut short isn't a miss: the call ended during it."""
         try:
             launched = launched_processes(process_table(min(_PS_SECONDS, end - now)), self.group)
-        except (OSError, subprocess.SubprocessError):
-            self._misses += 1
+        except subprocess.TimeoutExpired:
+            if time.monotonic() < end:
+                self.misses += 1
             return None
-        self._misses = 0
-        self._last_sample = now
+        except (OSError, subprocess.SubprocessError):
+            self.misses += 1
+            return None
         self.samples += 1
         self.live = len(launched)
         rss = sum(process.rss_bytes for process in launched)
@@ -396,12 +395,13 @@ class ContainedChild:
 
     def _watch(
         self, deadline_seconds: float, done: Callable[[], bool], settle_seconds: float = 0.0
-    ) -> tuple[Breach | None, float, int, float]:
+    ) -> tuple[Breach | None, float, int, float, bool]:
         """Sample the child until ``done`` or a breach; with ``settle_seconds``, keep sampling memory and scratch
         while what the child launched gets up to that long to end by itself, so a breach in the grace is the
         result too. Scratch is checked once more off the sample schedule before the grace, since a
-        shutdown can remove a file that passed the total between two samples. Gives the breach, the seconds until ``done`` or the breach, the peak RSS, and the wall time
-        then, before any grace, which is when the call ended. The caller reaps, then checks scratch last."""
+        shutdown can remove a file that passed the total between two samples. Gives the breach, the seconds until
+        ``done`` or the breach, the peak RSS, the wall time then, before any grace, which is when the call ended,
+        and whether the call was monitored, decided then too. The caller reaps, then checks scratch last."""
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
         end = start + deadline_seconds
@@ -411,17 +411,15 @@ class ContainedChild:
             if breach is not None or done():
                 break
             time.sleep(SAMPLE_SECONDS)
-        elapsed, ended_at = time.monotonic() - start, time.time()
+        elapsed, ended_at, monitored = time.monotonic() - start, time.time(), watch.monitored
         if breach is None and scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes:
             breach = Breach.scratch_total
         settle_end = time.monotonic() + settle_seconds
         while breach is None and watch.live and (now := time.monotonic()) < settle_end:
-            breach = watch.breach(now, math.inf)
+            breach = watch.breach(now, settle_end)
             if breach is None and watch.live:
                 time.sleep(SAMPLE_SECONDS)
-        if breach is None and not watch.samples:
-            breach = Breach.unmonitored
-        return breach, elapsed, watch.peak_rss_bytes, ended_at
+        return breach, elapsed, watch.peak_rss_bytes, ended_at, monitored
 
     def _scratch_last(self, breach: Breach | None) -> Breach | None:
         """Check scratch once more after the reap, after a breach too: a child can write past the total between
@@ -443,7 +441,7 @@ class ContainedChild:
         last, after the reap."""
         if self.process.stdin is not None:
             self.process.stdin.close()
-        breach, elapsed, peak, ended_at = self._watch(
+        breach, elapsed, peak, ended_at, monitored = self._watch(
             deadline_seconds, lambda: self.process.poll() is not None, settle_seconds
         )
         self.reap()
@@ -461,6 +459,7 @@ class ContainedChild:
             returncode=self.process.returncode,
             deadline_seconds=deadline_seconds,
             ended_at=ended_at,
+            monitored=monitored,
         )
 
     def request(
@@ -486,7 +485,7 @@ class ContainedChild:
 
         data = line.rstrip(b"\n") + b"\n"
         threading.Thread(target=_write_all, args=(self.process.stdin, data), daemon=True).start()
-        breach, elapsed, peak, ended_at = self._watch(deadline_seconds, replied)
+        breach, elapsed, peak, ended_at, monitored = self._watch(deadline_seconds, replied)
         if breach is not None or not replies:
             self.reap()
         breach = self._scratch_last(breach)
@@ -503,13 +502,15 @@ class ContainedChild:
             returncode=self.process.poll(),
             deadline_seconds=deadline_seconds,
             ended_at=ended_at,
+            monitored=monitored,
         )
 
-    def _launched(self) -> list[Process]:
-        """The processes the child launched. When ``ps`` fails, the known group still gets its kill, and the lane
-        stops, since the cleanup can't be verified (FR-049)."""
+    def _launched(self, until: float) -> list[Process]:
+        """The processes the child launched, listed by monotonic time ``until``. When ``ps`` fails or can't answer
+        in time, the known group still gets its kill, and the lane stops, since the cleanup can't be verified
+        (FR-049)."""
         try:
-            return launched_processes(self._cleanup_census(), self.group)
+            return launched_processes(self._cleanup_census(until), self.group)
         except (OSError, subprocess.SubprocessError) as error:
             _signal_processes(self.live_group(), [])
             with contextlib.suppress(subprocess.TimeoutExpired):
@@ -521,14 +522,19 @@ class ContainedChild:
             raise CleanupFailedError(reason) from error
 
     @staticmethod
-    def _cleanup_census() -> list[Process]:
-        """``process_table()``, asked again once when ``ps`` times out; a second failure goes to the caller."""
-        for _ in range(CLEANUP_CENSUS_ATTEMPTS - 1):
+    def _cleanup_census(until: float) -> list[Process]:
+        """``process_table()``, asked at most ``CLEANUP_CENSUS_ATTEMPTS`` times when ``ps`` times out, each wait
+        bounded by what is left until ``until``; a failure, or no time left, goes to the caller."""
+        for attempt in range(1, CLEANUP_CENSUS_ATTEMPTS + 1):
+            left = until - time.monotonic()
+            if left <= 0:
+                break
             try:
-                return process_table()
+                return process_table(min(_PS_SECONDS, left))
             except subprocess.TimeoutExpired:
-                continue
-        return process_table()
+                if attempt == CLEANUP_CENSUS_ATTEMPTS:
+                    raise
+        raise subprocess.TimeoutExpired(["ps"], 0.0)
 
     def live_group(self) -> int | None:
         """The child's process group while its leader is unreaped, which keeps the group id its own; None once the
@@ -541,7 +547,7 @@ class ContainedChild:
         whose leader was already reaped isn't signalled by its old number."""
         if self._reaped:
             return
-        launched = self._launched()
+        launched = self._launched(time.monotonic() + CLEANUP_CENSUS_ATTEMPTS * _PS_SECONDS)
         _signal_processes(self.live_group(), launched)
         try:
             self.process.wait(REAP_SECONDS)
@@ -549,7 +555,7 @@ class ContainedChild:
             pass
         pids = {process.pid for process in launched} | {self.process.pid}
         end = time.monotonic() + REAP_SECONDS
-        while survivors := [p.pid for p in self._launched() if p.pid in pids]:
+        while survivors := [p.pid for p in self._launched(end) if p.pid in pids]:
             if time.monotonic() >= end:
                 reason = f"processes {sorted(survivors)} of group {self.group} outlived their kill"
                 self._lane.stopped = reason

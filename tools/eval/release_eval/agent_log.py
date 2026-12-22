@@ -11,7 +11,8 @@ The kinds:
 - ``launch``, ``resume``: a host invocation starts; ``tree`` is the project's digest outside ``.benchhand/``.
 - ``host_end``: it ended; its ``exit``, ``breach``, ``turns``, whether its output shows the run's ``session``
   continued, whether that output was ``readable`` as the host's event stream, whether it held a ``traceback``, the
-  wall-clock time ``at`` which it ended, and the ``tree`` digest.
+  wall-clock time ``at`` which it ended, the ``tree`` digest, and whether the runner's process census watched its
+  memory throughout, ``monitored``.
 - ``relay_start``: a relay the host started is about to start the server; ``relay`` is that relay's own id.
 - ``relay_end``: that relay read the server's stderr to its end and logged every entry of it, so no ``crash``
   marker of its server is still pending. A ``relay_start`` with no ``relay_end`` leaves O1 incomplete.
@@ -45,7 +46,7 @@ import yaml
 FIELDS: Mapping[str, tuple[str, ...]] = {
     "launch": ("tree",),
     "resume": ("tree",),
-    "host_end": ("exit", "breach", "turns", "session", "readable", "traceback", "at", "tree"),
+    "host_end": ("exit", "breach", "turns", "session", "readable", "traceback", "at", "tree", "monitored"),
     "relay_start": ("relay",),
     "relay_end": ("relay",),
     "call_start": ("tool", "at"),
