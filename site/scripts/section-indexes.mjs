@@ -88,6 +88,37 @@ export function contractsIndexPage(schemasSource) {
   ].join("\n");
 }
 
+/**
+ * The index of a synced folder that has no README of its own, such as `reference/contracts/record/`: the folder's pages,
+ * linked by title, and its subfolders. Without it the folder's URL is a 404 (scripts/folder-indexes.test.mjs).
+ * @param {string} dir folder below src/content/docs, such as "reference/contracts/domain-model/cel"
+ * @param {{ route: string, title: string }[]} items the folder's pages and subfolder indexes, in reading order
+ */
+export function folderIndexPage(dir, items) {
+  const segments = dir.split("/");
+  const name = segments.at(-1);
+  const area = AREAS.find((a) => a.dir === name);
+  const areaTitle = area?.title ?? name.charAt(0).toUpperCase() + name.slice(1);
+  const inModel = segments.at(-2) === "domain-model";
+  const title = inModel ? `${areaTitle} domain model` : areaTitle;
+  const description = inModel
+    ? `The domain model of the ${areaTitle} contracts: a diagram and the fields of each.`
+    : (area?.intro ?? `The ${areaTitle} pages of the reference.`);
+  return [
+    "---",
+    `title: ${JSON.stringify(title)}`,
+    `description: ${JSON.stringify(description)}`,
+    "editUrl: false",
+    "sidebar:",
+    "  label: Overview",
+    "  order: 0",
+    "---",
+    "",
+    ...items.map(({ route, title: label }) => `- [${cell(label)}](${route})`),
+    "",
+  ].join("\n");
+}
+
 function contractRow(schemasSource, file) {
   const schema = JSON.parse(readFileSync(path.join(repoRoot, schemasSource, file), "utf8"));
   const name = file.replace(/\.schema\.json$/, "");

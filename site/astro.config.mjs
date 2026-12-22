@@ -122,6 +122,7 @@ export default defineConfig({
         {
           label: "Guides",
           items: [
+            "guides",
             { label: "Tutorials", items: [{ autogenerate: { directory: "guides/tutorials" } }] },
             "guides/migration",
             "guides/writing-cel-rules",
@@ -138,6 +139,7 @@ export default defineConfig({
         {
           label: "Concepts",
           items: [
+            "concepts",
             { label: "The design process", collapsed: true, items: [{ autogenerate: { directory: "concepts/process" } }] },
             { label: "The record", collapsed: true, items: [{ autogenerate: { directory: "concepts/record" } }] },
             { label: "Policy", collapsed: true, items: [{ autogenerate: { directory: "concepts/policy" } }] },
