@@ -8,6 +8,8 @@
 # Arguments go after `--`, in the order each task names them: `task test-shard -- 1 4`, `task kernel-conformance --
 # cadquery`. They reach the command as positional parameters (`set -- {{.CLI_ARGS}}`), never through a Task variable:
 # an inherited environment variable of the same name would fill a variable, and the environment can't fill CLI_ARGS.
+# An empty optional argument counts as none, as it did under just: CI passes `-- "$TAG"` with the tag empty. The
+# interpreter splits a quoted "$1" inside `${1:+--tag "$1"}`, so an optional flag is built with `set --` instead.
 #
 # Task runs each command in its own shell interpreter with errexit always on, so a command stops at its first failure.
 # A script that must go on after a failure (`check`, `cel-bundles-check`, `cel-bundles-recompile`) starts with
@@ -441,7 +443,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -le 1 ] || { echo "pins-check takes at most one argument: task pins-check -- [SINCE]" >&2; exit 1; }
-        if [ $# -eq 1 ]; then set -- --since "$1"; fi
+        if [ -n "${1:-}" ]; then set -- --since "$1"; else set --; fi
         PYTHONPATH=tools/pins uv run --locked python -m pins check "$@"
 
   # Rewrite the sha256 of each pinned download from its downloaded bytes. Review the diff: the new hash is whatever
@@ -452,7 +454,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -le 1 ] || { echo "pins-refresh takes at most one argument: task pins-refresh -- [SINCE]" >&2; exit 1; }
-        if [ $# -eq 1 ]; then set -- --since "$1"; fi
+        if [ -n "${1:-}" ]; then set -- --since "$1"; else set --; fi
         PYTHONPATH=tools/pins uv run --locked python -m pins refresh "$@"
 
   # Type-check the Python (pyright, [tool.pyright]) and the TypeScript in ui/, the generated contract types included.
@@ -690,7 +692,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         [ $# -le 1 ] || { echo "release-gate-ci takes at most one argument: task release-gate-ci -- [TAG]" >&2; exit 1; }
-        if [ $# -eq 1 ]; then set -- --tag "$1"; fi
+        if [ -n "${1:-}" ]; then set -- --tag "$1"; else set --; fi
         PYTHONPATH=tools/release uv run --locked python -m release_gate gate --commands-only "$@"
 
   # Every item of the release gate for TAG, before it is pushed: the command items, the tracker items (needs bd),

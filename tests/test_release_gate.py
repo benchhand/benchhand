@@ -577,5 +577,13 @@ def test_release_gate_ci_without_a_tag_passes_no_tag(tmp_path: Path) -> None:
     assert argv[-1] == "--commands-only"
 
 
+@pytest.mark.skipif(TASK is None, reason="needs task")
+def test_release_gate_ci_reads_an_empty_tag_as_none(tmp_path: Path) -> None:
+    """A pull request's run passes `-- "${GATE_TAG}"` with the tag empty; the gate must check every candidate."""
+    done, argv = task_with_stub_uv(tmp_path, "release-gate-ci", "--", "")
+    assert done.returncode == 0, done.stderr
+    assert argv[-1] == "--commands-only"
+
+
 def _tag(name: str) -> gate.Tag:
     return gate.parse_tag(name)
