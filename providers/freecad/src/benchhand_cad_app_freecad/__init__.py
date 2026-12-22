@@ -42,7 +42,7 @@ def main(environment: str | Path | None = None) -> NoReturn:
             f"benchhand-freecad: no runtime report, so the provider doesn't start: {error}", file=sys.stderr
         )
         raise SystemExit(EXIT_NO_RUNTIME) from None
-    make_provider(report).run()
+    make_provider(report, None if environment is None else Path(environment)).run()
 
 
 __all__ = ["main"]

@@ -115,6 +115,7 @@ export declare const validateCadAppVersionName: ValidateFunction;
 export declare const validateCadAppCommitId: ValidateFunction;
 export declare const validateCadAppEntityId: ValidateFunction;
 export declare const validateCadAppInstancePath: ValidateFunction;
+export declare const validateCadAppObjectLabel: ValidateFunction;
 export declare const validateCadAppTypeId: ValidateFunction;
 export declare const validateCadAppVec3: ValidateFunction;
 export declare const validateCadAppRotation: ValidateFunction;

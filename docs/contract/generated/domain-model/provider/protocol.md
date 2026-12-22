@@ -1410,9 +1410,9 @@ One object of the read-back document: its Label, its type, the Label of the obje
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `label` | `KernelLabel` | yes |  |
+| `label` | `CadAppObjectLabel` | yes |  |
 | `typeId` | `CadAppTypeId` | yes |  |
-| `parent` | `KernelLabel or null` | yes |  |
+| `parent` | `CadAppObjectLabel or null` | yes |  |
 | `properties` | `CadAppDocumentProperties` | yes |  |
 
 ### `CadAppDocumentExportOutput`

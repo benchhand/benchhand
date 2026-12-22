@@ -3154,6 +3154,14 @@ Type: string
 
 Constraints: `minLength: 1`, `maxLength: 4096`, `pattern: "^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$"`
 
+### `CadAppObjectLabel`
+
+An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+
+Type: string
+
+Constraints: `minLength: 1`, `maxLength: 256`
+
 ### `CadAppTypeId`
 
 A FreeCAD type id, such as App::Part
@@ -3362,9 +3370,9 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `label` | [`KernelLabel`](#kernellabel) | yes |  |
+| `label` | [`CadAppObjectLabel`](#cadappobjectlabel) | yes |  |
 | `typeId` | [`CadAppTypeId`](#cadapptypeid) | yes |  |
-| `parent` | [`KernelLabel`](#kernellabel) or null | yes |  |
+| `parent` | [`CadAppObjectLabel`](#cadappobjectlabel) or null | yes |  |
 | `properties` | [`CadAppDocumentProperties`](#cadappdocumentproperties) | yes |  |
 
 No other properties are allowed.

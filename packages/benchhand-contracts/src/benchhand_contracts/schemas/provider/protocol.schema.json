@@ -4256,6 +4256,12 @@
       "maxLength": 4096,
       "pattern": "^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$"
     },
+    "CadAppObjectLabel": {
+      "description": "An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 256
+    },
     "CadAppTypeId": {
       "description": "A FreeCAD type id, such as App::Part",
       "type": "string",
@@ -4591,7 +4597,7 @@
       "type": "object",
       "properties": {
         "label": {
-          "$ref": "#/$defs/KernelLabel"
+          "$ref": "#/$defs/CadAppObjectLabel"
         },
         "typeId": {
           "$ref": "#/$defs/CadAppTypeId"
@@ -4599,7 +4605,7 @@
         "parent": {
           "anyOf": [
             {
-              "$ref": "#/$defs/KernelLabel"
+              "$ref": "#/$defs/CadAppObjectLabel"
             },
             {
               "type": "null"

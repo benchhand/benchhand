@@ -41,9 +41,9 @@ direction: right
     class: owned
     label: "CadAppDocumentObject  «type»"
     shape: sql_table
-    "label": "KernelLabel" { constraint: "req" }
+    "label": "CadAppObjectLabel" { constraint: "req" }
     "typeId": "CadAppTypeId" { constraint: "req" }
-    "parent": "KernelLabel or null" { constraint: "req" }
+    "parent": "CadAppObjectLabel or null" { constraint: "req" }
     "properties": "CadAppDocumentProperties" { constraint: "req" }
   }
   "provider_protocol__CadAppDocumentExportOutput": {

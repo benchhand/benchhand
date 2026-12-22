@@ -1678,9 +1678,9 @@ class CadAppDocumentObject(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    label: Annotated[str, Field(max_length=200, min_length=1)]
+    label: Annotated[str, Field(max_length=256, min_length=1)]
     """
-    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
     """
     type_id: Annotated[
         str, Field(alias="typeId", max_length=128, pattern="^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$")
@@ -1688,7 +1688,7 @@ class CadAppDocumentObject(ContractModel):
     """
     A FreeCAD type id, such as App::Part
     """
-    parent: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None
+    parent: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None
     properties: CadAppDocumentProperties
 
 

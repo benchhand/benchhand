@@ -1198,6 +1198,11 @@ scalar CadAppEntityId extends string;
 @pattern("^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
 scalar CadAppInstancePath extends string;
 
+/** An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit */
+@minLength(1)
+@maxLength(256)
+scalar CadAppObjectLabel extends string;
+
 /** A FreeCAD type id, such as App::Part */
 @maxLength(128)
 @pattern("^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$")
@@ -1315,9 +1320,9 @@ model CadAppDocumentProperties {
 
 /** One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties */
 model CadAppDocumentObject {
-  label: KernelLabel;
+  label: CadAppObjectLabel;
   typeId: CadAppTypeId;
-  parent: KernelLabel | null;
+  parent: CadAppObjectLabel | null;
   properties: CadAppDocumentProperties;
 }
 

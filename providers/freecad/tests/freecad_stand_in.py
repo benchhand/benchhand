@@ -5,7 +5,7 @@
 """A stand-in FreeCAD for the runner's tests, and spec 010's host over the test manifest (spec 015, FR-056).
 
 The stand-in ``freecadcmd`` is a script run by this test's own interpreter. Like FreeCAD's, it runs ``-c <code>`` or a
-script with the arguments after it, with its own module folder first on ``sys.path``: a ``FreeCAD`` module whose
+script with the arguments after it, after any ``-P <folder>`` that adds a folder to its path, with its own module folder first on ``sys.path``: a ``FreeCAD`` module whose
 ``Version()`` gives the version it was made with, and whose every read is noted in ``version-reads.log`` beside it.
 The ``cad_app`` folder of these tests is on that path too, as the FreeCAD environment's ``site/`` would be.
 
@@ -70,6 +70,9 @@ STAND_IN = """\
 #!{python}
 import runpy, sys
 sys.path[:0] = {path!r}
+while len(sys.argv) > 2 and sys.argv[1] == "-P":
+    sys.path.append(sys.argv[2])
+    del sys.argv[1:3]
 if len(sys.argv) > 2 and sys.argv[1] == "-c":
     code, sys.argv = sys.argv[2], ["-c", *sys.argv[3:]]
     exec(compile(code, "<string>", "exec"), {{"__name__": "__main__"}})

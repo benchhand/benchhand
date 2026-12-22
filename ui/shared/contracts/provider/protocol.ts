@@ -193,6 +193,10 @@ export type CadAppEntityId = string;
  */
 export type CadAppInstancePath = string;
 /**
+ * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+ */
+export type CadAppObjectLabel = string;
+/**
  * A FreeCAD type id, such as App::Part
  */
 export type CadAppTypeId = string;
@@ -1421,9 +1425,9 @@ export interface CadAppDocumentProperties {
  * One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
  */
 export interface CadAppDocumentObject {
-  label: KernelLabel;
+  label: CadAppObjectLabel;
   typeId: CadAppTypeId;
-  parent: KernelLabel | null;
+  parent: CadAppObjectLabel | null;
   properties: CadAppDocumentProperties;
 }
 /**
