@@ -26,9 +26,16 @@ PACKAGE = Path(benchhand_core.__file__).parent
 
 
 @pytest.fixture(scope="module")
-def package_codes() -> frozenset[str]:
-    """The codes the package emits, scanned once for the module: the scan reads every source file."""
-    return frozenset(codes.used_codes(PACKAGE))
+def package_emissions() -> list[codes.Emission]:
+    """Every code position of the package, scanned once for the module: the scan reads every source file, and each
+    test below reads this one result."""
+    return codes.emissions(PACKAGE)
+
+
+@pytest.fixture(scope="module")
+def package_codes(package_emissions: list[codes.Emission]) -> frozenset[str]:
+    """The codes the package emits."""
+    return frozenset(found.code for found in package_emissions if found.code is not None)
 
 
 @pytest.mark.parametrize("code", sorted(codes.CODES))
@@ -38,12 +45,15 @@ def test_every_registered_code_is_a_finding_code_of_the_contract(code: str) -> N
     assert codes.CODES[code].strip() == codes.CODES[code] != ""
 
 
-def test_the_package_uses_no_code_the_registry_lacks() -> None:
-    assert codes.unregistered() == []
+def test_the_package_uses_no_code_the_registry_lacks(package_codes: frozenset[str]) -> None:
+    assert sorted(package_codes - codes.CODES.keys()) == []
 
 
-def test_no_code_position_of_the_package_holds_a_computed_value() -> None:
-    assert codes.computed() == []
+def test_no_code_position_of_the_package_holds_a_computed_value(
+    package_emissions: list[codes.Emission],
+) -> None:
+    computed = [found for found in package_emissions if found.code is None]
+    assert [f"{found.path.relative_to(PACKAGE).as_posix()}:{found.line}" for found in computed] == []
 
 
 KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" / "src" / "benchhand_kernel"
@@ -374,22 +384,6 @@ def test_a_code_derived_from_a_protocol_name_is_found_at_the_call_that_names_it(
     assert codes.computed(tmp_path) == ["emitter.py:17"]
 
 
-def test_the_module_prints_the_registry_and_the_unregistered_codes_as_json() -> None:
-    # The scan of the whole package is CPU work whose time depends only on how busy the host is, so the bound is far
-    # off: it is a hang guard (a scan that never ends), not a speed check.
-    run = subprocess.run(
-        [sys.executable, "-m", "benchhand_core.codes"],
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=900,
-    )
-    report = json.loads(run.stdout)
-    assert report["unregistered"] == []
-    assert report["computed"] == []
-    assert report["codes"]["decision.duplicate"] == "two decision files have the same id"
-
-
 def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     _write(
         tmp_path,
@@ -409,3 +403,4 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     report = json.loads(run.stdout)
     assert report["unregistered"] == ["migrate.undo_skipped"]
     assert report["computed"] == ["emitter.py:4"]
+    assert report["codes"] == codes.CODES

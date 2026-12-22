@@ -18,6 +18,7 @@ import logging
 import os
 import pkgutil
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -27,7 +28,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import benchhand_core.providers as providers
 import benchhand_core.providers.connection as connection_module
@@ -55,6 +56,7 @@ from benchhand_core.providers import (
     start_provider,
     wire,
 )
+from benchhand_core.providers.process import STDERR_RING_BYTES, STDERR_TAIL_BYTES, StderrRing
 from benchhand_provider import contract, framing
 from benchhand_provider.conformance import fake_provider, messages
 from deadline_support import load_policy
@@ -3572,16 +3574,102 @@ HANG_INITIALIZE_SECONDS = (
 NEGOTIATED_LIMIT = 16777216  # the host's proposal, which the fake provider's reply leaves as it is
 
 
+class InProcessProvider:
+    """The kit's `FakeProvider` on a thread of this process, with the surface of a `ProviderProcess` that
+    `Connection` uses. A kill ends the thread: the host's reaction to a fault is the same, with no spawn of a
+    process, and the real process and its group are the tests' elsewhere (`REAL_PROCESS_FAULTS`)."""
+
+    def __init__(self, fault: str, at: str, monkeypatch: pytest.MonkeyPatch) -> None:
+        host_in_read, host_in_write = os.pipe()
+        host_out_read, host_out_write = os.pipe()
+        error_read, self._error_write = os.pipe()
+        self.stdin = os.fdopen(host_in_write, "wb", 0)
+        self.stdout = os.fdopen(host_out_read, "rb", 0)
+        self.stderr = StderrRing(os.fdopen(error_read, "rb", 0), STDERR_RING_BYTES, STDERR_TAIL_BYTES)
+        self.killed = threading.Event()
+        self._ended_on_its_own = False
+        self._status: int | None = None
+        self._provider = (os.fdopen(host_in_read, "rb"), os.fdopen(host_out_write, "wb"))
+        monkeypatch.setattr(fake_provider, "note", self._note)
+        monkeypatch.setattr(fake_provider, "hang", self._hang)
+        self._thread = threading.Thread(
+            target=self._serve, args=(fault, at), name="fake-provider", daemon=True
+        )
+        self._thread.start()
+
+    def _note(self, line: str) -> None:
+        os.write(self._error_write, f"{line}\n".encode())
+
+    def _hang(self) -> None:
+        self.killed.wait()
+        raise _Killed
+
+    def _serve(self, fault: str, at: str) -> None:
+        stdin, stdout = self._provider
+        try:
+            self._note("fake-provider ready")
+            fake_provider.FakeProvider(fault, at, stdin, stdout).run()
+            self._status = -signal.SIGKILL if self.killed.is_set() else 0
+        except SystemExit as exit_:
+            self._status = int(exit_.code or 0)
+        except (_Killed, OSError, ValueError):  # killed: the host closed what the provider was serving
+            self._status = -signal.SIGKILL
+        finally:
+            for stream in (stdin, stdout):
+                with suppress(OSError, ValueError):
+                    stream.close()
+            os.close(self._error_write)
+
+    def command_exited(self, timeout: float = 0.0) -> bool:
+        self._thread.join(timeout)
+        return not self._thread.is_alive()
+
+    def wait(self, timeout: float) -> int:
+        self._thread.join(timeout)
+        if self._thread.is_alive():
+            raise subprocess.TimeoutExpired("fake-provider", timeout)
+        assert self._status is not None
+        return self._status
+
+    def kill(self, timeout: float | None = None) -> int:
+        self._ended_on_its_own = self._ended_on_its_own or not self._thread.is_alive()
+        if not self._ended_on_its_own:
+            self.killed.set()
+            with suppress(OSError):
+                self.stdin.close()  # a provider that waits for a frame reads its end
+        return self.wait(KILLED_SECONDS if timeout is None else timeout)
+
+    def ended_on_its_own(self) -> bool:
+        return self._ended_on_its_own or (not self._thread.is_alive() and not self.killed.is_set())
+
+    def terminate(self) -> int:
+        return self.kill()
+
+    def close(self) -> None:
+        try:
+            self.terminate()
+        finally:
+            for pipe in (self.stdin, self.stdout):
+                with suppress(OSError):
+                    pipe.close()
+            self.stderr.stop()
+
+
+class _Killed(BaseException):
+    """The host killed the in-process provider while it held."""
+
+
 class Fake:
     """The kit's fake provider, started as a provider with one fault, and its connection."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the fault, where it is committed and how the provider is carried, keyword-only
         self,
         tmp_path: Path,
         fault: str,
         *,
         at: str | None = None,
         child: bool = False,
+        in_process: pytest.MonkeyPatch | None = None,
         declared: ProviderManifest | None = None,
         **options: Any,
     ) -> None:
@@ -3593,7 +3681,11 @@ class Fake:
             *(["--at", at] if at else []),
             *(["--spawn-child", str(self.child)] if child else []),
         ]
-        self.process = ProviderProcess(command, project_root=tmp_path)
+        self.process = (
+            cast("ProviderProcess", InProcessProvider(fault, at or "initialize", in_process))
+            if in_process is not None
+            else ProviderProcess(command, project_root=tmp_path)
+        )
         self.connection = Connection(self.process, declared or manifest(), project_root=tmp_path, **options)
         assert wait_until(lambda: self.process.stderr.contents().startswith(READY)), (
             "the fake never got ready"
@@ -3777,26 +3869,74 @@ REACTIONS = {
 }
 
 
-@pytest.mark.parametrize("name", list(REACTIONS))
-def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_within_its_timer_plus_1_s_and_the_host_serves_another_provider(
-    fake: Callable[..., Fake], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    reaction = REACTIONS[name]
-    clock = Clock()
-    options = reaction.options()
-    options["deadlines"] = clock.deadlines  # the host's scheduler, for both providers
-    each = fake(reaction.fault, at=reaction.at, child=True, **options)
-    each.clock = clock
+def run_reaction(each: Fake, reaction: Reaction, clock: Clock) -> ProviderFailure:
+    """The failure of the host to the fault, which the clock took exactly the reaction's timer to give."""
     started = clock.now
     failure = reaction.act(each)
-    moved = clock.now - started
     assert (failure.diagnostic, failure.code) == (reaction.diagnostic, reaction.code)
     assert failure.message == reaction.message
-    assert moved == reaction.timer  # a fault that has no timer was reported with the clock frozen
-    each.assert_group_gone()
+    assert (
+        clock.now - started == reaction.timer
+    )  # a fault that has no timer was reported with the clock frozen
+    return failure
+
+
+def assert_stderr(each: Fake, reaction: Reaction, failure: ProviderFailure) -> None:
+    """What the provider wrote to standard error, which a failure of the host's shows as its tail."""
     assert each.stderr() == reaction.stderr
     if reaction.diagnostic == "provider-exited":
         assert failure.stderr_tail == reaction.stderr
+
+
+def reaction_options(reaction: Reaction, clock: Clock) -> dict[str, Any]:
+    return {**reaction.options(), "deadlines": clock.deadlines}  # the host's scheduler, for both providers
+
+
+@pytest.mark.parametrize("name", list(REACTIONS))
+def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_and_the_host_ends_a_provider_it_didnt_see_exit(
+    fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """The reactions of protocol sections 1, 2, 5 and 8 for every fault, on the kit's fake provider in this process:
+    the host's side of each is the same whatever carries the provider's bytes. A second provider then answers a
+    call through the same scheduler (SC-002)."""
+    reaction = REACTIONS[name]
+    clock = Clock()
+    each = fake(reaction.fault, at=reaction.at, in_process=monkeypatch, **reaction_options(reaction, clock))
+    each.clock = clock
+    failure = run_reaction(each, reaction, clock)
+    assert each.process.wait(KILLED_SECONDS) == (3 if reaction.diagnostic == "provider-exited" else -9)
+    assert each.process.ended_on_its_own() == (reaction.diagnostic == "provider-exited")
+    assert_stderr(each, reaction, failure)
+    # SC-002 and T014: the same scheduler runs a second provider's call after the fault
+    second = fake("none", in_process=monkeypatch, deadlines=clock.deadlines)
+    second.connection.start()
+    result = second.connection.call(second.request()).result(timeout=KILLED_SECONDS)
+    assert result == {"coverage": {"status": "pass"}, "artifacts": []}
+
+
+REAL_PROCESS_FAULTS = [
+    "missing-content-length-at-initialize",  # a fault of the frame, before the handshake ends
+    "batch-at-hook",  # a fault of the message, after it
+    "hang-initialize",  # the start's timer
+    "hang-hook",  # the hook's deadline, then its grace
+    "ignore-cancel",  # the grace after a cancel
+    "exit-mid-request",  # the provider's own exit
+]
+
+
+@pytest.mark.parametrize("name", REAL_PROCESS_FAULTS)
+def test_fake_provider_a_fault_of_each_kind_ends_the_whole_process_group_within_its_timer_plus_1_s_and_the_host_serves_another_provider(
+    fake: Callable[..., Fake], tmp_path: Path, name: str
+) -> None:
+    """SC-002 on real processes, one fault of each kind: the group is gone, not asked to stop, and a second
+    provider answers through the same host. The other faults are in the test above."""
+    reaction = REACTIONS[name]
+    clock = Clock()
+    each = fake(reaction.fault, at=reaction.at, child=True, **reaction_options(reaction, clock))
+    each.clock = clock
+    failure = run_reaction(each, reaction, clock)
+    each.assert_group_gone()
+    assert_stderr(each, reaction, failure)
     assert_the_host_serves_another_provider(tmp_path, deadlines=clock.deadlines)
 
 
