@@ -192,6 +192,10 @@ _OWN: Mapping[str, str] = {
     "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder, so a write that replaces it is pending",
     "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
     "project.worktree_id_invalid": "the worktree's id file holds no worktree id",
+    # store: the version store's records and worktree state (design-v8.7 §§3, 9)
+    "gc.root_unreadable": "a root of the store, the worktree list, a live worktree's id file or a ref, can't be read, so the sweep deleted nothing",
+    "store.format_unknown": "a record declares a format version this benchhand doesn't read, so nothing was changed",
+    "worktree.gone_cleared": "git no longer has a worktree, so benchhand cleared that worktree's state refs",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",

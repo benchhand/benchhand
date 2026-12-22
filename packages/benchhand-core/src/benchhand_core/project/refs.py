@@ -1,0 +1,286 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The version store's ref writes, its durability barriers and its tag objects (design-v8.7 §3; bead bhn-gp6tx.1).
+
+- **The ``<W>`` resolver.** ``<W>`` = ``refs/benchhand/<project-id>/wt/<wtid>``, one worktree's state, in git's common
+  dir so that every worktree's ``git gc`` sees it as a root [E13]. :class:`WorktreeState` is the only maker of a
+  ``<W>`` ref name, a :class:`WorktreeRef`, and the ref helpers below refuse a ``<W>`` name made any other way, so
+  every write of worktree state goes through the resolver.
+- **Create-only, matching update and matching delete.** :func:`create_ref` creates a ref that isn't there; one that is
+  raises pygit2's ``AlreadyExistsError``. :func:`update_ref` and :func:`delete_ref` act only while the ref still names
+  the target the caller read, and raise :class:`RefMovedError` when anything moved it: the helper compares it, and
+  libgit2 compares it again under the ref's lock ("old reference value does not match"), so an ordinary
+  ``git commit`` or ``git update-ref`` between the caller's read and the write keeps its commit.
+- **B1, objects** (:func:`sync_objects`): libgit2's own fsync is on (``Store``'s opening turns it on), and before a
+  ref names a step's objects, benchhand syncs each of their loose-object folders and ``objects/``. On macOS each sync
+  is an ``F_FULLFSYNC`` (``storage/atomic.py``), which flushes the drive's cache that libgit2's plain ``fsync``
+  leaves.
+- **B2, refs**, before the helper returns: for a create or a move, the loose ref file, its folder and each folder
+  libgit2 made for it, up to the first one that was there; for a delete, the folder that held the loose file (or
+  the nearest one left, when libgit2 removed empty ones), then ``packed-refs`` and the common dir, because libgit2
+  rewrites ``packed-refs`` when the ref was packed. A failed sync raises :class:`RefSyncError`, whose ``published``
+  says whether the ref is a user-visible commit point that is already in place.
+- **Tag objects** (:func:`write_tag`): the annotated tag object is written to the object database, with no ref, so
+  a create of ``refs/tags/<name>`` after B1 publishes it.
+
+The helpers write refs in git's common dir only: ``refs/heads``, ``refs/tags`` and ``refs/benchhand``. A per-worktree
+ref (``refs/worktree/``, ``refs/bisect/``, ``refs/rewritten/``) and a pseudo-ref such as ``HEAD`` are refused."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import pygit2
+from pygit2.enums import ObjectType
+
+from benchhand_core.project.ulid import is_ulid
+from benchhand_core.storage.atomic import sync_file, sync_folder
+
+if TYPE_CHECKING:
+    from benchhand_core.project.store import Store
+
+__all__ = [
+    "REF_ROOT",
+    "WORKTREE_REF_KINDS",
+    "RefMovedError",
+    "RefSyncError",
+    "WorktreeRef",
+    "WorktreeState",
+    "create_ref",
+    "delete_ref",
+    "sync_objects",
+    "update_ref",
+    "write_tag",
+]
+
+REF_ROOT = "refs/benchhand/"
+WORKTREE_REF_KINDS = ("location", "head", "intent", "pending-save")
+"""The refs of one worktree's state (design-v8.7 §3): its project's folder, its last target, a running write plan
+and a running named save."""
+
+_WORKTREE_NAME = re.compile(r"^refs/benchhand/[^/]+/wt/")
+_PER_WORKTREE = ("refs/worktree/", "refs/bisect/", "refs/rewritten/")
+_MOVED = "old reference value does not match"  # libgit2's refusal of a ref that moved since it was read
+_PACKED_REFS = "packed-refs"
+
+
+class WorktreeRef(str):
+    """The name of a ``<W>`` ref, as :meth:`WorktreeState.ref` makes it; the ref helpers take a ``<W>`` name only
+    in this type."""
+
+    __slots__ = ()
+
+
+@dataclass(frozen=True)
+class WorktreeState:
+    """The ``<W>`` resolver: the state refs of the worktree ``worktree_id`` in the project ``project_id``. Both ids
+    are ULIDs; anything else raises ``ValueError``, so no name of another worktree's state can be made from them."""
+
+    project_id: str
+    worktree_id: str
+
+    def __post_init__(self) -> None:
+        if not (is_ulid(self.project_id) and is_ulid(self.worktree_id)):
+            raise ValueError("a worktree's state is keyed by a project id and a worktree id, each a ULID")
+
+    @property
+    def prefix(self) -> str:
+        """``<W>/``: the folder of refs that holds this worktree's state."""
+        return f"{worktree_states(self.project_id)}{self.worktree_id}/"
+
+    def ref(self, kind: str) -> WorktreeRef:
+        """The name of the ``<W>/<kind>`` ref; ``kind`` is one of :data:`WORKTREE_REF_KINDS`."""
+        if kind not in WORKTREE_REF_KINDS:
+            raise ValueError(f"{kind!r} names no ref of a worktree's state")
+        return WorktreeRef(f"{self.prefix}{kind}")
+
+    @classmethod
+    def of(cls, name: str, project_id: str) -> tuple[WorktreeState, str] | None:
+        """The worktree state and the kind that the ref ``name`` of the project ``project_id`` names, or None when
+        ``name`` is no ``<W>`` ref of that project."""
+        prefix = worktree_states(project_id)
+        if not name.startswith(prefix):
+            return None
+        worktree_id, _, kind = name[len(prefix) :].partition("/")
+        if not is_ulid(worktree_id) or kind not in WORKTREE_REF_KINDS:
+            return None
+        return cls(project_id, worktree_id), kind
+
+
+def worktree_states(project_id: str) -> str:
+    """The folder of refs that holds every worktree's state of the project ``project_id``: ``<P>/wt/``."""
+    return f"{REF_ROOT}{project_id}/wt/"
+
+
+class RefMovedError(Exception):
+    """A matching update or delete was refused: the ref no longer names the target the caller read. Nothing was
+    written."""
+
+    def __init__(self, ref: str, expected: pygit2.Oid, found: object) -> None:
+        super().__init__(f"the ref {ref} moved: it was {expected}, and it is {found or 'gone'}")
+        self.ref = ref
+        self.expected = expected
+        self.found = found
+
+
+class RefSyncError(OSError):
+    """B2 failed after the ref ``ref`` was written. ``published`` is true when that ref is the user-visible commit
+    point, so the change is in place though it may not be on disk (design-v8.7 §3, What ``published`` means)."""
+
+    def __init__(self, ref: str, published: bool, error: OSError) -> None:
+        super().__init__(error.errno, f"the sync after the write of {ref} failed: {error.strerror or error}")
+        self.ref = ref
+        self.published = published
+
+
+def sync_objects(store: Store, oids: Iterable[pygit2.Oid]) -> None:
+    """B1: sync the loose-object folder of each of ``oids`` that is a loose object, then ``objects/``, so a ref
+    written next never names an object that isn't on disk."""
+    objects = store.common_dir / "objects"
+    folders = {objects / str(oid)[:2] for oid in oids if (objects / str(oid)[:2] / str(oid)[2:]).is_file()}
+    for folder in sorted(folders):
+        sync_folder(folder)
+    sync_folder(objects)
+
+
+def create_ref(
+    store: Store,
+    name: str,
+    target: pygit2.Oid,
+    *,
+    written: Iterable[pygit2.Oid] = (),
+    publishes: bool = False,
+) -> None:
+    """Create the ref ``name`` naming ``target``, create-only: B1 over ``target`` and the other objects ``written``
+    in this step, the create, then B2. A ref that is there raises ``pygit2.AlreadyExistsError`` and is left as it
+    was. ``publishes`` marks the ref as the user-visible commit point, for :class:`RefSyncError`."""
+    path = _loose_path(name)
+    sync_objects(store, [target, *written])
+    folders = _folders_to_sync(store.common_dir, path)
+    store.repo.references.create(name, target, force=False)
+    _sync_written(store, name, path, folders, published=publishes)
+
+
+def update_ref(
+    store: Store,
+    name: str,
+    old: pygit2.Oid,
+    new: pygit2.Oid,
+    *,
+    written: Iterable[pygit2.Oid] = (),
+) -> None:
+    """Move the ref ``name`` from ``old`` to ``new`` by matching update: B1, the move, then B2. A ref that is gone
+    or names anything but ``old`` raises :class:`RefMovedError`, and the ref keeps what it names."""
+    path = _loose_path(name)
+    reference = _matching(store, name, old)
+    sync_objects(store, [new, *written])
+    folders = _folders_to_sync(store.common_dir, path)
+    try:
+        reference.set_target(new)
+    except pygit2.GitError as refused:
+        if _MOVED in str(refused):
+            raise RefMovedError(name, old, _target(store, name)) from refused
+        raise
+    _sync_written(store, name, path, folders, published=False)
+
+
+def delete_ref(store: Store, name: str, old: pygit2.Oid) -> None:
+    """Delete the ref ``name`` by matching delete, then B2. A ref that is gone or names anything but ``old`` raises
+    :class:`RefMovedError`, and the ref keeps what it names."""
+    path = _loose_path(name)
+    reference = _matching(store, name, old)
+    try:
+        reference.delete()
+    except pygit2.GitError as refused:
+        if _MOVED in str(refused):
+            raise RefMovedError(name, old, _target(store, name)) from refused
+        raise
+    try:
+        sync_folder(_nearest_folder(store.common_dir, path.parent))
+        packed = store.common_dir / _PACKED_REFS
+        if packed.is_file():
+            sync_file(packed)
+            sync_folder(store.common_dir)
+    except OSError as failed:
+        raise RefSyncError(name, False, failed) from failed
+
+
+def write_tag(
+    store: Store, *, name: str, target: pygit2.Oid, tagger: pygit2.Signature, message: str
+) -> pygit2.Oid:
+    """Write the annotated tag object ``name`` for the object ``target`` to the object database and return its id.
+    No ref names it: :func:`create_ref` of ``refs/tags/<name>``, after B1, publishes it. A name git refuses, and a
+    tagger whose name or email holds ``<``, ``>`` or a line break, raise ``ValueError``."""
+    if not pygit2.reference_is_valid_name(f"refs/tags/{name}"):
+        raise ValueError(f"{name!r} is no valid tag name")
+    kind = store.repo[target].type_str
+    body = message if message.endswith("\n") else f"{message}\n"
+    data = f"object {target}\ntype {kind}\ntag {name}\ntagger {_signature_line(tagger)}\n\n{body}"
+    return store.repo.odb.write(ObjectType.TAG, data.encode())
+
+
+def _signature_line(signature: pygit2.Signature) -> str:
+    if any(mark in part for part in (signature.name, signature.email) for mark in "<>\n"):
+        raise ValueError("a tagger's name and email hold no <, > or line break")
+    sign = "-" if signature.offset < 0 else "+"
+    hours, minutes = divmod(abs(signature.offset), 60)
+    return f"{signature.name} <{signature.email}> {signature.time} {sign}{hours:02d}{minutes:02d}"
+
+
+def _loose_path(name: str) -> Path:
+    """Where the loose file of the common ref ``name`` lives, relative to the common dir; a name the helpers don't
+    write raises ``ValueError``."""
+    if _WORKTREE_NAME.match(name) and not isinstance(name, WorktreeRef):
+        raise ValueError(f"{name} is a worktree's state, and only its resolver names it (WorktreeState.ref)")
+    if not name.startswith("refs/") or name.startswith(_PER_WORKTREE):
+        raise ValueError(f"{name} is no ref of git's common dir")
+    if not pygit2.reference_is_valid_name(name):
+        raise ValueError(f"{name!r} is no valid ref name")
+    return Path(*name.split("/"))
+
+
+def _matching(store: Store, name: str, old: pygit2.Oid) -> pygit2.Reference:
+    reference = store.repo.references.get(name)
+    if reference is None or reference.target != old:
+        raise RefMovedError(name, old, None if reference is None else reference.target)
+    return reference
+
+
+def _target(store: Store, name: str) -> object:
+    reference = store.repo.references.get(name)
+    return None if reference is None else reference.target
+
+
+def _folders_to_sync(common_dir: Path, path: Path) -> list[Path]:
+    """The folders B2 syncs after a write of the loose ref ``path``: its folder, and each one above it up to the
+    first that is there now, since the write may create the ones below that."""
+    folders: list[Path] = []
+    folder = common_dir / path.parent
+    while True:
+        folders.append(folder)
+        if folder.is_dir() or folder == common_dir:
+            return folders
+        folder = folder.parent
+
+
+def _nearest_folder(common_dir: Path, folder: Path) -> Path:
+    """``common_dir / folder``, or the nearest folder above it that is left."""
+    current = common_dir / folder
+    while not current.is_dir() and current != common_dir:
+        current = current.parent
+    return current
+
+
+def _sync_written(store: Store, name: str, path: Path, folders: list[Path], *, published: bool) -> None:
+    try:
+        sync_file(store.common_dir / path)
+        for folder in folders:
+            sync_folder(folder)
+    except OSError as failed:
+        raise RefSyncError(name, published, failed) from failed

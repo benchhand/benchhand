@@ -15,8 +15,12 @@ folder, the worktree id and the location ref.
 - **The location ref.** ``<W>/location`` = ``refs/benchhand/<project-id>/wt/<wtid>/location``, in git's common dir
   and never under ``refs/worktree/``, so every worktree's ``git gc`` sees it as a root [E13]. It names a blob, the
   ``store/location`` contract's ``WorktreeLocation``: the project folder's path relative to the worktree root.
-  It is created once, create-only; this module never moves it. A blob is checked against the contract's JSON
+  It is created once, create-only, through :func:`~benchhand_core.project.refs.create_ref` and so with B1 and B2;
+  this module never moves it. A blob is checked against the contract's JSON
   Schema both ways, because the generated model drops the schema's ``not``, which refuses a ``.`` or ``..`` segment.
+- **The ``<C>`` resolver.** :func:`project_store_dir` names ``<git-common-dir>/benchhand/<project-id>/``, the
+  project's local store, one folder for every worktree [C-07]; :func:`worktree_state` is the ``<W>`` resolver for
+  this worktree (``refs.WorktreeState``).
 - **Sparse checkout.** libgit2 doesn't apply it, so :func:`sparse_hidden` lists the folder's tracked paths that it
   keeps out of the worktree, which Open refuses as ``git.sparse_checkout`` (design-v8.7 §1, RI-13). A path is
   hidden when its index entry has the skip-worktree bit that ``git sparse-checkout`` sets, so a tracked file the user
@@ -28,8 +32,6 @@ from __future__ import annotations
 
 import json
 import os
-import secrets
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,6 +44,8 @@ from benchhand_contracts.validation import violations
 from pygit2.ffi import C, ffi
 
 from benchhand_core.middleware.digest import canonical_json
+from benchhand_core.project.refs import REF_ROOT, WorktreeRef, WorktreeState, create_ref
+from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.storage.atomic import write_new
 from benchhand_core.storage.inside import read_regular
 
@@ -58,9 +62,12 @@ __all__ = [
     "find_store",
     "location_ref",
     "new_ulid",
+    "project_store_dir",
     "read_location",
     "read_worktree_id",
+    "read_worktree_id_in",
     "sparse_hidden",
+    "worktree_state",
 ]
 
 UNSUPPORTED_REPO = "git.unsupported_repo"
@@ -68,27 +75,13 @@ LOCATION_INVALID = "project.location_invalid"
 WORKTREE_ID_INVALID = "project.worktree_id_invalid"
 
 INITIAL_BRANCH = "main"
-REF_ROOT = "refs/benchhand/"
 WORKTREE_ID_FOLDER = "benchhand"
 WORKTREE_ID_NAME = "worktree-id"
 _LOCATION_SUFFIX = "location"
 _ID_CAP = 64  # bytes of a worktree-id file read; an id is 26
 _BLOB_CAP = 64 * 1024  # bytes of a location blob read; one holds a path
-_CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
-_ULID_CHARS = frozenset(_CROCKFORD)
-_ULID_LENGTH = 26
 LOCATION_SCHEMA = "https://benchhand.dev/contracts/store/location.schema.json"
 _SKIP_WORKTREE = 1 << 14  # GIT_INDEX_ENTRY_SKIP_WORKTREE, in an index entry's extended flags
-
-
-def new_ulid() -> str:
-    """A new ULID: 48 bits of the time in milliseconds, then 80 random bits, in Crockford's base32."""
-    value = (time.time_ns() // 1_000_000) << 80 | secrets.randbits(80)
-    return "".join(_CROCKFORD[(value >> shift) & 31] for shift in range(125, -1, -5))
-
-
-def _is_ulid(text: str) -> bool:
-    return len(text) == _ULID_LENGTH and set(text) <= _ULID_CHARS and text[0] in "01234567"
 
 
 @dataclass(frozen=True)
@@ -129,6 +122,7 @@ def create_store(folder: Path) -> Store:
 
 
 def _store(repo: pygit2.Repository) -> Store:
+    pygit2.settings.enable_fsync_gitdir(True)  # B1 and B2 rest on libgit2's own fsync (design-v8.7 §3)
     git_dir = Path(os.path.realpath(repo.path))
     return Store(repo, git_dir, _common_dir(git_dir), Path(os.path.realpath(repo.workdir)))
 
@@ -150,15 +144,25 @@ def _id_file(store: Store) -> Path:
 def read_worktree_id(store: Store) -> str | Finding | None:
     """This worktree's id, or None before its first open; a file that holds no id gives
     ``project.worktree_id_invalid``."""
-    path = _id_file(store)
+    return read_worktree_id_in(store.git_dir)
+
+
+def read_worktree_id_in(git_dir: Path) -> str | Finding | None:
+    """The id of the worktree whose own git dir is ``git_dir``, or None before its first open; a file that holds no
+    id gives ``project.worktree_id_invalid``. A file that can't be read raises its ``OSError``."""
+    path = git_dir / WORKTREE_ID_FOLDER / WORKTREE_ID_NAME
     try:
         text = read_regular(path, _ID_CAP).decode("ascii", errors="replace").strip()
     except FileNotFoundError:
         return None
-    if not _is_ulid(text):
+    if not is_ulid(text):
         message = "this worktree's id file holds no worktree id; it is benchhand's, and isn't edited by hand"
         return Finding(
-            code=WORKTREE_ID_INVALID, severity=Severity.error, host_path=str(path), message=message
+            code=WORKTREE_ID_INVALID,
+            severity=Severity.error,
+            subject="repository",
+            host_path=str(path),
+            message=message,
         )
     return text
 
@@ -180,9 +184,28 @@ def ensure_worktree_id(store: Store) -> str | Finding:
     return written
 
 
-def location_ref(project_id: str, worktree_id: str) -> str:
+def location_ref(project_id: str, worktree_id: str) -> WorktreeRef:
     """The name of ``<W>/location`` for this project and worktree, a ref in git's common dir."""
-    return f"{REF_ROOT}{project_id}/wt/{worktree_id}/{_LOCATION_SUFFIX}"
+    return WorktreeState(project_id, worktree_id).ref("location")
+
+
+def worktree_state(store: Store, project_id: str) -> WorktreeState | Finding | None:
+    """The ``<W>`` resolver for this worktree: the state refs of ``project_id`` that this worktree's id file names,
+    or None before the worktree's first open. A file that holds no id gives ``project.worktree_id_invalid``."""
+    worktree_id = read_worktree_id(store)
+    if worktree_id is None or isinstance(worktree_id, Finding):
+        return worktree_id
+    return WorktreeState(project_id, worktree_id)
+
+
+def project_store_dir(store: Store, project_id: str) -> Path:
+    """The ``<C>`` resolver: ``<git-common-dir>/benchhand/<project-id>/``, the project's local store of large files,
+    live-job pins and part-cache entries, one folder that every worktree of the repository resolves alike
+    (design-v8.7 §1) [C-07]. It names the folder and creates nothing. A project id that isn't a ULID raises
+    ``ValueError``."""
+    if not is_ulid(project_id):
+        raise ValueError("a project's local store is keyed by its id, a ULID")
+    return store.common_dir / WORKTREE_ID_FOLDER / project_id
 
 
 def read_location(store: Store, ref: str) -> str | Finding | None:
@@ -210,7 +233,7 @@ def create_location(store: Store, ref: str, project_path: str) -> str | Finding:
     data = canonical_json(WorktreeLocation(project_path=project_path).model_dump(mode="json"))
     oid = store.repo.create_blob(data)
     try:
-        store.repo.references.create(ref, oid)
+        create_ref(store, ref, oid)
     except pygit2.AlreadyExistsError:
         pass
     recorded = read_location(store, ref)
@@ -229,7 +252,7 @@ def find_locations(store: Store, worktree_id: str, project_path: str) -> list[st
         if not (name.startswith(REF_ROOT) and name.endswith(suffix)):
             continue
         project_id = name[len(REF_ROOT) : -len(suffix)]
-        if _is_ulid(project_id) and read_location(store, name) == project_path:
+        if is_ulid(project_id) and read_location(store, name) == project_path:
             found.append(project_id)
     return sorted(found)
 

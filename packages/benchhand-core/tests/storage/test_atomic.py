@@ -339,3 +339,126 @@ def test_a_close_error_alone_is_raised(tmp_path: Path, monkeypatch: pytest.Monke
         atomic.create_synced_files([(tmp_path / f"{n}.bin", b"x") for n in range(3)])
     assert raised.value.errno == errno.EBADF
     assert len(closed) == 3
+
+
+# write_new and sync_folder, tested directly (design-v8.7 §13 `storage/`, M2.1) [INV-13].
+
+
+def _temporary_names(folder: Path) -> list[str]:
+    return sorted(name for name in os.listdir(folder) if name.endswith(".tmp"))
+
+
+@pytest.mark.parametrize("taken_by", ["file", "link", "folder"])
+def test_write_new_refuses_a_taken_name_and_leaves_it_as_it_was(tmp_path: Path, taken_by: str) -> None:
+    target = tmp_path / "worktree-id"
+    if taken_by == "file":
+        target.write_bytes(b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
+    elif taken_by == "link":
+        target.symlink_to(tmp_path / "elsewhere")  # dangling: os.link must not follow it
+    else:
+        target.mkdir()
+        (target / "inside").write_bytes(b"kept\n")
+
+    with pytest.raises(FileExistsError):
+        atomic.write_new(target, b"new\n")
+
+    if taken_by == "file":
+        assert target.read_bytes() == b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n"
+    elif taken_by == "link":
+        assert os.readlink(target) == str(tmp_path / "elsewhere")
+        assert not (tmp_path / "elsewhere").exists()
+    else:
+        assert os.listdir(target) == ["inside"]
+        assert (target / "inside").read_bytes() == b"kept\n"
+    assert _temporary_names(tmp_path) == []
+
+
+@pytest.mark.parametrize("outcome", ["created", "taken", "write_fails", "folder_sync_fails"])
+def test_write_new_removes_its_temporary_name_on_every_outcome(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    target = tmp_path / "plan.json"
+    if outcome == "taken":
+        target.write_bytes(b"old\n")
+    elif outcome == "write_fails":
+        _failing_write(monkeypatch, OSError(errno.ENOSPC, "No space left on device"))
+    elif outcome == "folder_sync_fails":
+        monkeypatch.setattr(atomic, "sync_folder", _failing_folder_sync)
+
+    if outcome == "created":
+        atomic.write_new(target, b"new\n")
+    else:
+        with pytest.raises(OSError):
+            atomic.write_new(target, b"new\n")
+
+    assert _temporary_names(tmp_path) == []
+    assert sorted(os.listdir(tmp_path)) == ([] if outcome == "write_fails" else ["plan.json"])
+
+
+def test_write_new_raises_published_sync_error_when_the_folder_sync_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "worktree-id"
+    monkeypatch.setattr(atomic, "sync_folder", _failing_folder_sync)
+
+    with pytest.raises(atomic.PublishedSyncError) as caught:
+        atomic.write_new(target, b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
+
+    assert caught.value.errno == errno.EIO
+    assert target.read_bytes() == b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n"  # in place, though perhaps not on disk
+
+
+def test_write_new_syncs_the_file_before_the_link_and_the_folder_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = tmp_path / "worktree-id"
+    trace = _traced(monkeypatch)
+    real_link = os.link
+
+    def link(source: Path, destination: Path) -> None:
+        trace.append(("link", _identity(Path(source))))
+        real_link(source, destination)
+
+    monkeypatch.setattr(atomic.os, "link", link)
+
+    atomic.write_new(target, b"01ARZ3NDEKTSV4RRFFQ69G5FAV\n")
+
+    written = _identity(target)  # the temporary file's inode, now at the target's name
+    assert trace == [("sync", written), ("link", written), ("sync", _identity(tmp_path))]
+
+
+def test_sync_folder_flushes_the_folder_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """macOS's fsync doesn't flush the drive's cache, so the folder gets F_FULLFSYNC there and fsync on Linux."""
+    calls: list[tuple[str, tuple[int, int]]] = []
+    real_fcntl, real_fsync = atomic.fcntl.fcntl, atomic.os.fsync
+
+    def fcntl(fd: int, command: int, arg: int = 0) -> int:
+        if command == getattr(atomic.fcntl, "F_FULLFSYNC", None):
+            calls.append(("F_FULLFSYNC", _fd_identity(fd)))
+        return real_fcntl(fd, command, arg)
+
+    def fsync(fd: int) -> None:
+        calls.append(("fsync", _fd_identity(fd)))
+        real_fsync(fd)
+
+    monkeypatch.setattr(atomic.fcntl, "fcntl", fcntl)
+    monkeypatch.setattr(atomic.os, "fsync", fsync)
+
+    atomic.sync_folder(tmp_path)
+
+    expected = "F_FULLFSYNC" if sys.platform == "darwin" else "fsync"
+    assert calls == [(expected, _identity(tmp_path))]
+
+
+def test_sync_folder_of_a_missing_folder_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        atomic.sync_folder(tmp_path / "gone")
+
+
+def _failing_folder_sync(folder: Path) -> None:
+    raise OSError(errno.EIO, "I/O error")
+
+
+def _fd_identity(fd: int) -> tuple[int, int]:
+    status = os.fstat(fd)
+    return status.st_dev, status.st_ino
