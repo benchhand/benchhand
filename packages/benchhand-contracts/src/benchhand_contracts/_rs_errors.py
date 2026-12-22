@@ -315,8 +315,9 @@ class ErrorTree:
         if kind == "PropertyNames":
             # One error per rejected key, which jsonschema judges as an instance of its own at the object's path.
             nested = error.kind.as_dict()["error"]
-            return self._convert(nested, parent, instance_path=list(error.instance_path), key=nested.instance)
-        path = list(error.instance_path if instance_path is None else instance_path)
+            path = list(error.instance_path)
+            return self._convert(nested, parent, instance_path=path, key=nested.instance)
+        path = list(error.instance_path) if instance_path is None else list(instance_path)
         value = key if key is not None else value_at(self._instance, path)
         evaluation = list(error.evaluation_path)
         if kind == "FalseSchema":

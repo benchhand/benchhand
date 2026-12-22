@@ -316,7 +316,8 @@ class ContractValidator:
     as null, Infinity as null and an object key that isn't a string as a string, and it may read a subclass of a
     list or dict, an integer outside 64 bits, or a negative zero differently. It judges a registry only when its
     copy resolves references as the registry does: not when the registry has a ``retrieve`` function or a resource
-    the copy can't import. The engine before it (``LegacyValidator``) judges what jsonschema-rs does not.
+    the copy can't import. The engine before it (``LegacyValidator``) judges what jsonschema-rs does not, and gives
+    the errors of an instance with an empty object key, whose path jsonschema-rs can't give.
     ``violations`` refuses NaN, Infinity and a lone surrogate first. A caller of the class itself does that too, or
     has no such value."""
 
@@ -354,6 +355,10 @@ class ContractValidator:
         try:
             found = list(self._engine.iter_errors(instance))
         except ValueError:  # "Recursion limit reached": the engine before jsonschema-rs judges it, as it did
+            return self._legacy.iter_errors(instance)
+        if not found:
+            return iter(())  # an empty key only spoils a path, so a valid instance needs no walk for one
+        if _has_empty_key(instance):
             return self._legacy.iter_errors(instance)
         resolver = self._registry.resolver_with_root(Resource.from_contents(self.schema, DRAFT202012))
         return iter(ErrorTree(self.schema, resolver, instance, self._valid_under).build(found))
@@ -625,6 +630,22 @@ def _lone_surrogate(value: Any) -> tuple[str | int, ...] | None:
 
 BRIDGE_INTEGERS = range(-(2**63), 2**64)
 """The integers jsonschema-rs reads exactly: those of a signed or an unsigned 64 bits."""
+
+
+def _has_empty_key(value: Any) -> bool:
+    """Whether an object anywhere in ``value`` has the key ``""``. jsonschema-rs leaves an empty key out of the
+    instance path of an error, so a path such as ``/0/x/`` and ``/0//x`` reduce to the same one and can't be told
+    apart; the engine before it gives the exact path, so the diagnostics of such an instance come from it."""
+    pending = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, dict):
+            if "" in item:
+                return True
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+    return False
 
 
 def _survives_the_bridge(value: Any) -> bool:
