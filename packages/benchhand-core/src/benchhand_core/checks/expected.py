@@ -69,8 +69,9 @@ class Record:
     assembly: AssemblyFile | None
 
 
-# What a process plugin expects of one made part, before dispatch: its check ids (design-v8.7 §6, ``expected``).
-ProcessChecks = Callable[[PartFile], Sequence[str]]
+# What a process plugin expects of one made part, by its part number, before dispatch: its check ids (design-v8.7
+# §6, ``expected``).
+ProcessChecks = Callable[[str, PartFile], Sequence[str]]
 # Why a pair can't get a result from this build: its check isn't built yet, or its part's process has no plugin.
 Gap = Literal["not_built", "unsupported"]
 
@@ -215,7 +216,7 @@ class CheckRegistry:
         for pn, part in made_parts(parts):
             expects = self.processes.get(part.process or "")
             if expects is not None:
-                found.extend(ExpectedPair(check, pn) for check in expects(part))
+                found.extend(ExpectedPair(check, pn) for check in expects(pn, part))
             elif part.process is not None:
                 found.append(ExpectedPair(part.process, pn, gap="unsupported"))
         return _unique(found)

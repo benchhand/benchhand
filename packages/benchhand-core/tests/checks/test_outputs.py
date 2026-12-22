@@ -30,6 +30,7 @@ LAMP_ROLES = [
     "report/index.html",
     "report/report.pdf",
     "env/lock.txt",
+    "print/hints.json",
 ]
 
 

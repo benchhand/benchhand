@@ -58,6 +58,7 @@ _OWN: Mapping[str, str] = {
     "check.not_built": "an applicable check, or one flow.toml lists, isn't built in this benchhand yet, so its result is unknown",
     "check.not_run": "an expected check gave no result for a subject, so its result is unknown",
     "output.missing": "a planned output of a build has no bytes in the build tree",
+    "output.unplanned": "a process plugin returned an output for a role it didn't plan for that part, so the build doesn't write it and outputs_present fails",
     "process.unsupported": "a made part's process has no plugin, so its process checks are unknown",
     # cli: the CLI's own findings about providers (spec 009, FR-053)
     "cli.provider_name_reserved": "a provider is named like a core command of the CLI, so its cli entries aren't mounted and the core command keeps the name",

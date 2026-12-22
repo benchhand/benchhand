@@ -60,7 +60,7 @@ def build_list(*entries: str, release: tuple[str, ...] = ("outputs_present",)) -
 
 
 def fdm_registry() -> CheckRegistry:
-    def expects(part: PartFile) -> list[str]:
+    def expects(pn: str, part: PartFile) -> list[str]:
         return ["fdm.enclosure", "fdm.min_feature"]
 
     return CheckRegistry(processes={"fdm": expects})
