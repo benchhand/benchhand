@@ -2,6 +2,27 @@
 // Source: contracts/config/benchhand.tsp
 
 /**
+ * A machine id of the machine library or the project's machines.toml
+ */
+export type MachineId = string;
+/**
+ * A glob relative to the project folder, such as jigs/**: the rules of ProjectRelativePath, with * and ? allowed
+ */
+export type ProjectGlob = string;
+/**
+ * A file path relative to the project folder, with / separators: not absolute, no . or .. segment, and none of the characters a portable name refuses (<>:"|?*\\, NUL and control characters), so it can't name a URL or leave the project (design-v8.3 §1)
+ */
+export type ProjectRelativePath = string;
+/**
+ * The length unit of a project's parameters and placements; v1 takes mm only
+ */
+export type ProjectUnits = "mm";
+/**
+ * Whether a named save moves the checked-out branch: ask once, always, or never
+ */
+export type GitBranchMode = "ask" | "always" | "never";
+
+/**
  * Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused
  */
 export interface BenchhandConfig {
@@ -17,6 +38,16 @@ export interface BenchhandConfig {
   server?: ServerSettings;
   freecad?: FreecadSettings;
   kernel?: KernelSettings;
+  project?: ProjectSettings;
+  /**
+   * The machines table: the machine id each process uses, one per process, such as fdm = "h2d" (design-v8.3 §7)
+   */
+  machines?: {
+    [k: string]: MachineId;
+  };
+  source?: SourceSettings;
+  build?: BuildSettings;
+  git?: GitSettings;
 }
 /**
  * The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061)
@@ -136,6 +167,10 @@ export interface FlowSettings {
    * The most packets the issue view holds (spec 001, FR-067)
    */
   max_view_packets?: number;
+  /**
+   * The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)
+   */
+  stage?: string;
 }
 /**
  * The jobs table, spec 004's job settings (spec 004, research R21)
@@ -316,6 +351,146 @@ export interface KernelSettings {
   diff_reply_headroom_s?: number;
 }
 /**
+ * The project table of a project's benchhand.toml: its id and units, and the product identity the report shows (design-v8.3 §§1, 2)
+ */
+export interface ProjectSettings {
+  /**
+   * The project id, a ULID; it names the private refs and the lock, so renaming the folder keeps its history
+   */
+  id?: string;
+  /**
+   * The length unit of parameters and placements; v1 takes mm only
+   */
+  units?: "mm";
+  /**
+   * The product's title
+   */
+  title?: string;
+  /**
+   * Who makes the product
+   */
+  maker?: string;
+  /**
+   * How to reach the maker
+   */
+  contact?: string;
+  /**
+   * Who licenses the design
+   */
+  licensor?: string;
+}
+/**
+ * The source table: what a version captures beyond the authored files, and what the handover zip leaves out (design-v8.3 §§1, 10)
+ */
+export interface SourceSettings {
+  /**
+   * Globs of more files a version captures, beyond the authored files, lib/** and assets/**
+   */
+  extra?: ProjectGlob[];
+  /**
+   * Globs of source that is committed but left out of the handover zip
+   */
+  no_redistribute?: ProjectGlob[];
+}
+/**
+ * The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2)
+ */
+export interface BuildSettings {
+  /**
+   * The kernel a part builds on when its part.toml names none
+   */
+  kernel?: string;
+  /**
+   * The files a model opens while it builds, by input name. Each is source; a part binds a model parameter to one in its [inputs] table, and the build hands the kernel a staged copy
+   */
+  inputs?: {
+    [k: string]: ProjectRelativePath;
+  };
+}
+/**
+ * The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12)
+ */
+export interface GitSettings {
+  /**
+   * Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always
+   */
+  branch?: "ask" | "always" | "never";
+  /**
+   * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
+   */
+  tag_prefix?: string;
+}
+/**
+ * The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)
+ */
+export interface ProjectSettings1 {
+  /**
+   * The project id, a ULID; it names the private refs and the lock, so renaming the folder keeps its history
+   */
+  id?: string;
+  /**
+   * The length unit of parameters and placements; v1 takes mm only
+   */
+  units?: "mm";
+  /**
+   * The product's title
+   */
+  title?: string;
+  /**
+   * Who makes the product
+   */
+  maker?: string;
+  /**
+   * How to reach the maker
+   */
+  contact?: string;
+  /**
+   * Who licenses the design
+   */
+  licensor?: string;
+}
+/**
+ * The source table of benchhand.toml (design-v8.3 §§1, 10)
+ */
+export interface SourceSettings1 {
+  /**
+   * Globs of more files a version captures, beyond the authored files, lib/** and assets/**
+   */
+  extra?: ProjectGlob[];
+  /**
+   * Globs of source that is committed but left out of the handover zip
+   */
+  no_redistribute?: ProjectGlob[];
+}
+/**
+ * The build table of benchhand.toml (design-v8.3 §§1, 2)
+ */
+export interface BuildSettings1 {
+  /**
+   * The kernel a part builds on when its part.toml names none
+   */
+  kernel?: string;
+  /**
+   * The files a model opens while it builds, by input name. Each is source; a part binds a model parameter to one in its [inputs] table, and the build hands the kernel a staged copy
+   */
+  inputs?: {
+    [k: string]: ProjectRelativePath;
+  };
+}
+/**
+ * The git table of benchhand.toml (design-v8.3 §§1, 4, 12)
+ */
+export interface GitSettings1 {
+  /**
+   * Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always
+   */
+  branch?: "ask" | "always" | "never";
+  /**
+   * The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version
+   */
+  tag_prefix?: string;
+}
+/**
  * The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)
  */
 export interface FlowSettings1 {
@@ -335,6 +510,10 @@ export interface FlowSettings1 {
    * The most packets the issue view holds (spec 001, FR-067)
    */
   max_view_packets?: number;
+  /**
+   * The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)
+   */
+  stage?: string;
 }
 /**
  * The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21)

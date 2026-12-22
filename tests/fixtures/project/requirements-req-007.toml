@@ -1,0 +1,6 @@
+[REQ-007]
+text = "The head weighs at most 50 g"
+priority = "must"
+quantity = "mass"
+limit = { max = 50, unit = "g" }
+verified_by = [{ check = "mass_target", subject = "LMP-0004" }]

@@ -1,0 +1,53 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// The definitions the project files share (design-v8.3 §2; bead bhn-yxm1r.3): ids, and the vector and rotation
+// of a placement. A definitions-only contract, so the files that refer to it refer to no other file in a cycle.
+
+import "@typespec/json-schema";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/project/shared/")
+namespace Project.Shared;
+
+/** Provisional: the definitions the project files share. A definitions-only contract */
+@summary("ProjectShared")
+@id("https://benchhand.dev/contracts/project/shared.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+union ProjectShared {
+  unknown,
+}
+
+/** A part number, such as LMP-0001 */
+@pattern("^[A-Z]{2,5}-[0-9]{4}$")
+scalar ProjectPartNumber extends string;
+
+/** A material id, such as petg */
+@pattern("^[a-z0-9][a-z0-9_-]*$")
+scalar ProjectMaterialId extends string;
+
+/** A process plugin id, such as fdm */
+@pattern("^[a-z][a-z0-9_]*$")
+scalar ProjectProcessId extends string;
+
+/** The id of a subassembly, occurrence, joint or kit line: lower case, digits, _ and -, starting with a letter */
+@pattern("^[a-z][a-z0-9_-]*$")
+scalar ProjectEntityId extends string;
+
+/** A point or direction [x, y, z], in project units */
+@minItems(3)
+@maxItems(3)
+model ProjectVec3 is float64[];
+
+/** A rotation by deg degrees about axis */
+model ProjectRotation {
+  axis: ProjectVec3;
+  deg: float64;
+}
+
+@@example(ProjectShared, "LMP-0001");
+@@example(ProjectShared, #{ axis: #[1, 0, 0], deg: 90 });

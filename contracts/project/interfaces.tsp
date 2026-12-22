@@ -1,0 +1,86 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// interfaces.toml (design-v8.3 §2; bead bhn-yxm1r.3): how two parts meet, keyed IF-nnn. That each end names a
+// part or an occurrence, and the existing-part rule, are save checks (M2.7), not schema rules.
+
+import "@typespec/json-schema";
+import "./shared.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/project/interfaces/")
+namespace Project.Interfaces;
+
+/** Provisional: interfaces.toml, the interfaces by id. The object is closed (design-v8.3 §2) */
+@summary("InterfacesFile")
+@id("https://benchhand.dev/contracts/project/interfaces.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+@extension("propertyNames", ProjectInterfaceId)
+model InterfacesFile is Record<ProjectInterface>;
+
+/** An interface id, IF- and three digits */
+@pattern("^IF-[0-9]{3}$")
+scalar ProjectInterfaceId extends string;
+
+/** One interface between ends a and b */
+model ProjectInterface {
+  kind: ProjectInterfaceKind;
+  a: ProjectInterfaceEnd;
+  b: ProjectInterfaceEnd;
+
+  /** The fit designation, such as H7/g6 */
+  @minLength(1)
+  fit?: string;
+
+  /** The intended clearance, in millimetres */
+  clearance_mm?: float64;
+
+  /** The occurrence ids of the fasteners that join it */
+  fasteners?: Project.Shared.ProjectEntityId[];
+}
+
+/** One end of an interface: an occurrence, or a part by its PN, the feature it meets at, and optionally the region of that occurrence's frame where an intended overlap lies */
+model ProjectInterfaceEnd {
+  /** An occurrence id, or a part number for every occurrence of the part */
+  @minLength(1)
+  occ: string;
+
+  /** A feature the part's drawing_features emits */
+  @minLength(1)
+  feature: string;
+
+  region?: ProjectRegion;
+}
+
+/** A box in the occurrence's frame, from min to max */
+model ProjectRegion {
+  min: Project.Shared.ProjectVec3;
+  max: Project.Shared.ProjectVec3;
+}
+
+/** How the ends meet: fit, fastened or contact */
+union ProjectInterfaceKind {
+  "fit",
+  "fastened",
+  "contact",
+}
+
+@@example(
+  InterfacesFile,
+  #{
+    `IF-001`: #{
+      kind: "fit",
+      a: #{
+        occ: "base",
+        feature: "bushing_bore",
+        region: #{ min: #[-5, -5, 0], max: #[5, 5, 12] },
+      },
+      b: #{ occ: "LMP-0008", feature: "outer_diameter" },
+      fit: "H7/p6",
+    },
+  }
+);

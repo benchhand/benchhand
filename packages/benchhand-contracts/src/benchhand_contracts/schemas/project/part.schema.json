@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/part.schema.json",
+  "title": "PartFile",
+  "description": "Provisional: one part.toml. model and step are exclusive. The object is closed (design-v8.3 §2)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "title",
+    "supply"
+  ],
+  "properties": {
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "supply": {
+      "$ref": "#/$defs/PartSupply"
+    },
+    "material": {
+      "description": "A material id of materials.toml or a built-in of the part's process plugin",
+      "$ref": "shared.schema.json#/$defs/ProjectMaterialId"
+    },
+    "process": {
+      "description": "The process plugin id, for a made part",
+      "$ref": "shared.schema.json#/$defs/ProjectProcessId"
+    },
+    "kernel": {
+      "description": "The kernel that builds it; omitted, [build] kernel",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "finish": {
+      "type": "string",
+      "minLength": 1
+    },
+    "mass_target_g": {
+      "description": "The mass target in grams, which mass_target checks",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "model": {
+      "description": "The geometry script, relative to the part's folder",
+      "$ref": "#/$defs/PartFilePath"
+    },
+    "step": {
+      "description": "The STEP file of an imported part, relative to the part's folder",
+      "$ref": "#/$defs/PartFilePath"
+    },
+    "density_g_cm3": {
+      "description": "The density in g/cm3; omitted, the material's",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "supplier": {
+      "description": "The supplier of a bought part; it needs mpn",
+      "type": "string",
+      "minLength": 1
+    },
+    "mpn": {
+      "description": "The supplier's part number",
+      "type": "string",
+      "minLength": 1
+    },
+    "designation": {
+      "description": "A commodity designation, such as DIN 471 5x0.6",
+      "type": "string",
+      "minLength": 1
+    },
+    "parameters": {
+      "description": "The build parameters, by the name the model reads; TOML is authoritative (design-v8.3 §2)",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/PartParameterName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/PartParameter"
+      }
+    },
+    "inputs": {
+      "description": "The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/PartParameterName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/PartInputName"
+      }
+    },
+    "hints": {
+      "$ref": "#/$defs/PartHints"
+    }
+  },
+  "not": {
+    "required": [
+      "model",
+      "step"
+    ]
+  },
+  "examples": [
+    {
+      "title": "Lamp head housing",
+      "supply": "make",
+      "material": "petg",
+      "process": "fdm",
+      "mass_target_g": 60,
+      "model": "model.py",
+      "parameters": {
+        "wall": {
+          "value": 2.4,
+          "min": 1.6,
+          "max": 4
+        }
+      },
+      "hints": {
+        "fdm": {
+          "nozzle_mm": 0.4,
+          "layer_height_mm": 0.2,
+          "walls": 3,
+          "infill_pct": 25,
+          "orientation": "as-modelled",
+          "supports": "auto"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "PartSupply": {
+      "description": "Where a part comes from: make, buy, or existing, a part that is there already and is checked but never bought or shipped (design-v8.3 §2; OA-9)",
+      "enum": [
+        "make",
+        "buy",
+        "existing"
+      ]
+    },
+    "PartFilePath": {
+      "description": "A file in the part's folder or below it, with / separators: not absolute, and no . or .. segment",
+      "type": "string",
+      "pattern": "^[^/\\\\\\u0000][^\\\\\\u0000]*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "PartParameterName": {
+      "description": "A parameter name as the model reads it: a Python identifier",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+    },
+    "PartInputName": {
+      "description": "The name of a [build.inputs] entry of benchhand.toml",
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+    },
+    "PartParameter": {
+      "description": "A build parameter: a number or a vector in project units, a string of at most 256 characters, a boolean, or the long form of a number with its range. Strings and booleans are passed as they are (design-v8.3 §2)",
+      "anyOf": [
+        {
+          "type": "number"
+        },
+        {
+          "$ref": "#/$defs/PartParameterVector"
+        },
+        {
+          "$ref": "#/$defs/PartParameterText"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/PartParameterRange"
+        }
+      ]
+    },
+    "PartParameterVector": {
+      "description": "A vector of numbers, in project units",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "number"
+      }
+    },
+    "PartParameterText": {
+      "description": "A string parameter, at most 256 characters",
+      "type": "string",
+      "maxLength": 256
+    },
+    "PartParameterRange": {
+      "description": "A number with the range the schema save check reads: a value above max or below min is out of range, and one on a bound is in range",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "value"
+      ],
+      "properties": {
+        "value": {
+          "type": "number"
+        },
+        "min": {
+          "type": "number"
+        },
+        "max": {
+          "type": "number"
+        }
+      }
+    },
+    "PartHints": {
+      "description": "The part's process hints, one table per process plugin and typed by it. A table for a process that has no plugin is kept as it is (design-v8.3 §§2, 6)",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "shared.schema.json#/$defs/ProjectProcessId"
+      },
+      "additionalProperties": {
+        "type": "object"
+      },
+      "properties": {
+        "fdm": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmHints"
+        }
+      }
+    }
+  }
+}

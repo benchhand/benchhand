@@ -1,0 +1,36 @@
+...@../../classes
+direction: right
+
+"aggregate__project_interfaces__ProjectInterface": {
+  class: aggregate
+  label: "ProjectInterface"
+  "project_interfaces__ProjectInterface": {
+    class: owned
+    label: "ProjectInterface  «type»"
+    shape: sql_table
+    "kind": "ProjectInterfaceKind = fit|fastened|contact" { constraint: "req" }
+    "a": "ProjectInterfaceEnd" { constraint: "req" }
+    "b": "ProjectInterfaceEnd" { constraint: "req" }
+    "fit": "string"
+    "clearance_mm": "number"
+    "fasteners": "ProjectEntityId[]"
+  }
+  "project_interfaces__ProjectInterfaceEnd": {
+    class: owned
+    label: "ProjectInterfaceEnd  «type»"
+    shape: sql_table
+    "occ": "string" { constraint: "req" }
+    "feature": "string" { constraint: "req" }
+    "region": "ProjectRegion"
+  }
+  "project_interfaces__ProjectRegion": {
+    class: owned
+    label: "ProjectRegion  «type»"
+    shape: sql_table
+    "min": "ProjectVec3" { constraint: "req" }
+    "max": "ProjectVec3" { constraint: "req" }
+  }
+}
+
+"aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterfaceEnd"."region" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectRegion": "region [0..1]" { class: composition }
+"aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterface" -> "aggregate__project_interfaces__ProjectInterface"."project_interfaces__ProjectInterfaceEnd": "a, b [1]" { class: composition }

@@ -1,0 +1,461 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/process/fdm.schema.json",
+  "title": "FdmProcess",
+  "description": "Provisional: the FDM process plugin's machine, material sub-table and part hints (design-v8.3 §§6, 7). A definitions-only contract: machines.toml, materials.toml and part.toml refer to its definitions",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "examples": [
+    {
+      "nozzle_mm": 0.4,
+      "layer_height_mm": 0.2,
+      "walls": 3,
+      "infill_pct": 25,
+      "orientation": "as-modelled",
+      "supports": "auto"
+    }
+  ],
+  "$defs": {
+    "FdmCelsius": {
+      "description": "A temperature in degrees Celsius, from 0 to 500",
+      "type": "number",
+      "minimum": 0,
+      "maximum": 500
+    },
+    "FdmCelsiusRange": {
+      "description": "A temperature range [min, max] in degrees Celsius",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 2,
+      "items": {
+        "$ref": "#/$defs/FdmCelsius"
+      }
+    },
+    "FdmNozzleMm": {
+      "description": "A nozzle diameter in millimetres, from 0.1 to 2.0",
+      "type": "number",
+      "minimum": 0.1,
+      "maximum": 2
+    },
+    "FdmAxisMm": {
+      "description": "A build-volume axis in millimetres, over 0",
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "FdmMaterialName": {
+      "description": "A material id",
+      "type": "string",
+      "minLength": 1
+    },
+    "FdmCalibration": {
+      "description": "The values a machine's calibration prints measured. Each field is omitted until it is measured, and a check that needs an omitted one uses a stated generic basis or records unknown (design-v8.3 §§6, 7)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hole_offset_mm": {
+          "description": "The hole compensation, in millimetres; slicer advice only",
+          "type": "number"
+        },
+        "shaft_offset_mm": {
+          "description": "The shaft compensation, in millimetres; slicer advice only",
+          "type": "number"
+        },
+        "min_feature_mm": {
+          "description": "The thinnest feature this machine prints, in millimetres; fdm.min_feature uses it with basis calibrated",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "xy_accuracy_mm": {
+          "description": "The measured accuracy in X and Y, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "z_accuracy_mm": {
+          "description": "The measured accuracy in Z, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      }
+    },
+    "FdmMachine": {
+      "description": "A complete FDM machine, benchhand.machine.fdm/1: a library entry, or a project entry whose id the library lacks. process, build_volume_mm, nozzle_mm and hotend_max_c are required, and every other field stays omitted until it is known; a check that needs an omitted field records unknown or uses a stated generic basis. Unknown fields are refused (design-v8.3 §7)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "process",
+        "build_volume_mm",
+        "nozzle_mm",
+        "hotend_max_c"
+      ],
+      "properties": {
+        "process": {
+          "description": "The process plugin id",
+          "const": "fdm"
+        },
+        "build_volume_mm": {
+          "description": "The build volume, [x, y, z] in millimetres, each over 0",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/FdmAxisMm"
+          }
+        },
+        "nozzle_mm": {
+          "description": "The nozzle diameters the machine takes, in millimetres, each once",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmNozzleMm"
+          }
+        },
+        "layer_min_mm": {
+          "description": "The thinnest layer, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "layer_max_mm": {
+          "description": "The thickest layer, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "hotend_max_c": {
+          "description": "The hotend's highest temperature, in degrees Celsius",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "bed_max_c": {
+          "description": "The bed's highest temperature, in degrees Celsius; omitted while unknown",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "heated_chamber": {
+          "description": "Whether the chamber is heated",
+          "type": "boolean"
+        },
+        "chamber_max_c": {
+          "description": "The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "enclosed": {
+          "description": "Whether the machine is enclosed",
+          "type": "boolean"
+        },
+        "vented": {
+          "description": "Whether the enclosure has an exhaust",
+          "type": "boolean"
+        },
+        "hotends": {
+          "description": "How many hotends the machine has",
+          "type": "integer",
+          "minimum": 1
+        },
+        "material_slots": {
+          "description": "How many filaments it can load at once, 1 without a material system",
+          "type": "integer",
+          "minimum": 1
+        },
+        "materials": {
+          "description": "The material ids the machine prints; omitted, fdm.material_supported only warns",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmMaterialName"
+          }
+        },
+        "slicer_profile": {
+          "description": "The slicer profile name, copied into print/hints.json",
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "description": "Free text, such as where the values came from",
+          "type": "string"
+        },
+        "calibrated": {
+          "$ref": "#/$defs/FdmCalibration"
+        }
+      },
+      "dependentRequired": {
+        "chamber_max_c": [
+          "heated_chamber"
+        ]
+      }
+    },
+    "FdmMachineOverride": {
+      "description": "A project's machines.toml entry over the library entry of the same id: any subset of the machine's fields, merged field by field (design-v8.3 §7). The merged machine must be a complete FdmMachine",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "process": {
+          "description": "The process plugin id",
+          "const": "fdm"
+        },
+        "build_volume_mm": {
+          "description": "The build volume, [x, y, z] in millimetres, each over 0",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/FdmAxisMm"
+          }
+        },
+        "nozzle_mm": {
+          "description": "The nozzle diameters the machine takes, in millimetres, each once",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmNozzleMm"
+          }
+        },
+        "layer_min_mm": {
+          "description": "The thinnest layer, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "layer_max_mm": {
+          "description": "The thickest layer, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "hotend_max_c": {
+          "description": "The hotend's highest temperature, in degrees Celsius",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "bed_max_c": {
+          "description": "The bed's highest temperature, in degrees Celsius; omitted while unknown",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "heated_chamber": {
+          "description": "Whether the chamber is heated",
+          "type": "boolean"
+        },
+        "chamber_max_c": {
+          "description": "The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "enclosed": {
+          "description": "Whether the machine is enclosed",
+          "type": "boolean"
+        },
+        "vented": {
+          "description": "Whether the enclosure has an exhaust",
+          "type": "boolean"
+        },
+        "hotends": {
+          "description": "How many hotends the machine has",
+          "type": "integer",
+          "minimum": 1
+        },
+        "material_slots": {
+          "description": "How many filaments it can load at once, 1 without a material system",
+          "type": "integer",
+          "minimum": 1
+        },
+        "materials": {
+          "description": "The material ids the machine prints; omitted, fdm.material_supported only warns",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmMaterialName"
+          }
+        },
+        "slicer_profile": {
+          "description": "The slicer profile name, copied into print/hints.json",
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "description": "Free text, such as where the values came from",
+          "type": "string"
+        },
+        "calibrated": {
+          "$ref": "#/$defs/FdmCalibration"
+        }
+      }
+    },
+    "FdmMachineFields": {
+      "description": "The fields of an FDM machine after process",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "build_volume_mm",
+        "nozzle_mm",
+        "hotend_max_c"
+      ],
+      "properties": {
+        "build_volume_mm": {
+          "description": "The build volume, [x, y, z] in millimetres, each over 0",
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "$ref": "#/$defs/FdmAxisMm"
+          }
+        },
+        "nozzle_mm": {
+          "description": "The nozzle diameters the machine takes, in millimetres, each once",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmNozzleMm"
+          }
+        },
+        "layer_min_mm": {
+          "description": "The thinnest layer, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "layer_max_mm": {
+          "description": "The thickest layer, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "hotend_max_c": {
+          "description": "The hotend's highest temperature, in degrees Celsius",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "bed_max_c": {
+          "description": "The bed's highest temperature, in degrees Celsius; omitted while unknown",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "heated_chamber": {
+          "description": "Whether the chamber is heated",
+          "type": "boolean"
+        },
+        "chamber_max_c": {
+          "description": "The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber",
+          "$ref": "#/$defs/FdmCelsius"
+        },
+        "enclosed": {
+          "description": "Whether the machine is enclosed",
+          "type": "boolean"
+        },
+        "vented": {
+          "description": "Whether the enclosure has an exhaust",
+          "type": "boolean"
+        },
+        "hotends": {
+          "description": "How many hotends the machine has",
+          "type": "integer",
+          "minimum": 1
+        },
+        "material_slots": {
+          "description": "How many filaments it can load at once, 1 without a material system",
+          "type": "integer",
+          "minimum": 1
+        },
+        "materials": {
+          "description": "The material ids the machine prints; omitted, fdm.material_supported only warns",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FdmMaterialName"
+          }
+        },
+        "slicer_profile": {
+          "description": "The slicer profile name, copied into print/hints.json",
+          "type": "string",
+          "minLength": 1
+        },
+        "notes": {
+          "description": "Free text, such as where the values came from",
+          "type": "string"
+        },
+        "calibrated": {
+          "$ref": "#/$defs/FdmCalibration"
+        }
+      }
+    },
+    "FdmEnclosure": {
+      "description": "Whether a material needs an enclosure: none, recommended, required (enclosed or vented) or heated (a heated chamber)",
+      "enum": [
+        "none",
+        "recommended",
+        "required",
+        "heated"
+      ]
+    },
+    "FdmMaterial": {
+      "description": "A material's [<id>.fdm] sub-table in materials.toml: the nozzle and bed ranges, the enclosure it needs, and an optional chamber range (design-v8.3 §6)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nozzle_c",
+        "bed_c",
+        "enclosure"
+      ],
+      "properties": {
+        "nozzle_c": {
+          "description": "The nozzle temperature range",
+          "$ref": "#/$defs/FdmCelsiusRange"
+        },
+        "bed_c": {
+          "description": "The bed temperature range",
+          "$ref": "#/$defs/FdmCelsiusRange"
+        },
+        "enclosure": {
+          "$ref": "#/$defs/FdmEnclosure"
+        },
+        "chamber_c": {
+          "description": "The chamber temperature range",
+          "$ref": "#/$defs/FdmCelsiusRange"
+        }
+      }
+    },
+    "FdmOrientation": {
+      "description": "How the part lies on the bed: as-modelled, or a rotation from the modelled pose",
+      "anyOf": [
+        {
+          "const": "as-modelled"
+        },
+        {
+          "$ref": "../project/shared.schema.json#/$defs/ProjectRotation"
+        }
+      ]
+    },
+    "FdmHints": {
+      "description": "A part's [hints.fdm] table in part.toml: how it should be printed. Every field is optional, and a part without the table has no hints (design-v8.3 §6; M3.6)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "nozzle_mm": {
+          "description": "The nozzle diameter to print with, in millimetres; fdm.nozzle_layer checks it against the machine",
+          "$ref": "#/$defs/FdmNozzleMm"
+        },
+        "layer_height_mm": {
+          "description": "The layer height, in millimetres",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "walls": {
+          "description": "The number of perimeter walls",
+          "type": "integer",
+          "minimum": 1
+        },
+        "infill_pct": {
+          "description": "The infill, in percent from 0 to 100",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        },
+        "orientation": {
+          "$ref": "#/$defs/FdmOrientation"
+        },
+        "supports": {
+          "description": "The support style: none, auto or tree",
+          "$ref": "#/$defs/FdmSupports"
+        }
+      }
+    },
+    "FdmSupports": {
+      "description": "The support style: none, auto or tree",
+      "enum": [
+        "none",
+        "auto",
+        "tree"
+      ]
+    }
+  }
+}

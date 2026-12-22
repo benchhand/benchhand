@@ -1,0 +1,225 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/assembly.schema.json",
+  "title": "AssemblyFile",
+  "description": "Provisional: one assembly file, assembly.toml or assembly/<sub>.toml. Every table is keyed by its entity's id, so an edit touches one table. The object is closed (design-v8.3 §2)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "subassembly": {
+      "description": "The subassemblies, by id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectSubassembly"
+      }
+    },
+    "occurrence": {
+      "description": "The occurrences, by id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectOccurrence"
+      }
+    },
+    "joint": {
+      "description": "The joints, by id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectJoint"
+      }
+    },
+    "kit": {
+      "description": "The kit lines, unplaced items that ship with the product, by id",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ProjectKitLine"
+      }
+    }
+  },
+  "examples": [
+    {
+      "occurrence": {
+        "ring-elbow": {
+          "pn": "LMP-0011",
+          "parent": "arm_sub",
+          "at": [
+            160,
+            -11.005,
+            40
+          ],
+          "rot": {
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "deg": 90
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "ProjectRole": {
+      "description": "What an occurrence is to the product: product is built and ships, kit ships with it, context is checked against and never ships, and tooling is used to build it and never ships (design-v8.3 §2)",
+      "enum": [
+        "product",
+        "kit",
+        "context",
+        "tooling"
+      ]
+    },
+    "ProjectSubassembly": {
+      "description": "A subassembly",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "parent": {
+          "description": "The subassembly it nests in; omitted at the top",
+          "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "role": {
+          "description": "The role its occurrences take when they state none",
+          "$ref": "#/$defs/ProjectRole"
+        }
+      }
+    },
+    "ProjectOccurrence": {
+      "description": "One placed instance of a part (pn) or of a subassembly (sub), never both. Its instance path joins the ids from the top with /",
+      "type": "object",
+      "additionalProperties": false,
+      "oneOf": [
+        {
+          "required": [
+            "pn"
+          ]
+        },
+        {
+          "required": [
+            "sub"
+          ]
+        }
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "sub": {
+          "description": "The subassembly this occurrence places",
+          "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "parent": {
+          "description": "The subassembly it sits in; omitted at the top",
+          "$ref": "shared.schema.json#/$defs/ProjectEntityId"
+        },
+        "at": {
+          "description": "The position in the parent's frame, in project units; omitted, the origin",
+          "$ref": "shared.schema.json#/$defs/ProjectVec3"
+        },
+        "rot": {
+          "description": "The rotation in the parent's frame; omitted, none",
+          "$ref": "shared.schema.json#/$defs/ProjectRotation"
+        },
+        "role": {
+          "description": "Omitted, the subassembly's role, else context for an existing part and product for any other",
+          "$ref": "#/$defs/ProjectRole"
+        }
+      }
+    },
+    "ProjectJoint": {
+      "description": "A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "type",
+        "parent",
+        "child"
+      ],
+      "properties": {
+        "type": {
+          "$ref": "#/$defs/ProjectJointType"
+        },
+        "parent": {
+          "description": "The instance path of the parent side",
+          "type": "string",
+          "minLength": 1
+        },
+        "child": {
+          "description": "The instance path of the child side",
+          "type": "string",
+          "minLength": 1
+        },
+        "axis": {
+          "description": "The axis direction, in the parent's frame",
+          "$ref": "shared.schema.json#/$defs/ProjectVec3"
+        },
+        "origin": {
+          "description": "The axis origin, in the parent's frame",
+          "$ref": "shared.schema.json#/$defs/ProjectVec3"
+        },
+        "nominal": {
+          "description": "The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one",
+          "type": "number"
+        },
+        "range": {
+          "description": "The travel, [min, max]",
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 2,
+          "items": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    "ProjectKitLine": {
+      "description": "An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "pn",
+        "qty"
+      ],
+      "properties": {
+        "pn": {
+          "$ref": "shared.schema.json#/$defs/ProjectPartNumber"
+        },
+        "qty": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "note": {
+          "type": "string"
+        }
+      }
+    },
+    "ProjectJointType": {
+      "description": "A joint's kind: revolute, prismatic or fixed",
+      "enum": [
+        "revolute",
+        "prismatic",
+        "fixed"
+      ]
+    }
+  }
+}

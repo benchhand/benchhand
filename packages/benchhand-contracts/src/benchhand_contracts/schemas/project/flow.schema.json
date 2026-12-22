@@ -1,0 +1,221 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/flow.schema.json",
+  "title": "FlowFile",
+  "description": "Provisional: one flow.toml. The save and build checks only record; the release checks are what release.approve reviews, and the approval is the one step that blocks. No flow condition refuses anything. The object is closed (design-v8.3 §§2, 5)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "save": {
+      "description": "The checks a named save records",
+      "$ref": "#/$defs/FlowFileMilestone"
+    },
+    "build": {
+      "description": "The checks a build records",
+      "$ref": "#/$defs/FlowFileMilestone"
+    },
+    "release": {
+      "description": "The checks release.approve reviews",
+      "$ref": "#/$defs/FlowFileMilestone"
+    },
+    "args": {
+      "description": "Each check's arguments, by check id, such as [args.mass_target] tolerance_pct",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/FlowCheckId"
+      },
+      "additionalProperties": {
+        "type": "object"
+      }
+    },
+    "stages": {
+      "description": "The stages, in flow order; omitted, the shipped flow's",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/$defs/FlowFileStage"
+      }
+    },
+    "transitions": {
+      "description": "The transitions between stages",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/FlowFileTransition"
+      }
+    },
+    "rules": {
+      "description": "The CEL rule lists a condition may read as rules.<name>",
+      "type": "object",
+      "propertyNames": {
+        "$ref": "#/$defs/FlowName"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/FlowFileRuleList"
+      }
+    }
+  },
+  "examples": [
+    {
+      "save": {
+        "checks": [
+          "schema",
+          "references",
+          "assembly_lint"
+        ]
+      },
+      "build": {
+        "checks": [
+          "readback",
+          "features_present",
+          "no_interference",
+          "mass_target",
+          "fdm.*"
+        ]
+      },
+      "release": {
+        "checks": [
+          "save_checks",
+          "build_checks",
+          "outputs_present",
+          "requirements_met",
+          "drift_accepted",
+          "machine_resolved"
+        ]
+      },
+      "args": {
+        "mass_target": {
+          "tolerance_pct": 10
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "FlowCheckId": {
+      "description": "A check id, or a process's checks as <process>.* (fdm.*)",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*(\\.([a-z][a-z0-9_]*|\\*))?$"
+    },
+    "FlowName": {
+      "description": "A stage id or rule-list name",
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "FlowFileMilestone": {
+      "description": "A milestone's checks",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checks"
+      ],
+      "properties": {
+        "checks": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/FlowCheckId"
+          }
+        }
+      }
+    },
+    "FlowFileStage": {
+      "description": "One stage of the flow",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/FlowName"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guides": {
+          "description": "The guides flow.guide serves at this stage, by audience, each a path in the flow's guides",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "outputs": {
+          "description": "The files the stage produces",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FlowFileTransition": {
+      "description": "A move from one stage to another. Its conditions only warn: flow.advance moves whatever they say",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "from",
+        "to"
+      ],
+      "properties": {
+        "from": {
+          "$ref": "#/$defs/FlowName"
+        },
+        "to": {
+          "$ref": "#/$defs/FlowName"
+        },
+        "when": {
+          "description": "The conditions flow.guide evaluates",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowFileCondition"
+          }
+        }
+      }
+    },
+    "FlowFileCondition": {
+      "description": "A CEL condition over the flow's activation, the message flow.guide gives while it fails or is unknown, and the next action it returns",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cel",
+        "message",
+        "next"
+      ],
+      "properties": {
+        "cel": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string",
+          "minLength": 1
+        },
+        "next": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "FlowFileRuleList": {
+      "description": "A restricted cel-policy rule list in TOML, with its bundle beside it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path"
+      ],
+      "properties": {
+        "path": {
+          "description": "The list's file, <name>.cel.toml, relative to the project",
+          "type": "string",
+          "pattern": "^[^/\\\\\\u0000][^\\\\\\u0000]*\\.cel\\.toml$",
+          "not": {
+            "pattern": "(^|/)\\.{1,2}(/|$)"
+          }
+        }
+      }
+    }
+  }
+}

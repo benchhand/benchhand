@@ -1,0 +1,62 @@
+...@../../classes
+direction: right
+
+"aggregate__project_flow": {
+  class: aggregate
+  label: "flow"
+  "project_flow": {
+    class: document
+    label: "flow  «document»"
+    shape: sql_table
+    "save": "FlowFileMilestone"
+    "build": "FlowFileMilestone"
+    "release": "FlowFileMilestone"
+    "args": "object by key"
+    "stages": "FlowFileStage[1..*]"
+    "transitions": "FlowFileTransition[]"
+    "rules": "FlowFileRuleList by key"
+  }
+  "project_flow__FlowFileMilestone": {
+    class: owned
+    label: "FlowFileMilestone  «type»"
+    shape: sql_table
+    "checks": "FlowCheckId[]" { constraint: "req" }
+  }
+  "project_flow__FlowFileStage": {
+    class: owned
+    label: "FlowFileStage  «type»"
+    shape: sql_table
+    "id": "FlowName" { constraint: "req" }
+    "title": "string" { constraint: "req" }
+    "guides": "string by key"
+    "outputs": "string[]"
+  }
+  "project_flow__FlowFileTransition": {
+    class: owned
+    label: "FlowFileTransition  «type»"
+    shape: sql_table
+    "from": "FlowName" { constraint: "req" }
+    "to": "FlowName" { constraint: "req" }
+    "when": "FlowFileCondition[]"
+  }
+  "project_flow__FlowFileCondition": {
+    class: owned
+    label: "FlowFileCondition  «type»"
+    shape: sql_table
+    "cel": "string" { constraint: "req" }
+    "message": "string" { constraint: "req" }
+    "next": "string" { constraint: "req" }
+  }
+  "project_flow__FlowFileRuleList": {
+    class: owned
+    label: "FlowFileRuleList  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__project_flow"."project_flow" -> "aggregate__project_flow"."project_flow__FlowFileMilestone": "save, build, release [0..1]" { class: composition }
+"aggregate__project_flow"."project_flow"."stages" -> "aggregate__project_flow"."project_flow__FlowFileStage": "stages [0..*]" { class: composition }
+"aggregate__project_flow"."project_flow__FlowFileTransition"."when" -> "aggregate__project_flow"."project_flow__FlowFileCondition": "when [0..*]" { class: composition }
+"aggregate__project_flow"."project_flow"."transitions" -> "aggregate__project_flow"."project_flow__FlowFileTransition": "transitions [0..*]" { class: composition }
+"aggregate__project_flow"."project_flow"."rules" -> "aggregate__project_flow"."project_flow__FlowFileRuleList": "rules [0..*]" { class: composition }

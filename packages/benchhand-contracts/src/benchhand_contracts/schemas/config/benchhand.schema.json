@@ -4,7 +4,7 @@
   "title": "BenchhandConfig",
   "description": "Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused",
   "x-status": "provisional",
-  "x-version": "0.22.0",
+  "x-version": "0.23.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -55,6 +55,32 @@
     "kernel": {
       "description": "The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026)",
       "$ref": "../kernel/settings.schema.json"
+    },
+    "project": {
+      "description": "The project table of a project's benchhand.toml: its id and units, and the product identity the report shows (design-v8.3 §§1, 2)",
+      "$ref": "#/$defs/ProjectSettings"
+    },
+    "machines": {
+      "description": "The machines table: the machine id each process uses, one per process, such as fdm = \"h2d\" (design-v8.3 §7)",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/MachineId"
+      }
+    },
+    "source": {
+      "description": "The source table: what a version captures beyond the authored files, and what the handover zip leaves out (design-v8.3 §§1, 10)",
+      "$ref": "#/$defs/SourceSettings"
+    },
+    "build": {
+      "description": "The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2)",
+      "$ref": "#/$defs/BuildSettings"
+    },
+    "git": {
+      "description": "The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12)",
+      "$ref": "#/$defs/GitSettings"
     }
   },
   "examples": [
@@ -96,6 +122,122 @@
     }
   ],
   "$defs": {
+    "MachineId": {
+      "description": "A machine id of the machine library or the project's machines.toml",
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]*$"
+    },
+    "ProjectRelativePath": {
+      "description": "A file path relative to the project folder, with / separators: not absolute, no . or .. segment, and none of the characters a portable name refuses (<>:\"|?*\\\\, NUL and control characters), so it can't name a URL or leave the project (design-v8.3 §1)",
+      "type": "string",
+      "pattern": "^[^/\\\\:<>\"|?*\\u0000-\\u001f][^\\\\:<>\"|?*\\u0000-\\u001f]*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "ProjectGlob": {
+      "description": "A glob relative to the project folder, such as jigs/**: the rules of ProjectRelativePath, with * and ? allowed",
+      "type": "string",
+      "pattern": "^[^/\\\\:<>\"|\\u0000-\\u001f][^\\\\:<>\"|\\u0000-\\u001f]*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    },
+    "ProjectSettings": {
+      "description": "The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "description": "The project id, a ULID; it names the private refs and the lock, so renaming the folder keeps its history",
+          "type": "string",
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+        },
+        "units": {
+          "description": "The length unit of parameters and placements; v1 takes mm only",
+          "$ref": "#/$defs/ProjectUnits",
+          "default": "mm"
+        },
+        "title": {
+          "description": "The product's title",
+          "type": "string"
+        },
+        "maker": {
+          "description": "Who makes the product",
+          "type": "string"
+        },
+        "contact": {
+          "description": "How to reach the maker",
+          "type": "string"
+        },
+        "licensor": {
+          "description": "Who licenses the design",
+          "type": "string"
+        }
+      }
+    },
+    "SourceSettings": {
+      "description": "The source table of benchhand.toml (design-v8.3 §§1, 10)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extra": {
+          "description": "Globs of more files a version captures, beyond the authored files, lib/** and assets/**",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ProjectGlob"
+          }
+        },
+        "no_redistribute": {
+          "description": "Globs of source that is committed but left out of the handover zip",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/ProjectGlob"
+          }
+        }
+      }
+    },
+    "BuildSettings": {
+      "description": "The build table of benchhand.toml (design-v8.3 §§1, 2)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kernel": {
+          "description": "The kernel a part builds on when its part.toml names none",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        },
+        "inputs": {
+          "description": "The files a model opens while it builds, by input name. Each is source; a part binds a model parameter to one in its [inputs] table, and the build hands the kernel a staged copy",
+          "type": "object",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/ProjectRelativePath"
+          }
+        }
+      }
+    },
+    "GitSettings": {
+      "description": "The git table of benchhand.toml (design-v8.3 §§1, 4, 12)",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "branch": {
+          "description": "Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always",
+          "$ref": "#/$defs/GitBranchMode"
+        },
+        "tag_prefix": {
+          "description": "The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._-]+$",
+          "default": "v"
+        }
+      }
+    },
     "FlowSettings": {
       "description": "The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19)",
       "type": "object",
@@ -124,6 +266,11 @@
           "type": "integer",
           "minimum": 1,
           "default": 200
+        },
+        "stage": {
+          "description": "The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph)",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]*$"
         }
       }
     },
@@ -258,6 +405,20 @@
           "default": 600
         }
       }
+    },
+    "ProjectUnits": {
+      "description": "The length unit of a project's parameters and placements; v1 takes mm only",
+      "enum": [
+        "mm"
+      ]
+    },
+    "GitBranchMode": {
+      "description": "Whether a named save moves the checked-out branch: ask once, always, or never",
+      "enum": [
+        "ask",
+        "always",
+        "never"
+      ]
     }
   }
 }

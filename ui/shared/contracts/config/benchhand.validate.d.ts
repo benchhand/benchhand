@@ -4,6 +4,13 @@
 import type { ValidateFunction } from "ajv";
 
 export declare const validate: ValidateFunction;
+export declare const validateMachineId: ValidateFunction;
+export declare const validateProjectRelativePath: ValidateFunction;
+export declare const validateProjectGlob: ValidateFunction;
+export declare const validateProjectSettings: ValidateFunction;
+export declare const validateSourceSettings: ValidateFunction;
+export declare const validateBuildSettings: ValidateFunction;
+export declare const validateGitSettings: ValidateFunction;
 export declare const validateFlowSettings: ValidateFunction;
 export declare const validateAssemblySettings: ValidateFunction;
 export declare const validateRecordSettings: ValidateFunction;
@@ -11,3 +18,5 @@ export declare const validateEvidenceSettings: ValidateFunction;
 export declare const validateChainSettings: ValidateFunction;
 export declare const validateServerSettings: ValidateFunction;
 export declare const validateFreecadSettings: ValidateFunction;
+export declare const validateProjectUnits: ValidateFunction;
+export declare const validateGitBranchMode: ValidateFunction;

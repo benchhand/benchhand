@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/project/materials.schema.json",
+  "title": "MaterialsFile",
+  "description": "Provisional: materials.toml, the project's materials by id. A part's material names one of these or a built-in of its process plugin. The object is closed (design-v8.3 §2)",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "propertyNames": {
+    "$ref": "shared.schema.json#/$defs/ProjectMaterialId"
+  },
+  "additionalProperties": {
+    "$ref": "#/$defs/ProjectMaterial"
+  },
+  "examples": [
+    {
+      "petg": {
+        "name": "PETG",
+        "density_g_cm3": 1.27,
+        "fdm": {
+          "nozzle_c": [
+            230,
+            250
+          ],
+          "bed_c": [
+            70,
+            90
+          ],
+          "enclosure": "none"
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "ProjectMaterial": {
+      "description": "One material. A sub-table for a process that has no plugin is kept as it is (design-v8.3 §6)",
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-z0-9_]*$"
+      },
+      "required": [
+        "name",
+        "density_g_cm3"
+      ],
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "density_g_cm3": {
+          "description": "The density in g/cm3",
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "fdm": {
+          "$ref": "../process/fdm.schema.json#/$defs/FdmMaterial"
+        }
+      }
+    }
+  }
+}

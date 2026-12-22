@@ -1,0 +1,38 @@
+...@../../classes
+direction: right
+
+"aggregate__project_requirements__ProjectRequirement": {
+  class: aggregate
+  label: "ProjectRequirement"
+  "project_requirements__ProjectRequirement": {
+    class: owned
+    label: "ProjectRequirement  «type»"
+    shape: sql_table
+    "text": "string" { constraint: "req" }
+    "rationale": "string"
+    "priority": "ProjectRequirementPriority = must|should|may" { constraint: "req" }
+    "status": "ProjectRequirementStatus = open|met|not-met"
+    "quantity": "string"
+    "limit": "ProjectRequirementLimit"
+    "verified_by": "ProjectCheckSubject[]"
+    "criteria": "string"
+  }
+  "project_requirements__ProjectRequirementLimit": {
+    class: owned
+    label: "ProjectRequirementLimit  «type»"
+    shape: sql_table
+    "min": "number"
+    "max": "number"
+    "unit": "units" { constraint: "req" }
+  }
+  "project_requirements__ProjectCheckSubject": {
+    class: owned
+    label: "ProjectCheckSubject  «type»"
+    shape: sql_table
+    "check": "string" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+  }
+}
+
+"aggregate__project_requirements__ProjectRequirement"."project_requirements__ProjectRequirement"."limit" -> "aggregate__project_requirements__ProjectRequirement"."project_requirements__ProjectRequirementLimit": "limit [0..1]" { class: composition }
+"aggregate__project_requirements__ProjectRequirement"."project_requirements__ProjectRequirement"."verified_by" -> "aggregate__project_requirements__ProjectRequirement"."project_requirements__ProjectCheckSubject": "verified_by [0..*]" { class: composition }

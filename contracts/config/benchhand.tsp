@@ -21,7 +21,7 @@ namespace Config.Benchhand;
 /** Provisional: one benchhand.toml, the user's or the project's, and their merge. Every table is optional, and a missing table or file gives each owner's defaults. The object is closed, so an unknown table or key is refused */
 @summary("BenchhandConfig")
 @id("https://benchhand.dev/contracts/config/benchhand.schema.json")
-@extension("x-version", "0.22.0")
+@extension("x-version", "0.23.0")
 @extension("x-status", "provisional")
 model BenchhandConfig {
   /** The providers table, spec 010's provider settings: the manifests a file adds and the deadline overrides. A project's file may select among the providers the user's file authorized and lower their deadlines, but a manifest location it alone names stays unstarted until the user's file names it (spec 009, FR-061) */
@@ -59,6 +59,90 @@ model BenchhandConfig {
 
   /** The kernel table, the build kernel's worker count and diff time budget (spec 016, FR-018, FR-040 and FR-051; research R11; spec 009, FR-062). The caps of FR-066 to FR-070 are fixed (ADR-0026) */
   kernel?: Kernel.Settings.KernelSettings;
+
+  /** The project table of a project's benchhand.toml: its id and units, and the product identity the report shows (design-v8.3 §§1, 2) */
+  project?: ProjectSettings;
+
+  /** The machines table: the machine id each process uses, one per process, such as fdm = "h2d" (design-v8.3 §7) */
+  @extension("propertyNames", #{ pattern: "^[a-z][a-z0-9_]*$" })
+  machines?: Record<MachineId>;
+
+  /** The source table: what a version captures beyond the authored files, and what the handover zip leaves out (design-v8.3 §§1, 10) */
+  source?: SourceSettings;
+
+  /** The build table: the default kernel, and the input files a model opens while it builds (design-v8.3 §§1, 2) */
+  build?: BuildSettings;
+
+  /** The git table: whether a named save moves the branch, and the prefix of version tags (design-v8.3 §§1, 4, 12) */
+  git?: GitSettings;
+}
+
+/** A machine id of the machine library or the project's machines.toml */
+@pattern("^[a-z0-9][a-z0-9_-]*$")
+scalar MachineId extends string;
+
+/** A file path relative to the project folder, with / separators: not absolute, no . or .. segment, and none of the characters a portable name refuses (<>:"|?*\\, NUL and control characters), so it can't name a URL or leave the project (design-v8.3 §1) */
+@pattern("^[^/\\\\:<>\"|?*\\u0000-\\u001f][^\\\\:<>\"|?*\\u0000-\\u001f]*$")
+@extension("not", #{ pattern: "(^|/)\\.{1,2}(/|$)" })
+scalar ProjectRelativePath extends string;
+
+/** A glob relative to the project folder, such as jigs/**: the rules of ProjectRelativePath, with * and ? allowed */
+@pattern("^[^/\\\\:<>\"|\\u0000-\\u001f][^\\\\:<>\"|\\u0000-\\u001f]*$")
+@extension("not", #{ pattern: "(^|/)\\.{1,2}(/|$)" })
+scalar ProjectGlob extends string;
+
+/** The project table of benchhand.toml. project.open(init=true) writes id; a blank identity field counts as unknown, and the reader never gives a placeholder (design-v8.3 §§1, 2) */
+model ProjectSettings {
+  /** The project id, a ULID; it names the private refs and the lock, so renaming the folder keeps its history */
+  @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
+  id?: string;
+
+  /** The length unit of parameters and placements; v1 takes mm only */
+  units?: ProjectUnits = "mm";
+
+  /** The product's title */
+  title?: string;
+
+  /** Who makes the product */
+  maker?: string;
+
+  /** How to reach the maker */
+  contact?: string;
+
+  /** Who licenses the design */
+  licensor?: string;
+}
+
+/** The source table of benchhand.toml (design-v8.3 §§1, 10) */
+model SourceSettings {
+  /** Globs of more files a version captures, beyond the authored files, lib/** and assets/** */
+  @uniqueItems
+  extra?: ProjectGlob[];
+
+  /** Globs of source that is committed but left out of the handover zip */
+  @uniqueItems
+  no_redistribute?: ProjectGlob[];
+}
+
+/** The build table of benchhand.toml (design-v8.3 §§1, 2) */
+model BuildSettings {
+  /** The kernel a part builds on when its part.toml names none */
+  @pattern("^[a-z][a-z0-9_-]*$")
+  kernel?: string;
+
+  /** The files a model opens while it builds, by input name. Each is source; a part binds a model parameter to one in its [inputs] table, and the build hands the kernel a staged copy */
+  @extension("propertyNames", #{ pattern: "^[A-Za-z_][A-Za-z0-9_-]*$" })
+  inputs?: Record<ProjectRelativePath>;
+}
+
+/** The git table of benchhand.toml (design-v8.3 §§1, 4, 12) */
+model GitSettings {
+  /** Whether a named save moves the checked-out branch: ask once, always, or never (tag only). A repo benchhand creates gets always */
+  branch?: GitBranchMode;
+
+  /** The prefix of version tags, <prefix><semver>; it holds no /, and is fixed after the first version */
+  @pattern("^[A-Za-z0-9._-]+$")
+  tag_prefix?: string = "v";
 }
 
 /** The flow table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 001, research R19) */
@@ -78,6 +162,10 @@ model FlowSettings {
   /** The most packets the issue view holds (spec 001, FR-067) */
   @minValue(1)
   max_view_packets?: integer = 200;
+
+  /** The project's current stage in its flow.toml, which flow.advance and flow.loop_back write; omitted, the first stage. It is not a limit (design-v8.3 §5 Flow graph) */
+  @pattern("^[a-z][a-z0-9_]*$")
+  stage?: string;
 }
 
 /** The assembly table of benchhand.toml. Each field is a limit in spec 009's limit registry, which holds its ceiling; each layer overrides the ones below it within that range (ADR-0026; spec 006, research R21) */
@@ -156,6 +244,18 @@ model FreecadSettings {
   /** How long fetching one addon's commit archive may take, in seconds (spec 015, FR-021) */
   @minValue(1)
   addon_fetch_timeout_s?: integer = 600;
+}
+
+/** The length unit of a project's parameters and placements; v1 takes mm only */
+union ProjectUnits {
+  "mm",
+}
+
+/** Whether a named save moves the checked-out branch: ask once, always, or never */
+union GitBranchMode {
+  "ask",
+  "always",
+  "never",
 }
 
 @@example(BenchhandConfig, #{});
