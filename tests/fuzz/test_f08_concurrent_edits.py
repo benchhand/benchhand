@@ -140,6 +140,18 @@ def sealed_or_record_changed(_value: Any, envelope: Mapping[str, Any] | None) ->
     return f"version.seal gave {got}, neither ok (published) nor an error with {RECORD_CHANGED} first"
 
 
+OLD_LAYOUT = "project.old_layout"
+
+
+def old_layout_refusal(_value: Any, envelope: Mapping[str, Any] | None) -> str | None:
+    """``project.open`` on the stampable seed, which holds design/, the prototype's layout (C-33): it refuses before
+    it reads git or writes anything, whatever the ordering."""
+    got = None if envelope is None else (envelope.get("status"), finding_codes(envelope))
+    return (
+        None if got == ("error", [OLD_LAYOUT]) else f"project.open gave {got}, not an error with {OLD_LAYOUT}"
+    )
+
+
 SEEDS = {
     "record.write_decision": WriteToolSeed(
         tool="record.write_decision",
@@ -165,6 +177,13 @@ SEEDS = {
             Ordering.random: stamped_or_moved,
         },
     ),
+    "project.open": WriteToolSeed(
+        tool="project.open",
+        arguments=seed_arguments("project.open"),
+        save_path="design/requirements.yaml",
+        conflict_codes=frozenset(),
+        intended={ordering: old_layout_refusal for ordering in Ordering},
+    ),
     "version.seal": WriteToolSeed(
         tool="version.seal",
         arguments=seed_arguments("version.seal"),
@@ -179,7 +198,15 @@ its conflict finding when the snapshot moved under it. A new decision reads no r
 of another one never conflicts with it: the decision is written, and the save stays whole. The seal, run on the
 sealable seed once the stage check lets it, publishes the version or reports ``version.record_changed`` first,
 whatever the ordering, and the editor's save stays whole. Today the chain's policy step refuses it
-(``chain.policy.stage_unknown``), so those expectations don't run (bhn-ibwg), and one smoke test pins the refusal."""
+(``chain.policy.stage_unknown``), so those expectations don't run (bhn-ibwg), and one smoke test pins the refusal.
+
+``project.open`` opens the session's bound folder, and the debug entry binds a session only to a folder that holds
+design/, which is the prototype's layout (C-33): on the stampable seed it refuses with ``project.old_layout`` in
+every ordering, before it reads git or writes anything, and the editor's save stays whole. Through the debug entry
+no call reaches a first init, so the scripted orderings can't observe the design's concurrent-init rule: one id,
+with a winner and a reuser that reads the winner's id. The real-git overlapping-init tests cover it, two threads
+on one folder with and without a ``benchhand.toml`` (``packages/benchhand-core/tests/project/test_open.py``), and
+the two-session cell will once spec 014's stdio server lands (bhn-3ca0)."""
 WRITTEN = {
     "record.write_decision": [
         ".benchhand/record-txn/generation",
@@ -187,6 +214,7 @@ WRITTEN = {
         "design/decisions/index.md",
     ],
     "recheck.stamp": [".benchhand/recheck.json"],
+    "project.open": [],
 }
 """The files each write tool that runs writes through ``write_atomic`` on its seed, which the scripted orderings
 observe. A record transaction creates a new decision file by a link that replaces nothing, so that file is not among
@@ -195,6 +223,9 @@ LANDED = {Ordering.before: "before", Ordering.during: "write", Ordering.after: "
 """Where each scripted save lands for a tool that writes: ``during`` just before the call's write."""
 RUNNING_TOOLS = [tool for tool in WRITE_TOOLS if tool not in SEAL_BLOCKED]
 """The write tools whose scripted orderings run to a result today."""
+STATUS = {"project.open": "error"}
+"""The envelope status of a scripted ordering's call, where it isn't ``ok``: ``project.open`` refuses the old
+layout."""
 
 
 def landed_at(tool: str, ordering: Ordering) -> str:
@@ -262,7 +293,7 @@ def test_each_write_tool_s_scripted_ordering_gives_its_expected_result(
 
     assert example.judged.failure is None, example.judged.detail
     assert example.envelope is not None
-    assert example.envelope["status"] == "ok", example.envelope
+    assert example.envelope["status"] == STATUS.get(tool, "ok"), example.envelope
     assert example.landed["at"] == landed_at(tool, ordering)
     assert sorted(example.landed["written"]) == WRITTEN[tool]
     assert (
