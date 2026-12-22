@@ -397,7 +397,9 @@ def test_the_schema_refusals_case_passes_without_a_provider(capsys: pytest.Captu
     status = command.main(["conformance", "--only", "schema-refusals", "--", "/nonexistent/provider"])
     out = capsys.readouterr().out
     assert status == EXIT_PASSED
-    assert f"{len(_published_invalid())} invalid examples refused, 27 of them also sent to the provider" in out
+    assert (
+        f"{len(_published_invalid())} invalid examples refused, 27 of them also sent to the provider" in out
+    )
 
 
 # What the kit writes to a provider: every frame, read back off the wire ---------------------------------
