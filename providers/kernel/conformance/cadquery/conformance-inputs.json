@@ -1,0 +1,901 @@
+{
+  "kernel/build": {
+    "call": [
+      {
+        "stage": "parts",
+        "workers": 1,
+        "parts": [
+          {
+            "pn": "LMP-0001",
+            "model": "${inputsDir}/model.py",
+            "kernel": "cadquery",
+            "expectedSolids": 1,
+            "outputs": {
+              "step": "${outDir}/LMP-0001.step",
+              "glb": "${outDir}/LMP-0001.glb",
+              "record": "${outDir}/LMP-0001.build.json"
+            }
+          }
+        ]
+      },
+      {
+        "stage": "assemble",
+        "trees": [
+          {
+            "model": "LMP-0001",
+            "product": {
+              "key": "product",
+              "label": "LMP-0001",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "box",
+                  "pn": "LMP-0001",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            },
+            "scene": {
+              "key": "scene",
+              "label": "LMP-0001",
+              "hidden": false,
+              "children": [
+                {
+                  "occurrence": "box",
+                  "pn": "LMP-0001",
+                  "placement": [
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                    0,
+                    0,
+                    0,
+                    1
+                  ]
+                }
+              ]
+            }
+          }
+        ],
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "built"
+          }
+        ],
+        "outputs": [
+          {
+            "model": "LMP-0001",
+            "productStep": "${outDir}/product.step",
+            "sceneStep": "${outDir}/scene.step",
+            "productGlb": "${outDir}/product.glb",
+            "sceneGlb": "${outDir}/scene.glb"
+          }
+        ]
+      }
+    ],
+    "outside": {
+      "stage": "assemble",
+      "trees": [
+        {
+          "model": "LMP-0003",
+          "product": {
+            "key": "product",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          },
+          "scene": {
+            "key": "scene",
+            "label": "LMP-0003",
+            "hidden": false,
+            "children": [
+              {
+                "occurrence": "arm",
+                "pn": "LMP-0003",
+                "placement": [
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1
+                ]
+              }
+            ]
+          }
+        }
+      ],
+      "geometry": [
+        {
+          "pn": "LMP-0003",
+          "step": {
+            "path": "/work/lamp/out/verified/LMP-0003.step",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          },
+          "glb": {
+            "path": "/work/lamp/out/verified/LMP-0003.glb",
+            "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+          },
+          "source": "built"
+        }
+      ],
+      "outputs": [
+        {
+          "model": "LMP-0003",
+          "productStep": "/work/lamp/out/models/LMP-0003/product.step",
+          "sceneStep": "/work/lamp/out/models/LMP-0003/scene.step",
+          "productGlb": "/work/lamp/out/models/LMP-0003/product.glb",
+          "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
+        }
+      ]
+    },
+    "expect": [
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "glb",
+            "path": "${outDir}/LMP-0001.glb"
+          },
+          {
+            "role": "part-build",
+            "path": "${outDir}/LMP-0001.build.json"
+          },
+          {
+            "role": "step",
+            "path": "${outDir}/LMP-0001.step"
+          }
+        ],
+        "output": {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "status": "pass",
+              "record": "LMP-0001.build.json"
+            }
+          ]
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "product-glb",
+            "path": "${outDir}/product.glb"
+          },
+          {
+            "role": "product-step",
+            "path": "${outDir}/product.step"
+          },
+          {
+            "role": "scene-glb",
+            "path": "${outDir}/scene.glb"
+          },
+          {
+            "role": "scene-step",
+            "path": "${outDir}/scene.step"
+          }
+        ],
+        "output": {
+          "stage": "assemble",
+          "models": [
+            {
+              "model": "LMP-0001",
+              "files": [
+                {
+                  "path": "${outDir}/product.step"
+                },
+                {
+                  "path": "${outDir}/scene.step"
+                },
+                {
+                  "path": "${outDir}/product.glb"
+                },
+                {
+                  "path": "${outDir}/scene.glb"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "kernel/export": {
+    "call": [
+      {
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "reused"
+          }
+        ],
+        "parts": [
+          {
+            "pn": "LMP-0001",
+            "colour": "#FF8000",
+            "material": "PETG"
+          }
+        ],
+        "formats": [
+          "stl",
+          "3mf"
+        ],
+        "outputs": [
+          {
+            "pn": "LMP-0001",
+            "format": "stl",
+            "path": "${outDir}/LMP-0001.stl"
+          },
+          {
+            "pn": "LMP-0001",
+            "format": "3mf",
+            "path": "${outDir}/LMP-0001.3mf"
+          }
+        ]
+      }
+    ],
+    "outside": {
+      "geometry": [
+        {
+          "pn": "LMP-0003",
+          "step": {
+            "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+            "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+          },
+          "glb": {
+            "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+            "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+          },
+          "source": "reused"
+        }
+      ],
+      "parts": [
+        {
+          "pn": "LMP-0003",
+          "colour": "#FF8000",
+          "material": "PETG"
+        }
+      ],
+      "formats": [
+        "stl",
+        "3mf"
+      ],
+      "outputs": [
+        {
+          "pn": "LMP-0003",
+          "format": "stl",
+          "path": "/work/lamp/out/exports/LMP-0003.stl"
+        },
+        {
+          "pn": "LMP-0003",
+          "format": "3mf",
+          "path": "/work/lamp/out/exports/LMP-0003.3mf"
+        }
+      ]
+    },
+    "expect": [
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "export-3mf",
+            "path": "${outDir}/LMP-0001.3mf"
+          },
+          {
+            "role": "export-stl",
+            "path": "${outDir}/LMP-0001.stl"
+          }
+        ],
+        "output": {
+          "files": [
+            {
+              "pn": "LMP-0001",
+              "format": "3mf",
+              "path": "${outDir}/LMP-0001.3mf"
+            },
+            {
+              "pn": "LMP-0001",
+              "format": "stl",
+              "path": "${outDir}/LMP-0001.stl"
+            }
+          ],
+          "checks": [
+            {
+              "pn": "LMP-0001",
+              "format": "3mf",
+              "closed": true,
+              "outward": true
+            },
+            {
+              "pn": "LMP-0001",
+              "format": "stl",
+              "closed": true,
+              "outward": true
+            }
+          ]
+        }
+      }
+    ]
+  },
+  "kernel/inspect": {
+    "call": [
+      {
+        "operation": "measure",
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "reused"
+          },
+          {
+            "pn": "LMP-0002",
+            "step": {
+              "path": "${inputsDir}/../geometry/holed.step",
+              "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/holed.glb",
+              "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
+            },
+            "source": "reused"
+          }
+        ],
+        "from": {
+          "pn": "LMP-0001"
+        },
+        "to": {
+          "pn": "LMP-0002"
+        }
+      },
+      {
+        "operation": "section",
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "reused"
+          },
+          {
+            "pn": "LMP-0002",
+            "step": {
+              "path": "${inputsDir}/../geometry/holed.step",
+              "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/holed.glb",
+              "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
+            },
+            "source": "reused"
+          }
+        ],
+        "plane": {
+          "origin": [
+            0,
+            0,
+            0
+          ],
+          "normal": [
+            0,
+            0,
+            1
+          ]
+        },
+        "svg": "${outDir}/section.svg"
+      },
+      {
+        "operation": "mass_props",
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "reused"
+          },
+          {
+            "pn": "LMP-0002",
+            "step": {
+              "path": "${inputsDir}/../geometry/holed.step",
+              "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/holed.glb",
+              "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
+            },
+            "source": "reused"
+          }
+        ],
+        "densities": [
+          {
+            "pn": "LMP-0001",
+            "gPerCm3": 1.27
+          }
+        ]
+      },
+      {
+        "operation": "interference",
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "reused"
+          }
+        ],
+        "occurrences": [
+          {
+            "occurrence": "first",
+            "pn": "LMP-0001",
+            "placement": [
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "occurrence": "second",
+            "pn": "LMP-0001",
+            "placement": [
+              1,
+              0,
+              0,
+              5,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1,
+              0,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      {
+        "operation": "inspect",
+        "geometry": [
+          {
+            "pn": "LMP-0001",
+            "step": {
+              "path": "${inputsDir}/../geometry/box.step",
+              "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/box.glb",
+              "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+            },
+            "source": "reused"
+          },
+          {
+            "pn": "LMP-0002",
+            "step": {
+              "path": "${inputsDir}/../geometry/holed.step",
+              "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
+            },
+            "glb": {
+              "path": "${inputsDir}/../geometry/holed.glb",
+              "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
+            },
+            "source": "reused"
+          }
+        ]
+      },
+      {
+        "operation": "step_query",
+        "step": {
+          "path": "${inputsDir}/../geometry/box.step",
+          "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+        },
+        "select": {
+          "kind": "faces"
+        }
+      },
+      {
+        "operation": "step_query",
+        "step": {
+          "path": "${inputsDir}/../geometry/box.step",
+          "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+        },
+        "select": {
+          "kind": "bounds"
+        }
+      },
+      {
+        "operation": "step_query",
+        "step": {
+          "path": "${inputsDir}/../geometry/box.step",
+          "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+        },
+        "select": {
+          "kind": "distance",
+          "from": {
+            "face": 0
+          },
+          "to": {
+            "point": [
+              0,
+              0,
+              100
+            ]
+          }
+        }
+      },
+      {
+        "operation": "diff",
+        "budget_s": 25,
+        "pairs": [
+          {
+            "pn": "LMP-0001",
+            "a": {
+              "pn": "LMP-0001",
+              "step": {
+                "path": "${inputsDir}/../geometry/box.step",
+                "sha256": "373cfd093b2148b6ed7e013995c4f8029c7afacda057dd791afa26f0739b4723"
+              },
+              "glb": {
+                "path": "${inputsDir}/../geometry/box.glb",
+                "sha256": "c6adf342bdc975f4d8b069efa6ac6ae3b14cc62bd0c4992cf944546f651d7d08"
+              },
+              "source": "reused"
+            },
+            "b": {
+              "pn": "LMP-0001",
+              "step": {
+                "path": "${inputsDir}/../geometry/holed.step",
+                "sha256": "22054f7036215bf4ddd2a9b9a895aba9e3cd4dc813d327ebd9b771511fac2e87"
+              },
+              "glb": {
+                "path": "${inputsDir}/../geometry/holed.glb",
+                "sha256": "f0ab5967877c24e8f9b0deb6cecc7ac9b583c7faa1f0b9ff01b803b66d7be534"
+              },
+              "source": "reused"
+            }
+          }
+        ]
+      }
+    ],
+    "outside": {
+      "operation": "diff",
+      "budget_s": 25,
+      "pairs": [
+        {
+          "pn": "LMP-0003",
+          "a": {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+              "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+            },
+            "source": "reused"
+          },
+          "b": {
+            "pn": "LMP-0003",
+            "step": {
+              "path": "/work/lamp/.benchhand/objects/44/4444.step",
+              "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+            },
+            "glb": {
+              "path": "/work/lamp/.benchhand/objects/55/5555.glb",
+              "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+            },
+            "source": "reused"
+          }
+        }
+      ]
+    },
+    "expect": [
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "measure",
+          "values": {
+            "distance_mm": 0.0,
+            "method": "exact"
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "section",
+            "path": "${outDir}/section.svg"
+          }
+        ],
+        "output": {
+          "operation": "section",
+          "values": {
+            "area_mm2": 371.72566611769184,
+            "perimeter_mm": 138.84955592153875,
+            "svg": "${outDir}/section.svg"
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "mass_props",
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "volume_mm3": 6000.0,
+                "mass_g": 7.62,
+                "centre_mm": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              {
+                "pn": "LMP-0002",
+                "volume_mm3": 5151.769983530727,
+                "centre_mm": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "interference",
+          "values": {
+            "pairs": [
+              {
+                "a": "first",
+                "b": "second",
+                "overlap_mm3": 3000.0
+              }
+            ]
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "inspect",
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "valid": true,
+                "solids": 1,
+                "strict_boolean": {
+                  "status": "pass",
+                  "failures": []
+                },
+                "faces": 6,
+                "bounds_mm": {
+                  "min": [
+                    -5.0,
+                    -10.0,
+                    -15.0
+                  ],
+                  "max": [
+                    5.0,
+                    10.0,
+                    15.0
+                  ]
+                }
+              },
+              {
+                "pn": "LMP-0002",
+                "valid": true,
+                "solids": 1,
+                "strict_boolean": {
+                  "status": "pass",
+                  "failures": []
+                },
+                "faces": 7,
+                "bounds_mm": {
+                  "min": [
+                    -5.0,
+                    -10.0,
+                    -15.0
+                  ],
+                  "max": [
+                    5.0,
+                    10.0,
+                    15.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "step_query",
+          "values": {
+            "faces": 6
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "step_query",
+          "values": {
+            "bounds_mm": {
+              "min": [
+                -5.0,
+                -10.0,
+                -15.0
+              ],
+              "max": [
+                5.0,
+                10.0,
+                15.0
+              ]
+            }
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "step_query",
+          "values": {
+            "distance_mm": 85.14693182963201
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "diff",
+          "rows": [
+            {
+              "pn": "LMP-0001",
+              "state": "changed",
+              "method": "exact",
+              "shared_mm3": 5151.769983530727,
+              "a_only_mm3": 848.2300164692442,
+              "b_only_mm3": 0.0
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -20,7 +20,8 @@ folders, the request's own scratch folder with the pinned font's one verified co
 and each part's files. Cancelling the request ends every worker's group and raises ``request-cancelled``.
 
 The coverage is ``pass`` when every part passed and ``fail`` when one did not; the parts' own results carry the
-reasons. A part with a different manufacturing state also lists its state's STEP file under the role ``manufacture-step``."""
+reasons. The result says ``nondeterministic``: each part's ``seconds`` is the time it took, which the request doesn't
+carry (protocol section 4); its files are the same for the same request. A part with a different manufacturing state also lists its state's STEP file under the role ``manufacture-step``."""
 
 from __future__ import annotations
 
@@ -195,4 +196,5 @@ def serve_parts(
         coverage=_coverage(results),
         artifacts=_artifacts(ctx, pairs),
         output=output.model_dump(mode="json", by_alias=True, exclude_none=True),
+        nondeterministic=True,
     )

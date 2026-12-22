@@ -27,7 +27,7 @@ from types import ModuleType
 from typing import Any
 
 import pytest
-from _builds import part
+from _builds import build, model_source, part
 from _font import write_font
 from benchhand_kernel import adapters, fonts, glb, step
 from benchhand_kernel.model import ModelError
@@ -180,6 +180,15 @@ def test_mixed_default_a_new_part_with_the_default_header_builds_beside_a_part_o
 
     assert round(_volume(_adapter().load_shape(path)), 6) == 1000.0
     assert str(refused.value) == f"{MANIFEST['name']} builds {SUITE} and not {next(iter(left_out))} ({OTHER})"
+
+
+def test_a_parts_result_says_it_is_nondeterministic_because_it_reports_seconds(tmp_path: Path) -> None:
+    """The conformance kit's ``call`` case compares a hook's two results unless one says ``nondeterministic``
+    (protocol section 4): each part's ``seconds`` is time the request doesn't carry."""
+    _, built, _ = build(tmp_path, {"LMP-0001": model_source()})
+    assert built.result["nondeterministic"] is True
+    assert [(part["pn"], part["status"]) for part in built.parts] == [("LMP-0001", "pass")]
+    assert built.parts[0]["seconds"] > 0
 
 
 # ---- the parts stage of kernel/build (bead bhn-v0fxe) ---------------------------------------------------------

@@ -29,10 +29,13 @@ _SCRUBBED = ("PYTHONPATH", "PYTHONHOME", "VIRTUAL_ENV", "UV_PROJECT_ENVIRONMENT"
 TEST_TIMEOUT_S = 3600
 CONFORMANCE_TIMEOUT_S = 1200
 CONFORMANCE_TOOL = REPO_ROOT / "tools" / "provider_conformance"
-SMOKE_CASES = ("initialize", "coverage")
-"""The conformance kit's registration smoke cases (spec 016, FR-007; task review T7): ``initialize`` checks the
-declared hooks against the manifest, and ``coverage`` that an operation the provider doesn't serve answers unknown.
-The typed build, export and inspect cases follow the hooks that serve them."""
+CASES = ("initialize", "coverage", "call")
+"""The conformance kit's cases for a kernel provider (spec 016, FR-007, SC-001; task review T7): ``initialize`` checks
+the declared hooks against the manifest, ``coverage`` that a request the provider can't serve answers unknown, and
+``call`` puts each typed case of its inputs, twice: both stages of ``kernel/build``, ``kernel/export`` and every
+operation of ``kernel/inspect``. The kit validates every message of the run against the published schemas."""
+CONFORMANCE_FOLDER = KERNEL_ROOT / "conformance"
+"""Each kernel's ``<kernel>/conformance-inputs.json`` with its ``model.py``, and the ``geometry/`` they share."""
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -53,7 +56,7 @@ def _parser() -> argparse.ArgumentParser:
     test.add_argument("paths", nargs="*", help="the test paths, after --; the suite's tests by default")
     conformance = commands.add_parser(
         "conformance",
-        help="run the conformance kit's smoke cases against a kernel provider, in its environment",
+        help="run the conformance kit's cases against a kernel provider, in its environment",
     )
     conformance.add_argument("suite", choices=[name for name, suite in SUITES.items() if suite.manifest])
     return parser
@@ -90,21 +93,24 @@ def _scrubbed_environment() -> dict[str, str]:
 
 def _conformance(suite_name: str) -> int:
     """The kit's per-manifest runner inside the provider's environment, built from its manifest's lock: that
-    interpreter runs the kit and starts the provider, from the manifest and the ``conformance-inputs.json`` beside
-    it. The kit comes from the environment's benchhand-provider, the runner from the checkout."""
+    interpreter runs the kit and starts the provider, from the manifest and the kernel's
+    ``conformance-inputs.json``. The kit comes from the environment's benchhand-provider, the runner from the checkout."""
     suite = SUITES[suite_name]
     manifest = suite.manifest_path(KERNEL_ROOT)
     if manifest is None:
         raise LockError(f"the {suite.name} suite has no provider")
     folder = build_environment(suite, test=False)
     environ = {**_scrubbed_environment(), "PYTHONPATH": str(CONFORMANCE_TOOL)}
-    cases = [argument for case in SMOKE_CASES for argument in ("--case", case)]
+    cases = [argument for case in CASES for argument in ("--case", case)]
+    inputs = CONFORMANCE_FOLDER / suite.name / "conformance-inputs.json"
     command = [
         str(folder / "bin" / "python"),
         "-m",
         "provider_conformance",
         "--manifest",
         str(manifest),
+        "--inputs",
+        str(inputs),
         *cases,
     ]
     done = subprocess.run(  # noqa: S603 - the environment's own python

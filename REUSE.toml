@@ -96,6 +96,14 @@ precedence = "closest"
 SPDX-FileCopyrightText = "2026 Sjors Robroek"
 SPDX-License-Identifier = "MPL-2.0"
 
+# The geometry the kernel conformance inputs name (providers/kernel/conformance/geometry/): STEP and GLB files whose
+# sha256 values the inputs hold, so they cannot take a header.
+[[annotations]]
+path = "providers/kernel/conformance/geometry/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "2026 Sjors Robroek"
+SPDX-License-Identifier = "MPL-2.0"
+
 # The showcase assets: images, a GIF and drawing PDFs copied from a design's record for the docs site
 # (site/src/content/docs/showcases/). They cannot carry a comment. Add each showcase's folder here with its licence.
 [[annotations]]

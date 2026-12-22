@@ -288,9 +288,29 @@ def test_one_manifest_without_inputs_beside_it_exits_2(
     assert "conformance incomplete: no conformance-inputs.json beside" in capsys.readouterr().out
 
 
-def test_a_case_without_a_manifest_runs_nothing_and_exits_2(capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["--case", "initialize"]) == 2
-    assert capsys.readouterr().err == "conformance incomplete: --case needs --manifest\n"
+def test_one_manifest_takes_the_inputs_file_it_is_given_in_place_of_the_one_beside_it(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bare = _built_in(tmp_path, "bare", name="bare", script="raw_provider.py", inputs=False)
+    manifest = str(bare / "benchhand-provider.toml")
+    given = str(FIXTURES / "raw-inputs.json")
+
+    assert main(["--manifest", manifest, "--inputs", given, "--case", "call"]) == 0
+    assert _statuses(capsys.readouterr().out) == {"call": "PASS"}
+
+    missing = str(tmp_path / "none.json")
+    assert main(["--manifest", manifest, "--inputs", missing, "--case", "call"]) == 2
+    assert f"conformance incomplete: no conformance-inputs.json {missing}, so the provider isn't started" in (
+        capsys.readouterr().out
+    )
+
+
+@pytest.mark.parametrize("option", [["--case", "initialize"], ["--inputs", "inputs.json"]])
+def test_a_case_or_inputs_without_a_manifest_runs_nothing_and_exits_2(
+    option: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(option) == 2
+    assert capsys.readouterr().err == "conformance incomplete: --case and --inputs need --manifest\n"
 
 
 # The recipe and CI -----------------------------------------------------------------------------

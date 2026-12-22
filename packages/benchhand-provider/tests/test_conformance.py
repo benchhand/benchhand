@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.resources import files
 from pathlib import Path
@@ -23,7 +24,15 @@ from typing import Any
 
 import pytest
 from benchhand_provider import command, contract, framing
-from benchhand_provider.conformance import EXIT_FAILED, EXIT_INCOMPLETE, EXIT_PASSED, Timers
+from benchhand_provider.conformance import (
+    EXIT_FAILED,
+    EXIT_INCOMPLETE,
+    EXIT_PASSED,
+    Timers,
+    load_inputs,
+    run_conformance,
+)
+from benchhand_provider.conformance import expect as kit_expect
 from benchhand_provider.conformance import messages as kit_messages
 from benchhand_provider.conformance import session as kit_session
 from benchhand_provider.conformance.cases import CASES, Kit, refusals
@@ -710,6 +719,264 @@ def test_the_requests_the_kit_sends_to_a_hook_take_their_input_from_the_request_
     assert kit_messages.default_input("kernel/build") == {}
     assert contract.hook_method("cli", "run") == "cli/run"
     assert framing.MAX_DEPTH == 64
+
+
+# Typed call inputs ------------------------------------------------------------------------------------
+
+
+def _inputs_file(folder: Path, call: Any) -> Path:
+    path = folder / "conformance-inputs.json"
+    path.write_text(json.dumps({"cli/run": {"call": call}}), encoding="utf-8")
+    return path
+
+
+def test_an_input_names_a_fixture_beside_its_file_and_the_outdir_and_project_root_of_each_call(
+    tmp_path: Path,
+) -> None:
+    calls = [
+        {"command": "probe", "args": []},
+        {
+            "command": "probe",
+            "args": ["${inputsDir}/model.py", "${outDir}/part.step", "${projectRoot}/x", "${other}"],
+        },
+    ]
+    kit = Kit(
+        command=[],
+        scratch=tmp_path,
+        env={},
+        inputs=load_inputs(_inputs_file(tmp_path, calls)),
+    )
+    root = tmp_path / "project"
+    stand_in = types.SimpleNamespace(project_root=root, next_id=lambda: 7, kit_paths=set())
+    session: Any = stand_in
+
+    params = kit.hook_params(session, "cli/run", index=1)
+
+    assert kit.call_count("cli/run") == 2
+    assert params["outDir"] == f"{root}/out/7"
+    assert params["input"] == {
+        "command": "probe",
+        "args": [f"{tmp_path}/model.py", f"{root}/out/7/part.step", f"{root}/x", "${other}"],
+    }
+    assert (root / "out" / "7").is_dir()
+
+
+def test_the_call_case_puts_each_call_input_and_names_the_one_that_fails(tmp_path: Path) -> None:
+    command_line = [sys.executable, str(RAW)]
+    both = [{"command": "probe", "args": []}, {"command": "probe", "args": ["--outside"]}]
+    passed = run_conformance(command_line, inputs=load_inputs(_inputs_file(tmp_path, both)), only=["call"])
+    assert [(r.status, r.detail) for r in passed.results] == [
+        (
+            "pass",
+            "cli/run (call 1): coverage pass, 0 artifacts; cli/run (call 2): coverage unknown, 0 artifacts",
+        )
+    ]
+
+    second_bad = [{"command": "probe", "args": []}, {"command": "BAD", "args": []}]
+    failed = run_conformance(
+        command_line, inputs=load_inputs(_inputs_file(tmp_path, second_bad)), only=["call"]
+    )
+    assert [r.status for r in failed.results] == ["fail"]
+    assert failed.results[0].detail.startswith("cli/run (call 2) failed: invalid-params: ")
+    assert failed.exit_code == EXIT_FAILED
+
+
+@pytest.mark.parametrize(
+    "call", [[], [{"command": "probe", "args": []}, "probe"], "probe"], ids=["empty", "not_objects", "string"]
+)
+def test_a_call_input_that_is_not_an_object_or_a_list_of_objects_is_refused(
+    tmp_path: Path, call: Any
+) -> None:
+    with pytest.raises(kit_session.SuiteError, match=r"cli/run\.call must be one of"):
+        load_inputs(_inputs_file(tmp_path, call))
+
+
+def test_only_a_call_input_may_be_a_list(tmp_path: Path) -> None:
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(json.dumps({"cli/run": {"slow": [{"command": "probe", "args": []}]}}), encoding="utf-8")
+    with pytest.raises(kit_session.SuiteError, match=r"cli/run\.slow must be one of"):
+        load_inputs(path)
+
+
+# Each call answers its input, with the typed output the contract defines ---------------------------------
+
+TYPED = FIXTURES / "typed_provider.py"
+MEASURE = {
+    "operation": "measure",
+    "geometry": [
+        {
+            "pn": pn,
+            "step": {"path": f"/work/{pn}.step", "sha256": "a" * 64},
+            "glb": {"path": f"/work/{pn}.glb", "sha256": "b" * 64},
+            "source": "reused",
+        }
+        for pn in ("LMP-0001", "LMP-0002")
+    ],
+    "from": {"pn": "LMP-0001"},
+    "to": {"pn": "LMP-0002"},
+}
+FIVE_MM = {"output": {"operation": "measure", "values": {"distance_mm": 5.0}}}
+
+
+def _typed_call(tmp_path: Path, mode: str, **entry: Any) -> Any:
+    """The ``call`` case against the typed provider in ``mode``, for ``cli``-less ``kernel/inspect`` input."""
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(json.dumps({"kernel/inspect": {"call": MEASURE, **entry}}), encoding="utf-8")
+    command_line = [sys.executable, str(TYPED), mode]
+    return run_conformance(command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS).results[
+        0
+    ]
+
+
+def test_a_call_gives_the_typed_output_the_inputs_file_expects(tmp_path: Path) -> None:
+    for entry in ({}, {"expect": {"coverage": "pass", "artifacts": [], **FIVE_MM}}):
+        result = _typed_call(tmp_path, "ok", **entry)
+        assert (result.status, result.detail) == ("pass", "kernel/inspect: coverage pass, 0 artifacts")
+
+
+@pytest.mark.parametrize(
+    ("mode", "entry", "reason"),
+    [
+        pytest.param(
+            "no-output", {}, "the result has no output, which KernelInspectOutput requires", id="empty"
+        ),
+        pytest.param(
+            "no-output",
+            {"expect": FIVE_MM},
+            "the result has no output, which KernelInspectOutput requires",
+            id="empty_expecting",
+        ),
+        pytest.param("invalid-output", {}, "its output breaks KernelInspectOutput at /", id="invalid"),
+        pytest.param(
+            "wrong-distance",
+            {"expect": FIVE_MM},
+            "output.values.distance_mm is 9.0, expected 5.0",
+            id="wrong_value",
+        ),
+        pytest.param(
+            "ok",
+            {"expect": {"coverage": "fail"}},
+            "its coverage is pass, expected fail",
+            id="wrong_coverage",
+        ),
+        pytest.param(
+            "ok",
+            {"expect": {"artifacts": [{"role": "section", "path": "${outDir}/x.svg"}]}},
+            "it lists [], expected ",
+            id="missing_artifact",
+        ),
+    ],
+)
+def test_a_call_fails_when_its_first_reply_isnt_the_typed_answer(
+    tmp_path: Path, mode: str, entry: dict[str, Any], reason: str
+) -> None:
+    result = _typed_call(tmp_path, mode, **entry)
+    assert result.status == "fail"
+    assert result.detail.startswith("kernel/inspect didn't answer its input: "), result.detail
+    assert reason in result.detail
+
+
+@pytest.mark.parametrize(
+    ("mode", "entry", "detail"),
+    [
+        pytest.param(
+            "second-errors", {}, "kernel/inspect, the second time failed: internal-error: ", id="error"
+        ),
+        pytest.param(
+            "second-no-output",
+            {},
+            "kernel/inspect, the second time didn't answer its input: the result has no output",
+            id="empty",
+        ),
+        pytest.param(
+            "second-wrong-distance",
+            {"expect": FIVE_MM},
+            "kernel/inspect, the second time didn't answer its input: output.values.distance_mm is 9.0",
+            id="wrong_value",
+        ),
+    ],
+)
+def test_a_call_fails_when_its_second_reply_isnt_the_typed_answer_though_the_result_is_nondeterministic(
+    tmp_path: Path, mode: str, entry: dict[str, Any], detail: str
+) -> None:
+    result = _typed_call(tmp_path, mode, **entry)
+    assert result.status == "fail"
+    assert result.detail.startswith(detail), result.detail
+
+
+SECTION_SVG = {"artifacts": [{"role": "section", "path": "${outDir}/section.svg"}], **FIVE_MM}
+
+
+def test_a_call_takes_a_listed_artifact_that_has_bytes(tmp_path: Path) -> None:
+    result = _typed_call(tmp_path, "section", expect=SECTION_SVG)
+    assert (result.status, result.detail) == ("pass", "kernel/inspect: coverage pass, 1 artifacts")
+
+
+def test_a_call_fails_when_a_listed_artifact_is_an_empty_file(tmp_path: Path) -> None:
+    result = _typed_call(tmp_path, "empty-section", expect=SECTION_SVG)
+    assert result.status == "fail"
+    assert result.detail.startswith("kernel/inspect didn't answer its input: artifact "), result.detail
+    assert result.detail.endswith("section.svg is empty")
+
+
+def test_a_call_fails_when_a_hook_with_a_call_input_wasnt_declared(tmp_path: Path) -> None:
+    """The provider declares only ``kernel/inspect``: the manifest-agreement check allows a subset, so the
+    ``call`` case itself must see the ``kernel/build`` fixtures it would otherwise skip."""
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(
+        json.dumps({"kernel/inspect": {"call": MEASURE}, "kernel/build": {"call": {"stage": "parts"}}}),
+        encoding="utf-8",
+    )
+    command_line = [sys.executable, str(TYPED), "ok"]
+    result = run_conformance(
+        command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS
+    ).results[0]
+    assert result.status == "fail"
+    assert "kernel/build, which initialize didn't declare" in result.detail, result.detail
+
+
+def test_a_call_input_that_breaks_its_typed_definition_is_a_fault_of_the_inputs_file(tmp_path: Path) -> None:
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(json.dumps({"kernel/inspect": {"call": {"operation": "measure"}}}), encoding="utf-8")
+    command_line = [sys.executable, str(TYPED), "ok"]
+    with pytest.raises(
+        kit_session.SuiteError, match=r"isn't a valid kernel/inspect input: it breaks KernelInspectInput"
+    ):
+        run_conformance(command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS)
+
+
+def test_the_second_expansion_of_a_call_input_is_checked_against_its_typed_definition_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each put expands the input afresh, so a defect in an expansion that only the second one has still
+    stops the case before that request is sent."""
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(json.dumps({"kernel/inspect": {"call": MEASURE}}), encoding="utf-8")
+    real, seen = kit_expect.input_problem, []
+
+    def second_is_broken(method: str, value: Any) -> str | None:
+        seen.append(value)
+        return real(method, value) if len(seen) == 1 else "it breaks KernelInspectInput at /second"
+
+    monkeypatch.setattr(kit_expect, "input_problem", second_is_broken)
+    command_line = [sys.executable, str(TYPED), "ok"]
+    with pytest.raises(kit_session.SuiteError, match=r"isn't a valid kernel/inspect input: .*/second"):
+        run_conformance(command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS)
+    assert len(seen) == 2
+
+
+def test_an_expect_entry_needs_one_call_and_names_only_what_the_kit_checks(tmp_path: Path) -> None:
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(
+        json.dumps({"kernel/inspect": {"call": [MEASURE, MEASURE], "expect": [FIVE_MM]}}), encoding="utf-8"
+    )
+    with pytest.raises(kit_session.SuiteError, match=r"needs one entry for each of its `call` inputs"):
+        load_inputs(path)
+    path.write_text(
+        json.dumps({"kernel/inspect": {"call": MEASURE, "expect": {"values": {}}}}), encoding="utf-8"
+    )
+    with pytest.raises(kit_session.SuiteError, match=r"names \['values'\]"):
+        load_inputs(path)
 
 
 # What the kit can't check is reported ----------------------------------------------------------------
