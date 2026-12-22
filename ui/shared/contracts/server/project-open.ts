@@ -22,6 +22,10 @@ export interface ProjectOpenInput {
    * Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout
    */
   init?: boolean;
+  /**
+   * The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing
+   */
+  adopt_repository?: boolean;
 }
 /**
  * The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule

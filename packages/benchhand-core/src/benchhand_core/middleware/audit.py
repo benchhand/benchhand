@@ -22,7 +22,8 @@ file is full and the line goes to the next part, and a line that passes the rota
 part is created with ``O_CREAT | O_EXCL``, so a name something else already holds (a FIFO, say) is never used.
 The line goes out in one ``os.write`` on the file opened ``O_APPEND``. A lock not taken, a name taken, a line too
 large or a day with too many parts, a write that fails or writes part of the line adds the warning
-``chain.audit.not_written`` and keeps the call's status and payload (FR-034). Its message is fixed text and the
+``chain.audit.not_written`` and keeps the call's status and payload (FR-034), as does a call that refused to open
+a folder holding the user state folder, whose entry would land inside that folder. Its message is fixed text and the
 errno name, never a path or the OS's text.
 
 The chain's first append in each audit folder, and each rotation, first removes the folder's files last changed
@@ -48,7 +49,7 @@ from benchhand_contracts.models.tool.audit_schema import AuditSettings
 from benchhand_core.middleware import findings as codes
 from benchhand_core.middleware.digest import arguments_digest
 from benchhand_core.middleware.limits import ENTRIES
-from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, make_dirs
+from benchhand_core.middleware.logs_zone import AUDIT_LOGS, PROJECT_LOGS, InsideRefusedError, make_dirs
 from benchhand_core.middleware.step import CallState, Envelope, JsonObject
 from benchhand_core.record.finding import Severity
 
@@ -74,6 +75,7 @@ _PARTIAL = "the append wrote only part of the line"
 _TOO_LARGE = "the entry is larger than the audit rotation size"
 _TOO_MANY_PARTS = "the day already holds the most audit files"
 _NAME_TAKEN = "the name of the next audit file is already taken"
+_INSIDE_REFUSED = "the user state folder lies inside the folder this call refused to open"
 
 
 def audit_defaults() -> AuditSettings:
@@ -112,6 +114,8 @@ class AuditStep:
             self._append(call, f"{ended:%Y-%m-%d}", line)
         except _NotWritten as failed:
             call.add_finding(_not_written(failed.why))
+        except InsideRefusedError:
+            call.add_finding(_not_written(_INSIDE_REFUSED))
         except OSError as failed:
             call.add_finding(
                 _not_written(f"the audit folder or file refused the write ({_errno_name(failed)})")

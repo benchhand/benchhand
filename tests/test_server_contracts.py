@@ -58,7 +58,7 @@ def _pointed(schema: dict[str, Any], pointer: str) -> Any:
 
 
 _REGISTERED = {
-    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS, "0.3.0"),
+    "project.open": (PROJECT_OPEN, OPEN_PAYLOAD, "write", WRITE_HINTS, "0.4.0"),
     "contracts.describe": (DESCRIBE, DESCRIBE_PAYLOAD, "read", READ_HINTS, "0.2.0"),
 }
 
@@ -91,7 +91,7 @@ def test_the_registry_holds_each_tool_as_a_sync_phase_3_tool_with_no_flag(tool: 
 
 
 @pytest.mark.parametrize(
-    ("path", "version"), [("project-open.schema.json", "0.3.0"), ("contracts-describe.schema.json", "0.2.0")]
+    ("path", "version"), [("project-open.schema.json", "0.4.0"), ("contracts-describe.schema.json", "0.2.0")]
 )
 def test_each_contract_is_provisional_at_its_version(path: str, version: str) -> None:
     schema = _published(path)
@@ -109,6 +109,7 @@ def test_each_contract_is_provisional_at_its_version(path: str, version: str) ->
         {"folder": "C:\\Users\\dev\\lamp"},
         {"folder": "/home/dev/lamp", "init": True},
         {"init": False},
+        {"folder": "/home/dev/repo/hw/lamp", "init": True, "adopt_repository": True},
     ],
 )
 def test_project_open_takes_no_argument_or_an_absolute_folder_and_init(arguments: dict[str, Any]) -> None:
@@ -125,6 +126,7 @@ def test_project_open_takes_no_argument_or_an_absolute_folder_and_init(arguments
         {"folder": 3},
         {"folder": "/home/dev/lamp", "create": True},
         {"folder": "/home/dev/lamp", "init": "yes"},
+        {"folder": "/home/dev/lamp", "adopt_repository": "yes"},
     ],
     ids=[
         "relative",
@@ -134,6 +136,7 @@ def test_project_open_takes_no_argument_or_an_absolute_folder_and_init(arguments
         "not-a-string",
         "unknown-key",
         "init-not-boolean",
+        "adopt-not-boolean",
     ],
 )
 def test_project_open_refuses_a_relative_folder_and_any_other_key(arguments: dict[str, Any]) -> None:

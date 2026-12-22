@@ -179,6 +179,7 @@ _OWN: Mapping[str, str] = {
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     "record.work_limit": "the profile check or the annotation rules stopped at a work bound: the document, or its count of references or part files, is past it, so nothing is judged",
     # project, git: opening and creating a v8 project folder (design-v8.7 §§1, 3, 5 Open)
+    "git.enclosing_repo": "the git repository that holds the project folder has its root above it, and this worktree hasn't adopted it yet; project.open with adopt_repository confirms it",
     "git.sparse_checkout": "sparse checkout keeps some of the project folder's tracked paths out of the worktree, so nothing is opened",
     "git.unsupported_repo": "the git repository that holds the project folder is bare, or one libgit2 can't open, such as one with reftable refs, so nothing is opened",
     "project.folder_missing": "the project folder doesn't exist or isn't a folder",

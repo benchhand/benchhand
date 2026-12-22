@@ -38,6 +38,10 @@ class ProjectOpenInput(ContractModel):
     """
     Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout
     """
+    adopt_repository: bool | None = None
+    """
+    The user's confirmation that the git repository whose root lies above the folder holds the project. The first open of the folder in a worktree needs it; the location ref that open records keeps the answer, so a later open there doesn't ask again. Without it, such an open is refused with git.enclosing_repo, naming the repository's root, and writes nothing
+    """
 
 
 class ProjectOpenPayload(ContractModel):

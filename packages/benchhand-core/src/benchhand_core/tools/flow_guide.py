@@ -35,6 +35,7 @@ from benchhand_core.guide.fragments import GuidePackage, GuideReader
 from benchhand_core.guide.service import FlowState, NoProject, guide
 from benchhand_core.middleware import CallState, Envelope, ProjectSession, ToolBody
 from benchhand_core.project.open import Refused, inspect_project
+from benchhand_core.tools.project_open import needs_user
 
 __all__ = ["FIRST_ACTION", "OPEN", "OpenProjectSource", "flow_guide_body"]
 
@@ -77,7 +78,7 @@ class OpenProjectSource:
                 key: value for key, value in (opened.next_arguments or {}).items() if key != "folder"
             }
             reason = opened.finding.message if opened.next_arguments is not None else _OPEN_REASON
-            return NoProject(next_actions=[_open(arguments, reason, needs_user=bool(arguments.get("init")))])
+            return NoProject(next_actions=[_open(arguments, reason, needs_user=needs_user(arguments))])
         first = EnvelopeNextAction(tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False)
         return FlowState(stage=_stage(opened.stage), next_actions=[first])
 
