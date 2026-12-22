@@ -7584,6 +7584,298 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentExportInput",
+      "valid": [
+        {
+          "project": "lamp-fdm",
+          "version": {
+            "name": "0.1.0",
+            "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+          },
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "title": "Base plate and pivot boss",
+              "supply": "make",
+              "material": {
+                "name": "PETG",
+                "density_g_cm3": 1.27
+              },
+              "step": "/work/lamp/out/parts/LMP-0001/part.step"
+            }
+          ],
+          "subassemblies": [],
+          "occurrences": [
+            {
+              "id": "base",
+              "pn": "LMP-0001",
+              "at": [
+                0,
+                0,
+                0
+              ],
+              "rot": {
+                "axis": [
+                  0,
+                  0,
+                  1
+                ],
+                "deg": 0
+              },
+              "role": "product"
+            }
+          ],
+          "joints": []
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/project",
+          "instance": {
+            "version": {
+              "name": "0.1.0",
+              "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                },
+                "step": "/work/lamp/out/parts/LMP-0001/part.step"
+              }
+            ],
+            "subassemblies": [],
+            "occurrences": [
+              {
+                "id": "base",
+                "pn": "LMP-0001",
+                "at": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": {
+                  "axis": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "deg": 0
+                },
+                "role": "product"
+              }
+            ],
+            "joints": []
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "project": "lamp-fdm",
+            "version": {
+              "name": "0.1.0",
+              "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                },
+                "step": "/work/lamp/out/parts/LMP-0001/part.step"
+              }
+            ],
+            "subassemblies": [],
+            "occurrences": [
+              {
+                "id": "base",
+                "pn": "LMP-0001",
+                "at": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": {
+                  "axis": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "deg": 0
+                },
+                "role": "product"
+              }
+            ],
+            "joints": [],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/project",
+          "instance": {
+            "project": 12345,
+            "version": {
+              "name": "0.1.0",
+              "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+            },
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "title": "Base plate and pivot boss",
+                "supply": "make",
+                "material": {
+                  "name": "PETG",
+                  "density_g_cm3": 1.27
+                },
+                "step": "/work/lamp/out/parts/LMP-0001/part.step"
+              }
+            ],
+            "subassemblies": [],
+            "occurrences": [
+              {
+                "id": "base",
+                "pn": "LMP-0001",
+                "at": [
+                  0,
+                  0,
+                  0
+                ],
+                "rot": {
+                  "axis": [
+                    0,
+                    0,
+                    1
+                  ],
+                  "deg": 0
+                },
+                "role": "product"
+              }
+            ],
+            "joints": []
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput",
+      "valid": [
+        {
+          "label": "lamp-fdm",
+          "objects": [
+            {
+              "label": "LMP-0001 Base plate and pivot boss",
+              "typeId": "App::Part",
+              "parent": null,
+              "properties": {
+                "Visibility": false
+              }
+            },
+            {
+              "label": "LMP-0001 solid",
+              "typeId": "Part::Feature",
+              "parent": "LMP-0001 Base plate and pivot boss",
+              "properties": {
+                "Visibility": true
+              }
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/label",
+          "instance": {
+            "objects": [
+              {
+                "label": "LMP-0001 Base plate and pivot boss",
+                "typeId": "App::Part",
+                "parent": null,
+                "properties": {
+                  "Visibility": false
+                }
+              },
+              {
+                "label": "LMP-0001 solid",
+                "typeId": "Part::Feature",
+                "parent": "LMP-0001 Base plate and pivot boss",
+                "properties": {
+                  "Visibility": true
+                }
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "label": "lamp-fdm",
+            "objects": [
+              {
+                "label": "LMP-0001 Base plate and pivot boss",
+                "typeId": "App::Part",
+                "parent": null,
+                "properties": {
+                  "Visibility": false
+                }
+              },
+              {
+                "label": "LMP-0001 solid",
+                "typeId": "Part::Feature",
+                "parent": "LMP-0001 Base plate and pivot boss",
+                "properties": {
+                  "Visibility": true
+                }
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/label",
+          "instance": {
+            "label": 12345,
+            "objects": [
+              {
+                "label": "LMP-0001 Base plate and pivot boss",
+                "typeId": "App::Part",
+                "parent": null,
+                "properties": {
+                  "Visibility": false
+                }
+              },
+              {
+                "label": "LMP-0001 solid",
+                "typeId": "Part::Feature",
+                "parent": "LMP-0001 Base plate and pivot boss",
+                "properties": {
+                  "Visibility": true
+                }
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunInput",
       "valid": [
         {

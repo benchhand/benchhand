@@ -27,7 +27,7 @@ namespace Provider.Protocol;
 @summary("benchhand provider protocol")
 @id("https://benchhand.dev/contracts/provider/protocol.schema.json")
 @oneOf
-@extension("x-version", "2.0.0")
+@extension("x-version", "2.1.0")
 @extension("x-protocol-version", 1)
 union Protocol {
   Request,
@@ -1155,6 +1155,187 @@ model CadAppUnfoldOutput {
   warnings: CadAppUnfoldWarning[];
 }
 
+union CadAppDocumentExportParams {
+  HookParamsBase,
+}
+
+union CadAppDocumentExportResult {
+  HookResultBase,
+}
+
+// ---- cad-app/document-export (design-v8.7 §22, O26, C-63) ---------------------------------------------------
+// The FreeCAD document of a build. The params and result stay the hook-base unions, as every hook's do, and the
+// definitions below are what a request carries in `input` and a result in `output`. The provider writes the
+// document at `outDir/cad/<project>.FCStd`, a destination by rule as the kernel's are, and a second FreeCAD job
+// reads the saved file back into `output`. Every string and array has a maximum, with the kernel's counts: at most
+// 5,000 parts, 5,000 occurrences, 1,000 subassemblies and 5,000 joints.
+
+/** The project's name: the basename of the project path that the version's manifest recorded at save. It is the document's Label and the stem of its file name, `cad/<project>.FCStd` */
+@minLength(1)
+@maxLength(128)
+@pattern("^[A-Za-z0-9][A-Za-z0-9._-]*$")
+scalar CadAppProjectName extends string;
+
+/** A version name, such as 0.1.0 or 2.0.0-quiet.1 */
+@minLength(1)
+@maxLength(64)
+@pattern("^[0-9A-Za-z][0-9A-Za-z.+-]*$")
+scalar CadAppVersionName extends string;
+
+/** A full git commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository */
+@pattern("^[0-9a-f]{40}([0-9a-f]{24})?$")
+@extension("not", #{ pattern: "[\\u0000-\\u001f\\u007f]" })
+scalar CadAppCommitId extends string;
+
+/** The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters */
+@maxLength(64)
+@pattern("^[a-z][a-z0-9_-]*$")
+scalar CadAppEntityId extends string;
+
+/** An instance path: the occurrence ids from the top joined with / */
+@minLength(1)
+@maxLength(4096)
+@pattern("^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
+scalar CadAppInstancePath extends string;
+
+/** A FreeCAD type id, such as App::Part */
+@maxLength(128)
+@pattern("^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$")
+scalar CadAppTypeId extends string;
+
+/** A point or direction [x, y, z], in mm */
+@minItems(3)
+@maxItems(3)
+model CadAppVec3 is float64[];
+
+/** A rotation by deg degrees about axis */
+model CadAppRotation {
+  axis: CadAppVec3;
+  deg: float64;
+}
+
+/** The version the document is built from */
+model CadAppDocumentVersion {
+  name: CadAppVersionName;
+  commit: CadAppCommitId;
+}
+
+/** A part's material: its name and its density in g/cm3 */
+model CadAppDocumentMaterial {
+  name: KernelLabel;
+
+  @minValueExclusive(0)
+  density_g_cm3: float64;
+}
+
+/** One part of the scene, by part number: its title, how it is sourced, its material and its STEP */
+model CadAppDocumentPart {
+  pn: KernelPartNumber;
+  title: KernelLabel;
+  supply: "make" | "buy" | "existing";
+
+  /** Omitted when the record gives the part none */
+  material?: CadAppDocumentMaterial;
+
+  /** The part's STEP, built or reused, which the provider reads and never writes */
+  step: KernelAbsPath;
+}
+
+/** One subassembly: its id, its title and the subassembly it nests in, omitted at the top */
+model CadAppDocumentSubassembly {
+  id: CadAppEntityId;
+  title: KernelLabel;
+  parent?: CadAppEntityId;
+}
+
+/** One placed instance of a part (pn) or of a subassembly (sub), never both, at its nominal pose in its parent's frame */
+@extension("oneOf", #[#{ required: #["pn"] }, #{ required: #["sub"] }])
+@extension("x-keyword-order", #["oneOf", "properties"])
+model CadAppDocumentOccurrence {
+  id: CadAppEntityId;
+  pn?: KernelPartNumber;
+  `sub`?: CadAppEntityId;
+
+  /** The subassembly it sits in; omitted at the top */
+  parent?: CadAppEntityId;
+
+  at: CadAppVec3;
+  rot: CadAppRotation;
+  role: "product" | "kit" | "context" | "tooling";
+}
+
+/** One joint between two instance paths, as the record has it */
+model CadAppDocumentJoint {
+  id: CadAppEntityId;
+  type: "revolute" | "prismatic" | "fixed";
+  parent: CadAppInstancePath;
+  child: CadAppInstancePath;
+  axis: CadAppVec3;
+  origin: CadAppVec3;
+
+  /** The pose the scene is built in: degrees for a revolute joint, mm for a prismatic one */
+  nominal: float64;
+
+  /** The travel, [min, max] */
+  @minItems(2)
+  @maxItems(2)
+  range: float64[];
+}
+
+/**
+ * What a `cad-app/document-export` request carries in `input`: the scene of one version, from which the provider
+ * writes the FreeCAD document at `outDir/cad/<project>.FCStd` (design-v8.7 §22). The host checks `input` against
+ * this definition before it sends the request. That every reference names an entity of the input is a host rule,
+ * not a schema rule.
+ */
+model CadAppDocumentExportInput {
+  project: CadAppProjectName;
+  version: CadAppDocumentVersion;
+
+  /** The parts of the scene, unique by pn */
+  @minItems(1)
+  @maxItems(5000)
+  parts: CadAppDocumentPart[];
+
+  @maxItems(1000)
+  subassemblies: CadAppDocumentSubassembly[];
+
+  @maxItems(5000)
+  occurrences: CadAppDocumentOccurrence[];
+
+  @maxItems(5000)
+  joints: CadAppDocumentJoint[];
+}
+
+/** The properties of a read-back object that the readback reports */
+model CadAppDocumentProperties {
+  /** Whether the object is shown, for an object that has the property */
+  Visibility?: boolean;
+}
+
+/** One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties */
+model CadAppDocumentObject {
+  label: KernelLabel;
+  typeId: CadAppTypeId;
+  parent: KernelLabel | null;
+  properties: CadAppDocumentProperties;
+}
+
+/**
+ * What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
+ * read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+ * are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
+ * `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
+ * provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
+ */
+model CadAppDocumentExportOutput {
+  /** The document's Label */
+  label: CadAppProjectName;
+
+  @maxItems(100000)
+  objects: CadAppDocumentObject[];
+}
+
 union SolverSolveParams {
   HookParamsBase,
 }
@@ -1290,6 +1471,7 @@ union Method {
   "cad-app/assembly",
   "cad-app/fem",
   "cad-app/unfold",
+  "cad-app/document-export",
   "solver/solve",
   "collision/check",
   "collision/sweep",
@@ -2799,6 +2981,58 @@ union ErrorCodes {
 );
 
 @@example(CliRunInput, #{ command: "probe", args: #[] });
+
+@@example(
+  CadAppDocumentExportInput,
+  #{
+    project: "lamp-fdm",
+    version: #{
+      name: "0.1.0",
+      commit: "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2",
+    },
+    parts: #[
+      #{
+        pn: "LMP-0001",
+        title: "Base plate and pivot boss",
+        supply: "make",
+        material: #{ name: "PETG", density_g_cm3: 1.27 },
+        step: "/work/lamp/out/parts/LMP-0001/part.step",
+      }
+    ],
+    subassemblies: #[],
+    occurrences: #[
+      #{
+        id: "base",
+        pn: "LMP-0001",
+        at: #[0, 0, 0],
+        rot: #{ axis: #[0, 0, 1], deg: 0 },
+        role: "product",
+      }
+    ],
+    joints: #[],
+  }
+);
+
+@@example(
+  CadAppDocumentExportOutput,
+  #{
+    label: "lamp-fdm",
+    objects: #[
+      #{
+        label: "LMP-0001 Base plate and pivot boss",
+        typeId: "App::Part",
+        parent: null,
+        properties: #{ Visibility: false },
+      },
+      #{
+        label: "LMP-0001 solid",
+        typeId: "Part::Feature",
+        parent: "LMP-0001 Base plate and pivot boss",
+        properties: #{ Visibility: true },
+      }
+    ],
+  }
+);
 
 @@example(
   CliRunParams,

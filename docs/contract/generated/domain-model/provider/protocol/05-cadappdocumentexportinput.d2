@@ -1,0 +1,90 @@
+...@../../classes
+direction: right
+
+"aggregate__provider_protocol__CadAppDocumentExportInput": {
+  class: aggregate
+  label: "CadAppDocumentExportInput"
+  "provider_protocol__CadAppRotation": {
+    class: owned
+    label: "CadAppRotation  «type»"
+    shape: sql_table
+    "axis": "CadAppVec3" { constraint: "req" }
+    "deg": "number" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentVersion": {
+    class: owned
+    label: "CadAppDocumentVersion  «type»"
+    shape: sql_table
+    "name": "CadAppVersionName" { constraint: "req" }
+    "commit": "CadAppCommitId" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentMaterial": {
+    class: owned
+    label: "CadAppDocumentMaterial  «type»"
+    shape: sql_table
+    "name": "KernelLabel" { constraint: "req" }
+    "density_g_cm3": "number" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentPart": {
+    class: owned
+    label: "CadAppDocumentPart  «type»"
+    shape: sql_table
+    "pn": "KernelPartNumber" { constraint: "req" }
+    "title": "KernelLabel" { constraint: "req" }
+    "supply": "enum make|buy|existing" { constraint: "req" }
+    "material": "CadAppDocumentMaterial"
+    "step": "KernelAbsPath" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentSubassembly": {
+    class: owned
+    label: "CadAppDocumentSubassembly  «type»"
+    shape: sql_table
+    "id": "CadAppEntityId" { constraint: "req" }
+    "title": "KernelLabel" { constraint: "req" }
+    "parent": "CadAppEntityId"
+  }
+  "provider_protocol__CadAppDocumentOccurrence": {
+    class: owned
+    label: "CadAppDocumentOccurrence  «type»"
+    shape: sql_table
+    "id": "CadAppEntityId" { constraint: "req" }
+    "pn": "KernelPartNumber"
+    "sub": "CadAppEntityId"
+    "parent": "CadAppEntityId"
+    "at": "CadAppVec3" { constraint: "req" }
+    "rot": "CadAppRotation" { constraint: "req" }
+    "role": "enum product|kit|context|tooling" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentJoint": {
+    class: owned
+    label: "CadAppDocumentJoint  «type»"
+    shape: sql_table
+    "id": "CadAppEntityId" { constraint: "req" }
+    "type": "enum revolute|prismatic|fixed" { constraint: "req" }
+    "parent": "CadAppInstancePath" { constraint: "req" }
+    "child": "CadAppInstancePath" { constraint: "req" }
+    "axis": "CadAppVec3" { constraint: "req" }
+    "origin": "CadAppVec3" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+    "range": "number[2]" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentExportInput": {
+    class: owned
+    label: "CadAppDocumentExportInput  «type»"
+    shape: sql_table
+    "project": "CadAppProjectName" { constraint: "req" }
+    "version": "CadAppDocumentVersion" { constraint: "req" }
+    "parts": "CadAppDocumentPart[1..5000]" { constraint: "req" }
+    "subassemblies": "CadAppDocumentSubassembly[0..1000]" { constraint: "req" }
+    "occurrences": "CadAppDocumentOccurrence[0..5000]" { constraint: "req" }
+    "joints": "CadAppDocumentJoint[0..5000]" { constraint: "req" }
+  }
+}
+
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentPart"."material" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentMaterial": "material [0..1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentOccurrence"."rot" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppRotation": "rot [1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."version" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentVersion": "version [1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."parts" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentPart": "parts [1..5000]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."subassemblies" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentSubassembly": "subassemblies [0..1000]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."occurrences" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentOccurrence": "occurrences [0..5000]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentExportInput"."joints" -> "aggregate__provider_protocol__CadAppDocumentExportInput"."provider_protocol__CadAppDocumentJoint": "joints [0..5000]" { class: composition }

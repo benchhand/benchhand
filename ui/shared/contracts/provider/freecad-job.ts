@@ -24,7 +24,7 @@ export type FreecadJobRunId = string;
 /**
  * A cad-app hook that runs as a FreeCAD job. cad-app/unfold runs flatmat outside FreeCAD (CAD-libraries D-44), so it isn't one
  */
-export type FreecadJobHook = "cad-app/drawing" | "cad-app/assembly" | "cad-app/fem";
+export type FreecadJobHook = "cad-app/drawing" | "cad-app/assembly" | "cad-app/fem" | "cad-app/document-export";
 /**
  * What a FreeCAD job writes back. An ok result carries the hook's result and no finding; a failed one carries one finding and no result. The runner refuses a result that isn't complete JSON, fails this contract or carries another run_id (FR-029)
  */
@@ -37,7 +37,7 @@ export type JobResult = {
   /**
    * With ok: the hook's result, as the result model of the JobSpec's hook
    */
-  result?: CadAppFemResult;
+  result?: CadAppDocumentExportResult;
   finding?: Finding;
 };
 /**
@@ -173,7 +173,7 @@ export interface HookParamsBase {
     [k: string]: unknown;
   };
 }
-export interface CadAppFemResult {
+export interface CadAppDocumentExportResult {
   coverage: Coverage;
   artifacts: Artifact[];
   nondeterministic?: boolean;

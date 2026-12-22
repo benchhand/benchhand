@@ -4,7 +4,7 @@
   "title": "benchhand provider protocol",
   "description": "Message shapes of the benchhand provider protocol. Prose rules: docs/contract/provider-protocol.md.",
   "x-protocol-version": 1,
-  "x-version": "2.0.0",
+  "x-version": "2.1.0",
   "oneOf": [
     {
       "$ref": "#/$defs/Request"
@@ -4215,6 +4215,454 @@
         }
       ]
     },
+    "CadAppDocumentExportParams": {
+      "$ref": "#/$defs/HookParamsBase"
+    },
+    "CadAppDocumentExportResult": {
+      "$ref": "#/$defs/HookResultBase"
+    },
+    "CadAppProjectName": {
+      "description": "The project's name: the basename of the project path that the version's manifest recorded at save. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+    },
+    "CadAppVersionName": {
+      "description": "A version name, such as 0.1.0 or 2.0.0-quiet.1",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "^[0-9A-Za-z][0-9A-Za-z.+-]*$"
+    },
+    "CadAppCommitId": {
+      "description": "A full git commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
+      "not": {
+        "pattern": "[\\u0000-\\u001f\\u007f]"
+      }
+    },
+    "CadAppEntityId": {
+      "description": "The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters",
+      "type": "string",
+      "maxLength": 64,
+      "pattern": "^[a-z][a-z0-9_-]*$"
+    },
+    "CadAppInstancePath": {
+      "description": "An instance path: the occurrence ids from the top joined with /",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 4096,
+      "pattern": "^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$"
+    },
+    "CadAppTypeId": {
+      "description": "A FreeCAD type id, such as App::Part",
+      "type": "string",
+      "maxLength": 128,
+      "pattern": "^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$"
+    },
+    "CadAppVec3": {
+      "description": "A point or direction [x, y, z], in mm",
+      "type": "array",
+      "items": {
+        "type": "number"
+      },
+      "maxItems": 3,
+      "minItems": 3
+    },
+    "CadAppRotation": {
+      "description": "A rotation by deg degrees about axis",
+      "type": "object",
+      "properties": {
+        "axis": {
+          "$ref": "#/$defs/CadAppVec3"
+        },
+        "deg": {
+          "type": "number"
+        }
+      },
+      "required": [
+        "axis",
+        "deg"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentVersion": {
+      "description": "The version the document is built from",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/CadAppVersionName"
+        },
+        "commit": {
+          "$ref": "#/$defs/CadAppCommitId"
+        }
+      },
+      "required": [
+        "name",
+        "commit"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentMaterial": {
+      "description": "A part's material: its name and its density in g/cm3",
+      "type": "object",
+      "properties": {
+        "name": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "density_g_cm3": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "required": [
+        "name",
+        "density_g_cm3"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentPart": {
+      "description": "One part of the scene, by part number: its title, how it is sourced, its material and its STEP",
+      "type": "object",
+      "properties": {
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "title": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "supply": {
+          "enum": [
+            "make",
+            "buy",
+            "existing"
+          ]
+        },
+        "material": {
+          "description": "Omitted when the record gives the part none",
+          "$ref": "#/$defs/CadAppDocumentMaterial"
+        },
+        "step": {
+          "description": "The part's STEP, built or reused, which the provider reads and never writes",
+          "$ref": "#/$defs/KernelAbsPath"
+        }
+      },
+      "required": [
+        "pn",
+        "title",
+        "supply",
+        "step"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentSubassembly": {
+      "description": "One subassembly: its id, its title and the subassembly it nests in, omitted at the top",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/CadAppEntityId"
+        },
+        "title": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "parent": {
+          "$ref": "#/$defs/CadAppEntityId"
+        }
+      },
+      "required": [
+        "id",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentOccurrence": {
+      "description": "One placed instance of a part (pn) or of a subassembly (sub), never both, at its nominal pose in its parent's frame",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "at",
+        "rot",
+        "role"
+      ],
+      "oneOf": [
+        {
+          "required": [
+            "pn"
+          ]
+        },
+        {
+          "required": [
+            "sub"
+          ]
+        }
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/CadAppEntityId"
+        },
+        "pn": {
+          "$ref": "#/$defs/KernelPartNumber"
+        },
+        "sub": {
+          "$ref": "#/$defs/CadAppEntityId"
+        },
+        "parent": {
+          "description": "The subassembly it sits in; omitted at the top",
+          "$ref": "#/$defs/CadAppEntityId"
+        },
+        "at": {
+          "$ref": "#/$defs/CadAppVec3"
+        },
+        "rot": {
+          "$ref": "#/$defs/CadAppRotation"
+        },
+        "role": {
+          "enum": [
+            "product",
+            "kit",
+            "context",
+            "tooling"
+          ]
+        }
+      }
+    },
+    "CadAppDocumentJoint": {
+      "description": "One joint between two instance paths, as the record has it",
+      "type": "object",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/CadAppEntityId"
+        },
+        "type": {
+          "enum": [
+            "revolute",
+            "prismatic",
+            "fixed"
+          ]
+        },
+        "parent": {
+          "$ref": "#/$defs/CadAppInstancePath"
+        },
+        "child": {
+          "$ref": "#/$defs/CadAppInstancePath"
+        },
+        "axis": {
+          "$ref": "#/$defs/CadAppVec3"
+        },
+        "origin": {
+          "$ref": "#/$defs/CadAppVec3"
+        },
+        "nominal": {
+          "description": "The pose the scene is built in: degrees for a revolute joint, mm for a prismatic one",
+          "type": "number"
+        },
+        "range": {
+          "description": "The travel, [min, max]",
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2
+        }
+      },
+      "required": [
+        "id",
+        "type",
+        "parent",
+        "child",
+        "axis",
+        "origin",
+        "nominal",
+        "range"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentExportInput": {
+      "description": "What a `cad-app/document-export` request carries in `input`: the scene of one version, from which the provider\nwrites the FreeCAD document at `outDir/cad/<project>.FCStd` (design-v8.7 §22). The host checks `input` against\nthis definition before it sends the request. That every reference names an entity of the input is a host rule,\nnot a schema rule.",
+      "type": "object",
+      "properties": {
+        "project": {
+          "$ref": "#/$defs/CadAppProjectName"
+        },
+        "version": {
+          "$ref": "#/$defs/CadAppDocumentVersion"
+        },
+        "parts": {
+          "description": "The parts of the scene, unique by pn",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CadAppDocumentPart"
+          },
+          "maxItems": 5000,
+          "minItems": 1
+        },
+        "subassemblies": {
+          "type": "array",
+          "maxItems": 1000,
+          "items": {
+            "$ref": "#/$defs/CadAppDocumentSubassembly"
+          }
+        },
+        "occurrences": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/CadAppDocumentOccurrence"
+          }
+        },
+        "joints": {
+          "type": "array",
+          "maxItems": 5000,
+          "items": {
+            "$ref": "#/$defs/CadAppDocumentJoint"
+          }
+        }
+      },
+      "required": [
+        "project",
+        "version",
+        "parts",
+        "subassemblies",
+        "occurrences",
+        "joints"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "project": "lamp-fdm",
+          "version": {
+            "name": "0.1.0",
+            "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+          },
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "title": "Base plate and pivot boss",
+              "supply": "make",
+              "material": {
+                "name": "PETG",
+                "density_g_cm3": 1.27
+              },
+              "step": "/work/lamp/out/parts/LMP-0001/part.step"
+            }
+          ],
+          "subassemblies": [],
+          "occurrences": [
+            {
+              "id": "base",
+              "pn": "LMP-0001",
+              "at": [
+                0,
+                0,
+                0
+              ],
+              "rot": {
+                "axis": [
+                  0,
+                  0,
+                  1
+                ],
+                "deg": 0
+              },
+              "role": "product"
+            }
+          ],
+          "joints": []
+        }
+      ]
+    },
+    "CadAppDocumentProperties": {
+      "description": "The properties of a read-back object that the readback reports",
+      "type": "object",
+      "properties": {
+        "Visibility": {
+          "description": "Whether the object is shown, for an object that has the property",
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "CadAppDocumentObject": {
+      "description": "One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties",
+      "type": "object",
+      "properties": {
+        "label": {
+          "$ref": "#/$defs/KernelLabel"
+        },
+        "typeId": {
+          "$ref": "#/$defs/CadAppTypeId"
+        },
+        "parent": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/KernelLabel"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "properties": {
+          "$ref": "#/$defs/CadAppDocumentProperties"
+        }
+      },
+      "required": [
+        "label",
+        "typeId",
+        "parent",
+        "properties"
+      ],
+      "additionalProperties": false
+    },
+    "CadAppDocumentExportOutput": {
+      "description": "What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job\nread it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,\nare left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role\n`document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the\nprovider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "description": "The document's Label",
+          "$ref": "#/$defs/CadAppProjectName"
+        },
+        "objects": {
+          "type": "array",
+          "maxItems": 100000,
+          "items": {
+            "$ref": "#/$defs/CadAppDocumentObject"
+          }
+        }
+      },
+      "required": [
+        "label",
+        "objects"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "label": "lamp-fdm",
+          "objects": [
+            {
+              "label": "LMP-0001 Base plate and pivot boss",
+              "typeId": "App::Part",
+              "parent": null,
+              "properties": {
+                "Visibility": false
+              }
+            },
+            {
+              "label": "LMP-0001 solid",
+              "typeId": "Part::Feature",
+              "parent": "LMP-0001 Base plate and pivot boss",
+              "properties": {
+                "Visibility": true
+              }
+            }
+          ]
+        }
+      ]
+    },
     "SolverSolveParams": {
       "$ref": "#/$defs/HookParamsBase"
     },
@@ -4370,6 +4818,7 @@
         "cad-app/assembly",
         "cad-app/fem",
         "cad-app/unfold",
+        "cad-app/document-export",
         "solver/solve",
         "collision/check",
         "collision/sweep",
