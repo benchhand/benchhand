@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+import types
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +25,9 @@ from benchhand_provider.conformance.cases import Kit
 from benchhand_provider.conformance.session import provider_environment
 
 MANIFESTS = Path(__file__).resolve().parents[2] / "manifests"
-INPUTS = MANIFESTS / "conformance-inputs.json"
+CONFORMANCE = MANIFESTS.parent / "conformance"
+INPUTS = CONFORMANCE / "cadquery" / "conformance-inputs.json"
+"""Both kernels' inputs hold the same ``outside`` entries; the typed ``call`` cases run in the kernel environments."""
 COMMAND = [sys.executable, "-m", "benchhand_kernel"]
 PROVIDERS = [("kernel-cadquery", "cadquery", "2.8.0"), ("kernel-build123d", "build123d", "0.13.0")]
 
@@ -61,7 +64,7 @@ def test_the_kit_smoke_cases_pass_against_each_provider_from_its_manifest_and_in
     report = run_conformance(
         COMMAND,
         manifest=load_manifest(MANIFESTS / f"{provider}.toml"),
-        inputs=load_inputs(INPUTS),
+        inputs=load_inputs(CONFORMANCE / kernel / "conformance-inputs.json"),
         only=["initialize", "coverage"],
         pass_env=["PYTHONPATH"],
     )
@@ -89,6 +92,55 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
     assert result["needs"] == {"freecad": False, "chromium": False, "network": False}
 
 
+TYPED_CASES = {
+    "kernel/build": ["parts", "assemble"],
+    "kernel/export": ["export"],
+    "kernel/inspect": [
+        "measure",
+        "section",
+        "mass_props",
+        "interference",
+        "inspect",
+        "step_query",
+        "step_query",
+        "step_query",
+        "diff",
+    ],
+}
+
+
+@pytest.mark.parametrize("kernel", ["cadquery", "build123d"])
+def test_each_kernels_inputs_hold_the_typed_cases_of_both_build_stages_export_and_every_inspect_operation(
+    kernel: str, tmp_path: Path
+) -> None:
+    """The kit's ``call`` case puts them in the kernel's environment: ``just kernel-conformance`` (FR-007, SC-001)."""
+    from benchhand_kernel.provider import HOOKS, checked_input
+
+    kit = Kit(
+        command=COMMAND,
+        scratch=tmp_path,
+        env={},
+        inputs=load_inputs(CONFORMANCE / kernel / "conformance-inputs.json"),
+    )
+    ids = iter(range(1, 99))
+    session: Any = types.SimpleNamespace(
+        project_root=tmp_path / "project", next_id=lambda: next(ids), kit_paths=set()
+    )
+    typed: dict[str, list[str]] = {}
+    for hook in HOOKS:
+        for index in range(kit.call_count(hook.method)):
+            params = kit.hook_params(session, hook.method, index=index)
+            given = params["input"]
+            checked_input(
+                hook, HookParamsBase.model_construct(input=given)
+            )  # raises when it breaks the contract
+            typed.setdefault(hook.method, []).append(given.get("stage") or given.get("operation") or "export")
+    assert typed == TYPED_CASES
+    (part,) = kit.inputs["kernel/build"]["call"][0]["parts"]
+    assert part["kernel"] == kernel
+    assert Path(part["model"]).read_text(encoding="utf-8").count("def build(params)") == 1
+
+
 @pytest.mark.usefixtures("cadquery")
 def test_an_assemble_request_whose_geometry_file_is_missing_answers_unknown_with_its_finding(
     tmp_path: Path,
@@ -106,7 +158,12 @@ def test_an_assemble_request_whose_geometry_file_is_missing_answers_unknown_with
 def test_a_served_inspect_operation_names_a_missing_input_file_without_a_kernel(tmp_path: Path) -> None:
     """The conformance input's STEP file doesn't exist: the provider answers with the one finding and the kernel it
     would have used, and never reads OCCT to say so."""
-    kit = _kit(tmp_path, "kernel-cadquery")
+    missing = {
+        "operation": "step_query",
+        "step": {"path": "/work/study/bracket.step", "sha256": "7" * 64},
+        "select": {"kind": "bounds"},
+    }
+    kit = _kit(tmp_path, "kernel-cadquery", {"kernel/inspect": {"call": missing}})
     with kit.ready() as (session, _):
         reply = kit.checked_call(
             session, "kernel/inspect", kit.hook_params(session, "kernel/inspect", "call")
@@ -217,7 +274,7 @@ def test_an_assemble_tree_past_the_node_bound_is_refused_over_the_protocol(tmp_p
 def test_an_export_call_with_an_assemble_stage_and_trees_past_the_node_bound_drops_both_and_answers_unknown(
     tmp_path: Path,
 ) -> None:
-    call = load_inputs(INPUTS)["kernel/export"]["call"]
+    call = load_inputs(INPUTS)["kernel/export"]["outside"]
     call["stage"] = "assemble"
     call["trees"] = [{"product": _wide(150, 150), "scene": _wide(150, 150)}]
     kit = _kit(tmp_path, "kernel-cadquery", {"kernel/export": {"call": call}})

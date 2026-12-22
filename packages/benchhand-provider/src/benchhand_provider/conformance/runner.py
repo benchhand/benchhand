@@ -17,6 +17,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 
 from .. import contract
+from . import messages
 from .cases import CASES, Kit
 from .session import (
     CaseFailure,
@@ -100,19 +101,28 @@ def load_manifest(path: Path) -> dict[str, Any]:
 def load_inputs(path: Path) -> dict[str, dict[str, Any]]:
     """Per-hook inputs: ``{"<kind>/<hook>": {"call": {...}, "slow": {...}, "outside": {...}, "overlap": {...}}}``.
 
-    Each value is a hook's ``input`` object. ``call`` is a normal input (default ``{}``), ``slow`` one that
-    runs long enough to cancel, ``outside`` one outside the hook's coverage, and ``overlap`` one that returns
-    only once as many calls with it are in flight together as the provider's ``maxInFlight``, capped at 16."""
+    Each value is a hook's ``input`` object. ``call`` is a normal input (default ``{}``), or a list of them, each
+    put in turn; ``slow`` one that runs long enough to cancel, ``outside`` one outside the hook's coverage, and
+    ``overlap`` one that returns only once as many calls with it are in flight together as the provider's
+    ``maxInFlight``, capped at 16. In any string, ``${inputsDir}`` is the folder of this file, for a fixture beside
+    it; the kit fills in ``${outDir}`` and ``${projectRoot}`` for each call."""
     inputs = json.loads(path.read_text(encoding="utf-8"))
     for method, entry in inputs.items():
         if method not in contract.HOOK_METHODS:
             raise SuiteError(f"{path}: {method} is not a hook method")
         for which, value in entry.items():
-            if which not in INPUT_KINDS or not isinstance(value, dict):
-                raise SuiteError(
-                    f"{path}: {method}.{which} must be one of {', '.join(INPUT_KINDS)}, with an object"
-                )
-    return inputs
+            _check_input(path, method, which, value)
+    expanded: dict[str, dict[str, Any]] = messages.expand(inputs, {"inputsDir": str(path.resolve().parent)})
+    return expanded
+
+
+def _check_input(path: Path, method: str, which: str, value: Any) -> None:
+    several = isinstance(value, list) and bool(value) and all(isinstance(each, dict) for each in value)
+    if which not in INPUT_KINDS or not (isinstance(value, dict) or (which == "call" and several)):
+        raise SuiteError(
+            f"{path}: {method}.{which} must be one of {', '.join(INPUT_KINDS)}, with an object "
+            "(`call` may hold a list of them)"
+        )
 
 
 def run_conformance(  # noqa: PLR0913 - the CLI's options, passed through

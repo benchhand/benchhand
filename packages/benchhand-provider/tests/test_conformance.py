@@ -16,6 +16,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from contextlib import redirect_stderr, redirect_stdout
 from importlib.resources import files
 from pathlib import Path
@@ -23,7 +24,14 @@ from typing import Any
 
 import pytest
 from benchhand_provider import command, contract, framing
-from benchhand_provider.conformance import EXIT_FAILED, EXIT_INCOMPLETE, EXIT_PASSED, Timers
+from benchhand_provider.conformance import (
+    EXIT_FAILED,
+    EXIT_INCOMPLETE,
+    EXIT_PASSED,
+    Timers,
+    load_inputs,
+    run_conformance,
+)
 from benchhand_provider.conformance import messages as kit_messages
 from benchhand_provider.conformance import session as kit_session
 from benchhand_provider.conformance.cases import CASES, Kit, refusals
@@ -710,6 +718,83 @@ def test_the_requests_the_kit_sends_to_a_hook_take_their_input_from_the_request_
     assert kit_messages.default_input("kernel/build") == {}
     assert contract.hook_method("cli", "run") == "cli/run"
     assert framing.MAX_DEPTH == 64
+
+
+# Typed call inputs ------------------------------------------------------------------------------------
+
+
+def _inputs_file(folder: Path, call: Any) -> Path:
+    path = folder / "conformance-inputs.json"
+    path.write_text(json.dumps({"cli/run": {"call": call}}), encoding="utf-8")
+    return path
+
+
+def test_an_input_names_a_fixture_beside_its_file_and_the_outdir_and_project_root_of_each_call(
+    tmp_path: Path,
+) -> None:
+    calls = [
+        {"command": "probe", "args": []},
+        {
+            "command": "probe",
+            "args": ["${inputsDir}/model.py", "${outDir}/part.step", "${projectRoot}/x", "${other}"],
+        },
+    ]
+    kit = Kit(
+        command=[],
+        scratch=tmp_path,
+        env={},
+        inputs=load_inputs(_inputs_file(tmp_path, calls)),
+    )
+    root = tmp_path / "project"
+    stand_in = types.SimpleNamespace(project_root=root, next_id=lambda: 7, kit_paths=set())
+    session: Any = stand_in
+
+    params = kit.hook_params(session, "cli/run", index=1)
+
+    assert kit.call_count("cli/run") == 2
+    assert params["outDir"] == f"{root}/out/7"
+    assert params["input"] == {
+        "command": "probe",
+        "args": [f"{tmp_path}/model.py", f"{root}/out/7/part.step", f"{root}/x", "${other}"],
+    }
+    assert (root / "out" / "7").is_dir()
+
+
+def test_the_call_case_puts_each_call_input_and_names_the_one_that_fails(tmp_path: Path) -> None:
+    command_line = [sys.executable, str(RAW)]
+    both = [{"command": "probe", "args": []}, {"command": "probe", "args": ["--outside"]}]
+    passed = run_conformance(command_line, inputs=load_inputs(_inputs_file(tmp_path, both)), only=["call"])
+    assert [(r.status, r.detail) for r in passed.results] == [
+        (
+            "pass",
+            "cli/run (call 1): coverage pass, 0 artifacts; cli/run (call 2): coverage unknown, 0 artifacts",
+        )
+    ]
+
+    second_bad = [{"command": "probe", "args": []}, {"command": "BAD", "args": []}]
+    failed = run_conformance(
+        command_line, inputs=load_inputs(_inputs_file(tmp_path, second_bad)), only=["call"]
+    )
+    assert [r.status for r in failed.results] == ["fail"]
+    assert failed.results[0].detail.startswith("cli/run (call 2) failed: invalid-params: ")
+    assert failed.exit_code == EXIT_FAILED
+
+
+@pytest.mark.parametrize(
+    "call", [[], [{"command": "probe", "args": []}, "probe"], "probe"], ids=["empty", "not_objects", "string"]
+)
+def test_a_call_input_that_is_not_an_object_or_a_list_of_objects_is_refused(
+    tmp_path: Path, call: Any
+) -> None:
+    with pytest.raises(kit_session.SuiteError, match=r"cli/run\.call must be one of"):
+        load_inputs(_inputs_file(tmp_path, call))
+
+
+def test_only_a_call_input_may_be_a_list(tmp_path: Path) -> None:
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(json.dumps({"cli/run": {"slow": [{"command": "probe", "args": []}]}}), encoding="utf-8")
+    with pytest.raises(kit_session.SuiteError, match=r"cli/run\.slow must be one of"):
+        load_inputs(path)
 
 
 # What the kit can't check is reported ----------------------------------------------------------------

@@ -209,17 +209,36 @@ class Kit:
     def declared_hooks(self) -> list[str]:
         return [contract.hook_method(h["kind"], h["id"]) for h in self.first_result()["hooks"]]
 
-    def hook_params(self, session: Session, method: str, which: str = "call") -> messages.Message:
-        """Params for one call, in a fresh empty ``outDir`` under the session's project root."""
+    def hook_params(
+        self, session: Session, method: str, which: str = "call", index: int = 0
+    ) -> messages.Message:
+        """Params for one call, in a fresh empty ``outDir`` under the session's project root. A string of the
+        input holds ``${outDir}`` and ``${projectRoot}`` as this call's, so a file the hook writes lands in its
+        own ``outDir``."""
         out_dir = session.project_root / "out" / f"{session.next_id()}"
         out_dir.mkdir(parents=True)
         session.kit_paths.update({out_dir.parent, out_dir})
+        given = self.input_for(method, which, index)
+        here = {"outDir": str(out_dir), "projectRoot": str(session.project_root)}
         return messages.hook_params(
-            method, str(session.project_root), str(out_dir), self.input_for(method, which)
+            method,
+            str(session.project_root),
+            str(out_dir),
+            None if given is None else messages.expand(given, here),
         )
 
-    def input_for(self, method: str, which: str) -> dict[str, Any] | None:
-        return self.inputs.get(method, {}).get(which)
+    def input_for(self, method: str, which: str, index: int = 0) -> dict[str, Any] | None:
+        """The ``index``th input of ``which`` for ``method``: only ``call`` holds several, and the others are
+        their own first."""
+        entry = self.inputs.get(method, {}).get(which)
+        if isinstance(entry, list):
+            return entry[index] if index < len(entry) else None
+        return entry if index == 0 else None
+
+    def call_count(self, method: str) -> int:
+        """How many ``call`` inputs ``method`` has, at least one: with none, the call is the empty default."""
+        entry = self.inputs.get(method, {}).get("call")
+        return len(entry) if isinstance(entry, list) else 1
 
     def need_input(self, method: str, which: str) -> None:
         if self.input_for(method, which) is None:
@@ -1000,31 +1019,39 @@ def unknown_method(kit: Kit) -> str:
 
 @case(
     "call",
-    "each hook answers its call input with a result in time, writes only what it lists, and repeats it",
+    "each hook answers each of its call inputs with a result in time, writes only what it lists, and repeats it",
 )
 def call(kit: Kit) -> str:
     notes, untested = [], []
     with kit.ready() as (session, _):
         for method in kit.declared_hooks():
-            first_params = kit.hook_params(session, method)
-            first = kit.checked_call(session, method, first_params)
-            if first.code in UNTESTABLE_INPUT:
-                untested.append(f"{method}: {first.code}")
-                continue
-            if first.code != "result":
-                raise CaseFailure(f"{method} failed: {first.code}: {first.message['error']['message']}")
-            second_params = kit.hook_params(session, method)
-            second = kit.checked_call(session, method, second_params)
-            if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
-                second, second_params
-            ):
-                raise CaseFailure(
-                    f"{method} gave different results for the same request (section 4, reproducible)"
-                )
-            notes.append(f"{method}: {_outcome(first)}")
+            for index in range(kit.call_count(method)):
+                name = method if kit.call_count(method) == 1 else f"{method} (call {index + 1})"
+                note = _call_twice(kit, session, method, name, index)
+                (untested if note.startswith(_UNTESTED) else notes).append(note.removeprefix(_UNTESTED))
     if untested:
         raise CaseIncomplete(f"the call input couldn't be tested: {'; '.join(untested)} (--inputs)")
     return "; ".join(notes)
+
+
+_UNTESTED = "untested: "
+
+
+def _call_twice(kit: Kit, session: Session, method: str, name: str, index: int) -> str:
+    """One call input put twice: its outcome as a note, ``untested: ...`` when the provider can't take it."""
+    first_params = kit.hook_params(session, method, index=index)
+    first = kit.checked_call(session, method, first_params)
+    if first.code in UNTESTABLE_INPUT:
+        return f"{_UNTESTED}{name}: {first.code}"
+    if first.code != "result":
+        raise CaseFailure(f"{name} failed: {first.code}: {first.message['error']['message']}")
+    second_params = kit.hook_params(session, method, index=index)
+    second = kit.checked_call(session, method, second_params)
+    if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
+        second, second_params
+    ):
+        raise CaseFailure(f"{name} gave different results for the same request (section 4, reproducible)")
+    return f"{name}: {_outcome(first)}"
 
 
 @case(

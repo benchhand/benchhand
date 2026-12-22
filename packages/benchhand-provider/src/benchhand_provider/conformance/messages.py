@@ -154,6 +154,20 @@ def hook_params(method: str, project_root: str, out_dir: str, input_value: dict[
     return params
 
 
+def expand(value: Any, names: dict[str, str]) -> Any:
+    """``value`` with each ``${name}`` of ``names`` replaced in every string, however deep; another ``${...}``
+    stays as written. The result is a copy."""
+    if isinstance(value, str):
+        for name, text in names.items():
+            value = value.replace("${" + name + "}", text)
+        return value
+    if isinstance(value, list):
+        return [expand(item, names) for item in value]
+    if isinstance(value, dict):
+        return {key: expand(item, names) for key, item in value.items()}
+    return value
+
+
 def default_input(method: str) -> dict[str, Any]:
     """The ``input`` the ``Request`` example for ``method`` carries, or an empty one."""
     for example in examples("Request")[0]:
