@@ -29,7 +29,7 @@ from typing import Any
 from benchhand_contracts import schema_at
 
 from .. import contract, framing
-from . import messages, watch
+from . import expect, messages, watch
 from .messages import ROOT, Invalid
 from .session import (
     CaseFailure,
@@ -37,6 +37,7 @@ from .session import (
     CaseNotApplicable,
     Reply,
     Session,
+    SuiteError,
     Timers,
     expect_error,
 )
@@ -234,6 +235,16 @@ class Kit:
         if isinstance(entry, list):
             return entry[index] if index < len(entry) else None
         return entry if index == 0 else None
+
+    def expectation(self, method: str, index: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        """What the inputs file says the ``index``th ``call`` of ``method`` must give, with this call's
+        ``${outDir}`` and ``${projectRoot}``, or ``None``."""
+        given = self.input_for(method, "expect", index)
+        if given is None:
+            return None
+        here = {"outDir": params["outDir"], "projectRoot": params["projectRoot"]}
+        expanded: dict[str, Any] = messages.expand(given, here)
+        return expanded
 
     def call_count(self, method: str) -> int:
         """How many ``call`` inputs ``method`` has, at least one: with none, the call is the empty default."""
@@ -1038,20 +1049,37 @@ _UNTESTED = "untested: "
 
 
 def _call_twice(kit: Kit, session: Session, method: str, name: str, index: int) -> str:
-    """One call input put twice: its outcome as a note, ``untested: ...`` when the provider can't take it."""
+    """One call input put twice: its outcome as a note, ``untested: ...`` when the provider can't take it. Each
+    reply must be a result that answers the input (``expect.result_problem``); the second reply too, so an error
+    or an empty result there fails. A ``nondeterministic`` result is exempt from the equality of the two and
+    from nothing else."""
     first_params = kit.hook_params(session, method, index=index)
+    given = kit.input_for(method, "call", index)
+    if given is not None and (problem := expect.input_problem(method, first_params["input"])) is not None:
+        raise SuiteError(f"the call input of {name} isn't a valid {method} input: {problem} (--inputs)")
     first = kit.checked_call(session, method, first_params)
     if first.code in UNTESTABLE_INPUT:
         return f"{_UNTESTED}{name}: {first.code}"
-    if first.code != "result":
-        raise CaseFailure(f"{name} failed: {first.code}: {first.message['error']['message']}")
+    _expect_answer(kit, method, f"{name}", index, first, first_params)
     second_params = kit.hook_params(session, method, index=index)
     second = kit.checked_call(session, method, second_params)
+    _expect_answer(kit, method, f"{name}, the second time", index, second, second_params)
     if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
         second, second_params
     ):
         raise CaseFailure(f"{name} gave different results for the same request (section 4, reproducible)")
     return f"{name}: {_outcome(first)}"
+
+
+def _expect_answer(  # noqa: PLR0913 - the call, its reply and its params
+    kit: Kit, method: str, name: str, index: int, reply: Reply, params: dict[str, Any]
+) -> None:
+    """``reply`` is a result that answers the call input: its typed ``output`` and what the inputs file expects."""
+    if reply.code != "result":
+        raise CaseFailure(f"{name} failed: {reply.code}: {reply.message['error']['message']}")
+    expected = kit.expectation(method, index, params)
+    if (problem := expect.result_problem(method, reply.message["result"], expected)) is not None:
+        raise CaseFailure(f"{name} didn't answer its input: {problem}")
 
 
 @case(

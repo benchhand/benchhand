@@ -17,7 +17,7 @@ from benchhand_contracts import violations
 from benchhand_contracts.provider_manifest import PROVIDER_MANIFEST_SCHEMA_ID
 
 from .. import contract
-from . import messages
+from . import expect, messages
 from .cases import CASES, Kit
 from .session import (
     CaseFailure,
@@ -33,7 +33,9 @@ EXIT_FAILED = 1
 EXIT_INCOMPLETE = 2
 STATUSES = ("pass", "fail", "incomplete", "not-applicable")
 UNKNOWN = "unknown"
-INPUT_KINDS = ("call", "slow", "outside", "overlap")
+INPUT_KINDS = ("call", "slow", "outside", "overlap", "expect")
+SEVERAL = ("call", "expect")
+"""The kinds of input that may be a list of objects, one per ``call``."""
 
 
 @dataclass(frozen=True)
@@ -104,25 +106,42 @@ def load_inputs(path: Path) -> dict[str, dict[str, Any]]:
     Each value is a hook's ``input`` object. ``call`` is a normal input (default ``{}``), or a list of them, each
     put in turn; ``slow`` one that runs long enough to cancel, ``outside`` one outside the hook's coverage, and
     ``overlap`` one that returns only once as many calls with it are in flight together as the provider's
-    ``maxInFlight``, capped at 16. In any string, ``${inputsDir}`` is the folder of this file, for a fixture beside
-    it; the kit fills in ``${outDir}`` and ``${projectRoot}`` for each call."""
+    ``maxInFlight``, capped at 16. ``expect`` says what each ``call`` must give, one entry per call
+    (``expect.EXPECT_KEYS``): the coverage status, the artifacts and a subset of the ``output``. Whatever it
+    says, a hook with a typed ``input`` and ``output`` in the contract is held to them (``expect``). In any
+    string, ``${inputsDir}`` is the folder of this file, for a fixture beside it; the kit fills in ``${outDir}``
+    and ``${projectRoot}`` for each call."""
     inputs = json.loads(path.read_text(encoding="utf-8"))
     for method, entry in inputs.items():
         if method not in contract.HOOK_METHODS:
             raise SuiteError(f"{path}: {method} is not a hook method")
         for which, value in entry.items():
             _check_input(path, method, which, value)
+        _check_expect(path, method, entry)
     expanded: dict[str, dict[str, Any]] = messages.expand(inputs, {"inputsDir": str(path.resolve().parent)})
     return expanded
 
 
 def _check_input(path: Path, method: str, which: str, value: Any) -> None:
     several = isinstance(value, list) and bool(value) and all(isinstance(each, dict) for each in value)
-    if which not in INPUT_KINDS or not (isinstance(value, dict) or (which == "call" and several)):
+    if which not in INPUT_KINDS or not (isinstance(value, dict) or (which in SEVERAL and several)):
         raise SuiteError(
             f"{path}: {method}.{which} must be one of {', '.join(INPUT_KINDS)}, with an object "
-            "(`call` may hold a list of them)"
+            "(`call` and `expect` may hold a list of them)"
         )
+
+
+def _check_expect(path: Path, method: str, entry: dict[str, Any]) -> None:
+    """``expect`` names only the keys of ``expect.EXPECT_KEYS``, and has an entry for each ``call``."""
+    if "expect" not in entry:
+        return
+    wanted = entry["expect"] if isinstance(entry["expect"], list) else [entry["expect"]]
+    calls = entry.get("call", {})
+    if len(wanted) != (len(calls) if isinstance(calls, list) else int("call" in entry)):
+        raise SuiteError(f"{path}: {method}.expect needs one entry for each of its `call` inputs")
+    for each in wanted:
+        if unknown := sorted(set(each) - set(expect.EXPECT_KEYS)):
+            raise SuiteError(f"{path}: {method}.expect names {unknown}, not {list(expect.EXPECT_KEYS)}")
 
 
 def run_conformance(  # noqa: PLR0913 - the CLI's options, passed through

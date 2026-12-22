@@ -134,6 +134,9 @@ def test_each_kernels_inputs_hold_the_typed_cases_of_both_build_stages_export_an
             checked_input(
                 hook, HookParamsBase.model_construct(input=given)
             )  # raises when it breaks the contract
+            wanted = kit.input_for(hook.method, "expect", index)
+            assert wanted is not None, f"{hook.method} call {index + 1} says nothing of what it must give"
+            assert wanted["coverage"] == "pass"
             typed.setdefault(hook.method, []).append(given.get("stage") or given.get("operation") or "export")
     assert typed == TYPED_CASES
     (part,) = kit.inputs["kernel/build"]["call"][0]["parts"]

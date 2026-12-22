@@ -196,7 +196,79 @@
           "sceneGlb": "/work/lamp/out/models/LMP-0003/scene.glb"
         }
       ]
-    }
+    },
+    "expect": [
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "glb",
+            "path": "${outDir}/LMP-0001.glb"
+          },
+          {
+            "role": "part-build",
+            "path": "${outDir}/LMP-0001.build.json"
+          },
+          {
+            "role": "step",
+            "path": "${outDir}/LMP-0001.step"
+          }
+        ],
+        "output": {
+          "stage": "parts",
+          "parts": [
+            {
+              "pn": "LMP-0001",
+              "status": "pass",
+              "record": "LMP-0001.build.json"
+            }
+          ]
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "product-glb",
+            "path": "${outDir}/product.glb"
+          },
+          {
+            "role": "product-step",
+            "path": "${outDir}/product.step"
+          },
+          {
+            "role": "scene-glb",
+            "path": "${outDir}/scene.glb"
+          },
+          {
+            "role": "scene-step",
+            "path": "${outDir}/scene.step"
+          }
+        ],
+        "output": {
+          "stage": "assemble",
+          "models": [
+            {
+              "model": "LMP-0001",
+              "files": [
+                {
+                  "path": "${outDir}/product.step"
+                },
+                {
+                  "path": "${outDir}/scene.step"
+                },
+                {
+                  "path": "${outDir}/product.glb"
+                },
+                {
+                  "path": "${outDir}/scene.glb"
+                }
+              ]
+            }
+          ]
+        }
+      }
+    ]
   },
   "kernel/export": {
     "call": [
@@ -278,7 +350,50 @@
           "path": "/work/lamp/out/exports/LMP-0003.3mf"
         }
       ]
-    }
+    },
+    "expect": [
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "export-3mf",
+            "path": "${outDir}/LMP-0001.3mf"
+          },
+          {
+            "role": "export-stl",
+            "path": "${outDir}/LMP-0001.stl"
+          }
+        ],
+        "output": {
+          "files": [
+            {
+              "pn": "LMP-0001",
+              "format": "3mf",
+              "path": "${outDir}/LMP-0001.3mf"
+            },
+            {
+              "pn": "LMP-0001",
+              "format": "stl",
+              "path": "${outDir}/LMP-0001.stl"
+            }
+          ],
+          "checks": [
+            {
+              "pn": "LMP-0001",
+              "format": "3mf",
+              "closed": true,
+              "outward": true
+            },
+            {
+              "pn": "LMP-0001",
+              "format": "stl",
+              "closed": true,
+              "outward": true
+            }
+          ]
+        }
+      }
+    ]
   },
   "kernel/inspect": {
     "call": [
@@ -592,6 +707,195 @@
           }
         }
       ]
-    }
+    },
+    "expect": [
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "measure",
+          "values": {
+            "distance_mm": 0.0,
+            "method": "exact"
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [
+          {
+            "role": "section",
+            "path": "${outDir}/section.svg"
+          }
+        ],
+        "output": {
+          "operation": "section",
+          "values": {
+            "area_mm2": 371.72566611769184,
+            "perimeter_mm": 138.84955592153875,
+            "svg": "${outDir}/section.svg"
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "mass_props",
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "volume_mm3": 6000.0,
+                "mass_g": 7.62,
+                "centre_mm": [
+                  0,
+                  0,
+                  0
+                ]
+              },
+              {
+                "pn": "LMP-0002",
+                "volume_mm3": 5151.769983530727,
+                "centre_mm": [
+                  0,
+                  0,
+                  0
+                ]
+              }
+            ]
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "interference",
+          "values": {
+            "pairs": [
+              {
+                "a": "first",
+                "b": "second",
+                "overlap_mm3": 3000.0
+              }
+            ]
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "inspect",
+          "values": {
+            "parts": [
+              {
+                "pn": "LMP-0001",
+                "valid": true,
+                "solids": 1,
+                "strict_boolean": {
+                  "status": "pass",
+                  "failures": []
+                },
+                "faces": 6,
+                "bounds_mm": {
+                  "min": [
+                    -5.0,
+                    -10.0,
+                    -15.0
+                  ],
+                  "max": [
+                    5.0,
+                    10.0,
+                    15.0
+                  ]
+                }
+              },
+              {
+                "pn": "LMP-0002",
+                "valid": true,
+                "solids": 1,
+                "strict_boolean": {
+                  "status": "pass",
+                  "failures": []
+                },
+                "faces": 7,
+                "bounds_mm": {
+                  "min": [
+                    -5.0,
+                    -10.0,
+                    -15.0
+                  ],
+                  "max": [
+                    5.0,
+                    10.0,
+                    15.0
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "step_query",
+          "values": {
+            "faces": 6
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "step_query",
+          "values": {
+            "bounds_mm": {
+              "min": [
+                -5.0,
+                -10.0,
+                -15.0
+              ],
+              "max": [
+                5.0,
+                10.0,
+                15.0
+              ]
+            }
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "step_query",
+          "values": {
+            "distance_mm": 85.14693182963201
+          }
+        }
+      },
+      {
+        "coverage": "pass",
+        "artifacts": [],
+        "output": {
+          "operation": "diff",
+          "rows": [
+            {
+              "pn": "LMP-0001",
+              "state": "changed",
+              "method": "exact",
+              "shared_mm3": 5151.769983530727,
+              "a_only_mm3": 848.2300164692442,
+              "b_only_mm3": 0.0
+            }
+          ]
+        }
+      }
+    ]
   }
 }
