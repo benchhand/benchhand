@@ -2,8 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The kernel tools' bodies (spec 016). Each ``model.*`` body lands with its K-block; this module holds
-``sdk.describe``'s.
+"""The kernel tools' bodies (spec 016). Each ``model.*`` body lands with its K-block: this module holds
+``sdk.describe``'s and gives the five inspect tools' (``benchhand_core.kernel.inspecting``), which dispatch the
+provider's ``kernel/inspect`` operations (FR-034, FR-035, FR-053).
 
 ``sdk.describe`` (FR-049; research R15) returns the part SDK's signature listing, ``SdkDescription``: the installed
 benchhand-sdk's version, read from its distribution, and each public function the listing ``describe.json``
@@ -22,9 +23,10 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.sdk.describe_schema import SdkDescribeInput, SdkDescription
 
 from benchhand_core.envelope.builder import ResultParts, build
+from benchhand_core.kernel.inspecting import INSPECT_TOOLS, inspect_body
 from benchhand_core.middleware import CallState, Envelope, ToolBody
 
-__all__ = ["SDK_DESCRIBE", "sdk_description", "sdk_describe_body"]
+__all__ = ["INSPECT_TOOLS", "SDK_DESCRIBE", "inspect_body", "sdk_describe_body", "sdk_description"]
 
 SDK_DESCRIBE = "sdk.describe"
 SDK_PACKAGE, SDK_DISTRIBUTION, LISTING = "benchhand_sdk", "benchhand-sdk", "describe.json"

@@ -1,0 +1,259 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What the kernel tool tests share (spec 016): a lamp-arm project with a sealed version or a staged build whose STEP
+files hold their own volume, and a fake kernel provider behind the link of ``benchhand_core.kernel.link``.
+
+The fake answers as the real provider does for the request it is sent: the volume of a part is the number in its STEP
+file, so a request that reaches the wrong file gives the wrong answer. It records each request it is sent, so a test
+can see what the host put in it. A fake stands in for OCCT only; the host, the chain and the storage are the real
+ones."""
+
+from __future__ import annotations
+
+import hashlib
+import itertools
+import shutil
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_core.kernel.link import KernelReply
+from benchhand_core.middleware import CallState
+from benchhand_core.providers.artifacts import VerifiedArtifact
+from benchhand_core.providers.calls import HookOutcome
+from benchhand_core.storage.hashing import snapshot as record_snapshot
+from benchhand_core.storage.layout import ProjectLayout
+from benchhand_core.storage.staging import BuildWriter
+from flow.conftest import copy_lamp_arm
+from record.evidence.conftest import BUILD_DIGEST, seal, sha256
+from record.evidence.conftest import snapshot as seal_snapshot
+
+PARTS = ("LMP-0001", "LMP-0002", "LMP-0003", "LMP-0004")
+VOLUMES = {"LMP-0001": 1000.0, "LMP-0002": 2000.0, "LMP-0003": 3000.0, "LMP-0004": 4000.0}
+DENSITY = 1.27
+"""The density of the lamp-arm's one material profile in the test's record, in g/cm3."""
+KERNEL = {"name": "build123d", "version": "0.13.0"}
+MATERIALS = "design/manufacturing/materials.yaml"
+_DENSITY_YAML = """    properties:
+      - name: density
+        value:
+          status: known
+          value: {{value: {density}, units: g_cm3}}
+          sources: [{{kind: user, reference: a stated figure, origin: the owner}}]
+          basis: user_declared
+        conditions:
+          test_standard: {{status: not_applicable, reason: a bulk property}}
+          temperature: {{status: not_applicable, reason: a bulk property}}
+          conditioning: unknown
+"""
+
+
+def step_bytes(volume: float) -> bytes:
+    """The STEP file of a fake part: it holds its volume, which is all the fake kernel measures."""
+    return f"volume={volume}\n".encode()
+
+
+def set_density(root: Path, density: float) -> None:
+    """The record's one material profile, with a density property of ``density`` g/cm3."""
+    path = root / MATERIALS
+    head = path.read_text(encoding="utf-8").split("    properties:")[0]
+    path.write_text(head + _DENSITY_YAML.format(density=density), encoding="utf-8")
+
+
+def set_colour(root: Path, pn: str, colour: str) -> None:
+    """The print colour of part ``pn``, in its intent."""
+    path = root / f"design/parts/{pn}/part.yaml"
+    text = path.read_text(encoding="utf-8")
+    key = "  material_profile: petg"
+    assert key in text, "the part's intent names no petg material profile"
+    path.write_text(text.replace(key, f'{key}\n  color: "{colour}"', 1), encoding="utf-8")
+
+
+def lamp_arm(tmp_path: Path, factory: pytest.TempPathFactory) -> Path:
+    """A project root: the lamp-arm record with a density on its material and a colour on LMP-0001."""
+    root = copy_lamp_arm(tmp_path, factory)
+    set_density(root, DENSITY)
+    set_colour(root, "LMP-0001", "#336699")
+    return root
+
+
+def publish(root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUMES) -> Path:
+    """Seal ``label`` of the record at ``root`` under ``.benchhand/sealed/versions/``: the record snapshot, and each
+    made part's STEP, GLB and record under ``build/parts/``, which its manifest entry lists. Returns the folder."""
+    folder = root / ".benchhand" / "sealed" / "versions" / label
+    seal_snapshot(root / "design", root / ".benchhand" / "sealed", label)
+    parts: dict[str, dict[str, Any]] = {}
+    for model in sorted((root / "design" / "parts").glob("*/model.py")):
+        pn = model.parent.name
+        outputs = (
+            [f"parts/{pn}.{suffix}" for suffix in ("step", "glb", "build.json")] if pn in volumes else []
+        )
+        for output in outputs:
+            target = folder / "build" / output
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(
+                step_bytes(volumes[pn]) if output.endswith(".step") else f"{output}\n".encode()
+            )
+        parts[pn] = {"source_sha256": sha256(model), "rev": "X1", "outputs": outputs}
+    seal(
+        folder,
+        version=label,
+        kind="versions",
+        path=f".benchhand/sealed/versions/{label}",
+        build_digest=BUILD_DIGEST,
+        carried=[],
+        parts=parts,
+    )
+    return folder
+
+
+def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> None:
+    """A complete staged build of job ``job_id``: each part's STEP, GLB and record, and the sha256 of the record files
+    the build read, which are each part's ``part.yaml`` and the material profiles."""
+    writer = BuildWriter.start(ProjectLayout(root), job_id)
+    rows: dict[str, Any] = {}
+    for pn, volume in volumes.items():
+        names = {
+            f"parts/{pn}.step": step_bytes(volume),
+            f"parts/{pn}.glb": b"glb",
+            f"parts/{pn}.build.json": b"{}",
+        }
+        for name, data in names.items():
+            writer.write_output(name, data)
+        rows[pn] = {"source_sha256": "0" * 64, "rev": "X1", "outputs": sorted(names)}
+    keys = [*(f"parts/{pn}/part.yaml" for pn in volumes), "manufacturing/materials.yaml"]
+    inputs = {key: sha256(root / "design" / key) for key in keys}
+    from benchhand_contracts.models.record.bundle_manifest_schema import VersionPart  # noqa: PLC0415
+
+    writer.complete(inputs, {pn: VersionPart.model_validate(row) for pn, row in rows.items()})
+
+
+def tree_digest(root: Path, *folders: str) -> dict[str, str]:
+    """Every file below the given folders of ``root`` with its sha256, which a read tool must leave as it was."""
+    return {
+        str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+        for folder in folders
+        for path in sorted((root / folder).rglob("*"))
+        if path.is_file()
+    }
+
+
+def _volume(geometry: Mapping[str, Any]) -> float:
+    text = Path(geometry["step"]["path"]).read_text(encoding="utf-8")
+    return float(text.split("=")[1])
+
+
+@dataclass
+class FakeKernel:
+    """A kernel provider behind the link. ``refuse`` makes each inspection give its one named refusal, ``cracked``
+    names the exports (``(pn, format)``) whose mesh check fails, and ``requests`` holds each request it was sent as
+    ``(hook, input)``. An export writes the exact bytes ``export_bytes`` of its file."""
+
+    refuse: str | None = None
+    cracked: Sequence[tuple[str, str]] = ()
+    requests: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    pending: list[Callable[[], None]] = field(default_factory=list)
+
+    def send(self, call: CallState, hook_id: str, out_dir: Path, input_value: dict[str, Any]) -> KernelReply:
+        self.requests.append((hook_id, input_value))
+        if hook_id == "export":
+            return self._export(out_dir, input_value)
+        operation = input_value["operation"]
+        if self.refuse is not None:
+            return self._refused(operation)
+        values, artifacts = getattr(self, f"_{operation}")(input_value)
+        output = {"operation": operation, "kernel": KERNEL, "values": values}
+        return self._reply("pass", output, artifacts)
+
+    @staticmethod
+    def _reply(
+        status: str,
+        output: dict[str, Any],
+        artifacts: tuple[VerifiedArtifact, ...] = (),
+        reason: str | None = None,
+    ) -> KernelReply:
+        coverage = {"status": status, **({"reason": reason} if reason else {})}
+        outcome = HookOutcome(status, reason, {"coverage": coverage, "output": output}, artifacts)
+        return KernelReply(outcome, "kernel-build123d")
+
+    def _refused(self, operation: str) -> KernelReply:
+        invalid = {"code": self.refuse, "message": "the query names a face the part doesn't have"}
+        output = {"operation": operation, "kernel": KERNEL, "invalid": invalid}
+        return self._reply("fail", output, reason=f"{self.refuse}: {invalid['message']}")
+
+    def _measure(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        return {"distance_mm": 12.5, "method": "exact"}, ()
+
+    def _section(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        path = Path(request["svg"])
+        data = b"<svg/>\n"
+        path.write_bytes(data)
+        artifact = VerifiedArtifact(
+            path.name, "image/svg+xml", "section", len(data), hashlib.sha256(data).hexdigest(), data
+        )
+        return {"area_mm2": 100.0, "perimeter_mm": 40.0, "svg": str(path)}, (artifact,)
+
+    def _mass_props(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        density = {each["pn"]: each["gPerCm3"] for each in request.get("densities", [])}
+        wanted = request.get("parts") or [each["pn"] for each in request["geometry"]]
+        rows = []
+        for geometry in (each for each in request["geometry"] if each["pn"] in wanted):
+            volume = _volume(geometry)
+            row: dict[str, Any] = {"pn": geometry["pn"], "volume_mm3": volume, "centre_mm": [0.0, 0.0, 0.0]}
+            if geometry["pn"] in density:
+                row["mass_g"] = volume * density[geometry["pn"]] / 1000
+            rows.append(row)
+        return {"parts": rows}, ()
+
+    def _interference(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        names = [each["occurrence"] for each in request["occurrences"]]
+        pairs = request.get("pairs") or [{"a": a, "b": b} for a, b in itertools.combinations(names, 2)]
+        return {"pairs": [{**pair, "overlap_mm3": 0.0} for pair in pairs]}, ()
+
+    def _inspect(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        wanted = request.get("parts") or [each["pn"] for each in request["geometry"]]
+        box = {"min": [0.0, 0.0, 0.0], "max": [10.0, 10.0, 10.0]}
+        rows = [
+            {
+                "pn": pn,
+                "valid": True,
+                "solids": 1,
+                "strict_boolean": {"status": "pass", "failures": []},
+                "faces": 6,
+                "bounds_mm": box,
+            }
+            for pn in wanted
+        ]
+        return {"parts": rows}, ()
+
+    def _step_query(self, request: dict[str, Any]) -> tuple[dict[str, Any], tuple[VerifiedArtifact, ...]]:
+        return {"faces": 18}, ()
+
+    def _export(self, out_dir: Path, request: dict[str, Any]) -> KernelReply:
+        raise NotImplementedError
+
+
+def copy_of(root: Path, destination: Path) -> Path:
+    """A copy of the project at ``root``, for a test that compares what a call does to it."""
+    return Path(shutil.copytree(root, destination))
+
+
+__all__ = [
+    "DENSITY",
+    "PARTS",
+    "VOLUMES",
+    "FakeKernel",
+    "copy_of",
+    "lamp_arm",
+    "publish",
+    "record_snapshot",
+    "set_colour",
+    "set_density",
+    "stage",
+    "step_bytes",
+    "tree_digest",
+]
