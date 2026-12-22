@@ -569,6 +569,7 @@ _OWN: Mapping[str, str] = {
     "kernel.step_unreadable": "the STEP file a model.inspect query names can't be opened or is over 1 GiB, so it isn't sent to the provider",
     "kernel.version_unknown": "a staged build has no complete build.json, or a sealed version's record snapshot doesn't read, so a kernel tool has no version to read",
     "kernel.export_failed": "a kernel provider couldn't tessellate or write the meshes of an export, so it wrote none",
+    "kernel.export_mesh_failed": "an exported mesh is open, wound inward or cracked, or has no mesh check, so its file isn't kept",
     "kernel.worker_died": "the kernel worker running a part died, so that part failed and its siblings ran on a new worker",
     # recheck: the recheck of a record against its stamp
     "recheck.baseline_unreadable": "the product record of the baseline commit can't be read as a valid record",

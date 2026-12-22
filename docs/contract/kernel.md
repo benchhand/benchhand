@@ -31,6 +31,8 @@ benchhand ships two providers of kind `kernel`, `kernel-cadquery` and `kernel-bu
 - `kernel/export` writes STL and 3MF files from a version's verified geometry.
 - `kernel/inspect` measures that geometry: a distance, a section, mass properties, interference, a static inspection and a diff.
 
+The host sends `kernel/export` and `kernel/inspect` the version's geometry, which it resolved once: a sealed version through spec 003's reader and its record snapshot, or a staged build by its job id (FR-065). The five inspect tools (`model.measure`, `model.section`, `model.mass_props`, `model.interference` and `model.inspect`) give the provider's measured values as their payload and write nothing to the record. `model.export` keeps the provider's verified STL and 3MF under `.benchhand/exports/<version>/` for each file whose mesh check passes, and never writes into the record, staging or `.benchhand/sealed/`. The host asks `kernel-build123d` first and `kernel-cadquery` when that isn't listed: both read every part as STEP.
+
 Every hook result states its coverage. A missing hook, or a missing provider, gives UNKNOWN and never PASS (FR-004). A provider measures and never judges the record.
 
 ## The build stages

@@ -1,0 +1,297 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The ``kernel/export`` hook: STL and 3MF for the parts of a built version (spec 016, FR-029 to FR-033, FR-065, FR-070).
+
+``serve_export`` answers one request. The host resolved the version and sent each part's verified geometry
+(``input.geometry``), the part's colour and material from that version's record (``input.parts``), the formats and one
+destination per part and format under ``outDir`` (``input.outputs``). The provider reads each part's STEP once, from
+its verified bytes, tessellates it once, and writes from that one mesh:
+
+- the STL, binary, with a fixed header, so the same mesh gives the same bytes;
+- the 3MF, through the kernel-free writer (``benchhand_kernel.threemf``), named for the part, with its material and
+  colour as data. Its bytes follow the mesh, the name, the material and the colour and nothing else: a colour or a
+  material change changes that part's 3MF alone, and the STL of the part and every other part's files stay as they
+  were. The record's finish isn't in the request, so no finish change can reach a file (FR-032).
+
+Whichever formats are asked for, both are made, read back and held against each other: the triangles of the 3MF as
+``threemf.read`` gives them and those of the STL as ``mesh.read_stl`` gives them must be the same, or the export fails
+with ``kernel.export_failed`` and writes nothing. Each file asked for is then checked on its own (``mesh.measure``): a
+mesh that is open, wound inward or cracked is listed in ``output.checks`` with the condition it breaks, and the
+coverage is ``fail`` with the first such file named. The files are still written and listed, so the host can see
+what the provider made and decide what to keep.
+
+The provider writes only the files the host named, through ``Context.write_artifact``, and a scratch folder it removes
+before it answers. Without the ``artifacts`` feature it can write nothing: the coverage is ``unknown`` with the reason
+and the output lists no file. It never writes the record, staging or ``.benchhand/sealed/`` (FR-055). An input file
+that is missing, unreadable, too large or different from its digest gives that code (``kernel.input_missing`` and the
+others, FR-070); a request the provider can't serve as asked, or a shape it can't mesh, gives ``kernel.export_failed``.
+Each is coverage ``unknown`` with the code and the message as its reason, an output with no file and no check, and no
+artifact: a request that is outside what the provider can judge is never a pass, and never a failed mesh."""
+
+from __future__ import annotations
+
+import struct
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from benchhand_contracts.models.provider.protocol_schema import (
+    Artifact,
+    Coverage,
+    KernelExportInput,
+    KernelExportOutput,
+    KernelIdentity,
+    Status,
+)
+from benchhand_provider import Context, HookParamsBase, HookResultBase
+
+from benchhand_kernel import glb, mesh, threemf
+from benchhand_kernel.inspection import Parts, Refusal, scratch
+
+EXPORT_FAILED = "kernel.export_failed"
+STL_FORMAT, THREEMF_FORMAT = "stl", "3mf"
+MEDIA_TYPES = {STL_FORMAT: "model/stl", THREEMF_FORMAT: "model/3mf"}
+
+
+def role_of(fmt: str) -> str:
+    """The role an export file is listed under: ``export-stl`` or ``export-3mf``. A role starts with a letter."""
+    return f"export-{fmt}"
+
+
+NO_ARTIFACTS = "no mesh file was written: the host did not negotiate the artifacts feature"
+STL_HEADER = b"benchhand-kernel binary STL".ljust(mesh.STL_HEADER_BYTES, b"\0")
+"""The header of every STL this provider writes: fixed, and not starting with ``solid``, which an ASCII STL does."""
+VERTEX_DECIMALS = 6
+"""Two corners of a face's mesh that agree to this many decimals are one vertex, as the 3MF's six decimals take them."""
+
+Vertex = tuple[float, float, float]
+Triangle = tuple[int, int, int]
+Mesh = tuple[list[Vertex], list[Triangle]]
+
+
+@dataclass(frozen=True)
+class Written:
+    """One file asked for: its destination, its bytes and its mesh report."""
+
+    pn: str
+    format: str
+    path: str
+    data: bytes
+    report: mesh.MeshReport
+
+
+def _corner(point: Any, transformation: Any) -> Vertex:
+    moved = point.Transformed(transformation)
+    return (moved.X(), moved.Y(), moved.Z())
+
+
+def _face_triangles(face: Any) -> Mesh:
+    """The mesh of one meshed face in mm, its triangles wound outward. ``glb.MeshError`` for a face with none."""
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_REVERSED  # noqa: PLC0415
+    from OCP.TopLoc import TopLoc_Location  # noqa: PLC0415
+
+    location = TopLoc_Location()
+    triangulation = BRep_Tool.Triangulation_s(face, location)
+    if triangulation is None or triangulation.NbTriangles() < 1:
+        raise glb.MeshError("a face has no triangle")
+    transformation = location.Transformation()
+    nodes = range(1, triangulation.NbNodes() + 1)
+    points = [_corner(triangulation.Node(index), transformation) for index in nodes]
+    flipped = face.Orientation() == TopAbs_REVERSED
+    triangles: list[Triangle] = []
+    for number in range(1, triangulation.NbTriangles() + 1):
+        a, b, c = (index - 1 for index in triangulation.Triangle(number).Get())
+        triangles.append((a, c, b) if flipped else (a, b, c))
+    return points, triangles
+
+
+def _rounded(point: Vertex) -> Vertex:
+    x, y, z = (round(value, VERTEX_DECIMALS) + 0.0 for value in point)
+    return (x, y, z)
+
+
+def tessellate(shape: Any) -> Mesh:
+    """The mesh of ``shape`` in mm as indexed triangles, wound outward. The faces are meshed serially at the
+    deflection of the part's GLB, so one shape gives one mesh; corners that agree to ``VERTEX_DECIMALS`` decimals are
+    one vertex, so faces that meet share their edge's corners. A triangle that two such corners collapse is left out:
+    it has no area. ``glb.MeshError`` for a shape with no triangle."""
+    glb.mesh_shape(shape, glb.deflection_mm(shape))
+    index: dict[Vertex, int] = {}
+    vertices: list[Vertex] = []
+    triangles: list[Triangle] = []
+    for face in glb.sub_shapes(shape, "Face"):
+        points, local = _face_triangles(face)
+        slot = []
+        for point in map(_rounded, points):
+            if point not in index:
+                index[point] = len(vertices)
+                vertices.append(point)
+            slot.append(index[point])
+        triangles.extend(
+            (slot[a], slot[b], slot[c]) for a, b, c in local if len({slot[a], slot[b], slot[c]}) == 3
+        )
+    if not triangles:
+        raise glb.MeshError("the shape has no triangle")
+    return vertices, triangles
+
+
+def _normal(a: Vertex, b: Vertex, c: Vertex) -> Vertex:
+    ux, uy, uz = b[0] - a[0], b[1] - a[1], b[2] - a[2]
+    vx, vy, vz = c[0] - a[0], c[1] - a[1], c[2] - a[2]
+    nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5 or 1.0
+    return (nx / length, ny / length, nz / length)
+
+
+def stl_bytes(vertices: Sequence[Vertex], triangles: Sequence[Triangle]) -> bytes:
+    """The binary STL of an indexed mesh: the fixed header, the triangle count and each triangle's normal and corners
+    as 32-bit floats, in the order given."""
+    records = bytearray()
+    for a, b, c in triangles:
+        corners = (vertices[a], vertices[b], vertices[c])
+        records += mesh.STL_RECORD.pack(
+            *_normal(*corners), *(value for corner in corners for value in corner), 0
+        )
+    return STL_HEADER + struct.pack("<I", len(triangles)) + bytes(records)
+
+
+def _package_mesh(package: bytes) -> Mesh:
+    (written,) = threemf.read(package).objects
+    return list(written.vertices), list(written.triangles)
+
+
+def _both(pn: str, meshed: Mesh, declared: Mapping[str, Any]) -> tuple[bytes, bytes]:
+    """The STL and the 3MF of one part, made from its one mesh and held against each other. ``Refusal`` when the
+    3MF can't be written or doesn't hold the triangles of the STL."""
+    stl = stl_bytes(*meshed)
+    try:
+        package = threemf.dumps(
+            *meshed, name=pn, material=declared.get("material"), color=declared.get("colour")
+        )
+        difference = mesh.same_triangles(_package_mesh(package), mesh.read_stl(stl))
+    except (threemf.ThreeMFError, mesh.MeshError) as failure:
+        raise Refusal(EXPORT_FAILED, f"the 3MF of {pn} can't be written: {failure}") from None
+    if difference is not None:
+        raise Refusal(
+            EXPORT_FAILED, f"the 3MF of {pn} and its STL don't hold the same triangles: {difference}"
+        )
+    return stl, package
+
+
+def _files(request: KernelExportInput, work: Path) -> list[Written]:
+    """Each file asked for, made from its part's one mesh, with its report."""
+    geometry = Parts(request.geometry, work)
+    declared = {each.pn: each.model_dump(mode="json") for each in request.parts}
+    wanted: dict[str, dict[str, str]] = {}
+    for output in request.outputs:
+        wanted.setdefault(output.pn, {})[output.format.value] = output.path
+    found: list[Written] = []
+    for pn in geometry.select(list(declared)):
+        try:
+            meshed = tessellate(geometry.shape(pn))
+        except glb.MeshError as failure:
+            raise Refusal(EXPORT_FAILED, f"{pn} can't be meshed: {failure}") from None
+        stl, package = _both(pn, meshed, declared[pn])
+        made = {STL_FORMAT: (stl, mesh.read_stl(stl)), THREEMF_FORMAT: (package, _package_mesh(package))}
+        for fmt, path in sorted(wanted.get(pn, {}).items()):
+            data, indexed = made[fmt]
+            found.append(Written(pn, fmt, path, data, mesh.measure(*indexed)))
+    return found
+
+
+def _refuse_request(request: KernelExportInput) -> None:
+    """``Refusal`` unless each part has one geometry and each (part, format) one destination, as the contract says."""
+    pns = [each.pn for each in request.parts]
+    if len(set(pns)) != len(pns) or sorted(pns) != sorted(each.pn for each in request.geometry):
+        raise Refusal(
+            EXPORT_FAILED, "the request's parts and its geometry don't name the same parts once each"
+        )
+    asked = sorted((each.pn, each.format.value) for each in request.outputs)
+    expected = sorted((pn, fmt.value) for pn in pns for fmt in request.formats)
+    if asked != expected:
+        raise Refusal(EXPORT_FAILED, "the request's outputs aren't one destination per part and format")
+
+
+def _entry(written: Written, artifact: Artifact) -> dict[str, Any]:
+    return {
+        "pn": written.pn,
+        "format": written.format,
+        "path": artifact.path,
+        "sha256": artifact.sha256,
+        "bytes": artifact.bytes,
+    }
+
+
+def _check_row(written: Written) -> dict[str, Any]:
+    report = written.report
+    row: dict[str, Any] = {
+        "pn": written.pn,
+        "format": written.format,
+        "closed": report.closed,
+        "outward": report.outward,
+    }
+    if report.crack is not None:
+        row["crack"] = report.crack[:500]
+    return row
+
+
+def _broken(found: Sequence[Written]) -> str | None:
+    """The first file whose mesh breaks a condition, named with its conditions, or None."""
+    for each in found:
+        broken = mesh.broken_conditions(each.report)
+        if broken:
+            return f"the {each.format} of {each.pn} breaks {', '.join(broken)}"
+    return None
+
+
+def _write(found: Sequence[Written], ctx: Context, out_dir: Path) -> list[Artifact]:
+    artifacts = []
+    for each in found:
+        try:
+            name = Path(each.path).relative_to(out_dir).as_posix()
+        except ValueError:
+            raise Refusal(EXPORT_FAILED, f"the destination of {each.pn} is not under outDir") from None
+        artifacts.append(ctx.write_artifact(name, each.data, MEDIA_TYPES[each.format], role_of(each.format)))
+    return artifacts
+
+
+def _output(
+    kernel: KernelIdentity, files: list[dict[str, Any]], checks: list[dict[str, Any]]
+) -> dict[str, Any]:
+    return KernelExportOutput.model_validate(
+        {"kernel": kernel.model_dump(mode="json"), "files": files, "checks": checks}
+    ).model_dump(mode="json", by_alias=True, exclude_none=True)
+
+
+def _empty(coverage: Coverage, kernel: KernelIdentity) -> HookResultBase:
+    return HookResultBase(coverage=coverage, artifacts=[], output=_output(kernel, [], []))
+
+
+def serve_export(
+    request: KernelExportInput, params: HookParamsBase, ctx: Context, kernel: KernelIdentity
+) -> HookResultBase:
+    """Answer the ``kernel/export`` request."""
+    out_dir = Path(params.out_dir)
+    try:
+        _refuse_request(request)
+        with scratch(out_dir) as work:
+            found = _files(request, work)
+        if not ctx.artifacts:
+            return _empty(Coverage(status=Status.unknown, reason=NO_ARTIFACTS), kernel)
+        artifacts = _write(found, ctx, out_dir)
+    except Refusal as refusal:
+        return _empty(
+            Coverage(status=Status.unknown, reason=f"{refusal.code}: {refusal.message}"[:4000]), kernel
+        )
+    broken = _broken(found)
+    coverage = Coverage(status=Status.fail, reason=broken) if broken else Coverage(status=Status.pass_)
+    files = [_entry(each, artifact) for each, artifact in zip(found, artifacts, strict=True)]
+    return HookResultBase(
+        coverage=coverage,
+        artifacts=artifacts,
+        output=_output(kernel, files, [_check_row(each) for each in found]),
+    )

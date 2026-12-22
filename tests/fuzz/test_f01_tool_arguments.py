@@ -93,7 +93,6 @@ STUB_BEADS = {
     "jobs.status": "bhn-3ca0.1",
     "model.build": "bhn-ktmb",
     "model.diff": "bhn-ktmb",
-    "model.export": "bhn-ktmb",
     "project.open": "bhn-mzzfr",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",

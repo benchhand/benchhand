@@ -234,7 +234,42 @@ class FakeKernel:
         return {"faces": 18}, ()
 
     def _export(self, out_dir: Path, request: dict[str, Any]) -> KernelReply:
-        raise NotImplementedError
+        """Each file asked for holds what the real files follow: the part's volume, colour and material."""
+        declared = {each["pn"]: each for each in request["parts"]}
+        volumes = {each["pn"]: _volume(each) for each in request["geometry"]}
+        files, checks, artifacts = [], [], []
+        for output in request["outputs"]:
+            pn, fmt, path = output["pn"], output["format"], Path(output["path"])
+            text = f"{fmt} {pn} volume={volumes[pn]} {declared[pn].get('colour')} {declared[pn].get('material')}\n"
+            path.write_bytes(text.encode())
+            digest = hashlib.sha256(text.encode()).hexdigest()
+            artifacts.append(
+                VerifiedArtifact(
+                    str(path.relative_to(out_dir)),
+                    f"model/{fmt}",
+                    f"export-{fmt}",
+                    len(text),
+                    digest,
+                    text.encode(),
+                )
+            )
+            files.append({"pn": pn, "format": fmt, "path": str(path), "sha256": digest, "bytes": len(text)})
+            check: dict[str, Any] = {
+                "pn": pn,
+                "format": fmt,
+                "closed": (pn, fmt) not in self.cracked,
+                "outward": True,
+            }
+            if not check["closed"]:
+                check["crack"] = (
+                    "1 edge isn't shared by two triangles, the first from (0, 0, 0) to (10, 0, 0)"
+                )
+            checks.append(check)
+        output_value = {"kernel": KERNEL, "files": files, "checks": checks}
+        if self.cracked:
+            reason = "the stl of " + self.cracked[0][0] + " breaks closed"
+            return self._reply("fail", output_value, tuple(artifacts), reason)
+        return self._reply("pass", output_value, tuple(artifacts))
 
 
 def copy_of(root: Path, destination: Path) -> Path:

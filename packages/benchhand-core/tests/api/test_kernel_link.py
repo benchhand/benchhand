@@ -1,0 +1,153 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The kernel tools over the real provider host (spec 016, FR-053, FR-065; spec 010): ``HostLink`` finds the kernel
+provider among the host's, opens its files through the call's step interface, leases it and sends it the request, so a
+tool ends in the provider's answer. The provider is a fixture that serves ``kernel/inspect`` and ``kernel/export`` and
+reads nothing: the tools' own cases, with a fake kernel behind the link, are ``test_model_tools.py``."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
+from benchhand_core.middleware import CallContext, ChainSlots, Surface
+from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers.discovery import discover
+from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
+
+from api.kernel_support import lamp_arm, publish
+from api.test_provider_discovery import listed, load, write_manifest
+
+FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "fake_kernel_provider.py"
+WAIT_SECONDS = 60.0
+
+
+@dataclass(frozen=True)
+class HostInputs(Inputs):
+    """A run's inputs with the provider host the kernel tools bind."""
+
+    providers: ProviderHost | None = None
+
+
+@pytest.fixture
+def host(tmp_path: Path, tmp_path_factory: pytest.TempPathFactory) -> Iterator[ProviderHost]:
+    """A host over the lamp-arm project with v1 sealed and the fixture provider, named kernel-build123d, listed."""
+    shutil.move(lamp_arm(tmp_path / "made", tmp_path_factory), tmp_path / "project")
+    publish(tmp_path / "project")
+    write_manifest(
+        tmp_path / "user" / "kernel",
+        "kernel-build123d",
+        hooks=(("kernel", "inspect"), ("kernel", "export")),
+        command=(sys.executable, str(FIXTURE)),
+    )
+    site = tmp_path / "site"
+    site.mkdir()
+    (tmp_path / "builtin").mkdir()
+    loaded = load(tmp_path, listed("kernel/benchhand-provider.toml"))
+    roots = InputRoots(
+        project=tmp_path / "project",
+        user_config=tmp_path / "user",
+        package=(tmp_path / "builtin",),
+        provider=(site,),
+    )
+    found = ProviderHost(
+        loaded,
+        project_root=tmp_path / "project",
+        builtin_root=tmp_path / "builtin",
+        roots=[site],
+        input_roots=roots,
+    )
+    try:
+        yield found
+    finally:
+        found.close()
+
+
+def call(host: ProviderHost, tmp_path: Path, tool: str, arguments: dict[str, Any]) -> Any:
+    root = tmp_path / "project"
+    packages = discover(load(tmp_path), builtin_root=tmp_path / "builtin", roots=[tmp_path / "site"]).packages
+    _registry, chain = build_chain(
+        HostInputs(project_root=root, providers=host),
+        defined_flags=SHIPPED_FLAGS,
+        enabled_flags=("kernel-tools",),
+        slots=ChainSlots(providers=host),
+    )
+    context = CallContext(
+        project_root=root,
+        session_id="session",
+        call_id="call",
+        benchhand_version="0.0.0",
+        surface=Surface.cli,
+        user_config_root=tmp_path / "user",
+        package_roots=(tmp_path / "builtin",),
+        provider_roots=packages,
+    )
+    return chain.call(tool, json.dumps(arguments).encode(), context)
+
+
+def test_model_measure_reaches_the_kernel_provider_the_host_lists_and_gives_its_value(
+    host: ProviderHost, tmp_path: Path
+) -> None:
+    arguments = {"version": "v1", "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+
+    result = call(host, tmp_path, "model.measure", arguments)
+
+    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    assert result.payload == {"operation": "measure", "distance_mm": 12.5, "method": "exact"}
+    assert result.provenance is not None
+    assert [(use.name, use.version) for use in result.provenance.providers] == [("kernel-build123d", "1.0.0")]
+
+
+def test_model_export_keeps_the_provider_s_verified_files_under_the_versions_exports(
+    host: ProviderHost, tmp_path: Path
+) -> None:
+    result = call(
+        host, tmp_path, "model.export", {"version": "v1", "parts": ["LMP-0001"], "formats": ["stl", "3mf"]}
+    )
+
+    assert (result.status, [finding.code for finding in result.findings]) == (EnvelopeStatus.ok, [])
+    folder = tmp_path / "project" / ".benchhand" / "exports" / "v1"
+    assert sorted(path.name for path in folder.iterdir()) == ["LMP-0001.3mf", "LMP-0001.stl"]
+    assert (folder / "LMP-0001.stl").read_bytes() == b"stl of LMP-0001\n"
+    assert not list((tmp_path / "project" / ".benchhand" / "work" / "kernel").iterdir())
+
+
+def test_a_host_with_no_kernel_provider_ends_the_call_in_an_error_with_the_missing_hook(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    shutil.move(lamp_arm(tmp_path / "made", tmp_path_factory), tmp_path / "project")
+    publish(tmp_path / "project")
+    (tmp_path / "site").mkdir()
+    (tmp_path / "builtin").mkdir()
+    (tmp_path / "user").mkdir()
+    roots = InputRoots(
+        project=tmp_path / "project",
+        user_config=tmp_path / "user",
+        package=(tmp_path / "builtin",),
+        provider=(tmp_path / "site",),
+    )
+    host = ProviderHost(
+        load(tmp_path),
+        project_root=tmp_path / "project",
+        builtin_root=tmp_path / "builtin",
+        roots=[tmp_path / "site"],
+        input_roots=roots,
+    )
+    try:
+        arguments = {"version": "v1", "from": {"pn": "LMP-0001", "face": 1}, "to": {"point": [0, 0, 25]}}
+        result = call(host, tmp_path, "model.measure", arguments)
+    finally:
+        host.close()
+
+    assert result.status is EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == ["provider.hook_missing"]
+    assert result.payload is None
