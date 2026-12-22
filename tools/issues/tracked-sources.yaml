@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The private files `just issues-sync` compares with the issue register:
+# The private files `task issues-sync` compares with the issue register:
 # the one list of them.
 #
 # Each entry is a glob relative to a root, never an absolute path:

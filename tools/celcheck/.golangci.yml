@@ -2,9 +2,9 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-# The Go lint of `just lint-go` (spec 002, research R16): golangci-lint's standard linters, go vet among them,
+# The Go lint of `task lint-go` (spec 002, research R16): golangci-lint's standard linters, go vet among them,
 # gofmt, and gocyclo at the cyclomatic limit the Python has (ruff C901, 10). Generated files (internal/contracts/)
-# are left out by their `Code generated` marker; `just contracts-drift` checks them.
+# are left out by their `Code generated` marker; `task contracts-drift` checks them.
 version: "2"
 linters:
   default: standard

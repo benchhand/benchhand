@@ -6,7 +6,7 @@
 research R19; CWE-345). The drift check protects the source tree; this checks what a user installs. A contracts
 wheel built with a generated tool loads it, and the same wheel built without one of its bundled schemas is refused.
 
-Marked ``wheel``: the default run skips it, and CI's ``wheels`` job runs it (``just test-wheel``)."""
+Marked ``wheel``: the default run skips it, and CI's ``wheels`` job runs it (``task test-wheel``)."""
 
 from __future__ import annotations
 

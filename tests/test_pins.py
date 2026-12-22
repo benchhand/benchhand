@@ -5,8 +5,8 @@
 """Renovate for every pin, and the recipes that keep a pinned download's sha256 current (bead bhn-5sk5).
 
 The CLI tests fake the download: `pins.download._open` serves bytes from a dict, and everything after it (the
-streaming hash, the scan, the rewrite, the exit code and the message) is the code `just pins-check` and
-`just pins-refresh` run. The download tests run the real opener against a local TLS server."""
+streaming hash, the scan, the rewrite, the exit code and the message) is the code `task pins-check` and
+`task pins-refresh` run. The download tests run the real opener against a local TLS server."""
 
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ def test_dependabot_version_updates_are_not_configured() -> None:
     assert not (ROOT / ".github" / "dependabot.yaml").exists()
 
 
-# Acceptance 2: just pins-refresh rewrites a pinned entry's sha256 from the downloaded file.
+# Acceptance 2: task pins-refresh rewrites a pinned entry's sha256 from the downloaded file.
 
 
 def test_pins_refresh_rewrites_the_stale_sha256_from_the_downloaded_bytes(
@@ -287,7 +287,7 @@ def test_pins_check_fails_a_stale_hash_and_names_just_pins_refresh(
         f"stale: {path}:14: {CCX_URL} is pinned to sha256 {STALE_SHA}, but the download hashes to {CCX_SHA}"
         in out
     )
-    assert "pins-check: 1 of 2 pinned downloads have a stale sha256. Run `just pins-refresh`" in out
+    assert "pins-check: 1 of 2 pinned downloads have a stale sha256. Run `task pins-refresh`" in out
 
 
 def test_pins_check_passes_when_every_hash_matches(

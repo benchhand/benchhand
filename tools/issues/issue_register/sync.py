@@ -420,9 +420,9 @@ def snapshot_block(
 
 
 def write_snapshot(repo_root: Path, block: dict[str, object]) -> Register:
-    """Replace only the snapshot, which `just issues` keeps as the file's last key.
+    """Replace only the snapshot, which `task issues` keeps as the file's last key.
 
-    The new file passes every `just issues` check before it is written; otherwise the file is left as it was.
+    The new file passes every `task issues` check before it is written; otherwise the file is left as it was.
     """
     path = repo_root / REGISTER_FILE
     text = path.read_text(encoding="utf-8")

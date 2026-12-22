@@ -52,7 +52,7 @@ packages = ["src/benchhand_kernel"]
 [tool.hatch.build.targets.sdist]
 include = ["src/benchhand_kernel", "manifests", "README.md", "LICENSE"]
 
-# The kernel suites run inside a kernel environment (`just kernel-test`), never in the workspace one, which has no
+# The kernel suites run inside a kernel environment (`task kernel-test`), never in the workspace one, which has no
 # kernel. This table keeps the root's pytest settings, which name workspace-only plugins and paths, out of them.
 [tool.pytest.ini_options]
 addopts = "-q"

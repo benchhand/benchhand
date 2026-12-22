@@ -365,13 +365,13 @@ _TOOL_FIELDS = (
 def _registry(catalogue: Catalogue, repo_root: Path, registry_file: str) -> list[str]:
     path = repo_root / registry_file
     if not path.is_file():
-        return [f"the tool registry {registry_file} doesn't exist; run `just contracts`"]
+        return [f"the tool registry {registry_file} doesn't exist; run `task contracts`"]
     try:
         text = path.read_text(encoding="utf-8")
         ToolRegistry.model_validate_json(text)
         registry = json.loads(text)
     except (OSError, ValueError):  # a ValidationError and a JSON decode error are both a ValueError
-        return [f"the tool registry {registry_file} can't be read as a registry; run `just contracts`"]
+        return [f"the tool registry {registry_file} can't be read as a registry; run `task contracts`"]
     return check_registry(catalogue, registry)
 
 

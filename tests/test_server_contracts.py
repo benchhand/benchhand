@@ -186,7 +186,7 @@ def test_contracts_describe_input_accepts_an_id_and_a_pointer_by_syntax_alone(
 def test_each_published_describe_example_resolves_against_the_bundled_schemas() -> None:
     """Each example field names an enumerated property of its bundled schema, and each example payload carries
     that schema's x-version, its digest from the shared helper and the enum in schema order (FR-048). When the
-    named schema changes, update contracts/server/contracts-describe.tsp's examples and run `just contracts`."""
+    named schema changes, update contracts/server/contracts-describe.tsp's examples and run `task contracts`."""
     describe = _published("contracts-describe.schema.json")
     asked = [example for example in describe["examples"] if "field" in example]
     payloads = describe["$defs"]["DescribePayload"]["examples"]

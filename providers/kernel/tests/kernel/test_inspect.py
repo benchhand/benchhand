@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The ``kernel/inspect`` hook (spec 016, FR-034 to FR-038, FR-070; bead bhn-tvyop). Each case drives the real
-provider over the protocol with the real kernel (``just kernel-test cadquery|build123d``), on STEP files this suite
+provider over the protocol with the real kernel (``task kernel-test -- cadquery|build123d``), on STEP files this suite
 writes with the provider's own writer. The part geometry comes in the request, as the host sends it from a version's
 snapshot, and the provider reads nothing from the project.
 

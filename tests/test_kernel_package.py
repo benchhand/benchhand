@@ -5,7 +5,7 @@
 """The kernel providers' package, manifests and locks (spec 016, FR-006, FR-052, FR-063; research R1).
 
 These run in the workspace environment, which holds no kernel. The kernel suites themselves run in each kernel's
-own environment through `just kernel-test`, in CI's provider-conformance job.
+own environment through `task kernel-test`, in CI's provider-conformance job.
 """
 
 from __future__ import annotations
@@ -322,7 +322,7 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
 def test_kernel_conformance_runs_the_kits_typed_cases_from_the_manifest_and_the_kernels_inputs_in_its_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The real run builds the environment from the lock, so CI's kernel job runs it: `just kernel-conformance`."""
+    """The real run builds the environment from the lock, so CI's kernel job runs it: `task kernel-conformance`."""
     built: list[tuple[str, bool]] = []
     ran: list[tuple[list[str], dict[str, str]]] = []
 

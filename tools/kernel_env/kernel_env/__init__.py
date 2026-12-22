@@ -6,6 +6,6 @@
 
 ``python -m kernel_env lock [--check]`` writes or checks the locks under ``providers/kernel/locks/`` and
 ``providers/kernel/manifests/locks/``, ``python -m kernel_env env <provider>`` builds a kernel provider's
-environment through spec 010's environment builder, and ``python -m kernel_env test <suite> [-- paths]`` runs a suite in its environment. The justfile's
-``kernel-lock``, ``kernel-env`` and ``kernel-test`` recipes call them; ``providers/kernel/README.md`` says how.
+environment through spec 010's environment builder, and ``python -m kernel_env test <suite> [-- paths]`` runs a suite in its environment. Taskfile.yml's
+``kernel-lock``, ``kernel-env`` and ``kernel-test`` tasks call them; ``providers/kernel/README.md`` says how.
 """

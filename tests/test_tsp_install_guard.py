@@ -50,7 +50,7 @@ INSTALLER_API = re.compile(
 )
 # Policy, not a download: the CLI rejects a bare `tsp`, but a command that says it is a mistake. Only where
 # commands live; in prose and strings the word is just a name.
-COMMAND_FILE = re.compile(r"(?:^|/)(?:justfile|mise\.toml)$|\.(?:sh|just|yml|yaml)$")
+COMMAND_FILE = re.compile(r"(?:^|/)mise\.toml$|\.(?:sh|yml|yaml)$")
 BARE_TSP = re.compile(rf"^\s*(?:[-\w]+\s+)*{TSP}\s*(?:[;&|)]|$)", re.MULTILINE)
 
 
@@ -118,7 +118,7 @@ def write(root: Path, path: str, text: str) -> None:
 
 
 REGRESSIONS = {
-    "quoted tsp after pnpm exec": ("justfile", 'build:\n    pnpm exec "tsp" install\n'),
+    "quoted tsp after pnpm exec": ("Taskfile.yml", 'build:\n    pnpm exec "tsp" install\n'),
     "node on the CLI entry point": (
         "scripts/setup.sh",
         "node node_modules/@typespec/compiler/cmd/tsp.js install\n",
@@ -138,7 +138,7 @@ REGRESSIONS = {
         ".specify/scripts/bash/setup.sh",
         "#!/usr/bin/env bash\ncd contracts && npx tsp init\n",
     ),
-    "continued shell line": ("justfile", "build:\n    pnpm exec tsp \\\n      install\n"),
+    "continued shell line": ("Taskfile.yml", "build:\n    pnpm exec tsp \\\n      install\n"),
     "workflow step": (".github/workflows/ci.yml", "      - run: pnpm --dir contracts exec tsp install\n"),
     "package.json script": ("contracts/package.json", '{"scripts": {"prepare": "tsp"}}\n'),
     "package.json script with an escaped quote": (
@@ -158,10 +158,10 @@ def test_a_file_that_can_run_the_package_download_is_flagged(path: str, text: st
 @pytest.mark.parametrize(
     ("path", "text"),
     [
-        ("justfile", "build:\n    ../node_modules/.bin/tsp compile . --warn-as-error\n"),
-        ("justfile", 'fmt:\n    tsp format --check "**/*.tsp"\n'),
-        ("justfile", "for tool in tsp jsonschema; do\n"),
-        ("justfile", "build:\n    ls contracts/tsp-output\n"),
+        ("Taskfile.yml", "build:\n    ../node_modules/.bin/tsp compile . --warn-as-error\n"),
+        ("Taskfile.yml", 'fmt:\n    tsp format --check "**/*.tsp"\n'),
+        ("Taskfile.yml", "for tool in tsp jsonschema; do\n"),
+        ("Taskfile.yml", "build:\n    ls contracts/tsp-output\n"),
         ("tools/emit.py", 'raise Error(f"{tsp} not found: run `pnpm install`")\n'),
         ("tools/emit.py", 'command = [str(tsp), "compile", ".", "--output-dir", "out"]\n'),
         ("contracts/scripts/declarations.mjs", 'import { compile } from "@typespec/compiler";\n'),
@@ -190,7 +190,7 @@ def test_a_binary_file_is_skipped(tmp_path: Path) -> None:
 def test_the_checkout_has_files_to_scan() -> None:
     tracked = set(tracked_files())
     assert {
-        "justfile",
+        "Taskfile.yml",
         "mise.toml",
         "contracts/package.json",
         "contracts/scripts/declarations.mjs",

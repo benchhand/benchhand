@@ -66,7 +66,7 @@ def run(repo_root: Path, reference_dir: Path | None, write: bool) -> str:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(rendered, encoding="utf-8")
     elif not output.is_file() or output.read_text(encoding="utf-8") != rendered:
-        raise MapError([f"{OUTPUT_FILE} is out of date; run `just reference-map --write`"])
+        raise MapError([f"{OUTPUT_FILE} is out of date; run `task reference-map -- --write`"])
     counts = status_counts(reference)
     by_status = ", ".join(f"{counts[status]} {status}" for status in sorted(counts))
     commit = "its commit verified" if verified else "its commit not verified (no .git or stamp)"

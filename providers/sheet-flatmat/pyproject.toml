@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The sheet-flatmat provider: its own uv project, outside the root workspace, so flatmat's OCP stays out of every
-# other environment. `just provider-sheet-flatmat` runs its tests.
+# other environment. `task provider-sheet-flatmat` runs its tests.
 [project]
 name = "benchhand-sheet-flatmat"
 version = "1.0.0"

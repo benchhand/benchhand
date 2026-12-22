@@ -7,7 +7,7 @@
 These run in the workspace environment, which holds no kernel. The provider names its kernel from the installed
 distribution's metadata and never imports it to do so, so each test gives the provider's interpreter a folder on
 ``PYTHONPATH`` that holds only that distribution's metadata: the provider then reads a kernel and version as it does
-in its real environment, where ``just kernel-conformance`` runs the same smoke cases.
+in its real environment, where ``task kernel-conformance`` runs the same smoke cases.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ TYPED_CASES = {
 def test_each_kernels_inputs_hold_the_typed_cases_of_both_build_stages_export_and_every_inspect_operation(
     kernel: str, tmp_path: Path
 ) -> None:
-    """The kit's ``call`` case puts them in the kernel's environment: ``just kernel-conformance`` (FR-007, SC-001)."""
+    """The kit's ``call`` case puts them in the kernel's environment: ``task kernel-conformance`` (FR-007, SC-001)."""
     from benchhand_kernel.provider import HOOKS, checked_input
 
     kit = Kit(

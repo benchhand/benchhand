@@ -74,7 +74,7 @@ HOMOGENEOUS_VALIDATOR = "cel.validator.homogeneous_literals"
 
 _LIMIT_ACTION = (
     "Declare fewer variables in the scope in contracts/cel/scopes.yaml until its manifest fits, then run "
-    "`just contracts`."
+    "`task contracts`."
 )
 
 

@@ -29,17 +29,17 @@ permissions:
 
 jobs:
   supply-chain:
-    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@c0ab315ba374e21946ec9eeff203a073beb53b7f # v3.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/supply-chain.yml@25d8aec6dc9fdab0413ba24679f1ca0122bd7589 # v3.3.0
     permissions:
       contents: read
     with:
       # No workflow here uploads SARIF to code scanning, so no artifact is kept for it.
       sarif: false
-      # Any unwaived advisory fails, as `just audit` did: osv-scanner and dependency-review count every severity,
+      # Any unwaived advisory fails, as `task audit` did: osv-scanner and dependency-review count every severity,
       # unscored included.
       severity: low
       # zizmor reports here but does not fail the audit: ci.yml's hooks already fail on its medium findings
-      # (`just lint-workflows`), and its low findings are style.
+      # (`task lint-workflows`), and its low findings are style.
       report-only: zizmor
       # Not audited, as before the shared audit: the research spikes under research/, which ship nothing; the docs
       # site's build tools under site/; and the provider and kernel lock projects, whose path dependencies on the
@@ -51,7 +51,7 @@ jobs:
         providers/sheet-flatmat/*
 
   # Stays local until the shared verdict can fail on every advisory: the shared audit's `low` floor is CVSS 0.1, so
-  # an advisory scored 0.0 passes there. `just audit` fails on any unwaived osv-scanner finding in uv.lock and both
+  # an advisory scored 0.0 passes there. `task audit` fails on any unwaived osv-scanner finding in uv.lock and both
   # pnpm lockfiles, as before the shared audit.
   audit:
     runs-on: ubuntu-latest
@@ -62,9 +62,10 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
-          just-version: 1.59.0
+          version: 3.55.0
+          repo-token: ${{ github.token }}
       - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
           MISE_LOCKED: "1" # mise.lock holds each tool's checksum; the install fails without a match
@@ -72,4 +73,4 @@ jobs:
           version: 2026.12.7
           install_args: osv-scanner
           cache: false
-      - run: just audit
+      - run: task audit

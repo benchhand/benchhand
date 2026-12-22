@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""The kernel environment's smoke test (spec 016, FR-006, FR-063): `just kernel-test cadquery|build123d` runs it
+"""The kernel environment's smoke test (spec 016, FR-006, FR-063): `task kernel-test -- cadquery|build123d` runs it
 in the provider's environment, built from its lock. It imports the suite's kernel and benchhand_kernel from the
 installed wheel, on CPython 3.12 and the suite's OCP, and the other kernel is absent."""
 
@@ -22,7 +22,7 @@ OCP = {"cadquery": ("cadquery-ocp", "7.9."), "build123d": ("cadquery-ocp-novtk",
 OTHER = {"cadquery": "build123d", "build123d": "cadquery"}
 
 if SUITE not in OCP:
-    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 
 
 def test_the_environment_imports_its_kernel_and_benchhand_kernel_on_cpython_3_12() -> None:

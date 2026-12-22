@@ -6,7 +6,7 @@
 on a real kernel.
 
 The ported cases use a stand-in shape and need no kernel, so they run in the workspace environment too. The kernel
-cases run under ``just kernel-test cadquery|build123d -- packages/benchhand-sdk/tests/test_fillets.py``. They show
+cases run under ``task kernel-test -- cadquery|build123d packages/benchhand-sdk/tests/test_fillets.py``. They show
 that the kernel's own refusal, a different exception in each kernel, is the one the rule retries.
 """
 
@@ -170,7 +170,7 @@ def _volume(shape: Any) -> float:
 
 kernel = pytest.mark.skipif(
     SUITE not in ("cadquery", "build123d"),
-    reason="needs a kernel: run it with just kernel-test cadquery|build123d",
+    reason="needs a kernel: run it with task kernel-test -- cadquery|build123d",
 )
 
 

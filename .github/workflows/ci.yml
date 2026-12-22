@@ -86,7 +86,7 @@ jobs:
   # commit the plan turns the heavy tier off; a failed or skipped read leaves it on.
   since:
     if: ${{ github.event_name == 'schedule' }}
-    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@c0ab315ba374e21946ec9eeff203a073beb53b7f # v3.2.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/nightly-since.yml@25d8aec6dc9fdab0413ba24679f1ca0122bd7589 # v3.3.0
     permissions:
       contents: read
       actions: read
@@ -123,7 +123,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
           persist-credentials: false
       - id: tier
-        uses: sjors-agentic/ci-workflows/actions/plan@c0ab315ba374e21946ec9eeff203a073beb53b7f # v3.2.0
+        uses: sjors-agentic/ci-workflows/actions/plan@25d8aec6dc9fdab0413ba24679f1ca0122bd7589 # v3.3.0
         with:
           lanes: '{"lanes": {"heavy": {"tier": "heavy", "class": "hosted"}}}'
           contracts: none
@@ -189,7 +189,7 @@ jobs:
   # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `shards`, `wheels`,
   # `fuzz` and the control jobs, make a run of 14 to 16 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
   # pytest-split deals the tests out by the
-  # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
+  # durations committed in tests/.test_durations (`task test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in
   # parallel. On a heavy-tier run it collects coverage and uploads the data for the `check` job to merge. The tests
   # check the committed function map, inventory, issue register, catalogue and specs; with BENCHHAND_REFERENCE_DIR
@@ -269,11 +269,11 @@ jobs:
           SPLITS: ${{ matrix.splits }}
         run: |
           if [ "$HEAVY" = true ]; then
-            just test-shard "$GROUP" "$SPLITS"
+            task test-shard -- "$GROUP" "$SPLITS"
           elif [ "$MODE" = pr ]; then
-            just test-shard-pr "$GROUP" "$SPLITS"
+            task test-shard-pr -- "$GROUP" "$SPLITS"
           else
-            just test-shard-no-cov "$GROUP" "$SPLITS"
+            task test-shard-no-cov -- "$GROUP" "$SPLITS"
           fi
       - name: Coverage data of this shard
         if: needs.changes.outputs.heavy == 'true'
@@ -395,7 +395,7 @@ jobs:
       - name: The shards collect the same tests as the full run
         env:
           SPLITS: ${{ needs.changes.outputs.splits }}
-        run: just test-shards-complete "$SPLITS"
+        run: task test-shards-complete -- "$SPLITS"
 
   wheels:
     needs: changes
@@ -413,12 +413,12 @@ jobs:
       - name: CPython 3.11, which the FreeCAD wheel test needs
         run: uv python install 3.11
       - name: Built wheels run outside the checkout
-        run: just test-wheel
+        run: task test-wheel
 
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
   # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat, and the
   # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006), then the kit's typed call cases against
-  # both kernel providers (`just kernel-conformance`, spec 016 T039). The pull request jobs stay
+  # both kernel providers (`task kernel-conformance`, spec 016 T039). The pull request jobs stay
   # kernel-free (docs/testing.md). Hosted, and in the heavy tier only: an unlabelled pull request and a merge group skip it.
   # It starts beside `lint` and the shards, not after them.
   provider-conformance:
@@ -433,33 +433,33 @@ jobs:
       - uses: ./.github/actions/setup-ci
       - run: uv sync --all-packages --locked
       - name: The conformance kit against every built-in provider and the reference provider
-        run: just provider-conformance
+        run: task provider-conformance
       - name: The sheet-flatmat provider's tests, in its own uv project
-        run: just provider-sheet-flatmat
+        run: task provider-sheet-flatmat
       # The `gate_run` tests (a whole project through the gate tools, 1.5 to 2 s each) stay off the pull request and the
       # merge group: `addopts` leaves them out, so the heavy tier runs them here, in the nightly run and in every
       # release candidate's run.
       - name: A whole project through the gate tools (the gate_run tests)
-        run: just test-gate-run
+        run: task test-gate-run
       - name: CPython 3.12, which the kernel environments' locks name
         run: uv python install 3.12
       - name: The kernel locks match their uv.lock files and the manifests (providers/kernel/README.md)
-        run: just kernel-lock --check
+        run: task kernel-lock -- --check
       - name: The kernel suites, each in its environment built from its lock
         run: |
-          just kernel-test cadquery
-          just kernel-test build123d
-          just kernel-test standalone
+          task kernel-test -- cadquery
+          task kernel-test -- build123d
+          task kernel-test -- standalone
       - name: The conformance kit's initialize, coverage and call cases against each kernel provider (spec 016, SC-001)
         run: |
-          just kernel-conformance cadquery
-          just kernel-conformance build123d
+          task kernel-conformance -- cadquery
+          task kernel-conformance -- build123d
 
-  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
-  # request runs the corpus replay alone (`just test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
+  # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `task test-fuzz`). A pull
+  # request runs the corpus replay alone (`task test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run
   # 4.5 minutes on one serial runner, and they test the release eval's harness and some product behaviour (a damaged
   # record is refused); a merge group runs them before anything lands, and so does the nightly. A merge group runs
-  # every fuzz test except those marked `fuzz_generation` (`just test-fuzz-matrix`). A heavy-tier run runs them all.
+  # every fuzz test except those marked `fuzz_generation` (`task test-fuzz-matrix`). A heavy-tier run runs them all.
   # Go builds the compile tool, which F5's valid seed (a fixed case) needs to reach `rules.compile`'s intended result.
   # Stays local: the fuzz recipes are repository-specific.
   fuzz:
@@ -483,11 +483,11 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           if [ "$HEAVY" = true ]; then
-            just test-fuzz
+            task test-fuzz
           elif [ "$EVENT" = pull_request ]; then
-            just test-fuzz-replay
+            task test-fuzz-replay
           else
-            just test-fuzz-matrix
+            task test-fuzz-matrix
           fi
 
   # The checks that need no test run, one step each, so a failure names its check: REUSE, the pins, the prose of a
@@ -528,14 +528,14 @@ jobs:
       - name: Contract tools pinned in contracts/package.json
         run: pnpm install --frozen-lockfile
         working-directory: contracts
-      # `just reuse` (uvx), not fsfe/reuse-action: a Docker action needs Docker, which the self-hosted pool lacks.
+      # `task reuse` (uvx), not fsfe/reuse-action: a Docker action needs Docker, which the self-hosted pool lacks.
       - name: REUSE compliance
         if: matrix.part == 'hooks'
-        run: just reuse
+        run: task reuse
       # Each pinned download's sha256 against its bytes (tools/pins, bead bhn-5sk5). Renovate bumps a download's URL
-      # but can't recompute its hash, so a bump PR fails here until `just pins-refresh` rewrites it. A pull request
+      # but can't recompute its hash, so a bump PR fails here until `task pins-refresh` rewrites it. A pull request
       # checks the pins that differ from its base; the other runs check all of them, so an upstream that changed a
-      # file under its URL shows up. It needs the network, so `just check` leaves it out.
+      # file under its URL shows up. It needs the network, so `task check` leaves it out.
       - name: Pinned downloads against their sha256
         if: matrix.part == 'contracts'
         env:
@@ -544,9 +544,9 @@ jobs:
         run: |
           if [ "$EVENT" = pull_request ]; then
             git fetch -q origin "$BASE_REF"
-            just pins-check FETCH_HEAD
+            task pins-check -- FETCH_HEAD
           else
-            just pins-check
+            task pins-check
           fi
       # Only a pull request has a base to diff against, so the other runs skip the prose gate.
       - name: Prose gate on changed Markdown
@@ -564,51 +564,51 @@ jobs:
           fi
       - name: TypeScript types, the generated contract types included
         if: matrix.part == 'contracts'
-        run: just typecheck-ui
+        run: task typecheck-ui
       # On a clean checkout the drift half of contracts-check (a fresh generation compared with the tree) is
-      # what `just contracts-drift` checks, so CI runs it once.
+      # what `task contracts-drift` checks, so CI runs it once.
       - name: Contract format, schema lint, drift and breaking changes (ADR-0017)
         if: matrix.part == 'contracts'
-        run: just contracts-check
+        run: task contracts-check
       # The CEL compile tool, tools/celcheck/ (spec 002): its Go tests, its build, the cross-check of both checkers,
       # the cel-spec gate, and the compile and stale-bundle checks of the shipped rule lists. Its lint is a hook.
       - name: The compile tool's Go tests
         if: matrix.part == 'cel'
-        run: just test-go
+        run: task test-go
       - name: The compile tool builds
         if: matrix.part == 'cel'
-        run: just cel-tool
+        run: task cel-tool
       - name: Both checkers of record agree on every standalone expression of the flow
         if: matrix.part == 'cel'
-        run: just cel-crosscheck
+        run: task cel-crosscheck
       - name: The CEL specification's simple tests on both engines, against the baselines
         if: matrix.part == 'cel'
-        run: just cel-spec
+        run: task cel-spec
       - name: Each shipped rule list compiles to its committed bundle, byte for byte
         if: matrix.part == 'cel'
-        run: just cel-bundles-recompile
+        run: task cel-bundles-recompile
       - name: Each shipped rule list's bundle is current
         if: matrix.part == 'cel'
-        run: just cel-bundles-check
+        run: task cel-bundles-check
       # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead
       # code. The tests the pre-push hook runs belong to the `test-shard` job, and the contract errors the pre-commit hook
       # checks to `contracts-check` above.
       - name: Every hook on every file
         if: matrix.part == 'hooks'
-        run: just hooks
+        run: task hooks
       # The full history scan runs nightly, in secrets.yml. This range scan stays here rather than in the shared
-      # secrets-scan.yml: `just secrets-range` also scans what a merge's resolution added.
+      # secrets-scan.yml: `task secrets-range` also scans what a merge's resolution added.
       - name: Secrets in the commits of this pull request or merge group
         if: matrix.part == 'hooks' && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: just secrets-range "$BASE_SHA"
+        run: task secrets-range -- "$BASE_SHA"
       # Online, so it can fail on a change outside this repository: the nightly and on-demand runs only.
       - name: Action pins match their version comments, and zizmor's online audits
         if: matrix.part == 'hooks' && github.event_name != 'pull_request' && github.event_name != 'merge_group'
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: just lint-workflows-online
+        run: task lint-workflows-online
 
   # The context the `main` ruleset requires, and the gate of the run: the last step is the shared ci-gate
   # (ci-workflows v3.0.0, actions/ci-gate), so the context keeps the name `check` and the run needs no aggregator job
@@ -658,7 +658,7 @@ jobs:
       # After the coverage report, so a failed gate still leaves the report in the summary; a failed report fails the job too.
       - name: The shared ci-gate
         if: ${{ !cancelled() }}
-        uses: sjors-agentic/ci-workflows/actions/ci-gate@c0ab315ba374e21946ec9eeff203a073beb53b7f # v3.2.0
+        uses: sjors-agentic/ci-workflows/actions/ci-gate@25d8aec6dc9fdab0413ba24679f1ca0122bd7589 # v3.3.0
         with:
           needs: ${{ toJSON(needs) }}
           plan: ${{ needs.changes.outputs.plan }}

@@ -2,7 +2,7 @@
 __pycache__/
 *.pyc
 .pytest_cache/
-# pytest-cov's data and report (`just test-coverage`)
+# pytest-cov's data and report (`task test-coverage`)
 .coverage
 .coverage.*
 coverage.xml
@@ -19,10 +19,10 @@ contracts/tsp-output/
 # pi installs project packages here (.pi/settings.json)
 .pi/npm/
 
-# Local private-token patterns that `just issues` refuses in the issue register; never committed
+# Local private-token patterns that `task issues` refuses in the issue register; never committed
 tools/issues/private-patterns.txt
 
-# The owner's recorded sign-offs of release candidates, which `just release-gate` reads; kept out of the tree, so
+# The owner's recorded sign-offs of release candidates, which `task release-gate` reads; kept out of the tree, so
 # recording a sign-off never changes the tree a stable tag must share with its candidate
 tools/release/release-evidence.toml
 

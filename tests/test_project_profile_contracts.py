@@ -78,7 +78,7 @@ needs_ajv = pytest.mark.skipif(
     reason="needs node and `pnpm install` in ui/",
 )
 
-# A bundled schema compiled by Ajv as `just contracts` compiles the published ones (ui/shared/scripts/
+# A bundled schema compiled by Ajv as `task contracts` compiles the published ones (ui/shared/scripts/
 # gen-contracts.mjs): strict, with each x- keyword an annotation and formats unchecked.
 AJV_BUNDLE = """\
 const { default: loaded } = await import(cases.ajv);

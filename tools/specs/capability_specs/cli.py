@@ -44,7 +44,7 @@ def run(repo_root: Path, write: bool) -> str:
     if write:
         output.write_text(rendered, encoding="utf-8")
     elif not output.is_file() or output.read_text(encoding="utf-8") != rendered:
-        raise SpecError([f"{PAGE_FILE} is out of date; run `just specs --write`"])
+        raise SpecError([f"{PAGE_FILE} is out of date; run `task specs -- --write`"])
     sizes = Counter(block["size"] for spec in specs for block in spec.blocks)
     return (
         f"specs: {len(specs)} specs, {sum(sizes.values())} blocks ({sizes['S']} S, {sizes['M']} M, {sizes['L']} L); "

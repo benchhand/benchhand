@@ -6,7 +6,7 @@
 # which zizmor and Dependabot read; those lines exceed 80 columns.
 # yamllint disable rule:line-length
 #
-# A tag push checks that the committed contracts are what `just contracts` generates and that the
+# A tag push checks that the committed contracts are what `task contracts` generates and that the
 # docs site builds from the tagged commit; it deploys nothing. A published release does the same,
 # checks the provenance rule of a stable tag (release-provenance.yml: a passed candidate
 # rc/vX.Y.Z-rc.N has the same tree, docs/release/candidates.md), then
@@ -50,7 +50,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0 # the version-bump gate (`just contracts-drift`) reads the base branch and the release tags
+          fetch-depth: 0 # the version-bump gate (`task contracts-drift`) reads the base branch and the release tags
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
@@ -62,9 +62,10 @@ jobs:
         with:
           node-version-file: site/package.json
           package-manager-cache: false
-      - uses: extractions/setup-just@53165ef7e734c5c07cb06b3c8e7b647c5aa16db3 # v4.0.0
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
-          just-version: 1.59.0
+          version: 3.55.0
+          repo-token: ${{ github.token }}
       - name: D2, buf and Go as pinned in mise.toml
         uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
         env:
@@ -83,7 +84,7 @@ jobs:
       # Regenerates the schemas, models, types, fixtures and docs/contract/generated, and fails
       # when any of them differs from the tagged commit.
       - name: Contracts match the tagged commit
-        run: just contracts-drift
+        run: task contracts-drift
       - run: pnpm install --frozen-lockfile
         working-directory: site
       # The sync regenerates the Python API and CLI pages and the copies of

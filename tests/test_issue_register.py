@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import taskfile_support
 import yaml
 from issue_register import cli
 from issue_register.cli import REPO_ROOT, run_check, run_sync
@@ -650,9 +651,8 @@ def test_a_snapshot_that_fails_the_checks_is_never_written(
     assert (where[0] / REGISTER_FILE).read_text(encoding="utf-8") == before
 
 
-def test_the_register_and_its_page_are_where_the_justfile_expects() -> None:
-    justfile = (REPO_ROOT / "justfile").read_text(encoding="utf-8")
-    assert "issue_register check" in justfile
-    assert "issue_register sync" in justfile
+def test_the_register_and_its_page_are_where_the_taskfile_expects() -> None:
+    assert "issue_register check" in taskfile_support.commands("issues")[0]
+    assert "issue_register sync" in taskfile_support.commands("issues-sync")[0]
     assert (REPO_ROOT / REGISTER_FILE).is_file()
     assert (REPO_ROOT / OUTPUT_FILE).is_file()

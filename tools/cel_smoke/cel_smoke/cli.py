@@ -4,7 +4,7 @@
 
 """``python -m cel_smoke <dir>``: run the CEL rules smoke in a fresh folder and print what it found.
 
-The compile tool is the one ``BENCHHAND_CELCHECK`` selects; ``just cel-smoke <dir>`` builds it first."""
+The compile tool is the one ``BENCHHAND_CELCHECK`` selects; ``task cel-smoke -- <dir>`` builds it first."""
 
 from __future__ import annotations
 

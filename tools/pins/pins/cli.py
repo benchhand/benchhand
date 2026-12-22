@@ -20,7 +20,7 @@ from pathlib import Path
 from .download import sha256_of_url
 from .entries import Pin, PinsError, find_pin_files, read_pins, rewrite
 
-REFRESH_HINT = "Run `just pins-refresh` to rewrite the stale hashes, then commit the result."
+REFRESH_HINT = "Run `task pins-refresh` to rewrite the stale hashes, then commit the result."
 
 Digester = Callable[[str], str]
 

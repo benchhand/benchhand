@@ -29,7 +29,7 @@ const schemasSource = "packages/benchhand-contracts/src/benchhand_contracts/sche
 
 // Source directory (repo-relative) → destination directory (under src/content/docs).
 // Each source's README.md becomes the destination's index page. A `generated` source is written by
-// `just contracts`, so its pages have no edit link.
+// `task contracts`, so its pages have no edit link.
 const MARKDOWN_SOURCES = [
   { from: "docs/contract", to: "reference/contracts", recursive: false },
   { from: "docs/contract/generated", to: "reference/contracts", recursive: true, generated: true },

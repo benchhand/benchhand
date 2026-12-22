@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # The standalone environment of FR-050 and SC-009: CPython 3.12, build123d on OCP 8.0 and benchhand-sdk, and no
-# benchhand provider code. `just kernel-test standalone` builds it from ../standalone.test.txt, with benchhand-sdk
+# benchhand provider code. `task kernel-test -- standalone` builds it from ../standalone.test.txt, with benchhand-sdk
 # added as a wheel built from this checkout until list item 42 publishes it (spec A-11).
 [project]
 name = "kernel-standalone-lock"

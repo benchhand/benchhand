@@ -107,8 +107,8 @@ def folder_packages(project: Path) -> dict[str, Path]:
 def _header(suite: Suite, test: bool) -> str:
     what = f"the test lock of the {suite.name} suite" if test else f"the lock of {suite.manifest}"
     return (
-        f"# {what[0].upper()}{what[1:]}, exported by `just kernel-lock` from locks/{suite.name}/uv.lock for CPython 3.12.\n"
-        "# The workspace packages are left out: `just kernel-env` adds each as a wheel built from the checkout.\n"
+        f"# {what[0].upper()}{what[1:]}, exported by `task kernel-lock` from locks/{suite.name}/uv.lock for CPython 3.12.\n"
+        "# The workspace packages are left out: `task kernel-env` adds each as a wheel built from the checkout.\n"
     )
 
 
@@ -244,7 +244,7 @@ def drift(root: Path = KERNEL_ROOT, *, locked: bool = True) -> list[str]:
                 _run(["lock", "--check", "--project", str(suite.project(root))], LOCK_TIMEOUT_S)
             except LockError:
                 problems.append(
-                    f"locks/{suite.name}/uv.lock doesn't match its pyproject.toml: run just kernel-lock"
+                    f"locks/{suite.name}/uv.lock doesn't match its pyproject.toml: run task kernel-lock"
                 )
         problems += _file_drift(suite.test_lock(root), export(suite, root, test=True))
         lock = suite.lock(root)

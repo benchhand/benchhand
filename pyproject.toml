@@ -26,7 +26,7 @@ dev = [
   "pytest-cov==7.1.0",
   "pytest-xdist==3.8.0",
   "pytest-split==0.11.0",
-  "import-linter==2.18",               # `just import-lint`: the import contracts in [tool.importlinter]
+  "import-linter==2.18",               # `task import-lint`: the import contracts in [tool.importlinter]
   # hypothesis-jsonschema 0.23.2 calls hypothesis.internal.conjecture.utils.many, which 6.172.0 removed.
   "hypothesis==6.171.0",
   "hypothesis-jsonschema==0.23.2",
@@ -116,7 +116,7 @@ pythonpath = [
 # `@pytest.mark.timeout(N)`, at least twice the recorded time.
 tmp_path_retention_policy = "failed"
 timeout = 120
-# The fuzz targets run serially, on their own: `just test-fuzz`. So do the benchmarks: `just bench`. The freecad_compat
+# The fuzz targets run serially, on their own: `task test-fuzz`. So do the benchmarks: `task bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
 # through a gate tool) run only on their own: `pytest -m gate_run`.
 addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run'"
@@ -128,9 +128,9 @@ markers = [
   "rc4: the acceptance of release candidate 4 (docs/release/candidates.md); the release gate runs `pytest -m rc4`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
-  "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `just test-fuzz-matrix` leaves it out",
+  "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `task test-fuzz-matrix` leaves it out",
   "heavy: listed in tests/heavy-tests.txt, run by the merge queue, the nightly run and release candidates; a pull request leaves it out",
-  "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `just bench`, never in the suite",
+  "bench: a wall-time budget (the plan's performance goals); run serially on a quiet machine with `task bench`, never in the suite",
   "not_on_pr: a CodSpeed benchmark that a pull request run leaves out (`-m \"not not_on_pr\"` in codspeed.yml); a push to main, nightly and release candidates run it",
   "gate_run: a review-gate run of a whole project through a gate tool; slow, outside the PR tier; `pytest -m gate_run`",
   "agent: an agent-driven eval task (spec 017); never in CI",
@@ -295,7 +295,7 @@ tools = ["tools/", "*/benchhand-next/benchhand-next/tools/", "*/benchhand/benchh
 [tool.coverage.report]
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
 
-# The import contracts (`just import-lint`, part of `just check`; tests/test_import_contracts.py forces a bad import
+# The import contracts (`task import-lint`, part of `task check`; tests/test_import_contracts.py forces a bad import
 # for each). Spec 010 FR-040: the core reaches no kernel, FreeCAD or provider code. Spec 011 FR-022: the edge reaches a
 # tool body only through benchhand_core.middleware, so the contract ignores the imports that leave the gate.
 # A contract follows explicit import edges only; tests/test_call_path_imports.py adds what it can't see (package

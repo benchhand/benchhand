@@ -79,7 +79,7 @@ export function contractsIndexPage(schemasSource) {
     "  order: 0",
     "---",
     "",
-    `The contracts define every record, job, finding and provider-protocol shape once, in TypeSpec under [\`contracts/\`](${repoUrl}/tree/main/contracts) (ADR-0017). \`just contracts\` generates the JSON Schemas, the Python models, the TypeScript types and these pages from them.`,
+    `The contracts define every record, job, finding and provider-protocol shape once, in TypeSpec under [\`contracts/\`](${repoUrl}/tree/main/contracts) (ADR-0017). \`task contracts\` generates the JSON Schemas, the Python models, the TypeScript types and these pages from them.`,
     "",
     "Each row links the contract's field reference, its page in the [domain model](/reference/contracts/domain-model/), and the JSON Schema that this site serves. [JSON Schemas](/reference/contracts/schemas/) lists every schema with its `$id`, and [versioning](/reference/contracts/versioning/) says when a version changes.",
     "",

@@ -16,7 +16,7 @@ in the result's ``output`` and in an ``echo.json`` artifact. The arguments pick 
   calls served one after another can never pass as overlapping ones.
 
 The runtime does the rest: framing, the lifecycle, cancellation, progress and the writes under ``outDir``.
-``benchhand-provider.toml`` beside this file is the manifest. ``just provider-conformance`` checks it with the
+``benchhand-provider.toml`` beside this file is the manifest. ``task provider-conformance`` checks it with the
 conformance kit, with ``conformance-inputs.json`` as the kit's inputs. The kit starts the provider in a scratch
 folder, so a command line of your own names this file by its absolute path.
 """

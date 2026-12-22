@@ -12,7 +12,7 @@ exclude = [
   ".beads/**",
   # The approved design plan, kept verbatim as reviewed.
   "docs/design-plan.md",
-  # Reference pages generated from contracts/ (`just contracts`).
+  # Reference pages generated from contracts/ (`task contracts`).
   "docs/contract/generated/**",
   # Pages generated from YAML by the tools/ generators (each says "Do not edit").
   "docs/architecture/capabilities.md",

@@ -4,6 +4,6 @@ repo = "benchhand/benchhand"
 image = "ghcr.io/benchhand/benchhand"
 
 # The prototype commit (benchhand/benchhand-legacy main, archived at the swap) whose behaviour this repo follows.
-# Advance it after porting the changes that `just reference-changes` lists.
+# Advance it after porting the changes that `task reference-changes` lists.
 reference_repo = "benchhand/benchhand-legacy"
 reference_commit = "412b5d9ae2faa420f909c1f50cc98a696651539f"

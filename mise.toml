@@ -13,9 +13,11 @@ buf = "1.75.0"
 # The CEL compile tool, tools/celcheck/ (ADR-0020), is a Go module; the generator formats the Go contract types with
 # this Go's gofmt and refuses any other (tools/gen/contracts_gen/go_types.py, GO_VERSION).
 go = "1.27.5"
-# The Go lint of `just lint`: gofmt, go vet and gocyclo at 10 (tools/celcheck/.golangci.yml).
+# The Go lint of `task lint`: gofmt, go vet and gocyclo at 10 (tools/celcheck/.golangci.yml).
 golangci-lint = "2.16.0"
-# Git hooks (.pre-commit-config.yaml); `just hooks-install` installs them.
+# The task runner: Taskfile.yml holds the developer tasks that the hooks and CI call.
+task = "3.55.0"
+# Git hooks (.pre-commit-config.yaml); `task hooks-install` installs them.
 prek = "0.6.1"
 # Spelling (_typos.toml), TOML formatting (.taplo.toml) and secrets (.gitleaks.toml) in the hooks.
 typos = "1.53.0"

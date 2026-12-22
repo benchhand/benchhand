@@ -9,7 +9,7 @@ through bore, a counterbore, a split channel and a seam-split bore, lead-ins and
 end and a corner radius, a boss that is no hole) built on raw OCCT shapes, each with its exact expected holes, as its
 ``tests/fixtures/<kernel>/hole_case.py`` builds them. A bore whose rim is no full circle perpendicular to its axis is
 refused.
-They need OCP, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
+They need OCP, so they run in a kernel environment: ``task kernel-test -- cadquery|build123d
 packages/benchhand-sdk/tests/test_holes.py``. The workspace environment, which holds no kernel, skips this module.
 
 The base is a block of 40 x 30 x 20 mm with a corner at the origin.
@@ -28,7 +28,7 @@ import pytest
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in ("cadquery", "build123d"):
-    pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
+    pytest.skip("needs a kernel: run it with task kernel-test -- cadquery|build123d", allow_module_level=True)
 
 from benchhand_sdk import HoleError, _occ, holes  # noqa: E402
 from OCP.BRepAdaptor import BRepAdaptor_Curve  # noqa: E402

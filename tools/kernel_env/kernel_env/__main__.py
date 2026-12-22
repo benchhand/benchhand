@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: MPL-2.0
 
-"""``python -m kernel_env lock|env|test|conformance``: the justfile's ``kernel-lock``, ``kernel-env``, ``kernel-test``
+"""``python -m kernel_env lock|env|test|conformance``: Taskfile.yml's ``kernel-lock``, ``kernel-env``, ``kernel-test``
 and ``kernel-conformance``."""
 
 from __future__ import annotations

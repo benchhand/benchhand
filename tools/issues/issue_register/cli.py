@@ -106,7 +106,7 @@ def run_check(repo_root: Path, write: bool) -> str:
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text(rendered, encoding="utf-8")
     elif not output.is_file() or output.read_text(encoding="utf-8") != rendered:
-        raise RegisterError([f"{OUTPUT_FILE} is out of date; run `just issues --write`"])
+        raise RegisterError([f"{OUTPUT_FILE} is out of date; run `task issues -- --write`"])
     beads = len(register.bead_references())
     return (
         f"issues: {len(register.issues)} issues, {len(register.design_rules)} design rules, "

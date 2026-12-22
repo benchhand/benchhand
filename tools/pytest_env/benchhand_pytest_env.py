@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """A pytest plugin (`-p benchhand_pytest_env` in the pytest addopts) for the settings every test run shares, whether
-it starts from `just` or from a bare `pytest`. It is no `conftest.py`: one at the repository root makes ruff and
+it starts from `task` or from a bare `pytest`. It is no `conftest.py`: one at the repository root makes ruff and
 pyright resolve the tests' `from conftest import ...` to it."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ os.environ.setdefault(
 
 
 # The tests that carry the `heavy` marker, one entry per line in tests/heavy-tests.txt: a test file, a test function
-# (every parametrised case of it) or a class or full node id. A pull request leaves them out (`just test-shard-pr`);
+# (every parametrised case of it) or a class or full node id. A pull request leaves them out (`task test-shard-pr`);
 # the merge queue, the nightly run and a release candidate run them. The list is data, not a decorator, so moving a
 # test between tiers touches no test file. Each entry carries a reason after `#`.
 HEAVY_LIST = Path(__file__).resolve().parents[2] / "tests" / "heavy-tests.txt"

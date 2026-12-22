@@ -4,7 +4,7 @@
 version: 3
 rules:
   # The aquasecurity organization has an IP allow list, so GitHub's API refuses CI's token (403) for its
-  # repositories. tools/ci/verify-git-pins.sh checks these pins over git instead (`just lint-workflows-online`).
+  # repositories. tools/ci/verify-git-pins.sh checks these pins over git instead (`task lint-workflows-online`).
   - ignore: true
     conditions:
       - expr: |

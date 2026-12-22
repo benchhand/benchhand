@@ -9,7 +9,7 @@ that the generic contract accepts, such as a cut whose tool misses the body or a
 solid. A wrong control fails its guard with a finding that names the broken condition, a correct one passes it, and
 every one passes unguarded.
 
-They need OCP, so they run in a kernel environment: ``just kernel-test cadquery|build123d --
+They need OCP, so they run in a kernel environment: ``task kernel-test -- cadquery|build123d
 packages/benchhand-sdk/tests/test_guards.py``. The workspace environment, which holds no kernel, skips this module.
 
 Boxes: BODY is 10 mm cubed (1000 mm³) at the origin.
@@ -28,7 +28,7 @@ import pytest
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in ("cadquery", "build123d"):
-    pytest.skip("needs a kernel: run it with just kernel-test cadquery|build123d", allow_module_level=True)
+    pytest.skip("needs a kernel: run it with task kernel-test -- cadquery|build123d", allow_module_level=True)
 
 from benchhand_sdk import _occ  # noqa: E402
 from benchhand_sdk.guards import Guard  # noqa: E402

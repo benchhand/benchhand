@@ -13,7 +13,7 @@
 #
 # Read-only on purpose: `contents: read`, no secrets, no environment, and no cache writes. The tracker and
 # sign-off items need the bead database and the owner's evidence file, so the maintainer runs them before a
-# tag (`just release-gate <tag>`), and this job passes `--commands-only`.
+# tag (`task release-gate -- <tag>`), and this job passes `--commands-only`.
 name: release-gate
 
 on:
@@ -60,13 +60,14 @@ jobs:
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6.8.0
         with:
           enable-cache: false
-      - uses: extractions/setup-just@f8a3cce218d9f83db3a2ecd90e41ac3de6cdfd9b # v3.1.0
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
-          just-version: 1.59.0
+          version: 3.55.0
+          repo-token: ${{ github.token }}
       - run: uv sync --all-packages --locked
       # A release call passes its tag; the pull request run has none, so the gate checks every configured
       # candidate and lists a phase summary that is still to be written instead of failing on it.
       - name: Run the release gate (command items)
         env:
           GATE_TAG: ${{ inputs.tag }}
-        run: just release-gate-ci "${GATE_TAG}"
+        run: task release-gate-ci -- "${GATE_TAG}"

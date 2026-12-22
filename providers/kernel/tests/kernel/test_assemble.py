@@ -29,7 +29,7 @@ from provider_driver import Result, provider
 
 SUITE = os.environ.get("BENCHHAND_KERNEL_SUITE", "")
 if SUITE not in adapters.KERNELS:
-    pytest.fail("run this suite through `just kernel-test cadquery|build123d`", pytrace=False)
+    pytest.fail("run this suite through `task kernel-test -- cadquery|build123d`", pytrace=False)
 quiet.install()  # the parts these tests write in this process print no OCCT banner
 OTHER = next(kernel for kernel in adapters.KERNELS if kernel != SUITE)
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "mixed-kernel-ap242"

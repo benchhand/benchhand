@@ -31,7 +31,7 @@ from .render import render_markdown
 MAP_FILE = "docs/architecture/reference-map.yaml"
 MARKDOWN_FILE = "docs/architecture/prototype-inventory.md"
 JSON_FILE = "docs/architecture/prototype-inventory.json"
-REGENERATE = "run `just inventory --write` with BENCHHAND_REFERENCE_DIR set"
+REGENERATE = "run `task inventory -- --write` with BENCHHAND_REFERENCE_DIR set"
 
 
 def main(argv: list[str] | None = None) -> int:

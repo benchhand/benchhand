@@ -4,7 +4,7 @@
 
 """pytest plugin: append each instance the tests validate to the JSON lines file ``$EQUIV_LOG``.
 
-``just contracts-equivalence`` runs the package tests with it, so that the replay judges real instances
+``task contracts-equivalence`` runs the package tests with it, so that the replay judges real instances
 against the hand-written and the published schemas. An instance with a NaN or Infinity is left out: the
 validator refuses it before any schema sees it.
 """
