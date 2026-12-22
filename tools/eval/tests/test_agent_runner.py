@@ -169,11 +169,15 @@ def test_a_server_traceback_after_a_host_that_didn_t_wait_for_its_relay_still_fa
 
 
 @pytest.mark.parametrize(
-    ("act", "breach"),
-    [("fill_at_exit", "scratch_total"), ("flash_fill_at_exit", "scratch_total"), ("hog_at_exit", "memory")],
+    ("act", "breach", "status"),
+    [
+        ("fill_at_exit", "scratch_total", RunStatus.incomplete),
+        ("flash_fill_at_exit", "scratch_total", RunStatus.incomplete),
+        ("hog_at_exit", "memory", RunStatus.failed),
+    ],
 )
-def test_a_server_that_passes_a_bound_after_the_host_exited_and_then_exits_cleanly_leaves_the_run_incomplete(
-    tmp_path: Path, act: str, breach: str
+def test_a_server_that_passes_a_bound_after_the_host_exited_and_then_exits_cleanly_never_passes_the_run(
+    tmp_path: Path, act: str, breach: str, status: RunStatus
 ) -> None:
     task = task_from_data({**GATE_TASK, "replies": []}, "A06")
     setup = dataclasses.replace(
@@ -189,7 +193,9 @@ def test_a_server_that_passes_a_bound_after_the_host_exited_and_then_exits_clean
     assert [entry["reason"] for entry in log if entry["kind"] == "end"] == ["breach"]
     o1 = next(result for result in judgement.checks if result.check.value == "O1")
     assert (o1.outcome, o1.detail) == (Outcome.incomplete, f"the host stopped at its {breach} bound")
-    assert judgement.status is RunStatus.incomplete
+    o2 = next(result for result in judgement.checks if result.check.value == "O2")
+    assert (o2.outcome is Outcome.failed) is (breach == "memory")
+    assert judgement.status is status
     assert (setup.lane.stopped is not None) is (breach == "scratch_total")
 
 

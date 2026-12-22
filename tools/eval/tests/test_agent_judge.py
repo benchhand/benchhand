@@ -267,6 +267,26 @@ def test_an_unmonitored_host_invocation_leaves_o2_incomplete_short_of_a_failure_
     assert _check(slow, RunCheck.O2) == (Outcome.failed, over, "P1")
 
 
+@pytest.mark.parametrize("monitored", [True, False])
+def test_a_host_invocation_that_passed_the_memory_cap_fails_o2_watched_throughout_or_not(
+    tmp_path: Path, monitored: bool
+) -> None:
+    log = [
+        {**item, "breach": "memory", "monitored": monitored} if item["kind"] == "host_end" else item
+        for item in read_log(FIXTURES / "a06-approved.jsonl")
+    ]
+    evidence = RunEvidence(log, _project(tmp_path, APPROVED), start={})
+
+    judgement = judge_run(load_task(TASKS_FOLDER / "A06.yaml"), evidence)
+
+    assert _check(judgement, RunCheck.O2) == (
+        Outcome.failed,
+        "a host invocation's summed memory passed its cap",
+        "P1",
+    )
+    assert judgement.status is RunStatus.failed
+
+
 def test_a_zero_exit_with_a_traceback_fails_o1(tmp_path: Path) -> None:
     judgement = _judge("A03", "o1-traceback.jsonl", _project(tmp_path))
 
