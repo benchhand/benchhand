@@ -521,7 +521,7 @@ jobs:
       - uses: ./.github/actions/setup-ci
         with:
           node: "true"
-          mise-tools: d2 buf go vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint
+          mise-tools: d2 buf go vale prek typos taplo gitleaks actionlint zizmor pinact golangci-lint osv-scanner
       - run: uv sync --all-packages --locked
       - run: pnpm install --frozen-lockfile
         working-directory: ui
@@ -590,6 +590,15 @@ jobs:
       - name: Each shipped rule list's bundle is current
         if: matrix.part == 'cel'
         run: task cel-bundles-check
+      # The local dependency audit, folded in from security.yml's own job to save a runner slot (bead bhn-2dwcw). The shared
+      # audit passes an advisory scored CVSS 0.0; `task audit` fails on any unwaived finding in uv.lock and both pnpm
+      # lockfiles. It runs where security.yml's audit ran (a pull request, the nightly run, on demand), not in a merge
+      # group or a release candidate's call. osv.dev can report a new advisory against a dependency that did not change,
+      # so on a pull request it reports without failing `check` (docs/tooling.md); the nightly and on-demand runs fail.
+      - name: Known vulnerabilities in the locked dependencies
+        if: matrix.part == 'cel' && contains(fromJSON('["pull_request","schedule","workflow_dispatch"]'), github.event_name)
+        continue-on-error: ${{ github.event_name == 'pull_request' }}
+        run: task audit
       # The git hooks (.pre-commit-config.yaml) on every file: lint, spelling, TOML, workflows, pyright and dead
       # code. The tests the pre-push hook runs belong to the `test-shard` job, and the contract errors the pre-commit hook
       # checks to `contracts-check` above.

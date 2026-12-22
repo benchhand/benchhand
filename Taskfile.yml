@@ -422,7 +422,8 @@ tasks:
         silent: true
 
   # Known vulnerabilities in the locked dependencies. Queries osv.dev, so it fails on a new advisory against a
-  # dependency that did not change: CI runs it nightly (security.yml). It audits the three product and workspace
+  # dependency that did not change: CI runs it in ci.yml's `lint` job (a report on a pull
+  # request, a failure nightly). It audits the three product and workspace
   # lockfiles only, not the tools pinned in mise.toml or the reuse install.
   audit:
     desc: Known vulnerabilities in the locked dependencies (queries osv.dev).
