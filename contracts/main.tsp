@@ -73,6 +73,7 @@ import "./model/diff.tsp";
 import "./model/export.tsp";
 import "./model/inspect.tsp";
 import "./policy/contribution.tsp";
+import "./process/check-result.tsp";
 import "./process/fdm.tsp";
 import "./project/assembly.tsp";
 import "./project/decision.tsp";

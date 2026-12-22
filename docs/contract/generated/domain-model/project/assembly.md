@@ -60,17 +60,17 @@ One placed instance of a part (pn) or of a subassembly (sub), never both. Its in
 
 ### `ProjectJoint`
 
-A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel
+A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `type` | `ProjectJointType = revolute\|prismatic\|fixed` | yes |  |
 | `parent` | `string` | yes | The instance path of the parent side |
 | `child` | `string` | yes | The instance path of the child side |
-| `axis` | `ProjectVec3` | no | The axis direction, in the parent's frame |
-| `origin` | `ProjectVec3` | no | The axis origin, in the parent's frame |
-| `nominal` | `number` | no | The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one |
-| `range` | `number[2]` | no | The travel, [min, max] |
+| `axis` | `ProjectVec3` | yes | The axis direction, in the parent's frame |
+| `origin` | `ProjectVec3` | yes | The axis origin, in the parent's frame |
+| `nominal` | `number` | yes | The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one |
+| `range` | `number[2]` | yes | The travel, [min, max] |
 
 ### `ProjectKitLine`
 

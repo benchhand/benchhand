@@ -61,7 +61,7 @@ model FlowFileMilestone {
   checks: FlowCheckId[];
 }
 
-/** One stage of the flow */
+/** One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5) */
 model FlowFileStage {
   id: FlowName;
 
@@ -69,10 +69,10 @@ model FlowFileStage {
   title: string;
 
   /** The guides flow.guide serves at this stage, by audience, each a path in the flow's guides */
-  guides?: Record<string>;
+  guides: Record<string>;
 
   /** The files the stage produces */
-  outputs?: string[];
+  outputs: string[];
 }
 
 /** A move from one stage to another. Its conditions only warn: flow.advance moves whatever they say */

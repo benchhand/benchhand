@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any, Dict
 from pydantic import ConfigDict, Field, RootModel, StringConstraints
 from benchhand_contracts.base import ContractModel
 from ..process import fdm_schema
@@ -11,12 +11,18 @@ from ..process import fdm_schema
 
 class ProjectMaterial(ContractModel):
     """
-    One material. A sub-table for a process that has no plugin is kept as it is (design-v8.3 §6)
+    One material. Every other key is a [<id>.<process>] sub-table, a table: one for a process that has no plugin is kept as it is, and a scalar is refused (design-v8.3 §§2, 6)
     """
 
     model_config = ConfigDict(
+        extra="allow",
         populate_by_name=True,
     )
+    __annotations__ = {
+        "__pydantic_extra__": Dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]*$")], dict[str, Any]
+        ],
+    }
     name: Annotated[str, Field(min_length=1)]
     density_g_cm3: Annotated[float, Field(gt=0.0)]
     """

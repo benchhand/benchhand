@@ -115,7 +115,7 @@ export interface ProjectRotation {
   deg: number;
 }
 /**
- * A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel
+ * A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
  */
 export interface ProjectJoint {
   type: ProjectJointType;
@@ -127,19 +127,19 @@ export interface ProjectJoint {
    * The instance path of the child side
    */
   child: string;
-  axis?: ProjectVec32;
-  origin?: ProjectVec33;
+  axis: ProjectVec32;
+  origin: ProjectVec33;
   /**
    * The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one
    */
-  nominal?: number;
+  nominal: number;
   /**
    * The travel, [min, max]
    *
    * @minItems 2
    * @maxItems 2
    */
-  range?: [number, number];
+  range: [number, number];
 }
 /**
  * An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead

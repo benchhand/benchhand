@@ -23,7 +23,7 @@ namespace Project.Materials;
 @extension("propertyNames", Project.Shared.ProjectMaterialId)
 model MaterialsFile is Record<ProjectMaterial>;
 
-/** One material. A sub-table for a process that has no plugin is kept as it is (design-v8.3 §6) */
+/** One material. Every other key is a [<id>.<process>] sub-table, a table: one for a process that has no plugin is kept as it is, and a scalar is refused (design-v8.3 §§2, 6) */
 @extension("propertyNames", #{ pattern: "^[a-z][a-z0-9_]*$" })
 @extension(
   "x-keyword-order",
@@ -38,7 +38,7 @@ model ProjectMaterial {
   density_g_cm3: float64;
 
   fdm?: Process.Fdm.FdmMaterial;
-  ...Record<unknown>;
+  ...Record<Record<unknown>>;
 }
 
 @@example(

@@ -62,7 +62,7 @@ class PartHints(ContractModel):
 
 class PartFile(ContractModel):
     """
-    Provisional: one part.toml. model and step are exclusive. The object is closed (design-v8.3 §2)
+    Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
     """
 
     model_config = ConfigDict(
@@ -78,7 +78,7 @@ class PartFile(ContractModel):
     """
     process: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_]*$")] = None
     """
-    The process plugin id, for a made part
+    The process plugin id: required for a made part and refused for any other. An id with no plugin is kept, and its process checks are unknown (design-v8.3 §§2, 6)
     """
     kernel: Annotated[str | None, Field(pattern="^[a-z][a-z0-9_-]*$")] = None
     """

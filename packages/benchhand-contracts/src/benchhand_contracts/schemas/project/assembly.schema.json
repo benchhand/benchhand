@@ -147,13 +147,17 @@
       }
     },
     "ProjectJoint": {
-      "description": "A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel",
+      "description": "A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "type",
         "parent",
-        "child"
+        "child",
+        "axis",
+        "origin",
+        "nominal",
+        "range"
       ],
       "properties": {
         "type": {

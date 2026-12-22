@@ -81,7 +81,7 @@ model ProjectOccurrence {
   role?: ProjectRole;
 }
 
-/** A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel */
+/** A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel */
 model ProjectJoint {
   type: ProjectJointType;
 
@@ -94,18 +94,18 @@ model ProjectJoint {
   child: string;
 
   /** The axis direction, in the parent's frame */
-  axis?: Project.Shared.ProjectVec3;
+  axis: Project.Shared.ProjectVec3;
 
   /** The axis origin, in the parent's frame */
-  origin?: Project.Shared.ProjectVec3;
+  origin: Project.Shared.ProjectVec3;
 
   /** The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one */
-  nominal?: float64;
+  nominal: float64;
 
   /** The travel, [min, max] */
   @minItems(2)
   @maxItems(2)
-  range?: float64[];
+  range: float64[];
 }
 
 /** An unplaced item that ships, such as a spare; a placed kit item is an occurrence instead */

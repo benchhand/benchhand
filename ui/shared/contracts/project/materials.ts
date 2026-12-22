@@ -36,7 +36,7 @@ export interface MaterialsFile {
   [k: string]: ProjectMaterial;
 }
 /**
- * One material. A sub-table for a process that has no plugin is kept as it is (design-v8.3 §6)
+ * One material. Every other key is a [<id>.<process>] sub-table, a table: one for a process that has no plugin is kept as it is, and a scalar is refused (design-v8.3 §§2, 6)
  */
 export interface ProjectMaterial {
   name: string;
@@ -45,7 +45,14 @@ export interface ProjectMaterial {
    */
   density_g_cm3: number;
   fdm?: FdmMaterial;
-  [k: string]: unknown;
+  [k: string]:
+    | {
+        [k: string]: unknown;
+      }
+    | string
+    | number
+    | FdmMaterial
+    | undefined;
 }
 /**
  * A material's [<id>.fdm] sub-table in materials.toml: the nozzle and bed ranges, the enclosure it needs, and an optional chamber range (design-v8.3 §6)

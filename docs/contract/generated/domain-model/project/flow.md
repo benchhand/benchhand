@@ -48,14 +48,14 @@ A milestone's checks
 
 ### `FlowFileStage`
 
-One stage of the flow
+One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `id` | `FlowName` | yes |  |
 | `title` | `string` | yes |  |
-| `guides` | `string by key` | no | The guides flow.guide serves at this stage, by audience, each a path in the flow's guides |
-| `outputs` | `string[]` | no | The files the stage produces |
+| `guides` | `string by key` | yes | The guides flow.guide serves at this stage, by audience, each a path in the flow's guides |
+| `outputs` | `string[]` | yes | The files the stage produces |
 
 ### `FlowFileTransition`
 

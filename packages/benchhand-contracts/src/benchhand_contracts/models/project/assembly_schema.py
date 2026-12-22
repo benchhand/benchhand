@@ -123,7 +123,7 @@ class ProjectOccurrence2(ContractModel):
 
 class ProjectJoint(ContractModel):
     """
-    A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel
+    A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
     """
 
     model_config = ConfigDict(
@@ -139,19 +139,19 @@ class ProjectJoint(ContractModel):
     """
     The instance path of the child side
     """
-    axis: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
     """
     The axis direction, in the parent's frame
     """
-    origin: Annotated[list[float] | None, Field(max_length=3, min_length=3)] = None
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
     """
     The axis origin, in the parent's frame
     """
-    nominal: float | None = None
+    nominal: float
     """
     The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one
     """
-    range: Annotated[list[float] | None, Field(max_length=2, min_length=2)] = None
+    range: Annotated[list[float], Field(max_length=2, min_length=2)]
     """
     The travel, [min, max]
     """

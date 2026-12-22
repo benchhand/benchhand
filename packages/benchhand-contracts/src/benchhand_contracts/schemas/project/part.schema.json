@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/project/part.schema.json",
   "title": "PartFile",
-  "description": "Provisional: one part.toml. model and step are exclusive. The object is closed (design-v8.3 §2)",
+  "description": "Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)",
   "x-status": "provisional",
   "x-version": "0.1.0",
   "type": "object",
@@ -24,7 +24,7 @@
       "$ref": "shared.schema.json#/$defs/ProjectMaterialId"
     },
     "process": {
-      "description": "The process plugin id, for a made part",
+      "description": "The process plugin id: required for a made part and refused for any other. An id with no plugin is kept, and its process checks are unknown (design-v8.3 §§2, 6)",
       "$ref": "shared.schema.json#/$defs/ProjectProcessId"
     },
     "kernel": {
@@ -98,6 +98,25 @@
       "model",
       "step"
     ]
+  },
+  "if": {
+    "properties": {
+      "supply": {
+        "const": "make"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "process"
+    ]
+  },
+  "else": {
+    "not": {
+      "required": [
+        "process"
+      ]
+    }
   },
   "examples": [
     {

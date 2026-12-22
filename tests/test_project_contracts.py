@@ -19,6 +19,7 @@ import pytest
 from benchhand_contracts import Finding, violations
 from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.config.machine_library_schema import MachineLibrary
+from benchhand_contracts.models.process.check_result_schema import CheckResult
 from benchhand_contracts.models.process.fdm_schema import FdmHints
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 from benchhand_contracts.models.project.decision_schema import DecisionFile
@@ -28,7 +29,8 @@ from benchhand_contracts.models.project.machines_schema import ProjectMachines
 from benchhand_contracts.models.project.materials_schema import MaterialsFile
 from benchhand_contracts.models.project.part_schema import PartFile, PartParameterRange
 from benchhand_contracts.models.project.requirements_schema import RequirementsFile
-from benchhand_core.project.toml import SAVE_INVALID, parse_toml
+from benchhand_core.config.lines import parse_error_position
+from benchhand_core.project.toml import parse_toml
 from pydantic import BaseModel, ValidationError
 
 FIXTURES = Path(__file__).parent / "fixtures" / "project"
@@ -102,8 +104,39 @@ def test_v4_s_process_table_is_a_named_parse_finding() -> None:
     finding = parse_toml("parts/LMP-0004/part.toml", (FIXTURES / "part-process-table.toml").read_text())
 
     assert isinstance(finding, Finding)
-    assert (finding.code, finding.path, finding.line) == (SAVE_INVALID, "parts/LMP-0004/part.toml", 7)
-    assert finding.column is not None
+    assert (finding.code, finding.path, finding.line, finding.column) == (
+        "save.invalid",
+        "parts/LMP-0004/part.toml",
+        7,
+        13,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["mass = " + "9" * 5000 + "\n", "[" + ".".join(["a"] * 5000) + "]\n"],
+    ids=["integer-too-long", "nested-too-deep"],
+)
+def test_a_refusal_whose_error_has_no_position_names_only_the_file(text: str) -> None:
+    """An overlong integer (a plain ValueError) and nesting past the recursion limit say where nothing is, so the
+    finding has no line or column rather than a guessed one."""
+    finding = parse_toml("parts/LMP-0004/part.toml", text)
+
+    assert isinstance(finding, Finding)
+    assert (finding.code, finding.path, finding.line, finding.column) == (
+        "save.invalid",
+        "parts/LMP-0004/part.toml",
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "error", [ValueError("Exceeds the limit"), RecursionError()], ids=["value", "recursion"]
+)
+def test_an_error_that_is_not_a_toml_decode_error_has_no_position(error: ValueError | RecursionError) -> None:
+    """The no-position branch alone, whichever input makes tomllib raise such an error."""
+    assert parse_error_position(error, "mass = 1\n") == (None, None)
 
 
 def test_a_valid_file_parses_to_its_document() -> None:
@@ -130,7 +163,7 @@ def test_a_part_that_breaks_its_contract_is_refused_at_the_field(
 ) -> None:
     part = _fixture("part-fdm.toml") | change
 
-    assert [violation.pointer for violation in violations(PART_ID, part)][:1] == [pointer]
+    assert pointer in [violation.pointer for violation in violations(PART_ID, part)]
 
 
 @pytest.mark.parametrize("infill", [0, 100])
@@ -176,3 +209,156 @@ def test_a_requirement_limit_needs_a_bound() -> None:
     requirements["REQ-007"]["limit"] = {"unit": "g"}
 
     assert violations(CONTRACTS + "project/requirements.schema.json", requirements) != []
+
+
+def _refusals(contract: str, document: object) -> list[tuple[str, str, str | None]]:
+    """Each violation as (pointer, failing keyword, missing property)."""
+    return [
+        (violation.pointer, violation.schema_path.rpartition("/")[2], violation.missing)
+        for violation in violations(f"{CONTRACTS}{contract}.schema.json", document)
+    ]
+
+
+def _without(document: dict[str, Any], key: str) -> dict[str, Any]:
+    return {name: value for name, value in document.items() if name != key}
+
+
+@pytest.mark.parametrize(
+    ("supply", "process", "refusals"),
+    [
+        ("make", "fdm", []),
+        ("make", "cnc", []),
+        ("make", None, [("", "required", "process")]),
+        ("buy", None, []),
+        ("existing", None, []),
+        ("buy", "fdm", [("", "not", None)]),
+        ("existing", "fdm", [("", "not", None)]),
+    ],
+)
+def test_a_made_part_names_its_process_and_no_other_part_does(
+    supply: str, process: str | None, refusals: list[tuple[str, str, str | None]]
+) -> None:
+    """design-v8.3 §2: process is the plugin id of a made part. An id with no plugin is kept (§6)."""
+    part = _without(_fixture("part-fdm.toml"), "process") | {"supply": supply}
+    if process is not None:
+        part["process"] = process
+
+    assert _refusals("project/part", part) == refusals
+
+
+JOINT = {
+    "type": "revolute",
+    "parent": "arm_sub/arm",
+    "child": "arm_sub/head",
+    "axis": [0, 1, 0],
+    "origin": [160, 0, 40],
+    "nominal": 30,
+    "range": [-45, 90],
+}
+
+
+def test_a_joint_with_its_geometry_and_travel_is_accepted() -> None:
+    joints = {"joint": {"elbow": JOINT}}
+
+    assert violations(CONTRACTS + "project/assembly.schema.json", joints) == []
+    assert AssemblyFile.model_validate(joints).joint is not None
+
+
+@pytest.mark.parametrize("field", ["axis", "origin", "nominal", "range"])
+def test_a_joint_without_its_axis_origin_pose_or_travel_is_refused(field: str) -> None:
+    joints = {"joint": {"elbow": _without(JOINT, field)}}
+
+    assert _refusals("project/assembly", joints) == [("/joint/elbow", "required", field)]
+    with pytest.raises(ValidationError, match=field):
+        AssemblyFile.model_validate(joints)
+
+
+@pytest.mark.parametrize("field", ["guides", "outputs"])
+def test_a_stage_without_its_guides_or_outputs_is_refused(field: str) -> None:
+    flow = _fixture("flow-graph.toml")
+    flow["stages"][0] = _without(flow["stages"][0], field)
+
+    assert _refusals("project/flow", flow) == [("/stages/0", "required", field)]
+
+
+def test_a_stage_with_no_guide_or_output_says_so_with_empty_ones() -> None:
+    flow = _fixture("flow-graph.toml")
+    flow["stages"][0] |= {"guides": {}, "outputs": []}
+
+    assert violations(CONTRACTS + "project/flow.schema.json", flow) == []
+    stage = FlowFile.model_validate(flow).stages
+    assert stage is not None and (stage[0].guides, stage[0].outputs) == ({}, [])
+
+
+def test_a_material_keeps_a_process_table_without_a_plugin_and_refuses_a_scalar() -> None:
+    """design-v8.3 §§2, 6: every process key of a material is a [<id>.<process>] sub-table."""
+    materials = _fixture("materials.toml")
+    material = next(iter(materials))
+    kept = {material: materials[material] | {"cnc": {"feed_mm_min": 800}}}
+    scalar = {material: materials[material] | {"cnc": True}}
+
+    assert violations(CONTRACTS + "project/materials.schema.json", kept) == []
+    assert MaterialsFile.model_validate(kept).root[material].model_extra == {"cnc": {"feed_mm_min": 800}}
+    assert _refusals("project/materials", scalar) == [(f"/{material}/cnc", "type", None)]
+
+
+@pytest.mark.parametrize(
+    ("chamber", "refusals"),
+    [
+        ({"chamber_max_c": 65, "heated_chamber": True}, []),
+        ({"heated_chamber": False}, []),
+        ({"chamber_max_c": 65, "heated_chamber": False}, [("/h2d/heated_chamber", "const", None)]),
+        ({"chamber_max_c": 65}, [("/h2d", "required", "heated_chamber")]),
+    ],
+)
+def test_a_complete_machine_s_chamber_maximum_needs_a_heated_chamber(
+    chamber: dict[str, Any], refusals: list[tuple[str, str, str | None]]
+) -> None:
+    """design-v4 §7 Validation, carried by design-v8.3 §7: chamber_max_c needs heated_chamber."""
+    library = _fixture("machines-h2d.toml")
+    library["h2d"] |= chamber
+
+    assert _refusals("config/machine-library", library) == refusals
+
+
+def test_an_override_s_chamber_maximum_is_checked_alone() -> None:
+    """The library entry it merges over may hold heated_chamber, so the merged machine is what the rule reads."""
+    assert violations(CONTRACTS + "project/machines.schema.json", {"h2d": {"chamber_max_c": 65}}) == []
+
+
+RESULT = {
+    "milestone": "build",
+    "check": "fdm.min_feature",
+    "subject": "LMP-0004",
+    "status": "unknown",
+    "basis": "generic",
+    "reason": "wall.sampled",
+    "measured": {"quantity": "mass", "value": 58.2, "unit": "g"},
+    "message": "no sampled wall is thinner than one nozzle",
+    "report": {"sampled_min_mm": 1.9, "samples": 4096},
+}
+
+
+def test_a_check_result_holds_design_v8_3_s_fields() -> None:
+    assert violations(CONTRACTS + "process/check-result.schema.json", RESULT) == []
+    result = CheckResult.model_validate(RESULT)
+    assert (result.status.value, result.basis is not None and result.basis.value) == ("unknown", "generic")
+
+
+@pytest.mark.parametrize(
+    ("change", "refusals"),
+    [
+        ({"status": "not_applicable", "reason": None}, [("", "required", "reason")]),
+        ({"status": "skipped"}, [("/status", "enum", None)]),
+        ({"milestone": "draft"}, [("/milestone", "enum", None)]),
+        ({"basis": "vendor"}, [("/basis", "enum", None)]),
+        ({"message": None}, [("", "required", "message")]),
+        ({"verdict": "ok"}, [("", "additionalProperties", None)]),
+    ],
+)
+def test_a_check_result_outside_design_v8_3_s_shape_is_refused(
+    change: dict[str, Any], refusals: list[tuple[str, str, str | None]]
+) -> None:
+    result = {key: value for key, value in (RESULT | change).items() if value is not None}
+
+    assert _refusals("process/check-result", result) == refusals

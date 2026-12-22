@@ -28,8 +28,8 @@ direction: right
     shape: sql_table
     "id": "FlowName" { constraint: "req" }
     "title": "string" { constraint: "req" }
-    "guides": "string by key"
-    "outputs": "string[]"
+    "guides": "string by key" { constraint: "req" }
+    "outputs": "string[]" { constraint: "req" }
   }
   "project_flow__FlowFileTransition": {
     class: owned

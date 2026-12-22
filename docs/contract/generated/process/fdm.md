@@ -84,7 +84,7 @@ No other properties are allowed.
 
 ### `FdmMachine`
 
-A complete FDM machine, benchhand.machine.fdm/1: a library entry, or a project entry whose id the library lacks. process, build_volume_mm, nozzle_mm and hotend_max_c are required, and every other field stays omitted until it is known; a check that needs an omitted field records unknown or uses a stated generic basis. Unknown fields are refused (design-v8.3 §7)
+A complete FDM machine, benchhand.machine.fdm/1: a library entry, or a project entry whose id the library lacks. process, build_volume_mm, nozzle_mm and hotend_max_c are required, and every other field stays omitted until it is known; a check that needs an omitted field records unknown or uses a stated generic basis. chamber_max_c needs heated_chamber = true. Unknown fields are refused (design-v8.3 §7; design-v4 §7 Validation)
 
 Type: object
 
@@ -98,7 +98,7 @@ Type: object
 | `hotend_max_c` | [`FdmCelsius`](#fdmcelsius) | yes | The hotend's highest temperature, in degrees Celsius |
 | `bed_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The bed's highest temperature, in degrees Celsius; omitted while unknown |
 | `heated_chamber` | boolean | no | Whether the chamber is heated |
-| `chamber_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber |
+| `chamber_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The heated chamber's highest temperature, in degrees Celsius; on a complete machine it needs heated_chamber = true |
 | `enclosed` | boolean | no | Whether the machine is enclosed |
 | `vented` | boolean | no | Whether the enclosure has an exhaust |
 | `hotends` | integer | no | How many hotends the machine has `minimum: 1` |
@@ -110,9 +110,31 @@ Type: object
 
 No other properties are allowed.
 
+Condition:
+
+```json
+{
+  "if": {
+    "required": [
+      "chamber_max_c"
+    ]
+  },
+  "then": {
+    "required": [
+      "heated_chamber"
+    ],
+    "properties": {
+      "heated_chamber": {
+        "const": true
+      }
+    }
+  }
+}
+```
+
 ### `FdmMachineOverride`
 
-A project's machines.toml entry over the library entry of the same id: any subset of the machine's fields, merged field by field (design-v8.3 §7). The merged machine must be a complete FdmMachine
+A project's machines.toml entry over the library entry of the same id: any subset of the machine's fields, merged field by field (design-v8.3 §7). Each field is checked alone, so an override may set chamber_max_c without heated_chamber; the merged machine must be a complete FdmMachine
 
 Type: object
 
@@ -126,7 +148,7 @@ Type: object
 | `hotend_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The hotend's highest temperature, in degrees Celsius |
 | `bed_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The bed's highest temperature, in degrees Celsius; omitted while unknown |
 | `heated_chamber` | boolean | no | Whether the chamber is heated |
-| `chamber_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber |
+| `chamber_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The heated chamber's highest temperature, in degrees Celsius; on a complete machine it needs heated_chamber = true |
 | `enclosed` | boolean | no | Whether the machine is enclosed |
 | `vented` | boolean | no | Whether the enclosure has an exhaust |
 | `hotends` | integer | no | How many hotends the machine has `minimum: 1` |
@@ -153,7 +175,7 @@ Type: object
 | `hotend_max_c` | [`FdmCelsius`](#fdmcelsius) | yes | The hotend's highest temperature, in degrees Celsius |
 | `bed_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The bed's highest temperature, in degrees Celsius; omitted while unknown |
 | `heated_chamber` | boolean | no | Whether the chamber is heated |
-| `chamber_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber |
+| `chamber_max_c` | [`FdmCelsius`](#fdmcelsius) | no | The heated chamber's highest temperature, in degrees Celsius; on a complete machine it needs heated_chamber = true |
 | `enclosed` | boolean | no | Whether the machine is enclosed |
 | `vented` | boolean | no | Whether the enclosure has an exhaust |
 | `hotends` | integer | no | How many hotends the machine has `minimum: 1` |

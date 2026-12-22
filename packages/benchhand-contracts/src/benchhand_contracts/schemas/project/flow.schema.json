@@ -120,12 +120,14 @@
       }
     },
     "FlowFileStage": {
-      "description": "One stage of the flow",
+      "description": "One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)",
       "type": "object",
       "additionalProperties": false,
       "required": [
         "id",
-        "title"
+        "title",
+        "guides",
+        "outputs"
       ],
       "properties": {
         "id": {

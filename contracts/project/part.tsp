@@ -17,12 +17,15 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/project/part/")
 namespace Project.Part;
 
-/** Provisional: one part.toml. model and step are exclusive. The object is closed (design-v8.3 §2) */
+/** Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 @extension("not", #{ required: #["model", "step"] })
+@extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
+@extension("then", #{ required: #["process"] })
+@extension("else", #{ not: #{ required: #["process"] } })
 model PartFile {
   @minLength(1)
   title: string;
@@ -32,7 +35,7 @@ model PartFile {
   /** A material id of materials.toml or a built-in of the part's process plugin */
   material?: Project.Shared.ProjectMaterialId;
 
-  /** The process plugin id, for a made part */
+  /** The process plugin id: required for a made part and refused for any other. An id with no plugin is kept, and its process checks are unknown (design-v8.3 §§2, 6) */
   process?: Project.Shared.ProjectProcessId;
 
   /** The kernel that builds it; omitted, [build] kernel */

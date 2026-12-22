@@ -24,10 +24,11 @@ Types of other contracts, drawn as stubs: [`process/fdm`](../process/fdm.md).
 
 ### `ProjectMaterial`
 
-One material. A sub-table for a process that has no plugin is kept as it is (design-v8.3 §6)
+One material. Every other key is a [\<id>.\<process>] sub-table, a table: one for a process that has no plugin is kept as it is, and a scalar is refused (design-v8.3 §§2, 6)
 
 | Field | Type | Required | Description |
 |---|---|---|---|
 | `name` | `string` | yes |  |
 | `density_g_cm3` | `number` | yes | The density in g/cm3 |
 | `fdm` | `FdmMaterial` | no |  |
+| `[key]` | `object` | no |  |

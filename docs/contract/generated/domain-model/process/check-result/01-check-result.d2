@@ -1,0 +1,31 @@
+...@../../classes
+direction: right
+
+"aggregate__process_check_result": {
+  class: aggregate
+  label: "check-result"
+  "process_check_result": {
+    class: document
+    label: "check-result  «document»"
+    shape: sql_table
+    "milestone": "CheckResultMilestone = save|build|release" { constraint: "req" }
+    "check": "string" { constraint: "req" }
+    "subject": "string" { constraint: "req" }
+    "status": "CheckResultStatus = pass|fail|warn|unknown|not_applicable" { constraint: "req" }
+    "basis": "CheckResultBasis = machine|calibrated|generic"
+    "reason": "FindingCode"
+    "measured": "CheckResultMeasured"
+    "message": "string" { constraint: "req" }
+    "report": "object"
+  }
+  "process_check_result__CheckResultMeasured": {
+    class: owned
+    label: "CheckResultMeasured  «type»"
+    shape: sql_table
+    "quantity": "string" { constraint: "req" }
+    "value": "number" { constraint: "req" }
+    "unit": "units" { constraint: "req" }
+  }
+}
+
+"aggregate__process_check_result"."process_check_result"."measured" -> "aggregate__process_check_result"."process_check_result__CheckResultMeasured": "measured [0..1]" { class: composition }

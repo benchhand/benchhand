@@ -22,7 +22,7 @@ class FlowFileMilestone(ContractModel):
 
 class FlowFileStage(ContractModel):
     """
-    One stage of the flow
+    One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
     """
 
     model_config = ConfigDict(
@@ -34,11 +34,11 @@ class FlowFileStage(ContractModel):
     A stage id or rule-list name
     """
     title: Annotated[str, Field(min_length=1)]
-    guides: dict[str, str] | None = None
+    guides: dict[str, str]
     """
     The guides flow.guide serves at this stage, by audience, each a path in the flow's guides
     """
-    outputs: list[str] | None = None
+    outputs: list[str]
     """
     The files the stage produces
     """

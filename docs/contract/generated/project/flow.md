@@ -93,7 +93,7 @@ No other properties are allowed.
 
 ### `FlowFileStage`
 
-One stage of the flow
+One stage of the flow. Each field is required: a stage with no guide holds guides = {}, and one that produces no file outputs = [] (design-v8.3 §§2, 5)
 
 Type: object
 
@@ -101,8 +101,8 @@ Type: object
 |---|---|---|---|
 | `id` | [`FlowName`](#flowname) | yes |  |
 | `title` | string | yes | `minLength: 1` |
-| `guides` | object | no | The guides flow.guide serves at this stage, by audience, each a path in the flow's guides |
-| `outputs` | array of string | no | The files the stage produces |
+| `guides` | object | yes | The guides flow.guide serves at this stage, by audience, each a path in the flow's guides |
+| `outputs` | array of string | yes | The files the stage produces |
 
 No other properties are allowed.
 

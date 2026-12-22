@@ -8,7 +8,7 @@ export interface ProjectMachines {
   [k: string]: FdmMachineOverride;
 }
 /**
- * A project's machines.toml entry over the library entry of the same id: any subset of the machine's fields, merged field by field (design-v8.3 §7). The merged machine must be a complete FdmMachine
+ * A project's machines.toml entry over the library entry of the same id: any subset of the machine's fields, merged field by field (design-v8.3 §7). Each field is checked alone, so an override may set chamber_max_c without heated_chamber; the merged machine must be a complete FdmMachine
  */
 export interface FdmMachineOverride {
   /**
@@ -53,7 +53,7 @@ export interface FdmMachineOverride {
    */
   heated_chamber?: boolean;
   /**
-   * The heated chamber's highest temperature, in degrees Celsius; it needs heated_chamber
+   * The heated chamber's highest temperature, in degrees Celsius; on a complete machine it needs heated_chamber = true
    */
   chamber_max_c?: number;
   /**

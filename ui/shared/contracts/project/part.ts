@@ -40,7 +40,7 @@ export type PartFilePath = string;
 export type PartParameterName = string;
 
 /**
- * Provisional: one part.toml. model and step are exclusive. The object is closed (design-v8.3 §2)
+ * Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
  */
 export interface PartFile {
   title: string;
@@ -50,7 +50,7 @@ export interface PartFile {
    */
   material?: string;
   /**
-   * The process plugin id, for a made part
+   * The process plugin id: required for a made part and refused for any other. An id with no plugin is kept, and its process checks are unknown (design-v8.3 §§2, 6)
    */
   process?: string;
   /**

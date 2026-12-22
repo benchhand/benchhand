@@ -27,7 +27,9 @@ SAVE_INVALID = "save.invalid"
 def parse_toml(path: str, text: str) -> dict[str, Any] | Finding:
     """The document ``text`` holds, or a ``save.invalid`` finding at the parse error's line and column.
 
-    ``path`` is the file's path relative to the project folder, as the finding names it."""
+    ``path`` is the file's path relative to the project folder, as the finding names it. Two refusals have no
+    position, so their finding names only the file: an integer too long to convert, a plain ``ValueError``, and
+    nesting past the interpreter's recursion limit, a ``RecursionError``. Neither error says where it is."""
     try:
         return tomllib.loads(text)
     except (
@@ -35,11 +37,9 @@ def parse_toml(path: str, text: str) -> dict[str, Any] | Finding:
         RecursionError,
     ) as error:  # TOMLDecodeError is a ValueError, as is an overlong integer.
         line, column = parse_error_position(error, text)
+        message = f"{path} isn't valid TOML, so it can't be saved as a version"
+        if line is None:
+            return Finding(code=SAVE_INVALID, severity=Severity.error, path=path, message=message)
         return Finding(
-            code=SAVE_INVALID,
-            severity=Severity.error,
-            path=path,
-            line=line,
-            column=column if line is not None else None,
-            message=f"{path} isn't valid TOML, so it can't be saved as a version",
+            code=SAVE_INVALID, severity=Severity.error, path=path, line=line, column=column, message=message
         )

@@ -39,7 +39,7 @@ Example:
 
 ### `ProjectMaterial`
 
-One material. A sub-table for a process that has no plugin is kept as it is (design-v8.3 §6)
+One material. Every other key is a [\<id>.\<process>] sub-table, a table: one for a process that has no plugin is kept as it is, and a scalar is refused (design-v8.3 §§2, 6)
 
 Type: object
 
@@ -48,3 +48,5 @@ Type: object
 | `name` | string | yes | `minLength: 1` |
 | `density_g_cm3` | number | yes | The density in g/cm3 `exclusiveMinimum: 0` |
 | `fdm` | [`FdmMaterial`](../process/fdm.md#fdmmaterial) | no |  |
+
+Other properties: object

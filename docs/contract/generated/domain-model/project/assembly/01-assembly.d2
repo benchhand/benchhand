@@ -39,10 +39,10 @@ direction: right
     "type": "ProjectJointType = revolute|prismatic|fixed" { constraint: "req" }
     "parent": "string" { constraint: "req" }
     "child": "string" { constraint: "req" }
-    "axis": "ProjectVec3"
-    "origin": "ProjectVec3"
-    "nominal": "number"
-    "range": "number[2]"
+    "axis": "ProjectVec3" { constraint: "req" }
+    "origin": "ProjectVec3" { constraint: "req" }
+    "nominal": "number" { constraint: "req" }
+    "range": "number[2]" { constraint: "req" }
   }
   "project_assembly__ProjectKitLine": {
     class: owned

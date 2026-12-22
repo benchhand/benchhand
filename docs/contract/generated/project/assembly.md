@@ -87,7 +87,7 @@ No other properties are allowed.
 
 ### `ProjectJoint`
 
-A joint between two instance paths. nominal is the pose the scene is built in; range is only its travel
+A joint between two instance paths. Every field is required (design-v8.3 §2): nominal is the pose the scene is built in, and range is only its travel
 
 Type: object
 
@@ -96,10 +96,10 @@ Type: object
 | `type` | [`ProjectJointType`](#projectjointtype) | yes |  |
 | `parent` | string | yes | The instance path of the parent side `minLength: 1` |
 | `child` | string | yes | The instance path of the child side `minLength: 1` |
-| `axis` | [`ProjectVec3`](shared.md#projectvec3) | no | The axis direction, in the parent's frame |
-| `origin` | [`ProjectVec3`](shared.md#projectvec3) | no | The axis origin, in the parent's frame |
-| `nominal` | number | no | The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one |
-| `range` | array of number | no | The travel, [min, max] `minItems: 2`, `maxItems: 2` |
+| `axis` | [`ProjectVec3`](shared.md#projectvec3) | yes | The axis direction, in the parent's frame |
+| `origin` | [`ProjectVec3`](shared.md#projectvec3) | yes | The axis origin, in the parent's frame |
+| `nominal` | number | yes | The pose the scene is built in: degrees for a revolute joint, project units for a prismatic one |
+| `range` | array of number | yes | The travel, [min, max] `minItems: 2`, `maxItems: 2` |
 
 No other properties are allowed.
 
