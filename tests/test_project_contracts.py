@@ -362,3 +362,10 @@ def test_a_check_result_outside_design_v8_3_s_shape_is_refused(
     result = {key: value for key, value in (RESULT | change).items() if value is not None}
 
     assert _refusals("process/check-result", result) == refusals
+
+
+@pytest.mark.parametrize("field", ["quantity", "value", "unit"])
+def test_a_measured_value_without_its_quantity_value_or_unit_is_refused(field: str) -> None:
+    result = RESULT | {"measured": _without(RESULT["measured"], field)}
+
+    assert _refusals("process/check-result", result) == [("/measured", "required", field)]
