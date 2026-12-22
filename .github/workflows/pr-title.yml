@@ -27,7 +27,7 @@ concurrency:
 
 jobs:
   pr-title:
-    uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@25d8aec6dc9fdab0413ba24679f1ca0122bd7589 # v3.3.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/pr-title.yml@0f5f5fbb3b1534fb94e4a5f83448cceb44d39c44 # v3.4.0
     permissions: {}
     with:
       # ADR-0027 adds spec and design to the Conventional Commit types.
