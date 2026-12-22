@@ -1,0 +1,126 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""What a kernel tool takes of a hook's reply (spec 016, FR-034, FR-035, FR-053; research R12).
+
+The host checks the reply's ``output`` against the hook's contract itself, since the connection validates only the
+result's envelope. ``Answer`` is the reply as a tool uses it: the validated ``output`` when there is a usable one, and
+the findings the reply gives. A failure of the call, an output that breaks its contract, an output of another
+operation than the one asked, and a ``fail`` coverage with no output naming why are each one ``error`` finding and
+no output: never a result the provider didn't give.
+
+A ``fail`` coverage that carries ``output.invalid`` is the provider's one named refusal (``kernel.query_invalid``,
+or ``kernel.input_missing``, ``kernel.input_unreadable``, ``kernel.input_too_large`` and
+``kernel.geometry_mismatch`` for a file it couldn't use): its code and message are the finding. A coverage of
+``unknown`` with an output is kept, with a warning that carries the reason, so the tool still says what wasn't
+judged."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from benchhand_contracts import Finding
+from benchhand_contracts.models.provider.protocol_schema import KernelExportOutput, KernelInspectOutput
+from pydantic import BaseModel, ValidationError
+
+from benchhand_core.kernel.link import KernelReply
+from benchhand_core.providers.findings import failure_finding
+from benchhand_core.record.finding import Severity
+
+__all__ = ["REPLY_INVALID", "Answer", "answer_export", "answer_inspect", "finding_of"]
+
+REPLY_INVALID = "kernel.reply_invalid"
+COVERAGE_UNKNOWN = "kernel.coverage_unknown"
+EXPORT_FAILED = "kernel.export_failed"
+KERNEL = "kernel"
+_CODE = re.compile(r"^(kernel\.[a-z_]+): (.*)$", re.DOTALL)
+"""A coverage reason that opens with its code, as the kernel provider writes one."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    """The reply of one request as a tool uses it. ``output`` is the validated output model, None when the call
+    gave none that can be used, and ``findings`` hold the error that says so, or a warning that goes with an
+    output. ``refused`` is the provider's one refusal of an inspection, in ``findings`` too."""
+
+    output: BaseModel | None
+    findings: tuple[Finding, ...] = ()
+    refused: bool = False
+
+
+def finding_of(code: str, severity: Severity, subject: str, message: str) -> Finding:
+    return Finding.model_validate(
+        {"code": code, "severity": severity, "subject": subject, "message": message}
+    )
+
+
+def _error(code: str, subject: str, message: str) -> Answer:
+    return Answer(None, (finding_of(code, Severity.error, subject, message),))
+
+
+def _reason_error(reply: KernelReply, subject: str, code: str) -> Answer:
+    """The error of a ``fail`` or ``unknown`` coverage with no output: the code its reason opens with, else the
+    ``code`` given."""
+    reason = reply.outcome.reason or "the provider gave no reason"
+    found = _CODE.match(reason)
+    if found is not None:
+        code, reason = found.group(1), found.group(2)
+    return _error(code, subject, reason)
+
+
+def _output(reply: KernelReply, subject: str, hook_id: str, model: type[BaseModel]) -> Answer | BaseModel:
+    """The validated output of a reply that has one, else the ``Answer`` that ends the call."""
+    outcome = reply.outcome
+    if outcome.failure is not None:
+        return Answer(None, (failure_finding(outcome.failure, reply.provider or None, KERNEL, hook_id),))
+    raw: Any = (outcome.result or {}).get("output")
+    if raw is None:
+        return _reason_error(reply, subject, REPLY_INVALID)
+    try:
+        return model.model_validate(raw)
+    except ValidationError:
+        return _error(REPLY_INVALID, subject, f"the {hook_id} reply's output breaks its contract")
+
+
+def _unknown_warning(reply: KernelReply, subject: str) -> tuple[Finding, ...]:
+    if reply.outcome.coverage == "pass":
+        return ()
+    reason = reply.outcome.reason or "the provider gave no reason"
+    return (finding_of(COVERAGE_UNKNOWN, Severity.warning, subject, reason),)
+
+
+def answer_inspect(reply: KernelReply, subject: str, operation: str) -> Answer:
+    """The answer of a ``kernel/inspect`` reply to the ``operation`` asked."""
+    found = _output(reply, subject, "inspect", KernelInspectOutput)
+    if isinstance(found, Answer):
+        return found
+    root = found.root  # type: ignore[attr-defined]
+    answered = getattr(root.operation, "value", root.operation)
+    if answered != operation:
+        return _error(REPLY_INVALID, subject, f"the reply answers {answered}, not {operation}")
+    invalid = getattr(root, "invalid", None)
+    if invalid is not None:
+        message = Finding.model_validate(
+            {"code": invalid.code, "severity": Severity.error, "subject": subject, "message": invalid.message}
+        )
+        return Answer(None, (message,), refused=True)
+    if reply.outcome.coverage == "fail":
+        return _error(REPLY_INVALID, subject, "the reply fails with no finding that names why")
+    return Answer(root, _unknown_warning(reply, subject))
+
+
+def answer_export(reply: KernelReply, subject: str) -> Answer:
+    """The answer of a ``kernel/export`` reply. A ``fail`` coverage that lists files is kept: each mesh check says
+    which file broke what."""
+    found = _output(reply, subject, "export", KernelExportOutput)
+    if isinstance(found, Answer):
+        return found
+    listed = bool(getattr(found, "files", None))
+    if reply.outcome.coverage != "pass" and not listed:
+        return _reason_error(reply, subject, EXPORT_FAILED)
+    return Answer(
+        found, _unknown_warning(reply, subject) if listed and reply.outcome.coverage == "unknown" else ()
+    )

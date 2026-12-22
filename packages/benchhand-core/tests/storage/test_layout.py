@@ -166,6 +166,7 @@ def test_the_layout_matches_spec_003(tmp_path: Path) -> None:
         "work": ([layout.work("bracket")], [".benchhand/work/bracket"]),
         "exports": ([layout.exports], [".benchhand/exports"]),
         "export": ([layout.export("v3")], [".benchhand/exports/v3"]),
+        "staged_export": ([layout.staged_export("build-01JDQ4")], [".benchhand/exports/build-01JDQ4"]),
         "logs": ([layout.logs], [".benchhand/logs"]),
         "audit_logs": ([layout.audit_logs], [".benchhand/logs/audit"]),
         "job_logs": ([layout.job_logs], [".benchhand/logs/jobs"]),
@@ -299,6 +300,13 @@ def test_exports_sit_beside_sealed_and_never_below_it(tmp_path: Path) -> None:
     layout = ProjectLayout(tmp_path)
     assert layout.export("v3") == tmp_path / ".benchhand" / "exports" / "v3"
     assert not layout.export("v3").is_relative_to(layout.sealed_root)
+
+
+def test_a_staged_build_exports_beside_the_versions_and_never_under_a_label_of_one(tmp_path: Path) -> None:
+    layout = ProjectLayout(tmp_path)
+    assert layout.staged_export("build-01JDQ4") == tmp_path / ".benchhand" / "exports" / "build-01JDQ4"
+    with pytest.raises(ValueError, match="version label"):
+        layout.staged_export("v3")
 
 
 @pytest.mark.parametrize("label", ["v0", "3", "v3.", "..", "v3/x"])
@@ -502,6 +510,7 @@ _DOCUMENTED_MACHINE_PATHS: dict[str, set[str]] = {
     "work": {".benchhand/work/<unit>"},
     "exports": {".benchhand/exports"},
     "export": {".benchhand/exports/<V>"},
+    "staged_export": {".benchhand/exports/<job-id>"},
     "logs": {".benchhand/logs"},
     "audit_logs": {".benchhand/logs/audit"},
     "job_logs": {".benchhand/logs/jobs"},

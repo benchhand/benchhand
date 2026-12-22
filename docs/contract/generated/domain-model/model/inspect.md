@@ -6,7 +6,7 @@ Provisional: the inspect tools' arguments and payloads (spec 016, FR-034 to FR-0
 
 ## Diagrams
 
-18 types in 2 diagrams.
+19 types in 2 diagrams.
 
 ### 1. `inspect`
 
@@ -24,6 +24,7 @@ Relationships in diagram 1:
 | inspect | inheritance (the source is the parent) | InterferencePayload | — |
 | InspectPartsPayload.parts | composition via `strict_boolean` | InspectPartsPayload.parts.strict_boolean | 1 |
 | InspectPartsPayload.parts | composition via `bounds_mm` | InspectBounds | 1 |
+| InspectPartsPayload.parts | composition via `process_checks` | InspectProcessNotApplicable | 0..1 |
 | InspectPartsPayload | composition via `parts` | InspectPartsPayload.parts | 0..5000 |
 | InspectPartsPayload | association via `step` | KernelStepQueryValues (provider/protocol) | 0..1 |
 | inspect | inheritance (the source is the parent) | InspectPartsPayload | — |
@@ -151,6 +152,7 @@ In diagram 1.
 | `strict_boolean` | `object` | yes |  |
 | `faces` | `integer` | yes |  |
 | `bounds_mm` | `InspectBounds` | yes |  |
+| `process_checks` | `InspectProcessNotApplicable` | no | Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's |
 
 ### `InspectPartsPayload.parts.strict_boolean`
 
@@ -171,6 +173,18 @@ Axis-aligned bounds, in mm
 |---|---|---|---|
 | `min` | `number[3]` | yes |  |
 | `max` | `number[3]` | yes |  |
+
+### `InspectProcessNotApplicable`
+
+In diagram 1.
+
+A process with no process checks, and the reason no check applies
+
+| Field | Type | Required | Description |
+|---|---|---|---|
+| `status` | `const not_applicable` | yes |  |
+| `process` | `primary_process` | yes |  |
+| `reason` | `KernelText` | yes |  |
 
 ### `SectionInput`
 

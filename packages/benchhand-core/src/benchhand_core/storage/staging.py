@@ -572,6 +572,13 @@ def _completed(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
     return completed_build_from(layout, job_id, path, raw)
 
 
+def completed_build(layout: ProjectLayout, job_id: str) -> CompletedBuild | None:
+    """The completed build in the folder `job_id`, or None when it has no readable, matching `build.json` inside the
+    project. A `build.json` that resolves outside the project is refused by name: `StagingError`
+    `storage.path_refused`."""
+    return _completed(layout, job_id)
+
+
 def build_digest(layout: ProjectLayout, job_id: str) -> str:
     """The build digest of the completed staged build `job_id`: the RFC 8785 sha256 of its `build.json`. A folder
     with no valid `build.json` of its own job gives `staging.build_incomplete`."""

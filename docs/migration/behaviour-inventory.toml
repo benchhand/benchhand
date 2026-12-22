@@ -222,6 +222,13 @@ bead = "M5.7a"
 reason = "jobs.result serving a kept result stays (M3.7 owns the body); the provenance stamp assertions go in M5.7a"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_kernel_link.py"
+disposition = "port"
+bead = "M5.7b"
+slice = "M5.7b"
+reason = "the kernel tools over the real provider host stay; the module reaches flow.migration_surface through middleware/test_build.py, which M5.7b edits"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_model_tools.py"
 disposition = "port"
 bead = "M5.7b"

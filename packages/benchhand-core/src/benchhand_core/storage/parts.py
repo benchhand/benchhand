@@ -34,6 +34,12 @@ The read refuses with `PartsRefusedError`, which carries the findings, and no pa
 - the manifest read for the payload isn't the one the collision check read for its label (`version.file_changed`),
   so a checkout between the two reads can't give parts the label's claim doesn't cover.
 
+A caller that decides on the work of a call before the read hashes in bulk (spec 011, FR-011) passes
+`before_hashing`: it is called with the payload, each output taken as present but a binary with no file on disk
+under `ignored` (from its metadata), and the size on disk of the files the
+verification will hash, before any of them is hashed. It refuses the read by raising `PartsRefusedError`, which
+carries the files read before it. `hashed_bytes` is that size.
+
 `files_read` maps each project-relative file the read took in to its sha256 (FR-051): the manifest, each file the
 verification hashed, and each claim file and version manifest the collision check read. A refusal carries the files
 read before it as its own `files_read`, so a refused call is stamped with the files that established the refusal.
@@ -42,6 +48,8 @@ read before it as its own `files_read`, so a refused call is stamped with the fi
 from __future__ import annotations
 
 import hashlib
+import os
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from benchhand_contracts import Finding
@@ -90,6 +98,7 @@ class VersionParts:
 
     payload: VersionPartsPayload
     files_read: dict[str, str]
+    hashed_bytes: int = 0  # the size on disk of the files the verification hashed, as they stood before it
 
 
 @dataclass(frozen=True)
@@ -406,19 +415,60 @@ def _payload(
         ) from None
 
 
+BeforeHashing = Callable[[VersionPartsPayload, int], None]
+"""What `read_version_parts` calls before it hashes: the payload, with every output present but a binary that isn't on
+disk under a choice that keeps binaries out of a clone, and the bytes to hash."""
+
+
+def _unheld(
+    layout: ProjectLayout,
+    located: _Located,
+    manifest: BundleManifest,
+    keys: set[str],
+    choice: SealedBinaries | None,
+) -> set[str]:
+    """The keys of `keys` that are binaries with no file on disk, under a choice whose verification gives such a
+    binary `version.bytes_absent` (`ignored`, the default): from their metadata, none read."""
+    if choice not in (None, SealedBinaries.ignored):
+        return set()
+    unheld: set[str] = set()
+    for key in keys & set(manifest.binaries or ()):
+        try:
+            os.stat(layout.root / located.path / key)
+        except (FileNotFoundError, NotADirectoryError):
+            unheld.add(key)
+        except (OSError, ValueError):
+            continue
+    return unheld
+
+
+def _bundle_bytes(layout: ProjectLayout, located: _Located, manifest: BundleManifest) -> int:
+    """The size on disk of each file the manifest lists, which the verification hashes: from their metadata, none
+    read. A file that can't be stat'ed counts 0; the verification gives it its finding."""
+    total = 0
+    for key in manifest.files:
+        try:
+            total += os.stat(layout.root / located.path / key).st_size
+        except (OSError, ValueError):
+            continue
+    return total
+
+
 def read_version_parts(
     layout: ProjectLayout,
     *,
     version: str | None = None,
     pn: str | None = None,
     sealed_binaries: SealedBinaries | None = None,
+    before_hashing: BeforeHashing | None = None,
 ) -> VersionParts:
     """The parts of the sealed version `version`, the latest when it is None, or of the one part `pn`, under the
-    storage choice `sealed_binaries` (`None` is the default, `ignored`). Nothing is written. A refusal raises
-    `PartsRefusedError`; the module docstring lists them."""
+    storage choice `sealed_binaries` (`None` is the default, `ignored`). `before_hashing` is called before the
+    outputs are hashed (the module docstring). Nothing is written. A refusal raises `PartsRefusedError`; the module
+    docstring lists them."""
     reads: dict[str, str] = {}
     try:
-        return _read(layout, version, pn, sealed_binaries, reads)
+        return _read(layout, (version, pn), sealed_binaries, reads, before_hashing)
     except PartsRefusedError as refused:
         refused.files_read = dict(reads)
         raise
@@ -426,12 +476,13 @@ def read_version_parts(
 
 def _read(
     layout: ProjectLayout,
-    version: str | None,
-    pn: str | None,
+    named: tuple[str | None, str | None],
     sealed_binaries: SealedBinaries | None,
     reads: dict[str, str],
+    before_hashing: BeforeHashing | None,
 ) -> VersionParts:
-    """`read_version_parts`, each file read added to `reads` as it is read."""
+    """`read_version_parts` of the version and part `named`, each file read added to `reads` as it is read."""
+    version, pn = named
     label = version or _latest_label(layout)
     _collided(layout, label, reads)
     located = _locate(layout, label)
@@ -442,5 +493,10 @@ def _read(
     read = _Version(label, located, manifest, digest)
     shown = _selected(label, _part_outputs(label, located, manifest), manifest, pn)
     keys = {key for kept in shown[0].values() for key in kept} | set(shown[1] or ())
+    hashed = _bundle_bytes(layout, located, manifest) if keys else 0
+    if before_hashing is not None:
+        before_hashing(
+            _payload(read, shown, _unheld(layout, located, manifest, keys, sealed_binaries)), hashed
+        )
     absent = _verified(layout, read, keys, sealed_binaries, reads)
-    return VersionParts(_payload(read, shown, absent), dict(reads))
+    return VersionParts(_payload(read, shown, absent), dict(reads), hashed)

@@ -71,7 +71,8 @@ KERNEL_PROVIDER = Path(__file__).resolve().parents[3] / "providers" / "kernel" /
         "kernel.model_failed",
         "kernel.step_invalid",
         "kernel.worker_died",
-        *(each.value for each in KernelRefusalCode),
+        # the host also refuses an interference's malformed pair with kernel.query_invalid, before it sends it
+        *(each.value for each in KernelRefusalCode if each is not KernelRefusalCode.kernel_query_invalid),
     ],
 )
 def test_the_codes_the_kernel_provider_sets_are_registered_as_unemitted_here(code: str) -> None:

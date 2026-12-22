@@ -76,6 +76,7 @@ direction: right
     "strict_boolean": "object" { constraint: "req" }
     "faces": "integer" { constraint: "req" }
     "bounds_mm": "InspectBounds" { constraint: "req" }
+    "process_checks": "InspectProcessNotApplicable"
   }
   "model_inspect__InspectPartsPayload__parts__strict_boolean": {
     class: owned
@@ -90,6 +91,14 @@ direction: right
     shape: sql_table
     "min": "number[3]" { constraint: "req" }
     "max": "number[3]" { constraint: "req" }
+  }
+  "model_inspect__InspectProcessNotApplicable": {
+    class: owned
+    label: "InspectProcessNotApplicable  «type»"
+    shape: sql_table
+    "status": "const not_applicable" { constraint: "req" }
+    "process": "primary_process" { constraint: "req" }
+    "reason": "KernelText" { constraint: "req" }
   }
 }
 "stub__provider_protocol__KernelStepQueryValues": {
@@ -107,5 +116,6 @@ direction: right
 "aggregate__model_inspect"."model_inspect__InterferencePayload"."pairs" -> "aggregate__model_inspect"."model_inspect__InterferencePayload__pairs": "pairs [0..10000]" { class: composition }
 "aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts"."strict_boolean" -> "aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts__strict_boolean": "strict_boolean [1]" { class: composition }
 "aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts"."bounds_mm" -> "aggregate__model_inspect"."model_inspect__InspectBounds": "bounds_mm [1]" { class: composition }
+"aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts"."process_checks" -> "aggregate__model_inspect"."model_inspect__InspectProcessNotApplicable": "process_checks [0..1]" { class: composition }
 "aggregate__model_inspect"."model_inspect__InspectPartsPayload"."parts" -> "aggregate__model_inspect"."model_inspect__InspectPartsPayload__parts": "parts [0..5000]" { class: composition }
 "aggregate__model_inspect"."model_inspect__InspectPartsPayload"."step" -> "stub__provider_protocol__KernelStepQueryValues": "step [0..1]" { class: association }

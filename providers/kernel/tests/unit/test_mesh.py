@@ -119,6 +119,56 @@ def test_two_shells_both_wound_outward_pass() -> None:
     assert mesh.broken_conditions(report) == ()
 
 
+def _box_with_cavity(
+    *, outer_inward: bool = False, cavity_inward: bool = True
+) -> tuple[list[tuple[float, float, float]], list[tuple[int, int, int]]]:
+    """The 10 mm cube with a sealed 2 mm cube of void at its middle. The cavity's walls are wound into the void
+    (negative volume) when ``cavity_inward``, as a correctly wound solid has them; ``outer_inward`` turns the outer
+    skin over."""
+    inner = [(4.0 + x / 5.0, 4.0 + y / 5.0, 4.0 + z / 5.0) for x, y, z in CUBE_VERTICES]
+    outer_triangles = [(c, b, a) for a, b, c in CUBE_TRIANGLES] if outer_inward else CUBE_TRIANGLES
+    cavity = [(a + 8, b + 8, c + 8) for a, b, c in CUBE_TRIANGLES]
+    if cavity_inward:
+        cavity = [(c, b, a) for a, b, c in cavity]
+    return [*CUBE_VERTICES, *inner], [*outer_triangles, *cavity]
+
+
+def test_a_solid_with_a_sealed_cavity_wound_into_the_void_is_wound_outward() -> None:
+    """The cavity's shell has a negative signed volume, as it must: its normals point out of the material."""
+    report = mesh.measure(*_box_with_cavity())
+
+    assert (report.shells, report.closed, report.winding_consistent, report.outward) == (2, True, True, True)
+    assert report.volume_mm3 == pytest.approx(1000.0 - 8.0)
+    assert mesh.broken_conditions(report) == ()
+
+
+@pytest.mark.parametrize(
+    ("outer_inward", "cavity_inward"),
+    [(True, True), (False, False), (True, False)],
+    ids=["outer-skin-reversed", "cavity-wound-as-a-solid", "both-reversed"],
+)
+def test_a_shell_wound_against_its_nesting_breaks_outward(outer_inward: bool, cavity_inward: bool) -> None:
+    report = mesh.measure(*_box_with_cavity(outer_inward=outer_inward, cavity_inward=cavity_inward))
+
+    assert (report.closed, report.winding_consistent, report.outward) == (True, True, False)
+    assert mesh.broken_conditions(report) == ("outward",)
+
+
+@pytest.mark.parametrize("z", [4.0, 5.0], ids=["rounded-below-0", "rounded-above-0"])
+def test_a_closed_inner_shell_of_no_volume_breaks_outward(z: float) -> None:
+    """A tetrahedron folded flat inside the box: its edges pair and its winding is consistent, but at its odd depth
+    it encloses no void. Its signed volume is 0, which the sum rounds to about 1e-16 of either sign, not negative."""
+    flat = [(4.0, 4.0, z), (6.0, 4.0, z), (4.0, 6.0, z), (4.5, 4.5, z)]
+    folded = [(8, 10, 9), (8, 9, 11), (9, 10, 11), (8, 11, 10)]
+
+    report = mesh.measure([*CUBE_VERTICES, *flat], [*CUBE_TRIANGLES, *folded])
+
+    assert (report.shells, report.closed, report.winding_consistent) == (2, True, True)
+    assert report.volume_mm3 == pytest.approx(1000.0)
+    assert report.outward is False
+    assert mesh.broken_conditions(report) == ("outward",)
+
+
 def test_a_vertex_duplicated_in_place_leaves_the_mesh_open() -> None:
     vertices = [*CUBE_VERTICES, CUBE_VERTICES[0]]
     triangles = [(8, 2, 1), *CUBE_TRIANGLES[1:]]  # the first triangle uses a copy of vertex 0
