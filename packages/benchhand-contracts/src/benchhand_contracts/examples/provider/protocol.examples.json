@@ -5203,6 +5203,116 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceOccurrence",
+      "valid": [
+        {
+          "occurrence": "arm-upper",
+          "pn": "LMP-0003",
+          "placement": [
+            0,
+            -1,
+            0,
+            10,
+            1,
+            0,
+            0,
+            0,
+            0,
+            0,
+            1,
+            120,
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/occurrence",
+          "instance": {
+            "pn": "LMP-0003",
+            "placement": [
+              0,
+              -1,
+              0,
+              10,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              120,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "occurrence": "arm-upper",
+            "pn": "LMP-0003",
+            "placement": [
+              0,
+              -1,
+              0,
+              10,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              120,
+              0,
+              0,
+              0,
+              1
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/occurrence",
+          "instance": {
+            "occurrence": 12345,
+            "pn": "LMP-0003",
+            "placement": [
+              0,
+              -1,
+              0,
+              10,
+              1,
+              0,
+              0,
+              0,
+              0,
+              0,
+              1,
+              120,
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/KernelInterferenceInput",
       "valid": [
         {

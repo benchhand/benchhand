@@ -511,9 +511,11 @@ class ExportTreeLeaf(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    occurrence: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    occurrence: Annotated[
+        str, Field(max_length=16704, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
     """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    The occurrence's instance path; an occurrence at the top of a model has its id alone
     """
     pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
     """
@@ -850,6 +852,29 @@ class KernelMassPropsInput(ContractModel):
     """
 
 
+class KernelInterferenceOccurrence(ContractModel):
+    """
+    One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b)
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    occurrence: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    """
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    placement: Annotated[list[float], Field(max_length=16, min_length=16)]
+    """
+    A 4×4 row-major matrix, in mm
+    """
+
+
 class Pair(ContractModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -872,7 +897,7 @@ class KernelInterferenceInput(ContractModel):
     )
     operation: Literal["interference"]
     geometry: Annotated[list[PartGeometry], Field(max_length=5000, min_length=1)]
-    occurrences: Annotated[list[ExportTreeLeaf], Field(max_length=5000, min_length=2)]
+    occurrences: Annotated[list[KernelInterferenceOccurrence], Field(max_length=5000, min_length=2)]
     """
     The placed occurrences to check
     """

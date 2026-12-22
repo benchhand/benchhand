@@ -368,7 +368,7 @@ export interface ExportTreeNode {
  */
 export interface ExportTreeLeaf {
   /**
-   * A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+   * The occurrence's instance path; an occurrence at the top of a model has its id alone
    */
   occurrence: string;
   /**

@@ -503,9 +503,16 @@ union ExportTreeChild {
   ExportTreeLeaf,
 }
 
+/** The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug. Spec 006 FR-055's nesting ceiling of 256 allows at most 256 placing ids and the occurrence's own, so the bound is 257 ids of 64 characters and 256 separators */
+@maxLength(16704)
+@pattern("^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+scalar KernelInstancePath extends string;
+
 /** One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path */
 model ExportTreeLeaf {
-  occurrence: KernelSlug;
+  /** The occurrence's instance path; an occurrence at the top of a model has its id alone */
+  occurrence: KernelInstancePath;
+
   pn: KernelPartNumber;
 
   /** A 4×4 row-major matrix, in mm */
@@ -755,6 +762,17 @@ model KernelMassPropsInput {
   }[];
 }
 
+/** One placed occurrence to check for interference: an ExportTreeLeaf whose occurrence is a KernelSlug, as the pairs of the request and of its result name it. Instance paths reach interference with overlap components (design-v8 §14, M3.3b) */
+model KernelInterferenceOccurrence {
+  occurrence: KernelSlug;
+  pn: KernelPartNumber;
+
+  /** A 4×4 row-major matrix, in mm */
+  @minItems(16)
+  @maxItems(16)
+  placement: float64[];
+}
+
 model KernelInterferenceInput {
   operation: "interference";
   ...KernelVersionGeometry;
@@ -762,7 +780,7 @@ model KernelInterferenceInput {
   /** The placed occurrences to check */
   @minItems(2)
   @maxItems(5000)
-  occurrences: ExportTreeLeaf[];
+  occurrences: KernelInterferenceOccurrence[];
 
   /** The pairs to check, by occurrence; absent checks every pair */
   @maxItems(10000)
@@ -2026,6 +2044,32 @@ union ErrorCodes {
 
 @@example(
   ExportTreeLeaf,
+  #{
+    occurrence: "arm-upper",
+    pn: "LMP-0003",
+    placement: #[
+      0.0,
+      -1.0,
+      0.0,
+      10.0,
+      1.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0,
+      120.0,
+      0.0,
+      0.0,
+      0.0,
+      1.0
+    ],
+  }
+);
+
+@@example(
+  KernelInterferenceOccurrence,
   #{
     occurrence: "arm-upper",
     pn: "LMP-0003",

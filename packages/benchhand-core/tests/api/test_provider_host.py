@@ -4085,6 +4085,7 @@ REFUSED_NOT_SENT = {  # the definitions the host never receives, with how many i
     "ExportTree": 3,
     "ExportTreeNode": 3,
     "ExportTreeLeaf": 3,
+    "KernelInterferenceOccurrence": 3,
     "KernelBuildOutput": 3,
     "KernelBuildPartsOutput": 3,
     "KernelPartResult": 9,

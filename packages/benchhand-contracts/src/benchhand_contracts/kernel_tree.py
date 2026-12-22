@@ -26,6 +26,12 @@ def _bounds() -> tuple[int, int]:
     return int(node["x-max-depth"]), int(node["x-max-nodes"])
 
 
+def kernel_tree_limits() -> tuple[int, int]:
+    """The two bounds ``kernel_tree_bounds`` checks, ``(max_depth, max_nodes)``, for a builder that counts a tree
+    before it makes one."""
+    return _bounds()
+
+
 def kernel_tree_bounds(tree: Any) -> str | None:
     """Why ``tree``, an ``ExportTreeNode`` root, breaks a bound, or None when it keeps both.
 
