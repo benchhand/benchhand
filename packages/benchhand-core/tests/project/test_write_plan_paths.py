@@ -1,0 +1,83 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""A write plan's additions and deletions (design-v8.7 §5 Write plans, steps 4 and 5; bead bhn-gp6tx.2) [FI-3]: an
+install takes the mode the plan records for its direction, a deletion ends at its checked displacement, and a folder
+goes only when it is empty and absent from the goal's tree."""
+
+from __future__ import annotations
+
+import os
+import stat
+from pathlib import Path
+
+import pygit2
+import pytest
+from benchhand_contracts import Finding
+from benchhand_contracts.models.store.intent_schema import PlanKind
+from benchhand_core.project.open import Opened, open_project
+from benchhand_core.project.plan import ABORT, Plan, PlanStep, Replayed, begin_plan, replay
+from benchhand_core.project.refs import create_ref
+from benchhand_core.project.store import new_ulid
+from git_support import plain_git, repository
+
+from .plan_support import site_at, slot_bytes
+
+pytestmark = pytest.mark.usefixtures(plain_git.__name__)
+
+ADDED, DELETED = "tools/jig.step", "old/d.toml"
+TC, ED = b"jig\n", b"d = 1\n"
+
+
+def _commit(repo: pygit2.Repository, files: dict[str, tuple[bytes, pygit2.enums.FileMode]]) -> pygit2.Oid:
+    index = pygit2.Index()
+    for path, (data, mode) in files.items():
+        index.add(pygit2.IndexEntry(path, repo.create_blob(data), mode))
+    signature = pygit2.Signature("Test", "test@example.invalid", 1767225600, 0)
+    return repo.create_commit(None, signature, signature, "draft", index.write_tree(repo), [])
+
+
+def _mode(path: Path) -> int:
+    return stat.S_IMODE(os.stat(path).st_mode)
+
+
+def test_an_addition_installs_its_mode_and_a_deletion_removes_its_empty_folder_and_abort_reverses_both(
+    tmp_path: Path,
+) -> None:
+    folder = repository(tmp_path / "project")
+    assert isinstance(open_project(folder, init=True), Opened)
+    (folder / "old").mkdir()
+    (folder / DELETED).write_bytes(ED)
+    os.chmod(folder / DELETED, 0o600)
+    site = site_at(folder)
+    repo = site.store.repo
+    d = _commit(repo, {DELETED: (ED, pygit2.enums.FileMode.BLOB)})
+    t = _commit(repo, {ADDED: (TC, pygit2.enums.FileMode.BLOB_EXECUTABLE)})
+    create_ref(site.store, site.state.ref("head"), d)
+    steps = [
+        PlanStep(ADDED, None, pygit2.hash(TC), None, 0o755),
+        PlanStep(DELETED, pygit2.hash(ED), None, 0o600, None),
+    ]
+
+    done = begin_plan(site, Plan(PlanKind.restore, new_ulid(), d, t, steps))
+
+    assert isinstance(done, Replayed) and done.finished and done.findings == ()
+    assert ((folder / ADDED).read_bytes(), _mode(folder / ADDED)) == (TC, 0o755)
+    assert not (folder / "old").exists()
+    assert slot_bytes(folder) == [(DELETED, ED)]
+
+    # A second plan from T back to D is the abort of the first's paths: the addition goes to a slot, the deletion
+    # comes back with the mode the plan records.
+    back = [
+        PlanStep(ADDED, pygit2.hash(TC), None, 0o755, None),
+        PlanStep(DELETED, None, pygit2.hash(ED), None, 0o600),
+    ]
+    undone = begin_plan(site_at(folder), Plan(PlanKind.restore, new_ulid(), t, d, back))
+
+    assert isinstance(undone, Replayed) and undone.finished
+    assert ((folder / DELETED).read_bytes(), _mode(folder / DELETED)) == (ED, 0o600)
+    assert not (folder / "tools").exists()
+    assert sorted(slot_bytes(folder)) == [(DELETED, ED), (ADDED, TC)]
+    nothing = replay(site_at(folder), ABORT)
+    assert isinstance(nothing, Finding) and nothing.code == "write.not_interrupted"
