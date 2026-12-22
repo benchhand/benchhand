@@ -233,7 +233,8 @@
       "type": "object",
       "properties": {
         "occurrence": {
-          "$ref": "#/$defs/provider.protocol.KernelSlug"
+          "description": "The occurrence's instance path; an occurrence at the top of a model has its id alone",
+          "$ref": "#/$defs/provider.protocol.KernelInstancePath"
         },
         "pn": {
           "$ref": "#/$defs/provider.protocol.KernelPartNumber"
@@ -614,6 +615,12 @@
           "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
         }
       ]
+    },
+    "provider.protocol.KernelInstancePath": {
+      "description": "The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug",
+      "type": "string",
+      "maxLength": 1024,
+      "pattern": "^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"
     },
     "provider.protocol.KernelLabel": {
       "description": "A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)",

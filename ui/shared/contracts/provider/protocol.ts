@@ -97,6 +97,10 @@ export type KernelModelName = string;
  */
 export type ExportTreeChild = ExportTreeNode | ExportTreeLeaf;
 /**
+ * The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug
+ */
+export type KernelInstancePath = string;
+/**
  * What a `kernel/build` result carries in `output`: the request's stage, and the kernel it ran
  */
 export type KernelBuildOutput = KernelBuildPartsOutput | KernelBuildAssembleOutput;
@@ -524,7 +528,10 @@ export interface ExportTreeNode {
  * One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
  */
 export interface ExportTreeLeaf {
-  occurrence: KernelSlug;
+  /**
+   * The occurrence's instance path; an occurrence at the top of a model has its id alone
+   */
+  occurrence: string;
   pn: KernelPartNumber;
   /**
    * A 4×4 row-major matrix, in mm

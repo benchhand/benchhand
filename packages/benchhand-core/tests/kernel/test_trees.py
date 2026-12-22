@@ -400,5 +400,5 @@ def test_an_occurrence_id_the_contract_refuses_is_refused() -> None:
         [{"id": "a" * 65, "PN": BOUGHT}], [{"id": "base", "title": "Base", "occurrences": ["@" + "a" * 65]}]
     )
 
-    with pytest.raises(TreeRefusedError, match=r"leaf aaaa.*occurrence: String should have at most 64"):
+    with pytest.raises(TreeRefusedError, match=r"leaf aaaa.*occurrence: String should match pattern"):
         assembly_tree("lamp", record, PARTS)

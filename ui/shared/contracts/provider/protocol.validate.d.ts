@@ -51,6 +51,7 @@ export declare const validatePartGeometry: ValidateFunction;
 export declare const validateExportTree: ValidateFunction;
 export declare const validateExportTreeNode: ValidateFunction;
 export declare const validateExportTreeChild: ValidateFunction;
+export declare const validateKernelInstancePath: ValidateFunction;
 export declare const validateExportTreeLeaf: ValidateFunction;
 export declare const validateKernelBuildOutput: ValidateFunction;
 export declare const validateKernelBuildPartsOutput: ValidateFunction;

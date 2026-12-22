@@ -1373,6 +1373,14 @@ A child of a tree node: another node, or a leaf
 
 Type: [`ExportTreeNode`](#exporttreenode) or [`ExportTreeLeaf`](#exporttreeleaf)
 
+### `KernelInstancePath`
+
+The instance path of an occurrence: the ids of the occurrences that place its subassemblies, from the top, then its own id, joined with /, each id at most 64 characters as a KernelSlug is (design-v8 §2, instance paths). A subassembly placed twice gives each of its occurrences two paths, such as arm-l/ring and arm-r/ring. An occurrence at the top has its id alone, which is a KernelSlug
+
+Type: string
+
+Constraints: `maxLength: 1024`, `pattern: "^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$"`
+
 ### `ExportTreeLeaf`
 
 One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carries no path
@@ -1381,7 +1389,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | [`KernelSlug`](#kernelslug) | yes |  |
+| `occurrence` | [`KernelInstancePath`](#kernelinstancepath) | yes | The occurrence's instance path; an occurrence at the top of a model has its id alone |
 | `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
 | `placement` | array of number | yes | A 4×4 row-major matrix, in mm `minItems: 16`, `maxItems: 16` |
 

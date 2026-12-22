@@ -511,9 +511,11 @@ class ExportTreeLeaf(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    occurrence: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    occurrence: Annotated[
+        str, Field(max_length=1024, pattern="^[a-z][a-z0-9_-]{0,63}(/[a-z][a-z0-9_-]{0,63})*$")
+    ]
     """
-    A tree key, an occurrence id or a manufacturing state: lower case, at most 64 characters
+    The occurrence's instance path; an occurrence at the top of a model has its id alone
     """
     pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
     """

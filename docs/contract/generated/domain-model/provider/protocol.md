@@ -713,7 +713,7 @@ One occurrence of a part. Its pn resolves to the part's PartGeometry, so it carr
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `occurrence` | `KernelSlug` | yes |  |
+| `occurrence` | `KernelInstancePath` | yes | The occurrence's instance path; an occurrence at the top of a model has its id alone |
 | `pn` | `KernelPartNumber` | yes |  |
 | `placement` | `number[16]` | yes | A 4×4 row-major matrix, in mm |
 
