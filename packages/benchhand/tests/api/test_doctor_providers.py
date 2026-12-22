@@ -85,8 +85,8 @@ def test_doctor_json_lists_the_manifest_of_each_built_in_provider_with_its_needs
     facts = _facts(check)
     assert facts["source"] == "builtin"
     assert facts["version"] == "0.0.0"
-    assert facts["kinds"] == "cli"
-    assert facts["hooks"] == "cli/run"
+    assert facts["kinds"] == "cli, cad-app"
+    assert facts["hooks"] == "cli/run, cad-app/document-export"
     assert facts["needs"] == "freecad"
 
 
