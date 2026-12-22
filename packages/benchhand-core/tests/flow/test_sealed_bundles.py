@@ -32,9 +32,9 @@ from benchhand_core.record.impact.sides import Since
 from benchhand_core.record.selection.refresh import RefreshKind, RefreshPlan
 from record.evidence.conftest import build, seal, seal_check, sha256
 
+from .conftest import SCOPES
 from .test_activation_facts import _activation, _context
 from .test_obligations import ROUTE_FAIL
-from .test_prototype_expressions import SCOPES
 from .test_transition import (
     _REFRESH_FINDING,
     _approval_request,

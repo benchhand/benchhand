@@ -197,7 +197,7 @@ def test_a_rules_entry_whose_file_is_missing_gives_one_finding(cel: HostFlowCel)
 
 
 def test_a_check_list_entry_that_names_no_registry_check_gives_check_unknown_id(cel: HostFlowCel) -> None:
-    text = '[save]\nchecks = ["schema", "refrences"]\n\n[build]\nchecks = ["readback", "fdm.*", "sheet.*"]\n'
+    text = '[save]\nchecks = ["schema", "mass_goal"]\n\n[build]\nchecks = ["readback", "fdm.*", "sheet.*"]\n'
     load = _load(cel, text)
     misspelt = [issue for issue in load.issues if issue.code == "check.unknown_id"]
     assert [(issue.pointer, issue.line, issue.column) for issue in misspelt] == [

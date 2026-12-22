@@ -56,11 +56,10 @@ from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet,
 
 from flow.legacy_loader import load_flow
 
-from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
+from .conftest import OPEN_MAJOR_FREE, SCOPES, SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture
 from .test_freeze_check import MIGRATED
 from .test_obligations import FINDINGS, ROUTE_FAIL, _failed_route, _waive, _write_bundle
-from .test_prototype_expressions import OPEN_MAJOR_FREE, SCOPES
 from .test_recheck_gate_credit import _recheck
 from .test_transition import ACTIVATION, _policy, _record, _state
 from .test_transition import flow as flow  # noqa: F401 - the fixture
