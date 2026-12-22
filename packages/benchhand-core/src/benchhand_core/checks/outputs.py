@@ -6,16 +6,20 @@
 outputs, §14 M3.2).
 
 The plan holds the core's roles: the STEP of each made part, the product STEP, the viewer and its GLB, the report in
-JSON, HTML and PDF, and the environment lock. A role is a path in the build tree. ``outputs_present`` passes only
-when every planned role holds bytes, with their sha256 and size, both taken from one read of one open file; a planned
-role with none is ``fail`` with ``output.missing``. Plugins, sheets and the document add their own roles in their beads."""
+JSON, HTML and PDF, the environment lock, and ``print/hints.json`` once for a build with an FDM part, with one row per
+FDM part (C-43). A role is a path in the build tree. Each process plugin adds the roles its ``required_outputs``
+returns (:mod:`benchhand_core.process.run`); sheets and the document add theirs in their beads.
+
+``outputs_present`` passes only when every planned role holds bytes, with their sha256 and size, both taken from one
+read of one open file. A planned role with none is ``fail`` with ``output.missing``, and an output a plugin returned
+for a role it didn't plan is ``fail`` with ``output.unplanned``."""
 
 from __future__ import annotations
 
 import hashlib
 import os
 import stat
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO
@@ -29,9 +33,10 @@ from benchhand_contracts.models.process.check_result_schema import (
 from benchhand_core.checks.expected import OUTPUTS_PRESENT, PROJECT, ExpectedPair, Parts, made_parts
 from benchhand_core.checks.matching import passed, result
 
-__all__ = ["OUTPUT_MISSING", "PlannedOutput", "core_outputs", "outputs_present"]
+__all__ = ["OUTPUT_MISSING", "OUTPUT_UNPLANNED", "PlannedOutput", "core_outputs", "outputs_present"]
 
 OUTPUT_MISSING = "output.missing"
+OUTPUT_UNPLANNED = "output.unplanned"
 
 _PRODUCT_ROLES = (
     "step/product.step",
@@ -43,19 +48,34 @@ _PRODUCT_ROLES = (
     "env/lock.txt",
 )
 
+# The roles the build plans once for every made part of a process, each such part giving one row (design-v8.7 §6
+# Boundary, C-43).
+_SHARED_ROLES = {"fdm": "print/hints.json"}
+
 
 @dataclass(frozen=True)
 class PlannedOutput:
-    """One file the build must produce: ``role``, its path in the build tree, and the ``subject`` it belongs to."""
+    """One file the build must produce: ``role``, its path in the build tree, and the ``subject`` it belongs to. A
+    role the build holds for several parts names them in ``rows``, one row each. ``process`` is the id of the plugin
+    that planned the role, None for the core's own: only that plugin's outputs are written there."""
 
     role: str
     subject: str
+    rows: tuple[str, ...] = ()
+    process: str | None = None
 
 
 def core_outputs(parts: Parts) -> tuple[PlannedOutput, ...]:
-    """The core's planned outputs for ``parts``: a STEP per made part, then the product's files."""
-    steps = [PlannedOutput(f"step/{pn}.step", pn) for pn, _ in made_parts(parts)]
-    return (*steps, *(PlannedOutput(role, PROJECT) for role in _PRODUCT_ROLES))
+    """The core's planned outputs for ``parts``: a STEP per made part, the product's files, then each shared role
+    once, with a row per made part of its process, when the build has such a part."""
+    made = made_parts(parts)
+    steps = [PlannedOutput(f"step/{pn}.step", pn) for pn, _ in made]
+    shared = [
+        PlannedOutput(role, PROJECT, rows)
+        for process, role in _SHARED_ROLES.items()
+        if (rows := tuple(pn for pn, part in made if part.process == process))
+    ]
+    return (*steps, *(PlannedOutput(role, PROJECT) for role in _PRODUCT_ROLES), *shared)
 
 
 _CHUNK = 1 << 20
@@ -86,13 +106,21 @@ def _measure(root: Path, output: PlannedOutput) -> dict[str, object] | None:
     return {"role": output.role, "subject": output.subject, "sha256": digest, "size": size}
 
 
-def outputs_present(plan: Iterable[PlannedOutput], root: Path) -> CheckResult:
-    """The ``outputs_present`` result over the build tree ``root``: pass when every planned role holds bytes, else
-    fail with ``output.missing``, naming each role without any in ``report``."""
+def outputs_present(
+    plan: Iterable[PlannedOutput], root: Path, unplanned: Sequence[PlannedOutput] = ()
+) -> CheckResult:
+    """The ``outputs_present`` result over the build tree ``root``: pass when every planned role holds bytes and no
+    plugin returned an output for a role it didn't plan, else fail. ``output.unplanned`` names each such role in
+    ``report``, and ``output.missing`` each planned role without bytes."""
     pair = ExpectedPair(OUTPUTS_PRESENT, PROJECT, milestone=CheckResultMilestone.release)
     planned = list(plan)
     measured = [(output, _measure(root, output)) for output in planned]
     missing = [output.role for output, found in measured if found is None]
+    if unplanned:
+        roles = [output.role for output in unplanned]
+        message = f"{len(roles)} outputs were returned for roles no plugin planned, such as {roles[0]}"
+        report = {"unplanned": roles, "missing": missing}
+        return result(pair, CheckResultStatus.fail, OUTPUT_UNPLANNED, message, report)
     if missing:
         first = missing[0]
         message = f"{len(missing)} of {len(planned)} planned outputs have no bytes, such as {first}"

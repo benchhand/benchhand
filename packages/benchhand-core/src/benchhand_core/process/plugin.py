@@ -1,0 +1,113 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+"""The process plugin contract (design-v8.7 §6 Contract; ADR-0032 37).
+
+A plugin is a Python object the core calls in-process. It gets typed measurements the core ran for it and never an
+OCCT shape, so the core still imports no kernel (constitution III). Its machine, material sub-table and hints models
+are the generated models of ``contracts/process/``, and its results are ``contracts/process/check-result.tsp``'s.
+
+The order of the calls is the core's (:mod:`benchhand_core.process.run`): ``expected`` and ``required_outputs``
+before dispatch, with no measurement; then ``measurements``, which the core runs through the kernel provider, or the
+provider a request names; then ``check``, ``outputs`` and ``bom_columns`` over what was measured, and
+``report_section`` once over the plugin's parts."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.project.part_schema import PartFile
+from pydantic import BaseModel
+
+__all__ = ["MeasureRequest", "OutputRequest", "Part", "PartMeasurements", "ProcessPlugin"]
+
+
+@dataclass(frozen=True)
+class Part:
+    """A made part the plugin is asked about: its part number ``pn``, the subject of its results, and its loaded
+    ``part.toml``."""
+
+    pn: str
+    file: PartFile
+
+
+@dataclass(frozen=True)
+class MeasureRequest:
+    """One operation the core runs for a part: a kernel ``operation``, such as ``wall_thickness``, with its
+    ``arguments``, or a hook of the provider ``provider`` names, such as ``sheet-flatmat``. ``key`` names its result in
+    the part's measurements."""
+
+    key: str
+    operation: str
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    provider: str | None = None
+
+
+@dataclass(frozen=True)
+class OutputRequest:
+    """One file the plugin asks for, for a role it planned: the kernel ``operation`` that makes the bytes, such as a
+    mesh in print orientation, with its ``arguments``, or a hook of ``provider``. The core writes the bytes at
+    ``role`` in the build tree."""
+
+    role: str
+    operation: str
+    arguments: Mapping[str, Any] = field(default_factory=dict)
+    provider: str | None = None
+
+
+# Each measurement's result, by its request's key.
+PartMeasurements = Mapping[str, Any]
+
+
+class ProcessPlugin(Protocol):
+    """One manufacturing process, such as ``fdm``. ``id`` is the ``process`` a part names, and every check id the
+    plugin expects or declares is of its family, ``<id>.<name>``. ``establishes`` gives the quantities each of its
+    checks measures (§2 Requirements). ``hints`` is the part's ``[hints.<id>]`` table, None when it has none."""
+
+    id: str
+    version: str
+    machine_model: type[BaseModel]
+    material_model: type[BaseModel]
+    hints_model: type[BaseModel]
+    builtin_materials: Mapping[str, BaseModel]
+    establishes: Mapping[str, Sequence[str]]
+
+    def expected(self, part: Part) -> Sequence[str]:
+        """The check ids that apply to ``part``, before dispatch."""
+        ...
+
+    def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:
+        """The roles the build must hold for ``part``, before dispatch and with no measurement."""
+        ...
+
+    def measurements(self, part: Part, hints: BaseModel | None) -> Sequence[MeasureRequest]:
+        """The operations the core runs for ``part`` before ``check``."""
+        ...
+
+    def check(
+        self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
+    ) -> Sequence[CheckResult]:
+        """One result per expected check of ``part``."""
+        ...
+
+    def outputs(
+        self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
+    ) -> Sequence[OutputRequest]:
+        """One request per role ``required_outputs`` planned for ``part``."""
+        ...
+
+    def bom_columns(
+        self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
+    ) -> Mapping[str, str | float]:
+        """The plugin's BOM columns for ``part``."""
+        ...
+
+    def report_section(
+        self, parts: Sequence[Part], machine: BaseModel | None, results: Sequence[CheckResult]
+    ) -> Mapping[str, Any]:
+        """The plugin's section of the report, over its ``parts`` and their ``results``."""
+        ...
