@@ -22,6 +22,7 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from benchhand_cad_app_freecad.hooks.document_export import publish
 from benchhand_core.freecad.host import Host
 from benchhand_core.freecad.locator import FreeCADLocator
 from benchhand_core.freecad.versions import VersionList, read_versions
@@ -69,6 +70,15 @@ UNREADABLE_PART = """\
 def read(path):
     raise RuntimeError("not a STEP file FreeCAD can read")
 """
+RACING_PART = """\
+def read(path):
+    with open({race!r}) as handle:
+        destination = handle.read()
+    with open(destination, "wb") as other:
+        other.write({other!r})
+    raise RuntimeError("not a STEP file FreeCAD can read")
+"""
+OTHER_SAVE = b"PK another program's save of the same name, which appeared while FreeCAD read the STEP"
 EARLIER_DOCUMENT = b"PK an earlier run's document, which this call must not touch"
 CANDIDATE_LIST = """
 [[versions]]
@@ -115,7 +125,8 @@ class HungKit:
         self.note = tmp_path / "job.pid"
         with (lib / "FreeCAD.py").open("a") as module:
             module.write(HUNG_FREECAD)
-        (lib / "Part.py").write_text(part.format(note=str(self.note)))
+        self.race = tmp_path / "race.destination"
+        (lib / "Part.py").write_text(part.format(note=str(self.note), race=str(self.race), other=OTHER_SAVE))
         monkeypatch.setenv("PATH", f"{stand_in.freecadcmd.parent}:{os.environ['PATH']}")
         monkeypatch.delenv("FREECADCMD", raising=False)
         environment = make_environment(tmp_path / "environment")
@@ -153,6 +164,13 @@ def unreadable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
     return HungKit(tmp_path, monkeypatch, part=UNREADABLE_PART)
 
 
+@pytest.fixture
+def racing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> HungKit:
+    """The same kit, whose FreeCAD saves another file at the destination inside ``Part.read`` (the file whose path
+    ``race`` holds), then fails: a save from another program that lands after the hook's check."""
+    return HungKit(tmp_path, monkeypatch, part=RACING_PART)
+
+
 def answer(kit: Kit, session: Session, params: Any) -> Reply:
     """The reply to one call, without the kit's reconcile of ``outDir`` with the artifacts: it counts a file that
     was there before the call, as these tests put one, as an unlisted write of the provider's."""
@@ -161,9 +179,12 @@ def answer(kit: Kit, session: Session, params: Any) -> Reply:
         return session.await_call(request, time.monotonic() + kit.timers.hook_seconds(METHOD))
 
 
-def call_over(kit: HungKit, which: str, earlier: bytes | None) -> tuple[dict[str, Any], Path]:
+def call_over(
+    kit: HungKit, which: str, earlier: bytes | None, *, racing: bool = False
+) -> tuple[dict[str, Any], Path]:
     """One ``document-export`` call, in an ``outDir`` that holds ``earlier`` at ``cad/cube.FCStd`` when given: the
-    call's structured result, and the destination."""
+    call's structured result, and the destination. With ``racing``, the kit's FreeCAD writes ``OTHER_SAVE`` there
+    during the job."""
     run = Kit(
         command=kit.command,
         scratch=(kit.root / "kit").resolve(),
@@ -179,6 +200,9 @@ def call_over(kit: HungKit, which: str, earlier: bytes | None) -> tuple[dict[str
         if earlier is not None:
             destination.parent.mkdir()
             destination.write_bytes(earlier)
+        if racing:
+            destination.parent.mkdir(exist_ok=True)
+            kit.race.write_text(str(destination))
         reply = answer(run, session, params)
     return reply.message["result"], destination
 
@@ -215,6 +239,32 @@ def test_a_taken_destination_is_unknown_and_starts_no_job_and_keeps_the_file(hun
     assert "already taken" in result["coverage"]["reason"]
     assert destination.read_bytes() == EARLIER_DOCUMENT
     assert not hung.note.exists()
+
+
+def test_a_file_that_appears_at_the_destination_during_the_job_is_kept_byte_for_byte(racing: HungKit) -> None:
+    """The destination is free at the hook's check, and another save lands there while FreeCAD reads the STEP,
+    which fails. The hook removes only its own staged file: the answer is ``unknown`` and that save stays."""
+    result, destination = call_over(racing, "slow", None, racing=True)
+
+    assert destination.read_bytes() == OTHER_SAVE
+    assert sorted(each.name for each in destination.parent.iterdir()) == ["cube.FCStd"]
+    assert result["coverage"]["status"] == "unknown"
+    assert "output" not in result
+    assert result["artifacts"] == []
+
+
+def test_a_publish_never_replaces_a_file_or_a_link_at_the_destination(tmp_path: Path) -> None:
+    staged, taken, dangling = tmp_path / "staged", tmp_path / "taken", tmp_path / "dangling"
+    staged.write_bytes(b"the staged document")
+    taken.write_bytes(OTHER_SAVE)
+    dangling.symlink_to(tmp_path / "nowhere")
+
+    assert "already taken" in str(publish(staged, taken))
+    assert "already taken" in str(publish(staged, dangling))
+    assert taken.read_bytes() == OTHER_SAVE
+    assert not (tmp_path / "nowhere").exists()
+    assert publish(staged, tmp_path / "free") is None
+    assert (tmp_path / "free").read_bytes() == b"the staged document"
 
 
 def test_a_cad_folder_that_isnt_a_folder_is_unknown_and_the_file_there_is_kept(hung: HungKit) -> None:

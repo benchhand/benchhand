@@ -22,16 +22,21 @@ What it answers:
 - otherwise ``pass``, with the document as an artifact of role ``document``, the read-back tree in ``output``, and
   ``nondeterministic``, because FreeCAD stamps each save with a fresh Uid and time.
 
-A document that is written but not listed, because the readback failed or the call was cancelled, is removed, so
-``outDir`` holds only what the result lists. Only a destination that was free when the call began is ever removed, and
-the ``cad`` folder only when this call made it and it is empty.
+Both jobs work on a staged file in a folder of this call's own, ``cad/.<project>.<random>/<project>.FCStd``, made
+exclusively (a folder, so that FreeCAD finds no file to back up and keeps the name's ``.FCStd``). The hook publishes
+it as ``cad/<project>.FCStd`` by ``os.link``, which never replaces, and then removes the staged folder. A
+destination that someone else took after the check above, as a save from another program, makes the answer
+``unknown`` and is left as it is. Whatever the outcome, the hook removes only its staged folder, and the ``cad``
+folder only when this call made it and it is empty, so ``outDir`` holds only what the result lists.
 """
 
 from __future__ import annotations
 
 import contextlib
 import os
+import shutil
 import stat
+import tempfile
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -44,7 +49,12 @@ from benchhand_contracts.models.provider.protocol_schema import (
 )
 from benchhand_provider import Context, ProtocolError, contract
 
-from benchhand_cad_app_freecad.hooks.document import HOOK, document_path, unknown
+from benchhand_cad_app_freecad.hooks.document import (
+    HOOK,
+    STAGED_KEY,
+    document_path,
+    unknown,
+)
 from benchhand_cad_app_freecad.runner import hook_result, run_job
 
 ID = "document-export"
@@ -59,6 +69,7 @@ READBACK_JOB = JOBS / "document_readback_job.py"
 NO_ENVIRONMENT = "no built freecad environment was handed to the provider, so no FreeCAD job can run and no document was written"
 OCCUPIED = "the document's destination {path} is already taken, so nothing was written; remove it or use a fresh outDir"
 NOT_A_FOLDER = "{path} is not a plain folder, so no document was written under it"
+NOT_PUBLISHED = "the document couldn't be published at {path}, so nothing was written there: {why}"
 NO_ARTIFACTS = "the host didn't offer the artifacts feature, so the document can't be handed over"
 
 Hook = Callable[[HookParamsBase, Context], HookResultBase]
@@ -79,33 +90,57 @@ def document_export(environment: Path | None) -> Hook:
         if (problem := occupied(target)) is not None:
             return unknown(problem)
         made_folder = not target.parent.exists()
+        stage: Path | None = None
         try:
-            answer = exported(params, ctx, environment, target)
-        except BaseException:
-            discard(target, made_folder=made_folder)
-            raise
-        if not answer.artifacts:
-            discard(target, made_folder=made_folder)
+            stage = new_stage(target, scene["project"])
+            answer = exported(params, ctx, environment, target, stage / target.name)
+        finally:
+            discard(stage, target.parent, made_folder=made_folder)
         return answer
 
     return run
 
 
-def exported(params: HookParamsBase, ctx: Context, environment: Path, target: Path) -> HookResultBase:
-    """Run the export job, then the readback job; the hook's answer."""
-    written = hook_result(run_job(HOOK, EXPORT_JOB, params, ctx, environment))
+def new_stage(target: Path, project: str) -> Path:
+    """A new, empty folder of this call's own beside ``target``, made exclusively, with ``target``'s folder."""
+    target.parent.mkdir(exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=f".{project}.", dir=target.parent))
+
+
+def exported(
+    params: HookParamsBase, ctx: Context, environment: Path, target: Path, staged: Path
+) -> HookResultBase:
+    """Run the export job and the readback job on ``staged``, then publish it at ``target``; the hook's answer."""
+    staged_params = params.model_copy(update={"input": {**params.input, STAGED_KEY: str(staged)}})
+    written = hook_result(run_job(HOOK, EXPORT_JOB, staged_params, ctx, environment))
     if written.coverage.status is not Status.pass_:
         return unknown(reason_of(written))
-    read = hook_result(run_job(HOOK, READBACK_JOB, params, ctx, environment))
+    read = hook_result(run_job(HOOK, READBACK_JOB, staged_params, ctx, environment))
     if read.coverage.status is not Status.pass_:
         return unknown(reason_of(read))
     output = checked_output(read.output)
+    if (problem := publish(staged, target)) is not None:
+        return unknown(problem)
+    try:
+        artifact = ctx.artifact(target, MEDIA_TYPE, ROLE)
+    except BaseException:
+        target.unlink(missing_ok=True)  # published by this call's link just now, and not listed
+        raise
     return HookResultBase(
-        coverage=Coverage(status=Status.pass_),
-        artifacts=[ctx.artifact(target, MEDIA_TYPE, ROLE)],
-        nondeterministic=True,
-        output=output,
+        coverage=Coverage(status=Status.pass_), artifacts=[artifact], nondeterministic=True, output=output
     )
+
+
+def publish(staged: Path, target: Path) -> str | None:
+    """Link ``staged`` at ``target`` without replacing anything, or say why not: a file that came there since the
+    check, a link included, is left as it is."""
+    try:
+        os.link(staged, target)
+    except FileExistsError:
+        return OCCUPIED.format(path=target)
+    except OSError as error:
+        return NOT_PUBLISHED.format(path=target, why=error.strerror or error)
+    return None
 
 
 def reason_of(result: HookResultBase) -> str:
@@ -170,10 +205,11 @@ def checked_output(output: Any) -> dict[str, Any]:
     return output
 
 
-def discard(target: Path, *, made_folder: bool) -> None:
-    """Remove an unlisted document that this call wrote, and its folder when this call made it and it is empty.
-    ``occupied`` found ``target`` free, so it is this call's."""
-    target.unlink(missing_ok=True)
+def discard(stage: Path | None, folder: Path, *, made_folder: bool) -> None:
+    """Remove this call's staged folder, and the ``cad`` folder when this call made it and it is empty. Nothing
+    else: the destination may hold a file that isn't this call's."""
+    if stage is not None:
+        shutil.rmtree(stage, ignore_errors=True)
     if made_folder:
         with contextlib.suppress(OSError):  # a folder that holds anything else stays
-            target.parent.rmdir()
+            folder.rmdir()

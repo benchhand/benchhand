@@ -5,7 +5,7 @@
 """The second FreeCAD job of ``cad-app/document-export``: read the saved document back (design-v8.7 §22, O26).
 
 ``freecadcmd`` runs this script under the job runner, in a process of its own, after the first job saved the
-document. It opens ``outDir/cad/<project>.FCStd`` and reports its Label and each object's Label, ``TypeId``, the
+document. It opens the staged file the hook named and reports its Label and each object's Label, ``TypeId``, the
 Label of the object it sits in (``None`` at the root) and ``Visibility``, sorted by Label, as
 ``CadAppDocumentExportOutput``. Every document object has ``Visibility``; one without it ends the job with no
 result, so the hook is ``unknown``. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
@@ -20,14 +20,14 @@ from typing import Any
 from benchhand_contracts.models.provider.freecad_job_schema import JobSpec
 from benchhand_contracts.models.provider.protocol_schema import Coverage, HookResultBase, Status
 
-from benchhand_cad_app_freecad.hooks.document import ORIGIN_TYPE, document_path, unknown
+from benchhand_cad_app_freecad.hooks.document import ORIGIN_TYPE, staged_path, unknown
 from benchhand_cad_app_freecad.job_main import main
 
 
 def readback(spec: JobSpec) -> HookResultBase:
     import FreeCAD  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
-    path = document_path(spec.params.out_dir, spec.params.input["project"])
+    path = staged_path(spec.params.input)
     try:
         document = FreeCAD.openDocument(str(path))
     except Exception as error:  # noqa: BLE001 - FreeCAD raises its own error types for a file it can't open

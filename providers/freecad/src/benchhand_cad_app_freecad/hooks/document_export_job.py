@@ -6,8 +6,8 @@
 
 ``freecadcmd`` runs this script under the job runner. It makes a new document labelled with the project's name and,
 for each part, a hidden App::Part labelled ``<PN> <title>`` that holds each solid of the part's STEP as a
-Part::Feature, then saves it at ``outDir/cad/<project>.FCStd``. A STEP that FreeCAD can't read, or that holds no
-solid, makes the result ``unknown`` and nothing is saved. The Assembly, the links, the joints, the groups and the
+Part::Feature, then saves it at the staged file the hook named, which the hook publishes as ``outDir/cad/<project>.FCStd``. A
+STEP that FreeCAD can't read, or that holds no solid, makes the result ``unknown`` and nothing is saved. The Assembly, the links, the joints, the groups and the
 materials are the document builder's (M4.18 to M4.20). The result's ``output`` names the saved file; the second
 job, ``document_readback_job.py``, reads it back.
 """
@@ -22,9 +22,9 @@ from benchhand_contracts.models.provider.protocol_schema import Coverage, HookRe
 
 from benchhand_cad_app_freecad.hooks.document import (
     DOCUMENT_NAME,
-    document_path,
     part_label,
     solid_labels,
+    staged_path,
     unknown,
 )
 from benchhand_cad_app_freecad.job_main import main
@@ -34,14 +34,13 @@ def export(spec: JobSpec) -> HookResultBase:
     import FreeCAD  # pyright: ignore[reportMissingImports]  # noqa: PLC0415 - only in the job
 
     scene = spec.params.input
-    target = document_path(spec.params.out_dir, scene["project"])
+    target = staged_path(scene)
     document = FreeCAD.newDocument(DOCUMENT_NAME)
     try:
         document.Label = scene["project"]
         for part in scene["parts"]:
             if (problem := add_part(document, part)) is not None:
                 return unknown(problem)
-        target.parent.mkdir(exist_ok=True)
         document.saveAs(str(target))
     finally:
         FreeCAD.closeDocument(document.Name)
