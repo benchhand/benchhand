@@ -1189,7 +1189,7 @@ Settled questions whose old wording is still in a page. The fix belongs in that 
 - CLI: –
 - Depends on: –
 - ADRs: ADR-0017
-- Evidence: `justfile#contracts`, `tools/gen/contracts_gen/__main__.py#_generate`, `docs/contract/versioning.md`
+- Evidence: `Taskfile.yml#contracts`, `tools/gen/contracts_gen/__main__.py#_generate`, `docs/contract/versioning.md`
 - Contracts not yet published: MCP tool inputs and outputs (plan section 6a); benchhand.toml; the preview-host HTTP API and the App postMessage payloads
 - Prototype: `skills/cad-record/schemas/`
 

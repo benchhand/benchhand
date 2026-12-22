@@ -207,7 +207,7 @@ capabilities:
     status: built
     scope: baseline
     evidence:
-      - justfile#contracts
+      - Taskfile.yml#contracts
       - tools/gen/contracts_gen/__main__.py#_generate
       - docs/contract/versioning.md
     owner:
