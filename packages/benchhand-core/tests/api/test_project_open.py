@@ -37,6 +37,7 @@ from benchhand_core.middleware import (
     build_chain,
 )
 from benchhand_core.middleware.descriptors import defined_flags
+from benchhand_core.project.open import Opened, open_project
 from git_support import git, lamp, plain_git, repository, snapshot
 
 __all__ = ["plain_git"]  # the autouse fixture, imported so pytest finds it
@@ -62,6 +63,9 @@ class ServerSession:
         elif self.bound.root != resolved:
             raise BindRefused(self.bound)
         return self.bound
+
+    def accepts(self, folder: Path) -> bool:
+        return self.bound is None or self.bound.root == Path(os.path.realpath(folder))
 
 
 @dataclass(frozen=True)
@@ -100,6 +104,9 @@ class SessionSlot:
     def bind(self, folder: Path) -> ProjectBinding:
         return self.current.bind(folder)
 
+    def accepts(self, folder: Path) -> bool:
+        return self.current.accepts(folder)
+
 
 SLOT = SessionSlot()
 
@@ -121,9 +128,12 @@ def chain_for(module_chain: Chain) -> Callable[[ProjectSession], Chain]:
     return bound
 
 
-def _call(chain: Chain, tool: str, arguments: dict[str, object]) -> Envelope:
+def _call(
+    chain: Chain, tool: str, arguments: dict[str, object], *, project_root: Path | None = None
+) -> Envelope:
+    """Call ``tool`` as an MCP client does; ``project_root`` is the project the edge resolved at start, if any."""
     context = CallContext(
-        project_root=None, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.mcp
+        project_root=project_root, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.mcp
     )
     return chain.call(tool, json.dumps(arguments).encode(), context)
 
@@ -242,7 +252,7 @@ def test_a_bound_session_refuses_another_folder_before_opening_it(
     assert list(other.iterdir()) == []
 
 
-def test_a_run_of_one_command_takes_no_project_after_start(
+def test_a_run_of_one_command_takes_no_project_after_start_and_writes_nothing(
     chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
 ) -> None:
     folder = tmp_path / "lamp"
@@ -254,6 +264,62 @@ def test_a_run_of_one_command_takes_no_project_after_start(
 
     assert result["status"] == "refused"
     assert [finding["code"] for finding in result["findings"]] == ["project.session_bound"]
+    assert list(tmp_path.iterdir()) == [folder]
+    assert list(folder.iterdir()) == []
+
+
+def _audit_lines(state: Path) -> list[dict[str, Any]]:
+    """Every audit entry under the user state folder of the test (conftest's ``private_user_state``)."""
+    return [
+        json.loads(line)
+        for file in sorted(state.rglob("logs/audit/*.jsonl"))
+        for line in file.read_text(encoding="utf-8").splitlines()
+    ]
+
+
+def _prototype(tmp_path: Path) -> Path:
+    """A folder in the prototype's layout."""
+    folder = tmp_path / "lamp"
+    (folder / "design").mkdir(parents=True)
+    (folder / "design" / "product.yaml").write_text("", encoding="utf-8")
+    return folder
+
+
+def _copy(tmp_path: Path) -> Path:
+    """A copy of a project opened in the same worktree."""
+    root = repository(tmp_path / "repo")
+    original = lamp(root / "lamp")
+    assert isinstance(open_project(original, init=True), Opened)
+    copy = root / "copy"
+    copy.mkdir()
+    (copy / "benchhand.toml").write_bytes((original / "benchhand.toml").read_bytes())
+    return copy
+
+
+@pytest.mark.parametrize(
+    ("setup", "code"),
+    [(_prototype, "project.old_layout"), (_copy, "project.moved")],
+    ids=["old-layout", "moved"],
+)
+def test_a_refused_open_of_the_run_s_own_project_writes_no_audit_entry_into_it(
+    chain_for: Callable[[ProjectSession], Chain],
+    tmp_path: Path,
+    setup: Callable[[Path], Path],
+    code: str,
+) -> None:
+    """The command line's edge takes a folder that holds design/ for its project, so the run starts bound to it;
+    the refused open's audit entry goes to the user state folder, not into the folder it refused."""
+    folder = setup(tmp_path)
+    session = OneShotSession(ProjectBinding(folder.resolve(), "root"))
+    before = snapshot(tmp_path)
+    state = Path(os.environ["XDG_STATE_HOME"])
+    entries = len(_audit_lines(state))
+
+    result = _sent(_call(chain_for(session), "project.open", {}, project_root=folder.resolve()))
+
+    assert (result["status"], [finding["code"] for finding in result["findings"]]) == ("error", [code])
+    assert snapshot(tmp_path) == before
+    assert [entry["tool"] for entry in _audit_lines(state)[entries:]] == ["project.open"]
 
 
 def test_the_guide_of_an_open_project_gives_its_stage_and_names_the_next_action(

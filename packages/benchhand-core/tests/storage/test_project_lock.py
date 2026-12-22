@@ -27,7 +27,14 @@ from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.inside import PathOutsideRootError
-from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError, hold_store_lock
+from benchhand_core.storage.lock import (
+    LOCK_PATH,
+    ProjectLock,
+    StorageBusyError,
+    hold_existing_store_lock,
+    hold_folder_lock,
+    hold_store_lock,
+)
 from record_support import convert
 
 WAIT = 60  # seconds: the most any step waits for the child
@@ -250,3 +257,38 @@ def test_the_store_lock_makes_its_folder_but_never_the_common_dir(tmp_path: Path
     with pytest.raises(FileNotFoundError), hold_store_lock(absent, PROJECT):
         pass
     assert not absent.exists()
+
+
+def test_the_existing_store_lock_creates_nothing_when_its_file_is_absent(tmp_path: Path) -> None:
+    """A step that only refuses takes the store lock only when its file exists (bead bhn-yxm1r.6)."""
+    with hold_existing_store_lock(tmp_path, PROJECT) as held:
+        assert held is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_existing_store_lock_waits_for_its_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.05)
+    with hold_store_lock(tmp_path, PROJECT) as held:
+        with pytest.raises(StorageBusyError) as caught, hold_existing_store_lock(tmp_path, PROJECT):
+            pass
+
+    assert caught.value.host_path == held
+
+
+def test_the_folder_lock_is_shared_by_every_path_to_the_folder_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Open's discovery and first init run under it before a project has an id or a repository (bead
+    bhn-yxm1r.6). flock blocks across two open handles in one process, so this process is the holder."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.05)
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    (tmp_path / "link").symlink_to(folder)
+    with hold_folder_lock(folder):
+        with pytest.raises(StorageBusyError) as caught, hold_folder_lock(tmp_path / "link"):
+            pass
+
+    assert caught.value.host_path == tmp_path / "link"
+    assert list(folder.iterdir()) == []

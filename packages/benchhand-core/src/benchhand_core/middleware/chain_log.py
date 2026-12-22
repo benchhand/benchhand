@@ -15,7 +15,7 @@ import stat
 from datetime import UTC, datetime
 
 from benchhand_core.middleware.logs_zone import PROJECT_LOGS, make_dirs
-from benchhand_core.middleware.step import CallContext, CallState
+from benchhand_core.middleware.step import CallState
 
 CHAIN_LOG = PROJECT_LOGS / "chain.log"
 """The chain log, relative to the project root."""
@@ -36,17 +36,17 @@ def write(call: CallState, code: str, where: str, error: Exception) -> None:
     if call.descriptor is not None:  # an unknown name is never copied (FR-066)
         line["tool"] = call.descriptor.name
     try:
-        _append(call.context, json.dumps(line, sort_keys=True) + "\n")
+        _append(call, json.dumps(line, sort_keys=True) + "\n")
     except OSError:
         return
 
 
-def _append(context: CallContext, text: str) -> None:
+def _append(call: CallState, text: str) -> None:
     """Append ``text`` to the chain log of the call's logs zone. ``O_NONBLOCK`` makes a FIFO in the log's place
     open at once rather than wait for a reader, and ``fstat`` then shows it isn't a regular file, so nothing is
     written, as for an unwritable log."""
     flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_NONBLOCK | os.O_CLOEXEC
-    log = os.open(make_dirs(context) / CHAIN_LOG.name, flags, 0o666)
+    log = os.open(make_dirs(call.context, refused=call.refused_folder) / CHAIN_LOG.name, flags, 0o666)
     try:
         if stat.S_ISREG(os.fstat(log).st_mode):
             os.write(log, text.encode("utf-8"))

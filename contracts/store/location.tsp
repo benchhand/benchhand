@@ -7,7 +7,6 @@
 // it was called on with it and gives project.moved when they differ.
 
 import "@typespec/json-schema";
-import "../config/benchhand.tsp";
 
 using TypeSpec.JsonSchema;
 
@@ -21,8 +20,14 @@ namespace Store.Location;
 @extension("x-version", "0.1.0")
 @extension("x-status", "provisional")
 model WorktreeLocation {
-  project_path: Config.Benchhand.ProjectRelativePath | ".";
+  project_path: WorktreeRelativePath | ".";
 }
+
+/** A folder's path relative to the worktree root, as the host names it, with / separators: not absolute, normalised (no empty, . or .. segment, and no trailing /), and no control character (U+0000 to U+001F, U+007F), the rule of project.open's absolute folder. Any other character a host path holds, such as : in hw/lamp:rev-b, is kept */
+@pattern("^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$")
+@extension("not", #{ pattern: "(^|/)\\.{1,2}(/|$)" })
+scalar WorktreeRelativePath extends string;
 
 @@example(WorktreeLocation, #{ project_path: "hw/lamp" });
 @@example(WorktreeLocation, #{ project_path: "." });
+@@example(WorktreeLocation, #{ project_path: "hw/lamp:rev-b" });

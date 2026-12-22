@@ -5,26 +5,32 @@
 """Open and init a project folder (design-v8.7 §§1, 5 Open; bead bhn-yxm1r.6).
 
 :func:`open_project` runs Open's first two steps; the recovery of step 3 onward lands with the beads that write
-what it recovers (M2.2b, M2.8, M2.10).
+what it recovers (M2.2b, M2.8, M2.10). Each step below runs under the folder lock
+(:func:`~benchhand_core.storage.lock.hold_folder_lock`), a ``flock`` on the folder itself that writes nothing, so two
+opens of one folder that start before it has an id or a repository settle on one id.
 
 1. **Refusals before any write.** A folder that holds the prototype's layout, a ``design/`` tree or
    ``.benchhand/sealed/``, is ``project.old_layout``, with or without ``init`` and whether or not it also holds a
-   v8 project [C-33]. A repository libgit2 can't open, and a bare one, is ``git.unsupported_repo``.
+   v8 project [C-33]. A repository libgit2 can't open, and a bare one, is ``git.unsupported_repo``. A folder path
+   the ``store/location`` contract can't record is ``project.location_invalid``, and a folder whose tracked paths
+   sparse checkout keeps out of the worktree is ``git.sparse_checkout`` (design-v8.7 §1).
 2. **The project id.** ``[project] id`` in ``benchhand.toml``. When the file is absent, this worktree's location
-   ref that names the folder gives it [C-14]: Open then takes that project's lock, and ``init`` is refused with
-   ``project.pending_recovery``, so an init never writes a new id over a pending recovery. With no id from either,
-   ``init`` makes one and anything else is ``project.not_found``.
+   ref that names the folder gives it [C-14]: Open then takes that project's lock, when its file exists, and
+   ``init`` is refused with ``project.pending_recovery``, so an init never writes a new id over a pending
+   recovery. Two such refs are ``project.location_ambiguous``, before any lock. With no id from either, ``init``
+   makes one and anything else is ``project.not_found``. A project this worktree records in another folder is
+   ``project.moved``, naming both, before any write.
 3. **The repository.** With no repository holding the folder, Open creates one with an unborn ``main`` and sets
    ``[git] branch = "always"``.
 4. **Under the store lock** (:func:`~benchhand_core.storage.lock.hold_store_lock`): the worktree id, written on the
-   first open, then ``<W>/location``. A location that names another folder is ``project.moved``, naming both, and
-   nothing is written. Only then does ``init`` write ``benchhand.toml``, and the first open create the location.
+   first open, then ``<W>/location``, checked again for ``project.moved``. Only then does ``init`` write
+   ``benchhand.toml``, and the first open create the location.
 
 :func:`inspect_project` runs the same checks and writes nothing, for a reader such as ``flow.guide``.
 
 STUB(M2.2b): the ``benchhand.toml`` edits use ``write_new`` and ``write_atomic`` until M2.2b's one-path write.
-Not built yet: when the repository's root lies above the folder, the design asks the user once; this open doesn't
-ask."""
+Not built yet: when the repository's root lies above the folder, the design asks the user once; this open adopts
+the enclosing repository without asking until that ask-once step lands."""
 
 from __future__ import annotations
 
@@ -43,15 +49,22 @@ from benchhand_core.project.read import read_text
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.store import Store
 from benchhand_core.storage.atomic import write_atomic, write_new
-from benchhand_core.storage.lock import StorageBusyError, hold_store_lock
+from benchhand_core.storage.lock import (
+    StorageBusyError,
+    hold_existing_store_lock,
+    hold_folder_lock,
+    hold_store_lock,
+)
 
 __all__ = [
     "FOLDER_MISSING",
+    "LOCATION_AMBIGUOUS",
     "MOVED",
     "NOT_FOUND",
     "NOT_OPENED",
     "OLD_LAYOUT",
     "PENDING_RECOVERY",
+    "SPARSE_CHECKOUT",
     "Opened",
     "Refused",
     "inspect_project",
@@ -64,6 +77,8 @@ PENDING_RECOVERY = "project.pending_recovery"
 NOT_FOUND = "project.not_found"
 NOT_OPENED = "project.not_opened"
 FOLDER_MISSING = "project.folder_missing"
+LOCATION_AMBIGUOUS = "project.location_ambiguous"
+SPARSE_CHECKOUT = "git.sparse_checkout"
 
 OLD_LAYOUT_MARKERS = ("design", ".benchhand/sealed")
 """The prototype's layout: its record tree and its sealed store (``docs/adr/0032-git-store-and-project-format.md``)."""
@@ -136,7 +151,8 @@ def _project_path(folder: Path, store: Store) -> str | Refused:
 
 
 def _examine(folder: Path) -> _Examined | Refused:
-    """The checks before any write: the folder, the layout, the repository and the settings."""
+    """The checks before any write: the folder, the layout, the repository, the location, sparse checkout and the
+    settings."""
     if not folder.is_dir():
         return Refused(_finding(FOLDER_MISSING, "the project folder doesn't exist or isn't a folder"))
     if (old := _old_layout(folder)) is not None:
@@ -147,6 +163,8 @@ def _examine(folder: Path) -> _Examined | Refused:
     project_path = ROOT_PATH if store is None else _project_path(folder, store)
     if isinstance(project_path, Refused):
         return project_path
+    if (refused := _unrecordable(store, project_path)) is not None:
+        return refused
     present = os.path.lexists(folder / CONFIG_FILE)
     loaded = load_project_settings(folder)
     if loaded.findings:
@@ -157,16 +175,40 @@ def _examine(folder: Path) -> _Examined | Refused:
     return _Examined(folder, store, project_id, project_path, present, stage)
 
 
+def _unrecordable(store: Store | None, project_path: str) -> Refused | None:
+    """A folder whose location the ``store/location`` contract can't record, or whose tracked files sparse checkout
+    keeps out of this worktree (design-v8.7 §1), refused before anything is written."""
+    if (invalid := stores.check_location(project_path)) is not None:
+        return Refused(invalid)
+    hidden = [] if store is None else stores.sparse_hidden(store, project_path)
+    if not hidden:
+        return None
+    message = (
+        f"sparse checkout keeps {len(hidden)} of this folder's tracked paths, such as {hidden[0]}, out of this "
+        "worktree, so benchhand would see the project's source as deleted; widen the sparse checkout to the whole "
+        "folder, or turn it off"
+    )
+    return Refused(_finding(SPARSE_CHECKOUT, message, subject="repository"))
+
+
 def _displaced(examined: _Examined, *, init: bool) -> str | Refused | None:
     """With ``benchhand.toml`` absent, the project id that this worktree's location ref of the folder gives
-    [C-14]; ``init`` there is ``project.pending_recovery``. None when no ref names the folder."""
+    [C-14]; ``init`` there is ``project.pending_recovery``, and two refs that name the folder are
+    ``project.location_ambiguous``. None when no ref names the folder."""
     store = examined.store
     if examined.settings_present or store is None:
         return None
     worktree_id = stores.read_worktree_id(store)
     if not isinstance(worktree_id, str):
         return None if worktree_id is None else Refused(worktree_id)
-    project_id = stores.find_location(store, worktree_id, examined.project_path)
+    found = stores.find_locations(store, worktree_id, examined.project_path)
+    if len(found) > 1:
+        message = (
+            f"benchhand.toml is missing, and this worktree records projects {', '.join(found)} in this folder, so "
+            "which one to recover is unknown; put back the benchhand.toml of the one this folder holds"
+        )
+        return Refused(_finding(LOCATION_AMBIGUOUS, message))
+    project_id = found[0] if found else None
     if project_id is not None and init:
         message = (
             f"benchhand.toml is missing while this worktree's record of project {project_id} names this folder, "
@@ -187,8 +229,22 @@ def _resolved(folder: Path) -> Path:
 
 def open_project(folder: Path, *, init: bool = False) -> Opened | Refused:
     """Open the project in ``folder``, an absolute path, and with ``init`` create it when the folder holds none.
-    A refusal writes nothing."""
+    A refusal writes nothing.
+
+    Every open of one folder runs under the folder lock (:func:`~benchhand_core.storage.lock.hold_folder_lock`),
+    from reading ``benchhand.toml`` to publishing the location, so two first inits agree on one id: the second
+    reads the id the first wrote and opens it."""
     folder = _resolved(folder)
+    if not folder.is_dir():
+        return Refused(_finding(FOLDER_MISSING, "the project folder doesn't exist or isn't a folder"))
+    try:
+        with hold_folder_lock(folder):
+            return _open_examined(folder, init=init)
+    except StorageBusyError as busy:
+        return Refused(busy.finding())
+
+
+def _open_examined(folder: Path, *, init: bool) -> Opened | Refused:
     examined = _examine(folder)
     if isinstance(examined, Refused):
         return examined
@@ -200,21 +256,45 @@ def open_project(folder: Path, *, init: bool = False) -> Opened | Refused:
             return _pending_recovery(examined, displaced)
         if not init:
             return _not_found(folder)
-    try:
-        return _open(examined, init=init)
-    except StorageBusyError as busy:
-        return Refused(busy.finding())
+    elif examined.store is not None:
+        # A copy is refused before anything is written, the store lock's file included; _open checks again
+        # under the lock.
+        seen = _recorded(examined.store, examined.project_id)
+        if isinstance(seen, Refused):
+            return seen
+        if seen.location is not None and seen.location != examined.project_path:
+            return _moved(examined.store, seen.location, folder)
+    return _open(examined, init=init)
+
+
+@dataclass(frozen=True)
+class _Recorded:
+    """This worktree's id and the folder its location ref of a project records, each None while absent."""
+
+    worktree_id: str | None
+    location: str | None
+
+
+def _recorded(store: Store, project_id: str) -> _Recorded | Refused:
+    """What this worktree records of project ``project_id``, read without writing."""
+    worktree_id = stores.read_worktree_id(store)
+    if isinstance(worktree_id, Finding):
+        return Refused(worktree_id)
+    if worktree_id is None:
+        return _Recorded(None, None)
+    location = stores.read_location(store, stores.location_ref(project_id, worktree_id))
+    if isinstance(location, Finding):
+        return Refused(location)
+    return _Recorded(worktree_id, location)
 
 
 def _pending_recovery(examined: _Examined, project_id: str) -> Refused:
-    """Take the lock of the project that the location ref names, as recovery does. STUB(M2.2b): M2.2b's
-    recovery puts ``benchhand.toml`` back under it; until then the open stops here, having written nothing."""
+    """Take the lock of the project that the location ref names, as recovery does, only when its file exists, so
+    the refusal creates nothing. STUB(M2.2b): M2.2b's recovery puts ``benchhand.toml`` back under it, taking the
+    lock as every write does; until then the open stops here, having written nothing."""
     assert examined.store is not None
-    try:
-        with hold_store_lock(examined.store.common_dir, project_id):
-            pass
-    except StorageBusyError as busy:
-        return Refused(busy.finding())
+    with hold_existing_store_lock(examined.store.common_dir, project_id):
+        pass
     message = (
         f"benchhand.toml is missing while this worktree's record of project {project_id} names this folder, "
         "so a write that replaces it is pending, and this benchhand can't recover it yet; put benchhand.toml back"
@@ -303,20 +383,15 @@ def inspect_project(folder: Path) -> Opened | Refused:
         if isinstance(displaced, str):
             return _pending_recovery_unlocked(displaced)
         return displaced or _not_found(folder)
-    worktree_id = None if store is None else stores.read_worktree_id(store)
-    if isinstance(worktree_id, Finding):
-        return Refused(worktree_id)
-    recorded = None
-    if store is not None and worktree_id is not None:
-        recorded = stores.read_location(store, stores.location_ref(examined.project_id, worktree_id))
-    if isinstance(recorded, Finding):
-        return Refused(recorded)
-    if store is None or worktree_id is None or recorded is None:
+    seen = _Recorded(None, None) if store is None else _recorded(store, examined.project_id)
+    if isinstance(seen, Refused):
+        return seen
+    if store is None or seen.worktree_id is None or seen.location is None:
         message = "this folder's project isn't opened in this worktree yet"
         return Refused(_finding(NOT_OPENED, message), {"folder": str(folder)})
-    if recorded != examined.project_path:
-        return _moved(store, recorded, folder)
-    return Opened(folder, examined.project_id, worktree_id, examined.project_path, examined.stage)
+    if seen.location != examined.project_path:
+        return _moved(store, seen.location, folder)
+    return Opened(folder, examined.project_id, seen.worktree_id, examined.project_path, examined.stage)
 
 
 def _pending_recovery_unlocked(project_id: str) -> Refused:

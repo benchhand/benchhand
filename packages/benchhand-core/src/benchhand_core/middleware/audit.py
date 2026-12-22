@@ -120,7 +120,7 @@ class AuditStep:
     def _append(self, call: CallState, day: str, line: bytes) -> None:
         """Append ``line`` to the audit file of the UTC ``day``: the day's latest file while the line fits the
         rotation size, else the day's next file, after removing the files past retention."""
-        folder = make_dirs(call.context, AUDIT_FOLDER)
+        folder = make_dirs(call.context, AUDIT_FOLDER, refused=call.refused_folder)
         first_visit = folder not in self._pruned
         if first_visit:
             self._pruned.add(folder)

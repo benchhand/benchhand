@@ -20,4 +20,4 @@ Diagram 1 has no relationships.
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `project_path` | `ProjectRelativePath or const .` | yes |  |
+| `project_path` | `WorktreeRelativePath or const .` | yes |  |

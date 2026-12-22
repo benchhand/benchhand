@@ -13,7 +13,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `project_path` | [`ProjectRelativePath`](../config/benchhand.md#projectrelativepath) or `"."` | yes |  |
+| `project_path` | [`WorktreeRelativePath`](#worktreerelativepath) or `"."` | yes |  |
 
 No other properties are allowed.
 
@@ -32,3 +32,21 @@ Example:
   "project_path": "."
 }
 ```
+
+Example:
+
+```json
+{
+  "project_path": "hw/lamp:rev-b"
+}
+```
+
+## Definitions
+
+### `WorktreeRelativePath`
+
+A folder's path relative to the worktree root, as the host names it, with / separators: not absolute, normalised (no empty, . or .. segment, and no trailing /), and no control character (U+0000 to U+001F, U+007F), the rule of project.open's absolute folder. Any other character a host path holds, such as : in hw/lamp:rev-b, is kept
+
+Type: string
+
+Constraints: `pattern: "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$"`, `not: {"pattern": "(^|/)\\.{1,2}(/|$)"}`

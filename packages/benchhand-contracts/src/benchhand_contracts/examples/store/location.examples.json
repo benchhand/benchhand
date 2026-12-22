@@ -9,6 +9,9 @@
         },
         {
           "project_path": "."
+        },
+        {
+          "project_path": "hw/lamp:rev-b"
         }
       ],
       "invalid": [
@@ -41,6 +44,15 @@
           "pointer": "/x-conformance-unknown",
           "instance": {
             "project_path": ".",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 2,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "project_path": "hw/lamp:rev-b",
             "x-conformance-unknown": true
           }
         }

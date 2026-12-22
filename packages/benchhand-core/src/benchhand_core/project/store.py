@@ -16,6 +16,8 @@ folder, the worktree id and the location ref.
   and never under ``refs/worktree/``, so every worktree's ``git gc`` sees it as a root [E13]. It names a blob, the
   ``store/location`` contract's ``WorktreeLocation``: the project folder's path relative to the worktree root.
   It is created once, create-only; this module never moves it.
+- **Sparse checkout.** libgit2 doesn't apply it, so :func:`sparse_hidden` lists the folder's tracked paths that it
+  keeps out of the worktree, which Open refuses as ``git.sparse_checkout`` (design-v8.7 §1, RI-13).
 """
 
 from __future__ import annotations
@@ -44,13 +46,15 @@ __all__ = [
     "Store",
     "create_store",
     "create_location",
+    "check_location",
     "ensure_worktree_id",
-    "find_location",
+    "find_locations",
     "find_store",
     "location_ref",
     "new_ulid",
     "read_location",
     "read_worktree_id",
+    "sparse_hidden",
 ]
 
 UNSUPPORTED_REPO = "git.unsupported_repo"
@@ -203,14 +207,46 @@ def create_location(store: Store, ref: str, project_path: str) -> str | Finding:
     return recorded
 
 
-def find_location(store: Store, worktree_id: str, project_path: str) -> str | None:
-    """The id of the project whose location ref of this worktree records ``project_path``, or None when none does
-    (design-v8.7 §1, A displaced benchhand.toml [C-14]). A ref that names no location record names no folder."""
+def find_locations(store: Store, worktree_id: str, project_path: str) -> list[str]:
+    """The id of each project whose location ref of this worktree records ``project_path``, in id order (design-v8.7
+    §1, A displaced benchhand.toml [C-14]). More than one is ambiguous: a branch switch can bring another project
+    to the same folder, and each open of it records its own ref. A ref that names no location record names no
+    folder."""
     suffix = f"/wt/{worktree_id}/{_LOCATION_SUFFIX}"
+    found: list[str] = []
     for name in store.repo.references:
         if not (name.startswith(REF_ROOT) and name.endswith(suffix)):
             continue
         project_id = name[len(REF_ROOT) : -len(suffix)]
         if _is_ulid(project_id) and read_location(store, name) == project_path:
-            return project_id
+            found.append(project_id)
+    return sorted(found)
+
+
+def check_location(project_path: str) -> Finding | None:
+    """``project.location_invalid`` when the ``store/location`` contract can't record ``project_path``, so an open
+    refuses it before it writes anything; None when it can."""
+    try:
+        WorktreeLocation(project_path=project_path)
+    except pydantic.ValidationError:
+        message = "this folder's path in its worktree can't be recorded as a project location"
+        return Finding(code=LOCATION_INVALID, severity=Severity.error, subject="repository", message=message)
     return None
+
+
+def sparse_hidden(store: Store, project_path: str) -> list[str]:
+    """The tracked paths of the folder ``project_path`` that sparse checkout keeps out of this worktree, in index
+    order; empty when ``core.sparseCheckout`` is off (design-v8.7 §1). libgit2 doesn't apply sparse checkout, so a
+    path is hidden when its index entry has no file or folder in the worktree. In a sparse index, a folder outside
+    the checkout is one entry, ending in ``/``, that can hold the project folder itself."""
+    config = store.repo.config
+    if "core.sparseCheckout" not in config or not config.get_bool("core.sparseCheckout"):
+        return []
+    prefix = "" if project_path == "." else f"{project_path}/"
+    hidden: list[str] = []
+    for entry in store.repo.index:
+        path = os.fspath(entry.path)
+        inside = path.startswith(prefix) or (path.endswith("/") and prefix.startswith(path))
+        if inside and not os.path.lexists(store.workdir / path):
+            hidden.append(path)
+    return hidden

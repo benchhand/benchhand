@@ -179,9 +179,11 @@ _OWN: Mapping[str, str] = {
     "record.version_unsupported": "the record's record_version isn't the one this release reads",
     "record.work_limit": "the profile check or the annotation rules stopped at a work bound: the document, or its count of references or part files, is past it, so nothing is judged",
     # project, git: opening and creating a v8 project folder (design-v8.7 §§1, 3, 5 Open)
+    "git.sparse_checkout": "sparse checkout keeps some of the project folder's tracked paths out of the worktree, so nothing is opened",
     "git.unsupported_repo": "the git repository that holds the project folder is bare, or one libgit2 can't open, such as one with reftable refs, so nothing is opened",
     "project.folder_missing": "the project folder doesn't exist or isn't a folder",
-    "project.location_invalid": "this worktree's location ref of the project names no location record",
+    "project.location_ambiguous": "benchhand.toml is missing and more than one of this worktree's location refs names the folder, so which project to recover is unknown, and nothing is written",
+    "project.location_invalid": "this worktree's location ref of the project names no location record, or the folder's path can't be recorded as one",
     "project.moved": "this worktree's project lives in another folder, so the one opened is a copy, and nothing is written",
     "project.not_found": "the folder holds no project, no benchhand.toml with a project id; project.open with init creates one",
     "project.not_opened": "the folder's project isn't opened in this worktree yet",

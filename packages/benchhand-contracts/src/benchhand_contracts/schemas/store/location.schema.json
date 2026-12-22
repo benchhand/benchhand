@@ -14,7 +14,7 @@
     "project_path": {
       "anyOf": [
         {
-          "$ref": "../config/benchhand.schema.json#/$defs/ProjectRelativePath"
+          "$ref": "#/$defs/WorktreeRelativePath"
         },
         {
           "const": "."
@@ -28,6 +28,19 @@
     },
     {
       "project_path": "."
+    },
+    {
+      "project_path": "hw/lamp:rev-b"
     }
-  ]
+  ],
+  "$defs": {
+    "WorktreeRelativePath": {
+      "description": "A folder's path relative to the worktree root, as the host names it, with / separators: not absolute, normalised (no empty, . or .. segment, and no trailing /), and no control character (U+0000 to U+001F, U+007F), the rule of project.open's absolute folder. Any other character a host path holds, such as : in hw/lamp:rev-b, is kept",
+      "type": "string",
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    }
+  }
 }

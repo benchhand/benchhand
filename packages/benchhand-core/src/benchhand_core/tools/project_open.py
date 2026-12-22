@@ -12,9 +12,9 @@ bound one is refused with ``project.session_bound`` before anything is opened, a
 ``project.not_found``'s ``init`` and ``project.pending_recovery``'s plain open, is the envelope's ``refused`` with
 that call as its next action; every other one is ``error`` with its finding. A refused open writes nothing.
 
-An open writes before the session binds, so a session that takes no binding after start, a run of one command,
-refuses the bind after the folder's worktree id and location are written. They are the records the next open
-writes anyway.
+A session that takes no binding after start, a run of one command, refuses another folder before anything is
+opened, as a bound session does. A refused open sets ``CallState.refused_folder``, so the call's audit entry and
+chain log go to the user state directory, never into the folder it refused.
 
 STUB(M1.7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give; until
 the server reports it, it is false."""
@@ -110,8 +110,11 @@ def project_open_body(session: ProjectSession) -> ToolBody:
             folder = Path(os.path.realpath(arguments.folder))
             if binding is not None and folder != binding.root:
                 return _session_bound(_BOUND_MESSAGE)
+            if binding is None and not session.accepts(folder):
+                return _session_bound(_UNBOUND_MESSAGE)
         opened = open_project(folder, init=bool(arguments.init))
         if isinstance(opened, Refused):
+            call.refused_folder = folder
             return _refused(opened)
         if binding is None:
             try:

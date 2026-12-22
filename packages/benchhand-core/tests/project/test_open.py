@@ -13,10 +13,13 @@ from __future__ import annotations
 import json
 import re
 import shutil
+import threading
+import time
 import tomllib
 from pathlib import Path
 
 import pytest
+from benchhand_core.project import open as opening
 from benchhand_core.project.open import Opened, Refused, inspect_project, open_project
 from benchhand_core.project.store import new_ulid
 from benchhand_core.storage.lock import hold_store_lock
@@ -194,9 +197,10 @@ def test_a_copy_opened_in_the_same_worktree_is_moved_naming_both_folders_and_wri
 ) -> None:
     root = repository(tmp_path / "repo")
     original = lamp(root / "lamp")
-    _opened(open_project(original, init=True))
+    opened = _opened(open_project(original, init=True))
     copy = root / "lamp-copy"
     shutil.copytree(original, copy)
+    _lock_file(root, opened.project_id).unlink()  # the check comes before the lock, which would create it
     before, refs_before = snapshot(tmp_path), refs(root)
 
     refused = _refused(open_project(copy, init=init), "project.moved")
@@ -205,13 +209,18 @@ def test_a_copy_opened_in_the_same_worktree_is_moved_naming_both_folders_and_wri
     assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
 
 
+def _lock_file(root: Path, project_id: str) -> Path:
+    return root / ".git" / "benchhand" / f"{project_id}.lock"
+
+
 def _displaced(tmp_path: Path) -> tuple[Path, Opened]:
     """A project opened in a repository, its benchhand.toml then moved out of the folder, as a write's rename
-    leaves it before its install."""
+    leaves it before its install. Its store lock's file is removed, so a refusal that created it would show."""
     root = repository(tmp_path / "repo")
     folder = lamp(root / "lamp")
     opened = _opened(open_project(folder, init=True))
     (folder / "benchhand.toml").rename(tmp_path / "benchhand.toml.aside")
+    _lock_file(root, opened.project_id).unlink()
     return folder, opened
 
 
@@ -266,30 +275,186 @@ OLD_LAYOUTS = {
 
 @pytest.mark.parametrize("init", [False, True], ids=["open", "init"])
 @pytest.mark.parametrize("layout", list(OLD_LAYOUTS))
+@pytest.mark.parametrize("in_repository", [False, True], ids=["no-repo", "repo"])
 def test_a_folder_in_the_prototype_s_layout_is_old_layout_and_nothing_is_written(
-    tmp_path: Path, layout: str, init: bool
+    tmp_path: Path, layout: str, init: bool, in_repository: bool
 ) -> None:
-    """C-33: there is no importer, so open and init both refuse, and a folder that holds both layouts too."""
-    folder = tmp_path / "lamp"
+    """C-33: there is no importer, so open and init both refuse, and a folder that holds both layouts too, in a
+    real repository, its tree and refs unchanged, as well as with none."""
+    root = repository(tmp_path / "repo") if in_repository else tmp_path
+    folder = root / "lamp"
     for relative in OLD_LAYOUTS[layout]:
         (folder / relative).parent.mkdir(parents=True, exist_ok=True)
         (folder / relative).write_text(
             f'[project]\nid = "{new_ulid()}"\n' if relative.endswith(".toml") else ""
         )
-    before = snapshot(tmp_path)
+    if in_repository:
+        git(root, "add", "-A")
+        git(root, "commit", "-q", "-m", "the prototype's layout")
+    before, refs_before = snapshot(tmp_path), refs(root) if in_repository else []
 
     refused = _refused(open_project(folder, init=init), "project.old_layout")
 
     expected = "design/" if layout != "sealed" else ".benchhand/sealed/"
     assert expected in refused.finding.message
     assert refused.next_arguments is None
-    assert snapshot(tmp_path) == before
+    assert (snapshot(tmp_path), refs(root) if in_repository else []) == (before, refs_before)
 
 
 def test_a_missing_folder_is_refused_and_nothing_is_created(tmp_path: Path) -> None:
     _refused(open_project(tmp_path / "absent", init=True), "project.folder_missing")
 
     assert list(tmp_path.iterdir()) == []
+
+
+def _project_refs(root: Path) -> list[str]:
+    return git(root, "for-each-ref", "--format=%(refname)", "refs/benchhand/").splitlines()
+
+
+def _branch_switched(tmp_path: Path) -> tuple[Path, Opened, Opened]:
+    """Project A opened at hw/lamp on main, then a branch that holds another project B at the same path, opened
+    too: this worktree then has two location refs that name hw/lamp."""
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp")
+    first = _opened(open_project(folder, init=True))
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "lamp A")
+    git(root, "switch", "-q", "-c", "other")
+    (folder / "benchhand.toml").write_text(f'[project]\nid = "{new_ulid()}"\n', encoding="utf-8")
+    git(root, "commit", "-q", "-am", "lamp B")
+    second = _opened(open_project(folder))
+    return folder, first, second
+
+
+def test_after_a_branch_switch_two_projects_record_one_folder_and_a_displaced_open_is_ambiguous(
+    tmp_path: Path,
+) -> None:
+    """C-14: with two location refs naming the folder, open refuses before it takes either project's lock, so
+    with both lock files removed it creates neither, and it writes nothing else."""
+    folder, first, second = _branch_switched(tmp_path)
+    root = tmp_path / "repo"
+    assert first.project_id != second.project_id
+    assert first.worktree_id == second.worktree_id
+    assert len(_project_refs(root)) == 2
+    (folder / "benchhand.toml").rename(tmp_path / "benchhand.toml.aside")
+    for project_id in (first.project_id, second.project_id):
+        _lock_file(root, project_id).unlink()
+    before, refs_before = snapshot(tmp_path), refs(root)
+
+    refused = _refused(open_project(folder), "project.location_ambiguous")
+    with_init = _refused(open_project(folder, init=True), "project.location_ambiguous")
+    seen = _refused(inspect_project(folder), "project.location_ambiguous")
+
+    for result in (refused, with_init, seen):
+        assert first.project_id in result.finding.message and second.project_id in result.finding.message
+        assert result.next_arguments is None
+    assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
+
+
+def _settled(folder: Path, init: bool) -> list[Opened | Refused | BaseException]:
+    """Two opens of ``folder`` started together on two threads. Each read of ``benchhand.toml`` waits a little
+    before it returns, so without a lock both read the file before either writes it."""
+    barrier = threading.Barrier(2)
+    results: list[Opened | Refused | BaseException] = []
+
+    def run() -> None:
+        barrier.wait()
+        try:
+            results.append(open_project(folder, init=init))
+        except BaseException as failed:  # noqa: BLE001 - a thread's failure is the test's evidence
+            results.append(failed)
+
+    threads = [threading.Thread(target=run) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    return results
+
+
+@pytest.mark.parametrize("with_settings", [False, True], ids=["no-toml", "lamp-toml"])
+@pytest.mark.parametrize("in_repository", [False, True], ids=["no-repo", "repo"])
+def test_two_inits_of_one_folder_at_once_agree_on_one_project_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, with_settings: bool, in_repository: bool
+) -> None:
+    """Open's discovery and first init run under the folder lock: the second init reads the id the first wrote
+    and opens it, so one id is in benchhand.toml and one location ref names the folder."""
+    root = repository(tmp_path / "repo") if in_repository else tmp_path
+    folder = lamp(root / "lamp") if with_settings else root / "lamp"
+    folder.mkdir(exist_ok=True)
+    read = opening.load_project_settings
+
+    def slow_read(path: Path):  # noqa: ANN202 - the wrapped loader's own type
+        loaded = read(path)
+        time.sleep(0.02)
+        return loaded
+
+    monkeypatch.setattr(opening, "load_project_settings", slow_read)
+
+    results = _settled(folder, init=True)
+
+    opened = [_opened(result) for result in results if not isinstance(result, BaseException)]
+    assert len(opened) == 2, results
+    assert {result.project_id for result in opened} == {_settings(folder)["project"]["id"]}  # type: ignore[index]
+    assert sorted(result.initialised for result in opened) == [False, True]
+    assert _project_refs(root if in_repository else folder) == [
+        f"refs/benchhand/{opened[0].project_id}/wt/{opened[0].worktree_id}/location"
+    ]
+
+
+def test_a_folder_path_with_a_colon_is_recorded_as_the_host_names_it(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp:rev-b")
+
+    opened = _opened(open_project(folder, init=True))
+
+    assert opened.project_path == "hw/lamp:rev-b"
+    assert _location(root, opened.project_id, opened.worktree_id) == {"project_path": "hw/lamp:rev-b"}
+
+
+def test_a_folder_path_the_location_can_t_record_is_refused_before_any_write(tmp_path: Path) -> None:
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp\nb")
+    before, refs_before = snapshot(tmp_path), refs(root)
+
+    _refused(open_project(folder, init=True), "project.location_invalid")
+
+    assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
+
+
+def _sparse(tmp_path: Path, *patterns: str) -> Path:
+    """The lamp committed at hw/lamp, and a non-cone sparse checkout of ``patterns``."""
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "hw" / "lamp")
+    (root / "docs").mkdir()
+    (root / "docs" / "notes.md").write_text("notes\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "lamp")
+    git(root, "sparse-checkout", "set", "--no-cone", *patterns)
+    return folder
+
+
+def test_a_folder_whose_source_sparse_checkout_hides_is_refused_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    """Design \u00a71: libgit2 doesn't apply sparse checkout, so the hidden parts would read as deleted."""
+    folder = _sparse(tmp_path, "/*", "!/hw/lamp/parts/")
+    assert not (folder / "parts").exists()
+    root = tmp_path / "repo"
+    before, refs_before = snapshot(tmp_path), refs(root)
+
+    refused = _refused(open_project(folder, init=True), "git.sparse_checkout")
+
+    assert "hw/lamp/parts/" in refused.finding.message
+    assert (snapshot(tmp_path), refs(root)) == (before, refs_before)
+
+
+def test_a_sparse_checkout_that_hides_only_other_folders_opens_the_project(tmp_path: Path) -> None:
+    folder = _sparse(tmp_path, "/*", "!/docs/")
+
+    opened = _opened(open_project(folder, init=True))
+
+    assert opened.project_path == "hw/lamp"
 
 
 # --- inspect: what a reader sees, writing nothing -------------------------------------------------------------

@@ -4,8 +4,8 @@
 from __future__ import annotations
 
 from typing import Annotated, Literal
-from benchhand_contracts.base import ContractModel
 from pydantic import ConfigDict, StringConstraints
+from benchhand_contracts.base import ContractModel
 
 
 class WorktreeLocation(ContractModel):
@@ -20,5 +20,5 @@ class WorktreeLocation(ContractModel):
     )
     project_path: (
         Literal["."]
-        | Annotated[str, StringConstraints(pattern=r'^[^/\\:<>"|?*\u0000-\u001f][^\\:<>"|?*\u0000-\u001f]*$')]
+        | Annotated[str, StringConstraints(pattern=r"^[^/\u0000-\u001f\u007f]+(/[^/\u0000-\u001f\u007f]+)*$")]
     )

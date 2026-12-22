@@ -88,14 +88,46 @@ def hold_store_lock(common_dir: Path, project_id: str) -> Iterator[Path]:
         with contextlib.suppress(FileExistsError):  # another process made it first
             path.parent.mkdir()
         sync_folder(common_dir)
-    fd = os.open(path, _OPEN, _LOCK_FILE_MODE)
+    with _held(os.open(path, _OPEN, _LOCK_FILE_MODE), path):
+        yield path
+
+
+@contextlib.contextmanager
+def hold_existing_store_lock(common_dir: Path, project_id: str) -> Iterator[Path | None]:
+    """Take the store lock of project `project_id` as `hold_store_lock` does, but only when its file exists: with no
+    file, nothing is created and the block runs unlocked, yielding None. For a step that only refuses, which must
+    write nothing, not even the lock file."""
+    path = store_lock_path(common_dir, project_id)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+    except FileNotFoundError:
+        yield None
+        return
+    with _held(fd, path):
+        yield path
+
+
+@contextlib.contextmanager
+def hold_folder_lock(folder: Path) -> Iterator[Path]:
+    """Take an exclusive `flock` on the folder `folder` itself, waiting at most `LOCK_WAIT_SECONDS`, and hold it for
+    the block; yields the folder. It creates and writes nothing, so it can serialise the steps that run before a
+    project has an id or a repository, such as Open's discovery and first init (design-v8.7 §5 Open). Every
+    caller on the same folder, by any path to it, shares it. A missing folder raises `FileNotFoundError`, and a
+    wait past the bound `StorageBusyError` naming the folder."""
+    with _held(os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), folder):
+        yield folder
+
+
+@contextlib.contextmanager
+def _held(fd: int, path: Path) -> Iterator[None]:
+    """Take the lock on the open handle `fd` of `path`, hold it for the block, and close the handle after."""
     try:
         try:
             _take(fd)
         except StorageBusyError:
             raise StorageBusyError(path) from None
         try:
-            yield path
+            yield
         finally:
             fcntl.flock(fd, fcntl.LOCK_UN)
     finally:
