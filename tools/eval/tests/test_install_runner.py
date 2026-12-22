@@ -242,6 +242,32 @@ def test_a_census_the_deadline_cuts_short_leaves_a_watched_call_monitored(
     assert bounded(run, O2_LIMIT).outcome is Outcome.failed
 
 
+def test_a_full_length_census_timeout_handled_just_after_the_deadline_is_a_miss(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock, real, calls = FakeClock(), runner.process_table, itertools.count()
+    end = clock.now + 30.0
+    waits: list[float] = []
+
+    def full_wait_ends_late(timeout: float = 5.0) -> list[runner.Process]:
+        if next(calls) != 1:  # the first census answers, and so does the cleanup after the second
+            return real(timeout)
+        waits.append(timeout)
+        clock.now = end - 5.02  # starts with 5.02 s left, so gets its whole 5 s
+        clock.now += 5.03  # the handler runs 30 ms after the deadline
+        raise subprocess.TimeoutExpired(["ps"], timeout)
+
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(runner, "process_table", full_wait_ends_late)
+    with Lane().start(SLEEPER, placement, ChildLimits(CAP)) as child:
+        run = child.run(deadline_seconds=30.0)
+
+    assert waits == [5.0]
+    assert run.breach is Breach.deadline
+    assert run.peak_rss_bytes > 0  # a census had answered
+    assert bounded(run, O2_LIMIT).outcome is Outcome.incomplete
+
+
 def test_one_failed_census_leaves_a_call_that_ended_by_itself_incomplete(
     placement: Placement, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -373,6 +399,32 @@ def test_a_cleanup_verification_that_runs_out_of_time_fails_closed(
 
     monkeypatch.setattr(runner, "time", clock)
     monkeypatch.setattr(runner, "process_table", first_check_spends_the_budget)
+    with pytest.raises(CleanupFailedError, match="ps failed"):
+        child.reap()
+    monkeypatch.undo()
+
+    assert len(waits) == 2
+    assert child.process.poll() is not None
+    assert lane.stopped is not None
+
+
+def test_a_cleanup_verification_that_answers_late_fails_closed_even_with_no_survivor(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start(SLEEPER, placement, ChildLimits(CAP))
+    clock, real = FakeClock(), runner.process_table
+    waits: list[float] = []
+
+    def verification_answers_late(timeout: float = 5.0) -> list[runner.Process]:
+        waits.append(timeout)
+        table = real(timeout)
+        if len(waits) == 2:  # the first census that verifies the kill
+            clock.now += timeout + 0.01  # it lists no survivor, but after the budget
+        return table
+
+    monkeypatch.setattr(runner, "time", clock)
+    monkeypatch.setattr(runner, "process_table", verification_answers_late)
     with pytest.raises(CleanupFailedError, match="ps failed"):
         child.reap()
     monkeypatch.undo()

@@ -297,11 +297,13 @@ class _Watch:
     def _census(self, now: float, end: float) -> Breach | None:
         """Sample the group's memory, the wait bounded by what is left until ``end``. A census the host couldn't
         give is counted as a miss and never ends the call: the call ends unmonitored instead. One that ``end``
-        itself cut short isn't a miss: the call ended during it."""
+        itself cut short isn't a miss: the call ended during it. A census given its full wait and timing out is a
+        miss however late the handler runs."""
+        timeout = min(_PS_SECONDS, end - now)
         try:
-            launched = launched_processes(process_table(min(_PS_SECONDS, end - now)), self.group)
+            launched = launched_processes(process_table(timeout), self.group)
         except subprocess.TimeoutExpired:
-            if time.monotonic() < end:
+            if timeout >= _PS_SECONDS or time.monotonic() < end:
                 self.misses += 1
             return None
         except (OSError, subprocess.SubprocessError):
@@ -524,16 +526,21 @@ class ContainedChild:
     @staticmethod
     def _cleanup_census(until: float) -> list[Process]:
         """``process_table()``, asked at most ``CLEANUP_CENSUS_ATTEMPTS`` times when ``ps`` times out, each wait
-        bounded by what is left until ``until``; a failure, or no time left, goes to the caller."""
+        bounded by what is left until ``until``; a failure, no time left, or an answer that arrives after ``until``
+        goes to the caller as a timeout."""
         for attempt in range(1, CLEANUP_CENSUS_ATTEMPTS + 1):
             left = until - time.monotonic()
             if left <= 0:
                 break
             try:
-                return process_table(min(_PS_SECONDS, left))
+                table = process_table(min(_PS_SECONDS, left))
             except subprocess.TimeoutExpired:
                 if attempt == CLEANUP_CENSUS_ATTEMPTS:
                     raise
+                continue
+            if time.monotonic() > until:
+                raise subprocess.TimeoutExpired(["ps"], left)
+            return table
         raise subprocess.TimeoutExpired(["ps"], 0.0)
 
     def live_group(self) -> int | None:
