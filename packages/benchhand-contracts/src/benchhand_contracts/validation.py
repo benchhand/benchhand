@@ -350,11 +350,15 @@ class ContractValidator:
 
     def errors_of(self, instance: Any, *, survives_the_bridge: bool) -> Iterator[ValidationError]:
         """``iter_errors`` for a caller that has already asked whether ``instance`` survives the bridge."""
-        if self._engine is None or not survives_the_bridge or _has_empty_key(instance):
+        if self._engine is None or not survives_the_bridge:
             return self._legacy.iter_errors(instance)
         try:
             found = list(self._engine.iter_errors(instance))
         except ValueError:  # "Recursion limit reached": the engine before jsonschema-rs judges it, as it did
+            return self._legacy.iter_errors(instance)
+        if not found:
+            return iter(())  # an empty key only spoils a path, so a valid instance needs no walk for one
+        if _has_empty_key(instance):
             return self._legacy.iter_errors(instance)
         resolver = self._registry.resolver_with_root(Resource.from_contents(self.schema, DRAFT202012))
         return iter(ErrorTree(self.schema, resolver, instance, self._valid_under).build(found))
