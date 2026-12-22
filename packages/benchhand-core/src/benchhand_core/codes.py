@@ -51,6 +51,12 @@ from benchhand_core.providers.diagnostics import finding_code
 __all__ = ["CODES", "UNEMITTED", "computed", "emissions", "main", "unregistered", "used_codes"]
 
 _OWN: Mapping[str, str] = {
+    # checks: the build's check results and planned outputs (design-v8.7 §2, M3.2)
+    "check.duplicate": "a build has more than one result for one (check, subject) pair, where exactly one is expected",
+    "check.excluded": "an applicable check that flow.toml's [build] list leaves out wasn't run, so its result is unknown",
+    "check.not_applicable_undeclared": "a check reported not_applicable where the check registry declares no such exemption, so its result is unknown",
+    "check.not_run": "an expected check gave no result for a subject, so its result is unknown",
+    "output.missing": "a planned output of a build has no bytes in the build tree",
     # cli: the CLI's own findings about providers (spec 009, FR-053)
     "cli.provider_name_reserved": "a provider is named like a core command of the CLI, so its cli entries aren't mounted and the core command keeps the name",
     # decisions: the decision files under design/decisions/ and the approvals they record
