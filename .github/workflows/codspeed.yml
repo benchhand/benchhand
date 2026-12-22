@@ -15,10 +15,9 @@
 #                 on x64 and arm64.
 #   dispatch      the full simulation set on the CPU simulation instrument only, Memory off, on x64 and arm64.
 #   walltime      the set in tests/benchmarks/walltime (each test with a `walltime-justified:` line) runs on a Gen 1 macro
-#                 runner on the nightly schedule, on a release-candidate tag and on a dispatch with `macro_test`. The
-#                 shared workflow (v3.1.0) never starts it on a pull request, so the `bench:macro` label has no effect and
-#                 a walltime run on a pull request is started by hand, by a dispatch with `macro_test`. The opt-in is
-#                 raised upstream (PR body, "Known gaps").
+#                 runner on the nightly schedule, on a release-candidate tag, on a dispatch with `macro_test`, and on a
+#                 same-repository pull request labelled `bench:macro` (shared workflow v3.2.0). Labelling is why
+#                 `labeled` is in this caller's pull_request types, and only here: in ci.yml it would rerun everything.
 # It never runs in the merge queue: CodSpeed rejects `merge_group`. The shared workflow stays on its fixed hosted and
 # CodSpeed runners (the upload authenticates with OIDC), so no runner-routing job precedes it.
 name: codspeed
@@ -28,7 +27,7 @@ on:
     branches: [main]
     tags: ["rc/v[0-9]*"]
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, labeled]
   schedule:
     - cron: "17 3 * * *"
   workflow_dispatch:
@@ -52,7 +51,7 @@ permissions: {}
 
 jobs:
   codspeed:
-    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@9f86604649a5cad272cb04a3dac973af9d42e1a5 # v3.1.0
+    uses: sjors-agentic/ci-workflows/.github/workflows/codspeed.yml@c0ab315ba374e21946ec9eeff203a073beb53b7f # v3.2.0
     permissions:
       contents: read
       id-token: write
