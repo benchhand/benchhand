@@ -32,6 +32,7 @@ from benchhand_contracts.models.model.diff_schema import VersionDiffResult
 from benchhand_contracts.models.provider.protocol_schema import KernelBuildInput, KernelInspectInput
 from benchhand_contracts.models.record.part_build_schema import PartBuildRecord
 from benchhand_contracts.models.tool.descriptor_schema import ToolDescriptor
+from benchhand_core.config import ConfigPaths, load_config
 from benchhand_core.config.limits import ResolvedLimits, resolve_limits
 from benchhand_core.config.load import ConfigRead
 from benchhand_core.middleware import (
@@ -46,6 +47,7 @@ from benchhand_core.middleware import (
     build_chain,
 )
 from benchhand_core.middleware.descriptors import DeclaredTool, check_descriptors, defined_flags
+from benchhand_core.providers import ProviderHost
 from jsonschema import Draft202012Validator
 
 CONTRACTS = "https://benchhand.dev/contracts/"
@@ -1430,6 +1432,7 @@ class _RunInputs:
     home: Path | None = None
     config_findings: tuple[Finding, ...] = ()
     environ: Mapping[str, str] = field(default_factory=dict)
+    providers: ProviderHost | None = None
 
     @property
     def limits(self) -> ResolvedLimits:
@@ -1445,18 +1448,31 @@ class _RunInputs:
 SHIPPED_FLAGS = defined_flags(ROOT / "packages" / "benchhand" / "src" / "benchhand" / "flags.yaml")
 
 
-def _mcp_kernel_view(enabled: set[str]) -> list[str]:
-    registry, _chain = build_chain(_RunInputs(), defined_flags=SHIPPED_FLAGS, enabled_flags=enabled)
-    return sorted(name for name in registry.view(Surface.mcp) if name.startswith(("model.", "sdk.")))
+def _mcp_kernel_view(enabled: set[str], tmp_path: Path) -> list[str]:
+    """The kernel tools of the MCP view of a run in a project with a provider host. The model tools that read or write
+    a model are bound to the run's host and are neither listed nor dispatched without one (spec 016, FR-053)."""
+    paths = ConfigPaths(
+        user_file=tmp_path / "user" / "benchhand.toml",
+        project_file=tmp_path / "project" / "benchhand.toml",
+        home=tmp_path / "home",
+    )
+    host = ProviderHost(load_config(paths), project_root=tmp_path / "project")
+    try:
+        registry, _chain = build_chain(
+            _RunInputs(providers=host), defined_flags=SHIPPED_FLAGS, enabled_flags=enabled
+        )
+        return sorted(name for name in registry.view(Surface.mcp) if name.startswith(("model.", "sdk.")))
+    finally:
+        host.close()
 
 
-def test_with_kernel_tools_off_the_mcp_view_holds_sdk_describe_and_no_model_tool() -> None:
+def test_with_kernel_tools_off_the_mcp_view_holds_sdk_describe_and_no_model_tool(tmp_path: Path) -> None:
     assert "kernel-tools" in SHIPPED_FLAGS
-    assert _mcp_kernel_view(set()) == ["sdk.describe"]
+    assert _mcp_kernel_view(set(), tmp_path) == ["sdk.describe"]
 
 
-def test_with_kernel_tools_on_the_mcp_view_holds_all_eight_model_tools() -> None:
-    assert _mcp_kernel_view({"kernel-tools"}) == [*KERNEL_TOOLS, "sdk.describe"]
+def test_with_kernel_tools_on_the_mcp_view_holds_all_eight_model_tools(tmp_path: Path) -> None:
+    assert _mcp_kernel_view({"kernel-tools"}, tmp_path) == [*KERNEL_TOOLS, "sdk.describe"]
 
 
 def test_the_kernel_tools_flag_is_off_by_default_with_its_owner_and_removal_date() -> None:
