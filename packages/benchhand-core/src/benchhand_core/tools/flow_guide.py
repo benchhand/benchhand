@@ -10,7 +10,10 @@ writing nothing (:func:`~benchhand_core.project.open.inspect_project`):
 
 - No project bound, or a bound folder that doesn't open as it stands: the open-project guide, whose next action is
   ``project.open``: with no arguments when no project is bound, else the call that goes on from the folder's
-  refusal, or a plain open of the folder.
+  refusal, or a plain open of the bound project. Neither names the bound folder: ``project.open`` with no
+  ``folder`` opens the bound one, so one tree gives one guide wherever it sits. The refused folder is the call's
+  ``refused_folder``, so its audit entry and chain log go to the user state directory, never into that folder, as
+  ``project.open``'s do.
 - An open project: its stage, ``[flow] stage`` in ``benchhand.toml`` or the first stage, and the stage guide's
   first step as the next action, ``env.doctor``, which checks that the build tools are ready.
 
@@ -21,6 +24,8 @@ Not built yet: the fragments' reads aren't reported to the call's provenance, be
 ``benchhand_core``, outside the package root the edge names."""
 
 from __future__ import annotations
+
+from pathlib import Path
 
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextAction
 from benchhand_contracts.models.flow.guide_schema import GuideRequest
@@ -53,10 +58,12 @@ def _stage(name: str | None) -> Stage:
 
 
 class OpenProjectSource:
-    """The flow's state of the session's project, read once per call and writing nothing."""
+    """The flow's state of the session's project, read once per call and writing nothing. After a read, ``refused``
+    is the bound folder when it didn't open, else None."""
 
     def __init__(self, session: ProjectSession) -> None:
         self._session = session
+        self.refused: Path | None = None
 
     def read(self) -> FlowState | NoProject:
         binding = self._session.binding()
@@ -64,7 +71,11 @@ class OpenProjectSource:
             return NoProject(next_actions=[_open({}, _UNBOUND_REASON, needs_user=True)])
         opened = inspect_project(binding.root)
         if isinstance(opened, Refused):
-            arguments = dict(opened.next_arguments or {"folder": str(binding.root)})
+            self.refused = binding.root
+            # The refusal's folder is the bound one, which project.open opens when it names none.
+            arguments = {
+                key: value for key, value in (opened.next_arguments or {}).items() if key != "folder"
+            }
             reason = opened.finding.message if opened.next_arguments is not None else _OPEN_REASON
             return NoProject(next_actions=[_open(arguments, reason, needs_user=bool(arguments.get("init")))])
         first = EnvelopeNextAction(tool=FIRST_ACTION, arguments={}, reason=_FIRST_REASON, needs_user=False)
@@ -79,6 +90,10 @@ def flow_guide_body(session: ProjectSession) -> ToolBody:
         if not isinstance(request, GuideRequest):
             raise TypeError("flow.guide runs only on its validated arguments")
         reader = GuideReader(GuidePackage.shipped(), lambda _read: None)
-        return guide(request, OpenProjectSource(session), reader)
+        source = OpenProjectSource(session)
+        envelope = guide(request, source, reader)
+        if source.refused is not None:
+            call.refused_folder = source.refused
+        return envelope
 
     return body

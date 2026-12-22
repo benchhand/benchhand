@@ -380,6 +380,42 @@ def test_the_guide_of_a_bound_folder_that_no_longer_opens_names_the_open_call(
 
     assert guided["payload"]["fragment"] == "guides/open-project.md"
     assert [(action["tool"], action["arguments"]) for action in guided["next_actions"]] == [
-        ("project.open", {"folder": str(folder.resolve()), "init": True})
+        ("project.open", {"init": True})
     ]
     assert snapshot(tmp_path) == before
+
+
+def test_two_copies_of_one_bound_tree_give_one_guide(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
+) -> None:
+    """The guide of a bound folder that doesn't open names no folder: project.open with none opens the bound one,
+    so the same tree in two places gives the same result (fuzz oracle O6)."""
+    guides = []
+    for place in ("work", "twin"):
+        folder = _prototype(tmp_path / place).resolve()
+        session = OneShotSession(ProjectBinding(folder, "root"))
+        guides.append(_sent(_call(chain_for(session), "flow.guide", {}, project_root=folder)))
+
+    assert guides[0] == guides[1]
+    assert [(action["tool"], action["arguments"]) for action in guides[0]["next_actions"]] == [
+        ("project.open", {})
+    ]
+
+
+@pytest.mark.parametrize("setup", [_prototype, _copy], ids=["old-layout", "moved"])
+def test_the_guide_of_the_run_s_own_project_that_doesn_t_open_writes_nothing_into_it(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path, setup: Callable[[Path], Path]
+) -> None:
+    """flow.guide reads: its audit entry for a bound folder that doesn't open goes to the user state folder, as a
+    refused project.open's does."""
+    folder = setup(tmp_path).resolve()
+    session = OneShotSession(ProjectBinding(folder, "root"))
+    before = snapshot(tmp_path)
+    state = Path(os.environ["XDG_STATE_HOME"])
+    entries = len(_audit_lines(state))
+
+    guided = _sent(_call(chain_for(session), "flow.guide", {}, project_root=folder))
+
+    assert guided["payload"]["fragment"] == "guides/open-project.md"
+    assert snapshot(tmp_path) == before
+    assert [entry["tool"] for entry in _audit_lines(state)[entries:]] == ["flow.guide"]
