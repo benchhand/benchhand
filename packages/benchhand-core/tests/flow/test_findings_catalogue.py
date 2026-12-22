@@ -80,6 +80,8 @@ BUILT = re.compile(r"flow\.[a-z0-9_.{}%]*")
 # Strings that fit the grammar and start with `flow.`, and are no finding code. Each is listed by name.
 NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
+    "flow.toml": "the name of the v8 project's flow file (project/load.py)",
+    "flow.schema.json": "the name of the flow file's contract schema (project/load.py)",
     "flow.guide": "the name of a tool",
     "flow.impact": "the name of a tool",
     "flow.transition": "the name of a tool",

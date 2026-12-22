@@ -31,7 +31,15 @@ from benchhand_contracts.models.config.benchhand_schema import BenchhandConfig
 from benchhand_contracts.models.provider.settings_schema import ProviderSettings
 from benchhand_contracts.validation import root_schema_id
 
-from benchhand_core.config.lines import KeyPath, Position, key_positions, locate, parse_error_position
+from benchhand_core.config.lines import (
+    MAX_DEPTH,
+    KeyPath,
+    Position,
+    depth_over,
+    key_positions,
+    locate,
+    parse_error_position,
+)
 from benchhand_core.config.oserror import errno_name
 from benchhand_core.config.providers import (
     SELECT,
@@ -485,6 +493,13 @@ def _load_source(
         # The parser's message can quote the source, so only its position is kept.
         line, column = parse_error_position(error, text)
         return {}, [_finding(source, SETTINGS_PARSE_ERROR, "isn't valid TOML", _Place(line, column))], None
+    if depth_over(data, MAX_DEPTH) > MAX_DEPTH:
+        # The index of key positions is quadratic in the depth of a header, which the cap on size doesn't bound.
+        return (
+            {},
+            [_finding(source, SETTINGS_INVALID_VALUE, "can't be checked: a value is too large or too deep")],
+            None,
+        )
     try:
         positions = key_positions(text)
         retired = _without_retired(source, data, positions) if schema_id == BENCHHAND_CONFIG_SCHEMA_ID else []
