@@ -549,6 +549,37 @@ def test_a_rejected_property_name_is_refused_at_the_member_without_quoting_the_k
     assert [(violation.pointer, violation.quote) for violation in named] == [("/profiles/Bad Name", None)]
 
 
+def test_an_empty_key_under_property_names_is_a_violation_not_a_crash() -> None:
+    found = violations(f"{CONTRACTS}project/assembly.schema.json", {"occurrence": {"": {}}})
+    assert [(violation.pointer, violation.schema_path.rsplit("/", 1)[-1], violation.quote) for violation in found] == [
+        ("/occurrence/", "pattern", None),
+        ("/occurrence/", "oneOf", None),
+    ]
+
+
+def test_a_violation_of_the_value_at_an_empty_key_points_at_the_empty_key() -> None:
+    found = violations(f"{CONTRACTS}project/assembly.schema.json", {"occurrence": {"": 0, "ok": 1}})
+    assert [(violation.pointer, violation.schema_path.rsplit("/", 1)[-1], violation.quote) for violation in found] == [
+        ("/occurrence/", "pattern", None),
+        ("/occurrence/", "type", "0"),
+        ("/occurrence/", "oneOf", "0"),
+        ("/occurrence/ok", "type", "1"),
+        ("/occurrence/ok", "oneOf", "1"),
+    ]
+
+
+def test_an_empty_key_between_two_members_of_a_path_is_kept_in_the_pointer() -> None:
+    schema = {"properties": {"a": {"additionalProperties": {"additionalProperties": {"type": "integer"}}}}}
+    registry = Registry().with_resource(
+        "urn:test:empty",
+        Resource.from_contents(
+            {"$schema": "https://json-schema.org/draft/2020-12/schema", "$id": "urn:test:empty", **schema}
+        ),
+    )
+    (found,) = violations("urn:test:empty", {"a": {"": {"b": "x"}}}, registry=registry)
+    assert (found.pointer, found.quote) == ("/a//b", '"x"')
+
+
 def test_a_relative_reference_resolves_against_its_own_base_through_the_string_guard() -> None:
     """PR #315 review r3: the guard looked the document up, then resolved the relative ref again from the
     document's own URI, which named a different document."""

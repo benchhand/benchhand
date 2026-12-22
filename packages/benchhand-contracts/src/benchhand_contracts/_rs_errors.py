@@ -167,6 +167,34 @@ def locate(
         return _Located({}, None if keyword is None else str(keyword), path, _UNPLACED)
 
 
+def with_empty_keys(instance: Any, path: Sequence[str | int], target: Any) -> list[str | int]:
+    """``path`` with the empty keys that jsonschema-rs leaves out of an instance path (``{"a": {"": 0}}`` has the
+    path ``["a"]`` for the ``0``), put back where the walk down ``instance`` ends at ``target``. A path that has
+    no such place is returned as it is."""
+    found = _restored(instance, list(path), target)
+    return list(path) if found is None else found
+
+
+def _restored(node: Any, rest: list[str | int], target: Any) -> list[str | int] | None:
+    if not rest and node == target:
+        return []
+    steps: list[tuple[str | int, list[str | int]]] = []
+    if rest and (isinstance(node, list) or (isinstance(node, dict) and rest[0] in node)):
+        steps.append((rest[0], rest[1:]))
+    if isinstance(node, dict) and "" in node:
+        steps.append(("", rest))
+    for step, remaining in steps:
+        child: Any = node
+        try:
+            child = child[step]
+        except (LookupError, TypeError):
+            continue
+        below = _restored(child, remaining, target)
+        if below is not None:
+            return [step, *below]
+    return None
+
+
 def value_at(instance: Any, path: Iterable[str | int]) -> Any:
     """The value of ``instance`` at ``path``."""
     for step in path:
@@ -315,8 +343,13 @@ class ErrorTree:
         if kind == "PropertyNames":
             # One error per rejected key, which jsonschema judges as an instance of its own at the object's path.
             nested = error.kind.as_dict()["error"]
-            return self._convert(nested, parent, instance_path=list(error.instance_path), key=nested.instance)
-        path = list(error.instance_path if instance_path is None else instance_path)
+            path = with_empty_keys(self._instance, error.instance_path, error.instance)
+            return self._convert(nested, parent, instance_path=path, key=nested.instance)
+        path = (
+            with_empty_keys(self._instance, error.instance_path, error.instance)
+            if instance_path is None
+            else list(instance_path)
+        )
         value = key if key is not None else value_at(self._instance, path)
         evaluation = list(error.evaluation_path)
         if kind == "FalseSchema":
