@@ -34,11 +34,14 @@ opens of one folder that start before it has an id or a repository settle on one
 
 **Recovery** (Open step 3; bead bhn-gp6tx.3). Under the store lock, after the ``project.moved`` check and before any
 other write, :func:`~benchhand_core.project.onepath.recover_one_path_writes` finishes or rolls back each one-path write
-that a kill left, and the open reports what it found as warnings. With ``benchhand.toml`` absent and the location ref
-naming the folder, that recovery runs under the lock of the project the ref names, which puts the original file
-back; the open then reads it again [C-14]. With no project id from either, only an open can have written a pending
-``plan.json``, so its recovery runs under the folder lock that every open of the folder holds. Every
-``benchhand.toml`` edit of an open is a one-path write."""
+that a kill left, and the open reports what it found as warnings. When ``benchhand.toml`` names no project id,
+because it is absent, displaced by a write, or edited, and this worktree's location ref names the folder, that
+recovery runs under the lock of the project the ref names, which waits for a live write of that project and puts
+back a file a kill displaced; the open then reads it again [C-14]. Only with no such ref, so that no open of the
+folder ever finished in this worktree and only an open can have written a pending ``plan.json``, does its recovery
+run under the folder lock alone, which every open of the folder holds. Under the store lock the open reads
+``benchhand.toml`` again, so it acts on what a write that finished meanwhile left: a project id that changed is
+``project.changed``. Every ``benchhand.toml`` edit of an open is a one-path write, and its warnings are the open's."""
 
 from __future__ import annotations
 
@@ -53,6 +56,7 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project import store as stores
 from benchhand_core.project.edit import set_key
+from benchhand_core.project.faults import fault_point
 from benchhand_core.project.onepath import (
     OnePathWrite,
     pending_paths,
@@ -71,6 +75,7 @@ from benchhand_core.storage.lock import (
 )
 
 __all__ = [
+    "CHANGED",
     "ENCLOSING_REPO",
     "FOLDER_MISSING",
     "LOCATION_AMBIGUOUS",
@@ -87,6 +92,7 @@ __all__ = [
 ]
 
 OLD_LAYOUT = "project.old_layout"
+CHANGED = "project.changed"
 MOVED = "project.moved"
 PENDING_RECOVERY = "project.pending_recovery"
 NOT_FOUND = "project.not_found"
@@ -214,27 +220,37 @@ def _displaced(examined: _Examined, *, init: bool) -> str | Refused | None:
     """With ``benchhand.toml`` absent, the project id that this worktree's location ref of the folder gives
     [C-14]; ``init`` there is ``project.pending_recovery``, and two refs that name the folder are
     ``project.location_ambiguous``. None when no ref names the folder."""
-    store = examined.store
-    if examined.settings_present or store is None:
+    if examined.settings_present:
         return None
-    worktree_id = stores.read_worktree_id(store)
-    if not isinstance(worktree_id, str):
-        return None if worktree_id is None else Refused(worktree_id)
-    found = stores.find_locations(store, worktree_id, examined.project_path)
-    if len(found) > 1:
-        message = (
-            f"benchhand.toml is missing, and this worktree records projects {', '.join(found)} in this folder, so "
-            "which one to recover is unknown; put back the benchhand.toml of the one this folder holds"
-        )
-        return Refused(_finding(LOCATION_AMBIGUOUS, message))
-    project_id = found[0] if found else None
-    if project_id is not None and init:
+    project_id = _location_owner(examined)
+    if isinstance(project_id, str) and init:
         message = (
             f"benchhand.toml is missing while this worktree's record of project {project_id} names this folder, "
             "so a write that replaces it is pending; open the folder without init to recover it"
         )
         return Refused(_finding(PENDING_RECOVERY, message), {"folder": str(examined.folder)})
     return project_id
+
+
+def _location_owner(examined: _Examined) -> str | Refused | None:
+    """The project that this worktree's location ref of the folder names, whatever ``benchhand.toml`` holds; None
+    with no repository, no worktree id or no such ref. Two refs that name the folder are
+    ``project.location_ambiguous``."""
+    store = examined.store
+    if store is None:
+        return None
+    worktree_id = stores.read_worktree_id(store)
+    if not isinstance(worktree_id, str):
+        return None if worktree_id is None else Refused(worktree_id)
+    found = stores.find_locations(store, worktree_id, examined.project_path)
+    if len(found) > 1:
+        state = "names no project id" if examined.settings_present else "is missing"
+        message = (
+            f"benchhand.toml {state}, and this worktree records projects {', '.join(found)} in this folder, so "
+            "which one to recover is unknown; put back the benchhand.toml of the one this folder holds"
+        )
+        return Refused(_finding(LOCATION_AMBIGUOUS, message))
+    return found[0] if found else None
 
 
 NO_PROJECT_ID = "benchhand.toml has no [project] id, so this folder isn't a project yet"
@@ -306,34 +322,52 @@ def _open_examined(folder: Path, *, init: bool, adopt_repository: bool) -> Opene
 
 def _recover_unnamed(examined: _Examined, *, init: bool) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
     """Open step 3's one-path recovery for a folder whose ``benchhand.toml`` names no project id, then the folder
-    read again. With the location ref naming the folder it runs under that project's lock, and puts back the
-    ``benchhand.toml`` a kill displaced [C-14]. With no ref, only an open, which holds the folder lock, can have
-    left a ``plan.json``, so the folder lock is enough. A folder with an id recovers under its lock in
-    :func:`_open`."""
+    read again. With the location ref naming the folder, whether the file is absent or holds no id, it runs under
+    that project's lock, which waits for a live write of it, and puts back the ``benchhand.toml`` a kill displaced
+    [C-14]. Only with no ref, so that no open of the folder finished in this worktree and only an open, which holds
+    the folder lock, can have left a ``plan.json``, is the folder lock enough. A folder with an id recovers under
+    its lock in :func:`_open`."""
     if examined.project_id is not None:
         return examined, ()
-    displaced = _displaced(examined, init=init)
-    if isinstance(displaced, Refused):
-        return displaced
-    if displaced is None:
-        if not pending_paths(examined.folder):
-            return examined, ()
-        recovered = recover_one_path_writes(examined.folder)
-    else:
-        store = examined.store
-        if store is None:  # a location ref needs a repository, so _displaced found none
-            return examined, ()
-        with hold_existing_store_lock(store.common_dir, displaced) as held:
-            if held is None:
-                return _pending_recovery(displaced)
-            recovered = recover_one_path_writes(examined.folder)
+    owner = _displaced(examined, init=init) if not examined.settings_present else _location_owner(examined)
+    if isinstance(owner, Refused):
+        return owner
+    pending = bool(pending_paths(examined.folder))
+    if owner is None:
+        return _recover_first_init(examined) if pending else (examined, ())
+    if examined.settings_present and not pending:
+        return examined, ()
+    return _recover_owned(examined, owner)
+
+
+def _recover_first_init(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+    """The recovery of a plan that only an earlier open can have left, under the folder lock this open holds."""
+    recovered = recover_one_path_writes(examined.folder)
     if isinstance(recovered, Finding):
         return Refused(recovered)
     again = _examine(examined.folder)
+    return again if isinstance(again, Refused) else (again, tuple(recovered))
+
+
+def _recover_owned(examined: _Examined, owner: str) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+    """The recovery under the lock of project ``owner``, which the location ref of the folder names, and the folder
+    read again under it. ``benchhand.toml`` still absent, or naming another project, is
+    ``project.pending_recovery``."""
+    store = examined.store
+    if store is None:  # a location ref needs a repository, so _location_owner found none
+        return examined, ()
+    fault_point("open.locking")
+    with hold_existing_store_lock(store.common_dir, owner) as held:
+        if held is None:
+            return _pending_recovery(owner)
+        recovered = recover_one_path_writes(examined.folder)
+        if isinstance(recovered, Finding):
+            return Refused(recovered)
+        again = _examine(examined.folder)
     if isinstance(again, Refused):
         return again
-    if displaced is not None and again.project_id != displaced:
-        return _pending_recovery(displaced)
+    if again.project_id not in (None, owner) or (again.project_id is None and not again.settings_present):
+        return _pending_recovery(owner)
     return again, tuple(recovered)
 
 
@@ -422,6 +456,7 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
     if store is None:
         store = stores.create_store(examined.folder)
     project_id = examined.project_id or stores.new_ulid()
+    fault_point("open.locking")
     with hold_store_lock(store.common_dir, project_id):
         worktree_id = stores.ensure_worktree_id(store)
         if isinstance(worktree_id, Finding):
@@ -432,10 +467,11 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
             return Refused(recorded)
         if recorded is not None and recorded != examined.project_path:
             return _moved(store, recorded, examined.folder)
-        recovered = recover_one_path_writes(examined.folder)
-        if isinstance(recovered, Finding):
-            return Refused(recovered)
-        edited = _write_settings(examined, project_id if examined.project_id is None else None, created_repo)
+        locked = _locked_settings(examined)
+        if isinstance(locked, Refused):
+            return locked
+        current, recovered = locked
+        edited = _write_settings(current, project_id if examined.project_id is None else None, created_repo)
         if isinstance(edited, Finding):
             return Refused(edited)
         if recorded is None:
@@ -445,11 +481,34 @@ def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()
         project_id,
         worktree_id,
         examined.project_path,
-        examined.stage,
+        current.stage,
         created_repo=created_repo,
         initialised=examined.project_id is None,
-        findings=(*findings, *recovered),
+        findings=(*findings, *recovered, *edited),
     )
+
+
+def _locked_settings(examined: _Examined) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+    """Under the store lock: a named project's recovery, then ``benchhand.toml`` read again, since a write of the
+    project that finished while this open waited for the lock can have changed it. A folder with no id was
+    recovered under the right lock before (:func:`_recover_unnamed`). A project id other than the one locked is
+    ``project.changed``."""
+    recovered: list[Finding] = []
+    if examined.project_id is not None:
+        found = recover_one_path_writes(examined.folder)
+        if isinstance(found, Finding):
+            return Refused(found)
+        recovered = found
+    current = _examine(examined.folder)
+    if isinstance(current, Refused):
+        return current
+    if current.project_id != examined.project_id:
+        message = (
+            "benchhand.toml's [project] id changed while this open waited for the project's lock, so nothing more "
+            "was written; open the folder again"
+        )
+        return Refused(_finding(CHANGED, message, path=CONFIG_FILE), {"folder": str(examined.folder)})
+    return current, tuple(recovered)
 
 
 def _moved(store: Store, recorded: str, folder: Path) -> Refused:
@@ -461,16 +520,19 @@ def _moved(store: Store, recorded: str, folder: Path) -> Refused:
     return Refused(_finding(MOVED, message))
 
 
-def _write_settings(examined: _Examined, new_id: str | None, created_repo: bool) -> None | Finding:
+def _write_settings(
+    examined: _Examined, new_id: str | None, created_repo: bool
+) -> tuple[Finding, ...] | Finding:
     """Write ``[project] id`` for an init and ``[git] branch = "always"`` in a repository this open created, each
-    an edit that leaves every other byte of ``benchhand.toml`` as it was."""
+    an edit that leaves every other byte of ``benchhand.toml`` as it was. Returns the write's warnings, such as the
+    ``write.recovered`` of an editor's bytes it kept, or its refusal."""
     edits: list[tuple[list[str | int], str]] = []
     if new_id is not None:
         edits.append((["project", "id"], new_id))
     if created_repo:
         edits.append((["git", "branch"], BRANCH_ALWAYS))
     if not edits:
-        return None
+        return ()
     text = read_text(examined.folder, CONFIG_FILE) if examined.settings_present else ""
     if isinstance(text, Finding):
         return text
@@ -481,7 +543,7 @@ def _write_settings(examined: _Examined, new_id: str | None, created_repo: bool)
             return edited
         text = edited
     written = write_one_path(examined.folder, OnePathWrite(CONFIG_FILE, start, text.encode()))
-    return None if written.written else written.findings[0]
+    return written.findings if written.written else written.findings[0]
 
 
 def inspect_project(folder: Path) -> Opened | Refused:

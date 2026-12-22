@@ -13,51 +13,54 @@ under the project's store lock, which its caller holds:
 2. Classify by the bytes X at the path: X = goal succeeds at once, as a retry whose edit already landed does; X other
    than start is ``write.conflict``, and nothing moves; X = start, or nothing at the path, displaces the file into a
    slot (:mod:`~benchhand_core.project.slots`), checks it, and installs the goal with ``link()``, which never
-   replaces a name an editor recreated.
+   replaces a name an editor recreated. A displaced entry that isn't a regular file is put back, never replaced, and
+   a goal that can't be linked to the path (``EXDEV``) has the displaced file linked back first.
 3. Complete: the slot stays where it is. A slot whose bytes differ from start means an editor wrote through a
    descriptor it opened before the write, and the reply names it as ``write.recovered``. Then the
-   ``tmp/write-<ulid>/`` folder, which holds only benchhand's own files, is removed.
+   ``tmp/write-<ulid>/`` folder is removed. Its goal file can be the installed one, which an editor can have written
+   into and then replaced at the path: with no other name and bytes other than the goal's, it is kept beside the
+   slots and named as ``write.recovered`` too.
 
 :func:`recover_one_path_writes` runs on open, under the same lock, for each ``plan.json`` that a kill left. The
 caller never got a reply, so an incomplete edit is rolled back: a displaced file is linked back to its path and its
-slot keeps its name. No step deletes a slot or a slot record [V7-1, FI-1]."""
+slot keeps its name. A slot whose record names another path or start than its plan is ``write.record_invalid``, and
+nothing moves. Each folder the rollback relies on is synced before the plan goes. No step deletes a slot or a slot
+record [V7-1, FI-1]."""
 
 from __future__ import annotations
 
 import contextlib
 import errno
 import hashlib
-import json
 import os
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
-from typing import Any
 
-import pydantic
 from benchhand_contracts import Finding
 from benchhand_contracts.models.common.finding_schema import Severity
 from benchhand_contracts.models.store.one_path_plan_schema import OnePathPlan
 from benchhand_contracts.models.store.slot_check_schema import PutBack
-from benchhand_contracts.validation import violations
 
 from benchhand_core.middleware.digest import canonical_json
 from benchhand_core.project.faults import fault_point
-from benchhand_core.project.formats import dispatch
 from benchhand_core.project.slots import (
     Observed,
     Slot,
     check,
     cross_device,
     displace,
+    is_regular,
     observe,
+    put_back_other,
+    read_record,
     read_slots,
     record_invalid,
     remove_unfilled,
+    retained_goal,
 )
 from benchhand_core.project.ulid import is_ulid, new_ulid
 from benchhand_core.storage.atomic import make_dirs, sync_fd, sync_folder, write_new
-from benchhand_core.storage.inside import read_regular
 
 __all__ = [
     "ABSENT",
@@ -80,7 +83,6 @@ PLAN_NAME = "plan.json"
 GOAL_NAME = "goal"
 PLAN_FORMAT = "benchhand.plan/1"
 PLAN_SCHEMA = "https://benchhand.dev/contracts/store/one-path-plan.schema.json"
-_PLAN_CAP = 64 * 1024  # bytes of a plan.json read; one holds a path and two hashes
 _NEW_FILE_MODE = 0o644  # a file the write creates, narrowed by the umask (design-v8.7 §5, Write plans)
 _CREATE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC
 
@@ -128,9 +130,11 @@ def write_one_path(folder: Path, write: OnePathWrite) -> OnePathResult:
     )
     _write_plan(tmp, plan, write.goal, observe(folder / write.path).mode)
     fault_point("plan.synced")
-    result = _apply(folder, plan, plan_id, tmp / GOAL_NAME)
-    _finish(tmp)
-    return result
+    result, done = _apply(folder, plan, plan_id, tmp / GOAL_NAME)
+    if not done:  # a displaced entry stays in its slot, and the next open settles it from the plan
+        return result
+    kept = _finish(folder, plan_id, tmp, plan)
+    return replace(result, findings=(*result.findings, *kept))
 
 
 def _write_plan(tmp: Path, plan: OnePathPlan, goal: bytes, mode: int | None) -> None:
@@ -150,29 +154,44 @@ def _write_plan(tmp: Path, plan: OnePathPlan, goal: bytes, mode: int | None) -> 
     write_new(tmp / PLAN_NAME, canonical_json(plan.model_dump(mode="json", exclude_none=True)))
 
 
-def _apply(folder: Path, plan: OnePathPlan, plan_id: str, goal: Path) -> OnePathResult:
-    """Steps 2 and 3: classify, displace, check, install and complete."""
+def _apply(folder: Path, plan: OnePathPlan, plan_id: str, goal: Path) -> tuple[OnePathResult, bool]:
+    """Steps 2 and 3: classify, displace, check, install and complete. The flag says whether the write is done, so
+    its ``tmp/write-<ulid>/`` goes; it is False only while a displaced entry the path held can't be put back."""
     target = folder / plan.path
     seen = observe(target)
     if seen.sha256 == plan.goal:
-        return OnePathResult(True)
+        return OnePathResult(True), True
     if seen.sha256 is not None and seen.sha256 != plan.start:
-        return OnePathResult(False, (conflict(plan.path, ()),))
+        return OnePathResult(False, (conflict(plan.path, ()),)), True
     fault_point("classified")
-    slot: Slot | None = None
+    slots: tuple[Slot, ...] = ()
     if seen.sha256 is not None:
         assert seen.mode is not None  # a regular file was hashed
         displaced = displace(folder, plan.path, plan_id=plan_id, start=plan.start, start_mode=seen.mode)
         if isinstance(displaced, Finding):
-            return OnePathResult(False, (displaced,))
-        slot = displaced
-    if slot is not None and not _checked_equal(slot):
-        return OnePathResult(False, (conflict(plan.path, (slot,)),))
-    slots = () if slot is None else (slot,)
+            return OnePathResult(False, (displaced,)), True
+        if displaced is not None and not is_regular(displaced.file):
+            return _displaced_other(displaced)
+        slots = () if displaced is None else (displaced,)
+    if slots and not _checked_equal(slots[0]):
+        return OnePathResult(False, (conflict(plan.path, slots),)), True
     if (refused := _install(goal, target, plan.path, slots)) is not None:
-        return OnePathResult(False, (refused,))
+        return OnePathResult(False, (refused,)), True
     fault_point("installed")
-    return OnePathResult(True, tuple(_recovered(slots)))
+    return OnePathResult(True, tuple(_recovered(slots))), True
+
+
+def _displaced_other(slot: Slot) -> tuple[OnePathResult, bool]:
+    """The rename moved something other than a regular file into the slot, such as a folder a checkout put at the
+    path after the classification: it is put back and the write is ``write.conflict``. While the path is taken, it
+    stays in its slot, which the refusal names, and the plan stays for the next open."""
+    path = slot.record.path
+    if not put_back_other(slot):
+        return OnePathResult(False, (conflict(path, (slot,)),)), False
+    if os.path.lexists(slot.file):
+        return OnePathResult(False, (conflict(path, (slot,)),)), True
+    remove_unfilled(slot, empty_folder=True)
+    return OnePathResult(False, (conflict(path, ()),)), True
 
 
 def _checked_equal(slot: Slot) -> bool:
@@ -182,7 +201,7 @@ def _checked_equal(slot: Slot) -> bool:
 
 def _install(goal: Path, target: Path, path: str, slots: Sequence[Slot]) -> Finding | None:
     """Link the goal's bytes to ``target``. ``write.conflict`` when an editor created the name meanwhile, which
-    keeps it, and ``write.cross_device`` when the path is on another file system than ``.benchhand/``."""
+    keeps it, and ``write.cross_device`` when the path is on another file system than ``.benchhand/tmp/``."""
     make_dirs(target.parent)
     try:
         os.link(goal, target)
@@ -191,9 +210,23 @@ def _install(goal: Path, target: Path, path: str, slots: Sequence[Slot]) -> Find
     except OSError as failed:
         if failed.errno != errno.EXDEV:
             raise
-        return cross_device(path)
+        return _undo_displacement(target, path, slots)
     sync_folder(target.parent)
     return None
+
+
+def _undo_displacement(target: Path, path: str, slots: Sequence[Slot]) -> Finding:
+    """The goal can't be linked to ``target``, as when ``.benchhand/tmp/`` is on another file system than the path
+    but ``.benchhand/recovered/`` isn't: link the displaced file back, which never replaces a save an editor made
+    meanwhile, and refuse with ``write.cross_device``. An error raised here leaves the plan, which the next open rolls
+    back."""
+    for slot in slots:
+        try:
+            os.link(slot.file, target)
+        except FileExistsError:
+            return conflict(path, slots)
+        sync_folder(target.parent)
+    return cross_device(path)
 
 
 def _recovered(slots: Sequence[Slot], severity: Severity = Severity.warning) -> list[Finding]:
@@ -220,13 +253,38 @@ def conflict(path: str, slots: Sequence[Slot], severity: Severity = Severity.err
     return Finding(code=CONFLICT, severity=severity, path=path, message=message)
 
 
-def _finish(tmp: Path) -> None:
-    """Remove ``tmp/write-<ulid>/``, which holds only benchhand's own ``plan.json`` and goal bytes."""
+def _finish(folder: Path, plan_id: str, tmp: Path, plan: OnePathPlan | None) -> list[Finding]:
+    """Remove ``tmp/write-<ulid>/``: its ``plan.json`` and its goal file, once :func:`_keep_edited_goal` has kept an
+    installed goal that holds an editor's only copy. With no plan, the goal was never installed."""
+    kept = [] if plan is None else _keep_edited_goal(folder, plan_id, tmp / GOAL_NAME, plan)
     for name in (PLAN_NAME, GOAL_NAME):
         (tmp / name).unlink(missing_ok=True)
     with contextlib.suppress(OSError):  # a name benchhand didn't write keeps the folder; nothing reads it
         tmp.rmdir()
     sync_folder(tmp.parent)
+    return kept
+
+
+def _keep_edited_goal(folder: Path, plan_id: str, goal: Path, plan: OnePathPlan) -> list[Finding]:
+    """An installed goal file is the path's file too, so an editor can write into it and another then replace the
+    path. With another name, the path's or a slot's, or the goal's own bytes, it holds nothing of an editor's alone;
+    otherwise it is moved beside the plan's slots and named as ``write.recovered``."""
+    try:
+        links = os.lstat(goal).st_nlink
+    except FileNotFoundError:
+        return []
+    if links > 1 or observe(goal).sha256 == plan.goal:
+        return []
+    kept = retained_goal(folder, plan_id, plan.path)
+    os.rename(goal, kept)
+    sync_folder(kept.parent)
+    sync_folder(goal.parent)
+    shown = kept.relative_to(folder).as_posix()
+    message = (
+        f"an editor wrote to {plan.path} after benchhand installed it, and the path was replaced since; those bytes "
+        f"are kept in {shown}"
+    )
+    return [Finding(code=RECOVERED, severity=Severity.warning, path=shown, message=message)]
 
 
 def pending_paths(folder: Path) -> list[Path]:
@@ -267,7 +325,10 @@ def recover_one_path_writes(folder: Path) -> list[Finding] | Finding:
 
 
 def _recover_plan(folder: Path, plan_id: str, tmp: Path) -> list[Finding] | Finding:
-    plan = _read_plan(folder, tmp / PLAN_NAME)
+    try:
+        plan = read_record(tmp / PLAN_NAME, folder, (PLAN_FORMAT, PLAN_SCHEMA, OnePathPlan))
+    except FileNotFoundError:  # a kill came before it was written
+        plan = None
     if isinstance(plan, Finding):
         return plan
     found: list[Finding] = []
@@ -275,37 +336,50 @@ def _recover_plan(folder: Path, plan_id: str, tmp: Path) -> list[Finding] | Find
         slots = read_slots(folder, plan_id)
         if isinstance(slots, Finding):
             return slots
-        found = _roll_back(folder, plan, slots)
-    _finish(tmp)
-    return found
+        if (mismatched := _mismatched(plan, slots)) is not None:
+            return mismatched
+        rolled = _roll_back(folder, plan, slots)
+        if isinstance(rolled, Finding):
+            return rolled
+        found = rolled
+        _sync_settled(folder, plan, slots)
+    return [*found, *_finish(folder, plan_id, tmp, plan)]
 
 
-def _read_plan(folder: Path, path: Path) -> OnePathPlan | Finding | None:
-    """The plan at ``path`` read by its format, or None when a kill came before it was written."""
-    shown = path.relative_to(folder).as_posix()
-    try:
-        document = json.loads(read_regular(path, _PLAN_CAP))
-    except FileNotFoundError:
-        return None
-    except (OSError, ValueError):
-        return record_invalid(shown)
-
-    def read(found: Mapping[str, Any]) -> OnePathPlan | Finding:
-        if violations(PLAN_SCHEMA, found):
-            return record_invalid(shown)
-        try:
-            return OnePathPlan.model_validate(found)
-        except pydantic.ValidationError:
-            return record_invalid(shown)
-
-    return dispatch(shown, document, {PLAN_FORMAT: read})
+def _mismatched(plan: OnePathPlan, slots: Sequence[Slot]) -> Finding | None:
+    """``write.record_invalid`` for the first slot that isn't this plan's: its record names another path or start,
+    or its check record contradicts itself. Each record can pass its contract alone, so the pair is checked before
+    anything is linked."""
+    for slot in slots:
+        checked = slot.check
+        torn = checked is not None and checked.equals_start != (checked.sha256 == slot.record.start)
+        if slot.record.path != plan.path or slot.record.start != plan.start or torn:
+            return record_invalid(slot.record_path.relative_to(slot.folder).as_posix())
+    return None
 
 
-def _roll_back(folder: Path, plan: OnePathPlan, slots: Sequence[Slot]) -> list[Finding]:
+def _sync_settled(folder: Path, plan: OnePathPlan, slots: Sequence[Slot]) -> None:
+    """Sync the path's folder and each slot's folders before the plan goes: a kill after a rename or a link and
+    before its sync leaves a name the replay sees, and that the plan alone could otherwise restore after a power
+    loss."""
+    folders = {
+        (folder / plan.path).parent,
+        *(slot.slot_dir for slot in slots),
+        *(slot.plan_dir for slot in slots),
+    }
+    for path in sorted(folders):
+        if path.is_dir():
+            sync_folder(path)
+
+
+def _roll_back(folder: Path, plan: OnePathPlan, slots: Sequence[Slot]) -> list[Finding] | Finding:
     """The one-path recovery table: settle each slot, link a displaced file back to an empty path, then report.
     A put-back that found the path taken, now or in the killed run, is ``write.conflict``, as the uninterrupted run
     gives."""
-    filled, taken = _settle(slots)
+    settled = _settle(slots)
+    if isinstance(settled, Finding):
+        return settled
+    filled, named, taken = settled
     target = folder / plan.path
     seen = observe(target)
     if seen.sha256 is None and filled:
@@ -320,18 +394,28 @@ def _roll_back(folder: Path, plan: OnePathPlan, slots: Sequence[Slot]) -> list[F
             fault_point("rollback.linked")
         seen = observe(target)
     if taken:
-        return [conflict(plan.path, filled, Severity.warning)]
-    return _report(plan, filled, seen)
+        return [conflict(plan.path, named, Severity.warning)]
+    return _report(plan, filled, named, seen)
 
 
-def _settle(slots: Sequence[Slot]) -> tuple[list[Slot], bool]:
-    """Remove the record of each slot whose rename never happened, check each filled one that has no check record
-    yet, and say whether any put-back, of the killed run or of this check, found the path taken."""
+def _settle(slots: Sequence[Slot]) -> tuple[list[Slot], list[Slot], bool] | Finding:
+    """Remove the record of each slot whose rename never happened, put back each entry that isn't a regular file,
+    check each filled one that has no check record yet, and say whether any put-back, of the killed run or of this
+    one, found the path taken. Returns the slots that hold a regular file, every slot that keeps a name, and that
+    flag; a checked slot whose file is gone is ``write.record_invalid``."""
     filled: list[Slot] = []
+    named: list[Slot] = []
     taken = False
     for slot in slots:
         if not slot.filled():
-            remove_unfilled(slot)
+            if slot.check is not None:  # the check hashed a file here, so only a hand edit removed it
+                return record_invalid(slot.shown)
+            remove_unfilled(slot, empty_folder=os.path.lexists(slot.slot_dir))
+            continue
+        if not is_regular(slot.file):
+            kept, other_taken = _settle_other(slot)
+            taken = taken or other_taken
+            named.extend(kept)
             continue
         if slot.check is None:
             checked = check(slot)
@@ -340,15 +424,29 @@ def _settle(slots: Sequence[Slot]) -> tuple[list[Slot], bool]:
         elif slot.check.put_back != PutBack.none:
             taken = True  # the killed run's own put-back: an editor saved, and its conflict stands
         filled.append(slot)
-    return filled, taken
+        named.append(slot)
+    return filled, named, taken
 
 
-def _report(plan: OnePathPlan, filled: Sequence[Slot], seen: Observed) -> list[Finding]:
+def _settle_other(slot: Slot) -> tuple[list[Slot], bool]:
+    """A slot that holds something other than a regular file, such as a folder: put it back at its path, and say
+    whether it still has a name in the slot and whether the path was taken."""
+    if not put_back_other(slot):
+        return [slot], True
+    if os.path.lexists(slot.file):
+        return [slot], False
+    remove_unfilled(slot, empty_folder=True)
+    return [], False
+
+
+def _report(
+    plan: OnePathPlan, filled: Sequence[Slot], named: Sequence[Slot], seen: Observed
+) -> list[Finding]:
     """What the open reports once the path is settled: nothing when the path holds a slot's own file (rolled back)
     or nothing at all; ``write.recovered`` for a changed slot when the path holds goal or start; otherwise an
-    editor's bytes hold the path, ``write.conflict``."""
+    editor's bytes hold the path, ``write.conflict``, naming every slot that keeps a name."""
     if seen.sha256 is None or seen.identity in {observe(slot.file).identity for slot in filled}:
         return []
     if seen.sha256 in (plan.goal, plan.start):
         return _recovered(filled)
-    return [conflict(plan.path, filled, Severity.warning)]
+    return [conflict(plan.path, named, Severity.warning)]

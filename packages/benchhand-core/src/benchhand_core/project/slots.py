@@ -13,6 +13,13 @@ the path into it, so no slot is ever reused and a kill between the rename and th
 linked back to its path. The slot keeps its name either way, so an editor's later writes through a descriptor it
 opened before land in a named file [E4, E10].
 
+A displaced entry that isn't a regular file, such as a folder a checkout put at the path between the classification
+and the rename, is put back by :func:`put_back_other` and never replaced by the goal.
+
+A write whose installed goal an editor wrote into, and whose path an editor then replaced, keeps that file as
+``goal-<ulid>/<base name>`` beside the plan's slots (:func:`retain_goal`): it holds no slot record, since nothing at
+the path was displaced into it.
+
 Nothing here unlinks a name that holds a user's bytes. The only names removed are benchhand's own: a slot record
 whose rename never happened, and an empty slot folder. ``benchhand recovered clear`` is the only remover of a
 slot."""
@@ -53,10 +60,14 @@ __all__ = [
     "check",
     "cross_device",
     "displace",
+    "is_regular",
     "observe",
+    "put_back_other",
+    "read_record",
     "read_slots",
     "record_invalid",
     "remove_unfilled",
+    "retained_goal",
 ]
 
 CROSS_DEVICE = "write.cross_device"
@@ -71,7 +82,9 @@ _RECORD_SUFFIX = ".json"
 _CHECK_SUFFIX = ".check.json"
 _RECORD_CAP = 64 * 1024  # bytes of a slot or check record read; one holds a path and a few hashes
 _CHUNK = 1024 * 1024
-_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+# A FIFO opens at once instead of waiting for a writer, and the fstat of the descriptor refuses it.
+_READ = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+_GOAL_PREFIX = "goal-"
 OTHER = "other"
 """What :func:`observe` reports for a name that holds no regular file, such as a folder or a link: it never equals
 a sha256, so it classifies as an editor's change."""
@@ -147,8 +160,17 @@ class Slot:
         return self.file.relative_to(self.folder).as_posix()
 
     def filled(self) -> bool:
-        """Whether the rename into the slot happened: the slot folder exists."""
-        return os.path.lexists(self.slot_dir)
+        """Whether the rename into the slot happened: the displaced entry is in the slot folder. A slot folder that
+        is empty comes from a kill between its ``mkdir`` and the rename."""
+        return os.path.lexists(self.file)
+
+
+def is_regular(path: Path) -> bool:
+    """Whether ``path`` names a regular file, following no link."""
+    try:
+        return stat.S_ISREG(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        return False
 
 
 def _now() -> str:
@@ -176,6 +198,7 @@ def displace(folder: Path, path: str, *, plan_id: str, start: str, start_mode: i
     write_new(slot.record_path, canonical_json(record.model_dump(mode="json")))
     slot.slot_dir.mkdir()
     sync_folder(slot.plan_dir)
+    fault_point("slot.made")
     source = folder / path
     try:
         os.rename(source, slot.file)
@@ -194,19 +217,55 @@ def displace(folder: Path, path: str, *, plan_id: str, start: str, start_mode: i
 
 def cross_device(path: str) -> Finding:
     message = (
-        f"{path} is on another file system than .benchhand/, so benchhand can't move it aside before it replaces "
-        "it; nothing was changed"
+        f"{path} is on another file system than .benchhand/, so benchhand can't move it aside and replace it; it "
+        "was left as it was"
     )
     return Finding(code=CROSS_DEVICE, severity=Severity.error, path=path, message=message)
 
 
 def remove_unfilled(slot: Slot, *, empty_folder: bool = False) -> None:
     """Remove the record of a slot whose rename never happened, and with ``empty_folder`` its empty folder: both
-    are benchhand's own and name no user bytes."""
+    are benchhand's own and name no user bytes. A folder that holds anything keeps both."""
     if empty_folder:
-        slot.slot_dir.rmdir()
+        try:
+            slot.slot_dir.rmdir()
+        except OSError as failed:
+            if failed.errno != errno.ENOENT:
+                return
     slot.record_path.unlink()
     sync_folder(slot.plan_dir)
+
+
+def put_back_other(slot: Slot) -> bool:
+    """Put a displaced entry that isn't a regular file back at its path, never over anything there: a folder is
+    renamed back only while the path is empty, which leaves its slot folder empty, and anything else is linked back,
+    so its slot keeps a name. False when the path is taken, and the entry stays in its slot."""
+    target = slot.folder / slot.record.path
+    try:
+        if stat.S_ISDIR(os.lstat(slot.file).st_mode):
+            if os.path.lexists(target):
+                return False
+            os.rename(slot.file, target)
+        else:
+            os.link(slot.file, target, follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    except OSError as failed:
+        if failed.errno in (errno.EEXIST, errno.ENOTEMPTY, errno.ENOTDIR, errno.EISDIR):
+            return False
+        raise
+    sync_folder(target.parent)
+    sync_folder(slot.slot_dir)
+    return True
+
+
+def retained_goal(folder: Path, plan_id: str, path: str) -> Path:
+    """A new name beside plan ``plan_id``'s slots for an installed goal that an editor wrote into after the path
+    was replaced: ``goal-<ulid>/<base name>``, its folder made and synced."""
+    kept = folder / RECOVERED_DIR / plan_id / f"{_GOAL_PREFIX}{new_ulid()}" / Path(path).name
+    make_dirs(kept.parent)
+    sync_folder(kept.parent.parent)
+    return kept
 
 
 def check(slot: Slot) -> SlotCheck | None:
@@ -257,33 +316,38 @@ def read_slots(folder: Path, plan_id: str) -> list[Slot] | Finding:
 
 def _read_slot(folder: Path, plan_id: str, attempt: str) -> Slot | Finding:
     bare = Slot(folder, plan_id, attempt, SlotRecord.model_construct())
-    record = _read_record(bare.record_path, folder, SLOT_FORMAT, SLOT_SCHEMA, SlotRecord)
+    record = read_record(bare.record_path, folder, (SLOT_FORMAT, SLOT_SCHEMA, SlotRecord))
     if isinstance(record, Finding):
         return record
     if not os.path.lexists(bare.check_path):
         return Slot(folder, plan_id, attempt, record)
-    checked = _read_record(bare.check_path, folder, CHECK_FORMAT, CHECK_SCHEMA, SlotCheck)
+    checked = read_record(bare.check_path, folder, (CHECK_FORMAT, CHECK_SCHEMA, SlotCheck))
     if isinstance(checked, Finding):
         return checked
     return Slot(folder, plan_id, attempt, record, checked)
 
 
-def _read_record[Model: pydantic.BaseModel](
-    path: Path, folder: Path, format_name: str, schema: str, model: type[Model]
+def read_record[Model: pydantic.BaseModel](
+    path: Path, folder: Path, contract: tuple[str, str, type[Model]]
 ) -> Model | Finding:
-    """Read the record at ``path`` by its format, then check it against its contract's schema and model."""
+    """Read the record at ``path``, at most 64 KiB, by its format, then check it against its contract, a format
+    name, a schema id and a model. A record that can't be read, decoded or checked, nested too deeply for the
+    decoder included, is ``write.record_invalid``; ``FileNotFoundError`` is raised for an absent one."""
+    format_name, schema, model = contract
     shown = path.relative_to(folder).as_posix()
     try:
         document = json.loads(read_regular(path, _RECORD_CAP))
-    except (OSError, ValueError):
+    except FileNotFoundError:
+        raise
+    except (OSError, ValueError, RecursionError):
         return record_invalid(shown)
 
     def read(found: Mapping[str, Any]) -> Model | Finding:
-        if violations(schema, found):
-            return record_invalid(shown)
         try:
+            if violations(schema, found):
+                return record_invalid(shown)
             return model.model_validate(found)
-        except pydantic.ValidationError:
+        except (pydantic.ValidationError, RecursionError):
             return record_invalid(shown)
 
     return dispatch(shown, document, {format_name: read})

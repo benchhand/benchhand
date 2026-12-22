@@ -13,9 +13,11 @@ with a new file; an in-place write goes through a descriptor the editor opened b
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import signal
+import threading
 import time
 import tomllib
 from collections.abc import Callable, Collection
@@ -88,7 +90,8 @@ def _append(fd: int, data: bytes = IN_PLACE) -> None:
 
 def _slots(folder: Path) -> list[Path]:
     """Every displaced file under ``.benchhand/recovered/``, in plan and attempt order."""
-    return sorted(path for path in (folder / ".benchhand" / "recovered").glob("*/*/*"))
+    found = (folder / ".benchhand" / "recovered").glob("*/*/*")
+    return sorted(path for path in found if not path.parent.name.startswith("goal-"))
 
 
 def _records(slot: Path) -> tuple[dict[str, object], dict[str, object] | None]:
@@ -155,6 +158,86 @@ def _killed(pid: int) -> None:
 def _killed_write(folder: Path, point: str, signals: Path) -> None:
     """A write of GOAL over START killed at ``point``."""
     _killed(_child(lambda: _write(folder), signals, kill=point))
+
+
+def _exited(pid: int) -> int:
+    _, status = os.waitpid(pid, 0)
+    assert os.WIFEXITED(status), status
+    return os.WEXITSTATUS(status)
+
+
+def _kept_goals(folder: Path) -> list[Path]:
+    """Every installed goal a write kept beside its slots, ``recovered/<plan>/goal-<ulid>/<name>``."""
+    return sorted((folder / ".benchhand" / "recovered").glob("*/goal-*/*"))
+
+
+def _plan(folder: Path) -> Path:
+    [tmp] = _tmp_writes(folder)
+    return tmp / "plan.json"
+
+
+def _make_folder(path: Path) -> None:
+    """A checkout that replaces the file at ``path`` with a folder of one file."""
+    path.unlink()
+    path.mkdir()
+    (path / "notes.txt").write_bytes(EDITOR)
+
+
+def _open_waiting(folder: Path, signals: Path) -> tuple[threading.Thread, list[Opened | Refused]]:
+    """``open_project`` in a thread, which writes ``open.locking.ready`` in ``signals`` when it is about to wait for a
+    store lock. A fork of the test process comes before the thread starts."""
+    result: list[Opened | Refused] = []
+
+    def run() -> None:
+        def hook(point: str) -> None:
+            if point == "open.locking":
+                (signals / "open.locking.ready").touch()
+
+        with fault_hook(hook):
+            result.append(open_project(folder))
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    deadline = time.monotonic() + _WAIT_SECONDS
+    while not (signals / "open.locking.ready").exists() and thread.is_alive():
+        assert time.monotonic() < deadline, "the open never reached the store lock"
+        time.sleep(0.001)
+    return thread, result
+
+
+def _without_id(folder: Path) -> None:
+    """An editor's save of ``benchhand.toml`` with its ``[project] id`` removed."""
+    text = (folder / "benchhand.toml").read_text()
+    _rename_save(
+        folder / "benchhand.toml",
+        "".join(line for line in text.splitlines(keepends=True) if not line.startswith("id = ")).encode(),
+    )
+
+
+def _link_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``.benchhand/tmp/`` on another file system than the path, ``.benchhand/recovered/`` on the same one: the
+    goal's ``link()`` fails with ``EXDEV``."""
+    real = os.link
+
+    def link(src: object, dst: object, **kwargs: object) -> None:
+        if Path(str(src)).name == "goal":
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real(src, dst, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "link", link)
+
+
+def _rename_exdev(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``.benchhand/recovered/`` on another file system than the path: the rename into a slot fails with
+    ``EXDEV``."""
+    real = os.rename
+
+    def rename(src: object, dst: object, **kwargs: object) -> None:
+        if "/.benchhand/recovered/" in str(dst):
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real(src, dst, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(os, "rename", rename)
 
 
 # --- live writes ------------------------------------------------------------------------------------------------
@@ -289,6 +372,134 @@ def test_an_editor_writing_through_a_descriptor_opened_before_the_write_is_named
     assert slot.read_bytes() == START + IN_PLACE
 
 
+@pytest.mark.parametrize("killed", [False, True], ids=["live", "killed"])
+def test_two_editor_saves_after_the_install_keep_the_edit_written_into_the_installed_goal(
+    tmp_path: Path, killed: bool
+) -> None:
+    """At ``installed``, editor 1 writes into the path in place, which is the goal file benchhand installed, and
+    editor 2 rename-saves over the path: the staged goal is then the only name of editor 1's edit, so the cleanup
+    keeps it, live or on the reopen after a kill, and names it write.recovered [FI-1]."""
+    folder = _project(tmp_path)
+
+    def editors() -> None:
+        _append(_held(folder / SPEC))
+        _rename_save(folder / SPEC, SECOND)
+
+    if killed:
+        _killed_write(folder, "installed", tmp_path / "signals")
+        editors()
+        findings = _opened(open_project(folder)).findings
+    else:
+        with fault_hook(lambda point: editors() if point == "installed" else None):
+            findings = _write(folder).findings
+
+    [kept] = _kept_goals(folder)
+    [slot] = _slots(folder)
+    assert kept.read_bytes() == GOAL + IN_PLACE
+    assert (folder / SPEC).read_bytes() == SECOND
+    assert slot.read_bytes() == START
+    assert _codes(findings)[-1:] == [("write.recovered", "warning")]
+    assert findings[-1].path == kept.relative_to(folder).as_posix()
+    assert _codes(findings)[:-1] == ([("write.conflict", "warning")] if killed else [])
+    assert _tmp_writes(folder) == []
+
+
+def test_a_goal_an_editor_only_replaced_after_the_install_is_removed_with_its_write(tmp_path: Path) -> None:
+    """Editor 2's save alone leaves benchhand's own goal bytes in the staged file: nothing of an editor's to keep."""
+    folder = _project(tmp_path)
+
+    with fault_hook(lambda point: _rename_save(folder / SPEC, SECOND) if point == "installed" else None):
+        result = _write(folder)
+
+    assert (result.written, result.findings) == (True, ())
+    assert _kept_goals(folder) == []
+    assert (folder / SPEC).read_bytes() == SECOND
+
+
+def test_a_goal_that_cant_be_linked_to_the_path_links_the_displaced_file_back_and_refuses(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Install-side EXDEV: the rename into the slot worked, so the displaced file goes back to its path before the
+    write refuses, and the slot keeps its name."""
+    folder = _project(tmp_path)
+    _link_exdev(monkeypatch)
+
+    result = _write(folder)
+
+    [slot] = _slots(folder)
+    assert (result.written, _codes(result.findings)) == (False, [("write.cross_device", "error")])
+    assert (folder / SPEC).read_bytes() == START
+    assert os.path.samefile(folder / SPEC, slot)
+    assert _tmp_writes(folder) == []
+
+
+def test_a_path_that_cant_be_renamed_into_a_slot_is_left_where_it_is_and_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = _project(tmp_path)
+    _rename_exdev(monkeypatch)
+
+    result = _write(folder)
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.cross_device", "error")])
+    assert (folder / SPEC).read_bytes() == START
+    assert list((folder / ".benchhand" / "recovered").glob("*/*")) == []
+    assert _tmp_writes(folder) == []
+
+
+def test_a_folder_a_checkout_put_at_the_path_before_the_rename_is_put_back_and_never_replaced(
+    tmp_path: Path,
+) -> None:
+    folder = _project(tmp_path)
+
+    with fault_hook(lambda point: _make_folder(folder / SPEC) if point == "classified" else None):
+        result = _write(folder)
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert (folder / SPEC / "notes.txt").read_bytes() == EDITOR
+    assert list((folder / ".benchhand" / "recovered").glob("*/*")) == []
+    assert _tmp_writes(folder) == []
+
+
+def test_a_displaced_folder_whose_path_was_taken_stays_in_its_named_slot_and_the_plan_waits_for_the_open(
+    tmp_path: Path,
+) -> None:
+    folder = _project(tmp_path)
+
+    def checkout(point: str) -> None:
+        if point == "classified":
+            _make_folder(folder / SPEC)
+        if point == "displaced":
+            (folder / SPEC).write_bytes(SECOND)
+
+    with fault_hook(checkout):
+        result = _write(folder)
+
+    [held] = _slots(folder)
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert result.findings[0].message.endswith(
+        f"kept in {held.relative_to(folder)}; read it again and retry the edit"
+    )
+    assert (held / "notes.txt").read_bytes() == EDITOR
+    assert len(_tmp_writes(folder)) == 1
+    opened = _opened(open_project(folder))
+    assert _codes(opened.findings) == [("write.conflict", "warning")]
+    assert (folder / SPEC).read_bytes() == SECOND
+    assert (held / "notes.txt").read_bytes() == EDITOR
+    assert _tmp_writes(folder) == []
+
+
+def test_a_fifo_at_the_path_is_a_conflict_and_never_waited_on(tmp_path: Path) -> None:
+    folder = _project(tmp_path)
+    (folder / SPEC).unlink()
+    os.mkfifo(folder / SPEC)
+
+    result = _write(folder)
+
+    assert (result.written, _codes(result.findings)) == (False, [("write.conflict", "error")])
+    assert _slots(folder) == []
+
+
 # --- the one-path recovery table, by kill ------------------------------------------------------------------------
 
 
@@ -382,6 +593,38 @@ def test_killed_after_the_rename_with_an_editor_save_at_the_path_open_keeps_both
     assert _codes(opened.findings) == [("write.conflict", "warning")]
     assert (folder / SPEC).read_bytes() == EDITOR
     assert slot.read_bytes() == START
+    assert _tmp_writes(folder) == []
+
+
+def test_killed_after_a_checkout_put_a_folder_at_the_path_open_puts_the_folder_back(tmp_path: Path) -> None:
+    folder = _project(tmp_path)
+    signals = tmp_path / "signals"
+    pid = _child(lambda: _write(folder), signals, pause=("classified",), kill="displaced")
+    _ready(signals, "classified")
+    _make_folder(folder / SPEC)
+    _release(signals, "classified")
+    _killed(pid)
+    assert not (folder / SPEC).exists()
+
+    opened = _opened(open_project(folder))
+
+    assert _codes(opened.findings) == [("write.conflict", "warning")]
+    assert (folder / SPEC / "notes.txt").read_bytes() == EDITOR
+    assert list((folder / ".benchhand" / "recovered").glob("*/*")) == []
+    assert _tmp_writes(folder) == []
+
+
+def test_killed_between_the_slot_folder_and_the_rename_open_removes_the_empty_slot_and_reports_nothing(
+    tmp_path: Path,
+) -> None:
+    folder = _project(tmp_path)
+    _killed_write(folder, "slot.made", tmp_path / "signals")
+
+    opened = _opened(open_project(folder))
+
+    assert opened.findings == ()
+    assert (folder / SPEC).read_bytes() == START
+    assert list((folder / ".benchhand" / "recovered").glob("*/*")) == []
     assert _tmp_writes(folder) == []
 
 
@@ -486,6 +729,111 @@ def test_a_reopen_after_a_killed_write_displaced_benchhand_toml_finds_the_projec
     assert (folder / "benchhand.toml").read_bytes() == original
     assert tomllib.loads((folder / "benchhand.toml").read_text())["project"]["id"] == project_id
     assert _tmp_writes(folder) == []
+
+
+def test_an_open_while_a_write_of_the_project_is_paused_waits_for_its_lock_and_leaves_its_plan(
+    tmp_path: Path,
+) -> None:
+    """A write of spec.md holds the store lock, paused at ``plan.synced``, while an editor's save removes the
+    ``[project] id``: the open recovers only under the lock the location ref names, so the write finishes."""
+    folder = _project(tmp_path)
+    signals = tmp_path / "signals"
+    pid = _child(lambda: _write(folder), signals, pause=("plan.synced",))
+    _ready(signals, "plan.synced")
+    _without_id(folder)
+
+    thread, result = _open_waiting(folder, signals)
+    _release(signals, "plan.synced")
+    thread.join()
+
+    assert _exited(pid) == 0
+    assert (folder / SPEC).read_bytes() == GOAL
+    assert _tmp_writes(folder) == []
+    [refused] = result
+    assert isinstance(refused, Refused)
+    assert refused.finding.code == "project.not_found"
+
+
+@pytest.mark.parametrize("change", ["stage", "id"])
+def test_an_open_reads_benchhand_toml_again_under_the_store_lock(tmp_path: Path, change: str) -> None:
+    """A write of benchhand.toml that finishes while the open waits for the lock: the open gives the stage it
+    wrote, and a project id it changed is project.changed."""
+    folder = _project(tmp_path)
+    original = (folder / "benchhand.toml").read_bytes()
+    project_id = tomllib.loads(original.decode())["project"]["id"]
+    if change == "stage":
+        edited = original + b'\n[flow]\nstage = "concept"\n'
+    else:
+        edited = original.replace(project_id.encode(), b"01JGZ4Y5X8Q2N3M4K5J6H7G8F9")
+    signals = tmp_path / "signals"
+    write = lambda: _write(folder, edited, start=original, path="benchhand.toml")  # noqa: E731
+    pid = _child(write, signals, pause=("plan.synced",))
+    _ready(signals, "plan.synced")
+
+    thread, result = _open_waiting(folder, signals)
+    _release(signals, "plan.synced")
+    thread.join()
+
+    assert _exited(pid) == 0
+    [opened] = result
+    if change == "stage":
+        assert isinstance(opened, Opened) and opened.stage == "concept"
+    else:
+        assert isinstance(opened, Refused) and opened.finding.code == "project.changed"
+        assert opened.next_arguments == {"folder": str(folder.resolve())}
+    assert (folder / "benchhand.toml").read_bytes() == edited
+
+
+def test_an_init_reports_the_warnings_of_its_benchhand_toml_write(tmp_path: Path) -> None:
+    """An editor writes into benchhand.toml through a descriptor it opened before the init replaced it."""
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    (folder / "benchhand.toml").write_bytes(b"# the lamp\n")
+    fd = _held(folder / "benchhand.toml")
+
+    with fault_hook(lambda point: _append(fd, b"# a note\n") if point == "installed" else None):
+        opened = _opened(open_project(folder, init=True))
+
+    [slot] = _slots(folder)
+    assert _codes(opened.findings) == [("write.recovered", "warning")]
+    assert opened.findings[0].path == slot.relative_to(folder).as_posix()
+    assert slot.read_bytes() == b"# the lamp\n# a note\n"
+
+
+@pytest.mark.parametrize("field", ["path", "start"])
+def test_a_plan_whose_slot_names_another_path_or_start_is_write_record_invalid_and_nothing_moves(
+    tmp_path: Path, field: str
+) -> None:
+    """Each record passes its contract, but the slot isn't this plan's: the rollback would link it elsewhere."""
+    folder = _project(tmp_path)
+    _killed_write(folder, "displaced", tmp_path / "signals")
+    plan = _plan(folder)
+    document = json.loads(plan.read_text())
+    plan.write_text(json.dumps({**document, field: "notes.md" if field == "path" else sha256_of(EDITOR)}))
+    [slot] = _slots(folder)
+    before = snapshot(tmp_path)
+
+    refused = open_project(folder)
+
+    assert isinstance(refused, Refused)
+    assert refused.finding.code == "write.record_invalid"
+    assert refused.finding.path == slot.parent.with_suffix(".json").relative_to(folder).as_posix()
+    assert snapshot(tmp_path) == before
+
+
+@pytest.mark.parametrize("record", ["plan", "slot"])
+def test_a_record_nested_too_deeply_is_write_record_invalid(tmp_path: Path, record: str) -> None:
+    folder = _project(tmp_path)
+    _killed_write(folder, "displaced", tmp_path / "signals")
+    [slot] = _slots(folder)
+    damaged = _plan(folder) if record == "plan" else slot.parent.with_suffix(".json")
+    damaged.write_text('{"format": ' + "[" * 20000 + "]" * 20000 + "}")
+
+    refused = open_project(folder)
+
+    assert isinstance(refused, Refused)
+    assert refused.finding.code == "write.record_invalid"
+    assert not (folder / SPEC).exists()
 
 
 def test_a_plan_json_with_a_newer_format_version_is_store_format_unknown_and_nothing_moves(
