@@ -66,7 +66,7 @@ def read_bytes(root: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> bytes
     """The bytes of the project file ``relative`` below ``root``, not yet decoded, or the refusal. A caller that
     keeps a budget debits the bytes before it decodes them, so a file that isn't UTF-8 counts too."""
     try:
-        data = read_regular(inside(root, relative), cap)
+        file = inside(root, relative)
     except PathOutsideRootError:
         return Refused(
             error(
@@ -75,6 +75,17 @@ def read_bytes(root: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> bytes
                 f"{relative} resolves outside the project folder, so it isn't read",
             )
         )
+    except OSError as refusal:
+        return _unreadable(relative, refusal)
+    return read_resolved(file, relative, cap=cap)
+
+
+def read_resolved(file: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> bytes | Refused:
+    """The bytes of ``file``, which a caller already resolved below the project folder from ``relative``, or the
+    refusal; its findings name ``relative``. A caller that has checked ``file`` reads that same path, so the check
+    and the read can't see two targets if a link changes between two resolutions."""
+    try:
+        data = read_regular(file, cap)
     except FileNotFoundError:
         return Refused(error("record.missing", relative, f"{relative} doesn't exist"))
     except FileOverCapError as refusal:
@@ -84,11 +95,16 @@ def read_bytes(root: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> bytes
         message = f"{relative} isn't a regular file: a folder or another special file has its name"
         return Refused(error("record.path_refused", relative, message))
     except OSError as refusal:
-        message = f"{relative} can't be read: {refusal.strerror or 'refused'}"
-        return Refused(error("record.unreadable", relative, message))
+        return _unreadable(relative, refusal)
     if not data:
         return Refused(empty_finding(relative))
     return data
+
+
+def _unreadable(relative: str, refusal: OSError) -> Refused:
+    """``record.unreadable`` for ``relative``: the operating system refused the read."""
+    message = f"{relative} can't be read: {refusal.strerror or 'refused'}"
+    return Refused(error("record.unreadable", relative, message))
 
 
 def empty_finding(relative: str) -> Finding:

@@ -281,6 +281,69 @@ def test_a_link_inside_the_project_is_followed_and_stamped_as_its_target(root: P
     assert [item["path"] for item in shown(result)["provenance"]["inputs"]] == ["benchhand.toml"]
 
 
+def swapping_after_resolution(monkeypatch: pytest.MonkeyPatch, link: Path, target: str) -> list[str]:
+    """Re-point `link` at `target` right after the body's resolution of its path, as a concurrent writer would
+    between the steps of a read; the name of each path resolved is recorded."""
+    resolved: list[str] = []
+    real = record_read.inside
+
+    def resolving(root: Path, relative: str | Path) -> Path:
+        file = real(root, relative)
+        resolved.append(str(relative))
+        link.unlink()
+        link.symlink_to(target)
+        return file
+
+    monkeypatch.setattr(record_read, "inside", resolving)
+    return resolved
+
+
+def test_a_link_swapped_after_its_resolution_still_reads_and_reports_the_one_target(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "alias.toml").symlink_to("benchhand.toml")
+    swapping_after_resolution(monkeypatch, root / "alias.toml", "parts/LMP-0001/part.toml")
+
+    result = call(root, {"path": "alias.toml"})
+
+    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT}
+    assert [(item["path"], item["sha256"]) for item in shown(result)["provenance"]["inputs"]] == [
+        ("benchhand.toml", hashlib.sha256(PROJECT.encode()).hexdigest())
+    ]
+
+
+def test_a_link_swapped_into_git_state_after_the_private_check_is_never_read(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "alias.toml").symlink_to("benchhand.toml")
+    swapping_after_resolution(monkeypatch, root / "alias.toml", ".git/config")
+
+    result = call(root, {"path": "alias.toml"})
+
+    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT}
+    assert "not-for-the-record" not in json.dumps(shown(result))
+
+
+def test_the_path_is_resolved_once_for_the_check_the_read_and_the_report(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (root / "alias.toml").symlink_to("benchhand.toml")
+    resolved = swapping_after_resolution(monkeypatch, root / "alias.toml", "benchhand.toml")
+    real = Path.resolve
+    resolutions: list[str] = []
+
+    def counting(self: Path, strict: bool = False) -> Path:
+        if self.name == "alias.toml":
+            resolutions.append(str(self))
+        return real(self, strict)
+
+    monkeypatch.setattr(Path, "resolve", counting)
+
+    call(root, {"path": "alias.toml"})
+
+    assert (resolved, len(resolutions)) == (["alias.toml"], 1)
+
+
 # Files that can't be returned
 
 
