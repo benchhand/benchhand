@@ -511,17 +511,22 @@ def _unfinished_calls(log: Sequence[Mapping[str, Any]]) -> list[tuple[str, float
 
 
 UNMONITORED = "a process census failed during a host invocation, so its memory wasn't watched"
+OVER_CAP = "a host invocation's summed memory passed its cap"
 
 
 def _o2(context: _Context) -> CheckResult:
     """Every call ended within its limit; with no declared limit, 60 s (FR-035). A call that never ended fails once
     it ran past its limit, and is unobserved until then. A host invocation the runner's census didn't watch
-    throughout leaves O2 unobserved, short of a failure the log shows."""
-    results: list[tuple[Outcome, str, str | None]] = [
-        (Outcome.incomplete, UNMONITORED, None)
-        for item in context.evidence.log
-        if item["kind"] == "host_end" and item["monitored"] is not True
-    ]
+    throughout leaves O2 unobserved, short of a failure the log shows; a memory breach the census saw fails it,
+    watched throughout or not, as for install."""
+    results: list[tuple[Outcome, str, str | None]] = []
+    for item in context.evidence.log:
+        if item["kind"] != "host_end":
+            continue
+        if item["breach"] == "memory":
+            results.append((Outcome.failed, OVER_CAP, "P1"))
+        elif item["monitored"] is not True:
+            results.append((Outcome.incomplete, UNMONITORED, None))
     for tool, elapsed in _unfinished_calls(context.evidence.log):
         limit = declared_limit(tool, None)
         if elapsed is None or elapsed <= limit.seconds:
