@@ -212,6 +212,7 @@ class _Invocations:
             traceback=TRACEBACK_MARK.encode() in run.stdout + run.stderr,
             at=run.ended_at if run.ended_at is not None else time.time(),
             tree=project_digest(tree_snapshot(self.paths.project)),
+            monitored=run.monitored,
         )
         return run, turn
 

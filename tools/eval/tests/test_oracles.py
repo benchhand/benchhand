@@ -118,6 +118,15 @@ def test_o2_fails_a_memory_breach_and_is_incomplete_without_a_run() -> None:
     assert bounded(None, limit).outcome is Outcome.incomplete
 
 
+def test_o2_is_incomplete_for_an_unmonitored_call_unless_it_saw_a_memory_breach() -> None:
+    limit = declared_limit("selection.assess", None)
+
+    assert bounded(a_run(monitored=False), limit).outcome is Outcome.incomplete
+    hung = a_run(breach=Breach.deadline, elapsed_seconds=60.0, monitored=False)
+    assert bounded(hung, limit).outcome is Outcome.incomplete
+    assert bounded(a_run(breach=Breach.memory, monitored=False), limit).outcome is Outcome.failed
+
+
 def test_a_limit_that_is_no_time_is_refused() -> None:
     with pytest.raises(ValueError, match="not a time"):
         declared_limit("jobs.start", "jobs.max_running_jobs")

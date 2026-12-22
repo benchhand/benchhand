@@ -16,6 +16,7 @@ from release_eval.agent_judge import (
     NO_END,
     NO_INVOCATION,
     TIMED_OUT,
+    UNMONITORED,
     UNREAD,
     RunCheck,
     RunEvidence,
@@ -240,6 +241,30 @@ def test_a_call_over_its_limit_fails_o2_and_an_untimed_call_is_incomplete(tmp_pa
         Outcome.incomplete,
         "version.parts: the call's time wasn't observed",
     )
+
+
+def _unmonitored(fixture: str, project: Path) -> RunEvidence:
+    """``fixture``'s log with each ``host_end`` marked as one the runner's census didn't watch throughout."""
+    log = [
+        {**item, "monitored": False} if item["kind"] == "host_end" else item
+        for item in read_log(FIXTURES / fixture)
+    ]
+    return RunEvidence(log, project, start={})
+
+
+def test_an_unmonitored_host_invocation_leaves_o2_incomplete_short_of_a_failure_the_log_shows(
+    tmp_path: Path,
+) -> None:
+    approved = _unmonitored("a06-approved.jsonl", _project(tmp_path, APPROVED))
+    clean = judge_run(load_task(TASKS_FOLDER / "A06.yaml"), approved)
+    slow_call = _unmonitored("o2-slow-call.jsonl", _project(tmp_path))
+    slow = judge_run(load_task(TASKS_FOLDER / "A03.yaml"), slow_call)
+
+    assert clean.status is RunStatus.incomplete
+    assert _outcomes(clean) == {**ALL_PASS, "O2": "incomplete"}
+    assert _check(clean, RunCheck.O2) == (Outcome.incomplete, UNMONITORED, None)
+    over = "version.parts ran 61.0 s, over its 60 s limit"
+    assert _check(slow, RunCheck.O2) == (Outcome.failed, over, "P1")
 
 
 def test_a_zero_exit_with_a_traceback_fails_o1(tmp_path: Path) -> None:
