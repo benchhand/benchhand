@@ -6,7 +6,9 @@
 bhn-gp6tx.4).
 
 :func:`take_draft`, under the project lock: capture against ``<W>/head`` H (:mod:`~benchhand_core.project.capture`),
-and stop with H when every captured path is as H holds it. Otherwise commit a tree of the captured source only,
+and stop with H when the captured tree is H's: equal to H's whole tree when H is a draft, whose tree is source
+only, and for every captured path as H holds it when H is a named save, whose tree holds the repository's other
+files too. Otherwise commit that tree of the captured source only,
 whose parent is the commit ``HEAD`` names, the base the next named save builds on, or none in an unborn
 repository (RI-5). Then B1, create ``<P>/drafts/<wt>/<ulid>``, move ``<W>/head`` from H to the draft by matching
 update (create-only when H is absent), and B2; the ref helpers run both barriers. ``<wt>`` is the worktree's name:
@@ -57,8 +59,9 @@ def worktree_name(store: Store) -> str:
 
 
 def take_draft(opened: Opened) -> Drafted | Finding:
-    """Take a draft of the project ``opened``. A file that changes on every read gives ``save.files_changing``, and
-    nothing is written; a store lock held past its wait raises ``StorageBusyError``."""
+    """Take a draft of the project ``opened``. A capture that refuses (source that changes on every attempt, a
+    linked folder, a file past its cap, a folder that can't be read) gives its finding, and no ref is written; a
+    store lock held past its wait raises ``StorageBusyError``."""
     store = find_store(opened.folder)
     if not isinstance(store, Store):
         raise RuntimeError(f"{opened.folder} is no longer in the repository it was opened in")
@@ -72,9 +75,10 @@ def take_draft(opened: Opened) -> Drafted | Finding:
         )
         if isinstance(captured, Finding):
             return captured
-        if head is not None and _as_in(captured, head.tree):
+        tree = _tree(store.repo, captured)
+        if head is not None and _unchanged(captured, tree, head):
             return Drafted(None, head.id, captured.findings)
-        draft, written = _commit(store.repo, captured)
+        draft, written = _commit(store.repo, captured, tree)
         ref = f"{draft_refs(opened.project_id, worktree_name(store))}{new_ulid()}"
         create_ref(store, ref, draft, written=written)
         if head is None:
@@ -82,6 +86,14 @@ def take_draft(opened: Opened) -> Drafted | Finding:
         else:
             update_ref(store, head_ref, head.id, draft)
     return Drafted(draft, draft, captured.findings)
+
+
+def _unchanged(captured: Captured, tree: pygit2.Oid, head: pygit2.Commit) -> bool:
+    """Whether the captured tree ``tree`` is H's. A draft's tree holds the source only, so the whole trees are
+    compared, and a path a draft carried that no config makes source any more counts as a change."""
+    if head.message == DRAFT_MESSAGE:
+        return tree == head.tree_id
+    return _as_in(captured, head.tree)
 
 
 def _as_in(captured: Captured, tree: pygit2.Tree) -> bool:
@@ -97,13 +109,19 @@ def _as_in(captured: Captured, tree: pygit2.Tree) -> bool:
     return True
 
 
-def _commit(repo: pygit2.Repository, captured: Captured) -> tuple[pygit2.Oid, list[pygit2.Oid]]:
-    """Write the draft's tree and commit; give the commit and every other object it names."""
+def _tree(repo: pygit2.Repository, captured: Captured) -> pygit2.Oid:
+    """Write the tree of the captured files."""
     index = pygit2.Index()
     for path, file in captured.files.items():
         if file is not None:
             index.add(pygit2.IndexEntry(path, file.oid, file.mode))
-    tree = index.write_tree(repo)
+    return index.write_tree(repo)
+
+
+def _commit(
+    repo: pygit2.Repository, captured: Captured, tree: pygit2.Oid
+) -> tuple[pygit2.Oid, list[pygit2.Oid]]:
+    """Write the draft's commit of ``tree``; give the commit and every other object it names."""
     parents = [] if repo.head_is_unborn else [repo.head.peel(pygit2.Commit).id]
     signature = _signature(repo)
     commit = repo.create_commit(None, signature, signature, DRAFT_MESSAGE, tree, parents)
