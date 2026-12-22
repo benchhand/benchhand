@@ -14,9 +14,12 @@ with its finding first, never a result.
 one lease for the one request. Which kernel serves is a fixed order, so the same inputs give the same bytes: both
 kernels read a part as STEP through OCCT (research R17), so either serves any version.
 
-A call runs within spec 011's 30 s long-call threshold (FR-011): the tool estimated its work under it before sending,
-and ``HostLink`` waits for the provider only for what is left of the 30 s since the call began. A provider that is
-still working then is cancelled, and the call ends with ``infra.provider.timeout``, never a result.
+A call runs within spec 011's 30 s long-call threshold (FR-011): the tool estimated its work under it before sending.
+``HostLink`` waits for the provider until one body deadline, ``CLEANUP_RESERVE_S`` short of the 30 s since the call
+began. A provider that hasn't answered by then is cancelled, and the call ends with ``infra.provider.timeout``, never
+a result: not even one that settles after the wait expired. The cancel is given at most the reserve to end, so the
+call returns by the 30 s whether the provider stops or ignores the cancel (its group is then killed after the cancel
+grace, on the host's own timer).
 
 ``request_root`` makes the fresh folder a request's destinations lie under, below ``.benchhand/work/``, and removes
 it afterwards. The tool prepares each destination before it sends (``kernel.staging.prepare_destinations``)."""
@@ -40,12 +43,14 @@ from benchhand_core.providers.diagnostics import PROVIDER_TIMEOUT, host_failure
 from benchhand_core.storage.atomic import make_dirs
 from benchhand_core.storage.layout import ProjectLayout
 
-__all__ = ["KERNEL_PROVIDERS", "HostLink", "KernelLink", "KernelReply", "request_root"]
+__all__ = ["CLEANUP_RESERVE_S", "KERNEL_PROVIDERS", "HostLink", "KernelLink", "KernelReply", "request_root"]
 
 KERNEL = "kernel"
 KERNEL_PROVIDERS = ("kernel-build123d", "kernel-cadquery")
 """The providers a kernel tool asks, in order: build123d is the default kernel (FR-010)."""
 _WORK_UNIT = "kernel"
+CLEANUP_RESERVE_S = 1.0
+"""What a call's 30 s keep after the body deadline for the cancel of a provider still working to end."""
 
 
 @dataclass(frozen=True)
@@ -79,15 +84,19 @@ def request_root(layout: ProjectLayout) -> Iterator[Path]:
 
 
 def _within_budget(call: CallState, pending: PendingCall) -> HookOutcome:
-    """The outcome of ``pending`` by the end of the call's synchronous budget, ``LONG_CALL_S`` since it began; a call
-    still running then is cancelled, and ends with ``infra.provider.timeout``."""
-    left = estimate.LONG_CALL_S - (time.monotonic() - call.facts.started)
+    """The outcome of ``pending`` by the body deadline, ``CLEANUP_RESERVE_S`` short of ``LONG_CALL_S`` since the call
+    began. A call still running then is cancelled and ends with ``infra.provider.timeout``, whatever it settles to
+    later; the wait for the cancel's end takes at most the reserve."""
+    end = call.facts.started + estimate.LONG_CALL_S
     try:
-        return pending.result(max(left, 0.0))
+        return pending.result(max(end - CLEANUP_RESERVE_S - time.monotonic(), 0.0))
     except TimeoutError:
-        if not pending.cancel():  # it ended meanwhile
-            return pending.result()
-        pending.result()  # the cancel's own end: the provider stops, or is killed after the cancel grace
+        pass
+    if pending.cancel():
+        with contextlib.suppress(
+            TimeoutError
+        ):  # a provider that ignores the cancel is killed on the host's timer
+            pending.result(max(end - time.monotonic(), 0.0))
     message = f"the kernel call ran past the {estimate.LONG_CALL_S:.0f} s a call may run, so it was cancelled"
     return failed(host_failure(PROVIDER_TIMEOUT, message))
 

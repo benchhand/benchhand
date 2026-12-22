@@ -17,11 +17,13 @@ wound inward or cracked, or that has no check, is not kept, and the call ends in
 that names the part, the format and the condition; its check is still in the payload, and so are the files that were
 kept. A file that is empty is not kept either, whatever its check says, with ``kernel.export_empty``: 0 bytes, a
 binary STL whose triangle count is 0 or whose length isn't the 84 + 50 bytes a triangle its count says, or a 3MF whose
-model, the part its ``_rels/.rels`` relates the package to, parsed as XML, holds no ``triangle`` element of a mesh.
+model, the part its ``_rels/.rels`` relates the package to, parsed as XML to its end, holds no ``triangle`` element
+of a mesh; a model that doesn't parse to its end is a 3MF that doesn't read.
 Nothing is written for a call the provider answered with no output.
 
 Before anything is sent, the export is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused with
-``kernel.job_required``, as no job service runs yet. A sealed version is estimated before its files are hashed.
+``kernel.job_required``, as no job service runs yet. A sealed version is estimated before its bundle is verified
+(its record snapshot's reader still hashes first, a known gap design v8 removes with the seal).
 
 The files can be rebuilt byte for byte from the version, and no evidence credits them: they are machine data."""
 
@@ -30,10 +32,10 @@ from __future__ import annotations
 import io
 import struct
 import zipfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import IO, Any
+from typing import Any
 from xml.etree import ElementTree
 
 from benchhand_contracts import Finding
@@ -178,32 +180,40 @@ def _model_part(package: zipfile.ZipFile) -> str | None:
     return None
 
 
-def _elements(stream: IO[bytes]) -> Iterator[tuple[str, str]]:
-    """Each start and end of an element of the XML in ``stream``, read in chunks up to ``_MODEL_READ`` bytes: a
-    comment or text is no element."""
-    parser = ElementTree.XMLPullParser(events=("start", "end"))
-    read = 0
-    while read < _MODEL_READ and (chunk := stream.read(min(_CHUNK, _MODEL_READ - read))):
-        read += len(chunk)
-        parser.feed(chunk)
-        for found in parser.read_events():
-            event, element = found[0], found[-1]
-            if isinstance(element, ElementTree.Element):
-                yield str(event), element.tag
+class _Triangles:
+    """The target of a parse that keeps no tree: only the tags of the open elements, and whether a mesh's triangle
+    opened."""
+
+    def __init__(self) -> None:
+        self._path: list[str] = []
+        self.found = False
+
+    def start(self, tag: str, _attrib: Mapping[str, str]) -> None:
+        self._path.append(tag)
+        if tuple(self._path[-3:]) == _MESH_TRIANGLE:
+            self.found = True
+
+    def end(self, _tag: str) -> None:
+        self._path.pop()
+
+    def close(self) -> bool:
+        return self.found
 
 
 def _model_has_triangle(package: zipfile.ZipFile, name: str) -> bool:
-    """Whether the model part ``name``, parsed as XML, holds a mesh's triangle."""
-    path: list[str] = []
+    """Whether the model part ``name``, parsed as XML to its end, holds a mesh's triangle. The parse is fed in chunks
+    and builds no tree, so it holds a chunk and the open elements' tags. XML that doesn't parse to its end, such as a
+    model cut short, or a model over ``_MODEL_READ`` bytes, raises."""
+    target = _Triangles()
+    parser = ElementTree.XMLParser(target=target)
+    read = 0
     with package.open(name) as stream:
-        for event, tag in _elements(stream):
-            if event == "end":
-                path.pop()
-                continue
-            path.append(tag)
-            if tuple(path[-3:]) == _MESH_TRIANGLE:
-                return True
-    return False
+        while read < _MODEL_READ and (chunk := stream.read(min(_CHUNK, _MODEL_READ - read))):
+            read += len(chunk)
+            parser.feed(chunk)
+        if read >= _MODEL_READ and stream.read(1):
+            raise ValueError("the model part is over the most bytes the check inflates")
+    return bool(parser.close())
 
 
 def _stl_emptiness(data: bytes) -> str | None:
@@ -334,7 +344,7 @@ def _finish(
 
 
 def _preflight(arguments: ExportInput, out_dir: Path) -> Preflight:
-    """The decision on a sealed version before its files are hashed; a request refused is left to that refusal."""
+    """The decision on a sealed version before its bundle is verified; a request refused is left to that refusal."""
 
     def decide(version: ResolvedVersion) -> Finding | None:
         try:

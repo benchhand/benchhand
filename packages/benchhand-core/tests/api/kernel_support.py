@@ -129,9 +129,12 @@ def lamp_arm(tmp_path: Path, factory: pytest.TempPathFactory) -> Path:
     return root
 
 
-def publish(root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUMES) -> Path:
+def publish(
+    root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUMES, *, binaries: bool = False
+) -> Path:
     """Seal ``label`` of the record at ``root`` under ``.benchhand/sealed/versions/``: the record snapshot, and each
-    made part's STEP, GLB and record under ``build/parts/``, which its manifest entry lists. Returns the folder."""
+    made part's STEP, GLB and record under ``build/parts/``, which its manifest entry lists. With ``binaries`` the
+    manifest lists each STEP and GLB as a binary a clone may lack. Returns the folder."""
     folder = root / ".benchhand" / "sealed" / "versions" / label
     seal_snapshot(root / "design", root / ".benchhand" / "sealed", label)
     parts: dict[str, dict[str, Any]] = {}
@@ -155,8 +158,18 @@ def publish(root: Path, label: str = "v1", volumes: Mapping[str, float] = VOLUME
         build_digest=BUILD_DIGEST,
         carried=[],
         parts=parts,
+        **({"binaries": _binaries(parts)} if binaries else {}),
     )
     return folder
+
+
+def _binaries(parts: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    return sorted(
+        f"build/{output}"
+        for part in parts.values()
+        for output in part["outputs"]
+        if output.endswith((".step", ".glb"))
+    )
 
 
 def stage(root: Path, job_id: str, volumes: Mapping[str, float] = VOLUMES) -> None:

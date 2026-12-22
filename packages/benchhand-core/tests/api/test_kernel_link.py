@@ -13,15 +13,19 @@ import json
 import shutil
 import sys
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_core.kernel import estimate
+from benchhand_core.kernel import estimate, link
 from benchhand_core.middleware import CallContext, ChainSlots, Surface
+from benchhand_core.middleware.step import CallFacts, CallState
 from benchhand_core.providers import InputRoots, ProviderHost
+from benchhand_core.providers.calls import HookOutcome, failed
+from benchhand_core.providers.deadlines import CANCEL_GRACE_SECONDS
+from benchhand_core.providers.diagnostics import REQUEST_CANCELLED, provider_failure
 from benchhand_core.providers.discovery import discover
 from middleware.test_build import SHIPPED_FLAGS, Inputs, build_chain
 
@@ -169,3 +173,117 @@ def test_a_host_with_no_kernel_provider_ends_the_call_in_an_error_with_the_missi
     assert result.status is EnvelopeStatus.error
     assert [finding.code for finding in result.findings] == ["provider.hook_missing"]
     assert result.payload is None
+
+
+# --------------------------------------------------------------------------- the body deadline, on a simulated clock
+
+
+class _Clock:
+    """The link's ``time.monotonic``, moved only by the waits the link makes, so each case's elapsed time is the sum
+    of the waits it asked for: no wall clock."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+
+@dataclass
+class _Pending:
+    """A provider request that hasn't answered by the body deadline. ``ignores_cancel``: it ends only when its group
+    is killed, the cancel grace after the cancel. Else it answers with ``late``, a pass, just after the wait expired,
+    before the cancel arrives."""
+
+    clock: _Clock
+    ignores_cancel: bool
+    uses: tuple[Any, ...] = ()
+    cancelled_at: float | None = None
+    settled: HookOutcome | None = None
+    waits: list[float | None] = field(default_factory=list)
+
+    def result(self, timeout: float | None = None) -> HookOutcome:
+        self.waits.append(timeout)
+        if self.settled is not None:
+            return self.settled
+        if self.cancelled_at is not None:
+            killed = self.cancelled_at + CANCEL_GRACE_SECONDS
+            if timeout is None or self.clock.now + timeout >= killed:
+                self.clock.now = killed
+                self.settled = failed(provider_failure(REQUEST_CANCELLED, "killed after the cancel grace"))
+                return self.settled
+        assert timeout is not None, "the first wait is the body's, and is bounded"
+        self.clock.now += timeout
+        if not self.ignores_cancel:
+            self.settled = HookOutcome("pass", result={"operation": "measure", "distance_mm": 1.0})
+        raise TimeoutError
+
+    def cancel(self) -> bool:
+        if self.settled is not None:
+            return False
+        self.cancelled_at = self.clock.now
+        return True
+
+
+@dataclass
+class _Lease:
+    pending: _Pending
+    failure: None = None
+
+    def call(self, method: str, params: dict[str, Any]) -> _Pending:
+        return self.pending
+
+    def __enter__(self) -> _Lease:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        return None
+
+
+@dataclass
+class _Host:
+    pending: _Pending
+    project_root: Path = Path("/project")
+
+    def provider(self, name: str) -> object:
+        return object()
+
+    def open_inputs(self, report: object, names: list[str]) -> object:
+        return object()
+
+    def lease(self, name: str, **_: object) -> _Lease:
+        return _Lease(self.pending)
+
+    def record_uses(self, call_id: str, uses: object) -> None:
+        return None
+
+
+@pytest.mark.parametrize("ignores_cancel", [True, False], ids=["ignores-the-cancel", "succeeds-late"])
+def test_a_provider_past_the_body_deadline_ends_in_the_timeout_by_the_30_s_and_never_in_its_result(
+    ignores_cancel: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Spec 011 FR-011. A provider that ignores the cancel would hold the call the 5 s cancel grace past the deadline:
+    the link waits for the cancel's end only for the reserve, so the call returns by the 30 s. A provider whose pass
+    settles after the wait expired, so its cancel finds it over, still ends the call in the timeout, not its result."""
+    clock = _Clock()
+    monkeypatch.setattr(link, "time", clock)
+    pending = _Pending(clock, ignores_cancel)
+    state = CallState(
+        descriptor=None,
+        context=CallContext(
+            project_root=tmp_path, session_id="s", call_id="c", benchhand_version="0.0.0", surface=Surface.cli
+        ),
+        facts=CallFacts(started=clock.now),
+    )
+
+    reply = link.HostLink(cast(ProviderHost, _Host(pending))).send(state, "measure", tmp_path, {})
+
+    assert reply.outcome.result is None
+    assert reply.outcome.failure is not None
+    assert (reply.outcome.failure.code, reply.outcome.failure.message) == (
+        "infra.provider.timeout",
+        "the kernel call ran past the 30 s a call may run, so it was cancelled",
+    )
+    assert None not in pending.waits
+    assert clock.now - state.facts.started <= estimate.LONG_CALL_S
+    assert pending.waits[0] == estimate.LONG_CALL_S - link.CLEANUP_RESERVE_S

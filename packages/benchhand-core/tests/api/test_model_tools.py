@@ -357,12 +357,13 @@ def _occurrence_pair(project: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[st
     return first, second
 
 
-def test_an_interference_estimated_over_30_s_is_refused_with_job_required_before_v1_is_hashed(
+def test_an_interference_estimated_over_30_s_is_refused_with_job_required_before_v1s_bundle_is_verified(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Spec 011 FR-011: a sync-or-job tool decides before it starts from its own estimate. 10,000 Boolean commons
     are over the threshold, and with no job service the call is refused rather than run in the call: before the
-    verification hashes v1's files, and with nothing sent."""
+    bundle verification hashes v1's files, and with nothing sent. (Its record snapshot's reader still hashes them
+    first: a known gap, which design v8 removes with the seal.)"""
     first, second = _occurrence_pair(project, monkeypatch)
     hashed: list[str] = []
     verify = parts.verify_bundle_hashing
@@ -384,6 +385,38 @@ def test_an_interference_estimated_over_30_s_is_refused_with_job_required_before
         ("kernel.job_required", "model.interference")
     ]
     assert "over the 30 s a call may run" in result.findings[0].message
+    assert kernel.requests == [] and hashed == []
+
+
+def test_a_long_interference_over_a_clone_without_a_parts_step_is_refused_with_geometry_missing_not_job_required(
+    tmp_path: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An ``ignored`` clone that lacks a STEP binary the call needs gives ``kernel.geometry_missing``, the refusal the
+    call ends in once estimated under the threshold, before the estimate: from the file's metadata, before the bundle
+    verification."""
+    project = lamp_arm(tmp_path, tmp_path_factory)
+    publish(project, binaries=True)
+    first, second = _occurrence_pair(project, monkeypatch)
+    (project / ".benchhand" / "sealed" / "versions" / "v1" / "build" / "parts" / "LMP-0001.step").unlink()
+    hashed: list[str] = []
+    verify = parts.verify_bundle_hashing
+    monkeypatch.setattr(
+        parts, "verify_bundle_hashing", lambda *a, **k: hashed.append(a[1]) or verify(*a, **k)
+    )
+    kernel = FakeKernel()
+
+    result = call_tool(
+        project,
+        "model.interference",
+        {**INTERFERENCE, "pairs": [{"a": first, "b": second}] * 10000},
+        kernel,
+        monkeypatch,
+    )
+
+    assert result.status is EnvelopeStatus.error
+    assert [(finding.code, finding.subject) for finding in result.findings] == [
+        ("kernel.geometry_missing", "LMP-0001")
+    ]
     assert kernel.requests == [] and hashed == []
 
 
@@ -434,6 +467,43 @@ def test_a_step_query_estimated_over_30_s_is_refused_before_the_file_is_read(
     assert result.status is EnvelopeStatus.error
     assert [finding.code for finding in result.findings] == ["kernel.job_required"]
     assert kernel.requests == [] and reads == []
+
+
+def test_a_step_file_that_grows_past_the_estimate_while_it_is_read_is_refused_as_it_passes_it(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 1 MiB STEP file is weighed under the threshold; once its first chunk is read it grows to 400 MB, which
+    the bytes read so far are weighed against after each chunk, so the read stops once they pass the threshold and
+    nothing is sent."""
+    (project / "design" / "studies").mkdir()
+    study = project / "design" / "studies" / "growing.step"
+    study.write_bytes(b"\0" * (1 << 20))
+    got: list[int] = []
+    read = InputHandle.read
+
+    def growing(self: InputHandle, size: int = -1) -> bytes:
+        data = read(self, size)
+        if not got:
+            with study.open("r+b") as handle:
+                handle.truncate(400_000_000)  # sparse: no disk is used
+        got.append(len(data))
+        return data
+
+    monkeypatch.setattr(InputHandle, "read", growing)
+    kernel = FakeKernel()
+
+    result = call_tool(
+        project,
+        "model.inspect",
+        {"step": "design/studies/growing.step", "select": {"kind": "faces"}},
+        kernel,
+        monkeypatch,
+    )
+
+    assert result.status is EnvelopeStatus.error
+    assert [finding.code for finding in result.findings] == ["kernel.job_required"]
+    assert kernel.requests == []
+    assert sum(got) < 400_000_000 and got[-1] > 0
 
 
 def test_a_part_whose_process_has_no_checks_is_inspected_with_a_not_applicable_reason(
@@ -749,6 +819,13 @@ def mesh_bytes_model() -> str:
         return package.read("3D/3dmodel.model").decode()
 
 
+def cut_after_a_triangle() -> str:
+    """The model part of a fake 3MF export cut short just after its first triangle's tag: XML that doesn't end."""
+    model = mesh_bytes_model()
+    start = model.index("<triangle ")
+    return model[: model.index("/>", start) + 2]
+
+
 @pytest.mark.parametrize(
     ("fmt", "data", "condition"),
     [
@@ -763,6 +840,7 @@ def mesh_bytes_model() -> str:
         ("3mf", package_of("<model><resources/></model>"), "holds no triangle"),
         ("3mf", package_of(COMMENTED_TRIANGLE), "holds no triangle"),
         ("3mf", package_of(mesh_bytes_model(), relationships=NO_MODEL_RELATIONSHIP), "holds no triangle"),
+        ("3mf", package_of(cut_after_a_triangle()), "isn't a 3MF package that reads"),
     ],
     ids=[
         "stl-0-bytes",
@@ -772,6 +850,7 @@ def mesh_bytes_model() -> str:
         "3mf-0-triangles",
         "3mf-triangle-in-a-comment",
         "3mf-model-not-related",
+        "3mf-model-cut-after-a-triangle",
     ],
 )
 def test_an_empty_mesh_with_a_passing_check_is_not_kept_and_gives_one_finding(

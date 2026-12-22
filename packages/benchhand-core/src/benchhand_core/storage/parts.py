@@ -35,7 +35,8 @@ The read refuses with `PartsRefusedError`, which carries the findings, and no pa
   so a checkout between the two reads can't give parts the label's claim doesn't cover.
 
 A caller that decides on the work of a call before the read hashes in bulk (spec 011, FR-011) passes
-`before_hashing`: it is called with the payload, each output taken as present, and the size on disk of the files the
+`before_hashing`: it is called with the payload, each output taken as present but a binary with no file on disk
+under `ignored` (from its metadata), and the size on disk of the files the
 verification will hash, before any of them is hashed. It refuses the read by raising `PartsRefusedError`, which
 carries the files read before it. `hashed_bytes` is that size.
 
@@ -415,7 +416,30 @@ def _payload(
 
 
 BeforeHashing = Callable[[VersionPartsPayload, int], None]
-"""What `read_version_parts` calls before it hashes: the payload with every output present, and the bytes to hash."""
+"""What `read_version_parts` calls before it hashes: the payload, with every output present but a binary that isn't on
+disk under a choice that keeps binaries out of a clone, and the bytes to hash."""
+
+
+def _unheld(
+    layout: ProjectLayout,
+    located: _Located,
+    manifest: BundleManifest,
+    keys: set[str],
+    choice: SealedBinaries | None,
+) -> set[str]:
+    """The keys of `keys` that are binaries with no file on disk, under a choice whose verification gives such a
+    binary `version.bytes_absent` (`ignored`, the default): from their metadata, none read."""
+    if choice not in (None, SealedBinaries.ignored):
+        return set()
+    unheld: set[str] = set()
+    for key in keys & set(manifest.binaries or ()):
+        try:
+            os.stat(layout.root / located.path / key)
+        except (FileNotFoundError, NotADirectoryError):
+            unheld.add(key)
+        except (OSError, ValueError):
+            continue
+    return unheld
 
 
 def _bundle_bytes(layout: ProjectLayout, located: _Located, manifest: BundleManifest) -> int:
@@ -471,6 +495,8 @@ def _read(
     keys = {key for kept in shown[0].values() for key in kept} | set(shown[1] or ())
     hashed = _bundle_bytes(layout, located, manifest) if keys else 0
     if before_hashing is not None:
-        before_hashing(_payload(read, shown, set()), hashed)
+        before_hashing(
+            _payload(read, shown, _unheld(layout, located, manifest, keys, sealed_binaries)), hashed
+        )
     absent = _verified(layout, read, keys, sealed_binaries, reads)
     return VersionParts(_payload(read, shown, absent), dict(reads), hashed)

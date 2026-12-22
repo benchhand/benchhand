@@ -21,9 +21,11 @@ OCCT on one core, so a long call is refused rather than run past the hosts' 60 s
   interference of every pair of ``n`` occurrences checks ``n (n - 1) / 2`` pairs;
 - the host's own hashing of a sealed version's files as it verifies them, ``HASH_BYTES_PER_S``.
 
-The decision comes before the work it weighs: a sealed version decides before its files are hashed
-(``kernel.versions.Preflight``), and a STEP query before the file is read. A call under the threshold still runs
-within it: ``kernel.link`` waits for the provider only for what is left of the 30 s since the call began."""
+The decision comes before the work it weighs: a sealed version decides before its bundle is verified
+(``kernel.versions.Preflight``; its record snapshot's reader still hashes first, a known gap v8 removes with the
+seal), and a STEP query before the file is read, or as soon as a file that grows while it is read passes the
+threshold. A call under the threshold still runs within it: ``kernel.link`` waits for the provider until the body
+deadline, ``CLEANUP_RESERVE_S`` short of the 30 s since the call began, and gives the cancel the rest."""
 
 from __future__ import annotations
 

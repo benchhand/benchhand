@@ -31,8 +31,9 @@ What each operation reads of the version:
 
 Before anything is sent, the call's work is estimated (``kernel.estimate``, spec 011 FR-011): over 30 s it is refused
 with ``kernel.job_required``, as no job service runs yet. The estimate is from metadata and comes before the bulk
-reads it weighs: a sealed version is estimated before its files are hashed, and a STEP file from its size before it
-is read. An interference's explicit pairs are checked first, as the provider checks them, so a malformed query gets
+reads it weighs: a sealed version is estimated before its bundle is verified (its record snapshot's reader still
+hashes first, a known gap design v8 removes with the seal), and a STEP file from its size before it is read, and again
+after each chunk, so one that grows while it is read is refused once it passes the threshold. An interference's explicit pairs are checked first, as the provider checks them, so a malformed query gets
 its own ``kernel.query_invalid`` and never the estimate's refusal."""
 
 from __future__ import annotations
@@ -288,9 +289,19 @@ _BUILDERS: Mapping[str, Callable[[Any, ResolvedVersion, Path], Plan]] = {
 INSPECT_TOOLS = frozenset(_BUILDERS)
 
 
+def _weighed(tool: str, relative: str, size: int) -> None:
+    """Refuse a STEP file of ``size`` bytes that is over 1 GiB or over the long-call estimate."""
+    if size > STEP_READ_CAP:
+        raise _refuse(STEP_INVALID, relative, "the STEP file is over 1 GiB, so it isn't read")
+    if refused_call := job_required(tool, pass_seconds("step_query", [size])):
+        raise RequestRefused(refused_call)
+
+
 def _step_file(call: CallState, tool: str, relative: str) -> tuple[KernelFileRef, int]:
     """The STEP file ``relative``, opened through the call's step interface, weighed from its size before it is read
-    (a file over 1 GiB, or over the long-call estimate, is refused unread), then hashed as read, and its size."""
+    (a file over 1 GiB, or over the long-call estimate, is refused unread), then hashed as read, and its size. The
+    bytes read so far are weighed again after each chunk, so a file that grows while it is read is refused as soon as
+    it passes either bound."""
     try:
         handle = call.report.open_input(relative)
     except InputOutsideRoots as refused:
@@ -298,15 +309,11 @@ def _step_file(call: CallState, tool: str, relative: str) -> tuple[KernelFileRef
     except OSError as failure:
         raise _refuse(STEP_INVALID, relative, f"the STEP file can't be opened ({failure.strerror})") from None
     with handle:
-        if handle.size() > STEP_READ_CAP:
-            raise _refuse(STEP_INVALID, relative, "the STEP file is over 1 GiB, so it isn't read")
-        if refused_call := job_required(tool, pass_seconds("step_query", [handle.size()])):
-            raise RequestRefused(refused_call)
+        _weighed(tool, relative, handle.size())
         size = 0
-        while size <= STEP_READ_CAP and (chunk := handle.read(_CHUNK)):
+        while chunk := handle.read(_CHUNK):
             size += len(chunk)
-    if size > STEP_READ_CAP:
-        raise _refuse(STEP_INVALID, relative, "the STEP file is over 1 GiB, so it isn't read")
+            _weighed(tool, relative, size)
     root = call.context.project_root
     assert root is not None  # an opened input needs a project root
     return KernelFileRef(path=str(root / relative), sha256=handle.hexdigest()), size
@@ -419,7 +426,7 @@ def _over(tool: str, plan: Plan, version: ResolvedVersion) -> Finding | None:
 
 
 def _preflight(tool: str, named: Any, out_dir: Path) -> Preflight:
-    """The decision on a sealed version before its files are hashed. A request the builder refuses is left to that
+    """The decision on a sealed version before its bundle is verified. A request the builder refuses is left to that
     refusal, once the version is read."""
 
     def decide(version: ResolvedVersion) -> Finding | None:

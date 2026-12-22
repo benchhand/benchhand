@@ -24,7 +24,10 @@ selectors and every record-file lookup stay here, so no tool body reads a record
 A tool decides whether its call fits a synchronous call before it reads in bulk (spec 011, FR-011). A sealed
 version's files are hashed as they are verified, so ``resolve`` takes the tool's ``preflight``: it is given the
 version as its manifest and record snapshot describe it, and ``hashed_bytes``, the size on disk of what the
-verification is about to hash, before any of it is read. A finding it returns refuses the call there. A staged build
+verification is about to hash, before the bundle verification reads any of it. A finding it returns refuses the call
+there, and a part whose STEP or GLB isn't on disk is refused with ``kernel.geometry_missing`` before it is asked.
+A known gap: the record snapshot the preflight is given is read through its verified reader, which hashes the
+version's listed files first; design v8 removes the seal. A staged build
 hashes only its record files, so its tool decides once it is resolved.
 
 The refusals are ``VersionRefused`` with the findings of the call: spec 003's own for a sealed version that doesn't
@@ -143,7 +146,7 @@ class ResolvedVersion:
 
 
 Preflight = Callable[[ResolvedVersion], Finding | None]
-"""A tool's decision on a version before its files are hashed: the finding that refuses the call, or None."""
+"""A tool's decision on a version before its bundle is verified: the finding that refuses the call, or None."""
 
 
 def _refusal(code: str, subject: str, message: str, action: str) -> VersionRefused:
@@ -243,16 +246,22 @@ def _before_hashing(
     root: Path, label: str, preflight: Preflight
 ) -> Callable[[VersionPartsPayload, int], None]:
     """The hook ``read_version_parts`` calls before it hashes the version's files: the tool's ``preflight`` of the
-    version as its manifest and snapshot describe it. A version that can't be described is left to the read's own
-    refusal, after the hashing."""
+    version as its manifest and snapshot describe it. A part whose STEP or GLB isn't on disk is refused there with
+    ``kernel.geometry_missing``, before the estimate, as the read would refuse it after the hashing. A version that
+    can't otherwise be described is left to the read's own refusal, after the hashing."""
 
     def hook(payload: VersionPartsPayload, hashed: int) -> None:
         try:
             record = _snapshot(root, label)
-            version = None if record is None else _sealed_version(root, label, payload, record, hashed)
         except VersionRefused:
             return
-        refused = None if version is None else preflight(version)
+        if record is None:
+            return
+        try:
+            version = _sealed_version(root, label, payload, record, hashed)
+        except VersionRefused as refused:
+            raise PartsRefusedError(*refused.findings) from None
+        refused = preflight(version)
         if refused is not None:
             raise PartsRefusedError(refused)
 
