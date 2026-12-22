@@ -21,6 +21,7 @@ export type Method =
   | "cad-app/assembly"
   | "cad-app/fem"
   | "cad-app/unfold"
+  | "cad-app/document-export"
   | "solver/solve"
   | "collision/check"
   | "collision/sweep"
@@ -175,6 +176,59 @@ export type KernelRefusalCode =
   | "kernel.input_unreadable"
   | "kernel.input_too_large"
   | "kernel.geometry_mismatch";
+/**
+ * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+ */
+export type CadAppProjectName = string;
+/**
+ * A version name, such as 0.1.0 or 2.0.0-quiet.1
+ */
+export type CadAppVersionName = string;
+/**
+ * A full git commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository
+ */
+export type CadAppCommitId = string;
+/**
+ * The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+ */
+export type CadAppEntityId = string;
+/**
+ * An instance path: the occurrence ids from the top joined with /
+ */
+export type CadAppInstancePath = string;
+/**
+ * An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+ */
+export type CadAppObjectLabel = string;
+/**
+ * A FreeCAD type id, such as App::Part
+ */
+export type CadAppTypeId = string;
+/**
+ * A point or direction [x, y, z], in mm
+ *
+ * @minItems 3
+ * @maxItems 3
+ */
+export type CadAppVec3 = [number, number, number];
+/**
+ * One placed instance of a part (pn) or of a subassembly (sub), never both, at its nominal pose in its parent's frame
+ */
+export type CadAppDocumentOccurrence = {
+  id: CadAppEntityId;
+  pn?: KernelPartNumber;
+  sub?: CadAppEntityId;
+  /**
+   * The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+   */
+  parent?: string;
+  at: CadAppVec3;
+  rot: CadAppRotation;
+  role: "product" | "kit" | "context" | "tooling";
+} & CadAppDocumentOccurrence1;
+export type CadAppDocumentOccurrence1 = {
+  [k: string]: unknown;
+};
 /**
  * Numeric code for each data.code.
  */
@@ -1296,6 +1350,141 @@ export interface CadAppUnfoldOutput {
   bends: CadAppUnfoldBend[];
   warnings: CadAppUnfoldWarning[];
 }
+/**
+ * A rotation by deg degrees about axis
+ */
+export interface CadAppRotation {
+  axis: CadAppVec3;
+  deg: number;
+}
+/**
+ * The version the document is built from
+ */
+export interface CadAppDocumentVersion {
+  name: CadAppVersionName;
+  commit: CadAppCommitId;
+}
+/**
+ * A part's material: its name and its density in g/cm3
+ */
+export interface CadAppDocumentMaterial {
+  name: KernelLabel;
+  density_g_cm3: number;
+}
+/**
+ * One part of the scene, by part number: its title, how it is sourced, its material and its STEP
+ */
+export interface CadAppDocumentPart {
+  pn: KernelPartNumber;
+  title: KernelLabel;
+  supply: "make" | "buy" | "existing";
+  material?: CadAppDocumentMaterial1;
+  /**
+   * An absolute POSIX path of at most 4,096 characters: AbsPath, bounded
+   */
+  step: string;
+}
+/**
+ * Omitted when the record gives the part none
+ */
+export interface CadAppDocumentMaterial1 {
+  name: KernelLabel;
+  density_g_cm3: number;
+}
+/**
+ * One subassembly: its id, its title and the subassembly it nests in, omitted at the top
+ */
+export interface CadAppDocumentSubassembly {
+  id: CadAppEntityId;
+  title: KernelLabel;
+  parent?: CadAppEntityId;
+}
+/**
+ * One joint between two instance paths, as the record has it
+ */
+export interface CadAppDocumentJoint {
+  id: CadAppEntityId;
+  type: "revolute" | "prismatic" | "fixed";
+  parent: CadAppInstancePath;
+  child: CadAppInstancePath;
+  axis: CadAppVec3;
+  origin: CadAppVec3;
+  /**
+   * The pose the scene is built in: degrees for a revolute joint, mm for a prismatic one
+   */
+  nominal: number;
+  /**
+   * The travel, [min, max]
+   *
+   * @minItems 2
+   * @maxItems 2
+   */
+  range: [number, number];
+}
+/**
+ * What a `cad-app/document-export` request carries in `input`: the scene of one version, from which the provider
+ * writes the FreeCAD document at `outDir/cad/<project>.FCStd` (design-v8.7 §22). The host checks `input` against
+ * this definition before it sends the request. That every reference names an entity of the input is a host rule,
+ * not a schema rule.
+ */
+export interface CadAppDocumentExportInput {
+  project: CadAppProjectName;
+  version: CadAppDocumentVersion;
+  /**
+   * The parts of the scene, unique by pn
+   *
+   * @minItems 1
+   * @maxItems 5000
+   */
+  parts: [CadAppDocumentPart, ...CadAppDocumentPart[]];
+  /**
+   * @maxItems 1000
+   */
+  subassemblies: CadAppDocumentSubassembly[];
+  /**
+   * @maxItems 5000
+   */
+  occurrences: CadAppDocumentOccurrence[];
+  /**
+   * @maxItems 5000
+   */
+  joints: CadAppDocumentJoint[];
+}
+/**
+ * The properties of a read-back object that the readback reports
+ */
+export interface CadAppDocumentProperties {
+  /**
+   * Whether the object is shown
+   */
+  Visibility: boolean;
+}
+/**
+ * One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
+ */
+export interface CadAppDocumentObject {
+  label: CadAppObjectLabel;
+  typeId: CadAppTypeId;
+  parent: CadAppObjectLabel | null;
+  properties: CadAppDocumentProperties;
+}
+/**
+ * What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
+ * read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+ * are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
+ * `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
+ * provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
+ */
+export interface CadAppDocumentExportOutput {
+  /**
+   * The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+   */
+  label: string;
+  /**
+   * @maxItems 100000
+   */
+  objects: CadAppDocumentObject[];
+}
 export interface CliRunInput {
   command: CliCommandName;
   /**
@@ -1322,6 +1511,8 @@ export type CadAppFemParams = HookParamsBase;
 export type CadAppFemResult = HookResultBase;
 export type CadAppUnfoldParams = HookParamsBase;
 export type CadAppUnfoldResult = HookResultBase;
+export type CadAppDocumentExportParams = HookParamsBase;
+export type CadAppDocumentExportResult = HookResultBase;
 export type SolverSolveParams = HookParamsBase;
 export type SolverSolveResult = HookResultBase;
 export type CollisionCheckParams = HookParamsBase;

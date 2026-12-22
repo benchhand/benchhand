@@ -1412,6 +1412,331 @@ class CadAppUnfoldOutput(ContractModel):
     warnings: list[CadAppUnfoldWarning]
 
 
+class CadAppDocumentExportParams(RootModel[HookParamsBase]):
+    root: HookParamsBase
+
+
+class CadAppDocumentExportResult(RootModel[HookResultBase]):
+    root: HookResultBase
+
+
+class CadAppRotation(ContractModel):
+    """
+    A rotation by deg degrees about axis
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in mm
+    """
+    deg: float
+
+
+class CadAppDocumentVersion(ContractModel):
+    """
+    The version the document is built from
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(max_length=64, min_length=1, pattern="^[0-9A-Za-z][0-9A-Za-z.+-]*$")]
+    """
+    A version name, such as 0.1.0 or 2.0.0-quiet.1
+    """
+    commit: Annotated[str, Field(pattern="^[0-9a-f]{40}([0-9a-f]{24})?$")]
+    """
+    A full git commit id: 40 lowercase hex digits, or 64 in a SHA-256 repository
+    """
+
+
+class CadAppDocumentMaterial(ContractModel):
+    """
+    A part's material: its name and its density in g/cm3
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    name: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    density_g_cm3: Annotated[float, Field(gt=0.0)]
+
+
+class Supply(Enum):
+    make = "make"
+    buy = "buy"
+    existing = "existing"
+
+
+class CadAppDocumentPart(ContractModel):
+    """
+    One part of the scene, by part number: its title, how it is sourced, its material and its STEP
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    title: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    supply: Supply
+    material: CadAppDocumentMaterial | None = None
+    """
+    Omitted when the record gives the part none
+    """
+    step: Annotated[str, Field(max_length=4096, min_length=2, pattern="^/")]
+    """
+    The part's STEP, built or reused, which the provider reads and never writes
+    """
+
+
+class CadAppDocumentSubassembly(ContractModel):
+    """
+    One subassembly: its id, its title and the subassembly it nests in, omitted at the top
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+    title: Annotated[str, Field(max_length=200, min_length=1)]
+    """
+    A label or a name written into a file: 1 to 200 characters, encoded as data (FR-029)
+    """
+    parent: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+
+
+class Role(Enum):
+    product = "product"
+    kit = "kit"
+    context = "context"
+    tooling = "tooling"
+
+
+class CadAppDocumentOccurrence1(ContractModel):
+    """
+    One placed instance of a part (pn) or of a subassembly (sub), never both, at its nominal pose in its parent's frame
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+    pn: Annotated[str, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")]
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    sub: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+    parent: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The subassembly it sits in; omitted at the top
+    """
+    at: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in mm
+    """
+    rot: CadAppRotation
+    role: Role
+
+
+class CadAppDocumentOccurrence2(ContractModel):
+    """
+    One placed instance of a part (pn) or of a subassembly (sub), never both, at its nominal pose in its parent's frame
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+    pn: Annotated[str | None, Field(pattern="^[A-Z0-9][A-Z0-9-]{1,31}$")] = None
+    """
+    A part number, as `KernelBuildPart` has it
+    """
+    sub: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+    parent: Annotated[str | None, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")] = None
+    """
+    The subassembly it sits in; omitted at the top
+    """
+    at: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in mm
+    """
+    rot: CadAppRotation
+    role: Role
+
+
+class Type(Enum):
+    revolute = "revolute"
+    prismatic = "prismatic"
+    fixed = "fixed"
+
+
+class CadAppDocumentJoint(ContractModel):
+    """
+    One joint between two instance paths, as the record has it
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    The id of a subassembly, an occurrence or a joint: a lower-case project entity id of at most 64 characters
+    """
+    type: Type
+    parent: Annotated[
+        str, Field(max_length=4096, min_length=1, pattern="^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
+    ]
+    """
+    An instance path: the occurrence ids from the top joined with /
+    """
+    child: Annotated[
+        str, Field(max_length=4096, min_length=1, pattern="^[a-z][a-z0-9_-]*(/[a-z][a-z0-9_-]*)*$")
+    ]
+    """
+    An instance path: the occurrence ids from the top joined with /
+    """
+    axis: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in mm
+    """
+    origin: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in mm
+    """
+    nominal: float
+    """
+    The pose the scene is built in: degrees for a revolute joint, mm for a prismatic one
+    """
+    range: Annotated[list[float], Field(max_length=2, min_length=2)]
+    """
+    The travel, [min, max]
+    """
+
+
+class CadAppDocumentExportInput(ContractModel):
+    """
+    What a `cad-app/document-export` request carries in `input`: the scene of one version, from which the provider
+    writes the FreeCAD document at `outDir/cad/<project>.FCStd` (design-v8.7 §22). The host checks `input` against
+    this definition before it sends the request. That every reference names an entity of the input is a host rule,
+    not a schema rule.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    project: Annotated[str, Field(max_length=128, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
+    """
+    The project's name: the basename of the project path that the version's manifest recorded at save, used verbatim. It is the document's Label and the stem of its file name, `cad/<project>.FCStd`, so it is one path segment, as `store/location`'s project path is made of: no `/`, no control character (U+0000 to U+001F, U+007F), and not `.` or `..`. Any other character, such as `:` in `lamp:rev-b`, is kept
+    """
+    version: CadAppDocumentVersion
+    parts: Annotated[list[CadAppDocumentPart], Field(max_length=5000, min_length=1)]
+    """
+    The parts of the scene, unique by pn
+    """
+    subassemblies: Annotated[list[CadAppDocumentSubassembly], Field(max_length=1000)]
+    occurrences: Annotated[
+        list[CadAppDocumentOccurrence1 | CadAppDocumentOccurrence2], Field(max_length=5000)
+    ]
+    joints: Annotated[list[CadAppDocumentJoint], Field(max_length=5000)]
+
+
+class CadAppDocumentProperties(ContractModel):
+    """
+    The properties of a read-back object that the readback reports
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    visibility: Annotated[bool, Field(alias="Visibility")]
+    """
+    Whether the object is shown
+    """
+
+
+class CadAppDocumentObject(ContractModel):
+    """
+    One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    label: Annotated[str, Field(max_length=256, min_length=1)]
+    """
+    An object's Label in the document, such as `LMP-0001 Base plate and pivot boss`: a part number, a space and a title fit
+    """
+    type_id: Annotated[
+        str, Field(alias="typeId", max_length=128, pattern="^[A-Za-z][A-Za-z0-9_]*::[A-Za-z][A-Za-z0-9_]*$")
+    ]
+    """
+    A FreeCAD type id, such as App::Part
+    """
+    parent: Annotated[str, StringConstraints(min_length=1, max_length=256)] | None
+    properties: CadAppDocumentProperties
+
+
+class CadAppDocumentExportOutput(ContractModel):
+    """
+    What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job
+    read it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,
+    are left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role
+    `document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the
+    provider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    label: Annotated[str, Field(max_length=128, min_length=1, pattern="^[^/\\u0000-\\u001f\\u007f]+$")]
+    """
+    The document's Label
+    """
+    objects: Annotated[list[CadAppDocumentObject], Field(max_length=100000)]
+
+
 class SolverSolveParams(RootModel[HookParamsBase]):
     root: HookParamsBase
 
@@ -1566,6 +1891,7 @@ class Method(Enum):
     cad_app_assembly = "cad-app/assembly"
     cad_app_fem = "cad-app/fem"
     cad_app_unfold = "cad-app/unfold"
+    cad_app_document_export = "cad-app/document-export"
     solver_solve = "solver/solve"
     collision_check = "collision/check"
     collision_sweep = "collision/sweep"

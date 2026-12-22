@@ -5,14 +5,15 @@
 # The FreeCAD provider (spec 015, FR-026, FR-056, FR-060): the one source of its manifest, which spec 010's built-in
 # discovery reads as package data without starting anything. Its code is the distribution benchhand-freecad, at
 # providers/freecad, whose version this file's `version` is (tests/test_freecad_package.py checks that). It declares
-# only the kind `cli` and its `probe` entry until a hook spec adds the first `cad-app` hook. Not resident (FR-043).
+# the kind `cli` with its `probe` entry, and the kind `cad-app` with the hook `document-export`, the build's FreeCAD
+# document (design-v8.7 §22, O26, C-63). Not resident (FR-043).
 # requirements.lock, beside this file, is the provider's lock for FreeCAD 1.1.4's CPython 3.11, with benchhand-freecad,
 # benchhand-provider and benchhand-contracts pinned at this version; `task freecad-lock` writes it and sets the sha256
 # below. A release stamps this version, the pins and the sha256 (tools/release/release_gate/dist.py).
 name = "freecad"
 version = "0.0.0"
 summary = "Runs FreeCAD headless under its own Python and reports what the FreeCAD in use can do."
-kinds = ["cli"]
+kinds = ["cli", "cad-app"]
 command = ["freecadcmd", "-c", "import benchhand_cad_app_freecad; benchhand_cad_app_freecad.main()"]
 resident = false
 
@@ -23,6 +24,10 @@ max = 1
 [[hooks]]
 kind = "cli"
 id = "run"
+
+[[hooks]]
+kind = "cad-app"
+id = "document-export"
 
 [environment]
 kind = "freecad"

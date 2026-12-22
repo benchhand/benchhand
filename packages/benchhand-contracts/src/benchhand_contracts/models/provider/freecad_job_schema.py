@@ -19,6 +19,7 @@ class FreecadJobHook(Enum):
     cad_app_drawing = "cad-app/drawing"
     cad_app_assembly = "cad-app/assembly"
     cad_app_fem = "cad-app/fem"
+    cad_app_document_export = "cad-app/document-export"
 
 
 class FreecadJobStatus(Enum):
@@ -72,6 +73,7 @@ class JobResult(ContractModel):
         protocol_schema.CadAppDrawingResult
         | protocol_schema.CadAppAssemblyResult
         | protocol_schema.CadAppFemResult
+        | protocol_schema.CadAppDocumentExportResult
         | None
     ) = None
     """

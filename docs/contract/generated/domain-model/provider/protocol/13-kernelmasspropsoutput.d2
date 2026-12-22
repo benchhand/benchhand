@@ -28,6 +28,32 @@ direction: right
     "centre_mm": "number[3]" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__CadAppDocumentExportOutput": {
+  class: aggregate
+  label: "CadAppDocumentExportOutput"
+  "provider_protocol__CadAppDocumentProperties": {
+    class: owned
+    label: "CadAppDocumentProperties  «type»"
+    shape: sql_table
+    "Visibility": "boolean" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentObject": {
+    class: owned
+    label: "CadAppDocumentObject  «type»"
+    shape: sql_table
+    "label": "CadAppObjectLabel" { constraint: "req" }
+    "typeId": "CadAppTypeId" { constraint: "req" }
+    "parent": "CadAppObjectLabel or null" { constraint: "req" }
+    "properties": "CadAppDocumentProperties" { constraint: "req" }
+  }
+  "provider_protocol__CadAppDocumentExportOutput": {
+    class: owned
+    label: "CadAppDocumentExportOutput  «type»"
+    shape: sql_table
+    "label": "CadAppProjectName" { constraint: "req" }
+    "objects": "CadAppDocumentObject[0..100000]" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__KernelPartDiagnostics": {
   class: aggregate
   label: "KernelPartDiagnostics"
@@ -84,34 +110,6 @@ direction: right
   shape: sql_table
   "id": "RequestId" { constraint: "req" }
 }
-"provider_protocol__ProgressParams": {
-  class: owned
-  label: "ProgressParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-  "fraction": "number"
-  "message": "string"
-  "stage": "string"
-}
-"provider_protocol__LogParams": {
-  class: owned
-  label: "LogParams  «type»"
-  shape: sql_table
-  "level": "enum debug|info|warning|error" { constraint: "req" }
-  "message": "string" { constraint: "req" }
-  "data": "any"
-}
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
-}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
@@ -128,4 +126,6 @@ direction: right
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentObject"."properties" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentProperties": "properties [1]" { class: composition }
+"aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentExportOutput"."objects" -> "aggregate__provider_protocol__CadAppDocumentExportOutput"."provider_protocol__CadAppDocumentObject": "objects [0..100000]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

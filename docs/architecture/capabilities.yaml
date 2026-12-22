@@ -136,25 +136,6 @@ open_questions:
     pointers:
       - docs/architecture/overview.md
       - docs/design-plan.md#steps-phased
-  - id: document-export-hook
-    blocking: true
-    owner: project-owner
-    decision_needed: 'Whether the structured .FCStd export is a cad-app
-      hook, and if so the provider protocol change.'
-    origin: catalogue
-    question: Is the structured .FCStd export a cad-app hook? Phase
-      4 names `cad-app` `document.export`; the plan's hook table and
-      the provider protocol list drawing, assembly and fem only.
-    pointers:
-      - docs/design-plan.md#steps-phased
-      - docs/design-plan.md#6-provider-protocol-d13
-      - docs/contract/provider-protocol.md#4-hooks
-    positions:
-      - source: docs/design-plan.md#steps-phased
-        says: the structured .FCStd export is `cad-app` `document.export`.
-      - source: docs/contract/provider-protocol.md#4-hooks
-        says: the cad-app hooks are cad-app/drawing, cad-app/assembly
-          and cad-app/fem.
   - id: read-only-cli
     blocking: false
     origin: catalogue
@@ -1996,7 +1977,7 @@ capabilities:
       ref: docs/design-plan.md#steps-phased
     owner:
       - packages/benchhand-core
-      - providers/collision-fcl
+      - providers/kernel
       - providers/freecad
     contracts:
       - provider/protocol.schema.json#/$defs/CollisionSweepParams
@@ -2183,6 +2164,11 @@ capabilities:
       - providers/freecad
       - providers/render-chromium
       - packages/benchhand-core
+    contracts:
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportParams
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportResult
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportInput
+      - provider/protocol.schema.json#/$defs/CadAppDocumentExportOutput
     prototype:
       - skills/cad-record/scripts/build_guide.py
       - skills/cad-record/scripts/generated_docs.py
@@ -2193,8 +2179,12 @@ capabilities:
       - render-output
       - existing-equipment
     open_questions:
-      - document-export-hook
       - annotation-set-phase
+    note: The structured .FCStd is the cad-app hook cad-app/document-export,
+      one hook entry in the provider protocol (owner decision O26,
+      2026-12-22; docs/contract/provider-protocol.md#4-hooks). Its id has
+      a hyphen where the design plan's document.export has a dot, because
+      a HookId has no dot.
     adrs:
       - 7
       - 18

@@ -10,7 +10,9 @@ folder ``environment`` that holds ``site/``, ``user/`` and ``Mod/`` (FR-023, FR-
 runner never derives it from where its own code was imported. It makes a scratch folder private to the call in the provider's temp folder,
 outside ``outDir``, and writes a ``JobSpec`` there with a fresh ``run_id`` and a result path in the same folder. It
 starts the watchdog ``job_guard.py`` with ``start_new_session=True``, so the watchdog leads the job's own process
-group and session, and the watchdog starts ``freecadcmd <script>`` in that group. The provider holds the only write
+group and session, and the watchdog starts ``freecadcmd <script> -P <environment>/site`` in that group. The watchdog
+runs under a Python: the provider's own, or under FreeCAD, whose ``sys.executable`` is ``freecadcmd``, the Python
+FreeCAD bundles (``watchdog_python``). The provider holds the only write
 end of the watchdog's pipe; the watchdog ends the group when the pipe reaches end-of-file, so a provider that dies
 takes its jobs with it (FR-047, FR-051, FR-066).
 
@@ -141,6 +143,12 @@ USER_HOME, USER_DATA, USER_TEMP = "FREECAD_USER_HOME", "FREECAD_USER_DATA", "FRE
 NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}
 """An import in a job writes no ``__pycache__``: ``site/`` and ``Mod/`` are shared and never written (FR-069)."""
 SITE_FOLDER, USER_FOLDER, MOD_FOLDER = "site", "user", "Mod"
+PYTHON_PATH_OPTION = "-P"
+"""``freecadcmd``'s option that adds a folder to its Python path. FreeCAD 1.1.4 starts its Python without reading
+``PYTHONPATH``, so the job's ``site/`` reaches it on the command line. It follows the script: FreeCAD reads it
+there as well, and a plain Python named as ``freecadcmd`` leaves it in the script's arguments."""
+WATCHDOG_PYTHONS = ("python3", "python")
+"""The names of the Python that FreeCAD bundles beside its own programs."""
 _REMOVED_PREFIXES = ("PYTHON", "FREECAD")
 _READ_FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
 _DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0)
@@ -174,7 +182,8 @@ def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context
     when its exit ended the job without a valid result; ``ExternalMissing`` when no ``freecadcmd`` is named or
     found; and ``ValueError`` when ``environment`` isn't a built ``freecad`` environment."""
     program = freecadcmd()
-    spec, job = _JOBS.start(hook, [program, str(script)], params, environment)
+    command = [program, str(script), PYTHON_PATH_OPTION, str(environment.resolve() / SITE_FOLDER)]
+    spec, job = _JOBS.start(hook, command, params, environment)
 
     def read() -> ResultRead:
         return read_result(job.folder / RESULT_FILE, job.folder, spec.run_id)
@@ -226,6 +235,23 @@ def freecadcmd() -> str:
             fix="run `benchhand setup` to install FreeCAD, or set FREECADCMD to a supported FreeCAD",
         )
     return named
+
+
+def watchdog_python() -> str:
+    """The Python the watchdog runs under. Under FreeCAD, ``sys.executable`` is ``freecadcmd``, which takes no
+    ``-I`` and opens every argument after a script as a document, so the watchdog runs under the Python that FreeCAD
+    bundles in its ``bin`` folder. Raises ``ExternalMissing`` when there is none."""
+    own = Path(sys.executable)
+    if own.name.startswith("python"):
+        return str(own)
+    for name in WATCHDOG_PYTHONS:
+        found = Path(sys.exec_prefix) / "bin" / name
+        if found.is_file() and os.access(found, os.X_OK):
+            return str(found)
+    raise ExternalMissing(
+        f"no Python to run the job's watchdog: {own} isn't one, and {sys.exec_prefix}/bin holds none",
+        fix="use a FreeCAD build that bundles its Python, as the managed FreeCAD does",
+    )
 
 
 def job_folders(scratch: Path, environment: Path) -> dict[str, Path]:
@@ -418,7 +444,7 @@ class _Job:
         output_read, output_write = os.pipe()
         try:
             process = subprocess.Popen(
-                [sys.executable, "-I", str(Path(job_guard.__file__)), str(read_fd), *command],
+                [watchdog_python(), "-I", str(Path(job_guard.__file__)), str(read_fd), *command],
                 pass_fds=(read_fd,),
                 start_new_session=True,
                 stdin=subprocess.DEVNULL,
