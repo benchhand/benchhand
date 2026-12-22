@@ -89,28 +89,6 @@ def test_the_provider_declares_the_three_kernel_hooks_and_reports_its_kernel_at_
     assert result["needs"] == {"freecad": False, "chromium": False, "network": False}
 
 
-UNSERVED = [
-    ("kernel/export", "call", "kernel/export"),
-]
-
-
-@pytest.mark.usefixtures("cadquery")
-@pytest.mark.parametrize(("method", "which", "asked"), UNSERVED)
-def test_an_unserved_provider_operation_answers_unknown_with_a_reason_naming_the_kernel_and_its_version(
-    method: str, which: str, asked: str, tmp_path: Path
-) -> None:
-    kit = _kit(tmp_path, "kernel-cadquery")
-    with kit.ready() as (session, _):
-        reply = kit.checked_call(session, method, kit.hook_params(session, method, which))
-    assert reply.message["result"] == {
-        "coverage": {
-            "status": "unknown",
-            "reason": f"kernel-cadquery (cadquery 2.8.0) doesn't serve {asked} yet",
-        },
-        "artifacts": [],
-    }
-
-
 @pytest.mark.usefixtures("cadquery")
 def test_an_assemble_request_whose_geometry_file_is_missing_answers_unknown_with_its_finding(
     tmp_path: Path,
@@ -245,13 +223,11 @@ def test_an_export_call_with_an_assemble_stage_and_trees_past_the_node_bound_dro
     kit = _kit(tmp_path, "kernel-cadquery", {"kernel/export": {"call": call}})
     with kit.ready() as (session, _):
         reply = kit.checked_call(session, "kernel/export", kit.hook_params(session, "kernel/export", "call"))
-    assert reply.message["result"] == {
-        "coverage": {
-            "status": "unknown",
-            "reason": "kernel-cadquery (cadquery 2.8.0) doesn't serve kernel/export yet",
-        },
-        "artifacts": [],
+    assert reply.message["result"]["coverage"] == {
+        "status": "unknown",
+        "reason": "kernel.input_missing: the STEP of LMP-0003 (9f86.step) doesn't exist",
     }
+    assert reply.message["result"]["artifacts"] == []
 
 
 def test_an_assemble_tree_at_the_node_bound_passes_the_preflight() -> None:

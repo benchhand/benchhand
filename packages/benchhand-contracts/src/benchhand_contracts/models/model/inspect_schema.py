@@ -158,36 +158,21 @@ class StrictBoolean(ContractModel):
     ]
 
 
-class Part1(ContractModel):
+class InspectProcessNotApplicable(ContractModel):
+    """
+    A process with no process checks, and the reason no check applies
+    """
+
     model_config = ConfigDict(
         extra="forbid",
         populate_by_name=True,
     )
-    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    status: Literal["not_applicable"]
+    process: common_schema.PrimaryProcess
+    reason: Annotated[str, Field(max_length=4000, min_length=1)]
     """
-    A part number
+    A message or a warning: 1 to 4,000 characters, as a $/log message
     """
-    valid: bool
-    solids: Annotated[int, Field(ge=0)]
-    strict_boolean: StrictBoolean
-    faces: Annotated[int, Field(ge=0)]
-    bounds_mm: InspectBounds
-
-
-class Part2(ContractModel):
-    model_config = ConfigDict(
-        extra="forbid",
-        populate_by_name=True,
-    )
-    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
-    """
-    A part number
-    """
-    valid: bool
-    solids: Annotated[int, Field(ge=0)]
-    strict_boolean: StrictBoolean
-    faces: Annotated[int, Field(ge=0)]
-    bounds_mm: InspectBounds
 
 
 class MeasureInput(ContractModel):
@@ -277,6 +262,26 @@ class InterferenceInput(ContractModel):
     pairs: Annotated[list[OccurrencePair] | None, Field(max_length=10000, min_length=1)] = None
 
 
+class Part1(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number
+    """
+    valid: bool
+    solids: Annotated[int, Field(ge=0)]
+    strict_boolean: StrictBoolean
+    faces: Annotated[int, Field(ge=0)]
+    bounds_mm: InspectBounds
+    process_checks: InspectProcessNotApplicable | None = None
+    """
+    Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's
+    """
+
+
 class InspectPartsPayload1(ContractModel):
     """
     model.inspect's payload: per part its static inspection, or, for a STEP query, the answer to its select. strict_boolean is a report, never a gate (FR-036)
@@ -296,6 +301,26 @@ class InspectPartsPayload1(ContractModel):
     ) = None
     """
     The answer to the query's select: the face count, the bounds, or the distance
+    """
+
+
+class Part2(ContractModel):
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    pn: Annotated[str, Field(pattern="^[A-Z]{2,5}-[0-9]{4}$")]
+    """
+    A part number
+    """
+    valid: bool
+    solids: Annotated[int, Field(ge=0)]
+    strict_boolean: StrictBoolean
+    faces: Annotated[int, Field(ge=0)]
+    bounds_mm: InspectBounds
+    process_checks: InspectProcessNotApplicable | None = None
+    """
+    Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's
     """
 
 

@@ -35,6 +35,7 @@ _SHA256 = f"{_CONTRACTS}/record/common.schema.json#/$defs/sha256"
 # The label claim's name carries the first 12 hex digits of the version manifest digest, its
 # manifest_sha256 (data-model.md:113, research R9).
 _SHA12 = re.compile(r"[0-9a-f]{12}")
+_VERSION_LABEL = r"v[1-9][0-9]*"
 
 
 def _component(value: str, what: str) -> str:
@@ -219,6 +220,16 @@ class ProjectLayout:
     def export(self, label: str) -> Path:
         """`exports/<V>/`, where `model.export` writes the meshes of version `<V>`."""
         return self.exports / _label(label)
+
+    def staged_export(self, job_id: str) -> Path:
+        """`exports/<job-id>/`, where `model.export` writes the meshes of the staged build of job `<job-id>`. A job
+        id that reads as a version label is refused, so a build can't share a folder with a sealed version."""
+        name = _job(job_id)
+        if re.fullmatch(_VERSION_LABEL, name):
+            raise ValueError(
+                f"a job id that reads as a version label has no exports folder of its own: {name!r}"
+            )
+        return self.exports / name
 
     @property
     def logs(self) -> Path:

@@ -35,6 +35,7 @@ export type InspectPartsPayload = {
     };
     faces: number;
     bounds_mm: InspectBounds;
+    process_checks?: InspectProcessNotApplicable;
   }[];
   /**
    * The answer to the query's select: the face count, the bounds, or the distance
@@ -127,6 +128,32 @@ export interface InspectBounds {
    * @maxItems 3
    */
   max: [number, number, number];
+}
+/**
+ * Present when the process the part's record declares has no process checks (FR-038): the inspection holds no process check, and says why. Taken from the version's record, apart from strict_boolean. Whether that satisfies an obligation is the checks' verdict, never this payload's
+ */
+export interface InspectProcessNotApplicable {
+  status: "not_applicable";
+  /**
+   * The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown
+   */
+  process:
+    | "fdm"
+    | "resin"
+    | "cnc"
+    | "laser"
+    | "waterjet"
+    | "plasma"
+    | "sheet_forming"
+    | "casting"
+    | "moulding"
+    | "extrusion"
+    | "purchased"
+    | "other";
+  /**
+   * A message or a warning: 1 to 4,000 characters, as a $/log message
+   */
+  reason: string;
 }
 export interface KernelStepFacesValue {
   faces: number;
@@ -318,4 +345,30 @@ export interface KernelStepDistance {
 }
 export interface KernelStepFace {
   face: number;
+}
+/**
+ * A process with no process checks, and the reason no check applies
+ */
+export interface InspectProcessNotApplicable1 {
+  status: "not_applicable";
+  /**
+   * The scalar label of a part's primary process, used by BOM, drawings, outputs and release. The part's intent.route is the authority for its operations; other names a primary process Benchhand has no output or check contract for, which makes manufacturing coverage unknown
+   */
+  process:
+    | "fdm"
+    | "resin"
+    | "cnc"
+    | "laser"
+    | "waterjet"
+    | "plasma"
+    | "sheet_forming"
+    | "casting"
+    | "moulding"
+    | "extrusion"
+    | "purchased"
+    | "other";
+  /**
+   * A message or a warning: 1 to 4,000 characters, as a $/log message
+   */
+  reason: string;
 }

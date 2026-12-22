@@ -14,8 +14,9 @@ contract, ``KernelBuildInput``, ``KernelExportInput`` or ``KernelInspectInput``,
 ``invalid-params``. A valid request this provider doesn't serve answers coverage ``unknown`` with a reason that names
 the provider, its kernel and that kernel's version, never a pass (FR-004). It carries no ``output``: every output of
 the protocol is the served stage's or operation's, so none fits a request that wasn't served. Only the ``parts`` and
-``assemble`` stages of ``kernel/build`` (``benchhand_kernel.build``, ``benchhand_kernel.assemble``), the operations of
-``kernel/inspect`` (``benchhand_kernel.inspection``) and its ``diff`` (``benchhand_kernel.diff``) are served so far;
+``assemble`` stages of ``kernel/build`` (``benchhand_kernel.build``, ``benchhand_kernel.assemble``), ``kernel/export``
+(``benchhand_kernel.export``), the operations of ``kernel/inspect`` (``benchhand_kernel.inspection``) and its ``diff``
+(``benchhand_kernel.diff``) are served so far;
 each later K4 to K7 task serves its own. A diff's budget runs from the moment the handler reads the request. The kernel
 and its version also go in the ``initialize`` reply's runtime report. The pinned distributions of FR-005 come from the host's resolved environment (FR-072), so the
 provider reports none.
@@ -58,6 +59,7 @@ from . import __version__
 from .assemble import serve_assemble
 from .build import serve_parts
 from .diff import serve_diff
+from .export import serve_export
 from .inspection import OPERATIONS, serve_inspect
 
 KERNELS = {KernelName.cadquery: "cadquery", KernelName.build123d: "build123d"}
@@ -167,6 +169,8 @@ def _handler(kernel: KernelIdentity, hook: _Hook) -> Callable[[HookParamsBase, C
     def handle(params: HookParamsBase, ctx: Context) -> HookResultBase:
         started = time.monotonic()
         value = checked_input(hook, params)
+        if isinstance(value, KernelExportInput):
+            return serve_export(value, params, ctx, kernel)
         if isinstance(getattr(value, "root", None), KernelBuildPartsInput):
             return serve_parts(value.root, params, ctx, kernel)
         if isinstance(getattr(value, "root", None), KernelDiffInput):
