@@ -7,7 +7,8 @@
 ``freecadcmd`` runs this script under the job runner, in a process of its own, after the first job saved the
 document. It opens ``outDir/cad/<project>.FCStd`` and reports its Label and each object's Label, ``TypeId``, the
 Label of the object it sits in (``None`` at the root) and ``Visibility``, sorted by Label, as
-``CadAppDocumentExportOutput``. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
+``CadAppDocumentExportOutput``. Every document object has ``Visibility``; one without it ends the job with no
+result, so the hook is ``unknown``. The origin FreeCAD makes with every App::Part, and the axes and planes in it, are
 FreeCAD's own and left out. A file FreeCAD can't open makes the result ``unknown``.
 """
 
@@ -48,12 +49,11 @@ def is_origin(found: Any) -> bool:
 def entry(found: Any) -> dict[str, Any]:
     """``found`` as a ``CadAppDocumentObject``."""
     parent = next((each for each in found.InList if found in getattr(each, "Group", ())), None)
-    properties = {"Visibility": bool(found.Visibility)} if "Visibility" in found.PropertiesList else {}
     return {
         "label": found.Label,
         "typeId": found.TypeId,
         "parent": None if parent is None else parent.Label,
-        "properties": properties,
+        "properties": {"Visibility": bool(found.Visibility)},
     }
 
 

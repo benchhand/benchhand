@@ -1314,8 +1314,8 @@ model CadAppDocumentExportInput {
 
 /** The properties of a read-back object that the readback reports */
 model CadAppDocumentProperties {
-  /** Whether the object is shown, for an object that has the property */
-  Visibility?: boolean;
+  /** Whether the object is shown */
+  Visibility: boolean;
 }
 
 /** One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties */
@@ -2986,6 +2986,67 @@ union ErrorCodes {
 );
 
 @@example(CliRunInput, #{ command: "probe", args: #[] });
+
+@@example(CadAppRotation, #{ axis: #[1, 0, 0], deg: 90 });
+
+@@example(
+  CadAppDocumentVersion,
+  #{ name: "0.1.0", commit: "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2" }
+);
+
+@@example(CadAppDocumentMaterial, #{ name: "PETG", density_g_cm3: 1.27 });
+
+@@example(
+  CadAppDocumentPart,
+  #{
+    pn: "LMP-0004",
+    title: "Lamp head",
+    supply: "buy",
+    step: "/work/lamp/out/parts/LMP-0004/part.step",
+  }
+);
+
+@@example(
+  CadAppDocumentSubassembly,
+  #{ id: "arm_sub", title: "Arm", parent: "frame_sub" }
+);
+
+@@example(
+  CadAppDocumentOccurrence,
+  #{
+    id: "arm",
+    `sub`: "arm_sub",
+    at: #[160, -11.005, 40],
+    rot: #{ axis: #[1, 0, 0], deg: 90 },
+    role: "product",
+  }
+);
+
+@@example(
+  CadAppDocumentJoint,
+  #{
+    id: "j-003",
+    type: "revolute",
+    parent: "arm/elbow",
+    child: "head",
+    axis: #[0, 1, 0],
+    origin: #[160, 0, 40],
+    nominal: 0,
+    range: #[-45, 45],
+  }
+);
+
+@@example(CadAppDocumentProperties, #{ Visibility: false });
+
+@@example(
+  CadAppDocumentObject,
+  #{
+    label: "LMP-0004 solid",
+    typeId: "Part::Feature",
+    parent: "LMP-0004 Lamp head",
+    properties: #{ Visibility: true },
+  }
+);
 
 @@example(
   CadAppDocumentExportInput,

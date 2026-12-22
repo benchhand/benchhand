@@ -62,7 +62,8 @@ def make_provider(runtime: RuntimeReport | None = None, environment: Path | None
         code_roots=[CODE_ROOT],
         runtime=runtime,
     )
-    provider.cli(PROBE)(probe)
+    # The hook first: a client that tries one hook, such as the conformance kit's cancel and timeout cases, tries it.
     provider.hook("cad-app", document_export.ID)(document_export.document_export(environment))
+    provider.cli(PROBE)(probe)
     provider.at_exit(end_jobs)
     return provider

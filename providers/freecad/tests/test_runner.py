@@ -45,7 +45,7 @@ from benchhand_cad_app_freecad.runner import (
     read_result,
 )
 from benchhand_contracts.models.provider.protocol_schema import HookParamsBase, HookResultBase
-from benchhand_provider import Context, Provider, RequestCancelled, framing
+from benchhand_provider import Context, ExternalMissing, Provider, RequestCancelled, framing
 from benchhand_provider.conformance.session import EXIT_SECONDS as KIT_EXIT_SECONDS
 from benchhand_provider.context import Request
 from freecad_stand_in import make_environment
@@ -1197,3 +1197,38 @@ def test_a_call_whose_valid_result_was_read_before_a_bare_exit_sends_no_reply(
 
     assert [(each["id"], "result" in each) for each in responses] == [(1, True)]
     assert list(scratch_in.iterdir()) == []
+
+
+# ---- the watchdog's Python under FreeCAD ---------------------------------------------------------------------------
+
+
+def freecad_install(root: Path, *pythons: str) -> Path:
+    """A FreeCAD install's ``bin`` folder under ``root``: ``freecadcmd`` and the Pythons named, each executable."""
+    folder = root / "usr" / "bin"
+    folder.mkdir(parents=True)
+    for name in ("freecadcmd", *pythons):
+        (folder / name).write_text("#!/bin/sh\n")
+        (folder / name).chmod(0o755)
+    return folder
+
+
+def test_under_freecad_the_watchdog_runs_under_the_python_freecad_bundles(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Under FreeCAD, ``sys.executable`` is ``freecadcmd``, which refuses the watchdog's ``-I``."""
+    folder = freecad_install(tmp_path, "python")
+    monkeypatch.setattr(sys, "executable", str(folder / "freecadcmd"))
+    monkeypatch.setattr(sys, "exec_prefix", str(tmp_path / "usr"))
+
+    assert runner.watchdog_python() == str(folder / "python")
+
+
+def test_a_freecad_with_no_bundled_python_runs_no_job(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = freecad_install(tmp_path)
+    monkeypatch.setattr(sys, "executable", str(folder / "freecadcmd"))
+    monkeypatch.setattr(sys, "exec_prefix", str(tmp_path / "usr"))
+
+    with pytest.raises(ExternalMissing, match="no Python to run the job's watchdog"):
+        runner.watchdog_python()

@@ -3191,6 +3191,19 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "axis": [
+    1,
+    0,
+    0
+  ],
+  "deg": 90
+}
+```
+
 ### `CadAppDocumentVersion`
 
 The version the document is built from
@@ -3204,6 +3217,15 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "name": "0.1.0",
+  "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+}
+```
+
 ### `CadAppDocumentMaterial`
 
 A part's material: its name and its density in g/cm3
@@ -3216,6 +3238,15 @@ Type: object
 | `density_g_cm3` | number | yes | `exclusiveMinimum: 0` |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "name": "PETG",
+  "density_g_cm3": 1.27
+}
+```
 
 ### `CadAppDocumentPart`
 
@@ -3233,6 +3264,17 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "pn": "LMP-0004",
+  "title": "Lamp head",
+  "supply": "buy",
+  "step": "/work/lamp/out/parts/LMP-0004/part.step"
+}
+```
+
 ### `CadAppDocumentSubassembly`
 
 One subassembly: its id, its title and the subassembly it nests in, omitted at the top
@@ -3246,6 +3288,16 @@ Type: object
 | `parent` | [`CadAppEntityId`](#cadappentityid) | no |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "id": "arm_sub",
+  "title": "Arm",
+  "parent": "frame_sub"
+}
+```
 
 ### `CadAppDocumentOccurrence`
 
@@ -3265,6 +3317,29 @@ Type: object
 
 No other properties are allowed.
 
+Example:
+
+```json
+{
+  "id": "arm",
+  "sub": "arm_sub",
+  "at": [
+    160,
+    -11.005,
+    40
+  ],
+  "rot": {
+    "axis": [
+      1,
+      0,
+      0
+    ],
+    "deg": 90
+  },
+  "role": "product"
+}
+```
+
 ### `CadAppDocumentJoint`
 
 One joint between two instance paths, as the record has it
@@ -3283,6 +3358,32 @@ Type: object
 | `range` | array of number | yes | The travel, [min, max] `minItems: 2`, `maxItems: 2` |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "id": "j-003",
+  "type": "revolute",
+  "parent": "arm/elbow",
+  "child": "head",
+  "axis": [
+    0,
+    1,
+    0
+  ],
+  "origin": [
+    160,
+    0,
+    40
+  ],
+  "nominal": 0,
+  "range": [
+    -45,
+    45
+  ]
+}
+```
 
 ### `CadAppDocumentExportInput`
 
@@ -3358,9 +3459,17 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `Visibility` | boolean | no | Whether the object is shown, for an object that has the property |
+| `Visibility` | boolean | yes | Whether the object is shown |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "Visibility": false
+}
+```
 
 ### `CadAppDocumentObject`
 
@@ -3376,6 +3485,19 @@ Type: object
 | `properties` | [`CadAppDocumentProperties`](#cadappdocumentproperties) | yes |  |
 
 No other properties are allowed.
+
+Example:
+
+```json
+{
+  "label": "LMP-0004 solid",
+  "typeId": "Part::Feature",
+  "parent": "LMP-0004 Lamp head",
+  "properties": {
+    "Visibility": true
+  }
+}
+```
 
 ### `CadAppDocumentExportOutput`
 

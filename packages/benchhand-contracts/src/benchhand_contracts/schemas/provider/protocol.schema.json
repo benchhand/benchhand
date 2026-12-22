@@ -4292,7 +4292,17 @@
         "axis",
         "deg"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "axis": [
+            1,
+            0,
+            0
+          ],
+          "deg": 90
+        }
+      ]
     },
     "CadAppDocumentVersion": {
       "description": "The version the document is built from",
@@ -4309,7 +4319,13 @@
         "name",
         "commit"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "name": "0.1.0",
+          "commit": "3f2a9c1e7b5d4086a1c2e3f4051627384950a1b2"
+        }
+      ]
     },
     "CadAppDocumentMaterial": {
       "description": "A part's material: its name and its density in g/cm3",
@@ -4327,7 +4343,13 @@
         "name",
         "density_g_cm3"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "name": "PETG",
+          "density_g_cm3": 1.27
+        }
+      ]
     },
     "CadAppDocumentPart": {
       "description": "One part of the scene, by part number: its title, how it is sourced, its material and its STEP",
@@ -4361,7 +4383,15 @@
         "supply",
         "step"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "pn": "LMP-0004",
+          "title": "Lamp head",
+          "supply": "buy",
+          "step": "/work/lamp/out/parts/LMP-0004/part.step"
+        }
+      ]
     },
     "CadAppDocumentSubassembly": {
       "description": "One subassembly: its id, its title and the subassembly it nests in, omitted at the top",
@@ -4381,7 +4411,14 @@
         "id",
         "title"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "arm_sub",
+          "title": "Arm",
+          "parent": "frame_sub"
+        }
+      ]
     },
     "CadAppDocumentOccurrence": {
       "description": "One placed instance of a part (pn) or of a subassembly (sub), never both, at its nominal pose in its parent's frame",
@@ -4433,7 +4470,27 @@
             "tooling"
           ]
         }
-      }
+      },
+      "examples": [
+        {
+          "id": "arm",
+          "sub": "arm_sub",
+          "at": [
+            160,
+            -11.005,
+            40
+          ],
+          "rot": {
+            "axis": [
+              1,
+              0,
+              0
+            ],
+            "deg": 90
+          },
+          "role": "product"
+        }
+      ]
     },
     "CadAppDocumentJoint": {
       "description": "One joint between two instance paths, as the record has it",
@@ -4485,7 +4542,30 @@
         "nominal",
         "range"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "id": "j-003",
+          "type": "revolute",
+          "parent": "arm/elbow",
+          "child": "head",
+          "axis": [
+            0,
+            1,
+            0
+          ],
+          "origin": [
+            160,
+            0,
+            40
+          ],
+          "nominal": 0,
+          "range": [
+            -45,
+            45
+          ]
+        }
+      ]
     },
     "CadAppDocumentExportInput": {
       "description": "What a `cad-app/document-export` request carries in `input`: the scene of one version, from which the provider\nwrites the FreeCAD document at `outDir/cad/<project>.FCStd` (design-v8.7 §22). The host checks `input` against\nthis definition before it sends the request. That every reference names an entity of the input is a host rule,\nnot a schema rule.",
@@ -4586,11 +4666,19 @@
       "type": "object",
       "properties": {
         "Visibility": {
-          "description": "Whether the object is shown, for an object that has the property",
+          "description": "Whether the object is shown",
           "type": "boolean"
         }
       },
-      "additionalProperties": false
+      "required": [
+        "Visibility"
+      ],
+      "additionalProperties": false,
+      "examples": [
+        {
+          "Visibility": false
+        }
+      ]
     },
     "CadAppDocumentObject": {
       "description": "One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties",
@@ -4622,7 +4710,17 @@
         "parent",
         "properties"
       ],
-      "additionalProperties": false
+      "additionalProperties": false,
+      "examples": [
+        {
+          "label": "LMP-0004 solid",
+          "typeId": "Part::Feature",
+          "parent": "LMP-0004 Lamp head",
+          "properties": {
+            "Visibility": true
+          }
+        }
+      ]
     },
     "CadAppDocumentExportOutput": {
       "description": "What a `cad-app/document-export` result carries in `output`: the document's object tree, as a second FreeCAD job\nread it back from the saved file. FreeCAD's own origin features of an App::Part, which it makes with the part,\nare left out, and the objects are sorted by Label. A `pass` lists the document as an artifact with role\n`document` and sets `nondeterministic`, because FreeCAD stamps each save with a fresh Uid and time. An input the\nprovider can't export, such as a part whose STEP isn't a readable file, is `unknown` with no `output`.",

@@ -1400,7 +1400,7 @@ The properties of a read-back object that the readback reports
 
 | Field | Type | Required | Description |
 |---|---|---|---|
-| `Visibility` | `boolean` | no | Whether the object is shown, for an object that has the property |
+| `Visibility` | `boolean` | yes | Whether the object is shown |
 
 ### `CadAppDocumentObject`
 

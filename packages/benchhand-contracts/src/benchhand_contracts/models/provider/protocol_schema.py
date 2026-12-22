@@ -1663,9 +1663,9 @@ class CadAppDocumentProperties(ContractModel):
         extra="forbid",
         populate_by_name=True,
     )
-    visibility: Annotated[bool | None, Field(alias="Visibility")] = None
+    visibility: Annotated[bool, Field(alias="Visibility")]
     """
-    Whether the object is shown, for an object that has the property
+    Whether the object is shown
     """
 
 

@@ -10,7 +10,7 @@ folder ``environment`` that holds ``site/``, ``user/`` and ``Mod/`` (FR-023, FR-
 runner never derives it from where its own code was imported. It makes a scratch folder private to the call in the provider's temp folder,
 outside ``outDir``, and writes a ``JobSpec`` there with a fresh ``run_id`` and a result path in the same folder. It
 starts the watchdog ``job_guard.py`` with ``start_new_session=True``, so the watchdog leads the job's own process
-group and session, and the watchdog starts ``freecadcmd -P <environment>/site <script>`` in that group. The watchdog
+group and session, and the watchdog starts ``freecadcmd <script> -P <environment>/site`` in that group. The watchdog
 runs under a Python: the provider's own, or under FreeCAD, whose ``sys.executable`` is ``freecadcmd``, the Python
 FreeCAD bundles (``watchdog_python``). The provider holds the only write
 end of the watchdog's pipe; the watchdog ends the group when the pipe reaches end-of-file, so a provider that dies
@@ -145,7 +145,8 @@ NO_BYTECODE = {"PYTHONDONTWRITEBYTECODE": "1"}
 SITE_FOLDER, USER_FOLDER, MOD_FOLDER = "site", "user", "Mod"
 PYTHON_PATH_OPTION = "-P"
 """``freecadcmd``'s option that adds a folder to its Python path. FreeCAD 1.1.4 starts its Python without reading
-``PYTHONPATH``, so the job's ``site/`` reaches it on the command line, before the script."""
+``PYTHONPATH``, so the job's ``site/`` reaches it on the command line. It follows the script: FreeCAD reads it
+there as well, and a plain Python named as ``freecadcmd`` leaves it in the script's arguments."""
 WATCHDOG_PYTHONS = ("python3", "python")
 """The names of the Python that FreeCAD bundles beside its own programs."""
 _REMOVED_PREFIXES = ("PYTHON", "FREECAD")
@@ -181,7 +182,7 @@ def run_job(  # noqa: PLR0913 - the hook's script and params, the call's context
     when its exit ended the job without a valid result; ``ExternalMissing`` when no ``freecadcmd`` is named or
     found; and ``ValueError`` when ``environment`` isn't a built ``freecad`` environment."""
     program = freecadcmd()
-    command = [program, PYTHON_PATH_OPTION, str(environment.resolve() / SITE_FOLDER), str(script)]
+    command = [program, str(script), PYTHON_PATH_OPTION, str(environment.resolve() / SITE_FOLDER)]
     spec, job = _JOBS.start(hook, command, params, environment)
 
     def read() -> ResultRead:

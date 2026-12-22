@@ -4,7 +4,7 @@
 
 # A test-only manifest (spec 015, FR-056): the FreeCAD provider's job runner behind two test-only cad-app hooks, run
 # by cad_app_provider.py beside it under a stand-in freecadcmd that puts this folder on its path. The shipped
-# manifest (benchhand_core/providers/builtin/freecad) declares no cad-app hook; this one never ships.
+# manifest (benchhand_core/providers/builtin/freecad) declares only cad-app/document-export; this one never ships.
 name = "freecad-test"
 version = "0.0.0"
 summary = "Test-only cad-app hooks on the FreeCAD job runner."

@@ -1417,9 +1417,9 @@ export interface CadAppDocumentExportInput {
  */
 export interface CadAppDocumentProperties {
   /**
-   * Whether the object is shown, for an object that has the property
+   * Whether the object is shown
    */
-  Visibility?: boolean;
+  Visibility: boolean;
 }
 /**
  * One object of the read-back document: its Label, its type, the Label of the object it sits in, null at the document's root, and its reported properties

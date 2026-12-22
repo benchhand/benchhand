@@ -3,13 +3,13 @@
 # SPDX-License-Identifier: MPL-2.0
 
 # A test-only manifest of the FreeCAD provider itself (spec 015, FR-033, FR-053, FR-058): the shipped manifest's
-# entry, `probe`, and environment, with a command whose entry hands main() the selected environment, the folder that
+# entry, `probe`, its hook, `cad-app/document-export`, and environment, with a command whose entry hands main() the selected environment, the folder that
 # the variable BENCHHAND_FREECAD_TEST_ENVIRONMENT names, whose addons.json lists the addons it holds. The
 # shipped manifest is benchhand_core/providers/builtin/freecad/benchhand-provider.toml; this one never ships.
 name = "freecad"
 version = "0.0.0"
 summary = "The FreeCAD provider, with the addons of the selected environment."
-kinds = ["cli"]
+kinds = ["cli", "cad-app"]
 command = [
   "freecadcmd",
   "-c",
@@ -24,6 +24,10 @@ max = 1
 [[hooks]]
 kind = "cli"
 id = "run"
+
+[[hooks]]
+kind = "cad-app"
+id = "document-export"
 
 [environment]
 kind = "freecad"
