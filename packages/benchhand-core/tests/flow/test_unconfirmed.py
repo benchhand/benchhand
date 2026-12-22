@@ -36,10 +36,10 @@ from benchhand_contracts.models.record.product_schema import Commitment
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.basis import basis_from_scope, brief_items, changed_items
 from benchhand_core.flow.decision_request import RequestContext
-from benchhand_core.flow.definition import Flow, LoadedFlow
 from benchhand_core.flow.item_states import baselines, current_item_states, human_approvals
 from benchhand_core.flow.migration import migrated_gate_approvals
 from benchhand_core.flow.unconfirmed import current_unconfirmed_items
+from benchhand_core.gateflow.definition import Flow, LoadedFlow
 from benchhand_core.record import documents
 from benchhand_core.record.model import Decision, Record
 

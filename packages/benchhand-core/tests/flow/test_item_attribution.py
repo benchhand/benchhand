@@ -21,7 +21,6 @@ import pytest
 import yaml
 from benchhand_contracts.models.flow.flow_schema import TransitionApproval, TransitionRequest
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.items import RecordItem
 from benchhand_core.flow.transition import (
@@ -31,6 +30,7 @@ from benchhand_core.flow.transition import (
     item_next_actions_for,
     next_actions_for,
 )
+from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build
 
 from .test_next_actions import _provisional_layout

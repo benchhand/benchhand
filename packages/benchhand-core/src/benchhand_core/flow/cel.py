@@ -19,7 +19,24 @@ from typing import Protocol
 
 from benchhand_contracts.models.cel.scope_schema import ScopeSlot
 
-__all__ = ["CelCheck", "CelHostUnavailable", "CelIssue", "CelUnavailableError", "FlowCel", "ScopeSlot"]
+from benchhand_core.cel.findings import (
+    CHECK_OUTPUT_TYPE,
+    PRESENCE_DYNAMIC_RECEIVER,
+    PRESENCE_HAS_ON_REQUIRED,
+    PRESENCE_UNGUARDED,
+)
+from benchhand_core.cel.host import CelHost, CheckedProgram
+
+__all__ = [
+    "CONDITION_SCOPE",
+    "CelCheck",
+    "CelHostUnavailable",
+    "CelIssue",
+    "CelUnavailableError",
+    "FlowCel",
+    "HostFlowCel",
+    "ScopeSlot",
+]
 
 
 @dataclass(frozen=True)
@@ -80,3 +97,42 @@ class CelHostUnavailable:
 
     def constant(self, scope: ScopeSlot, program: object) -> object | None:
         raise CelUnavailableError("constant")
+
+
+CONDITION_SCOPE = "flow.condition"
+"""The packaged scope that types a condition of flow.toml (`contracts/cel/scopes.yaml`)."""
+
+_PRESENCE_CODES = frozenset({PRESENCE_UNGUARDED, PRESENCE_HAS_ON_REQUIRED, PRESENCE_DYNAMIC_RECEIVER})
+
+
+class HostFlowCel:
+    """The `FlowCel` of flow.toml's conditions, over spec 002's `CelHost` and its typed `flow.condition` scope: a
+    condition that reads a field the scope lacks, or that gives another type than bool, is refused at load, and an
+    optional fact that no `has()` guards gives its presence finding.
+
+    It serves the one slot `flow_condition`. `eval` gives the value of a program, or None when the evaluation gave
+    no value (`cel.eval.unknown`), which a caller reads as unknown and never as true."""
+
+    def __init__(self) -> None:
+        self._host = CelHost({ScopeSlot.flow_condition: CONDITION_SCOPE})
+
+    def check(self, scope: ScopeSlot, expression: str) -> CelCheck:
+        result = self._host.check(scope, expression)
+        issues = tuple(
+            CelIssue(
+                issue.line, issue.column, issue.message, issue.code if issue.code in _PRESENCE_CODES else None
+            )
+            for issue in result.issues
+            if issue.code != CHECK_OUTPUT_TYPE
+        )
+        return CelCheck(issues, result.output_type, result.program)
+
+    def eval(self, program: object, activation: Mapping[str, object]) -> object:
+        if not isinstance(program, CheckedProgram):
+            raise TypeError("eval takes a program that check gave")
+        return self._host.eval(self._host.program(CONDITION_SCOPE, program), activation).value
+
+    def constant(self, scope: ScopeSlot, program: object) -> object | None:
+        if not isinstance(program, CheckedProgram):
+            raise TypeError("constant takes a program that check gave")
+        return self._host.constant(scope, program).value

@@ -154,7 +154,7 @@ tasks:
   # Both checkers of record, `benchhand-celcheck check` and `CelHost.check`, on every standalone expression the flow
   # ships, each against its slot's scope (spec 002, FR-036). Fails when they disagree on whether an expression checks
   # or on its type, when both refuse it, and when both accept a type other than the slot's. It runs on spec 001's
-  # shipped flow.yaml and on the slot that flow leaves empty (reapproval_scope, refused by the loader until the
+  # shipped flow.yaml and flow.toml and on the slot that flow leaves empty (reapproval_scope, refused by the loader until the
   # approvals spec). The flows to check are the arguments after `--`, one path each, so a path may hold a space or a
   # quote; none means the two files above. An empty argument names no flow, and when no flow is left the checker
   # refuses with its own usage error (exit 2). The script exits 1 on a failed expression and 2 on a check that couldn't
@@ -166,7 +166,7 @@ tasks:
       - |
         set -- {{.CLI_ARGS}}
         if [ $# -eq 0 ]; then
-            set -- packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml tests/fixtures/cel/slot-expressions.yaml
+            set -- packages/benchhand-core/src/benchhand_core/flow/data/flow.yaml packages/benchhand-core/src/benchhand_core/flow/data/flow.toml tests/fixtures/cel/slot-expressions.yaml
         else
             for flow in "$@"; do
                 shift

@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import tomllib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,9 +28,18 @@ from benchhand_core.cel.findings import CHECK_OUTPUT_TYPE
 from benchhand_core.cel.host import PACKAGED_PROFILES, SLOT_OUTPUT_TYPES
 from benchhand_core.cel.profile import read_scope_declaration
 from benchhand_core.flow.expressions import NotAnExpression, standalone_expressions
-from benchhand_core.flow.loader import FLOW_SCHEMA, SLOTS
 from benchhand_core.record.formats import FormatError, parse_yaml
 
+FLOW_SCHEMA = "https://benchhand.dev/contracts/flow/flow.schema.json"
+"""The contract of the old flow.yaml, which the gate machinery of M5.7e still reads."""
+SLOTS: Mapping[str, ScopeSlot] = {
+    "gates": ScopeSlot.gate_requirement,
+    "edges": ScopeSlot.edge_guard,
+    "void_scope": ScopeSlot.void_scope,
+    "stage_checks": ScopeSlot.stage_check,
+    "reapproval_scope": ScopeSlot.approval_scope_selector,
+}
+"""The slot of each standalone expression of flow.yaml, by the top-level field it is under."""
 TOOL_TIMEOUT_SECONDS = 60
 """How long one run of the compile tool may take. A tool that hangs is an infrastructure failure, not a verdict."""
 
@@ -76,10 +86,29 @@ class Outcome:
 Checker = Callable[[ScopeSlot, str], Verdict]
 
 
+def _toml_cases(flow: Path) -> list[Case]:
+    """The conditions of a flow.toml, each in the ``flow_condition`` slot at its pointer. A file that isn't TOML,
+    and a flow with no condition, raise ``CrossCheckError``."""
+    try:
+        data = tomllib.loads(flow.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, ValueError) as error:
+        raise CrossCheckError(f"{flow} can't be read as TOML: {type(error).__name__}") from error
+    found = [
+        Case(f"/transitions/{index}/when/{position}/cel", ScopeSlot.flow_condition, condition["cel"])
+        for index, transition in enumerate(data.get("transitions", []))
+        for position, condition in enumerate(transition.get("when", []))
+    ]
+    if not found:
+        raise CrossCheckError(f"{flow} has no condition, so nothing would be checked")
+    return found
+
+
 def cases(flow: Path) -> list[Case]:
     """The standalone expressions of ``flow``, found from the flow contract as the loader finds them, each with
-    its slot. Raises ``CrossCheckError`` for a flow that isn't a YAML mapping, an expression the loader has no
+    its slot. A flow.toml gives its conditions, all in the ``flow_condition`` slot. Raises ``CrossCheckError`` for a flow that isn't a YAML mapping, an expression the loader has no
     slot for, and a flow with no expression, which would pass with nothing checked."""
+    if flow.suffix == ".toml":
+        return _toml_cases(flow)
     try:
         data: Any = parse_yaml(flow.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, FormatError) as error:
@@ -108,7 +137,7 @@ def scope_names() -> dict[ScopeSlot, str]:
         scope = entry.name.removesuffix(".declaration.json")
         if scope != entry.name:
             slot = read_scope_declaration(PACKAGED_PROFILES, scope).slot
-            if slot in SLOTS.values():
+            if slot in SLOTS.values() or slot is ScopeSlot.flow_condition:
                 names[slot] = scope
     return names
 

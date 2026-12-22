@@ -53,6 +53,12 @@ CONTRIBUTION_LAST_CHOICE = "flow.load.contribution_last_choice"
 CONTRIBUTION_UNDECLARED_GATE = "flow.load.contribution_undeclared_gate"
 CONTRIBUTION_NO_STEP = "flow.load.contribution_no_step"
 
+# flow/loader.py, for flow.toml
+DUPLICATE_STAGE = "flow.load.duplicate_stage"
+TRANSITION_UNKNOWN_STAGE = "flow.load.transition_unknown_stage"
+TRANSITIONS_WITHOUT_STAGES = "flow.load.transitions_without_stages"
+RULE_FILE_MISSING = "flow.load.rule_file_missing"
+
 # flow/limits.py
 LIMIT_EXCEEDED = "flow.load.limit_exceeded"
 TOO_MANY_ISSUES = "flow.load.too_many_issues"
@@ -166,6 +172,10 @@ SUMMARIES: Mapping[str, str] = {
     CONTRIBUTION_LAST_CHOICE: "the last choice of a contributed rule list isn't its no-match value",
     CONTRIBUTION_UNDECLARED_GATE: "a contribution gives requirements for a gate the flow doesn't declare",
     CONTRIBUTION_NO_STEP: "a contribution gives requirements for a step its gate doesn't have",
+    DUPLICATE_STAGE: "two stages have the same id",
+    TRANSITION_UNKNOWN_STAGE: "a transition names a stage the flow doesn't declare",
+    TRANSITIONS_WITHOUT_STAGES: "a flow gives transitions but no stages of its own",
+    RULE_FILE_MISSING: "a rule list's file doesn't exist",
     LIMIT_EXCEEDED: "the file is over a size or depth bound, so it isn't parsed",
     TOO_MANY_ISSUES: "more issues were found than one load reports",
     ALIAS_NOT_ALLOWED: "the file uses an alias to a collection, so it isn't parsed",

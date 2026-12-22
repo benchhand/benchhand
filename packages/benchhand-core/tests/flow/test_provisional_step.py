@@ -27,8 +27,8 @@ from benchhand_contracts.models.record.decision_schema import Channel, GateDecis
 from benchhand_core.flow.activation import BundleReads, sealed_version
 from benchhand_core.flow.decision_request import RequestContext, engine_void, provisional_for_request
 from benchhand_core.flow.decision_writer import GateDecisionError
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.expected import BundleRow, SealedBundle
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.evidence.built import Packet
 from benchhand_core.record.model import Decision

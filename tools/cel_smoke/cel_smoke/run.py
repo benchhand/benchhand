@@ -33,7 +33,7 @@ from benchhand_core.cel import CelHost
 from benchhand_core.cel.activation import EvalRefused
 from benchhand_core.cel.bundle import PROJECT_BUNDLES, PROJECT_LISTS, BundleRefused, LoadedBundle
 from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
-from benchhand_core.flow.project_lists import load_project_rule_lists
+from benchhand_core.gateflow.project_lists import load_project_rule_lists
 from benchhand_core.record import documents
 
 from .activations import Activation, record_activations

@@ -22,10 +22,11 @@ from pathlib import Path
 import yaml
 from benchhand_contracts.models.jobs.job_schema import JobJournalEntry
 from benchhand_core.flow.definition import LoadIssue
-from benchhand_core.flow.limits import DEFAULT_LIMITS, bounded_excerpt, capped, file_bound
+from benchhand_core.flow.limits import DEFAULT_LIMITS, bounded_excerpt, capped, over_byte_bound
 from benchhand_core.jobs import journal as journal_module
 from benchhand_core.jobs.journal import JobJournal, JobsStateDatabase
 from benchhand_core.middleware.parse import MAX_ARGUMENTS_BYTES, MAX_ARGUMENTS_DEPTH, parse_arguments
+from benchhand_core.project.toml import parse_toml
 from benchhand_core.recheck.git import GitRefusal, RecheckGit
 from benchhand_core.record import documents, formats
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH
@@ -183,28 +184,34 @@ def observed(action: Callable[[], object]) -> str:
     return f"{min(times):.2f} to {max(times):.2f} ms over {REPEATS} runs"
 
 
+def file_bound(name: str, raw: bytes) -> object:
+    """The bound check the flow loader runs on flow.toml's bytes: the text-read cap, then the parse, which is where a
+    file nested too deep or not TOML is refused (`flow/loader.py`)."""
+    return over_byte_bound(name) if len(raw) > MAX_TEXT_BYTES else parse_toml(name, raw.decode("utf-8"))
+
+
 def flow_bounds() -> dict[str, str]:
     """The flow loader's own bound checks on synthetic input, named with the input's exact size: the times
     observed."""
-    row = "- id: gate-0000000\n  needs: [a, b]\n"
+    row = '[[stages]]\nid = "s000000"\ntitle = "S"\nguides = {}\noutputs = []\n\n'
     at_cap = (row * (MAX_TEXT_BYTES // len(row))).encode()
     one_mib = (row * ((1 << 20) // len(row))).encode()
-    nested = ("[" * MAX_YAML_DEPTH + "]" * MAX_YAML_DEPTH).encode()
-    issue = LoadIssue("flow.load.example", "flow.yaml", "", 1, 1, None, "", "an issue")
+    nested = ("a = " + "[" * MAX_YAML_DEPTH + "]" * MAX_YAML_DEPTH).encode()
+    issue = LoadIssue("flow.load.example", "flow.toml", "", 1, 1, None, "", "an issue")
     many = tuple(issue for _ in range(10_000))
-    line = LoadIssue("flow.load.example", "flow.yaml", "", 1, 500_000, "x" * 1_000_000, "", "an issue")
+    line = LoadIssue("flow.load.example", "flow.toml", "", 1, 500_000, "x" * 1_000_000, "", "an issue")
     return {
         f"file_bound, a repeated flow-shaped sequence of {len(at_cap):,} bytes (the cap is {MAX_TEXT_BYTES:,})": observed(
-            lambda: file_bound("flow.yaml", at_cap)
+            lambda: file_bound("flow.toml", at_cap)
         ),
         f"file_bound, the same sequence at {len(one_mib):,} bytes": observed(
-            lambda: file_bound("flow.yaml", one_mib)
+            lambda: file_bound("flow.toml", one_mib)
         ),
         f"file_bound, {MAX_YAML_DEPTH} nested levels in {len(nested)} bytes": observed(
-            lambda: file_bound("flow.yaml", nested)
+            lambda: file_bound("flow.toml", nested)
         ),
         f"capped, {len(many):,} issues to {DEFAULT_LIMITS.max_issues}": observed(
-            lambda: capped(many, "flow.yaml", DEFAULT_LIMITS)
+            lambda: capped(many, "flow.toml", DEFAULT_LIMITS)
         ),
         f"bounded_excerpt, a line of {len(line.excerpt or ''):,} characters to {DEFAULT_LIMITS.excerpt_max_chars}": observed(
             lambda: bounded_excerpt(line, DEFAULT_LIMITS)
@@ -217,7 +224,7 @@ def shipped_flows() -> dict[str, str]:
     observed. This times the shipped flows themselves, not a figure scaled from synthetic input."""
     folder = files("benchhand_core") / "flow" / "data"
     shipped = {}
-    for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
+    for name in ("flow.toml",):
         shipped.update(_shipped_flow(name, (folder / name).read_bytes()))
     return shipped
 

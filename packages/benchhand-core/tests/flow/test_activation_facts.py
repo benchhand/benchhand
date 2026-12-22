@@ -43,17 +43,18 @@ from benchhand_core.flow.activation import (
 from benchhand_core.flow.approval_scope import item_scope
 from benchhand_core.flow.basis import approach_items, basis_from_scope, brief_items
 from benchhand_core.flow.commitment_facts import ActivationFacts, BasisHistory, basis_sha256
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.item_states import current_item_states
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.migration import NOT_AVAILABLE, preview
 from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.flow.transition import next_actions_for
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.model import Decision
 from benchhand_core.record.store import render_new_decision
 from record.evidence.conftest import build, build_legacy, seal_check, sha256
 from record.evidence.test_evidence import APPROVED, ROUTE, ledger_entry, packet, write_ledger
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import hybrid as hybrid  # noqa: F401 - the fixture

@@ -63,6 +63,9 @@ import pytest
 SOURCE = Path(benchhand_core.__file__).parent
 PACKAGES = SOURCE.parents[2]
 CATALOGUE = SOURCE / "flow" / "findings.py"
+LEGACY_LOADER = Path(__file__).parent / "legacy_loader.py"
+"""The old YAML loader, test support for the gate machinery until M5.7e: it emits the `flow.load.*` codes of the
+YAML flow, so the scans read it as they read a source."""
 CATALOGUE_MODULE = "benchhand_core.flow.findings"
 REGISTRY = "benchhand-core/src/benchhand_core/codes.py"
 FLOW_MODULES = "benchhand_core.flow"
@@ -82,6 +85,7 @@ NOT_CODES: dict[str, str] = {
     "flow.yaml": "the name of the flow file",
     "flow.toml": "the name of the v8 project's flow file (project/load.py)",
     "flow.schema.json": "the name of the flow file's contract schema (project/load.py)",
+    "flow.condition": "the name of the scope that types a flow.toml condition (flow/cel.py)",
     "flow.guide": "the name of a tool",
     "flow.impact": "the name of a tool",
     "flow.transition": "the name of a tool",
@@ -104,7 +108,7 @@ EXCLUDED: dict[str, str] = {
     ),
 }
 
-EMITTERS = (SOURCE / "flow", SOURCE / "tools" / "flow_migrate.py")
+EMITTERS = (SOURCE / "flow", SOURCE / "gateflow", SOURCE / "tools" / "flow_migrate.py", LEGACY_LOADER)
 
 # Interpolated expressions a message may hold, per `module:function`, each with why its value is no record value,
 # host path, CEL literal, engine text or raw OS error text. A module is its path under `benchhand_core/`.
@@ -129,41 +133,52 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
         "scope.from_.value": "a Stage member, the recheck decision's recorded threshold",
         "scope.to.value": "a Stage member, the recheck decision's lowered threshold",
     },
-    "flow/limits.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
+    "flow/loader.py:_contract_issues": {
+        "lacks": "built from the name of a property the contract requires, not instance data"
+    },
+    "flow/loader.py:_stage_ids": {"line": "a line number"},
+    "flow/loader.py:_transition_stages": {"end": "`from` or `to`, a fixed key of a transition"},
+    "flow/loader.py:_check_lists": {
+        "milestone": "`save`, `build` or `release`, a fixed key of the check lists"
+    },
+    "gateflow/bounds.py:_depth_issue": {"MAX_YAML_DEPTH": "a count, the fixed YAML depth"},
     "flow/limits.py:too_many": {"rest": "a count of issues", "limits.max_issues": "a count, the issue bound"},
     "flow/limits.py:over_byte_bound": {"MAX_TEXT_BYTES": "a count, the fixed text-read cap"},
-    "flow/loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
-    "flow/loader.py:_checker_issue": {"slot.value": "a ScopeSlot member"},
-    "flow/loader.py:_commitment_gates": {
+    "benchhand-core/tests/flow/legacy_loader.py:_Expressions._check": {"slot.value": "a ScopeSlot member"},
+    "benchhand-core/tests/flow/legacy_loader.py:_checker_issue": {"slot.value": "a ScopeSlot member"},
+    "benchhand-core/tests/flow/legacy_loader.py:_commitment_gates": {
         "kind": _KIND,
         "expected": "a gate id of COMMITMENT_GATES, which the code fixes",
     },
     # OPEN (PR body): contract-derived, not an enum this code defines. `rule` is the contract schema location of a
     # violation and `lacks` is built from the name of a property the contract requires; neither is instance data.
-    "flow/loader.py:_contract_issues": {
+    "benchhand-core/tests/flow/legacy_loader.py:_contract_issues": {
         "rule": "OPEN: the contract's schema location",
         "lacks": "OPEN: built from the contract's required property name",
     },
-    "flow/loader.py:_contributed_list": {"kind.value": _RULE_LIST_KIND},
-    "flow/loader.py:_contributed_lists": {"kind.value": _RULE_LIST_KIND},
-    "flow/loader.py:_edge_binding_issues": {"kind": _KIND, "stage.value": "a Stage member"},
-    "flow/loader.py:_gate_binding_issues": {
+    "benchhand-core/tests/flow/legacy_loader.py:_contributed_list": {"kind.value": _RULE_LIST_KIND},
+    "benchhand-core/tests/flow/legacy_loader.py:_contributed_lists": {"kind.value": _RULE_LIST_KIND},
+    "benchhand-core/tests/flow/legacy_loader.py:_edge_binding_issues": {
+        "kind": _KIND,
+        "stage.value": "a Stage member",
+    },
+    "benchhand-core/tests/flow/legacy_loader.py:_gate_binding_issues": {
         "kind": _KIND,
         "binding.gate_kind": "a gate kind of COMMITMENT_BINDINGS",
         "binding.stage.value": "a Stage member of COMMITMENT_BINDINGS",
     },
-    "flow/loader.py:_gate_ids": {"line": "a line number"},
-    "flow/loader.py:_last_choice": {
+    "benchhand-core/tests/flow/legacy_loader.py:_gate_ids": {"line": "a line number"},
+    "benchhand-core/tests/flow/legacy_loader.py:_last_choice": {
         "kind.value": _RULE_LIST_KIND,
         "value": "the no-match text of a rule-list kind, from _NO_MATCH_TEXT",
     },
-    "flow/loader.py:_off_edge_issues": {"kind": _KIND},
-    "flow/loader.py:_phases": {"line": "a line number"},
-    "flow/loader.py:_reserved_root": {
+    "benchhand-core/tests/flow/legacy_loader.py:_off_edge_issues": {"kind": _KIND},
+    "benchhand-core/tests/flow/legacy_loader.py:_phases": {"line": "a line number"},
+    "benchhand-core/tests/flow/legacy_loader.py:_reserved_root": {
         "kind.value": _RULE_LIST_KIND,
         "PROVIDER_ROOT": "the fixed name of the provider root",
     },
-    "flow/loader.py:_rule_lists": {"kind.value": _RULE_LIST_KIND},
+    "benchhand-core/tests/flow/legacy_loader.py:_rule_lists": {"kind.value": _RULE_LIST_KIND},
     "flow/merge.py:_dispatch": {"_list_name(kind, origin)": _LIST},
     "flow/merge.py:_failed": {"_list_name(kind, origin)": _LIST},
     "flow/merge.py:_fidelity": {
@@ -195,12 +210,24 @@ SITE_ALLOWED: dict[str, dict[str, str]] = {
 
 # Codes at a site that are no catalogue constant, per `module:function`, each with why.
 SITE_CODES: dict[str, dict[str, str]] = {
-    "flow/loader.py:_checker_issue": {
+    "flow/loader.py:_structural": {
+        "finding.code": "`save.invalid`, the code `project/toml.py`'s parse gives a file that isn't TOML, outside the flow catalogue"
+    },
+    "flow/loader.py:_parse": {
+        "SAVE_INVALID": "`save.invalid` of `project/toml.py`, for bytes that aren't UTF-8, outside the flow catalogue"
+    },
+    "flow/loader.py:_condition_issue": {
+        "code": "EXPRESSION, or one of spec 002's `cel.presence.*` codes (FR-031) that the CEL host gave, outside the flow catalogue"
+    },
+    "flow/loader.py:_check_lists": {
+        "CHECK_UNKNOWN_ID": "`check.unknown_id` of the check registry's namespace (C-01), registered in codes.py"
+    },
+    "benchhand-core/tests/flow/legacy_loader.py:_checker_issue": {
         "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
         "PRESENCE_HAS_ON_REQUIRED": "spec 002's `cel.presence.has_on_required` (FR-031), the CEL host's code, outside the flow catalogue",
         "PRESENCE_DYNAMIC_RECEIVER": "spec 002's `cel.presence.dynamic_receiver` (FR-031), the CEL host's code, outside the flow catalogue",
     },
-    "flow/loader.py:_contributed_issue": {
+    "benchhand-core/tests/flow/legacy_loader.py:_contributed_issue": {
         "PRESENCE_UNGUARDED": "spec 002's `cel.presence.unguarded` (FR-031), the CEL host's code, outside the flow catalogue",
         "PRESENCE_HAS_ON_REQUIRED": "spec 002's `cel.presence.has_on_required` (FR-031), the CEL host's code, outside the flow catalogue",
         "PRESENCE_DYNAMIC_RECEIVER": "spec 002's `cel.presence.dynamic_receiver` (FR-031), the CEL host's code, outside the flow catalogue",
@@ -298,7 +325,7 @@ SITE_CODES: dict[str, dict[str, str]] = {
     "flow/files.py:FlowFileError.finding": {
         "self.code": "the code its constructor was given, OUTSIDE_ROOT or NOT_REGULAR, the keys of `_MESSAGES`"
     },
-    "flow/loader.py:_unreadable": {
+    "benchhand-core/tests/flow/legacy_loader.py:_unreadable": {
         "error.code": "`record.unreadable`, spec 008's read-error code (FR-042); no flow code"
     },
     "flow/records.py:error_findings": {
@@ -351,7 +378,7 @@ def _summary_entries(tree: ast.Module) -> list[tuple[ast.expr | None, ast.expr]]
 def _sources() -> list[Path]:
     return sorted(
         path
-        for path in PACKAGES.glob("*/src/**/*.py")
+        for path in [*PACKAGES.glob("*/src/**/*.py"), LEGACY_LOADER]
         if "__pycache__" not in path.parts
         and path != CATALOGUE
         and path.relative_to(PACKAGES).as_posix() not in EXCLUDED
@@ -1099,9 +1126,7 @@ def _other_trees() -> dict[str, ast.Module]:
 def _emitter_trees() -> dict[str, ast.Module]:
     paths = [path for root in EMITTERS for path in ([root] if root.is_file() else sorted(root.rglob("*.py")))]
     return {
-        path.relative_to(SOURCE).as_posix(): _parse(path)
-        for path in paths
-        if path != CATALOGUE and "__pycache__" not in path.parts
+        _name(path): _parse(path) for path in paths if path != CATALOGUE and "__pycache__" not in path.parts
     }
 
 

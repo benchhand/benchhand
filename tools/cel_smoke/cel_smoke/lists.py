@@ -6,7 +6,7 @@
 
 benchhand's four lists load from `flow/data/` by their shipped bundles, with origin `benchhand`. The project's list
 is the one the smoke writes under `design/rules/`, named by a flow `rules` table, and loads through spec 001's
-loader (`flow.project_lists.load_project_rule_lists`) with the host's compile tool. `CountingCompiler` is
+loader (`gateflow.project_lists.load_project_rule_lists`) with the host's compile tool. `CountingCompiler` is
 `compile_rule_list` with a record of each call: its reason, its time and the bytes each tool run wrote."""
 
 from __future__ import annotations

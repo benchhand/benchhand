@@ -27,6 +27,9 @@ cases:
   - {name: flow.stage_check.wrong_field, kind: wrong_field, scope: flow.stage_check, expression: 'stage.nope', code: cel.check.failed, line: 1, column: 6}
   - {name: flow.stage_check.wrong_operand, kind: wrong_operand, scope: flow.stage_check, expression: 'stage == 1', code: cel.check.failed, line: 1, column: 7}
   - {name: flow.stage_check.undeclared_variable, kind: undeclared_variable, scope: flow.stage_check, expression: approved, code: cel.check.failed, line: 1, column: 1}
+  - {name: flow.condition.wrong_field, kind: wrong_field, scope: flow.condition, expression: 'stage.nope', code: cel.check.failed, line: 1, column: 6}
+  - {name: flow.condition.wrong_operand, kind: wrong_operand, scope: flow.condition, expression: 'stage == 1', code: cel.check.failed, line: 1, column: 7}
+  - {name: flow.condition.undeclared_variable, kind: undeclared_variable, scope: flow.condition, expression: approved, code: cel.check.failed, line: 1, column: 1}
   - {name: rule_list.checks_by_iteration.wrong_field, kind: wrong_field, scope: rule_list.checks_by_iteration, expression: 'unit.nope', code: cel.check.failed, line: 1, column: 5}
   - {name: rule_list.checks_by_iteration.wrong_operand, kind: wrong_operand, scope: rule_list.checks_by_iteration, expression: 'unit == 1', code: cel.check.failed, line: 1, column: 6}
   - {name: rule_list.checks_by_iteration.undeclared_variable, kind: undeclared_variable, scope: rule_list.checks_by_iteration, expression: approved, code: cel.check.failed, line: 1, column: 1}

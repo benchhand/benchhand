@@ -23,11 +23,10 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.product_schema import FlowDefinition
 from pydantic import ValidationError
 
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import CONTRACT, NOT_YAML
-from benchhand_core.flow.limits import file_bound
-from benchhand_core.flow.loader import FLOW_FILE, FLOW_SCHEMA
 from benchhand_core.flow.migration import HYBRID
+from benchhand_core.gateflow.bounds import file_bound
+from benchhand_core.gateflow.definition import FLOW_FILE, FLOW_SCHEMA, Flow
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError
 from benchhand_core.record.finding import Finding, error, info

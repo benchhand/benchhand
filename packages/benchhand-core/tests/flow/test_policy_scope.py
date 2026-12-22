@@ -21,8 +21,8 @@ from benchhand_contracts.models.record.decision_schema import DesignDecision, Po
 from benchhand_contracts.models.record.policy_schema import Mode, Rigor
 from benchhand_core.flow.boundary import WriteBoundary
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.policy import GateModeChange, PolicyService, RigorChange
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import store
 from benchhand_core.record.model import Decision
 from benchhand_core.record.rules import policy_scope

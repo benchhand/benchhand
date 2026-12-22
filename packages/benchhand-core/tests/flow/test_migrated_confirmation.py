@@ -17,8 +17,8 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.transition import FlowResult, transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build_legacy as build
 
 from .test_freeze_check import (

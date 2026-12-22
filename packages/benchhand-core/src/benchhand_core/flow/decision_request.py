@@ -106,11 +106,11 @@ from benchhand_contracts.models.record.policy_schema import Mode
 from benchhand_core.flow.approval_scope import SCOPE_ACTION, ItemScope, unreadable_finding
 from benchhand_core.flow.decision_writer import RELEASE, GateDecisionError
 from benchhand_core.flow.decisions import slug_of
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import TRANSITION_TARGET_AMBIGUOUS
 from benchhand_core.flow.listing import Listing
 from benchhand_core.flow.policy import EffectivePolicy
 from benchhand_core.flow.snapshot import Mismatch
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding, error
 from benchhand_core.record.model import Decision

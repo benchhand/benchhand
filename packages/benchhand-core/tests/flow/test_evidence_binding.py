@@ -19,10 +19,10 @@ import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
 from benchhand_contracts.models.flow.flow_schema import GateViewEvidenceBlocker
 from benchhand_core.flow import evidence_binding
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
 from benchhand_core.flow.item_states import Selector, current_item_states
 from benchhand_core.flow.transition import transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.model import Record
 from benchhand_core.storage.baseline import check_freeze_precondition
 from benchhand_core.storage.layout import ProjectLayout

@@ -82,4 +82,4 @@ Named enum definitions, and the enums of fields that have more than 6 values, wh
 
 | Enum | Values | Description |
 |---|---|---|
-| `ScopeSlot` | `gate_requirement`, `edge_guard`, `void_scope`, `stage_check`, `approval_scope_selector`, `checks_by_iteration`, `dispatch`, `fidelity`, `rigor`, `design_parameters` | The slot a scope types. Each standalone slot's output type is bool. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules) |
+| `ScopeSlot` | `gate_requirement`, `edge_guard`, `void_scope`, `stage_check`, `approval_scope_selector`, `checks_by_iteration`, `dispatch`, `fidelity`, `rigor`, `design_parameters`, `flow_condition` | The slot a scope types. Each standalone slot's output type is bool, flow_condition (a condition of flow.toml) included. Each rule-list slot, checks_by_iteration, dispatch, fidelity and rigor, has its kind's output type (flow/rules) |

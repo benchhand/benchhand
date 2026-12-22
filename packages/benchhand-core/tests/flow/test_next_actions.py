@@ -29,10 +29,10 @@ from benchhand_contracts.models.envelope.envelope_schema import EnvelopeNextActi
 from benchhand_contracts.models.flow.flow_schema import TransitionRequest
 from benchhand_contracts.models.record.change_impact_schema import RecheckStatus
 from benchhand_contracts.models.record.common_schema import Stage
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.next_actions import stage_findings, stage_line, unapproved_edges
 from benchhand_core.flow.transition import FlowResult, next_actions_for, transition
+from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import build
 
 from .test_escalation_regressions import _rerun

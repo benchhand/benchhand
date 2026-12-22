@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 import yaml
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_core.flow.definition import LoadedFlow
+from benchhand_core.gateflow.definition import LoadedFlow
 from record.evidence.conftest import seal
 
 from .test_evidence_binding import FREEZE_REQUIRES, GATED_EDGES

@@ -23,10 +23,11 @@ from benchhand_contracts.models.flow.flow_schema import ApprovedItem, ApprovedIt
 from benchhand_contracts.models.record.decision_schema import Channel, GateDecision, Status
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.cel import ScopeSlot
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.item_states import Selector, baselines, current_item_states, item_states
-from benchhand_core.flow.loader import load_flow
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record.model import Record, as_json
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, flow_source, verified_bundles
 from .test_approval_scope import (
