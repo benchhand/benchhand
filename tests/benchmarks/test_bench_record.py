@@ -50,23 +50,46 @@ def test_the_assembly_walk_of_50_parts(
     assert len(placed.occurrences) >= 50
 
 
-@pytest.fixture
-def sides(lamp_arm_50_parts: Path) -> tuple[Side, Side]:
-    """The record before and after a material change of the last part."""
-    before = current_side(lamp_arm_50_parts, load_record(lamp_arm_50_parts))
+def _sides_of(root: Path, last: str) -> tuple[Side, Side]:
+    """The record at `root` before and after a material change of the part `last`."""
+    before = current_side(root, load_record(root))
     edit_yaml(
-        lamp_arm_50_parts / "design/parts/LMP-0050/part.yaml",
+        root / f"design/parts/{last}/part.yaml",
         lambda data: data.update(material="petg-cf"),
     )
-    after = current_side(lamp_arm_50_parts, load_record(lamp_arm_50_parts))
+    after = current_side(root, load_record(root))
     assert isinstance(before, Side), before
     assert isinstance(after, Side), after
     return before, after
 
 
+@pytest.fixture
+def sides(lamp_arm_50_parts: Path) -> tuple[Side, Side]:
+    """The 50-part record before and after a material change of the last part."""
+    return _sides_of(lamp_arm_50_parts, "LMP-0050")
+
+
+@pytest.fixture
+def sides_of_the_lamp_arm(lamp_arm: Path) -> tuple[Side, Side]:
+    """The 11-part lamp arm before and after a material change of its last part."""
+    return _sides_of(lamp_arm, "LMP-0011")
+
+
+def test_compare_two_states_of_the_lamp_arm(
+    sides_of_the_lamp_arm: tuple[Side, Side], bench_arch: str, benchmark: BenchmarkFixture
+) -> None:
+    """The cheap comparison that a pull request runs: it walks the same rules as the 50-part case on 11 parts."""
+    before, after = sides_of_the_lamp_arm
+    impact = benchmark(compare, before, after)
+    assert impact.changed["LMP-0011"] == ("material",)
+
+
+@pytest.mark.not_on_pr
 def test_compare_two_states_of_a_50_part_record(
     sides: tuple[Side, Side], bench_arch: str, benchmark: BenchmarkFixture
 ) -> None:
+    """Left out of a pull request run (its command passes `-m "not not_on_pr"`): the comparison costs about 289 ms
+    per call on arm64 wall time, and no hosted run has shown that the shared five-minute PR target holds with it."""
     before, after = sides
     impact = benchmark(compare, before, after)
     assert impact.changed["LMP-0050"] == ("material",)
