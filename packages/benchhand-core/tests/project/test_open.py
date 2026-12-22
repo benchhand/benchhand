@@ -106,6 +106,21 @@ def test_a_reopen_writes_nothing_and_gives_the_same_ids(tmp_path: Path) -> None:
     assert snapshot(tmp_path) == before
 
 
+def test_a_worktree_id_file_that_holds_no_id_is_worktree_id_invalid_and_nothing_is_written(
+    tmp_path: Path,
+) -> None:
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    _opened(open_project(folder, init=True))
+    (folder / ".git" / "benchhand" / "worktree-id").write_text("edited by hand\n")
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder), "project.worktree_id_invalid")
+
+    assert refused.finding.host_path == str((folder / ".git" / "benchhand" / "worktree-id").resolve())
+    assert snapshot(tmp_path) == before
+
+
 def test_a_folder_with_no_project_is_not_found_with_the_init_call_and_nothing_is_written(
     tmp_path: Path,
 ) -> None:
@@ -182,6 +197,58 @@ def test_a_linked_worktree_keeps_its_id_in_its_own_git_dir_and_its_location_in_t
     assert _location(main, opened.project_id, opened.worktree_id) == {"project_path": "hw/lamp"}
     assert git(tmp_path / "side", "for-each-ref", "refs/worktree") == ""
     assert (main / ".git" / "benchhand" / f"{opened.project_id}.lock").is_file()
+
+
+def _recorded_by_an_earlier_open(tmp_path: Path, first: str) -> tuple[Path, str, str]:
+    """The lamp in a subfolder of a repository, as an earlier benchhand left it, built with git itself: a project
+    id that starts with ``first``, which the contract takes, in benchhand.toml, this worktree's id file and its
+    location ref. Gives the folder, the project id and the location ref's name."""
+    root = repository(tmp_path / "repo")
+    folder = lamp(root / "lamp")
+    project_id = first + new_ulid()[1:]
+    settings = folder / "benchhand.toml"
+    settings.write_text(settings.read_text().replace("[project]\n", f'[project]\nid = "{project_id}"\n', 1))
+    worktree_id = new_ulid()
+    (root / ".git" / "benchhand").mkdir()
+    (root / ".git" / "benchhand" / "worktree-id").write_text(f"{worktree_id}\n")
+    (tmp_path / "location.json").write_text('{"project_path":"lamp"}')
+    blob = git(root, "hash-object", "-w", str(tmp_path / "location.json"))
+    ref = f"refs/benchhand/{project_id}/wt/{worktree_id}/location"
+    git(root, "update-ref", ref, blob)
+    return folder, project_id, ref
+
+
+@pytest.mark.parametrize("first", ["8", "9"])
+def test_a_project_whose_contract_id_starts_above_7_reopens_and_keeps_its_location_ref(
+    tmp_path: Path, first: str
+) -> None:
+    """The config/benchhand contract takes any 26 Crockford characters as a project id; only the ids benchhand makes
+    itself, such as a worktree id, start at most at 7. A project recorded under such an id stays openable."""
+    folder, project_id, ref = _recorded_by_an_earlier_open(tmp_path, first)
+    before = refs(folder)
+
+    opened = _opened(open_project(folder))
+
+    assert (opened.project_id, opened.project_path, opened.initialised) == (project_id, "lamp", False)
+    assert refs(folder) == before
+    assert f"{ref} {git(folder, 'rev-parse', ref)}" in before
+    assert _location(folder, project_id, opened.worktree_id) == {"project_path": "lamp"}
+
+
+@pytest.mark.parametrize("first", ["8", "9"])
+def test_a_displaced_project_whose_contract_id_starts_above_7_is_found_through_its_location_ref(
+    tmp_path: Path, first: str
+) -> None:
+    """C-14's ref discovery takes the same project ids as the contract: with benchhand.toml missing, the location
+    ref of such a project names it, and the open writes nothing."""
+    folder, project_id, _ = _recorded_by_an_earlier_open(tmp_path, first)
+    (folder / "benchhand.toml").unlink()
+    before = snapshot(tmp_path)
+
+    refused = _refused(open_project(folder), "project.pending_recovery")
+
+    assert project_id in refused.finding.message
+    assert snapshot(tmp_path) == before
 
 
 # --- refusals that write nothing --------------------------------------------------------------------------------
