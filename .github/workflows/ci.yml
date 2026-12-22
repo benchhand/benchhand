@@ -417,7 +417,8 @@ jobs:
 
   # Every built-in provider and the reference provider pass the conformance kit (spec 010 FR-060, SC-001). The
   # providers with a real kernel run their own suites here too, each in its own environment: sheet-flatmat, and the
-  # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006). The pull request jobs stay
+  # CadQuery, build123d and standalone suites of providers/kernel (spec 016, FR-006), then the kit's typed call cases against
+  # both kernel providers (`just kernel-conformance`, spec 016 T039). The pull request jobs stay
   # kernel-free (docs/testing.md). Hosted, and in the heavy tier only: an unlabelled pull request and a merge group skip it.
   # It starts beside `lint` and the shards, not after them.
   provider-conformance:
@@ -449,6 +450,10 @@ jobs:
           just kernel-test cadquery
           just kernel-test build123d
           just kernel-test standalone
+      - name: The conformance kit's initialize, coverage and call cases against each kernel provider (spec 016, SC-001)
+        run: |
+          just kernel-conformance cadquery
+          just kernel-conformance build123d
 
   # The fuzz targets at the `ci` profile, serially: the shards leave them out (spec 017, `just test-fuzz`). A pull
   # request runs the corpus replay alone (`just test-fuzz-replay`: FR-030, a few seconds): the fixed matrices run

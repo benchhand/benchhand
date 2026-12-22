@@ -425,9 +425,12 @@ kernel-env provider:
 kernel-test suite *args:
     PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env test "$@"
 
-# The conformance kit's registration smoke cases against kernel-cadquery or kernel-build123d (spec 016, FR-007):
-# the kit's per-manifest runner, inside the provider's environment built from its manifest's lock, starts the
-# provider from its manifest with the conformance-inputs.json beside it. `just kernel-conformance build123d`.
+# The conformance kit's `initialize`, `coverage` and `call` cases against kernel-cadquery or kernel-build123d (spec 016,
+# FR-007, SC-001), not the whole kit: no `slow`, `overlap`, cancel or timeout cases yet. `call` puts each typed case of
+# providers/kernel/conformance/<kernel>/conformance-inputs.json twice (both stages of kernel/build, kernel/export, every
+# kernel/inspect operation) and fails unless each reply is a result with the typed `output` the contract defines and the
+# coverage, artifacts and values the file's `expect` entries name. The kit's per-manifest runner starts the provider
+# inside its environment, built from its manifest's lock. `just kernel-conformance build123d`.
 kernel-conformance provider:
     PYTHONPATH=tools/kernel_env uv run --locked python -m kernel_env conformance {{provider}}
 

@@ -29,7 +29,7 @@ from typing import Any
 from benchhand_contracts import schema_at
 
 from .. import contract, framing
-from . import messages, watch
+from . import expect, messages, watch
 from .messages import ROOT, Invalid
 from .session import (
     CaseFailure,
@@ -37,6 +37,7 @@ from .session import (
     CaseNotApplicable,
     Reply,
     Session,
+    SuiteError,
     Timers,
     expect_error,
 )
@@ -209,17 +210,46 @@ class Kit:
     def declared_hooks(self) -> list[str]:
         return [contract.hook_method(h["kind"], h["id"]) for h in self.first_result()["hooks"]]
 
-    def hook_params(self, session: Session, method: str, which: str = "call") -> messages.Message:
-        """Params for one call, in a fresh empty ``outDir`` under the session's project root."""
+    def hook_params(
+        self, session: Session, method: str, which: str = "call", index: int = 0
+    ) -> messages.Message:
+        """Params for one call, in a fresh empty ``outDir`` under the session's project root. A string of the
+        input holds ``${outDir}`` and ``${projectRoot}`` as this call's, so a file the hook writes lands in its
+        own ``outDir``."""
         out_dir = session.project_root / "out" / f"{session.next_id()}"
         out_dir.mkdir(parents=True)
         session.kit_paths.update({out_dir.parent, out_dir})
+        given = self.input_for(method, which, index)
+        here = {"outDir": str(out_dir), "projectRoot": str(session.project_root)}
         return messages.hook_params(
-            method, str(session.project_root), str(out_dir), self.input_for(method, which)
+            method,
+            str(session.project_root),
+            str(out_dir),
+            None if given is None else messages.expand(given, here),
         )
 
-    def input_for(self, method: str, which: str) -> dict[str, Any] | None:
-        return self.inputs.get(method, {}).get(which)
+    def input_for(self, method: str, which: str, index: int = 0) -> dict[str, Any] | None:
+        """The ``index``th input of ``which`` for ``method``: only ``call`` holds several, and the others are
+        their own first."""
+        entry = self.inputs.get(method, {}).get(which)
+        if isinstance(entry, list):
+            return entry[index] if index < len(entry) else None
+        return entry if index == 0 else None
+
+    def expectation(self, method: str, index: int, params: dict[str, Any]) -> dict[str, Any] | None:
+        """What the inputs file says the ``index``th ``call`` of ``method`` must give, with this call's
+        ``${outDir}`` and ``${projectRoot}``, or ``None``."""
+        given = self.input_for(method, "expect", index)
+        if given is None:
+            return None
+        here = {"outDir": params["outDir"], "projectRoot": params["projectRoot"]}
+        expanded: dict[str, Any] = messages.expand(given, here)
+        return expanded
+
+    def call_count(self, method: str) -> int:
+        """How many ``call`` inputs ``method`` has, at least one: with none, the call is the empty default."""
+        entry = self.inputs.get(method, {}).get("call")
+        return len(entry) if isinstance(entry, list) else 1
 
     def need_input(self, method: str, which: str) -> None:
         if self.input_for(method, which) is None:
@@ -1000,31 +1030,76 @@ def unknown_method(kit: Kit) -> str:
 
 @case(
     "call",
-    "each hook answers its call input with a result in time, writes only what it lists, and repeats it",
+    "each hook answers each of its call inputs with a result in time, writes only what it lists, and repeats it",
 )
 def call(kit: Kit) -> str:
     notes, untested = [], []
     with kit.ready() as (session, _):
+        _require_fixture_hooks(kit)
         for method in kit.declared_hooks():
-            first_params = kit.hook_params(session, method)
-            first = kit.checked_call(session, method, first_params)
-            if first.code in UNTESTABLE_INPUT:
-                untested.append(f"{method}: {first.code}")
-                continue
-            if first.code != "result":
-                raise CaseFailure(f"{method} failed: {first.code}: {first.message['error']['message']}")
-            second_params = kit.hook_params(session, method)
-            second = kit.checked_call(session, method, second_params)
-            if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
-                second, second_params
-            ):
-                raise CaseFailure(
-                    f"{method} gave different results for the same request (section 4, reproducible)"
-                )
-            notes.append(f"{method}: {_outcome(first)}")
+            for index in range(kit.call_count(method)):
+                name = method if kit.call_count(method) == 1 else f"{method} (call {index + 1})"
+                note = _call_twice(kit, session, method, name, index)
+                (untested if note.startswith(_UNTESTED) else notes).append(note.removeprefix(_UNTESTED))
     if untested:
         raise CaseIncomplete(f"the call input couldn't be tested: {'; '.join(untested)} (--inputs)")
     return "; ".join(notes)
+
+
+_UNTESTED = "untested: "
+
+
+def _require_fixture_hooks(kit: Kit) -> None:
+    """Every hook the inputs file gives a ``call`` input was declared: a provider may declare a subset of its
+    manifest, but one that drops a hook with a fixture would otherwise pass without that fixture ever running."""
+    declared = set(kit.declared_hooks())
+    missing = [m for m, entry in kit.inputs.items() if "call" in entry and m not in declared]
+    if missing:
+        raise CaseFailure(
+            f"the inputs file gives a call input to {', '.join(sorted(missing))}, which initialize didn't "
+            "declare, so its fixtures never ran"
+        )
+
+
+def _call_twice(kit: Kit, session: Session, method: str, name: str, index: int) -> str:
+    """One call input put twice: its outcome as a note, ``untested: ...`` when the provider can't take it. Each
+    reply must be a result that answers the input (``expect.result_problem``); the second reply too, so an error
+    or an empty result there fails. A ``nondeterministic`` result is exempt from the equality of the two and
+    from nothing else."""
+    first_params = _valid_params(kit, session, method, name, index)
+    first = kit.checked_call(session, method, first_params)
+    if first.code in UNTESTABLE_INPUT:
+        return f"{_UNTESTED}{name}: {first.code}"
+    _expect_answer(kit, method, f"{name}", index, first, first_params)
+    second_params = _valid_params(kit, session, method, name, index)
+    second = kit.checked_call(session, method, second_params)
+    _expect_answer(kit, method, f"{name}, the second time", index, second, second_params)
+    if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
+        second, second_params
+    ):
+        raise CaseFailure(f"{name} gave different results for the same request (section 4, reproducible)")
+    return f"{name}: {_outcome(first)}"
+
+
+def _valid_params(kit: Kit, session: Session, method: str, name: str, index: int) -> dict[str, Any]:
+    """Params for one put of the call input, which must be a valid typed input once expanded: each put is
+    expanded afresh, with its own ``outDir``."""
+    params = kit.hook_params(session, method, index=index)
+    given = kit.input_for(method, "call", index)
+    if given is not None and (problem := expect.input_problem(method, params["input"])) is not None:
+        raise SuiteError(f"the call input of {name} isn't a valid {method} input: {problem} (--inputs)")
+    return params
+
+
+def _expect_answer(  # noqa: PLR0913 - the call, its reply and its params
+    kit: Kit, method: str, name: str, index: int, reply: Reply, params: dict[str, Any]
+) -> None:
+    """``reply`` is a result that answers the call input: its typed ``output`` and what the inputs file expects."""
+    if reply.code != "result":
+        raise CaseFailure(f"{name} failed: {reply.code}: {reply.message['error']['message']}")
+    expected = kit.expectation(method, index, params)
+    if (problem := expect.result_problem(method, reply.message["result"], expected)) is not None:
+        raise CaseFailure(f"{name} didn't answer its input: {problem}")
 
 
 @case(

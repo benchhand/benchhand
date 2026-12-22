@@ -319,7 +319,7 @@ def test_a_workspace_wheel_is_stored_by_its_sha256_and_pinned_as_a_direct_file_w
     assert resolved["cadquery-ocp-novtk"].version == "8.0.1.1.0"
 
 
-def test_kernel_conformance_runs_the_kits_smoke_cases_from_the_manifest_in_its_environment(
+def test_kernel_conformance_runs_the_kits_typed_cases_from_the_manifest_and_the_kernels_inputs_in_its_environment(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The real run builds the environment from the lock, so CI's kernel job runs it: `just kernel-conformance`."""
@@ -350,14 +350,18 @@ def test_kernel_conformance_runs_the_kits_smoke_cases_from_the_manifest_in_its_e
         "provider_conformance",
         "--manifest",
         str(MANIFESTS / "kernel-build123d.toml"),
+        "--inputs",
+        str(KERNEL_ROOT / "conformance" / "build123d" / "conformance-inputs.json"),
         "--case",
         "initialize",
         "--case",
         "coverage",
+        "--case",
+        "call",
     ]
     assert environ["PYTHONPATH"] == str(REPO_ROOT / "tools" / "provider_conformance")
     assert "VIRTUAL_ENV" not in environ
-    assert (MANIFESTS / "conformance-inputs.json").is_file()
+    assert (KERNEL_ROOT / "conformance" / "build123d" / "conformance-inputs.json").is_file()
     with pytest.raises(SystemExit):
         cli.main(["conformance", "standalone"])
 

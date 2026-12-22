@@ -16,7 +16,7 @@ built-in provider that needs its own environment is a Phase 4 concern; until the
 command in the environment it is run in.
 
 With ``--manifest`` it runs the kit against that one manifest instead, with the ``conformance-inputs.json`` beside
-it, and with each ``--case`` only the cases named: ``just kernel-conformance`` runs it so inside a kernel provider's
+it, or the file ``--inputs`` names, and with each ``--case`` only the cases named: ``just kernel-conformance`` runs it so inside a kernel provider's
 environment, whose interpreter then starts the provider.
 
 Exit 0 when every provider passes, 1 when a case fails, 2 when a case is incomplete or a provider can't be run.
@@ -110,14 +110,18 @@ def provider_command(command: list[str], folder: Path) -> list[str]:
     return [sys.executable, *arguments]
 
 
-def run_provider(manifest_path: Path, timers: Timers | None, only: list[str] | None) -> tuple[str, int, str]:
-    """The kit against one manifest: its name, exit status and report. A kit that can't run gives status 2."""
+def run_provider(
+    manifest_path: Path, timers: Timers | None, only: list[str] | None, inputs_path: Path | None = None
+) -> tuple[str, int, str]:
+    """The kit against one manifest: its name, exit status and report. A kit that can't run gives status 2. The
+    inputs are ``inputs_path``, else the ``conformance-inputs.json`` beside the manifest."""
     folder = manifest_path.parent
     try:
         manifest = load_manifest(manifest_path)
-        inputs = folder / INPUTS_NAME
+        inputs = inputs_path or folder / INPUTS_NAME
         if not inputs.is_file():
-            raise SuiteError(f"no {INPUTS_NAME} beside {manifest_path}, so the provider isn't started")
+            where = str(inputs) if inputs_path else f"beside {manifest_path}"
+            raise SuiteError(f"no {INPUTS_NAME} {where}, so the provider isn't started")
         report = run_conformance(
             provider_command(manifest["command"], folder),
             manifest=manifest,
@@ -181,17 +185,19 @@ def _parser() -> argparse.ArgumentParser:
     )
     parser.add_argument("--manifest", type=Path, help="run the kit against this manifest only")
     parser.add_argument("--case", action="append", help="with --manifest: run only this case; repeatable")
+    parser.add_argument("--inputs", type=Path, help="with --manifest: the inputs file, not the one beside it")
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     arguments = _parser().parse_args(argv)
     if arguments.manifest is not None:
-        name, status, text = run_provider(arguments.manifest.resolve(), None, arguments.case)
+        inputs = arguments.inputs.resolve() if arguments.inputs else None
+        name, status, text = run_provider(arguments.manifest.resolve(), None, arguments.case, inputs)
         print(f"== {name} ({arguments.manifest})\n{text}\n{name}: exit {status}")
         return status
-    if arguments.case:
-        print("conformance incomplete: --case needs --manifest", file=sys.stderr)
+    if arguments.case or arguments.inputs:
+        print("conformance incomplete: --case and --inputs need --manifest", file=sys.stderr)
         return EXIT_INCOMPLETE
     try:
         return run_all(builtin_root())
