@@ -13,6 +13,13 @@ environment without a kernel. A measurement is a value with its unit in its name
 - **Distance.** The exact minimum distance between two shapes' boundaries, from ``BRepExtrema_DistShapeShape``. A point
   inside a solid is as far from it as from its nearest face.
 - **Section.** A plane's common area with the shape, so a plane through a bore leaves the bore out.
+- **Wall thickness.** A sample, taken in each valid closed solid of the shape against that solid's own boundary: a
+  grid of points on each face, or one point inside a face the grid misses, a ray from each inward along the face's
+  outward normal from a start inside the solid, and the distance to the first face it meets, counted only when that
+  face's outward normal points along the ray (the ray leaves the material there). A face outside every valid closed
+  solid, such as a loose face or an open shell, has no material to measure across, so it is never sampled and its
+  shape's sample is indeterminate. A sample is a lower-bound witness, never a bound: a region between samples can be
+  thinner than every sample. ``Wall.status`` says whether the sample can be read at all.
 - **Strict Boolean check.** OCCT's ``BOPAlgo_ArgumentAnalyzer`` with every mode on, run on the shape as one Boolean
   argument. It reports what it finds and gates nothing."""
 
@@ -29,6 +36,16 @@ Bounds = tuple[Vector, Vector]
 
 CURVE_DEFLECTION_MM = 0.01
 """How far a section drawing's polyline may stray from an edge."""
+WALL_GRID = 5
+"""Wall samples are taken on a grid of this many points along each parametric axis of a face."""
+WALL_RAY_STARTS_MM = (1e-4, 1e-5, 1e-6)
+"""How far inside the material a wall ray may start, so it doesn't meet the face it leaves: the first of these whose
+start lies inside the solid and whose short segment from the surface point crosses no face, so a wall thinner than
+the first is still crossed and a start is never taken across a boundary. A ray with no such start is unsampled."""
+WALL_CLASSIFY_TOLERANCE_MM = 1e-7
+"""The tolerance of the test that a ray's start lies inside its solid."""
+WALL_MIN_HIT_PERCENT = 95
+"""A wall sample is read only when at least this share of its rays hit an opposite face (design v8.7, section 14)."""
 
 
 class MeasureError(Exception):
@@ -51,6 +68,42 @@ class Section:
     area_mm2: float
     perimeter_mm: float
     polylines: tuple[tuple[tuple[float, float], ...], ...]
+
+
+@dataclass(frozen=True)
+class Wall:
+    """One shape's wall sample: the rays cast, how many hit an opposite face, and the shortest hit with the point on
+    its starting face. ``min_mm`` and ``at`` are None when no ray hit. ``loose_faces`` counts the faces outside every
+    valid closed solid, which no ray starts from, and ``unsampled_faces`` the faces of those solids with no sample
+    point. Either makes the sample indeterminate, as a whole face is missing from it."""
+
+    samples: int
+    hits: int
+    min_mm: float | None
+    at: Vector | None
+    loose_faces: int = 0
+    unsampled_faces: int = 0
+
+    @property
+    def coverage(self) -> float:
+        return self.hits / self.samples if self.samples else 0.0
+
+    @property
+    def status(self) -> str:
+        if self.loose_faces or self.unsampled_faces:
+            return "indeterminate"
+        return wall_status(self.hits, self.samples)
+
+    @property
+    def problem(self) -> str | None:
+        """Why the sample is indeterminate, or None when it is sampled."""
+        if self.loose_faces:
+            return f"{self.loose_faces} of its faces belong to no valid closed solid"
+        if self.unsampled_faces:
+            return f"{self.unsampled_faces} of its faces have no sample point"
+        if self.status == "indeterminate":
+            return f"under {WALL_MIN_HIT_PERCENT} % of its rays hit an opposite face"
+        return None
 
 
 def shape_map() -> Any:
@@ -288,6 +341,182 @@ def section(shapes: Sequence[Any], origin: Sequence[float], normal: Sequence[flo
         perimeter += outline.Mass()
         lines.extend(_polyline(edge, frame) for edge in _edges(cut))
     return Section(area, perimeter, tuple(lines))
+
+
+def wall_status(hits: int, samples: int) -> str:
+    """``"sampled"`` when at least ``WALL_MIN_HIT_PERCENT`` of the ``samples`` rays hit an opposite face, and
+    ``"indeterminate"`` below that or with no ray at all."""
+    return "sampled" if samples > 0 and hits * 100 >= WALL_MIN_HIT_PERCENT * samples else "indeterminate"
+
+
+def _faces(shape: Any) -> list[Any]:
+    """The faces of ``shape`` as ``TopoDS_Face``, in B-rep order: OCP 7.9 names the cast ``Face_s``, OCP 8 ``Face``."""
+    from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS  # noqa: PLC0415
+
+    cast = getattr(TopoDS, "Face_s", None) or TopoDS.Face
+    found = _sub_shapes(shape, TopAbs_FACE)
+    return [cast(found.FindKey(n)) for n in range(1, found.Extent() + 1)]
+
+
+def _face_point(face: Any, uv: tuple[float, float]) -> tuple[Vector, Vector] | None:
+    """The point of ``face`` at ``uv`` with the face's outward unit normal there, or None when ``uv`` isn't inside
+    the face or the normal there is zero."""
+    from OCP.BRepClass import BRepClass_FaceClassifier  # noqa: PLC0415
+    from OCP.BRepGProp import BRepGProp_Face  # noqa: PLC0415
+    from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_IN  # noqa: PLC0415
+
+    if BRepClass_FaceClassifier(face, gp_Pnt2d(*uv), WALL_CLASSIFY_TOLERANCE_MM).State() != TopAbs_IN:
+        return None
+    point, normal = gp_Pnt(), gp_Vec()
+    BRepGProp_Face(face).Normal(*uv, point, normal)
+    if normal.Magnitude() <= 0.0:
+        return None
+    normal.Normalize()
+    return (point.X(), point.Y(), point.Z()), (normal.X(), normal.Y(), normal.Z())
+
+
+def _interior_uv(face: Any) -> tuple[float, float] | None:
+    """One parameter pair inside ``face`` from OCCT's point finder, for a face too narrow for the grid, or None when
+    it finds none."""
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.BRepClass3d import BRepClass3d_SolidExplorer  # noqa: PLC0415
+    from OCP.gp import gp_Pnt  # noqa: PLC0415
+    from OCP.ShapeAnalysis import ShapeAnalysis_Surface  # noqa: PLC0415
+
+    point = gp_Pnt()
+    if not BRepClass3d_SolidExplorer.FindAPointInTheFace_s(face, point):
+        return None
+    uv = ShapeAnalysis_Surface(BRep_Tool.Surface_s(face)).ValueOfUV(point, WALL_CLASSIFY_TOLERANCE_MM)
+    return uv.X(), uv.Y()
+
+
+def _face_samples(face: Any) -> list[tuple[Vector, Vector]]:
+    """The sample points of one face, each with the face's outward unit normal there: the centres of a
+    ``WALL_GRID`` by ``WALL_GRID`` grid of its parametric range that lie on the face, or, when none does, as on a
+    narrow ring, one point inside the face. Empty when the face has neither."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+
+    surface = BRepAdaptor_Surface(face, True)
+    u0, u1 = surface.FirstUParameter(), surface.LastUParameter()
+    v0, v1 = surface.FirstVParameter(), surface.LastVParameter()
+    grid = [
+        (u0 + (u1 - u0) * (i + 0.5) / WALL_GRID, v0 + (v1 - v0) * (j + 0.5) / WALL_GRID)
+        for i in range(WALL_GRID)
+        for j in range(WALL_GRID)
+    ]
+    found = [sample for uv in grid if (sample := _face_point(face, uv)) is not None]
+    if found:
+        return found
+    inside = _interior_uv(face)
+    sample = _face_point(face, inside) if inside is not None else None
+    return [sample] if sample is not None else []
+
+
+def _exit_length(caster: Any, start: Any, inward: Any) -> float | None:
+    """How far the ray from ``start`` along ``inward`` goes to the first face it meets, when it leaves the material
+    there; None when it meets no face, or meets one it enters through, which is no opposite wall."""
+    from OCP.BRepGProp import BRepGProp_Face  # noqa: PLC0415
+    from OCP.gp import gp_Lin, gp_Pnt, gp_Vec  # noqa: PLC0415
+
+    caster.PerformNearest(gp_Lin(start, inward), 0.0, 1e100)
+    if caster.NbPnt() < 1:
+        return None
+    out = gp_Vec()
+    BRepGProp_Face(caster.Face(1)).Normal(caster.UParameter(1), caster.VParameter(1), gp_Pnt(), out)
+    return float(caster.WParameter(1)) if out.Dot(gp_Vec(inward)) > 0.0 else None
+
+
+def _clear_run(caster: Any, point: Vector, inward: Any, advance: float) -> bool:
+    """Whether the segment of length ``advance`` from ``point`` along ``inward`` meets no face of the solid beyond
+    the one ``point`` lies on, so a start at its end is in the same stretch of material."""
+    from OCP.gp import gp_Lin, gp_Pnt  # noqa: PLC0415
+
+    caster.Perform(gp_Lin(gp_Pnt(*point), inward), 0.0, advance + WALL_CLASSIFY_TOLERANCE_MM)
+    return all(caster.WParameter(n) <= WALL_CLASSIFY_TOLERANCE_MM for n in range(1, caster.NbPnt() + 1))
+
+
+def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> float | None:
+    """How far the ray inward from ``point`` goes before it leaves the solid, from the first start of
+    ``WALL_RAY_STARTS_MM`` that ``inside`` (the solid's classifier) places in the material with no face between it
+    and ``point``. None when the ray leaves through no face, or no start qualifies: the ray is unsampled and never
+    credits a hit."""
+    from OCP.gp import gp_Dir, gp_Pnt  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_IN  # noqa: PLC0415
+
+    inward = gp_Dir(-normal[0], -normal[1], -normal[2])
+    for advance in WALL_RAY_STARTS_MM:
+        start = gp_Pnt(*(c - n * advance for c, n in zip(point, normal, strict=True)))
+        inside.Perform(start, WALL_CLASSIFY_TOLERANCE_MM)
+        if inside.State() == TopAbs_IN and _clear_run(caster, point, inward, advance):
+            length = _exit_length(caster, start, inward)
+            return None if length is None else length + advance
+    return None
+
+
+def _closed_solids(shape: Any) -> list[Any]:
+    """The solids of ``shape`` that are valid, closed in every shell and of positive volume: the only boundaries a
+    wall ray may cross material between."""
+    from OCP.BRep import BRep_Tool  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_SHELL, TopAbs_SOLID  # noqa: PLC0415
+
+    found = _sub_shapes(shape, TopAbs_SOLID)
+    closed = []
+    for solid in (found.FindKey(n) for n in range(1, found.Extent() + 1)):
+        shells = _sub_shapes(solid, TopAbs_SHELL)
+        if not shells.Extent() or not is_valid(solid):
+            continue
+        if all(BRep_Tool.IsClosed_s(shells.FindKey(n)) for n in range(1, shells.Extent() + 1)):
+            if mass_of(solid).volume_mm3 > 0.0:
+                closed.append(solid)
+    return closed
+
+
+@dataclass
+class _Tally:
+    samples: int = 0
+    hits: int = 0
+    unsampled: int = 0
+    shortest: tuple[float, Vector] | None = None
+
+    def solid(self, solid: Any) -> None:
+        """Cast the rays of every face of ``solid`` against its own boundary."""
+        from OCP.BRepClass3d import BRepClass3d_SolidClassifier  # noqa: PLC0415
+        from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector  # noqa: PLC0415
+
+        caster = IntCurvesFace_ShapeIntersector()
+        caster.Load(solid, 1e-6)
+        inside = BRepClass3d_SolidClassifier(solid)
+        for face in _faces(solid):
+            points = _face_samples(face)
+            self.unsampled += not points
+            for point, normal in points:
+                self.samples += 1
+                length = _ray_length(caster, inside, point, normal)
+                if length is not None:
+                    self.hits += 1
+                    if self.shortest is None or length < self.shortest[0]:
+                        self.shortest = (length, point)
+
+
+def wall_thickness(shape: Any) -> Wall:
+    """The wall sample of ``shape``: rays cast inward from the sample points of every face of each valid closed
+    solid, against that solid alone, so a disjoint compound of solids is measured part by part."""
+    solids = _closed_solids(shape)
+    tally = _Tally()
+    for solid in solids:
+        tally.solid(solid)
+    loose = count_faces(shape) - (count_faces(compound(solids)) if solids else 0)
+    shortest = tally.shortest
+    return Wall(
+        tally.samples,
+        tally.hits,
+        shortest[0] if shortest else None,
+        shortest[1] if shortest else None,
+        loose_faces=loose,
+        unsampled_faces=tally.unsampled,
+    )
 
 
 def strict_boolean(shape: Any, solids: int) -> tuple[str, list[str]]:
