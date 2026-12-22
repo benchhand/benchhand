@@ -43,6 +43,12 @@ SCRATCH_SAMPLE_SECONDS = 1.0
 REAP_SECONDS = 5.0
 BUILD_SECONDS = 600.0
 _PS_SECONDS = 5.0
+MAX_CENSUS_MISSES = 3
+"""The most consecutive failed censuses a watch tolerates: one miss is a transient, this many is no monitoring."""
+MAX_UNSAMPLED_SECONDS = 15.0
+"""The longest a watch goes without a successful census before it gives up on monitoring."""
+CLEANUP_CENSUS_ATTEMPTS = 2
+"""How many times cleanup asks ``ps`` when it times out: one retry, each wait bounded by ``_PS_SECONDS``."""
 _CHUNK_BYTES = 65536
 _LINES_PER_SAMPLE = 1024
 """The most queued lines a request reads between two watchdog samples."""
@@ -54,6 +60,8 @@ class Breach(StrEnum):
     deadline = "deadline"
     memory = "memory"
     scratch_total = "scratch_total"
+    unmonitored = "unmonitored"
+    """The census kept failing, so the call's memory was not observed: neither a breach nor a pass."""
 
 
 class OutsideScratchError(ValueError):
@@ -116,14 +124,14 @@ class Process:
     zombie: bool
 
 
-def process_table() -> list[Process]:
-    """Every process ``ps`` lists, on macOS and Linux alike."""
+def process_table(timeout: float = _PS_SECONDS) -> list[Process]:
+    """Every process ``ps`` lists, on macOS and Linux alike; ``ps`` gets at most ``timeout`` seconds."""
     listed = subprocess.run(
         ["ps", "-A", "-o", "pid=,ppid=,pgid=,rss=,stat="],
         capture_output=True,
         text=True,
         check=True,
-        timeout=_PS_SECONDS,
+        timeout=timeout,
     )
     table = []
     for line in listed.stdout.splitlines():
@@ -266,27 +274,45 @@ class _Watch:
     peak_rss_bytes: int = 0
     live: int = 1
     """How many processes of the group the last sample found."""
+    samples: int = 0
+    """How many censuses succeeded."""
+    _misses: int = 0
+    _last_sample: float | None = None
     _next_scratch: float = field(default=0.0)
 
     def breach(self, now: float, end: float) -> Breach | None:
         if now >= end:
             return Breach.deadline
-        try:
-            launched = launched_processes(process_table(), self.group)
-        except (OSError, subprocess.SubprocessError):
-            # A census the host couldn't give in time is a missed sample, not a failed call: the deadline still
-            # holds and the next sample tries again. Cleanup (`reap`) verifies through ps too and fails closed.
-            return None
-        self.live = len(launched)
-        rss = sum(process.rss_bytes for process in launched)
-        self.peak_rss_bytes = max(self.peak_rss_bytes, rss)
-        if rss > self.limits.memory_cap_bytes:
+        if self._last_sample is None:
+            self._last_sample = now
+        if self._census(now, end) is Breach.memory:
             return Breach.memory
+        # The scratch check doesn't depend on the census: a host that can't list processes still has its disk
+        # watched.
         if now >= self._next_scratch:
             self._next_scratch = now + SCRATCH_SAMPLE_SECONDS
             if scratch_bytes(self.scratch_root) > self.limits.scratch_total_bytes:
                 return Breach.scratch_total
+        if self._misses >= MAX_CENSUS_MISSES or now - self._last_sample >= MAX_UNSAMPLED_SECONDS:
+            return Breach.unmonitored
         return None
+
+    def _census(self, now: float, end: float) -> Breach | None:
+        """Sample the group's memory. A census the host couldn't give in time is a missed sample, not a failed
+        call, until ``MAX_CENSUS_MISSES`` in a row or ``MAX_UNSAMPLED_SECONDS`` pass without one. The wait is
+        bounded by what the call has left. Cleanup (`reap`) verifies through ps too and fails closed."""
+        try:
+            launched = launched_processes(process_table(min(_PS_SECONDS, end - now)), self.group)
+        except (OSError, subprocess.SubprocessError):
+            self._misses += 1
+            return None
+        self._misses = 0
+        self._last_sample = now
+        self.samples += 1
+        self.live = len(launched)
+        rss = sum(process.rss_bytes for process in launched)
+        self.peak_rss_bytes = max(self.peak_rss_bytes, rss)
+        return Breach.memory if rss > self.limits.memory_cap_bytes else None
 
 
 def _signal_processes(group: int | None, processes: Sequence[Process]) -> None:
@@ -379,11 +405,12 @@ class ContainedChild:
         watch = _Watch(self._limits, self._scratch_root, self.group)
         start = time.monotonic()
         end = start + deadline_seconds
-        breach = None
-        while breach is None and not done():
+        while True:
+            # One sample before the first ``done``, so a call that ends at once still had its memory observed.
             breach = watch.breach(time.monotonic(), end)
-            if breach is None:
-                time.sleep(SAMPLE_SECONDS)
+            if breach is not None or done():
+                break
+            time.sleep(SAMPLE_SECONDS)
         elapsed, ended_at = time.monotonic() - start, time.time()
         if breach is None and scratch_bytes(self._scratch_root) > self._limits.scratch_total_bytes:
             breach = Breach.scratch_total
@@ -392,6 +419,8 @@ class ContainedChild:
             breach = watch.breach(now, math.inf)
             if breach is None and watch.live:
                 time.sleep(SAMPLE_SECONDS)
+        if breach is None and not watch.samples:
+            breach = Breach.unmonitored
         return breach, elapsed, watch.peak_rss_bytes, ended_at
 
     def _scratch_last(self, breach: Breach | None) -> Breach | None:
@@ -480,7 +509,7 @@ class ContainedChild:
         """The processes the child launched. When ``ps`` fails, the known group still gets its kill, and the lane
         stops, since the cleanup can't be verified (FR-049)."""
         try:
-            return launched_processes(process_table(), self.group)
+            return launched_processes(self._cleanup_census(), self.group)
         except (OSError, subprocess.SubprocessError) as error:
             _signal_processes(self.live_group(), [])
             with contextlib.suppress(subprocess.TimeoutExpired):
@@ -490,6 +519,16 @@ class ContainedChild:
             )
             self._lane.stopped = reason
             raise CleanupFailedError(reason) from error
+
+    @staticmethod
+    def _cleanup_census() -> list[Process]:
+        """``process_table()``, asked again once when ``ps`` times out; a second failure goes to the caller."""
+        for _ in range(CLEANUP_CENSUS_ATTEMPTS - 1):
+            try:
+                return process_table()
+            except subprocess.TimeoutExpired:
+                continue
+        return process_table()
 
     def live_group(self) -> int | None:
         """The child's process group while its leader is unreaped, which keeps the group id its own; None once the

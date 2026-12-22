@@ -133,13 +133,16 @@ def test_a_failed_cleanup_stops_the_lane_and_starts_no_replacement(
         child.process.wait(10)
 
 
+SLEEPER = [sys.executable, "-c", "import time; time.sleep(60)"]
+
+
 def test_a_failed_process_listing_still_kills_the_group_and_stops_the_lane(
     placement: Placement, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lane = Lane()
-    child = lane.start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+    child = lane.start(SLEEPER, placement, ChildLimits(CAP))
 
-    def failing_ps() -> list[runner.Process]:
+    def failing_ps(timeout: float = 5.0) -> list[runner.Process]:
         raise subprocess.CalledProcessError(1, ["ps"])
 
     monkeypatch.setattr(runner, "process_table", failing_ps)
@@ -152,42 +155,159 @@ def test_a_failed_process_listing_still_kills_the_group_and_stops_the_lane(
         lane.start([sys.executable, "-c", "pass"], placement, ChildLimits(CAP))
 
 
-def test_a_process_census_that_times_out_costs_one_sample_not_the_call(
+def test_a_process_census_that_times_out_once_costs_one_sample_not_the_call(
     placement: Placement, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     real = runner.process_table
     calls = itertools.count()
 
-    def slow_once() -> list[runner.Process]:
+    def slow_once(timeout: float = 5.0) -> list[runner.Process]:
         if next(calls) == 0:
-            raise subprocess.TimeoutExpired(["ps"], 5.0)
-        return real()
+            raise subprocess.TimeoutExpired(["ps"], timeout)
+        return real(timeout)
 
     monkeypatch.setattr(runner, "process_table", slow_once)
 
-    with Lane().start(
-        [sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP)
-    ) as child:
+    with Lane().start(SLEEPER, placement, ChildLimits(CAP)) as child:
         run = child.run(deadline_seconds=0.5)
 
     assert run.breach is Breach.deadline
     assert run.peak_rss_bytes > 0
 
 
-def test_a_process_census_that_never_answers_still_fails_the_cleanup_closed(
+def test_a_census_that_keeps_failing_is_unmonitored_not_a_pass(
     placement: Placement, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     lane = Lane()
-    child = lane.start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP))
+    real = runner.process_table
+    answer = {"fails": True}
 
-    def never_answers() -> list[runner.Process]:
-        raise subprocess.TimeoutExpired(["ps"], 5.0)
+    def silent_while_watched(timeout: float = 5.0) -> list[runner.Process]:
+        if answer["fails"]:
+            raise subprocess.TimeoutExpired(["ps"], timeout)
+        return real(timeout)
+
+    monkeypatch.setattr(runner, "process_table", silent_while_watched)
+    child = lane.start(SLEEPER, placement, ChildLimits(CAP))
+    done = itertools.count()
+    watch_ended = False
+
+    def replied() -> bool:
+        nonlocal watch_ended
+        # The reply lands after the watch has missed more than it tolerates, and cleanup then succeeds.
+        if next(done) >= 10:
+            answer["fails"] = False
+            watch_ended = True
+        return watch_ended
+
+    try:
+        breach, _, peak, _ = child._watch(60.0, replied)
+    finally:
+        answer["fails"] = False
+        child.reap()
+
+    assert breach is Breach.unmonitored
+    assert peak == 0
+    run = runner.ContainedRun(breach, 1.0, peak, b"", b"", 0)
+    assert bounded(run, declared_limit("selection.assess", None)).outcome is Outcome.incomplete
+
+
+def test_a_call_that_ends_before_any_census_succeeded_is_unmonitored(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never_answers(timeout: float = 5.0) -> list[runner.Process]:
+        raise subprocess.TimeoutExpired(["ps"], timeout)
+
+    child = Lane().start(SLEEPER, placement, ChildLimits(CAP))
+    monkeypatch.setattr(runner, "process_table", never_answers)
+    try:
+        breach, _, _, _ = child._watch(60.0, lambda: True)
+    finally:
+        monkeypatch.undo()
+        child.reap()
+
+    assert breach is Breach.unmonitored
+
+
+def test_the_scratch_check_runs_while_the_census_fails(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def never_answers(timeout: float = 5.0) -> list[runner.Process]:
+        raise subprocess.TimeoutExpired(["ps"], timeout)
+
+    child = Lane().start(SLEEPER, placement, ChildLimits(CAP, scratch_total_bytes=1024))
+    (placement.scratch_root / "big").write_bytes(b"x" * 4096)
+    monkeypatch.setattr(runner, "process_table", never_answers)
+    try:
+        breach, _, _, _ = child._watch(60.0, lambda: False)
+    finally:
+        monkeypatch.undo()
+        child.reap()
+
+    assert breach is Breach.scratch_total
+
+
+def test_the_census_wait_is_bounded_by_what_the_call_has_left(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = runner.process_table
+    waits: list[float] = []
+
+    def recording(timeout: float = 5.0) -> list[runner.Process]:
+        waits.append(timeout)
+        return real(timeout)
+
+    monkeypatch.setattr(runner, "process_table", recording)
+    with Lane().start(SLEEPER, placement, ChildLimits(CAP)) as child:
+        breach, _, _, _ = child._watch(1.0, lambda: False)
+        monkeypatch.undo()
+
+    assert breach is Breach.deadline
+    assert waits
+    assert max(waits) <= 1.0
+
+
+def test_a_cleanup_census_that_times_out_once_is_retried(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start(SLEEPER, placement, ChildLimits(CAP))
+    real = runner.process_table
+    state = {"failed": 0}
+
+    def slow_once(timeout: float = 5.0) -> list[runner.Process]:
+        if state["failed"] == 0:
+            state["failed"] += 1
+            raise subprocess.TimeoutExpired(["ps"], timeout)
+        return real(timeout)
+
+    monkeypatch.setattr(runner, "process_table", slow_once)
+    child.reap()
+    monkeypatch.undo()
+
+    assert state["failed"] == 1
+    assert child.process.poll() is not None
+    assert not alive(child.process.pid)
+    assert lane.stopped is None
+
+
+def test_a_cleanup_census_that_never_answers_still_fails_closed(
+    placement: Placement, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lane = Lane()
+    child = lane.start(SLEEPER, placement, ChildLimits(CAP))
+    attempts = itertools.count()
+
+    def never_answers(timeout: float = 5.0) -> list[runner.Process]:
+        next(attempts)
+        raise subprocess.TimeoutExpired(["ps"], timeout)
 
     monkeypatch.setattr(runner, "process_table", never_answers)
     with pytest.raises(CleanupFailedError, match="ps failed"):
-        child.run(deadline_seconds=0.3)
+        child.reap()
     monkeypatch.undo()
 
+    assert next(attempts) == runner.CLEANUP_CENSUS_ATTEMPTS
     assert child.process.poll() is not None
     assert lane.stopped is not None
 

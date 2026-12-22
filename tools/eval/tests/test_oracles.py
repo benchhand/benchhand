@@ -116,6 +116,7 @@ def test_o2_fails_a_memory_breach_and_is_incomplete_without_a_run() -> None:
 
     assert bounded(a_run(breach=Breach.memory), limit).outcome is Outcome.failed
     assert bounded(None, limit).outcome is Outcome.incomplete
+    assert bounded(a_run(breach=Breach.unmonitored), limit).outcome is Outcome.incomplete
 
 
 def test_a_limit_that_is_no_time_is_refused() -> None:

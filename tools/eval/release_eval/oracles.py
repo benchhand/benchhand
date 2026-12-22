@@ -183,7 +183,7 @@ def declared_limit(
 def bounded(run: ContainedRun | None, limit: CallLimit) -> OracleResult:
     """The call ended within its limit and its summed memory stayed under the cap, as the runner saw from
     outside."""
-    if run is None or run.breach is Breach.scratch_total:
+    if run is None or run.breach in (Breach.scratch_total, Breach.unmonitored):
         return _unobserved(OracleId.O2, "the call's bounds weren't observed")
     if run.breach is Breach.memory:
         detail = f"summed RSS reached {run.peak_rss_bytes} bytes, over the cap"
