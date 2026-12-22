@@ -673,6 +673,7 @@ union KernelInspectInput {
   KernelMassPropsInput,
   KernelInterferenceInput,
   KernelInspectPartsInput,
+  KernelWallThicknessInput,
   KernelStepQueryInput,
   KernelDiffInput,
 }
@@ -778,6 +779,13 @@ model KernelInspectPartsInput {
   parts?: KernelPartNumbers;
 }
 
+/** The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters */
+model KernelWallThicknessInput {
+  operation: "wall_thickness";
+  ...KernelVersionGeometry;
+  parts?: KernelPartNumbers;
+}
+
 /** A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid */
 model KernelStepQueryInput {
   operation: "step_query";
@@ -855,6 +863,7 @@ union KernelInspectOutput {
   KernelMassPropsOutput,
   KernelInterferenceOutput,
   KernelInspectPartsOutput,
+  KernelWallThicknessOutput,
   KernelStepQueryOutput,
   KernelDiffOutput,
   KernelQueryInvalidOutput,
@@ -964,6 +973,50 @@ model KernelInspectPartsOutput {
   };
 }
 
+/** Whether a part's sampled thickness is a measurement: sampled when at least 95 % of the rays hit an opposite face, indeterminate below that. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14) */
+union KernelWallThicknessStatus {
+  "sampled",
+  "indeterminate",
+}
+
+/** One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast and `coverage` is the fraction of them that hit an opposite face, from 0 to 1. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it */
+@extension(
+  "if",
+  #{ properties: #{ status: #{ `enum`: #["sampled"] } }, required: #["status"] }
+)
+@extension("then", #{ required: #["sampled_min_mm", "at"] })
+@extension(
+  "dependentRequired",
+  #{ at: #["sampled_min_mm"], sampled_min_mm: #["at"] }
+)
+model KernelWallThicknessPart {
+  pn: KernelPartNumber;
+  status: KernelWallThicknessStatus;
+
+  @minValue(0)
+  sampled_min_mm?: float64;
+
+  @minItems(3)
+  @maxItems(3)
+  at?: float64[];
+
+  @minValue(0)
+  samples: integer;
+
+  @minValue(0)
+  @maxValue(1)
+  coverage: float64;
+}
+
+model KernelWallThicknessOutput {
+  operation: "wall_thickness";
+  kernel: KernelIdentity;
+  values: {
+    @maxItems(5000)
+    parts: KernelWallThicknessPart[];
+  };
+}
+
 model KernelStepQueryOutput {
   operation: "step_query";
   kernel: KernelIdentity;
@@ -1019,6 +1072,7 @@ model KernelQueryInvalidOutput {
     | "mass_props"
     | "interference"
     | "inspect"
+    | "wall_thickness"
     | "step_query"
     | "diff";
   kernel: KernelIdentity;
@@ -2468,6 +2522,28 @@ union ErrorCodes {
 );
 
 @@example(
+  KernelWallThicknessInput,
+  #{
+    operation: "wall_thickness",
+    geometry: #[
+      #{
+        pn: "LMP-0003",
+        step: #{
+          path: "/work/lamp/.benchhand/objects/9f/9f86.step",
+          sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+        },
+        glb: #{
+          path: "/work/lamp/.benchhand/objects/fd/fd61.glb",
+          sha256: "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13",
+        },
+        source: "reused",
+      }
+    ],
+    parts: #["LMP-0003"],
+  }
+);
+
+@@example(
   KernelStepQueryInput,
   #{
     operation: "step_query",
@@ -2663,6 +2739,44 @@ union ErrorCodes {
           faces: 42,
           bounds_mm: #{ min: #[-20.0, -6.0, 0.0], max: #[120.0, 6.0, 12.0] },
         }
+      ],
+    },
+  }
+);
+
+@@example(
+  KernelWallThicknessPart,
+  #{
+    pn: "LMP-0003",
+    status: "sampled",
+    sampled_min_mm: 2.4,
+    at: #[12.5, 0.0, 6.0],
+    samples: 150,
+    coverage: 1.0,
+  }
+);
+
+@@example(
+  KernelWallThicknessPart,
+  #{ pn: "LMP-0004", status: "indeterminate", samples: 25, coverage: 0.0 }
+);
+
+@@example(
+  KernelWallThicknessOutput,
+  #{
+    operation: "wall_thickness",
+    kernel: #{ name: "build123d", version: "0.9.1" },
+    values: #{
+      parts: #[
+        #{
+          pn: "LMP-0003",
+          status: "sampled",
+          sampled_min_mm: 2.4,
+          at: #[12.5, 0.0, 6.0],
+          samples: 150,
+          coverage: 1.0,
+        },
+        #{ pn: "LMP-0004", status: "indeterminate", samples: 25, coverage: 0.0 }
       ],
     },
   }

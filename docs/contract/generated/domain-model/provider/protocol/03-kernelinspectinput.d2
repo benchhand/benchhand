@@ -67,6 +67,14 @@ direction: right
     "geometry": "PartGeometry[1..5000]" { constraint: "req" }
     "parts": "KernelPartNumber[0..5000]"
   }
+  "provider_protocol__KernelWallThicknessInput": {
+    class: owned
+    label: "KernelWallThicknessInput  «type»"
+    shape: sql_table
+    "operation": "const wall_thickness" { constraint: "req" }
+    "geometry": "PartGeometry[1..5000]" { constraint: "req" }
+    "parts": "KernelPartNumber[0..5000]"
+  }
   "provider_protocol__KernelDiffInput": {
     class: owned
     label: "KernelDiffInput  «type»"
@@ -93,18 +101,10 @@ direction: right
   "glb": "KernelFileRef" { constraint: "req" }
   "source": "enum built|reused" { constraint: "req" }
 }
-"provider_protocol__ExportTreeLeaf": {
-  class: owned
-  label: "ExportTreeLeaf  «type»"
-  shape: sql_table
-  "occurrence": "KernelSlug" { constraint: "req" }
-  "pn": "KernelPartNumber" { constraint: "req" }
-  "placement": "number[16]" { constraint: "req" }
-}
-"stub__provider_protocol__ExportTreeChild": {
+"stub__provider_protocol__ExportTreeLeaf": {
   class: stub
-  label: "ExportTreeChild"
-  link: "./02-kernelbuildinput.svg"
+  label: "ExportTreeLeaf"
+  link: "./13-progressparams.svg"
 }
 "stub__provider_protocol__KernelFileRef": {
   class: stub
@@ -122,12 +122,12 @@ direction: right
   link: "./05-kernelstepqueryinput.svg"
 }
 
-"provider_protocol__ExportTreeLeaf" -> "stub__provider_protocol__ExportTreeChild": { class: inheritance }
 "stub__provider_protocol__KernelMeasureInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelSectionInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "stub__provider_protocol__KernelStepQueryInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectInput": { class: inheritance }
 "provider_protocol__PartGeometry" -> "stub__provider_protocol__KernelFileRef": "step, glb [1]" { class: composition }
@@ -136,8 +136,9 @@ direction: right
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput"."densities" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelMassPropsInput__densities": "densities [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
-"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "provider_protocol__ExportTreeLeaf": "occurrences [2..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."occurrences" -> "stub__provider_protocol__ExportTreeLeaf": "occurrences [2..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInterferenceInput__pairs": "pairs [0..10000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelInspectPartsInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
+"aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelWallThicknessInput"."geometry" -> "provider_protocol__PartGeometry": "geometry [1..5000]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair" -> "provider_protocol__PartGeometry": "a, b [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffInput"."pairs" -> "aggregate__provider_protocol__KernelInspectInput"."provider_protocol__KernelDiffPair": "pairs [1..10000]" { class: composition }

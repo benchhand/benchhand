@@ -1826,7 +1826,7 @@ Example:
 
 What a `kernel/inspect` request carries in `input`: one operation. Each takes the geometry of the version the host resolved, and never a version selector; step_query takes one STEP file and its sha256 instead, and diff each undecided part's two geometries and the budget in force (FR-034 to FR-040, FR-065)
 
-Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput)
+Type: [`KernelMeasureInput`](#kernelmeasureinput) or [`KernelSectionInput`](#kernelsectioninput) or [`KernelMassPropsInput`](#kernelmasspropsinput) or [`KernelInterferenceInput`](#kernelinterferenceinput) or [`KernelInspectPartsInput`](#kernelinspectpartsinput) or [`KernelWallThicknessInput`](#kernelwallthicknessinput) or [`KernelStepQueryInput`](#kernelstepqueryinput) or [`KernelDiffInput`](#kerneldiffinput)
 
 Example:
 
@@ -2215,6 +2215,45 @@ Example:
 }
 ```
 
+### `KernelWallThicknessInput`
+
+The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `"wall_thickness"` | yes |  |
+| `geometry` | array of [`PartGeometry`](#partgeometry) | yes | `minItems: 1`, `maxItems: 5000` |
+| `parts` | array of [`KernelPartNumber`](#kernelpartnumber) | no | At most 5,000 part numbers `maxItems: 5000` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "operation": "wall_thickness",
+  "geometry": [
+    {
+      "pn": "LMP-0003",
+      "step": {
+        "path": "/work/lamp/.benchhand/objects/9f/9f86.step",
+        "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+      },
+      "glb": {
+        "path": "/work/lamp/.benchhand/objects/fd/fd61.glb",
+        "sha256": "fd61a03af4f77d870fc21e05e7e80678095c92d808cfb3b5c279ee04c74aca13"
+      },
+      "source": "reused"
+    }
+  ],
+  "parts": [
+    "LMP-0003"
+  ]
+}
+```
+
 ### `KernelStepQueryInput`
 
 A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
@@ -2484,7 +2523,7 @@ Type: one of `"pass"`, `"fail"`, `"not_run"`
 
 What a `kernel/inspect` result carries in `output`: the operation's measured values, each with its unit in its name, or the diff, or one refusal finding. No output holds a verdict over the record (FR-034, FR-035)
 
-Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput)
+Type: [`KernelMeasureOutput`](#kernelmeasureoutput) or [`KernelSectionOutput`](#kernelsectionoutput) or [`KernelMassPropsOutput`](#kernelmasspropsoutput) or [`KernelInterferenceOutput`](#kernelinterferenceoutput) or [`KernelInspectPartsOutput`](#kernelinspectpartsoutput) or [`KernelWallThicknessOutput`](#kernelwallthicknessoutput) or [`KernelStepQueryOutput`](#kernelstepqueryoutput) or [`KernelDiffOutput`](#kerneldiffoutput) or [`KernelQueryInvalidOutput`](#kernelqueryinvalidoutput)
 
 ### `KernelMeasureOutput`
 
@@ -2700,6 +2739,129 @@ Example:
 }
 ```
 
+### `KernelWallThicknessStatus`
+
+Whether a part's sampled thickness is a measurement: sampled when at least 95 % of the rays hit an opposite face, indeterminate below that. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
+
+Type: one of `"sampled"`, `"indeterminate"`
+
+### `KernelWallThicknessPart`
+
+One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast and `coverage` is the fraction of them that hit an opposite face, from 0 to 1. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `pn` | [`KernelPartNumber`](#kernelpartnumber) | yes |  |
+| `status` | [`KernelWallThicknessStatus`](#kernelwallthicknessstatus) | yes |  |
+| `sampled_min_mm` | number | no | `minimum: 0` |
+| `at` | array of number | no | `minItems: 3`, `maxItems: 3` |
+| `samples` | integer | yes | `minimum: 0` |
+| `coverage` | number | yes | `minimum: 0`, `maximum: 1` |
+
+No other properties are allowed.
+
+Condition:
+
+```json
+{
+  "if": {
+    "properties": {
+      "status": {
+        "enum": [
+          "sampled"
+        ]
+      }
+    },
+    "required": [
+      "status"
+    ]
+  },
+  "then": {
+    "required": [
+      "sampled_min_mm",
+      "at"
+    ]
+  }
+}
+```
+
+Example:
+
+```json
+{
+  "pn": "LMP-0003",
+  "status": "sampled",
+  "sampled_min_mm": 2.4,
+  "at": [
+    12.5,
+    0,
+    6
+  ],
+  "samples": 150,
+  "coverage": 1
+}
+```
+
+Example:
+
+```json
+{
+  "pn": "LMP-0004",
+  "status": "indeterminate",
+  "samples": 25,
+  "coverage": 0
+}
+```
+
+### `KernelWallThicknessOutput`
+
+Type: object
+
+| Property | Type | Required | Description |
+|---|---|---|---|
+| `operation` | `"wall_thickness"` | yes |  |
+| `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
+| `values` | object | yes |  |
+| `values.parts` | array of [`KernelWallThicknessPart`](#kernelwallthicknesspart) | yes | `maxItems: 5000` |
+
+No other properties are allowed.
+
+Example:
+
+```json
+{
+  "operation": "wall_thickness",
+  "kernel": {
+    "name": "build123d",
+    "version": "0.9.1"
+  },
+  "values": {
+    "parts": [
+      {
+        "pn": "LMP-0003",
+        "status": "sampled",
+        "sampled_min_mm": 2.4,
+        "at": [
+          12.5,
+          0,
+          6
+        ],
+        "samples": 150,
+        "coverage": 1
+      },
+      {
+        "pn": "LMP-0004",
+        "status": "indeterminate",
+        "samples": 25,
+        "coverage": 0
+      }
+    ]
+  }
+}
+```
+
 ### `KernelStepQueryOutput`
 
 Type: object
@@ -2882,7 +3044,7 @@ Type: object
 
 | Property | Type | Required | Description |
 |---|---|---|---|
-| `operation` | one of `"measure"`, `"section"`, `"mass_props"`, `"interference"`, `"inspect"`, `"step_query"`, `"diff"` | yes |  |
+| `operation` | one of `"measure"`, `"section"`, `"mass_props"`, `"interference"`, `"inspect"`, `"wall_thickness"`, `"step_query"`, `"diff"` | yes |  |
 | `kernel` | [`KernelIdentity`](#kernelidentity) | yes |  |
 | `invalid` | object | yes |  |
 | `invalid.code` | [`KernelRefusalCode`](#kernelrefusalcode) | yes |  |

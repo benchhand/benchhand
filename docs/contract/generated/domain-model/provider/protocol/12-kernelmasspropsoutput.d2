@@ -28,6 +28,32 @@ direction: right
     "centre_mm": "number[3]" { constraint: "req" }
   }
 }
+"aggregate__provider_protocol__KernelInterferenceOutput": {
+  class: aggregate
+  label: "KernelInterferenceOutput"
+  "provider_protocol__KernelInterferenceOutput": {
+    class: owned
+    label: "KernelInterferenceOutput  «type»"
+    shape: sql_table
+    "operation": "const interference" { constraint: "req" }
+    "kernel": "KernelIdentity" { constraint: "req" }
+    "values": "object" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values": {
+    class: owned
+    label: "KernelInterferenceOutput.values  «type»"
+    shape: sql_table
+    "pairs": "object[0..10000]" { constraint: "req" }
+  }
+  "provider_protocol__KernelInterferenceOutput__values__pairs": {
+    class: owned
+    label: "KernelInterferenceOutput.values.pairs  «type»"
+    shape: sql_table
+    "a": "KernelSlug" { constraint: "req" }
+    "b": "KernelSlug" { constraint: "req" }
+    "overlap_mm3": "number" { constraint: "req" }
+  }
+}
 "aggregate__provider_protocol__KernelPartDiagnostics": {
   class: aggregate
   label: "KernelPartDiagnostics"
@@ -84,48 +110,24 @@ direction: right
   shape: sql_table
   "id": "RequestId" { constraint: "req" }
 }
-"provider_protocol__ProgressParams": {
-  class: owned
-  label: "ProgressParams  «type»"
-  shape: sql_table
-  "id": "RequestId" { constraint: "req" }
-  "fraction": "number"
-  "message": "string"
-  "stage": "string"
-}
-"provider_protocol__LogParams": {
-  class: owned
-  label: "LogParams  «type»"
-  shape: sql_table
-  "level": "enum debug|info|warning|error" { constraint: "req" }
-  "message": "string" { constraint: "req" }
-  "data": "any"
-}
-"provider_protocol__KernelBuildPart": {
-  class: owned
-  label: "KernelBuildPart  «type»"
-  shape: sql_table
-  "pn": "string" { constraint: "req" }
-  "name": "string"
-  "model": "AbsPath" { constraint: "req" }
-  "modelFrame": "string"
-  "step": "AbsPath" { constraint: "req" }
-  "manufactureStep": "AbsPath"
-}
 "stub__provider_protocol__KernelIdentity": {
   class: stub
   label: "KernelIdentity"
-  link: "./03-kernelinspectoutput.svg"
+  link: "./04-kernelinspectoutput.svg"
 }
 "stub__provider_protocol__KernelInspectOutput": {
   class: stub
   label: "KernelInspectOutput"
-  link: "./03-kernelinspectoutput.svg"
+  link: "./04-kernelinspectoutput.svg"
 }
 
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput" -> "stub__provider_protocol__KernelInspectOutput": { class: inheritance }
 "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics"."error" -> "aggregate__provider_protocol__KernelPartDiagnostics"."provider_protocol__KernelPartDiagnostics__error": "error [0..1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values"."parts" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values__parts": "parts [0..5000]" { class: composition }
 "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput"."values" -> "aggregate__provider_protocol__KernelMassPropsOutput"."provider_protocol__KernelMassPropsOutput__values": "values [1]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput"."kernel" -> "stub__provider_protocol__KernelIdentity": "kernel [1]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values"."pairs" -> "aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values__pairs": "pairs [0..10000]" { class: composition }
+"aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput"."values" -> "aggregate__provider_protocol__KernelInterferenceOutput"."provider_protocol__KernelInterferenceOutput__values": "values [1]" { class: composition }
 "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunParams"."input" -> "aggregate__provider_protocol__CliRunParams"."provider_protocol__CliRunInput": "input [1]" { class: composition }

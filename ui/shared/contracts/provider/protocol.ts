@@ -117,6 +117,7 @@ export type KernelInspectInput =
   | KernelMassPropsInput
   | KernelInterferenceInput
   | KernelInspectPartsInput
+  | KernelWallThicknessInput
   | KernelStepQueryInput
   | KernelDiffInput;
 /**
@@ -155,9 +156,14 @@ export type KernelInspectOutput =
   | KernelMassPropsOutput
   | KernelInterferenceOutput
   | KernelInspectPartsOutput
+  | KernelWallThicknessOutput
   | KernelStepQueryOutput
   | KernelDiffOutput
   | KernelQueryInvalidOutput;
+/**
+ * Whether a part's sampled thickness is a measurement: sampled when at least 95 % of the rays hit an opposite face, indeterminate below that. Neither is exact, and a region between samples can be thinner than any sample (design v8.7, section 14)
+ */
+export type KernelWallThicknessStatus = "sampled" | "indeterminate";
 /**
  * The answer to the query's select: the face count, the bounds, or the distance
  */
@@ -872,6 +878,23 @@ export interface KernelInspectPartsInput {
   parts?: KernelPartNumber[];
 }
 /**
+ * The sampled wall thickness of each part, measured over its STEP: points sampled on each face, a ray cast inward along the normal, and the distance to the first opposite face. The sampling is fixed, so the same STEP gives the same values; a request carries no sampling parameters
+ */
+export interface KernelWallThicknessInput {
+  operation: "wall_thickness";
+  /**
+   * @minItems 1
+   * @maxItems 5000
+   */
+  geometry: [PartGeometry, ...PartGeometry[]];
+  /**
+   * At most 5,000 part numbers
+   *
+   * @maxItems 5000
+   */
+  parts?: KernelPartNumber[];
+}
+/**
  * A read-only query of a STEP file outside the record (FR-035). Its path passed spec 011's allowed-root and regular-file checks (011 FR-065), and the provider reads it once and checks its sha256 (FR-070). A query the provider can't answer, such as a face index the file doesn't hold, gives one kernel.query_invalid
  */
 export interface KernelStepQueryInput {
@@ -1002,6 +1025,31 @@ export interface KernelInspectPartsOutput {
       };
     }[];
   };
+}
+export interface KernelWallThicknessOutput {
+  operation: "wall_thickness";
+  kernel: KernelIdentity;
+  values: {
+    /**
+     * @maxItems 5000
+     */
+    parts: KernelWallThicknessPart[];
+  };
+}
+/**
+ * One part's sampled wall thickness. `sampled_min_mm` is the shortest distance any ray travelled to an opposite face, and `at` the sample point on the face it started from: both are present when a ray hit, and a thin wall they show is real in either status. `samples` rays were cast and `coverage` is the fraction of them that hit an opposite face, from 0 to 1. A sample is a lower-bound witness only: it bounds nothing from below, so no consumer may pass a wall on it
+ */
+export interface KernelWallThicknessPart {
+  pn: KernelPartNumber;
+  status: KernelWallThicknessStatus;
+  sampled_min_mm?: number;
+  /**
+   * @minItems 3
+   * @maxItems 3
+   */
+  at?: [number, number, number];
+  samples: number;
+  coverage: number;
 }
 export interface KernelStepQueryOutput {
   operation: "step_query";
@@ -1162,7 +1210,8 @@ export interface DiffErrorRow {
  * An inspection the provider refused: one finding, and no value. kernel.query_invalid for a malformed query (FR-035), and kernel.input_missing, kernel.input_unreadable, kernel.input_too_large or kernel.geometry_mismatch for an input file it couldn't use (FR-070)
  */
 export interface KernelQueryInvalidOutput {
-  operation: "measure" | "section" | "mass_props" | "interference" | "inspect" | "step_query" | "diff";
+  operation:
+    "measure" | "section" | "mass_props" | "interference" | "inspect" | "wall_thickness" | "step_query" | "diff";
   kernel: KernelIdentity;
   invalid: {
     code: KernelRefusalCode;

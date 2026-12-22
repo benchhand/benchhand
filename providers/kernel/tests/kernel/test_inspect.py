@@ -27,7 +27,7 @@ from benchhand_core.providers.manifests import load_manifest
 from benchhand_kernel import inspection, measure, step
 from benchhand_provider import Context, HookParamsBase
 from benchhand_provider.context import Request
-from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut
+from OCP.BRepAlgoAPI import BRepAlgoAPI_Cut, BRepAlgoAPI_Fuse
 from OCP.BRepBuilderAPI import BRepBuilderAPI_MakeFace
 from OCP.BRepPrimAPI import BRepPrimAPI_MakeBox, BRepPrimAPI_MakeCylinder
 from OCP.gp import gp_Ax2, gp_Dir, gp_Pln, gp_Pnt
@@ -579,6 +579,86 @@ def test_a_part_with_no_solid_gets_its_measurements_and_a_not_applicable_reason(
         "status": "pass",
         "reason": "the strict Boolean check is not applicable to TST-0008: no solid to check",
     }
+
+
+WALL = "TST-0020"
+FIN = "TST-0021"
+OPEN_BOX = "TST-0022"
+SHEET = "TST-0023"
+
+
+def hollow_box() -> Any:
+    """A 30 mm cube with a closed cavity that leaves every wall 2.4 mm thick."""
+    return BRepAlgoAPI_Cut(box((0, 0, 0), (30, 30, 30)), box((2.4, 2.4, 2.4), (25.2, 25.2, 25.2))).Shape()
+
+
+def finned_plate() -> Any:
+    """A 20 x 20 x 5 plate with a 10 x 10 fin 0.3 mm thick standing on it at y 9.85 to 10.15."""
+    return BRepAlgoAPI_Fuse(box((0, 0, 0), (20, 20, 5)), box((5, 9.85, 5), (10, 0.3, 10))).Shape()
+
+
+def open_box() -> Any:
+    """The five faces of a 10 mm cube with the top left off: a shell with no solid, whose floor has no face above."""
+    cube = box((0, 0, 0), (10, 10, 10))
+    faces = [face for i in range(measure.count_faces(cube)) if (face := measure.face_at(cube, i)) is not None]
+    top = max(faces, key=lambda face: measure.bounds_of(face)[0][2])
+    return measure.compound([face for face in faces if not face.IsSame(top)])
+
+
+def walls(world: World, shapes: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """The wall rows of ``shapes`` by part number, from one request."""
+    geometry = [world.part(pn, shape) for pn, shape in shapes.items()]
+    values = world.values({"operation": "wall_thickness", "geometry": geometry})
+    return {row["pn"]: row for row in values["parts"]}
+
+
+def test_the_sampled_minimum_of_a_2_4_mm_box_is_within_0_05_mm_of_its_wall(world: World) -> None:
+    row = walls(world, {WALL: hollow_box()})[WALL]
+    assert row["status"] == "sampled"
+    assert row["sampled_min_mm"] == pytest.approx(2.4, abs=0.05)
+    assert (row["samples"], row["coverage"]) == (300, 1.0)
+
+
+def test_a_0_3_mm_fin_is_found_and_located(world: World) -> None:
+    row = walls(world, {FIN: finned_plate()})[FIN]
+    assert row["status"] == "sampled"
+    assert row["sampled_min_mm"] == pytest.approx(0.3, abs=0.05)
+    x, y, z = row["at"]
+    assert (5 <= x <= 15, 9.85 - 1e-6 <= y <= 10.15 + 1e-6, 5 <= z <= 15) == (True, True, True), (
+        "the minimum is on a face of the fin"
+    )
+
+
+def test_a_shape_with_no_opposite_face_to_hit_gives_indeterminate_and_never_a_pass(world: World) -> None:
+    sheet = BRepBuilderAPI_MakeFace(gp_Pln(gp_Pnt(0, 0, 0), gp_Dir(0, 0, 1)), 0, 10, 0, 10).Face()
+    found = walls(world, {OPEN_BOX: open_box(), SHEET: sheet})
+    assert found[OPEN_BOX]["status"] == "indeterminate"
+    assert (found[OPEN_BOX]["samples"], found[OPEN_BOX]["coverage"]) == (125, 0.8)
+    assert found[SHEET] == {"pn": SHEET, "status": "indeterminate", "samples": 25, "coverage": 0.0}, (
+        "a ray that hit nothing leaves no minimum"
+    )
+    result = world.inspect({"operation": "wall_thickness", "geometry": [world.part(SHEET, sheet)]}).result
+    assert result["coverage"]["status"] == "unknown"
+    assert SHEET in result["coverage"]["reason"]
+
+
+def test_no_wall_result_has_a_status_other_than_sampled_or_indeterminate(world: World) -> None:
+    found = walls(world, {WALL: hollow_box(), FIN: finned_plate(), OPEN_BOX: open_box()})
+    assert {row["status"] for row in found.values()} == {"sampled", "indeterminate"}
+    only_sampled = world.inspect(
+        {"operation": "wall_thickness", "geometry": [world.part(WALL, hollow_box())]}
+    ).result
+    assert only_sampled["coverage"]["status"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("hits", "samples", "status"),
+    [(95, 100, "sampled"), (94, 100, "indeterminate"), (0, 0, "indeterminate"), (125, 125, "sampled")],
+)
+def test_a_wall_sample_is_read_only_when_95_percent_of_its_rays_hit(
+    hits: int, samples: int, status: str
+) -> None:
+    assert measure.wall_status(hits, samples) == status
 
 
 class StepFile:

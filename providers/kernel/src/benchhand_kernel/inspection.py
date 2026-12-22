@@ -62,6 +62,7 @@ from benchhand_contracts.models.provider.protocol_schema import (
     KernelStepFace,
     KernelStepFaces,
     KernelStepQueryInput,
+    KernelWallThicknessInput,
     PartGeometry,
     Status,
 )
@@ -94,6 +95,7 @@ class Outcome:
     values: dict[str, Any]
     drawing: tuple[str, str] | None = None
     reason: str | None = None
+    status: Status = Status.pass_
 
 
 def read_verified(ref: KernelFileRef, what: str) -> bytes:
@@ -353,6 +355,26 @@ def op_inspect(request: KernelInspectPartsInput, work: Path) -> Outcome:
     return Outcome({"parts": rows}, reason=reason)
 
 
+def op_wall_thickness(request: KernelWallThicknessInput, work: Path) -> Outcome:
+    """Each part's wall sample. The coverage is ``unknown`` when any part's sample is indeterminate, so no sample is
+    read as a pass."""
+    parts = Parts(request.geometry, work)
+    rows, unread = [], []
+    for pn in parts.select(request.parts):
+        wall = measure.wall_thickness(parts.shape(pn))
+        status = measure.wall_status(wall.hits, wall.samples)
+        row: dict[str, Any] = {"pn": pn, "status": status, "samples": wall.samples, "coverage": wall.coverage}
+        if wall.min_mm is not None and wall.at is not None:
+            row |= {"sampled_min_mm": wall.min_mm, "at": list(wall.at)}
+        if status == "indeterminate":
+            unread.append(pn)
+        rows.append(row)
+    if not unread:
+        return Outcome({"parts": rows})
+    reason = f"the wall sample of {', '.join(unread)} is indeterminate: under {measure.WALL_MIN_HIT_PERCENT} % of its rays hit an opposite face"
+    return Outcome({"parts": rows}, reason=reason, status=Status.unknown)
+
+
 def _step_end(ref: Any, shape: Any) -> Any:
     if isinstance(ref, KernelStepFace):
         return _face(shape, ref.face, "the STEP file")
@@ -376,6 +398,7 @@ OPERATIONS: dict[type, Callable[[Any, Path], Outcome]] = {
     KernelMassPropsInput: op_mass_props,
     KernelInterferenceInput: op_interference,
     KernelInspectPartsInput: op_inspect,
+    KernelWallThicknessInput: op_wall_thickness,
     KernelStepQueryInput: op_step_query,
 }
 """The served operations by their input model. ``diff`` is not among them."""
@@ -400,7 +423,7 @@ def _deliver(outcome: Outcome, ctx: Context) -> tuple[Coverage, list[Artifact]]:
     """Write the outcome's drawing through ``ctx`` when the host negotiated ``artifacts``, and the coverage that
     follows: ``unknown`` with the reason, and no ``svg`` value, when it didn't."""
     if outcome.drawing is None:
-        return Coverage(status=Status.pass_, reason=outcome.reason), []
+        return Coverage(status=outcome.status, reason=outcome.reason), []
     path, text = outcome.drawing
     if not ctx.artifacts:
         return Coverage(status=Status.unknown, reason=NO_ARTIFACTS), []

@@ -13,6 +13,10 @@ environment without a kernel. A measurement is a value with its unit in its name
 - **Distance.** The exact minimum distance between two shapes' boundaries, from ``BRepExtrema_DistShapeShape``. A point
   inside a solid is as far from it as from its nearest face.
 - **Section.** A plane's common area with the shape, so a plane through a bore leaves the bore out.
+- **Wall thickness.** A sample: a grid of points on each face, a ray from each inward along the face's outward normal,
+  and the distance to the first face it meets, counted only when that face's outward normal points along the ray (the
+  ray leaves the material there). It is a lower-bound witness, never a bound: a region between samples can be thinner
+  than every sample. ``wall_status`` says whether enough rays hit for the sample to be read at all.
 - **Strict Boolean check.** OCCT's ``BOPAlgo_ArgumentAnalyzer`` with every mode on, run on the shape as one Boolean
   argument. It reports what it finds and gates nothing."""
 
@@ -29,6 +33,12 @@ Bounds = tuple[Vector, Vector]
 
 CURVE_DEFLECTION_MM = 0.01
 """How far a section drawing's polyline may stray from an edge."""
+WALL_GRID = 5
+"""Wall samples are taken on a grid of this many points along each parametric axis of a face."""
+WALL_RAY_START_MM = 1e-4
+"""How far inside the material a wall ray starts, so it doesn't meet the face it leaves."""
+WALL_MIN_HIT_PERCENT = 95
+"""A wall sample is read only when at least this share of its rays hit an opposite face (design v8.7, section 14)."""
 
 
 class MeasureError(Exception):
@@ -51,6 +61,21 @@ class Section:
     area_mm2: float
     perimeter_mm: float
     polylines: tuple[tuple[tuple[float, float], ...], ...]
+
+
+@dataclass(frozen=True)
+class Wall:
+    """One shape's wall sample: the rays cast, how many hit an opposite face, and the shortest hit with the point on
+    its starting face. ``min_mm`` and ``at`` are None when no ray hit."""
+
+    samples: int
+    hits: int
+    min_mm: float | None
+    at: Vector | None
+
+    @property
+    def coverage(self) -> float:
+        return self.hits / self.samples if self.samples else 0.0
 
 
 def shape_map() -> Any:
@@ -288,6 +313,89 @@ def section(shapes: Sequence[Any], origin: Sequence[float], normal: Sequence[flo
         perimeter += outline.Mass()
         lines.extend(_polyline(edge, frame) for edge in _edges(cut))
     return Section(area, perimeter, tuple(lines))
+
+
+def wall_status(hits: int, samples: int) -> str:
+    """``"sampled"`` when at least ``WALL_MIN_HIT_PERCENT`` of the ``samples`` rays hit an opposite face, and
+    ``"indeterminate"`` below that or with no ray at all."""
+    return "sampled" if samples > 0 and hits * 100 >= WALL_MIN_HIT_PERCENT * samples else "indeterminate"
+
+
+def _faces(shape: Any) -> list[Any]:
+    """The faces of ``shape`` as ``TopoDS_Face``, in B-rep order: OCP 7.9 names the cast ``Face_s``, OCP 8 ``Face``."""
+    from OCP.TopAbs import TopAbs_FACE  # noqa: PLC0415
+    from OCP.TopoDS import TopoDS  # noqa: PLC0415
+
+    cast = getattr(TopoDS, "Face_s", None) or TopoDS.Face
+    found = _sub_shapes(shape, TopAbs_FACE)
+    return [cast(found.FindKey(n)) for n in range(1, found.Extent() + 1)]
+
+
+def _face_samples(face: Any) -> list[tuple[Vector, Vector]]:
+    """The sample points of one face, each with the face's outward unit normal there: the centres of a
+    ``WALL_GRID`` by ``WALL_GRID`` grid of its parametric range that lie on the face."""
+    from OCP.BRepAdaptor import BRepAdaptor_Surface  # noqa: PLC0415
+    from OCP.BRepClass import BRepClass_FaceClassifier  # noqa: PLC0415
+    from OCP.BRepGProp import BRepGProp_Face  # noqa: PLC0415
+    from OCP.gp import gp_Pnt, gp_Pnt2d, gp_Vec  # noqa: PLC0415
+    from OCP.TopAbs import TopAbs_IN  # noqa: PLC0415
+
+    surface = BRepAdaptor_Surface(face, True)
+    u0, u1 = surface.FirstUParameter(), surface.LastUParameter()
+    v0, v1 = surface.FirstVParameter(), surface.LastVParameter()
+    properties = BRepGProp_Face(face)
+    found: list[tuple[Vector, Vector]] = []
+    for i in range(WALL_GRID):
+        for j in range(WALL_GRID):
+            u, v = u0 + (u1 - u0) * (i + 0.5) / WALL_GRID, v0 + (v1 - v0) * (j + 0.5) / WALL_GRID
+            if BRepClass_FaceClassifier(face, gp_Pnt2d(u, v), 1e-7).State() != TopAbs_IN:
+                continue
+            point, normal = gp_Pnt(), gp_Vec()
+            properties.Normal(u, v, point, normal)
+            if normal.Magnitude() > 0.0:
+                normal.Normalize()
+                found.append(((point.X(), point.Y(), point.Z()), (normal.X(), normal.Y(), normal.Z())))
+    return found
+
+
+def _ray_length(caster: Any, point: Vector, normal: Vector) -> float | None:
+    """How far the ray inward from ``point`` goes before it leaves the material through a face, or None when it
+    meets no face, or meets one it enters through, which is no opposite wall."""
+    from OCP.BRepGProp import BRepGProp_Face  # noqa: PLC0415
+    from OCP.gp import gp_Dir, gp_Lin, gp_Pnt, gp_Vec  # noqa: PLC0415
+
+    inward = gp_Dir(-normal[0], -normal[1], -normal[2])
+    start = gp_Pnt(
+        *(c + d * WALL_RAY_START_MM for c, d in zip(point, (inward.X(), inward.Y(), inward.Z()), strict=True))
+    )
+    caster.PerformNearest(gp_Lin(start, inward), 0.0, 1e100)
+    if caster.NbPnt() < 1:
+        return None
+    hit, out = caster.Face(1), gp_Vec()
+    BRepGProp_Face(hit).Normal(caster.UParameter(1), caster.VParameter(1), gp_Pnt(), out)
+    if out.Dot(gp_Vec(inward)) <= 0.0:
+        return None
+    return float(caster.WParameter(1)) + WALL_RAY_START_MM
+
+
+def wall_thickness(shape: Any) -> Wall:
+    """The wall sample of ``shape``: rays cast inward from every sample point of every face."""
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector  # noqa: PLC0415
+
+    caster = IntCurvesFace_ShapeIntersector()
+    caster.Load(shape, 1e-6)
+    samples = hits = 0
+    shortest: tuple[float, Vector] | None = None
+    for face in _faces(shape):
+        for point, normal in _face_samples(face):
+            samples += 1
+            length = _ray_length(caster, point, normal)
+            if length is None:
+                continue
+            hits += 1
+            if shortest is None or length < shortest[0]:
+                shortest = (length, point)
+    return Wall(samples, hits, shortest[0] if shortest else None, shortest[1] if shortest else None)
 
 
 def strict_boolean(shape: Any, solids: int) -> tuple[str, list[str]]:
