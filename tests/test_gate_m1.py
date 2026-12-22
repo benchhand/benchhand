@@ -48,9 +48,14 @@ def _gate_record() -> Path:
         pytest.fail(f"not run: {GATE_RECORD} names {folder}, which holds no {PROJECT_FILE}", pytrace=False)
     parts = sorted(path.parent.name for path in folder.glob("parts/*/part.toml"))
     if not 3 <= len(parts) <= 5:
-        pytest.fail(f"not run: gate-test holds 3 to 5 parts (design §14), {folder} holds {len(parts)}", pytrace=False)
+        pytest.fail(
+            f"not run: gate-test holds 3 to 5 parts (design §14), {folder} holds {len(parts)}", pytrace=False
+        )
     if any(part.startswith(SMOKE_PREFIX) for part in parts):
-        pytest.fail(f"not run: {folder} holds the lamp smoke fixture's parts, not the owner's gate-test", pytrace=False)
+        pytest.fail(
+            f"not run: {folder} holds the lamp smoke fixture's parts, not the owner's gate-test",
+            pytrace=False,
+        )
     return folder
 
 
