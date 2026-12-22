@@ -197,13 +197,18 @@ _OWN: Mapping[str, str] = {
     "project.not_found": "the folder holds no project: it has no benchhand.toml, or one with no [project] id; project.open with init creates one",
     "project.not_opened": "the folder's project isn't opened in this worktree yet",
     "project.old_layout": "the folder holds the prototype's layout, design/ or .benchhand/sealed/, which benchhand no longer opens, so nothing is written",
-    "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder, so a write that replaces it is pending",
+    "project.pending_recovery": "benchhand.toml is missing while this worktree's location ref names the folder: init is refused, and an open goes on only once a recovered write put the file back",
     "project.session_bound": "the session keeps its project, so another folder isn't opened in it",
     "project.worktree_id_invalid": "the worktree's id file holds no worktree id",
     # store: the version store's records and worktree state (design-v8.7 §§3, 9)
     "gc.root_unreadable": "a root of the store, the worktree list, a live worktree's id file or a ref, can't be read, so the sweep deleted nothing",
     "store.format_unknown": "a record declares a format version this benchhand doesn't read, so nothing was changed",
     "worktree.gone_cleared": "git no longer has a worktree, so benchhand cleared that worktree's state refs",
+    # write: one-path writes and their slots (design-v8.7 §5, One-path writes and Write plans)
+    "write.conflict": "a path a write replaces holds bytes other than the ones the caller read, so they stay in place and nothing moves",
+    "write.cross_device": "a path a write replaces is on another file system than .benchhand/, so it can't be moved aside and nothing moves",
+    "write.record_invalid": "benchhand's record of an interrupted write, a plan.json or a slot record, can't be read, so nothing was changed",
+    "write.recovered": "an editor wrote through a file it held open while benchhand replaced it, and those bytes are kept in a slot under .benchhand/recovered/",
     # codes of other families
     "evidence.version_unbuilt": "a version is not built, or its manifest can't be read",
     "freecad.absent": "no supported FreeCAD is found: no override, no managed install and none on PATH",

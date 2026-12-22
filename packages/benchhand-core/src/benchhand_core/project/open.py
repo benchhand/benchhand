@@ -32,7 +32,13 @@ opens of one folder that start before it has an id or a repository settle on one
 
 :func:`inspect_project` runs the same checks and writes nothing, for a reader such as ``flow.guide``.
 
-STUB(M2.2b): the ``benchhand.toml`` edits use ``write_new`` and ``write_atomic`` until M2.2b's one-path write."""
+**Recovery** (Open step 3; bead bhn-gp6tx.3). Under the store lock, after the ``project.moved`` check and before any
+other write, :func:`~benchhand_core.project.onepath.recover_one_path_writes` finishes or rolls back each one-path write
+that a kill left, and the open reports what it found as warnings. With ``benchhand.toml`` absent and the location ref
+naming the folder, that recovery runs under the lock of the project the ref names, which puts the original file
+back; the open then reads it again [C-14]. With no project id from either, only an open can have written a pending
+``plan.json``, so its recovery runs under the folder lock that every open of the folder holds. Every
+``benchhand.toml`` edit of an open is a one-path write."""
 
 from __future__ import annotations
 
@@ -47,10 +53,16 @@ from benchhand_contracts.models.common.finding_schema import Severity
 
 from benchhand_core.project import store as stores
 from benchhand_core.project.edit import set_key
+from benchhand_core.project.onepath import (
+    OnePathWrite,
+    pending_paths,
+    recover_one_path_writes,
+    sha256_of,
+    write_one_path,
+)
 from benchhand_core.project.read import read_text
 from benchhand_core.project.settings import CONFIG_FILE, load_project_settings
 from benchhand_core.project.store import Store
-from benchhand_core.storage.atomic import write_atomic, write_new
 from benchhand_core.storage.lock import (
     StorageBusyError,
     hold_existing_store_lock,
@@ -94,7 +106,9 @@ ROOT_PATH = "."
 class Opened:
     """An open project: its folder, resolved, its id, this worktree's id, and the folder's path relative to the
     worktree root as ``<W>/location`` records it. ``created_repo`` and ``initialised`` say what this open wrote
-    besides the worktree id and the location."""
+    besides the worktree id and the location. ``findings`` are the warnings of its recovery: ``write.conflict``
+    where an editor's bytes hold a path an interrupted write named, ``write.recovered`` for a slot an editor wrote
+    into."""
 
     folder: Path
     project_id: str
@@ -103,6 +117,7 @@ class Opened:
     stage: str | None = None
     created_repo: bool = False
     initialised: bool = False
+    findings: tuple[Finding, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -277,12 +292,49 @@ def _open_examined(folder: Path, *, init: bool, adopt_repository: bool) -> Opene
     examined = _examine(folder)
     if isinstance(examined, Refused):
         return examined
+    recovered = _recover_unnamed(examined, init=init)
+    if isinstance(recovered, Refused):
+        return recovered
+    examined, findings = recovered
     location = _checked(examined, init=init)
     if isinstance(location, Refused):
         return location
     if location is None and not adopt_repository and (asked := _enclosing(examined, init=init)) is not None:
         return asked
-    return _open(examined, init=init)
+    return _open(examined, init=init, findings=findings)
+
+
+def _recover_unnamed(examined: _Examined, *, init: bool) -> tuple[_Examined, tuple[Finding, ...]] | Refused:
+    """Open step 3's one-path recovery for a folder whose ``benchhand.toml`` names no project id, then the folder
+    read again. With the location ref naming the folder it runs under that project's lock, and puts back the
+    ``benchhand.toml`` a kill displaced [C-14]. With no ref, only an open, which holds the folder lock, can have
+    left a ``plan.json``, so the folder lock is enough. A folder with an id recovers under its lock in
+    :func:`_open`."""
+    if examined.project_id is not None:
+        return examined, ()
+    displaced = _displaced(examined, init=init)
+    if isinstance(displaced, Refused):
+        return displaced
+    if displaced is None:
+        if not pending_paths(examined.folder):
+            return examined, ()
+        recovered = recover_one_path_writes(examined.folder)
+    else:
+        store = examined.store
+        if store is None:  # a location ref needs a repository, so _displaced found none
+            return examined, ()
+        with hold_existing_store_lock(store.common_dir, displaced) as held:
+            if held is None:
+                return _pending_recovery(displaced)
+            recovered = recover_one_path_writes(examined.folder)
+    if isinstance(recovered, Finding):
+        return Refused(recovered)
+    again = _examine(examined.folder)
+    if isinstance(again, Refused):
+        return again
+    if displaced is not None and again.project_id != displaced:
+        return _pending_recovery(displaced)
+    return again, tuple(recovered)
 
 
 def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:
@@ -293,7 +345,7 @@ def _checked(examined: _Examined, *, init: bool) -> str | Refused | None:
         if isinstance(displaced, Refused):
             return displaced
         if displaced is not None:
-            return _pending_recovery(examined, displaced)
+            return _pending_recovery(displaced)
         return None if init else _not_found(examined.folder, settings_present=examined.settings_present)
     if examined.store is None:
         return None
@@ -353,21 +405,18 @@ def _recorded(store: Store, project_id: str) -> _Recorded | Refused:
     return _Recorded(worktree_id, location)
 
 
-def _pending_recovery(examined: _Examined, project_id: str) -> Refused:
-    """Take the lock of the project that the location ref names, as recovery does, only when its file exists, so
-    the refusal creates nothing. STUB(M2.2b): M2.2b's recovery puts ``benchhand.toml`` back under it, taking the
-    lock as every write does; until then the open stops here, having written nothing."""
-    assert examined.store is not None
-    with hold_existing_store_lock(examined.store.common_dir, project_id):
-        pass
+def _pending_recovery(project_id: str) -> Refused:
+    """``benchhand.toml`` is still missing after the recovery that ran under the lock of the project the location
+    ref names, or no write of this benchhand ever took that lock: nothing of this open puts the file back."""
     message = (
         f"benchhand.toml is missing while this worktree's record of project {project_id} names this folder, "
-        "so a write that replaces it is pending, and this benchhand can't recover it yet; put benchhand.toml back"
+        "and no interrupted write of benchhand's holds it; put benchhand.toml back, from .benchhand/recovered/ "
+        "when a write moved it there"
     )
     return Refused(_finding(PENDING_RECOVERY, message))
 
 
-def _open(examined: _Examined, *, init: bool) -> Opened | Refused:
+def _open(examined: _Examined, *, init: bool, findings: tuple[Finding, ...] = ()) -> Opened | Refused:
     store = examined.store
     created_repo = store is None
     if store is None:
@@ -383,6 +432,9 @@ def _open(examined: _Examined, *, init: bool) -> Opened | Refused:
             return Refused(recorded)
         if recorded is not None and recorded != examined.project_path:
             return _moved(store, recorded, examined.folder)
+        recovered = recover_one_path_writes(examined.folder)
+        if isinstance(recovered, Finding):
+            return Refused(recovered)
         edited = _write_settings(examined, project_id if examined.project_id is None else None, created_repo)
         if isinstance(edited, Finding):
             return Refused(edited)
@@ -396,6 +448,7 @@ def _open(examined: _Examined, *, init: bool) -> Opened | Refused:
         examined.stage,
         created_repo=created_repo,
         initialised=examined.project_id is None,
+        findings=(*findings, *recovered),
     )
 
 
@@ -421,17 +474,14 @@ def _write_settings(examined: _Examined, new_id: str | None, created_repo: bool)
     text = read_text(examined.folder, CONFIG_FILE) if examined.settings_present else ""
     if isinstance(text, Finding):
         return text
+    start = sha256_of(text.encode()) if examined.settings_present else None
     for keys, value in edits:
         edited = set_key(CONFIG_FILE, text, keys, value)
         if isinstance(edited, Finding):
             return edited
         text = edited
-    path = examined.folder / CONFIG_FILE
-    if examined.settings_present:
-        write_atomic(path, text.encode())
-    else:
-        write_new(path, text.encode())
-    return None
+    written = write_one_path(examined.folder, OnePathWrite(CONFIG_FILE, start, text.encode()))
+    return None if written.written else written.findings[0]
 
 
 def inspect_project(folder: Path) -> Opened | Refused:

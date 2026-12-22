@@ -1,0 +1,45 @@
+// SPDX-FileCopyrightText: 2026 Sjors Robroek
+//
+// SPDX-License-Identifier: MPL-2.0
+
+// A slot's check record, .benchhand/recovered/<plan-ulid>/<attempt-ulid>.check.json (design-v8.7 §5, Write plans
+// step 3; bead bhn-gp6tx.3) [FI-1, FI-2]. A write writes it once it has hashed the displaced file and, on a
+// mismatch, linked it back to its path.
+
+import "@typespec/json-schema";
+import "./one-path-plan.tsp";
+
+using TypeSpec.JsonSchema;
+
+@jsonSchema
+@baseUri("https://benchhand.dev/contracts/store/slot-check/")
+namespace Store.SlotCheck;
+
+/** Provisional: what the check of a displaced file found. sha256 is the hash of the file in the slot when it was checked; equals_start is whether it equals the start its slot record names; put_back is linked when the file was linked back to its path and the path and the slot name one file, path_taken when the path already held another file, and none when nothing was put back. A slot with a record but no check record is settled by the next replay before its path is classified [FI-2]. A reader goes by format first, and refuses any other with store.format_unknown [C-40]. The object is closed (design-v8.7 §5, Write plans) */
+@summary("SlotCheck")
+@id("https://benchhand.dev/contracts/store/slot-check.schema.json")
+@extension("x-version", "0.1.0")
+@extension("x-status", "provisional")
+model SlotCheck {
+  format: "benchhand.slot-check/1";
+  sha256: Store.OnePathPlan.FileSha256;
+  equals_start: boolean;
+  put_back: "linked" | "path_taken" | "none";
+}
+
+@@example(SlotCheck,
+  #{
+    format: "benchhand.slot-check/1",
+    sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    equals_start: true,
+    put_back: "none",
+  }
+);
+@@example(SlotCheck,
+  #{
+    format: "benchhand.slot-check/1",
+    sha256: "60303ae22b998861bce3b28f33eec1be758a213c86c93c076dbe9f558c11c752",
+    equals_start: false,
+    put_back: "linked",
+  }
+);
