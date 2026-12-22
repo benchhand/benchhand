@@ -49,7 +49,7 @@ permissions:
 #
 # The work is split so that no job runs much longer than ten minutes (bead bhn-ir5r): the tests are sharded across
 # the `test-shard` matrix, and `lint` (one step per check, in three parallel parts) runs beside them. A pull request gets an answer fast and
-# leaves the slower jobs to the queue (bead bhn-3ea2p): six shards without the `heavy` tests (eight when the pull request has the heavy tier), the fuzz corpus replay only, and
+# leaves the slower jobs to the queue (bead bhn-3ea2p): eight shards without the `heavy` tests, the fuzz corpus replay only, and
 # no `shards`, and `wheels` only when the pull request changes packaging files. The queue adds `shards` and `wheels`
 # before anything lands. In the queue, a shard stopped
 # by its runner or its time limit gets one retry on ubuntu-latest (`test-retry-plan`), and `check` judges the
@@ -143,8 +143,8 @@ jobs:
           set -euo pipefail
           # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
           # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
-          # (tests/heavy-tests.txt), in six shards: that is about 1,700 of the 9,900 recorded test-seconds, and
-          # a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
+          # (tests/heavy-tests.txt): that is about 5,800 of the 9,900 recorded test-seconds (tests/.test_durations), in
+          # the same eight shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
           # candidate run every test, the heavy ones included. The merge queue and the nightly run test everything on
           # purpose: two pull requests that are each green alone can break one another, and only a full run on the
           # combined tree sees it (#784 with #808, #794 with ADR-0028). No selection by changed package: after the
@@ -160,7 +160,6 @@ jobs:
             if grep -zEq "$PACKAGING" "$RUNNER_TEMP/changed.txt"; then wheels=true; fi
             echo "wheels on this pull request: $wheels ($(tr -cd '\0' < "$RUNNER_TEMP/changed.txt" | wc -c) changed files)"
             mode="pr"
-            if [ "$HEAVY" != true ]; then SPLITS=6; fi
           else
             full=true
             wheels=true
@@ -188,8 +187,7 @@ jobs:
   # the prototype checkout, Chrome and the coverage data steps below.
   # Each shard spends about 30 s on setup and 25 s on pytest's start-up, and the rest on its tests, so more shards
   # shorten the run until that fixed part dominates. Eight shards in a run, with the three `lint` parts, `shards`, `wheels`,
-  # `fuzz` and the control jobs, keep one run under the 20 concurrent jobs of the org (GitHub Free), so a queue
-  # group and a pull request can run together. The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
+  # `fuzz` and the control jobs, make a run of 14 to 16 jobs against the 20 concurrent jobs of the org (GitHub Free). The count is set once, in `changes`: the matrix below, the `shards` job and `check`'s coverage step all read it.
   # pytest-split deals the tests out by the
   # durations committed in tests/.test_durations (`just test-durations` refreshes them; a test missing from the file
   # counts as an average one, so a stale file costs balance, never coverage of a test). Each shard runs its tests in

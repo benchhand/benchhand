@@ -30,8 +30,8 @@ FULL_ONLY = {"shards", "wheels"}
 HEAVY_ONLY = {"provider-conformance"}
 EVENTS = ("pull_request", "merge_group", "schedule", "workflow_dispatch", "push")
 
-# The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs fit in it with room for
-# a pull request beside a merge group, so the test matrix stops here (bead grp-tmu.40.1).
+# The org runs 20 jobs at once (GitHub Free). A run's shards, three lint parts and other jobs make 14 to 16 jobs, so the
+# test matrix stops here (bead grp-tmu.40.1).
 MAX_SHARDS_PER_RUN = 8
 
 
@@ -214,7 +214,7 @@ def test_only_the_plans_true_turns_the_heavy_tier_on(tmp_path: Path, heavy: str)
     ("heavy", "event", "mode_and_splits", "recipes"),
     [
         ("true", "pull_request", ("pr", "8"), ["test-shard 3 8", "test-fuzz"]),
-        ("false", "pull_request", ("pr", "6"), ["test-shard-pr 3 6", "test-fuzz-replay"]),
+        ("false", "pull_request", ("pr", "8"), ["test-shard-pr 3 8", "test-fuzz-replay"]),
         ("false", "pull_request", ("full", "8"), ["test-shard-no-cov 3 8", "test-fuzz-replay"]),
         ("false", "merge_group", ("full", "8"), ["test-shard-no-cov 3 8", "test-fuzz-matrix"]),
     ],
@@ -250,8 +250,8 @@ def test_coverage_and_every_fuzz_example_run_on_heavy_runs_only(
 @pytest.mark.parametrize(
     ("event", "expected"),
     [
-        # A pull request runs the default tests without the heavy ones, in six shards.
-        ("pull_request", ("pr", "6")),
+        # A pull request runs the default tests without the heavy ones, in the same eight shards.
+        ("pull_request", ("pr", "8")),
         ("merge_group", ("full", "8")),
         ("schedule", ("full", "8")),
     ],
