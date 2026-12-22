@@ -479,3 +479,21 @@ def test_a_refused_open_of_a_folder_holding_the_user_state_folder_writes_nothing
 
     assert [finding["code"] for finding in result["findings"]][0] == "project.old_layout"
     assert snapshot(tmp_path) == before
+
+
+def test_a_refused_open_drops_its_audit_entry_when_the_audit_folder_leads_into_the_refused_folder(
+    chain_for: Callable[[ProjectSession], Chain], tmp_path: Path
+) -> None:
+    """The audit destination is the final <state>/logs/audit, resolved before any folder is made, pruned or
+    appended to: a link there that leads into the refused folder drops the entry with chain.audit.not_written."""
+    folder = _prototype(tmp_path / "work").resolve()
+    audit = Path(os.environ["XDG_STATE_HOME"]) / "benchhand" / "logs" / "audit"
+    audit.parent.mkdir(parents=True)
+    audit.symlink_to(folder, target_is_directory=True)
+    before = snapshot(folder)
+
+    result = _sent(_call(chain_for(ServerSession()), "project.open", {"folder": str(folder)}))
+
+    assert [finding["code"] for finding in result["findings"]] == ["project.old_layout", "chain.audit.not_written"]
+    assert snapshot(folder) == before
+
