@@ -25,7 +25,8 @@ from benchhand_core.cel.findings import (
     PRESENCE_HAS_ON_REQUIRED,
     PRESENCE_UNGUARDED,
 )
-from benchhand_core.cel.host import CelHost, CheckedProgram
+from benchhand_core.cel.host import CelHost, CheckedProgram, checked_payload
+from benchhand_core.cel.presence import Expr, checked_tree
 
 __all__ = [
     "CONDITION_SCOPE",
@@ -111,7 +112,11 @@ class HostFlowCel:
     optional fact that no `has()` guards gives its presence finding.
 
     It serves the one slot `flow_condition`. `eval` gives the value of a program, or None when the evaluation gave
-    no value (`cel.eval.unknown`), which a caller reads as unknown and never as true."""
+    no value (`cel.eval.unknown`), which a caller reads as unknown and never as true. It gives None too when the
+    condition reads a fact the activation leaves out, such as `build` before a build exists, whatever the value
+    CEL would give: `||` and `&&` absorb an unbound read, so `build.checks.size() > 0 || true` is true in CEL, and
+    design-v8.7 section 5 has such a condition unknown, never met. Only this adapter does that; the host keeps
+    CEL's own semantics for every other caller."""
 
     def __init__(self) -> None:
         self._host = CelHost({ScopeSlot.flow_condition: CONDITION_SCOPE})
@@ -130,9 +135,53 @@ class HostFlowCel:
     def eval(self, program: object, activation: Mapping[str, object]) -> object:
         if not isinstance(program, CheckedProgram):
             raise TypeError("eval takes a program that check gave")
-        return self._host.eval(self._host.program(CONDITION_SCOPE, program), activation).value
+        runnable = self._host.program(CONDITION_SCOPE, program)
+        prepared = self._host.prepare(runnable, activation)  # an invalid activation is refused, as before
+        if not variables_read(checked_tree(checked_payload(program))) <= activation.keys():
+            return None
+        return self._host.eval(runnable, prepared).value
 
     def constant(self, scope: ScopeSlot, program: object) -> object | None:
         if not isinstance(program, CheckedProgram):
             raise TypeError("constant takes a program that check gave")
         return self._host.constant(scope, program).value
+
+
+def variables_read(root: Expr) -> frozenset[str]:
+    """The names of the variables that the checked expression `root` reads anywhere, even in an operand that `||`,
+    `&&` or `?:` may skip. A comprehension's own variables aren't reads of the scope inside its body."""
+    found: set[str] = set()
+    pending: list[tuple[Expr, frozenset[str]]] = [(root, frozenset())]
+    while pending:
+        expr, local = pending.pop()
+        kind = expr.WhichOneof("expr_kind")
+        if kind == "ident_expr" and expr.ident_expr.name not in local:
+            found.add(expr.ident_expr.name)
+        pending.extend(_subexpressions(expr, kind, local))
+    return frozenset(found)
+
+
+def _subexpressions(expr: Expr, kind: str | None, local: frozenset[str]) -> list[tuple[Expr, frozenset[str]]]:
+    """Each direct subexpression of `expr`, with the comprehension variables bound where it sits."""
+    if kind == "select_expr":
+        return [(expr.select_expr.operand, local)]
+    if kind == "call_expr":
+        call = expr.call_expr
+        return [
+            (part, local) for part in ([call.target] if call.HasField("target") else []) + list(call.args)
+        ]
+    if kind == "list_expr":
+        return [(part, local) for part in expr.list_expr.elements]
+    if kind == "struct_expr":
+        return [
+            (part, local)
+            for entry in expr.struct_expr.entries
+            for part in ([entry.map_key] if entry.WhichOneof("key_kind") == "map_key" else []) + [entry.value]
+        ]
+    if kind == "comprehension_expr":
+        loop = expr.comprehension_expr
+        inner = local | ({loop.iter_var, loop.iter_var2, loop.accu_var} - {""})
+        return [(loop.iter_range, local), (loop.accu_init, local)] + [
+            (part, inner) for part in (loop.loop_condition, loop.loop_step, loop.result)
+        ]
+    return []

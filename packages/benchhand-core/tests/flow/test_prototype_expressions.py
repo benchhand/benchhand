@@ -15,7 +15,9 @@ from collections.abc import Mapping
 from typing import Any
 
 import pytest
-from benchhand_core.flow.cel import HostFlowCel
+from benchhand_contracts.models.cel.scope_schema import ScopeSlot
+from benchhand_core.cel.host import CelHost
+from benchhand_core.flow.cel import CONDITION_SCOPE, HostFlowCel
 from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.loader import load_flow, shipped_source
 
@@ -125,3 +127,42 @@ def test_a_condition_on_an_absent_fact_is_unknown_and_never_true(
 
 def test_a_condition_that_doesnt_read_the_absent_fact_still_holds(shipped: LoadedFlow) -> None:
     assert _holds(shipped, REQUIREMENT, _without(ACTIVATION, "version", "build")) is True
+
+
+def _custom(expression: str) -> object:
+    """The program of a project's own condition, checked on the flow's host."""
+    checked = HostFlowCel().check(ScopeSlot.flow_condition, expression)
+    assert not checked.issues, checked.issues
+    return checked.program
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "build.checks.size() > 0 || record.requirements.size() > 0",
+        "record.requirements.size() > 0 || build.checks.size() > 0",
+        "record.requirements.size() == 0 && build.checks.size() > 0",
+        "record.requirements.size() > 0 ? true : version.save_checks.size() > 0",
+    ],
+)
+def test_a_custom_condition_that_reads_an_absent_fact_is_unknown_even_where_cel_would_skip_the_read(
+    expression: str,
+) -> None:
+    program = _custom(expression)
+    assert HostFlowCel().eval(program, _without(ACTIVATION, "version", "build")) is None
+    assert HostFlowCel().eval(program, ACTIVATION) is not None
+
+
+def test_the_host_keeps_cels_own_semantics_for_the_same_condition() -> None:
+    host = CelHost({ScopeSlot.flow_condition: CONDITION_SCOPE})
+    checked = host.check(
+        ScopeSlot.flow_condition, "build.checks.size() > 0 || record.requirements.size() > 0"
+    )
+    assert checked.program is not None
+    program = host.program(CONDITION_SCOPE, checked.program)
+    assert host.eval(program, _without(ACTIVATION, "build")).value is True
+
+
+def test_a_comprehension_variable_named_like_an_absent_fact_is_no_read_of_it() -> None:
+    program = _custom('record.parts.exists(build, build == "LMP-0001")')
+    assert HostFlowCel().eval(program, _without(ACTIVATION, "build")) is True
