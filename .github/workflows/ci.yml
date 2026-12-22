@@ -143,7 +143,7 @@ jobs:
           set -euo pipefail
           # `wheels` runs outside pull requests, and on a pull request that changes the packaging files (#674).
           # Which tests run. A pull request without the heavy tier runs the default tests without the `heavy` ones
-          # (tests/heavy-tests.txt): that is about 5,800 of the 9,900 recorded test-seconds (tests/.test_durations), in
+          # (tests/heavy-tests.txt): that is about 1,300 of the 3,500 recorded test-seconds (tests/.test_durations), in
           # the same eight shards as every other run; a shard spends about 50 s on setup and collection. The heavy tier, the merge queue, the nightly run and a release
           # candidate run every test, the heavy ones included. The merge queue and the nightly run test everything on
           # purpose: two pull requests that are each green alone can break one another, and only a full run on the
