@@ -69,7 +69,22 @@ From the rc.5 wheels, the owner adds `benchhand mcp` to Claude Code and opens a 
 
 ## Claude Code transcript
 
-> **Placeholder.** The lead fills this in. Run Claude Code with `benchhand mcp` on a copy of `gate-test`, as the owner scenario says, and paste here the command, the Claude Code and benchhand versions, the prompt, the transcript and the exit status.
+The lead ran it on 2026-12-22 at 18:55Z, with Claude Code 2.1.353 against benchhand from this PR's wheels at a69d820a, installed into a clean venv. The gate-test copy sat outside any checkout. Because gate-test is private, its part details are left out here.
+
+- **The command:** `claude -p --mcp-config mcp.json --strict-mcp-config --allowedTools mcp__benchhand --output-format stream-json`. The `mcp.json` runs `<venv>/bin/benchhand mcp --project <copy of gate-test>`.
+- **The prompt:** "Open this benchhand project and tell me the next action benchhand names. Use only the benchhand tools. If it asks to initialise the project, do it, then tell me the next action after that."
+- **The session:** the server `benchhand` connected and offered 6 tools: flow.guide, project.open, env.doctor, record.read, result.retrieve and sdk.describe.
+- **The calls:**
+  1. `project.open` on the copy was `refused`, with `project.not_found`: "benchhand.toml has no [project] id, so this folder isn't a project yet". Its next action was `project.open` with `init: true`, which needs the user.
+  2. `project.open` with `init: true` was `ok`.
+  3. `flow.guide` was `ok`. Its next action: `env.doctor`, "check that the environment is ready before any build".
+- **The answer:** Claude reported `env.doctor` as the next action, and said the stage is `ground`. Exit status 0.
+- **What the run found, filed as bhn-sixqf for M2:**
+  - the ground-stage guide names `record.add_requirement`, `record.write_decision`, `flow.transition` and `record.edit`, none of which a v8 session offers;
+  - it still asks about a service class, which O28 dropped;
+  - its needs-user step says to quote the reply in a field that project.open lacks.
+
+An earlier run on a copy of `lamp-fdm` (at f93094e8) gave the same open, refusal and init flow. Its ambiguous `project.not_found` message, read as a missing file, is fixed here.
 
 ## What was left out and why
 
@@ -93,7 +108,7 @@ Each is a spec 014 bead, which M1 doesn't need for an agent to open one project:
 Results of 2026-12-22 on the M1.7 branch, with `BENCHHAND_RC_DIST` unset, so the tests built the wheels from the checkout:
 
 - `uv run --locked pytest -m rc5 -p no:cacheprovider`: 1 passed, exit 0. It now checks the v8 tool list generated from the installed registry, the `project.not_found` text of a `benchhand.toml` with no id, and that `record.write_decision` is an unknown tool that writes no `design/`.
-- `uv run --locked pytest -m m1_gate -p no:cacheprovider` with `BENCHHAND_GATE_TEST` unset: 1 failed, "not run". With it naming a copy of `lamp-fdm`, as a check of the test itself and not gate credit: 1 passed, and the named folder gained no `.git/` or `.benchhand/`. The run on `gate-test` is the lead's.
+- `uv run --locked pytest -m m1_gate -p no:cacheprovider` with `BENCHHAND_GATE_TEST` unset: 1 failed, "not run". With it naming a copy of `lamp-fdm`: 1 failed, "not run", because the gate requires 3 to 5 parts and refuses the lamp smoke fixture's LMP- parts. The run on `gate-test`, from installed wheels: 1 passed (the lead's run, 2026-12-22).
 - `packages/benchhand/tests/api/test_server_stdio.py`: it drives `serve()` over two pipes through `build_edge(server=True)`. A direct `record.write_decision` on an opened copy of `lamp-fdm` is `chain.dispatch.unknown_tool`, the tree is unchanged but the call logs, no `design/` appears, and a second server reopens the project with the same id. On the reviewed head that call returned `ok`.
 - `packages/benchhand-core/tests/record/test_record_read_tool.py`, `packages/benchhand-core/tests/project/test_open.py` and `tests/test_release_gate.py` pass, and their new cases fail on the reviewed head.
 - The suites under `packages/benchhand/tests` and `packages/benchhand-core/tests`, with the release-gate, behaviour-inventory, tool-contract and descriptor tests of `tests/`: exit 0.

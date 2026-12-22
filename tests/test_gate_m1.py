@@ -28,6 +28,8 @@ from _rc_wheels import UV, install_wheels
 
 GATE_RECORD = "BENCHHAND_GATE_TEST"
 PROJECT_FILE = "benchhand.toml"
+SMOKE_PREFIX = "LMP-"
+"""The part-number prefix of the committed lamp fixtures, M1.7's smoke test, which never earns the gate."""
 NOT_RUN = (
     f"not run: {GATE_RECORD} names no gate-test record; set it to the folder of the owner's gate-test project to run "
     "the M1 gate"
@@ -44,6 +46,11 @@ def _gate_record() -> Path:
     folder = Path(given).expanduser().resolve()
     if not (folder / PROJECT_FILE).is_file():
         pytest.fail(f"not run: {GATE_RECORD} names {folder}, which holds no {PROJECT_FILE}", pytrace=False)
+    parts = sorted(path.parent.name for path in folder.glob("parts/*/part.toml"))
+    if not 3 <= len(parts) <= 5:
+        pytest.fail(f"not run: gate-test holds 3 to 5 parts (design §14), {folder} holds {len(parts)}", pytrace=False)
+    if any(part.startswith(SMOKE_PREFIX) for part in parts):
+        pytest.fail(f"not run: {folder} holds the lamp smoke fixture's parts, not the owner's gate-test", pytrace=False)
     return folder
 
 
@@ -88,5 +95,5 @@ def test_the_installed_server_opens_and_reads_a_copy_of_the_gate_test_record(tmp
     assert parts, "the gate record holds no parts/*/part.toml"
     for path, envelope in read.items():
         assert envelope["status"] == "ok", (path, envelope["findings"])
-        assert envelope["payload"] == {"path": path, "text": (project / path).read_text(encoding="utf-8")}
+        assert envelope["payload"] == {"path": path, "text": (project / path).read_bytes().decode("utf-8")}
     assert doctor["status"] == "ok", doctor["findings"]
