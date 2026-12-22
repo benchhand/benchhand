@@ -10,16 +10,18 @@ Each expected pair gets exactly one result:
   ``not_applicable`` arrives, so a result for a check the build wasn't asked to run can't credit it. A ``fail`` still
   stands, because a known failure can't turn into a waivable unknown (C-09), and a pair the registry declares
   inapplicable is still ``not_applicable``;
-- none: ``unknown`` with ``check.not_run``, with ``check.not_built`` for a deferred check, or with
-  ``process.unsupported`` for a part whose process has no plugin. A pair the registry declares inapplicable is
+- the pair of a part whose process has no plugin: ``unknown`` with ``process.unsupported``, whether its list names
+  it or not. No plugin runs for it, so no result is eligible to credit it;
+- none: ``unknown`` with ``check.not_run``, or with ``check.not_built`` for a deferred check. A pair the registry
+  declares inapplicable is
   recorded ``not_applicable`` with its declared reason, with no run;
 - two or more: ``fail`` with ``check.duplicate``;
 - one ``not_applicable`` the registry didn't declare, or declared with another reason: ``unknown`` with
   ``check.not_applicable_undeclared``, so a plugin can't exempt itself;
 - any other single result stands.
 
-A result that names no expected pair, or another milestone than the pair's, is returned apart as ``unexpected``. It is never
-counted for a pair."""
+A result that names no expected pair, another milestone than the pair's, or the pair of a process with no plugin,
+is returned apart as ``unexpected``. It is never counted for a pair."""
 
 from __future__ import annotations
 
@@ -117,6 +119,9 @@ def aggregate(statuses: Iterable[CheckResultStatus]) -> Aggregate:
 
 
 def _absent(pair: ExpectedPair) -> CheckResult:
+    if pair.gap == "unsupported":
+        message = f"process {pair.check} has no plugin, so none of its checks assessed {pair.subject}"
+        return result(pair, CheckResultStatus.unknown, PROCESS_UNSUPPORTED, message)
     if pair.inapplicable is not None:
         message = f"{pair.check} doesn't apply to {pair.subject}: {pair.inapplicable}"
         return _record(pair, CheckResultStatus.not_applicable, pair.inapplicable, message)
@@ -126,9 +131,6 @@ def _absent(pair: ExpectedPair) -> CheckResult:
     if pair.gap == "not_built":
         message = f"{pair.check} isn't built yet, so nothing assessed it on {pair.subject}"
         return result(pair, CheckResultStatus.unknown, CHECK_NOT_BUILT, message)
-    if pair.gap == "unsupported":
-        message = f"process {pair.check} has no plugin, so none of its checks assessed {pair.subject}"
-        return result(pair, CheckResultStatus.unknown, PROCESS_UNSUPPORTED, message)
     message = f"{pair.check} gave no result for {pair.subject}"
     return result(pair, CheckResultStatus.unknown, CHECK_NOT_RUN, message)
 
@@ -155,7 +157,8 @@ def _settle(pair: ExpectedPair, found: list[CheckResult]) -> CheckResult:
 
 def match(expected: ExpectedSet, results: Iterable[CheckResult]) -> Matched:
     """``results`` matched against ``expected``: exactly one result for each pair."""
-    milestones = {pair.key: pair.milestone for pair in expected.pairs}
+    # The pair of a process with no plugin takes no result: nothing ran for it.
+    milestones = {pair.key: pair.milestone for pair in expected.pairs if pair.gap != "unsupported"}
     by_pair: defaultdict[tuple[str, str], list[CheckResult]] = defaultdict(list)
     unexpected: list[CheckResult] = []
     for each in results:

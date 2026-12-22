@@ -90,6 +90,20 @@ def test_a_part_whose_process_has_no_plugin_is_unknown_with_process_unsupported(
     assert settled(ExpectedPair("fdm", "LMP-0001", gap="unsupported")) == ("unknown", "process.unsupported")
 
 
+@pytest.mark.parametrize("excluded", [False, True], ids=["listed", "left out"])
+@pytest.mark.parametrize("status", [CheckResultStatus.pass_, CheckResultStatus.fail])
+def test_the_pair_of_a_process_with_no_plugin_takes_no_result_and_stays_process_unsupported(
+    excluded: bool, status: CheckResultStatus
+) -> None:
+    unsupported = ExpectedPair("cnc", "LMP-0003", gap="unsupported", excluded=excluded)
+    found = given(status, pair=unsupported)
+    matched = match(ExpectedSet((unsupported,)), [found])
+    assert [(each.status.value, each.reason) for each in matched.results] == [
+        ("unknown", "process.unsupported")
+    ]
+    assert matched.unexpected == (found,)
+
+
 def test_a_duplicate_is_fail_with_check_duplicate_even_when_both_pass() -> None:
     assert settled(PAIR, given(CheckResultStatus.pass_), given(CheckResultStatus.pass_)) == (
         "fail",

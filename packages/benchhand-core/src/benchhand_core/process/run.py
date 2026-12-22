@@ -5,11 +5,19 @@
 """The core's run of the process plugins over a build's made parts (design-v8.7 §6 Boundary, §2 Required outputs).
 
 Before dispatch, :func:`planned_outputs` plans the core's roles and each served part's ``required_outputs``, with no
-measurement. :func:`run_processes` then, for each made part whose process has a plugin, runs the operations the
-plugin asks for, asks it for its check results, its outputs and its BOM columns, and writes the bytes of each output
-whose role the plugin planned for that part into the build tree. An output for any other role, or a second one for a
-role, is never written: it is returned as ``unplanned``, which ``outputs_present`` fails with ``output.unplanned``.
-A planned role the plugin returns nothing for holds no bytes, so ``outputs_present`` fails it with ``output.missing``.
+measurement, and refuses a role planned twice, a plugin's claim on a core role among them. A :class:`DispatchPlan`
+holds that plan with the build's expected set, and is the run's sole authority: :func:`run_processes` never asks a
+plugin for its roles again.
+For each made part whose process has a plugin, it runs the operations the plugin asks for, asks it for its check
+results, its outputs and its BOM columns, and writes the bytes of each output whose role the plan gives that plugin
+for that part into the build tree. An output for any other role, or a second one for a role, is never written: it
+is returned as ``unplanned``, which ``outputs_present`` fails with ``output.unplanned``. A planned role the plugin
+returns nothing for holds no bytes, so ``outputs_present`` fails it with ``output.missing``.
+
+A plugin's result counts only for an expected pair that plugin owns: the part it was run for and a check of its
+family that the expected set holds for that part, of the pair's milestone. Any other result, such as one for a core
+check like ``readback`` or for the pair of a process with no plugin, is dropped with ``process.result_unexpected``,
+so it can't credit a check the plugin didn't run.
 
 The run records each plugin's ``id`` and ``version`` as the receipt's ``recipe.runtime.processes``. How the core
 runs a request, and the machine and materials it resolved from the version's snapshot, are the build's to give, in
@@ -21,18 +29,30 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from benchhand_contracts.models.process.check_result_schema import CheckResult
+from benchhand_contracts.models.process.check_result_schema import CheckResult, CheckResultMilestone
 from pydantic import BaseModel
 
-from benchhand_core.checks.expected import Parts
+from benchhand_core.checks.expected import ExpectedSet, Parts
 from benchhand_core.checks.outputs import PlannedOutput, core_outputs
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements, ProcessPlugin
 from benchhand_core.process.registry import ProcessRegistry
+from benchhand_core.record.finding import Finding, Severity
 
-__all__ = ["BuildContext", "ProcessRun", "planned_outputs", "plugin_outputs", "run_processes"]
+__all__ = [
+    "PROCESS_RESULT_UNEXPECTED",
+    "BuildContext",
+    "DispatchPlan",
+    "ProcessRun",
+    "planned_outputs",
+    "plugin_outputs",
+    "run_processes",
+]
+
+PROCESS_RESULT_UNEXPECTED = "process.result_unexpected"
 
 Measure = Callable[[Part, Sequence[MeasureRequest]], PartMeasurements]
 Produce = Callable[[Part, OutputRequest], bytes]
@@ -53,9 +73,9 @@ class BuildContext:
 
 @dataclass(frozen=True)
 class ProcessRun:
-    """What the plugins gave: their check ``results``, the planned ``outputs`` written, the ``unplanned`` ones not
-    written, each part's ``bom`` columns by part number, each plugin's report section by id, and the receipt's
-    ``processes``."""
+    """What the plugins gave: their check ``results`` the run kept, the planned ``outputs`` written, the
+    ``unplanned`` ones not written, each part's ``bom`` columns by part number, each plugin's report section by id,
+    the receipt's ``processes``, and a ``process.result_unexpected`` finding for each result dropped."""
 
     results: tuple[CheckResult, ...]
     outputs: tuple[PlannedOutput, ...]
@@ -63,6 +83,7 @@ class ProcessRun:
     bom: Mapping[str, Mapping[str, str | float]]
     reports: Mapping[str, Mapping[str, Any]]
     processes: Mapping[str, str]
+    findings: tuple[Finding, ...] = ()
 
 
 def _role(plugin: ProcessPlugin, role: str) -> str:
@@ -111,31 +132,96 @@ def _required(plugin: ProcessPlugin, part: Part) -> list[str]:
 def plugin_outputs(registry: ProcessRegistry, parts: Parts) -> tuple[PlannedOutput, ...]:
     """The roles each served part's plugin plans for it, by part number."""
     return tuple(
-        PlannedOutput(role, part.pn)
+        PlannedOutput(role, part.pn, process=plugin.id)
         for plugin, part in registry.served(parts)
         for role in _required(plugin, part)
     )
 
 
-def planned_outputs(registry: ProcessRegistry, parts: Parts) -> tuple[PlannedOutput, ...]:
-    """Every output the build plans before dispatch: the core's, then the plugins'. A role planned twice is refused,
-    so one file can't stand for two outputs."""
-    plan = (*core_outputs(parts), *plugin_outputs(registry, parts))
+def _refuse_twice(plan: Sequence[PlannedOutput]) -> None:
+    """Refuses a plan with a role planned twice, so one file can't stand for two outputs; a plugin's claim on a role
+    the core plans is named as one."""
+    core = {output.role for output in plan if output.process is None}
+    claimed = sorted(
+        {f"{each.process} planned {each.role}" for each in plan if each.process and each.role in core}
+    )
+    if claimed:
+        raise ValueError(f"process plugins claim core outputs: {', '.join(claimed)}")
     roles = [output.role for output in plan]
     twice = sorted({role for role in roles if roles.count(role) > 1})
     if twice:
         raise ValueError(f"outputs planned twice: {', '.join(twice)}")
+
+
+def planned_outputs(registry: ProcessRegistry, parts: Parts) -> tuple[PlannedOutput, ...]:
+    """Every output the build plans before dispatch: the core's, then the plugins'. A role planned twice is refused,
+    a plugin's claim on a core role among them."""
+    plan = (*core_outputs(parts), *plugin_outputs(registry, parts))
+    _refuse_twice(plan)
     return plan
 
 
+@dataclass(frozen=True)
+class DispatchPlan:
+    """The build's plan before dispatch, the run's sole authority: its ``expected`` set, whose pairs are the only
+    ones a plugin's results count for, and its planned ``outputs`` from :func:`planned_outputs`, whose roles are the
+    only ones written. A plan with a role planned twice is refused."""
+
+    expected: ExpectedSet
+    outputs: tuple[PlannedOutput, ...]
+
+    def __post_init__(self) -> None:
+        _refuse_twice(self.outputs)
+
+    @cached_property
+    def _pairs(self) -> frozenset[tuple[str, str, CheckResultMilestone]]:
+        # The pair of a process with no plugin is no plugin's, so nothing may give a result for it.
+        return frozenset(
+            (pair.check, pair.subject, pair.milestone) for pair in self.expected.pairs if pair.gap is None
+        )
+
+    def owns(self, plugin: ProcessPlugin, part: Part, found: CheckResult) -> bool:
+        """Whether ``found`` is for an expected pair of ``plugin``'s run for ``part``: the part, a check of the
+        plugin's family, and the pair's milestone."""
+        family = found.check.startswith(f"{plugin.id}.")
+        key = (found.check, found.subject, found.milestone)
+        return family and found.subject == part.pn and key in self._pairs
+
+    def roles_of(self, plugin: ProcessPlugin, part: Part) -> set[str]:
+        """The roles the plan gives ``plugin`` for ``part``."""
+        return {
+            output.role
+            for output in self.outputs
+            if output.process == plugin.id and output.subject == part.pn
+        }
+
+
 @dataclass
-class _Collected:
+class _Run:
+    context: BuildContext
+    root: Path
+    plan: DispatchPlan
     results: list[CheckResult] = field(default_factory=list)
     outputs: list[PlannedOutput] = field(default_factory=list)
     unplanned: list[PlannedOutput] = field(default_factory=list)
+    findings: list[Finding] = field(default_factory=list)
     bom: dict[str, Mapping[str, str | float]] = field(default_factory=dict)
     parts: defaultdict[str, list[Part]] = field(default_factory=lambda: defaultdict(list))
     checked: defaultdict[str, list[CheckResult]] = field(default_factory=lambda: defaultdict(list))
+
+
+def _unexpected(plugin: ProcessPlugin, part: Part, found: CheckResult) -> Finding:
+    message = (
+        f"process plugin {plugin.id} gave a {found.milestone.value} result for {found.check} on {found.subject} "
+        f"when run for {part.pn}, which isn't an expected pair of its own, so it is dropped"
+    )
+    fields = {
+        "code": PROCESS_RESULT_UNEXPECTED,
+        "severity": Severity.error,
+        "subject": part.pn,
+        "message": message,
+    }
+    return Finding.model_validate(fields)
 
 
 def _write(root: Path, role: str, data: bytes) -> None:
@@ -144,31 +230,43 @@ def _write(root: Path, role: str, data: bytes) -> None:
     target.write_bytes(data)
 
 
-def _run_part(plugin: ProcessPlugin, part: Part, context: BuildContext, root: Path, into: _Collected) -> None:
-    pending = set(_required(plugin, part))
+def _keep(plugin: ProcessPlugin, part: Part, checked: Sequence[CheckResult], into: _Run) -> None:
+    for found in checked:
+        if not into.plan.owns(plugin, part, found):
+            into.findings.append(_unexpected(plugin, part, found))
+            continue
+        into.results.append(found)
+        into.checked[plugin.id].append(found)
+
+
+def _run_part(plugin: ProcessPlugin, part: Part, into: _Run) -> None:
+    context = into.context
+    pending = into.plan.roles_of(plugin, part)
     measured = context.measure(part, plugin.measurements(part, _hints(plugin, part)))
     material = _material(plugin, part, context)
     machine = _typed(plugin, "machine", context.machines.get(plugin.id), plugin.machine_model)
-    checked = list(plugin.check(part, material, machine, measured))
-    into.results.extend(checked)
-    into.checked[plugin.id].extend(checked)
+    _keep(plugin, part, plugin.check(part, material, machine, measured), into)
     for request in plugin.outputs(part, material, machine, measured):
-        output = PlannedOutput(request.role, part.pn)
+        output = PlannedOutput(request.role, part.pn, process=plugin.id)
         if request.role not in pending:
             into.unplanned.append(output)
             continue
         pending.discard(request.role)
-        _write(root, request.role, context.produce(part, request))
+        _write(into.root, request.role, context.produce(part, request))
         into.outputs.append(output)
     into.bom[part.pn] = dict(plugin.bom_columns(part, material, machine, measured))
     into.parts[plugin.id].append(part)
 
 
-def run_processes(registry: ProcessRegistry, parts: Parts, context: BuildContext, root: Path) -> ProcessRun:
-    """Each served made part of ``parts`` through its plugin, with the planned outputs written under ``root``."""
-    into = _Collected()
+def run_processes(
+    registry: ProcessRegistry, parts: Parts, context: BuildContext, root: Path, plan: DispatchPlan
+) -> ProcessRun:
+    """Each served made part of ``parts`` through its plugin, with the outputs ``plan`` gives it written under
+    ``root``: a result outside the plugin's own expected pairs is dropped, and an output outside its planned roles
+    isn't written."""
+    into = _Run(context, root, plan)
     for plugin, part in registry.served(parts):
-        _run_part(plugin, part, context, root, into)
+        _run_part(plugin, part, into)
     reports = {
         key: dict(registry.plugins[key].report_section(served, context.machines.get(key), into.checked[key]))
         for key, served in into.parts.items()
@@ -180,4 +278,5 @@ def run_processes(registry: ProcessRegistry, parts: Parts, context: BuildContext
         into.bom,
         reports,
         registry.versions(parts),
+        tuple(into.findings),
     )

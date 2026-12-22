@@ -56,11 +56,13 @@ _SHARED_ROLES = {"fdm": "print/hints.json"}
 @dataclass(frozen=True)
 class PlannedOutput:
     """One file the build must produce: ``role``, its path in the build tree, and the ``subject`` it belongs to. A
-    role the build holds for several parts names them in ``rows``, one row each."""
+    role the build holds for several parts names them in ``rows``, one row each. ``process`` is the id of the plugin
+    that planned the role, None for the core's own: only that plugin's outputs are written there."""
 
     role: str
     subject: str
     rows: tuple[str, ...] = ()
+    process: str | None = None
 
 
 def core_outputs(parts: Parts) -> tuple[PlannedOutput, ...]:

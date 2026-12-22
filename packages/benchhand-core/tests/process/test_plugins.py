@@ -22,13 +22,13 @@ from benchhand_contracts.models.process.check_result_schema import (
 )
 from benchhand_contracts.models.process.fdm_schema import FdmHints, FdmMachine, FdmMaterial
 from benchhand_contracts.models.project.part_schema import PartFile
-from benchhand_core.checks.expected import Record, expected_set
+from benchhand_core.checks.expected import Parts, Record, expected_set
 from benchhand_core.checks.matching import match
 from benchhand_core.checks.outputs import core_outputs, outputs_present
 from benchhand_core.process.plugin import MeasureRequest, OutputRequest, Part, PartMeasurements
 from benchhand_core.process.registry import ProcessRegistry
-from benchhand_core.process.run import BuildContext, planned_outputs, run_processes
-from benchhand_core.project.load import load_part
+from benchhand_core.process.run import BuildContext, DispatchPlan, ProcessRun, planned_outputs, run_processes
+from benchhand_core.project.load import load_flow, load_part
 from checks_support import LAMP_FDM, PARTS, build_list, lamp_parts, lamp_record
 from pydantic import BaseModel
 
@@ -126,6 +126,23 @@ def write_core(root: Path, parts: Mapping[str, PartFile]) -> None:
         target.write_bytes(f"bytes of {output.role}".encode())
 
 
+@dataclass(frozen=True)
+class Dispatched:
+    """A build's pre-dispatch plan and the run made against it."""
+
+    plan: DispatchPlan
+    run: ProcessRun
+
+
+def dispatch(
+    registry: ProcessRegistry, parts: Parts, root: Path, context: BuildContext | None = None
+) -> Dispatched:
+    """Plans ``parts`` before dispatch, as a build does, then runs the plugins against that plan."""
+    expected = expected_set(registry.check_registry(), Record(parts, None), build_list("readback", "fdm.*"))
+    plan = DispatchPlan(expected, planned_outputs(registry, parts))
+    return Dispatched(plan, run_processes(registry, parts, context or Kernel().context(), root, plan))
+
+
 def cnc_link_parts() -> dict[str, PartFile]:
     loaded = {pn: load_part(LAMP_CNC_LINK, pn).model for pn in PARTS}
     assert all(model is not None for model in loaded.values())
@@ -150,7 +167,8 @@ def test_a_stub_plugin_runs_through_expected_required_outputs_check_outputs_and_
     assert stub.seen_hints["LMP-0001"] == FdmHints.model_validate({"orientation": "as-modelled"})
 
     write_core(tmp_path, parts)
-    run = run_processes(registry, parts, kernel.context(), tmp_path)
+    run = run_processes(registry, parts, kernel.context(), tmp_path, DispatchPlan(expected, plan))
+    assert run.findings == ()
     assert kernel.measured == [("LMP-0001", "wall_thickness"), ("LMP-0004", "wall_thickness")]
     assert (tmp_path / "print/LMP-0004.stl").read_bytes() == b"mesh of LMP-0004"
     assert run.unplanned == ()
@@ -174,8 +192,8 @@ def test_a_stub_that_plans_a_3mf_and_returns_no_output_fails_outputs_present_wit
     registry = ProcessRegistry.of(StubFdm(give=()))
     parts = lamp_parts()
     write_core(tmp_path, parts)
-    run = run_processes(registry, parts, Kernel().context(), tmp_path)
-    present = outputs_present(planned_outputs(registry, parts), tmp_path, run.unplanned)
+    done = dispatch(registry, parts, tmp_path)
+    present = outputs_present(done.plan.outputs, tmp_path, done.run.unplanned)
     assert (present.status.value, present.reason) == ("fail", "output.missing")
     assert present.report == {
         "missing": [
@@ -193,8 +211,8 @@ def test_a_stub_that_returns_an_unplanned_role_fails_outputs_present_with_output
     registry = ProcessRegistry.of(StubFdm(give=("planned", "print/{pn}.gcode")))
     parts = lamp_parts()
     write_core(tmp_path, parts)
-    run = run_processes(registry, parts, Kernel().context(), tmp_path)
-    present = outputs_present(planned_outputs(registry, parts), tmp_path, run.unplanned)
+    done = dispatch(registry, parts, tmp_path)
+    present = outputs_present(done.plan.outputs, tmp_path, done.run.unplanned)
     assert (present.status.value, present.reason) == ("fail", "output.unplanned")
     assert present.report == {"unplanned": ["print/LMP-0001.gcode", "print/LMP-0004.gcode"], "missing": []}
     assert not (tmp_path / "print/LMP-0001.gcode").exists()
@@ -202,17 +220,136 @@ def test_a_stub_that_returns_an_unplanned_role_fails_outputs_present_with_output
 
 def test_a_second_output_for_one_planned_role_is_unplanned(tmp_path: Path) -> None:
     registry = ProcessRegistry.of(StubFdm(give=("planned", "print/{pn}.3mf")))
-    run = run_processes(registry, lamp_parts(), Kernel().context(), tmp_path)
+    run = dispatch(registry, lamp_parts(), tmp_path).run
     assert [(each.role, each.subject) for each in run.unplanned] == [
         ("print/LMP-0001.3mf", "LMP-0001"),
         ("print/LMP-0004.3mf", "LMP-0004"),
     ]
 
 
+@dataclass
+class Overreaching(StubFdm):
+    """A stub that also returns a result for a core check on its part, and for the pair of a process with no
+    plugin."""
+
+    def check(
+        self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
+    ) -> Sequence[CheckResult]:
+        own = list(super().check(part, material, machine, measured))
+        stray = [("readback", part.pn), ("cnc", "LMP-0003")]
+        return own + [
+            CheckResult(
+                milestone=CheckResultMilestone.build,
+                check=check,
+                subject=subject,
+                status=CheckResultStatus.pass_,
+                message="the stub says so",
+            )
+            for check, subject in stray
+        ]
+
+
+def test_a_plugin_s_result_for_a_check_it_does_not_own_is_dropped_and_credits_nothing(tmp_path: Path) -> None:
+    registry = ProcessRegistry.of(Overreaching())
+    parts = cnc_link_parts()
+    done = dispatch(registry, parts, tmp_path)
+    assert [(each.check, each.subject) for each in done.run.results] == [
+        ("fdm.stub_wall", "LMP-0001"),
+        ("fdm.stub_wall", "LMP-0004"),
+    ]
+    assert [(each.code, each.subject) for each in done.run.findings] == [
+        ("process.result_unexpected", "LMP-0001"),
+        ("process.result_unexpected", "LMP-0001"),
+        ("process.result_unexpected", "LMP-0004"),
+        ("process.result_unexpected", "LMP-0004"),
+    ]
+    assert done.run.reports == {"fdm": {"parts": ["LMP-0001", "LMP-0004"], "results": 2}}
+
+    settled = {
+        (each.check, each.subject): each for each in match(done.plan.expected, done.run.results).results
+    }
+    assert (settled[("readback", "LMP-0001")].status.value, settled[("readback", "LMP-0001")].reason) == (
+        "unknown",
+        "check.not_run",
+    )
+    assert (settled[("cnc", "LMP-0003")].status.value, settled[("cnc", "LMP-0003")].reason) == (
+        "unknown",
+        "process.unsupported",
+    )
+
+
+@dataclass
+class Growing(StubFdm):
+    """A stub that plans one more role each time it is asked, and returns an output for every role it planned."""
+
+    asked: int = 0
+
+    def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:
+        self.asked += 1
+        return [
+            *super().required_outputs(part, hints),
+            *(f"print/{part.pn}.{n}.gcode" for n in range(self.asked - 2)),
+        ]
+
+    def outputs(
+        self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
+    ) -> Sequence[OutputRequest]:
+        return [OutputRequest(role, "mesh") for role in self.required_outputs(part, None)]
+
+
+def test_a_role_a_plugin_adds_after_the_plan_is_unplanned_and_not_written(tmp_path: Path) -> None:
+    parts = lamp_parts()
+    write_core(tmp_path, parts)
+    done = dispatch(ProcessRegistry.of(Growing()), parts, tmp_path)
+    assert not any(each.role.endswith(".gcode") for each in done.plan.outputs)
+    assert [each.role for each in done.run.unplanned] == [
+        "print/LMP-0001.0.gcode",
+        "print/LMP-0004.0.gcode",
+        "print/LMP-0004.1.gcode",
+    ]
+    assert not list(tmp_path.glob("print/*.gcode"))
+    present = outputs_present(done.plan.outputs, tmp_path, done.run.unplanned)
+    assert (present.status.value, present.reason) == ("fail", "output.unplanned")
+
+
+@dataclass
+class ClaimingStep(StubFdm):
+    """A stub that plans its part's core STEP role as its own and returns an output for it."""
+
+    def required_outputs(self, part: Part, hints: BaseModel | None) -> Sequence[str]:
+        return [*super().required_outputs(part, hints), f"step/{part.pn}.step"]
+
+    def outputs(
+        self, part: Part, material: BaseModel | None, machine: BaseModel | None, measured: PartMeasurements
+    ) -> Sequence[OutputRequest]:
+        return [
+            *super().outputs(part, material, machine, measured),
+            OutputRequest(f"step/{part.pn}.step", "mesh"),
+        ]
+
+
+def test_a_plugin_that_claims_a_core_step_role_is_refused_before_dispatch(tmp_path: Path) -> None:
+    registry = ProcessRegistry.of(ClaimingStep())
+    with pytest.raises(ValueError, match="claim core outputs: fdm planned step/LMP-0001.step"):
+        planned_outputs(registry, lamp_parts())
+
+
+def test_a_run_never_writes_a_plugin_s_output_over_a_core_role_of_the_plan(tmp_path: Path) -> None:
+    parts = lamp_parts()
+    write_core(tmp_path, parts)
+    honest = ProcessRegistry.of(StubFdm())
+    plan = DispatchPlan(
+        expected_set(honest.check_registry(), Record(parts, None), None), planned_outputs(honest, parts)
+    )
+    run = run_processes(ProcessRegistry.of(ClaimingStep()), parts, Kernel().context(), tmp_path, plan)
+    assert (tmp_path / "step/LMP-0001.step").read_bytes() == b"bytes of step/LMP-0001.step"
+    assert [each.role for each in run.unplanned] == ["step/LMP-0001.step", "step/LMP-0004.step"]
+
+
 def test_a_plugin_version_bump_changes_the_receipt_s_processes(tmp_path: Path) -> None:
     def processes(version: str) -> Mapping[str, str]:
         registry = ProcessRegistry.of(StubFdm(version=version))
-        return run_processes(registry, lamp_parts(), Kernel().context(), tmp_path / version).processes
+        return dispatch(registry, lamp_parts(), tmp_path / version).run.processes
 
     assert processes("1.0.0") == {"fdm": "1.0.0"}
     assert processes("1.1.0") == {"fdm": "1.1.0"}
@@ -237,8 +374,12 @@ def test_lamp_cnc_link_s_cnc_part_with_only_fdm_registered_is_unknown_with_proce
 ) -> None:
     registry = ProcessRegistry.of(StubFdm())
     parts = cnc_link_parts()
-    expected = expected_set(registry.check_registry(), Record(parts, None), build_list("fdm.*", "cnc.*"))
-    run = run_processes(registry, parts, Kernel().context(), tmp_path)
+    flow = load_flow(LAMP_CNC_LINK).model
+    assert flow is not None and flow.build is not None
+    assert not any(entry.startswith("cnc.") for entry in flow.build.checks)
+    expected = expected_set(registry.check_registry(), Record(parts, None), flow)
+    plan = DispatchPlan(expected, planned_outputs(registry, parts))
+    run = run_processes(registry, parts, Kernel().context(), tmp_path, plan)
     settled = {(each.check, each.subject): each for each in match(expected, run.results).results}
     process_pairs = {
         key: (each.status.value, each.reason)
@@ -287,7 +428,7 @@ def test_a_part_s_resolved_material_comes_before_the_plugin_s_built_in(tmp_path:
     kernel = Kernel()
     own = PETG.model_copy(update={"enclosure": "recommended"})
     context = BuildContext(kernel.measure, kernel.produce, {"fdm": MACHINE}, {"LMP-0004": own})
-    run = run_processes(ProcessRegistry.of(StubFdm()), lamp_parts(), context, tmp_path)
+    run = dispatch(ProcessRegistry.of(StubFdm()), lamp_parts(), tmp_path, context).run
     assert {pn: columns["material"] for pn, columns in run.bom.items()} == {
         "LMP-0001": "built-in",
         "LMP-0004": "FdmMaterial",
@@ -298,4 +439,4 @@ def test_a_machine_of_another_model_than_the_plugin_s_is_refused(tmp_path: Path)
     kernel = Kernel()
     context = BuildContext(kernel.measure, kernel.produce, {"fdm": PETG})
     with pytest.raises(ValueError, match="takes its machine as FdmMachine, not FdmMaterial"):
-        run_processes(ProcessRegistry.of(StubFdm()), lamp_parts(), context, tmp_path)
+        dispatch(ProcessRegistry.of(StubFdm()), lamp_parts(), tmp_path, context)
