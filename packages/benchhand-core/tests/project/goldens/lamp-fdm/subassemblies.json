@@ -1,0 +1,8 @@
+{
+  "arm_sub": {
+    "title": "Arm subassembly (lower link, upper link, and head, with pins, bushing, insert, and rings)"
+  },
+  "base_sub": {
+    "title": "Base subassembly (base plate and pivot boss, its bushing)"
+  }
+}

@@ -1,0 +1,59 @@
+{
+  "LMP-0001": {
+    "finish": "Deburr; no sharp edges",
+    "mass_target_g": 313,
+    "material": "petg",
+    "model": "model.py",
+    "process": "fdm",
+    "supply": "make",
+    "title": "Base plate and pivot boss"
+  },
+  "LMP-0003": {
+    "finish": "As machined; deburred",
+    "mass_target_g": 138,
+    "material": "aluminium",
+    "model": "model.py",
+    "supply": "existing",
+    "title": "Upper link"
+  },
+  "LMP-0004": {
+    "finish": "Deburr; no sharp edges",
+    "mass_target_g": 62,
+    "material": "petg",
+    "model": "model.py",
+    "process": "fdm",
+    "supply": "make",
+    "title": "Lamp head housing"
+  },
+  "LMP-0008": {
+    "designation": "Compression limiter CL8000, M4 x 8, brass (E), plain (K)",
+    "finish": "Plain",
+    "manufacturer": "SPIROL International Corporation",
+    "mass_target_g": 2,
+    "material": "brass-c36000",
+    "model": "model.py",
+    "mpn": "CMPL 4 X 8 EK CL8000",
+    "supply": "buy",
+    "title": "Bushing SPIROL CMPL 4 X 8 EK CL8000"
+  },
+  "LMP-0009": {
+    "designation": "Headed compression limiter CL8100, M4 x 6, brass (E), plain (K)",
+    "finish": "Plain",
+    "manufacturer": "SPIROL International Corporation",
+    "mass_target_g": 1.9,
+    "material": "brass-c36000",
+    "model": "model.py",
+    "mpn": "CMPL 4 X 6 EK CL8100",
+    "supply": "buy",
+    "title": "Bushing SPIROL CMPL 4 X 6 EK CL8100"
+  },
+  "LMP-0010": {
+    "designation": "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)",
+    "finish": "Cleaned",
+    "mass_target_g": 6.7,
+    "material": "brass",
+    "model": "model.py",
+    "supply": "buy",
+    "title": "Heat-set insert M10x1 x 12.7 OD 12.6"
+  }
+}

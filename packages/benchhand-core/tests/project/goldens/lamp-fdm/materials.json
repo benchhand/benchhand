@@ -1,0 +1,29 @@
+{
+  "aluminium": {
+    "density_g_cm3": 2.7,
+    "name": "Aluminum 6061-T6"
+  },
+  "brass": {
+    "density_g_cm3": 8.5,
+    "name": "Brass"
+  },
+  "brass-c36000": {
+    "density_g_cm3": 8.5,
+    "name": "Brass C36000"
+  },
+  "petg": {
+    "density_g_cm3": 1.27,
+    "fdm": {
+      "bed_c": [
+        70,
+        90
+      ],
+      "enclosure": "none",
+      "nozzle_c": [
+        230,
+        250
+      ]
+    },
+    "name": "PETG"
+  }
+}

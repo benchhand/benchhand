@@ -1,0 +1,54 @@
+...@../../classes
+direction: right
+
+"aggregate__store_manifest": {
+  class: aggregate
+  label: "manifest"
+  "store_manifest": {
+    class: document
+    label: "manifest  «document»"
+    shape: sql_table
+    "format": "const benchhand.version/2" { constraint: "req" }
+    "project_id": "string" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+    "previous": "LineEdge"
+    "merged": "LineEdge"
+    "parser": "Parser" { constraint: "req" }
+    "inputs": "VersionInput by key" { constraint: "req" }
+    "parts": "PartRevision by key" { constraint: "req" }
+  }
+  "store_manifest__LineEdge": {
+    class: owned
+    label: "LineEdge  «type»"
+    shape: sql_table
+    "version": "string" { constraint: "req" }
+    "version_commit": "CommitId" { constraint: "req" }
+  }
+  "store_manifest__Parser": {
+    class: owned
+    label: "Parser  «type»"
+    shape: sql_table
+    "name": "const tomllib" { constraint: "req" }
+    "version": "string" { constraint: "req" }
+  }
+  "store_manifest__VersionInput": {
+    class: owned
+    label: "VersionInput  «type»"
+    shape: sql_table
+    "path": "string" { constraint: "req" }
+    "sha256": "Sha256" { constraint: "req" }
+  }
+  "store_manifest__PartRevision": {
+    class: owned
+    label: "PartRevision  «type»"
+    shape: sql_table
+    "revision": "Sha256" { constraint: "req" }
+    "files": "Sha256 by key" { constraint: "req" }
+    "inputs": "Sha256 by key" { constraint: "req" }
+  }
+}
+
+"aggregate__store_manifest"."store_manifest" -> "aggregate__store_manifest"."store_manifest__LineEdge": "previous, merged [0..1]" { class: composition }
+"aggregate__store_manifest"."store_manifest"."parser" -> "aggregate__store_manifest"."store_manifest__Parser": "parser [1]" { class: composition }
+"aggregate__store_manifest"."store_manifest"."inputs" -> "aggregate__store_manifest"."store_manifest__VersionInput": "inputs [0..*]" { class: composition }
+"aggregate__store_manifest"."store_manifest"."parts" -> "aggregate__store_manifest"."store_manifest__PartRevision": "parts [0..*]" { class: composition }
