@@ -42,7 +42,8 @@ scalar FileSha256 extends string;
 @pattern("^[0-7][0-9A-HJKMNP-TV-Z]{25}$")
 scalar OpUlid extends string;
 
-@@example(OnePathPlan,
+@@example(
+  OnePathPlan,
   #{
     format: "benchhand.plan/1",
     kind: "single",
@@ -52,7 +53,8 @@ scalar OpUlid extends string;
     op_id: "01JFZ8Q4K2M7N3P5R6S8T9V0WX",
   }
 );
-@@example(OnePathPlan,
+@@example(
+  OnePathPlan,
   #{
     format: "benchhand.plan/1",
     kind: "single",
