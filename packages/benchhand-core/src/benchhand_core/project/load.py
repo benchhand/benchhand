@@ -22,7 +22,8 @@ name the line in the file, and ``body`` is the Markdown that follows, verbatim."
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -38,9 +39,9 @@ from benchhand_contracts.models.project.requirements_schema import RequirementsF
 from benchhand_contracts.validation import ContractViolation
 from pydantic import BaseModel, ValidationError
 
-from benchhand_core.config.lines import KeyPath, Position, key_positions, locate
+from benchhand_core.config.lines import MAX_DEPTH, KeyPath, Position, depth_over, key_positions, locate
 from benchhand_core.project.read import read_text
-from benchhand_core.project.toml import MAX_DEPTH, SAVE_INVALID, depth_over, parse_toml
+from benchhand_core.project.toml import SAVE_INVALID, parse_toml
 from benchhand_core.record.errors import described
 from benchhand_core.record.finding import error, pointer
 
@@ -83,13 +84,15 @@ def part_file(pn: str) -> str:
 class Loaded[T]:
     """What a loader found in one file. ``model`` is set only when the file is valid; ``document`` when it parsed;
     ``findings`` is empty only when the file is valid. ``body`` is a decision's Markdown, ``None`` for a file that
-    has none."""
+    has none. A loader of several files, the assembly, also gives ``documents``: what each file parsed to, by path,
+    kept whole when the files don't merge into one document, so no parsed value is lost to a collision."""
 
     path: str
     document: dict[str, Any] | None
     model: T | None
     findings: tuple[Finding, ...] = ()
     body: str | None = None
+    documents: Mapping[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def load_toml[T: BaseModel](root: Path, relative: str, kind: FileKind[T]) -> Loaded[T]:

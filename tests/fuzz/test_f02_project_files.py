@@ -6,9 +6,9 @@
 ``test_f02_record_files.py`` and the decision cell of ``test_f03_decision_policy.py``; spec 017 FR-027 to FR-030).
 
 Each file kind of a project is a cell: a part, requirements, materials, interfaces, machines, the flow, the
-assembly, a decision whose TOML front matter sits between ``+++`` lines, and ``benchhand.toml``, read by the settings
-loader and its capped read. Its valid files are the M1.3 fixtures,
-which stand in for ``lamp-fdm``'s until M1.5 lands it. Each generated example changes one place in a valid file,
+assembly, a decision whose TOML front matter sits between ``+++`` lines, and ``benchhand.toml``, read through
+the settings loader and its capped read, with the project's rule that an empty file is ``record.empty``. Its valid
+files are the M1.3 fixtures, which stand in for ``lamp-fdm``'s until M1.5 lands it. Each generated example changes one place in a valid file,
 as a structure-aware mutation of its document or as random bytes at one place in its text, writes it into the
 cell's project folder and loads it with the kind's loader. Every changed file loads to a model or gives a named
 finding, and none raises (the oracle is ``check_loaded``). The policy cell of test_f03 is the flow cell: ``gates.toml``

@@ -21,6 +21,7 @@ A finding names the file, never what it holds. A link that resolves inside the p
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from benchhand_contracts import Finding
@@ -39,41 +40,60 @@ TOML_CAP_BYTES = 4 * 1024 * 1024
 """The most bytes of one project TOML file or decision, read before anything is parsed (ADR-0026 cut 8)."""
 
 
+@dataclass(frozen=True)
+class Refused:
+    """A read that gave a finding. ``size`` is, for ``record.too_large``, what the file is: its size before a byte
+    of it was read, or the bytes read of a file that grew past the cap. A caller with a smaller budget than the
+    cap of one file tells from it whether the file or the budget was past, without reading the file again."""
+
+    finding: Finding
+    size: int | None = None
+
+
 def read_text(root: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> str | Finding:
     """The text of the project file ``relative`` below ``root``, or the finding that says why it can't be read.
     ``cap`` is the most bytes it reads, ``TOML_CAP_BYTES`` unless a caller holds a smaller budget.
 
     ``relative`` is a project path as the finding contract defines it: ``/`` separators, no leading ``/`` and no
     backslash."""
+    data = read_bytes(root, relative, cap=cap)
+    if isinstance(data, Refused):
+        return data.finding
+    return decode(relative, data)
+
+
+def read_bytes(root: Path, relative: str, *, cap: int = TOML_CAP_BYTES) -> bytes | Refused:
+    """The bytes of the project file ``relative`` below ``root``, not yet decoded, or the refusal. A caller that
+    keeps a budget debits the bytes before it decodes them, so a file that isn't UTF-8 counts too."""
     try:
         data = read_regular(inside(root, relative), cap)
     except PathOutsideRootError:
-        return error(
-            "record.path_refused",
-            relative,
-            f"{relative} resolves outside the project folder, so it isn't read",
+        return Refused(
+            error(
+                "record.path_refused",
+                relative,
+                f"{relative} resolves outside the project folder, so it isn't read",
+            )
         )
     except FileNotFoundError:
-        return error("record.missing", relative, f"{relative} doesn't exist")
-    except FileOverCapError:
-        return error(
-            "record.too_large",
-            relative,
-            f"{relative} is past the limit of {cap:,} bytes for a project file",
-        )
+        return Refused(error("record.missing", relative, f"{relative} doesn't exist"))
+    except FileOverCapError as refusal:
+        message = f"{relative} is past the limit of {cap:,} bytes for a project file"
+        return Refused(error("record.too_large", relative, message), refusal.size)
     except NotRegularFileError:
-        return error(
-            "record.path_refused",
-            relative,
-            f"{relative} isn't a regular file: a folder or another special file has its name",
-        )
+        message = f"{relative} isn't a regular file: a folder or another special file has its name"
+        return Refused(error("record.path_refused", relative, message))
     except OSError as refusal:
-        return error(
-            "record.unreadable", relative, f"{relative} can't be read: {refusal.strerror or 'refused'}"
-        )
+        message = f"{relative} can't be read: {refusal.strerror or 'refused'}"
+        return Refused(error("record.unreadable", relative, message))
     if not data:
-        return error("record.empty", relative, f"{relative} has no content: it was emptied or never written")
-    return decode(relative, data)
+        return Refused(empty_finding(relative))
+    return data
+
+
+def empty_finding(relative: str) -> Finding:
+    """``record.empty`` for the project file ``relative``: it has no bytes."""
+    return error("record.empty", relative, f"{relative} has no content: it was emptied or never written")
 
 
 def decode(relative: str, data: bytes) -> str | Finding:

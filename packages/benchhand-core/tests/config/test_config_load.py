@@ -45,6 +45,7 @@ from benchhand_core.config import (
     load_config,
     resolve_limits,
 )
+from benchhand_core.config import load as config_load
 from benchhand_core.record.formats import MAX_TEXT_BYTES
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 from pydantic import BaseModel
@@ -628,6 +629,24 @@ def test_a_header_tomllib_reads_but_too_deep_to_check_gives_one_finding(tmp_path
     assert finding.message == "benchhand.toml: can't be checked: a value is too large or too deep"
     # The file gave no layer and may have set the selection, so the merged config selects none (PR #213 r1, P1).
     assert loaded.config == BenchhandConfig.model_validate({"providers": {"select": []}})
+
+
+def test_a_document_nested_past_64_levels_is_refused_before_its_keys_are_indexed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The index of key positions is quadratic in the depth of a header, so a document past the cap of
+    ``MAX_DEPTH`` levels never reaches it, as a project file doesn't."""
+
+    def refused(_: str) -> dict[Any, Any]:
+        raise AssertionError("the key positions were indexed")
+
+    monkeypatch.setattr(config_load, "key_positions", refused)
+
+    loaded = load_config(_paths(tmp_path, project=_dotted_header(65)))
+
+    finding = _only(loaded.findings)
+    assert (finding.code, finding.path) == (SETTINGS_INVALID_VALUE, "benchhand.toml")
+    assert finding.message == "benchhand.toml: can't be checked: a value is too large or too deep"
 
 
 def test_an_integer_too_long_to_check_gives_one_finding(tmp_path: Path) -> None:

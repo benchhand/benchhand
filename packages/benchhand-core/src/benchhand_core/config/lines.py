@@ -15,9 +15,16 @@ import re
 import tomllib
 from bisect import bisect_right
 from dataclasses import dataclass
+from typing import Any
 
 type KeyPath = tuple[str | int, ...]
 """A path into a document: a ``str`` is a table key, an ``int`` an array index."""
+
+MAX_DEPTH = 64
+"""The most levels of tables and arrays a project file holds or an edit builds: far past any project file, and well
+under the interpreter's recursion limit, which a deeper document meets in the contract engine, tomlkit and the
+reader of key positions. A header such as ``[a.a.a. ...]`` is deep in a few bytes, so the cap on size doesn't
+bound it."""
 
 _BARE_KEY = re.compile(r"[A-Za-z0-9_-]+")
 _ESCAPE = re.compile(r"\\(u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}|.)", re.DOTALL)
@@ -262,3 +269,21 @@ def _end_position(text: str) -> tuple[int, int]:
     normal = text.replace("\r\n", "\n").removesuffix("\n")
     last_line = normal.rpartition("\n")[2]
     return normal.count("\n") + 1, len(last_line) + 1
+
+
+def depth_over(value: Any, limit: int) -> int:
+    """The levels of mappings and lists ``value`` nests, counted up to ``limit + 1``: a deeper value, or one that
+    holds itself, stops the count there, and it takes no recursion."""
+    deepest = 0
+    work: list[tuple[Any, int]] = [(value, 0)]
+    while work and deepest <= limit:
+        node, level = work.pop()
+        if isinstance(node, dict):
+            children = list(node.values())
+        elif isinstance(node, (list, tuple)):
+            children = list(node)
+        else:
+            continue
+        deepest = max(deepest, level + 1)
+        work.extend((child, level + 1) for child in children)
+    return deepest

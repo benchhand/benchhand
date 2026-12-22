@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import tomlkit
 from benchhand_contracts import Finding
 from benchhand_core.project.edit import set_key
 
@@ -194,6 +195,44 @@ def test_an_edit_to_a_value_of_another_type_is_not_a_no_op(held: str, value: Any
     assert edited != f"a = {held}\n"
     assert tomllib.loads(edited) == {"a": value}
     assert type(tomllib.loads(edited)["a"]) is type(value)
+
+
+def test_a_mapping_replaces_a_whole_element_of_an_array_of_tables_as_a_table() -> None:
+    """tomlkit takes an element of an array of tables only as a table, so an inline table there is refused."""
+    text = '[[load_case]]\nid = "a"\nfixed = ["f1"]\n\n[[load_case]]\nid = "b"\n'
+
+    edited = edit(text, "load_case", 0, value={"id": "z", "fixed": ["f9"]})
+
+    assert edited.endswith('[[load_case]]\nid = "b"\n')
+    assert tomllib.loads(edited)["load_case"] == [{"id": "z", "fixed": ["f9"]}, {"id": "b"}]
+
+
+@pytest.mark.parametrize(
+    ("text", "keys"),
+    [('a = "x"\n', ("a", 0)), ("a = 3\n", ("a", 0)), ("a = [1]\n", ("a", "k")), ("[t]\nk = 1\n", ("t", 0))],
+    ids=["string-by-index", "int-by-index", "array-by-key", "table-by-index"],
+)
+def test_a_step_of_the_wrong_kind_is_save_invalid_even_when_the_value_matches(
+    text: str, keys: tuple[str | int, ...]
+) -> None:
+    """``"x"[0]`` is ``"x"`` in Python: the path is checked before the edit is called a no-op."""
+    held = {("a", 0): "x", ("a", "k"): 1, ("t", 0): 1}.get(keys, 3)
+    refusal = set_key("part.toml", text, list(keys), held)
+
+    assert isinstance(refusal, Finding)
+    assert (refusal.code, refusal.path) == ("save.invalid", "part.toml")
+
+
+def test_an_edit_whose_text_does_not_parse_again_is_save_invalid() -> None:
+    """A value whose indent holds a newline is valid as a member of a table with a header, and broken inline."""
+    member = tomlkit.item(2)
+    member.trivia.indent = "\n"
+
+    refusal = set_key("part.toml", "a = 1\n", ["a"], {"x": member})
+
+    assert isinstance(refusal, Finding)
+    assert (refusal.code, refusal.path) == ("save.invalid", "part.toml")
+    assert "isn't valid TOML" in refusal.message
 
 
 def nested(levels: int) -> dict[str, Any]:

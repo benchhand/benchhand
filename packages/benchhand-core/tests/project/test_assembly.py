@@ -9,11 +9,14 @@ that survive: an assembly cycle is unrepresentable."""
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
 from benchhand_core.project import assembly
+from benchhand_core.project import read as read_module
 from benchhand_core.project.assembly import MAX_SPLIT_ENTRIES, load_assembly
 from benchhand_core.project.load import Loaded
 from benchhand_core.project.read import TOML_CAP_BYTES
@@ -271,7 +274,7 @@ def test_a_known_table_that_is_not_a_mapping_stays_in_the_document(project: Path
 def test_unknown_and_unkeyed_tables_of_split_files_stay_with_the_keyed_union(project: Path) -> None:
     write(project, "assembly.toml", "kit = 1\n", LAMP_SUB)
     write(project, "assembly/arm.toml", ARM_SUB, "[mystery]\nanswer = 42\n", "[other]\nx = 1\n")
-    write(project, "assembly/b.toml", "[mystery]\nanswer = 0\n", '[occurrence.base]\npn = "LMP-0001"\n')
+    write(project, "assembly/b.toml", '[occurrence.base]\npn = "LMP-0001"\n')
 
     loaded = load_assembly(project)
 
@@ -286,13 +289,84 @@ def test_unknown_and_unkeyed_tables_of_split_files_stay_with_the_keyed_union(pro
     assert sorted({(each.code, each.path) for each in loaded.findings}) == [
         ("record.schema", "assembly.toml"),
         ("record.schema", "assembly/arm.toml"),
-        ("record.schema", "assembly/b.toml"),
     ]
+
+
+def test_an_unknown_table_defined_in_two_files_is_save_invalid_and_both_are_kept(project: Path) -> None:
+    """One file with ``[mystery]`` twice is a TOML parse error, so two files holding it are the same refusal. The
+    merged document keeps only the first, so ``documents`` holds what each file parsed to."""
+    write(project, "assembly.toml", LAMP_SUB, "[mystery]\nanswer = 42\n")
+    write(project, "assembly/b.toml", "[mystery]\nanswer = 0\n")
+
+    loaded = load_assembly(project)
+
+    assert (loaded.document, loaded.model) == (None, None)
+    assert shape(loaded) == [
+        ("record.schema", "assembly.toml", None, None, None),
+        ("record.schema", "assembly/b.toml", None, None, None),
+        ("save.invalid", "assembly.toml", 4, 2, "mystery"),
+        ("save.invalid", "assembly/b.toml", 1, 2, "mystery"),
+    ]
+    assert {each.message for each in loaded.findings if each.code == "save.invalid"} == {
+        "mystery is defined in assembly.toml:4 and in assembly/b.toml:1, "
+        "and the files don't hold it as one table of entries"
+    }
+    assert loaded.documents == {
+        "assembly.toml": {"subassembly": {"lamp": {"title": "Lamp"}}, "mystery": {"answer": 42}},
+        "assembly/b.toml": {"mystery": {"answer": 0}},
+    }
+
+
+def test_a_scalar_and_a_table_under_the_same_key_are_save_invalid_and_both_are_kept(project: Path) -> None:
+    """``occurrence = 3`` in one file and ``[occurrence.base]`` in another can't be one document: the merge used to
+    drop the scalar without a word."""
+    write(project, "assembly.toml", "occurrence = 3\n")
+    write(project, "assembly/a.toml", LAMP_SUB, BASE)
+
+    loaded = load_assembly(project)
+
+    assert (loaded.document, loaded.model) == (None, None)
+    assert [(each.code, each.path, each.line, each.subject) for each in loaded.findings] == [
+        ("record.schema", "assembly.toml", 1, None),
+        ("save.invalid", "assembly.toml", 1, "occurrence"),
+        ("save.invalid", "assembly/a.toml", 4, "occurrence"),
+    ]
+    assert loaded.documents["assembly.toml"] == {"occurrence": 3}
+    assert loaded.documents["assembly/a.toml"]["occurrence"] == {"base": {"pn": "LMP-0001", "parent": "lamp"}}
+
+
+def test_a_split_assembly_that_merges_gives_each_file_s_document_too(project: Path) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/arm.toml", ARM_SUB)
+
+    loaded = load_assembly(project)
+
+    assert loaded.findings == ()
+    assert loaded.documents == {
+        "assembly.toml": {"subassembly": {"lamp": {"title": "Lamp"}}},
+        "assembly/arm.toml": {"subassembly": {"arm": {"title": "Arm", "parent": "lamp"}}},
+    }
+
+
+CAP = 200
+"""The cap of one file, and the folder's budget, in the tests of the limits: the cases are the same at 4 MiB, and
+take no time."""
+
+
+@pytest.fixture
+def small_cap(monkeypatch: pytest.MonkeyPatch) -> int:
+    monkeypatch.setattr(assembly, "TOML_CAP_BYTES", CAP)
+    return CAP
 
 
 def padded(table: str, size: int) -> str:
     """``table`` followed by one comment line up to ``size`` bytes, so the file is valid TOML of that size."""
     return table + "#" * (size - len(table))
+
+
+def test_the_real_cap_is_four_mebibytes() -> None:
+    """The limits below run on a small cap; this keeps the number the design gives."""
+    assert TOML_CAP_BYTES == 4 * 1024 * 1024
 
 
 def test_a_folder_of_more_entries_than_the_cap_is_record_too_large_naming_the_folder(project: Path) -> None:
@@ -314,29 +388,33 @@ def test_a_folder_of_exactly_the_cap_loads(project: Path) -> None:
     assert load_assembly(project).findings == ()
 
 
-def test_the_enumeration_reads_no_more_names_than_the_cap_allows(
+def test_the_enumeration_yields_no_more_entries_than_the_cap_allows_and_one(
     project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Counts the entries the scan yields, not the scans opened: a listing that ran the iterator dry would pass the
+    second."""
     write(project, "assembly.toml", LAMP_SUB)
     for number in range(MAX_SPLIT_ENTRIES + 50):
         (project / "assembly" / f"s{number}.md").touch()
-    seen: list[str] = []
     real = assembly.os.scandir
+    yielded: list[str] = []
 
-    def counting(folder: Any) -> Any:
-        scan = real(folder)
-        seen.append("opened")
-        return scan
+    @contextmanager
+    def counting(folder: Any) -> Iterator[Iterator[Any]]:
+        with real(folder) as scan:
+            yield (yielded.append(entry.name) or entry for entry in scan)
 
     monkeypatch.setattr(assembly.os, "scandir", counting)
 
     assert shape(load_assembly(project)) == [("record.too_large", "assembly", None, None, None)]
-    assert seen == ["opened"]
+    assert len(yielded) == MAX_SPLIT_ENTRIES + 1
 
 
-def test_split_files_past_the_total_cap_are_record_too_large_naming_the_folder(project: Path) -> None:
+def test_split_files_past_the_total_cap_are_record_too_large_naming_the_folder(
+    project: Path, small_cap: int
+) -> None:
     """Each file is under the cap of one file, and together they pass it."""
-    half = TOML_CAP_BYTES // 2 + 1
+    half = small_cap // 2 + 1
     write(project, "assembly.toml", padded(LAMP_SUB, half))
     write(project, "assembly/a.toml", padded(ARM_SUB, half))
 
@@ -344,10 +422,11 @@ def test_split_files_past_the_total_cap_are_record_too_large_naming_the_folder(p
 
     assert shape(loaded) == [("record.too_large", "assembly", None, None, None)]
     assert (loaded.document, loaded.model) == (None, None)
+    assert list(loaded.documents) == ["assembly.toml"]
 
 
-def test_split_files_of_exactly_the_total_cap_load(project: Path) -> None:
-    half = TOML_CAP_BYTES // 2
+def test_split_files_of_exactly_the_total_cap_load(project: Path, small_cap: int) -> None:
+    half = small_cap // 2
     write(project, "assembly.toml", padded(LAMP_SUB, half))
     write(project, "assembly/a.toml", padded(ARM_SUB, half))
 
@@ -357,8 +436,50 @@ def test_split_files_of_exactly_the_total_cap_load(project: Path) -> None:
     assert loaded.model is not None
 
 
-def test_one_file_past_its_own_cap_still_names_that_file(project: Path) -> None:
+def test_files_that_are_not_utf_8_count_toward_the_total_cap(project: Path, small_cap: int) -> None:
+    """The bytes are debited when they are read, so files that fail to decode can't each take a full cap."""
     write(project, "assembly.toml", LAMP_SUB)
-    write(project, "assembly/a.toml", padded(ARM_SUB, TOML_CAP_BYTES + 1))
+    for name in ("a", "b", "c"):
+        (project / "assembly" / f"{name}.toml").write_bytes(b"\xff" * (small_cap // 2))
+
+    loaded = load_assembly(project)
+
+    assert shape(loaded) == [("record.too_large", "assembly", None, None, None)]
+
+
+def test_files_that_are_not_utf_8_and_within_the_cap_are_each_named(project: Path, small_cap: int) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    for name in ("a", "b"):
+        (project / "assembly" / f"{name}.toml").write_bytes(b"\xff" * (small_cap // 4))
+
+    assert shape(load_assembly(project)) == [
+        ("save.invalid", "assembly/a.toml", 1, 1, None),
+        ("save.invalid", "assembly/b.toml", 1, 1, None),
+    ]
+
+
+def test_a_file_refused_for_the_budget_is_not_read_a_second_time(
+    project: Path, small_cap: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The size comes from the first refusal. An over-budget file was read again at the full cap before."""
+    write(project, "assembly.toml", padded(LAMP_SUB, small_cap - 20))
+    write(project, "assembly/a.toml", padded(ARM_SUB, small_cap // 2))
+    write(project, "assembly/b.toml", padded(ARM_SUB, small_cap // 2))
+    reads: list[str] = []
+    real = read_module.read_regular
+
+    def counting(path: Path, cap: int) -> bytes:
+        reads.append(path.name)
+        return real(path, cap)
+
+    monkeypatch.setattr(read_module, "read_regular", counting)
+
+    assert shape(load_assembly(project)) == [("record.too_large", "assembly", None, None, None)]
+    assert reads == ["assembly.toml", "a.toml"]
+
+
+def test_one_file_past_its_own_cap_still_names_that_file(project: Path, small_cap: int) -> None:
+    write(project, "assembly.toml", LAMP_SUB)
+    write(project, "assembly/a.toml", padded(ARM_SUB, small_cap + 1))
 
     assert shape(load_assembly(project)) == [("record.too_large", "assembly/a.toml", None, None, None)]

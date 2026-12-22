@@ -30,7 +30,8 @@ from benchhand_contracts import Finding
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import AoT, Array, InlineTable, Table
 
-from benchhand_core.project.toml import MAX_DEPTH, SAVE_INVALID, depth_over, parse_toml
+from benchhand_core.config.lines import MAX_DEPTH, depth_over
+from benchhand_core.project.toml import SAVE_INVALID, parse_toml
 from benchhand_core.record.finding import error
 
 type Step = str | int
@@ -55,18 +56,29 @@ def set_key(path: str, text: str, keys: Sequence[Step], value: Any) -> str | Fin
     try:
         document = tomlkit.parse(text)
         _assign(document, list(keys), value)
-        return tomlkit.dumps(document)
+        edited = tomlkit.dumps(document)
     except (TOMLKitError, TypeError, ValueError, KeyError, IndexError, RecursionError) as refusal:
         return error(SAVE_INVALID, path, f"{path} can't take {_named(keys)}: {_reason(refusal)}")
+    if isinstance(parse_toml(path, edited), Finding):
+        return error(
+            SAVE_INVALID, path, f"{path} can't take {_named(keys)}: the edited text isn't valid TOML"
+        )
+    return edited
 
 
 def _current(document: Any, keys: Sequence[Step]) -> Any:
-    """The value the parsed ``document`` holds at ``keys``, or ``_MISSING``."""
+    """The value the parsed ``document`` holds at ``keys``, or ``_MISSING`` when there is none, or the path asks a
+    string, a number or another value to be a table or an array: a key reaches into a table and an index into an
+    array, and nothing else."""
     node = document
     for step in keys:
-        try:
+        if isinstance(node, dict) and isinstance(step, str):
+            node = node.get(step, _MISSING)
+        elif isinstance(node, list) and isinstance(step, int) and -len(node) <= step < len(node):
             node = node[step]
-        except (KeyError, IndexError, TypeError):
+        else:
+            return _MISSING
+        if node is _MISSING:
             return _MISSING
     return node
 
@@ -100,15 +112,24 @@ def _assign(document: Any, keys: list[Step], value: Any) -> None:
     holder = document
     for step in keys[:-1]:
         holder = _step_into(holder, step)
-    new = _adds(holder, keys[-1])
-    holder[keys[-1]] = _plain(value) if _is_block(holder, keys[-1]) else _inline(_plain(value))
+    last = _last_step(holder, keys[-1])
+    new = _adds(holder, last)
+    holder[last] = _plain(value) if _is_block(holder, last) else _inline(_plain(value))
     if new and isinstance(holder, Table):
         _above_trailing_trivia(holder)
 
 
+def _last_step(holder: Any, step: Step) -> Step:
+    """``step``, when it is the kind ``holder`` takes: a key of a table, an index of an array."""
+    return _index(step) if isinstance(holder, (AoT, Array, list)) else _key(step)
+
+
 def _is_block(holder: Any, step: Step) -> bool:
     """Whether ``step`` of ``holder`` is, or would be, a table of its own (a ``[header]``) rather than an assignment:
-    a new key of a table, or an existing one that is a table or an array of tables."""
+    a new key of a table, an existing one that is a table or an array of tables, or an element of an array of
+    tables, which tomlkit takes only as a table."""
+    if isinstance(holder, AoT):
+        return True
     if not isinstance(holder, (Table, dict)) or isinstance(holder, InlineTable):
         return False
     members: Any = holder

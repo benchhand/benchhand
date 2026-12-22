@@ -9,19 +9,23 @@ Every table of an assembly file is keyed by its entity's id (``[occurrence.<id>]
 assembly hold disjoint keys and the loader unions them: a split assembly loads to the same document and model as
 the same tables in one file.
 
-Two things can't be one document per key and are refused with ``save.invalid``, a finding at each place involved:
+Three things can't be one document per key and are refused with ``save.invalid``, a finding at each place involved:
 
 - an id defined in two files of the same table (a repeat within one file is already a TOML parse error);
+- a top-level name that two files define when it isn't a table of entries in each: a table in one and a value in
+  the other, or an unknown table in both (one file would say the same name twice, which is a TOML parse error);
 - a cycle through ``parent`` or ``sub``: a subassembly nested in itself, whether by its own ``parent`` chain or by
   an occurrence that places it below itself.
 
 A reference to an id that no file defines is representable but wrong, so it is the references check's finding
 (M2.7), not this loader's. A file that is only schema-wrong keeps everything it parsed in the merged document, as a
-single file does: its unknown tables and a known table that isn't a mapping stay too.
+single file does: its unknown tables and a known table that isn't a mapping stay too. ``documents`` keeps what
+each file parsed to whole, merged or not, so a collision drops no parsed value.
 
 The folder is read under limits of its own, since the cap on one file doesn't bound a folder: at most
-``MAX_SPLIT_ENTRIES`` entries are listed, and the files of the assembly together hold at most ``TOML_CAP_BYTES``,
-the cap of the single file they replace. Past either, the finding is ``record.too_large`` naming ``assembly/``."""
+``MAX_SPLIT_ENTRIES`` entries are listed, and the files of the assembly together are read up to ``TOML_CAP_BYTES``,
+the cap of the single file they replace, counted in the bytes read, before any of them is decoded, so a file that
+isn't UTF-8 counts too. Past either, the finding is ``record.too_large`` naming ``assembly/``."""
 
 from __future__ import annotations
 
@@ -35,10 +39,10 @@ from typing import Any
 from benchhand_contracts import Finding
 from benchhand_contracts.models.project.assembly_schema import AssemblyFile
 
-from benchhand_core.config.lines import KeyPath, Position, key_positions
+from benchhand_core.config.lines import MAX_DEPTH, KeyPath, Position, depth_over, key_positions
 from benchhand_core.project.load import ASSEMBLY, RECORD_SCHEMA, Loaded, judge
-from benchhand_core.project.read import TOML_CAP_BYTES, read_text
-from benchhand_core.project.toml import MAX_DEPTH, SAVE_INVALID, depth_over
+from benchhand_core.project.read import TOML_CAP_BYTES, Refused, decode, read_bytes
+from benchhand_core.project.toml import SAVE_INVALID
 from benchhand_core.record.finding import error
 from benchhand_core.storage.inside import PathOutsideRootError, inside
 
@@ -94,18 +98,18 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
     findings: list[Finding] = []
     left = TOML_CAP_BYTES
     for relative in [ASSEMBLY_FILE, *names]:
-        text = read_text(root, relative, cap=min(TOML_CAP_BYTES, left))
-        if isinstance(text, Finding):
-            if (
-                text.code == "record.too_large"
-                and left < TOML_CAP_BYTES
-                and not _past_own_cap(root, relative)
-            ):
-                return Loaded(ASSEMBLY_FILE, None, None, (_too_large_folder(),))
-            if not (relative == ASSEMBLY_FILE and text.code == "record.missing" and names):
-                findings.append(text)
+        data = read_bytes(root, relative, cap=min(TOML_CAP_BYTES, left))
+        if isinstance(data, Refused):
+            if _past_the_budget(data, left):
+                return _unrepresentable(sources, (_too_large_folder(),))
+            if not (relative == ASSEMBLY_FILE and data.finding.code == "record.missing" and names):
+                findings.append(data.finding)
             continue
-        left -= len(text.encode("utf-8"))
+        left -= len(data)
+        text = decode(relative, data)
+        if isinstance(text, Finding):
+            findings.append(text)
+            continue
         loaded = judge(relative, text, ASSEMBLY)
         findings.extend(loaded.findings)
         if loaded.document is not None:
@@ -113,18 +117,26 @@ def load_assembly(root: Path) -> Loaded[AssemblyFile]:
     merged, repeats = _merge(sources)
     findings.extend(repeats)
     findings.extend(_cycles(sources, merged))
+    documents = {source.path: source.document for source in sources}
     if any(finding.code != RECORD_SCHEMA for finding in findings):
-        return Loaded(ASSEMBLY_FILE, None, None, tuple(findings))
+        return Loaded(ASSEMBLY_FILE, None, None, tuple(findings), documents=documents)
     if findings:
-        return Loaded(ASSEMBLY_FILE, merged, None, tuple(findings))
-    return Loaded(ASSEMBLY_FILE, merged, AssemblyFile.model_validate(merged), ())
+        return Loaded(ASSEMBLY_FILE, merged, None, tuple(findings), documents=documents)
+    return Loaded(ASSEMBLY_FILE, merged, AssemblyFile.model_validate(merged), (), documents=documents)
 
 
-def _past_own_cap(root: Path, relative: str) -> bool:
-    """Whether the file is past the cap of one file, so what refused it wasn't only the budget the folder had left.
-    The read is bounded by the same cap, and its text is dropped at once."""
-    again = read_text(root, relative)
-    return isinstance(again, Finding) and again.code == "record.too_large"
+def _unrepresentable(sources: list[_Source], findings: tuple[Finding, ...]) -> Loaded[AssemblyFile]:
+    return Loaded(
+        ASSEMBLY_FILE, None, None, findings, documents={source.path: source.document for source in sources}
+    )
+
+
+def _past_the_budget(refused: Refused, left: int) -> bool:
+    """Whether the refusal is the folder's budget running out, not one file past the cap of one file. The size is
+    the one the first read found, so the file isn't read again."""
+    if refused.finding.code != "record.too_large" or left >= TOML_CAP_BYTES:
+        return False
+    return refused.size is None or refused.size <= TOML_CAP_BYTES
 
 
 def _too_large_folder() -> Finding:
@@ -177,31 +189,65 @@ def _split_names(root: Path) -> list[str] | Finding:
 
 def _merge(sources: list[_Source]) -> tuple[dict[str, Any], list[Finding]]:
     """The document the sources hold together, and a finding at each place of an id that more than one source
-    defines.
+    defines, and of a top-level name that they define in a way one file couldn't.
 
     The keyed tables are the union of the sources' entries, the first definition of an id kept. What isn't a keyed
     table of mappings stays as the first source holding it has it: an unknown table, and a known table that
-    isn't a mapping, so the merged document keeps all that was parsed and a single file merges to itself."""
+    isn't a mapping, so the merged document keeps all that was parsed and a single file merges to itself. A name
+    that two sources define, and that isn't a keyed table of mappings in each, is a collision: the merge keeps the
+    first, and the finding refuses the document, whose every source is still whole in ``Loaded.documents``."""
     merged: dict[str, Any] = {}
     seen: dict[tuple[str, str], list[_Source]] = {}
-    for source in sources:
-        for table in TABLES:
-            entries = source.document.get(table)
-            if not isinstance(entries, dict):
-                continue
-            kept = merged.setdefault(table, {})
-            for key, entry in entries.items():
-                kept.setdefault(key, entry)
-                seen.setdefault((table, key), []).append(source)
+    owners: dict[str, list[_Source]] = {}
     for source in sources:
         for name, value in source.document.items():
-            if name not in merged:
-                merged[name] = value
-    found: list[Finding] = []
-    for (table, key), owners in seen.items():
-        if len(owners) > 1:
-            found.extend(_repeat_findings(table, key, owners))
+            owners.setdefault(name, []).append(source)
+            if name in TABLES and isinstance(value, dict):
+                _union(merged.setdefault(name, {}), name, value, source, seen)
+    for source in sources:
+        for name, value in source.document.items():
+            merged.setdefault(name, value)
+    found = [
+        finding
+        for (table, key), holders in seen.items()
+        if len(holders) > 1
+        for finding in _repeat_findings(table, key, holders)
+    ]
+    found.extend(
+        finding
+        for name, holders in owners.items()
+        if len(holders) > 1 and not _keyed_in_each(name, holders)
+        for finding in _collision_findings(name, holders)
+    )
     return merged, found
+
+
+def _union(
+    kept: dict[str, Any],
+    table: str,
+    entries: dict[str, Any],
+    source: _Source,
+    seen: dict[tuple[str, str], list[_Source]],
+) -> None:
+    """Add the ``entries`` of ``source``'s ``table`` to ``kept``, the first definition of an id staying, and note
+    each source in ``seen``."""
+    for key, entry in entries.items():
+        kept.setdefault(key, entry)
+        seen.setdefault((table, key), []).append(source)
+
+
+def _keyed_in_each(name: str, holders: list[_Source]) -> bool:
+    """Whether ``name`` is a keyed table of entries in each of ``holders``, which the union merges."""
+    return name in TABLES and all(isinstance(holder.document[name], dict) for holder in holders)
+
+
+def _collision_findings(name: str, holders: list[_Source]) -> list[Finding]:
+    places = [holder.place(name) for holder in holders]
+    message = (
+        f"{name} is defined in {' and in '.join(str(place) for place in places)}, "
+        "and the files don't hold it as one table of entries"
+    )
+    return [_at(place, message, name) for place in places]
 
 
 def _repeat_findings(table: str, key: str, owners: list[_Source]) -> list[Finding]:
