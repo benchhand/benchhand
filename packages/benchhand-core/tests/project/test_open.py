@@ -327,8 +327,9 @@ def test_init_where_the_location_ref_names_the_folder_is_pending_recovery_and_wr
 
 
 def test_open_without_benchhand_toml_finds_the_project_id_through_the_location_ref(tmp_path: Path) -> None:
-    """C-14: the location ref gives the id, and open names that project; M2.2b's recovery then puts the file back,
-    so until it lands the open stops with project.pending_recovery and writes nothing."""
+    """C-14: the location ref gives the id, and open names that project. With no interrupted write of benchhand's to
+    put the file back (test_one_path.py kills one), the open stops with project.pending_recovery and writes
+    nothing."""
     folder, opened = _displaced(tmp_path)
     before = snapshot(tmp_path)
 

@@ -230,6 +230,7 @@ def check(slot: Slot) -> SlotCheck | None:
             fault_point("putback.linked")
     checked = SlotCheck(format=CHECK_FORMAT, sha256=held.sha256, equals_start=equal, put_back=put_back)
     write_new(slot.check_path, canonical_json(checked.model_dump(mode="json")))
+    fault_point("checked")
     return checked
 
 
