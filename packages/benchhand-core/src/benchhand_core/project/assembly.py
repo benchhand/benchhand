@@ -257,7 +257,10 @@ def _repeat_findings(table: str, key: str, owners: list[_Source]) -> list[Findin
 
 
 def _at(place: Place, message: str, subject: str) -> Finding:
-    return error(SAVE_INVALID, place.path, message, line=place.line, column=place.column, subject=subject)
+    # A finding takes no empty subject, and an empty quoted key is a legal name.
+    return error(
+        SAVE_INVALID, place.path, message, line=place.line, column=place.column, subject=subject or None
+    )
 
 
 @dataclass(frozen=True)

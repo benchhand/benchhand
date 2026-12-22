@@ -203,8 +203,22 @@ def test_a_mapping_replaces_a_whole_element_of_an_array_of_tables_as_a_table() -
 
     edited = edit(text, "load_case", 0, value={"id": "z", "fixed": ["f9"]})
 
-    assert edited.endswith('[[load_case]]\nid = "b"\n')
-    assert tomllib.loads(edited)["load_case"] == [{"id": "z", "fixed": ["f9"]}, {"id": "b"}]
+    assert edited == '[[load_case]]\nid = "z"\nfixed = ["f9"]\n\n[[load_case]]\nid = "b"\n'
+
+
+def test_replacing_an_element_keeps_the_comment_and_blank_line_that_belong_to_the_next() -> None:
+    """tomlkit stores the comment above ``[[load_case]]`` in the body of the element before it."""
+    text = '[[load_case]]\nid = "a"\nfixed = ["f1"]\n\n# Setup for b\n[[load_case]]\nid = "b"\n'
+
+    edited = edit(text, "load_case", 0, value={"id": "z", "fixed": ["f9"]})
+
+    assert edited == '[[load_case]]\nid = "z"\nfixed = ["f9"]\n\n# Setup for b\n[[load_case]]\nid = "b"\n'
+
+
+def test_replacing_a_table_keeps_the_comment_above_the_next_table() -> None:
+    text = "[a]\nx = 1\n\n# Setup for b\n[b]\ny = 2\n"
+
+    assert edit(text, "a", value={"z": 3}) == "[a]\nz = 3\n\n# Setup for b\n[b]\ny = 2\n"
 
 
 @pytest.mark.parametrize(

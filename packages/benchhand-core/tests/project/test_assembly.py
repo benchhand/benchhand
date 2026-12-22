@@ -335,6 +335,24 @@ def test_a_scalar_and_a_table_under_the_same_key_are_save_invalid_and_both_are_k
     assert loaded.documents["assembly/a.toml"]["occurrence"] == {"base": {"pn": "LMP-0001", "parent": "lamp"}}
 
 
+def test_an_empty_quoted_key_in_two_files_is_save_invalid_at_each_place_without_a_subject(
+    project: Path,
+) -> None:
+    """``"" = 1`` is a legal TOML key, and a finding takes no empty subject, so the finding leaves it out."""
+    write(project, "assembly.toml", '"" = 1\n')
+    write(project, "assembly/a.toml", '"" = 2\n')
+
+    loaded = load_assembly(project)
+
+    assert (loaded.document, loaded.model) == (None, None)
+    clashes = [each for each in loaded.findings if each.code == "save.invalid"]
+    assert [(each.path, each.line, each.subject) for each in clashes] == [
+        ("assembly.toml", 1, None),
+        ("assembly/a.toml", 1, None),
+    ]
+    assert loaded.documents == {"assembly.toml": {"": 1}, "assembly/a.toml": {"": 2}}
+
+
 def test_a_split_assembly_that_merges_gives_each_file_s_document_too(project: Path) -> None:
     write(project, "assembly.toml", LAMP_SUB)
     write(project, "assembly/arm.toml", ARM_SUB)

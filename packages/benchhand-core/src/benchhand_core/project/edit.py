@@ -29,6 +29,7 @@ import tomlkit
 from benchhand_contracts import Finding
 from tomlkit.exceptions import TOMLKitError
 from tomlkit.items import AoT, Array, InlineTable, Table
+from tomlkit.toml_document import TOMLDocument
 
 from benchhand_core.config.lines import MAX_DEPTH, depth_over
 from benchhand_core.project.toml import SAVE_INVALID, parse_toml
@@ -114,9 +115,38 @@ def _assign(document: Any, keys: list[Step], value: Any) -> None:
         holder = _step_into(holder, step)
     last = _last_step(holder, keys[-1])
     new = _adds(holder, last)
+    outgoing = _trailing_trivia(holder, last)
     holder[last] = _plain(value) if _is_block(holder, last) else _inline(_plain(value))
+    if outgoing:
+        body = holder[last].value.body
+        del body[_trivia_start(body) :]
+        body.extend(outgoing)
     if new and isinstance(holder, Table):
         _above_trailing_trivia(holder)
+
+
+def _trailing_trivia(holder: Any, step: Step) -> list[Any]:
+    """The blank lines and comments after the last key of the table at ``step`` of ``holder``, which is about to be
+    replaced: they belong to whatever follows it, so the replacement keeps them."""
+    if not isinstance(holder, (AoT, Table, TOMLDocument)) or isinstance(holder, InlineTable):
+        return []
+    members: Any = holder
+    try:
+        old = members[step]
+    except (KeyError, IndexError):
+        return []
+    if not isinstance(old, Table):
+        return []
+    body = old.value.body
+    return body[_trivia_start(body) :]
+
+
+def _trivia_start(body: list[Any]) -> int:
+    """The index in ``body`` of the blank lines and comments that end it."""
+    start = len(body)
+    while start > 0 and body[start - 1][0] is None:
+        start -= 1
+    return start
 
 
 def _last_step(holder: Any, step: Step) -> Step:
