@@ -165,7 +165,9 @@ def test_a_process_census_that_times_out_costs_one_sample_not_the_call(
 
     monkeypatch.setattr(runner, "process_table", slow_once)
 
-    with Lane().start([sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP)) as child:
+    with Lane().start(
+        [sys.executable, "-c", "import time; time.sleep(60)"], placement, ChildLimits(CAP)
+    ) as child:
         run = child.run(deadline_seconds=0.5)
 
     assert run.breach is Breach.deadline
