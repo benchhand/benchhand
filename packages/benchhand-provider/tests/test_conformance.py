@@ -32,6 +32,7 @@ from benchhand_provider.conformance import (
     load_inputs,
     run_conformance,
 )
+from benchhand_provider.conformance import expect as kit_expect
 from benchhand_provider.conformance import messages as kit_messages
 from benchhand_provider.conformance import session as kit_session
 from benchhand_provider.conformance.cases import CASES, Kit, refusals
@@ -903,6 +904,37 @@ def test_a_call_fails_when_its_second_reply_isnt_the_typed_answer_though_the_res
     assert result.detail.startswith(detail), result.detail
 
 
+SECTION_SVG = {"artifacts": [{"role": "section", "path": "${outDir}/section.svg"}], **FIVE_MM}
+
+
+def test_a_call_takes_a_listed_artifact_that_has_bytes(tmp_path: Path) -> None:
+    result = _typed_call(tmp_path, "section", expect=SECTION_SVG)
+    assert (result.status, result.detail) == ("pass", "kernel/inspect: coverage pass, 1 artifacts")
+
+
+def test_a_call_fails_when_a_listed_artifact_is_an_empty_file(tmp_path: Path) -> None:
+    result = _typed_call(tmp_path, "empty-section", expect=SECTION_SVG)
+    assert result.status == "fail"
+    assert result.detail.startswith("kernel/inspect didn't answer its input: artifact "), result.detail
+    assert result.detail.endswith("section.svg is empty")
+
+
+def test_a_call_fails_when_a_hook_with_a_call_input_wasnt_declared(tmp_path: Path) -> None:
+    """The provider declares only ``kernel/inspect``: the manifest-agreement check allows a subset, so the
+    ``call`` case itself must see the ``kernel/build`` fixtures it would otherwise skip."""
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(
+        json.dumps({"kernel/inspect": {"call": MEASURE}, "kernel/build": {"call": {"stage": "parts"}}}),
+        encoding="utf-8",
+    )
+    command_line = [sys.executable, str(TYPED), "ok"]
+    result = run_conformance(
+        command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS
+    ).results[0]
+    assert result.status == "fail"
+    assert "kernel/build, which initialize didn't declare" in result.detail, result.detail
+
+
 def test_a_call_input_that_breaks_its_typed_definition_is_a_fault_of_the_inputs_file(tmp_path: Path) -> None:
     path = tmp_path / "conformance-inputs.json"
     path.write_text(json.dumps({"kernel/inspect": {"call": {"operation": "measure"}}}), encoding="utf-8")
@@ -911,6 +943,26 @@ def test_a_call_input_that_breaks_its_typed_definition_is_a_fault_of_the_inputs_
         kit_session.SuiteError, match=r"isn't a valid kernel/inspect input: it breaks KernelInspectInput"
     ):
         run_conformance(command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS)
+
+
+def test_the_second_expansion_of_a_call_input_is_checked_against_its_typed_definition_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each put expands the input afresh, so a defect in an expansion that only the second one has still
+    stops the case before that request is sent."""
+    path = tmp_path / "conformance-inputs.json"
+    path.write_text(json.dumps({"kernel/inspect": {"call": MEASURE}}), encoding="utf-8")
+    real, seen = kit_expect.input_problem, []
+
+    def second_is_broken(method: str, value: Any) -> str | None:
+        seen.append(value)
+        return real(method, value) if len(seen) == 1 else "it breaks KernelInspectInput at /second"
+
+    monkeypatch.setattr(kit_expect, "input_problem", second_is_broken)
+    command_line = [sys.executable, str(TYPED), "ok"]
+    with pytest.raises(kit_session.SuiteError, match=r"isn't a valid kernel/inspect input: .*/second"):
+        run_conformance(command_line, inputs=load_inputs(path), only=["call"], timers=FAST_TIMERS)
+    assert len(seen) == 2
 
 
 def test_an_expect_entry_needs_one_call_and_names_only_what_the_kit_checks(tmp_path: Path) -> None:

@@ -1035,6 +1035,7 @@ def unknown_method(kit: Kit) -> str:
 def call(kit: Kit) -> str:
     notes, untested = [], []
     with kit.ready() as (session, _):
+        _require_fixture_hooks(kit)
         for method in kit.declared_hooks():
             for index in range(kit.call_count(method)):
                 name = method if kit.call_count(method) == 1 else f"{method} (call {index + 1})"
@@ -1048,20 +1049,29 @@ def call(kit: Kit) -> str:
 _UNTESTED = "untested: "
 
 
+def _require_fixture_hooks(kit: Kit) -> None:
+    """Every hook the inputs file gives a ``call`` input was declared: a provider may declare a subset of its
+    manifest, but one that drops a hook with a fixture would otherwise pass without that fixture ever running."""
+    declared = set(kit.declared_hooks())
+    missing = [m for m, entry in kit.inputs.items() if "call" in entry and m not in declared]
+    if missing:
+        raise CaseFailure(
+            f"the inputs file gives a call input to {', '.join(sorted(missing))}, which initialize didn't "
+            "declare, so its fixtures never ran"
+        )
+
+
 def _call_twice(kit: Kit, session: Session, method: str, name: str, index: int) -> str:
     """One call input put twice: its outcome as a note, ``untested: ...`` when the provider can't take it. Each
     reply must be a result that answers the input (``expect.result_problem``); the second reply too, so an error
     or an empty result there fails. A ``nondeterministic`` result is exempt from the equality of the two and
     from nothing else."""
-    first_params = kit.hook_params(session, method, index=index)
-    given = kit.input_for(method, "call", index)
-    if given is not None and (problem := expect.input_problem(method, first_params["input"])) is not None:
-        raise SuiteError(f"the call input of {name} isn't a valid {method} input: {problem} (--inputs)")
+    first_params = _valid_params(kit, session, method, name, index)
     first = kit.checked_call(session, method, first_params)
     if first.code in UNTESTABLE_INPUT:
         return f"{_UNTESTED}{name}: {first.code}"
     _expect_answer(kit, method, f"{name}", index, first, first_params)
-    second_params = kit.hook_params(session, method, index=index)
+    second_params = _valid_params(kit, session, method, name, index)
     second = kit.checked_call(session, method, second_params)
     _expect_answer(kit, method, f"{name}, the second time", index, second, second_params)
     if not _nondeterministic(first) and _normalized(first, first_params) != _normalized(
@@ -1069,6 +1079,16 @@ def _call_twice(kit: Kit, session: Session, method: str, name: str, index: int) 
     ):
         raise CaseFailure(f"{name} gave different results for the same request (section 4, reproducible)")
     return f"{name}: {_outcome(first)}"
+
+
+def _valid_params(kit: Kit, session: Session, method: str, name: str, index: int) -> dict[str, Any]:
+    """Params for one put of the call input, which must be a valid typed input once expanded: each put is
+    expanded afresh, with its own ``outDir``."""
+    params = kit.hook_params(session, method, index=index)
+    given = kit.input_for(method, "call", index)
+    if given is not None and (problem := expect.input_problem(method, params["input"])) is not None:
+        raise SuiteError(f"the call input of {name} isn't a valid {method} input: {problem} (--inputs)")
+    return params
 
 
 def _expect_answer(  # noqa: PLR0913 - the call, its reply and its params

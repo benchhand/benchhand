@@ -102,6 +102,8 @@ def _artifacts_problem(expected: dict[str, Any], result: dict[str, Any]) -> str 
     for want, got in zip(wanted, listed, strict=True):
         if (difference := difference_at(want, got, f"artifact {want['path']}")) is not None:
             return difference
+        if got["bytes"] == 0:
+            return f"artifact {want['path']} is empty"
     return None
 
 
