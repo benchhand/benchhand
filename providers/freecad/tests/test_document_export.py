@@ -172,6 +172,7 @@ def test_an_input_outside_the_hooks_coverage_is_unknown_and_starts_no_job(hung: 
     report = hung.run("coverage")
 
     assert statuses(report) == {"coverage": "pass"}
+    assert report.results[0].detail == "cad-app/document-export, cli/run"
     assert not hung.note.exists()
 
 
