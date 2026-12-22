@@ -7584,6 +7584,915 @@
       ]
     },
     {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverVec3",
+      "valid": [
+        [
+          0,
+          0,
+          -10
+        ]
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "",
+          "instance": {
+            "not": "an-array"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverMeshInput",
+      "valid": [
+        {
+          "step": "/work/beam/out/BEAM-0001.step",
+          "features": "/work/beam/out/BEAM-0001.features.json",
+          "sizeMm": 2.5,
+          "order": 1,
+          "groups": [
+            {
+              "id": 1,
+              "role": "held",
+              "feature": "fixed_end"
+            },
+            {
+              "id": 2,
+              "role": "loaded",
+              "feature": "load_end"
+            }
+          ],
+          "mesh": "/work/beam/out/BEAM-0001.msh",
+          "groupMap": "/work/beam/out/BEAM-0001.groups.json"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/step",
+          "instance": {
+            "features": "/work/beam/out/BEAM-0001.features.json",
+            "sizeMm": 2.5,
+            "order": 1,
+            "groups": [
+              {
+                "id": 1,
+                "role": "held",
+                "feature": "fixed_end"
+              },
+              {
+                "id": 2,
+                "role": "loaded",
+                "feature": "load_end"
+              }
+            ],
+            "mesh": "/work/beam/out/BEAM-0001.msh",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "step": "/work/beam/out/BEAM-0001.step",
+            "features": "/work/beam/out/BEAM-0001.features.json",
+            "sizeMm": 2.5,
+            "order": 1,
+            "groups": [
+              {
+                "id": 1,
+                "role": "held",
+                "feature": "fixed_end"
+              },
+              {
+                "id": 2,
+                "role": "loaded",
+                "feature": "load_end"
+              }
+            ],
+            "mesh": "/work/beam/out/BEAM-0001.msh",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/step",
+          "instance": {
+            "step": 12345,
+            "features": "/work/beam/out/BEAM-0001.features.json",
+            "sizeMm": 2.5,
+            "order": 1,
+            "groups": [
+              {
+                "id": 1,
+                "role": "held",
+                "feature": "fixed_end"
+              },
+              {
+                "id": 2,
+                "role": "loaded",
+                "feature": "load_end"
+              }
+            ],
+            "mesh": "/work/beam/out/BEAM-0001.msh",
+            "groupMap": "/work/beam/out/BEAM-0001.groups.json"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverGroupRequest",
+      "valid": [
+        {
+          "id": 1,
+          "role": "held",
+          "feature": "fixed_end"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "role": "held",
+            "feature": "fixed_end"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": 1,
+            "role": "held",
+            "feature": "fixed_end",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": "not-a-number",
+            "role": "held",
+            "feature": "fixed_end"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverMeshOutput",
+      "valid": [
+        {
+          "gmshVersion": "4.13.1",
+          "order": 1,
+          "nodes": 5605,
+          "elements": 25200,
+          "groups": [
+            {
+              "id": 1,
+              "nodes": 25,
+              "elements": 32
+            },
+            {
+              "id": 2,
+              "nodes": 25,
+              "elements": 32
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/gmshVersion",
+          "instance": {
+            "order": 1,
+            "nodes": 5605,
+            "elements": 25200,
+            "groups": [
+              {
+                "id": 1,
+                "nodes": 25,
+                "elements": 32
+              },
+              {
+                "id": 2,
+                "nodes": 25,
+                "elements": 32
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "gmshVersion": "4.13.1",
+            "order": 1,
+            "nodes": 5605,
+            "elements": 25200,
+            "groups": [
+              {
+                "id": 1,
+                "nodes": 25,
+                "elements": 32
+              },
+              {
+                "id": 2,
+                "nodes": 25,
+                "elements": 32
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/gmshVersion",
+          "instance": {
+            "gmshVersion": 12345,
+            "order": 1,
+            "nodes": 5605,
+            "elements": 25200,
+            "groups": [
+              {
+                "id": 1,
+                "nodes": 25,
+                "elements": 32
+              },
+              {
+                "id": 2,
+                "nodes": 25,
+                "elements": 32
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverGroupCount",
+      "valid": [
+        {
+          "id": 1,
+          "nodes": 25,
+          "elements": 32
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "nodes": 25,
+            "elements": 32
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": 1,
+            "nodes": 25,
+            "elements": 32,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": "not-a-number",
+            "nodes": 25,
+            "elements": 32
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverGroupMap",
+      "valid": [
+        {
+          "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "groups": [
+            {
+              "id": 1,
+              "role": "held",
+              "feature": "fixed_end",
+              "nodes": [
+                1,
+                2,
+                3
+              ],
+              "elements": [
+                1,
+                2
+              ]
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/meshSha256",
+          "instance": {
+            "groups": [
+              {
+                "id": 1,
+                "role": "held",
+                "feature": "fixed_end",
+                "nodes": [
+                  1,
+                  2,
+                  3
+                ],
+                "elements": [
+                  1,
+                  2
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groups": [
+              {
+                "id": 1,
+                "role": "held",
+                "feature": "fixed_end",
+                "nodes": [
+                  1,
+                  2,
+                  3
+                ],
+                "elements": [
+                  1,
+                  2
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/meshSha256",
+          "instance": {
+            "meshSha256": 12345,
+            "groups": [
+              {
+                "id": 1,
+                "role": "held",
+                "feature": "fixed_end",
+                "nodes": [
+                  1,
+                  2,
+                  3
+                ],
+                "elements": [
+                  1,
+                  2
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverGroup",
+      "valid": [
+        {
+          "id": 1,
+          "role": "held",
+          "feature": "fixed_end",
+          "nodes": [
+            1,
+            2,
+            3
+          ],
+          "elements": [
+            1,
+            2
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "role": "held",
+            "feature": "fixed_end",
+            "nodes": [
+              1,
+              2,
+              3
+            ],
+            "elements": [
+              1,
+              2
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": 1,
+            "role": "held",
+            "feature": "fixed_end",
+            "nodes": [
+              1,
+              2,
+              3
+            ],
+            "elements": [
+              1,
+              2
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": "not-a-number",
+            "role": "held",
+            "feature": "fixed_end",
+            "nodes": [
+              1,
+              2,
+              3
+            ],
+            "elements": [
+              1,
+              2
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverDensityInput",
+      "valid": [
+        {
+          "mesh": "/work/beam/cache/topopt/mesh.msh",
+          "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+          "groupMap": "/work/beam/cache/topopt/groups.json",
+          "material": {
+            "eMpa": 2000,
+            "nu": 0.35
+          },
+          "cases": [
+            {
+              "id": "tip",
+              "held": [
+                1
+              ],
+              "loads": [
+                {
+                  "group": 2,
+                  "forceN": [
+                    0,
+                    0,
+                    -10
+                  ]
+                }
+              ]
+            }
+          ],
+          "keep": [],
+          "volumeFraction": 0.4,
+          "filterRadiusMm": 3,
+          "maxIterations": 200,
+          "field": "/work/beam/out/density.vtu"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/mesh",
+          "instance": {
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/cache/topopt/groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "cases": [
+              {
+                "id": "tip",
+                "held": [
+                  1
+                ],
+                "loads": [
+                  {
+                    "group": 2,
+                    "forceN": [
+                      0,
+                      0,
+                      -10
+                    ]
+                  }
+                ]
+              }
+            ],
+            "keep": [],
+            "volumeFraction": 0.4,
+            "filterRadiusMm": 3,
+            "maxIterations": 200,
+            "field": "/work/beam/out/density.vtu"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "mesh": "/work/beam/cache/topopt/mesh.msh",
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/cache/topopt/groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "cases": [
+              {
+                "id": "tip",
+                "held": [
+                  1
+                ],
+                "loads": [
+                  {
+                    "group": 2,
+                    "forceN": [
+                      0,
+                      0,
+                      -10
+                    ]
+                  }
+                ]
+              }
+            ],
+            "keep": [],
+            "volumeFraction": 0.4,
+            "filterRadiusMm": 3,
+            "maxIterations": 200,
+            "field": "/work/beam/out/density.vtu",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/mesh",
+          "instance": {
+            "mesh": 12345,
+            "meshSha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+            "groupMap": "/work/beam/cache/topopt/groups.json",
+            "material": {
+              "eMpa": 2000,
+              "nu": 0.35
+            },
+            "cases": [
+              {
+                "id": "tip",
+                "held": [
+                  1
+                ],
+                "loads": [
+                  {
+                    "group": 2,
+                    "forceN": [
+                      0,
+                      0,
+                      -10
+                    ]
+                  }
+                ]
+              }
+            ],
+            "keep": [],
+            "volumeFraction": 0.4,
+            "filterRadiusMm": 3,
+            "maxIterations": 200,
+            "field": "/work/beam/out/density.vtu"
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverElasticMaterial",
+      "valid": [
+        {
+          "eMpa": 2000,
+          "nu": 0.35
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/eMpa",
+          "instance": {
+            "nu": 0.35
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "eMpa": 2000,
+            "nu": 0.35,
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/eMpa",
+          "instance": {
+            "eMpa": "not-a-number",
+            "nu": 0.35
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverDensityCase",
+      "valid": [
+        {
+          "id": "tip",
+          "held": [
+            1
+          ],
+          "loads": [
+            {
+              "group": 2,
+              "forceN": [
+                0,
+                0,
+                -10
+              ]
+            }
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/id",
+          "instance": {
+            "held": [
+              1
+            ],
+            "loads": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "id": "tip",
+            "held": [
+              1
+            ],
+            "loads": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/id",
+          "instance": {
+            "id": 12345,
+            "held": [
+              1
+            ],
+            "loads": [
+              {
+                "group": 2,
+                "forceN": [
+                  0,
+                  0,
+                  -10
+                ]
+              }
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverDensityLoad",
+      "valid": [
+        {
+          "group": 2,
+          "forceN": [
+            0,
+            0,
+            -10
+          ]
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/group",
+          "instance": {
+            "forceN": [
+              0,
+              0,
+              -10
+            ]
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "group": 2,
+            "forceN": [
+              0,
+              0,
+              -10
+            ],
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/group",
+          "instance": {
+            "group": "not-a-number",
+            "forceN": [
+              0,
+              0,
+              -10
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/SolverDensityOutput",
+      "valid": [
+        {
+          "converged": true,
+          "iterations": 87,
+          "compliance": [
+            412.5,
+            301.2,
+            288.9
+          ],
+          "achievedVolumeFraction": 0.4,
+          "elements": 25200,
+          "libraryVersion": "0.3.15"
+        },
+        {
+          "converged": false,
+          "code": "topopt.no_support",
+          "libraryVersion": "0.3.15"
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/converged",
+          "instance": {
+            "iterations": 87,
+            "compliance": [
+              412.5,
+              301.2,
+              288.9
+            ],
+            "achievedVolumeFraction": 0.4,
+            "elements": 25200,
+            "libraryVersion": "0.3.15"
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "converged": true,
+            "iterations": 87,
+            "compliance": [
+              412.5,
+              301.2,
+              288.9
+            ],
+            "achievedVolumeFraction": 0.4,
+            "elements": 25200,
+            "libraryVersion": "0.3.15",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/converged",
+          "instance": {
+            "converged": "not-a-boolean",
+            "iterations": 87,
+            "compliance": [
+              412.5,
+              301.2,
+              288.9
+            ],
+            "achievedVolumeFraction": 0.4,
+            "elements": 25200,
+            "libraryVersion": "0.3.15"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "remove-property",
+          "pointer": "/converged",
+          "instance": {
+            "code": "topopt.no_support",
+            "libraryVersion": "0.3.15"
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "converged": false,
+            "code": "topopt.no_support",
+            "libraryVersion": "0.3.15",
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 1,
+          "mutation": "wrong-type",
+          "pointer": "/converged",
+          "instance": {
+            "converged": "not-a-boolean",
+            "code": "topopt.no_support",
+            "libraryVersion": "0.3.15"
+          }
+        }
+      ]
+    },
+    {
       "schema_id": "https://benchhand.dev/contracts/provider/protocol.schema.json#/$defs/CliRunInput",
       "valid": [
         {

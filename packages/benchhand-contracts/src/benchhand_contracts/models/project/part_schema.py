@@ -60,6 +60,55 @@ class PartHints(ContractModel):
     fdm: fdm_schema.FdmHints | None = None
 
 
+class LoadCaseForce(ContractModel):
+    """
+    A total force on the faces of one feature: n is [x, y, z] in newtons, in the part's frame
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    feature: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_]*$")]
+    """
+    A feature id of the part's `features.json`, as `drawing_features` names it. Whether the part has the feature is the build's check (`fea.feature_unknown`), not the schema's
+    """
+    n: Annotated[list[float], Field(max_length=3, min_length=3)]
+    """
+    A point or direction [x, y, z], in project units
+    """
+
+
+class LoadCase(ContractModel):
+    """
+    One static load case of a part: the faces held in every direction, and the forces on others. It is solved alone, in the part's own frame, with no contact (design-v8.7 §6 Static analysis). The object is closed
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        populate_by_name=True,
+    )
+    id: Annotated[str, Field(max_length=64, pattern="^[a-z][a-z0-9_-]*$")]
+    """
+    A load case id, which with the part number names its checks, as BEAM-0001/tip. Lower case, digits, _ and -, starting with a letter
+    """
+    fixed: Annotated[
+        list[Annotated[str, StringConstraints(max_length=64, pattern=r"^[a-z][a-z0-9_]*$")]],
+        Field(max_length=64, min_length=1),
+    ]
+    """
+    The features whose faces are held in every direction. At least one: a part with nothing held has no solution
+    """
+    forces: Annotated[list[LoadCaseForce], Field(max_length=64, min_length=1)]
+    """
+    The forces, each spread evenly over the faces of its feature. At least one
+    """
+    exclude_mm: Annotated[float | None, Field(gt=0.0)] = None
+    """
+    The size in mm of the zone round a held or loaded face that stress is not judged in, because a fully held face gives a singularity at its edge. Omitted, the solver's default of 5 mm (design-v8.7 §6 Convergence)
+    """
+
+
 class PartFile(ContractModel):
     """
     Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
@@ -142,3 +191,7 @@ class PartFile(ContractModel):
     The input bindings: each model parameter that receives a staged input file's path, by the name of a [build.inputs] entry of benchhand.toml
     """
     hints: PartHints | None = None
+    load_case: list[LoadCase] | None = None
+    """
+    The part's static-analysis load cases, the `[[load_case]]` tables. Each id names one case of this part, which the build solves on its own (design-v8.7 §6 Static analysis)
+    """

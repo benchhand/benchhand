@@ -1,14 +1,27 @@
 ...@../../classes
 direction: right
 
-"project_materials__ProjectMaterial": {
-  class: owned
-  label: "ProjectMaterial  «type»"
-  shape: sql_table
-  "name": "string" { constraint: "req" }
-  "density_g_cm3": "number" { constraint: "req" }
-  "fdm": "FdmMaterial"
-  "[key]": "object"
+"aggregate__project_materials__ProjectMaterial": {
+  class: aggregate
+  label: "ProjectMaterial"
+  "project_materials__ProjectMaterial": {
+    class: owned
+    label: "ProjectMaterial  «type»"
+    shape: sql_table
+    "name": "string" { constraint: "req" }
+    "density_g_cm3": "number" { constraint: "req" }
+    "fdm": "FdmMaterial"
+    "mechanical": "MaterialMechanical"
+    "[key]": "object"
+  }
+  "project_materials__MaterialMechanical": {
+    class: owned
+    label: "MaterialMechanical  «type»"
+    shape: sql_table
+    "e_mpa": "number"
+    "nu": "number"
+    "strength_mpa": "number"
+  }
 }
 "stub__process_fdm__FdmMaterial": {
   class: stub
@@ -16,4 +29,5 @@ direction: right
   link: "../../process/fdm/01-fdmmachine.svg"
 }
 
-"project_materials__ProjectMaterial"."fdm" -> "stub__process_fdm__FdmMaterial": "fdm [0..1]" { class: association }
+"aggregate__project_materials__ProjectMaterial"."project_materials__ProjectMaterial"."fdm" -> "stub__process_fdm__FdmMaterial": "fdm [0..1]" { class: association }
+"aggregate__project_materials__ProjectMaterial"."project_materials__ProjectMaterial"."mechanical" -> "aggregate__project_materials__ProjectMaterial"."project_materials__MaterialMechanical": "mechanical [0..1]" { class: composition }
