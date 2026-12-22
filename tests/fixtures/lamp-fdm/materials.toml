@@ -1,5 +1,5 @@
-# Densities are not in the reference (its petg profile holds no properties, DR-005): PETG's is design-v8.6 §2's
-# example value, the others are handbook values. See MAPPING.md.
+# Densities are not in the reference (its petg profile holds no properties, DR-005): PETG's is the M1.3
+# fixture's (tests/fixtures/project/materials.toml), the others are handbook estimates. See MAPPING.md.
 [petg]
 name = "PETG"
 density_g_cm3 = 1.27

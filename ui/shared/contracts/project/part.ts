@@ -40,7 +40,7 @@ export type PartFilePath = string;
 export type PartParameterName = string;
 
 /**
- * Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
+ * Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2)
  */
 export interface PartFile {
   title: string;
@@ -75,13 +75,17 @@ export interface PartFile {
    */
   density_g_cm3?: number;
   /**
-   * The supplier of a bought part; it needs mpn
+   * The manufacturer of a bought part, who owns its mpn
    */
-  supplier?: string;
+  manufacturer?: string;
   /**
-   * The supplier's part number
+   * The manufacturer's part number; it needs manufacturer
    */
   mpn?: string;
+  /**
+   * The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1
+   */
+  supplier?: string;
   /**
    * A commodity designation, such as DIN 471 5x0.6
    */

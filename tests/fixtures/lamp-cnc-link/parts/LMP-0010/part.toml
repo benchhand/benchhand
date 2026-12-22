@@ -4,7 +4,7 @@ supply = "buy"
 material = "brass"
 finish = "Cleaned"
 mass_target_g = 6.7
-# No supplier and no mpn: the reference found no catalogue part that meets the requirement (see README.md).
+# No manufacturer, mpn or supplier: the reference found no catalogue part that meets the requirement (see README.md).
 designation = "Heat-set insert, brass, thread M10x1-6H, L 12.7, OD 12.6 (no catalogue part identified)"
 model = "model.py"
 

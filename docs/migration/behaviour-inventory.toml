@@ -1146,7 +1146,7 @@ reason = "recheck/ is dropped after M5 (§13)"
 path = "packages/benchhand-core/tests/record/test_record_bom_commodity.py"
 disposition = "port"
 bead = "M2.7"
-reason = "INV-3: a bought part needs supplier and mpn or an eligible designation (part.sourcing_missing, part.designation_ineligible) under references"
+reason = "INV-3: a bought part needs manufacturer and mpn or an eligible designation (part.sourcing_missing, part.designation_ineligible) under references"
 
 [[module]]
 path = "packages/benchhand-core/tests/record/test_record_commitments.py"

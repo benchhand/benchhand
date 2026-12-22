@@ -13,6 +13,7 @@ TOML must agree on: the reference is read, never copied, so a drift in either is
 from __future__ import annotations
 
 import ast
+import csv
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -187,25 +188,34 @@ def test_the_fdm_parts_are_the_reference_s_and_print_in_the_pose_it_proposes() -
         assert (reference["process"], route["orientation"]["rotation"]["quaternion"]) == ("fdm", [1, 0, 0, 0])
 
 
-def test_the_bought_parts_keep_the_reference_s_supplier_and_part_number() -> None:
-    for pn in ["LMP-0008", "LMP-0009"]:
-        part, reference = fixture_part("lamp-fdm", pn), reference_part(pn)["procurement"]
+@pytest.mark.parametrize("lamp", LAMPS)
+@pytest.mark.parametrize("pn", ["LMP-0008", "LMP-0009"])
+def test_a_bushing_keeps_the_reference_s_manufacturer_and_mpn_and_selects_no_supplier(
+    lamp: str, pn: str
+) -> None:
+    """The reference names SPIROL as the manufacturer, with its part number, and selects no supplier."""
+    part, reference = fixture_part(lamp, pn), reference_part(pn)
+    procurement = reference["procurement"]
 
-        assert (part["supplier"], part["mpn"], part["designation"]) == (
-            reference["manufacturer"],
-            reference["manufacturer_part_number"],
-            reference["designation"],
-        )
+    assert (part["manufacturer"], part["mpn"], part["designation"]) == (
+        procurement["manufacturer"],
+        procurement["manufacturer_part_number"],
+        procurement["designation"],
+    )
+    assert reference["supplier"] is None
+    assert "supplier" not in part
 
 
-def test_the_lampholder_insert_stays_unsourced_as_the_reference_has_it() -> None:
-    part, reference = fixture_part("lamp-fdm", "LMP-0010"), reference_part("LMP-0010")
+@pytest.mark.parametrize("lamp", LAMPS)
+def test_the_lampholder_insert_stays_unsourced_as_the_reference_has_it(lamp: str) -> None:
+    part, reference = fixture_part(lamp, "LMP-0010"), reference_part("LMP-0010")
+    procurement = reference["procurement"]
 
-    assert "supplier" not in part and "mpn" not in part
-    assert "manufacturer" not in reference["procurement"]
-    assert "manufacturer_part_number" not in reference["procurement"]
-    assert "no catalogue" in reference["procurement"]["open"]["manufacturer"]
-    assert part["designation"] == reference["procurement"]["designation"]
+    assert {"manufacturer", "mpn", "supplier"}.isdisjoint(part)
+    assert reference["supplier"] is None
+    assert {"manufacturer", "manufacturer_part_number"}.isdisjoint(procurement)
+    assert "no catalogue" in procurement["open"]["manufacturer"]
+    assert part["designation"] == procurement["designation"]
 
 
 def test_the_joints_keep_the_reference_numbers_in_lower_case(assembly: dict[str, Any]) -> None:
@@ -245,14 +255,48 @@ def test_the_head_tilt_is_the_reference_s_revolute_joint_that_the_freecad_docume
     )
 
 
-def test_each_part_is_placed_once_in_the_subassembly_that_holds_it_in_the_reference(
-    assembly: dict[str, Any],
-) -> None:
-    reference = {each["id"]: set(each["parts"]) for each in reference_yaml("assembly.yaml")["subassemblies"]}
-    placed = [(each["pn"], each["parent"]) for each in assembly["occurrence"].values()]
+def reference_placements() -> Counter[tuple[str, str]]:
+    """Each (PN, subassembly) of the reference with its count: one for each ``parts`` entry, and one for each
+    named occurrence (``@ring-base``) the subassembly lists."""
+    document = reference_yaml("assembly.yaml")
+    named = {each["id"]: each["PN"] for each in document["occurrences"]}
+    counts: Counter[tuple[str, str]] = Counter()
+    for sub in document["subassemblies"]:
+        counts.update((pn, sub["id"]) for pn in sub["parts"])
+        counts.update((named[name.removeprefix("@")], sub["id"]) for name in sub.get("occurrences", []))
+    return counts
 
-    assert sorted(pn for pn, _ in placed) == PARTS
-    assert all(pn in reference[parent] for pn, parent in placed)
+
+def reference_bom() -> Counter[str]:
+    with (REFERENCE / "bom.csv").open(encoding="utf-8", newline="") as handle:
+        return Counter({row["PN"]: int(row["qty"]) for row in csv.DictReader(handle)})
+
+
+def test_the_reference_placements_add_up_to_its_bom_quantities() -> None:
+    """Guards the count the fixture is held to: the reference's subassemblies place each PN its BOM qty times."""
+    by_pn: Counter[str] = Counter()
+    for (pn, _), count in reference_placements().items():
+        by_pn[pn] += count
+
+    assert by_pn == reference_bom()
+
+
+@pytest.mark.parametrize("lamp", LAMPS)
+def test_each_kept_part_is_placed_as_often_and_in_the_subassembly_the_reference_places_it(lamp: str) -> None:
+    root = FIXTURES / lamp
+    assembly = document(load_assembly(root))
+    kept = {path.name for path in (root / "parts").iterdir()}
+    placed = Counter((each["pn"], each["parent"]) for each in assembly["occurrence"].values())
+    expected = Counter({key: count for key, count in reference_placements().items() if key[0] in kept})
+
+    assert "kit" not in assembly, "a kit's qty would add to the counts"
+    assert placed == expected
+    assert Counter(pn for pn, _ in placed.elements()) == Counter(
+        {pn: qty for pn, qty in reference_bom().items() if pn in kept}
+    )
+
+
+def test_every_part_sits_at_the_zero_pose(assembly: dict[str, Any]) -> None:
     assert all("at" not in each and "rot" not in each for each in assembly["occurrence"].values())
 
 

@@ -11,7 +11,7 @@ Old paths are under `reference/examples/lamp-arm/hw/` (never edited). New paths 
 | `manufacturing/capabilities.yaml` profile `h2d` | `benchhand.toml` `[machines] fdm = "h2d"` | the machine entry stays in the library |
 | `parts/LMP-00nn/part.yaml` | `parts/LMP-00nn/part.toml` | one table of fields; see the part table below |
 | `parts/LMP-00nn/model.py` | `parts/LMP-00nn/model.py` | `PARAMS` moved to `[parameters]`; the hooks read `params` |
-| `requirements.yaml` REQ-001 to REQ-007 | `requirements.toml` | same ids and text; `verification.criteria` is `criteria` |
+| `requirements.yaml` REQ-001 to REQ-007 | `requirements.toml` | same ids and text; `verification.criteria` is `criteria`; see Requirements |
 | `manufacturing/materials.yaml` `petg`, and the material strings of the parts | `materials.toml` | `petg`, `aluminium`, `brass-c36000`, `brass`; see Densities |
 | `interfaces.yaml` IF-001, IF-003, IF-005 | `interfaces.toml` | see Interfaces |
 | `assembly.yaml` occurrences, subassemblies, joints | `assembly.toml` | see Joints |
@@ -37,11 +37,15 @@ the bead's list doesn't name.
 - `make_buy` becomes `supply`. `process: purchased` is dropped, since only a made part names a process.
 - `mass_target` is in grams (DR-002), as `mass_target_g`.
 - `decisions`, `intent`, `manufacture` and `procurement.specification`: no home in the v8 part. The decisions
-  aren't copied; the supplier, MPN and designation of a bought part are kept.
+  aren't copied; the manufacturer, MPN and designation of a bought part are kept.
 - `drawing` (datums, views, features, dimensions, tolerances, notes, sheet): the `[drawing]` table is a later
   bead's (design-v8.6 §10). Only the print orientation of LMP-0001 and LMP-0004 is kept, as `[hints.fdm]`.
-- `supplier: null` and the BOM's `unit`: the first is an empty field, the second derived.
-- LMP-0010: no `supplier` and no `mpn`, because the reference names none. See `README.md`.
+- LMP-0008 and LMP-0009: `procurement.manufacturer` is `manufacturer` and
+  `procurement.manufacturer_part_number` is `mpn`. SPIROL International Corporation makes the bushings;
+  it is not a supplier. The reference has `supplier: null` and selects no supplier (`part.yaml:9` and its
+  `availability` note), so `supplier` is omitted. The titles keep the catalogue names. The BOM's `unit` is
+  derived.
+- LMP-0010: no `manufacturer`, no `mpn` and no `supplier`, because the reference names none. See `README.md`.
 - LMP-0003 in `lamp-cnc-link` is `supply = "make"` with `process = "cnc"`, from `parts/LMP-0003/part.yaml:4-8`.
 
 ## Units and frames
@@ -88,19 +92,43 @@ features are ones the models emit. IF-006 is new: it is the interface that makes
 end of one whose other end isn't (design-v8.6 §2, INV-4). Its clearance is the reference's: the clevis slot is 7.4 mm
 (`slot_w` of LMP-0003) and the knuckle 7.0 mm (`knuckle_t` of LMP-0004), 0.2 mm a side. No interface has a `region`,
 because none was measured from a build.
+The heat-set limits of IF-001, IF-003 and IF-005 aren't copied: `hole_d`, `hole_tol`, `depth_min`,
+`engagement_length_mm`, the insert and source strings, and the fit notes (`interfaces.yaml:12,42,63`). The
+interfaces keep only the pair and the feature. M4.15's `lamp-fdm-sheets` fixture states the seat and insert
+limits, with the fit text its sheets draw (design-v8.6 §14, M4.15).
 Not copied: IF-002 and IF-004, which need LMP-0002 or the work surface.
 
 ## Densities and materials
 
-The reference gives no density. `petg` is design-v8.6 §2's 1.27 g/cm3. The others are handbook values:
-`aluminium` 2.70, `brass-c36000` and `brass` 8.50. They are here because `density_g_cm3` is required. The `[petg.fdm]` ranges are the M1.3
-fixture's. `aluminium` is "Aluminum 6061-T6" as the reference spells it.
+The reference gives no density, and `density_g_cm3` is required, so each comes from a named source. The
+values marked [E] are estimates, typical handbook values rather than measurements of this lamp's stock.
+
+| Material | Density, g/cm3 | Source |
+|---|---|---|
+| `petg` | 1.27 | the M1.3 fixture `tests/fixtures/project/materials.toml:2-4`, copied with its `[petg.fdm]` ranges |
+| `aluminium` | 2.70 [E] | ASM Aerospace Specification Metals, "Aluminum 6061-T6; 6061-T651" data sheet: 2.7 g/cc, Aluminum Association typical (https://asm.matweb.com/search/specificmaterial.asp?bassnum=ma6061t6) |
+| `brass-c36000` | 8.50 [E] | MatWeb, "Mueller Alloy 3600 Free Cutting Brass (UNS C36000)": 8.50 g/cc, 0.307 lb/in3, based on the UNS number (https://www.matweb.com/search/datasheet_print.aspx?matguid=bb4cc1ba76ca45d69aec07b39629a8f5) |
+| `brass` | 8.50 [E] | the C36000 value above: the reference names no alloy for LMP-0010, so this is the nearest stated brass |
+
+`aluminium` is "Aluminum 6061-T6" as the reference spells it.
 
 ## Operations, decisions and open questions
 
 Not copied: the reference's `operations` (M4.8 adds `[[operation]]`), its drawing block, `decisions/DR-*.md` (the
 decision files are M2.12's), `open_questions` (no v8 entity), `bom.csv` and `verification.csv` (derived, or removed
 by §2), and `flow.profile`.
+
+## Requirements
+
+REQ-007's `priority: could` becomes `priority = "may"`. A v8 requirement's priority is `must`, `should` or
+`may` (design-v8.6 §2), and `could` is the reference's word for the lowest one. The other six keep theirs.
+
+## Repository tooling
+
+The geometry scripts import the kernel's `cadquery`, which the workspace environment lacks, and keep the
+reference's code. So `pyproject.toml` leaves `tests/fixtures/lamp-*/parts/*/model.py` out of ruff
+(`[tool.ruff] extend-exclude`) and out of pyright (`[tool.pyright] exclude`), each with a comment saying why. Nothing
+else in the fixture is excluded.
 
 ## Parameters
 

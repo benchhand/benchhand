@@ -4,8 +4,8 @@
 
 // parts/<PN>/part.toml (design-v8.3 §2; bead bhn-yxm1r.3): one part's fields, its build parameters, its
 // input bindings and its process hints. supply replaces make_buy (OA-9). Reference and sourcing rules, such as
-// a buy part's supplier or designation, or a binding to a missing [build.inputs] entry, are save checks
-// (M2.7), not schema rules.
+// a buy part's manufacturer and mpn or designation, or a binding to a missing [build.inputs] entry, are save
+// checks (M2.7), not schema rules. The schema holds one pairing: an mpn needs its manufacturer.
 
 import "@typespec/json-schema";
 import "../process/fdm.tsp";
@@ -17,7 +17,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/project/part/")
 namespace Project.Part;
 
-/** Provisional: one part.toml. model and step are exclusive. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
+/** Provisional: one part.toml. model and step are exclusive, and an mpn needs its manufacturer. A made part names its process plugin, by an id that need not be registered, and a bought or existing part names none. The object is closed (design-v8.3 §2) */
 @summary("PartFile")
 @id("https://benchhand.dev/contracts/project/part.schema.json")
 @extension("x-version", "0.1.0")
@@ -26,6 +26,7 @@ namespace Project.Part;
 @extension("if", #{ properties: #{ supply: #{ `const`: "make" } } })
 @extension("then", #{ required: #["process"] })
 @extension("else", #{ not: #{ required: #["process"] } })
+@extension("dependentRequired", #{ mpn: #["manufacturer"] })
 model PartFile {
   @minLength(1)
   title: string;
@@ -59,13 +60,17 @@ model PartFile {
   @minValueExclusive(0)
   density_g_cm3?: float64;
 
-  /** The supplier of a bought part; it needs mpn */
+  /** The manufacturer of a bought part, who owns its mpn */
   @minLength(1)
-  supplier?: string;
+  manufacturer?: string;
 
-  /** The supplier's part number */
+  /** The manufacturer's part number; it needs manufacturer */
   @minLength(1)
   mpn?: string;
+
+  /** The supplier the part is bought from, which may be its manufacturer or a distributor. It is independent of manufacturer and mpn, and omitted while no supplier is selected. A supplier's own order number is out of scope in v1 */
+  @minLength(1)
+  supplier?: string;
 
   /** A commodity designation, such as DIN 471 5x0.6 */
   @minLength(1)
