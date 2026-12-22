@@ -652,6 +652,29 @@ def test_a_wall_thinner_than_the_first_ray_start_is_still_measured(world: World)
     assert row["sampled_min_mm"] == pytest.approx(5e-5, abs=1e-6)
 
 
+def _micro_cavity_slab() -> Any:
+    """A 10 x 10 x 6e-5 mm closed slab with a sealed cavity from z 4e-6 to 8e-6 mm, 0.4 of the way up at its centre."""
+    return BRepAlgoAPI_Cut(box((0, 0, 0), (10, 10, 6e-5)), box((2, 2, 4e-6), (6, 6, 4e-6))).Shape()
+
+
+def _bottom_ray_length(slab: Any) -> float | None:
+    """The length ``measure._ray_length`` credits to the ray inward from the centre of the slab's bottom face."""
+    from OCP.BRepClass3d import BRepClass3d_SolidClassifier
+    from OCP.IntCurvesFace import IntCurvesFace_ShapeIntersector
+
+    caster = IntCurvesFace_ShapeIntersector()
+    caster.Load(slab, 1e-6)
+    return measure._ray_length(caster, BRepClass3d_SolidClassifier(slab), (5.0, 5.0, 0.0), (0.0, 0.0, -1.0))
+
+
+def test_a_ray_start_is_never_taken_across_a_cavity_into_the_material_beyond(world: World) -> None:
+    slab = _micro_cavity_slab()
+    length = _bottom_ray_length(slab)
+    assert length is None or length == pytest.approx(4e-6, abs=1e-7), "the first exit is at 4e-6, not the roof's 6e-5"
+    row = walls(world, {FOIL: slab})[FOIL]
+    assert row["sampled_min_mm"] == pytest.approx(4e-6, abs=1e-7)
+
+
 def test_each_solid_of_a_disjoint_compound_is_measured_against_its_own_boundary(world: World) -> None:
     pair = measure.compound([box((0, 0, 0), (10, 10, 2)), box((0, 0, 3), (10, 10, 5))])
     mixed = measure.compound([box((0, 0, 0), (10, 10, 2)), facing_sheets(5)])

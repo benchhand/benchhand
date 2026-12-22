@@ -40,7 +40,8 @@ WALL_GRID = 5
 """Wall samples are taken on a grid of this many points along each parametric axis of a face."""
 WALL_RAY_STARTS_MM = (1e-4, 1e-5, 1e-6)
 """How far inside the material a wall ray may start, so it doesn't meet the face it leaves: the first of these whose
-start lies inside the solid, so a wall thinner than the first is still crossed. A ray with no start inside is a miss."""
+start lies inside the solid and whose short segment from the surface point crosses no face, so a wall thinner than
+the first is still crossed and a start is never taken across a boundary. A ray with no such start is unsampled."""
 WALL_CLASSIFY_TOLERANCE_MM = 1e-7
 """The tolerance of the test that a ray's start lies inside its solid."""
 WALL_MIN_HIT_PERCENT = 95
@@ -427,10 +428,20 @@ def _exit_length(caster: Any, start: Any, inward: Any) -> float | None:
     return float(caster.WParameter(1)) if out.Dot(gp_Vec(inward)) > 0.0 else None
 
 
+def _clear_run(caster: Any, point: Vector, inward: Any, advance: float) -> bool:
+    """Whether the segment of length ``advance`` from ``point`` along ``inward`` meets no face of the solid beyond
+    the one ``point`` lies on, so a start at its end is in the same stretch of material."""
+    from OCP.gp import gp_Lin, gp_Pnt  # noqa: PLC0415
+
+    caster.Perform(gp_Lin(gp_Pnt(*point), inward), 0.0, advance + WALL_CLASSIFY_TOLERANCE_MM)
+    return all(caster.WParameter(n) <= WALL_CLASSIFY_TOLERANCE_MM for n in range(1, caster.NbPnt() + 1))
+
+
 def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> float | None:
     """How far the ray inward from ``point`` goes before it leaves the solid, from the first start of
-    ``WALL_RAY_STARTS_MM`` that ``inside`` (the solid's classifier) places in the material. None when the ray
-    leaves through no face, or no start is inside."""
+    ``WALL_RAY_STARTS_MM`` that ``inside`` (the solid's classifier) places in the material with no face between it
+    and ``point``. None when the ray leaves through no face, or no start qualifies: the ray is unsampled and never
+    credits a hit."""
     from OCP.gp import gp_Dir, gp_Pnt  # noqa: PLC0415
     from OCP.TopAbs import TopAbs_IN  # noqa: PLC0415
 
@@ -438,7 +449,7 @@ def _ray_length(caster: Any, inside: Any, point: Vector, normal: Vector) -> floa
     for advance in WALL_RAY_STARTS_MM:
         start = gp_Pnt(*(c - n * advance for c, n in zip(point, normal, strict=True)))
         inside.Perform(start, WALL_CLASSIFY_TOLERANCE_MM)
-        if inside.State() == TopAbs_IN:
+        if inside.State() == TopAbs_IN and _clear_run(caster, point, inward, advance):
             length = _exit_length(caster, start, inward)
             return None if length is None else length + advance
     return None
