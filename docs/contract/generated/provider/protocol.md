@@ -3631,6 +3631,11 @@ Condition:
         "code"
       ]
     }
+  },
+  "else": {
+    "required": [
+      "code"
+    ]
   }
 }
 ```

@@ -4901,6 +4901,11 @@
                 "code"
               ]
             }
+          },
+          "else": {
+            "required": [
+              "code"
+            ]
           }
         }
       ],

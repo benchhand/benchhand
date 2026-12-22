@@ -19,7 +19,7 @@ using TypeSpec.JsonSchema;
 @baseUri("https://benchhand.dev/contracts/solver/analysis/")
 namespace Solver.Analysis;
 
-/** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement and, when the stress is eligible, the safety factor, and no code. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress. The object is closed */
+/** Provisional: the report of one load case's analysis. A converged report holds at least two levels, the displacement, the load resultants and the reaction, and, when the stress is eligible, the safety factor, and no code. Whether the resultants match the applied forces and the reaction balances them is the load check's (M3.16), not the schema's. Any other report holds a code and neither value, so only a converged solve sets a measured value. A safety factor needs an eligible stress, and a stress is eligible only when its region keeps at least 10 % of the nodes. The object is closed */
 @summary("AnalysisReport")
 @id("https://benchhand.dev/contracts/solver/analysis.schema.json")
 @extension("x-version", "0.1.0")
@@ -30,9 +30,9 @@ namespace Solver.Analysis;
     #{
       `if`: #{ properties: #{ status: #{ `const`: "converged" } } },
       then: #{
-        required: #["displacement_mm"],
+        required: #["displacement_mm", "loads", "reaction_n"],
         not: #{ required: #["code"] },
-        properties: #{ levels: #{ minItems: 2 } },
+        properties: #{ levels: #{ minItems: 2 }, loads: #{ minItems: 1 } },
       },
       `else`: #{
         required: #["code"],
@@ -171,13 +171,16 @@ model AnalysisLoadCheck {
   resultant_n: Project.Shared.ProjectVec3;
 }
 
-/** Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected */
+/** Whether the converged stress counts as strength evidence. The assessed region is the part outside the exclusion zone. When it isn't eligible, the report says why and holds no safety factor, and the stiffness is unaffected. An eligible stress keeps at least 10 % of the nodes (design-v8.7 C-06) */
 @extension(
   "allOf",
   #[
     #{
       `if`: #{ properties: #{ eligible: #{ `const`: true } } },
-      then: #{ not: #{ required: #["reason"] } },
+      then: #{
+        not: #{ required: #["reason"] },
+        properties: #{ kept_fraction: #{ minimum: 0.1 } },
+      },
       `else`: #{ required: #["reason"] },
     }
   ]
@@ -212,8 +215,8 @@ union StrengthIneligibleReason {
         level: 1,
         size_mm: 7.2,
         nodes: 1180,
-        max_displacement_mm: 1.31,
-        max_von_mises_mpa: 5.9,
+        max_displacement_mm: 1.335,
+        max_von_mises_mpa: 6.03,
         nodes_outside_zone: 410,
       },
       #{
@@ -225,7 +228,7 @@ union StrengthIneligibleReason {
         nodes_outside_zone: 1630,
       }
     ],
-    convergence: #{ displacement_pct: 1.8, stress_pct: 1.2 },
+    convergence: #{ displacement_pct: 1.8, stress_pct: 1.1 },
     zone: #{ exclude_mm: 5, features: #["fixed_end", "load_end"] },
     loads: #[
       #{
@@ -275,7 +278,7 @@ union StrengthIneligibleReason {
   }
 );
 
-@@example(AnalysisChange, #{ displacement_pct: 1.8, stress_pct: 1.2 });
+@@example(AnalysisChange, #{ displacement_pct: 1.8, stress_pct: 1.1 });
 
 @@example(
   AnalysisZone,

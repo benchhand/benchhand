@@ -26,6 +26,7 @@ from benchhand_contracts import violations
 from benchhand_core.project import load
 from benchhand_core.project.assembly import load_assembly
 from benchhand_core.project.settings import load_project_settings
+from benchhand_core.record.contracts import shown_location
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
 BEAM = FIXTURES / "fea-beam"
@@ -88,6 +89,20 @@ def test_a_load_case_with_an_unknown_key_is_a_schema_finding_at_the_load_case() 
     assert [(each.code, each.path, each.pointer, each.line, each.column) for each in found.findings] == [
         ("record.schema", PART_FILE, "/load_case/0", 13, 1)
     ]
+    assert '"colour"' in found.findings[0].message
+    assert "red" not in found.findings[0].message
+
+
+def test_the_unknown_key_in_a_finding_is_named_and_bounded() -> None:
+    keys = [f"extra{index}_" + "x" * 500 for index in range(6)]
+    text = _beam_part_text().replace('id = "tip"', 'id = "tip"\n' + "".join(f'{key} = "v"\n' for key in keys))
+
+    found = load.judge(PART_FILE, text, load.PART)
+
+    message = found.findings[0].message
+    assert "extra0_" in message
+    assert "extra3_" not in message
+    assert len(message) < 1500
 
 
 def test_a_force_with_two_components_is_a_schema_finding_at_its_vector() -> None:
@@ -194,6 +209,22 @@ def test_the_examples_of_the_report_are_valid() -> None:
     assert [each for each in (_report(0), _report(1)) if violations(ANALYSIS, each)] == []
 
 
+def _percent(first: float, last: float) -> float:
+    return abs(last - first) / last * 100
+
+
+def test_the_converged_example_reports_the_changes_its_levels_give_and_stays_under_the_cutoff() -> None:
+    report = _report(0)
+    first, last = report["levels"][-2:]
+    shown = report["convergence"]
+
+    displacement = _percent(first["max_displacement_mm"], last["max_displacement_mm"])
+    stress = _percent(first["max_von_mises_mpa"], last["max_von_mises_mpa"])
+
+    assert (round(displacement, 1), round(stress, 1)) == (shown["displacement_pct"], shown["stress_pct"])
+    assert max(displacement, stress) < 3
+
+
 def _without(report: dict[str, Any], *keys: str) -> dict[str, Any]:
     return {key: value for key, value in report.items() if key not in keys}
 
@@ -223,6 +254,54 @@ REPORT_REFUSALS = {
 @pytest.mark.parametrize("break_it", REPORT_REFUSALS.values(), ids=REPORT_REFUSALS.keys())
 def test_a_report_that_breaks_a_join_is_refused(break_it: Any) -> None:
     assert violations(ANALYSIS, break_it(_report(0))) != []
+
+
+def _rules(document: dict[str, Any], schema_id: str = ANALYSIS) -> list[tuple[str, str, str | None]]:
+    """Each violation as its pointer, the failing keyword's place in the contract and the property it asks for."""
+    return [
+        (each.pointer, shown_location(each.schema_path).split("#", 1)[1], each.missing)
+        for each in violations(schema_id, document)
+    ]
+
+
+CONTRADICTIONS = {
+    "an eligible stress that keeps 4 % of the nodes": (
+        lambda r: {**r, "eligibility": {"eligible": True, "kept_fraction": 0.04}},
+        [
+            (
+                "/eligibility/kept_fraction",
+                "/$defs/StrengthEligibility/allOf/0/then/properties/kept_fraction/minimum",
+                None,
+            )
+        ],
+    ),
+    "a converged report with no load resultants": (
+        lambda r: _without(r, "loads"),
+        [("", "/allOf/0/then/required", "loads")],
+    ),
+    "a converged report with an empty load list": (
+        lambda r: {**r, "loads": []},
+        [("/loads", "/allOf/0/then/properties/loads/minItems", None)],
+    ),
+    "a converged report with no reaction": (
+        lambda r: _without(r, "reaction_n"),
+        [("", "/allOf/0/then/required", "reaction_n")],
+    ),
+}
+
+
+@pytest.mark.parametrize(("break_it", "expected"), CONTRADICTIONS.values(), ids=CONTRADICTIONS.keys())
+def test_a_report_that_contradicts_the_design_is_refused_by_the_rule_that_says_so(
+    break_it: Any, expected: list[tuple[str, str, str | None]]
+) -> None:
+    assert _rules(_report(0)) == []
+    assert _rules(break_it(_report(0))) == expected
+
+
+def test_an_eligible_stress_keeping_exactly_a_tenth_of_the_nodes_is_accepted() -> None:
+    report = {**_report(0), "eligibility": {"eligible": True, "kept_fraction": 0.1}}
+
+    assert violations(ANALYSIS, report) == []
 
 
 UNCONVERGED_REFUSALS = {
@@ -343,6 +422,17 @@ def test_a_density_result_that_breaks_a_join_is_refused(break_it: Any) -> None:
         )
         != []
     )
+
+
+def test_a_density_result_that_didnt_converge_names_its_code_by_the_rule_that_says_so() -> None:
+    result = {**_example("provider/protocol.schema.json", "SolverDensityOutput"), "converged": False}
+
+    found = [
+        (each.pointer, shown_location(each.schema_path).split("#", 1)[1], each.missing)
+        for each in violations(_def("SolverDensityOutput"), result)
+    ]
+
+    assert found == [("", "/$defs/SolverDensityOutput/allOf/1/else/required", "code")]
 
 
 def test_a_density_run_that_reached_its_limit_keeps_its_figures_and_a_refusal_has_none() -> None:

@@ -1448,6 +1448,7 @@ union SolverDensityCode {
     #{
       `if`: #{ properties: #{ converged: #{ `const`: true } } },
       then: #{ not: #{ required: #["code"] } },
+      `else`: #{ required: #["code"] },
     }
   ]
 )
