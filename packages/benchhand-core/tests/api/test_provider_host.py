@@ -3897,7 +3897,8 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_and_the_host
     fake: Callable[..., Fake], monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     """The reactions of protocol sections 1, 2, 5 and 8 for every fault, on the kit's fake provider in this process:
-    the host's side of each is the same whatever carries the provider's bytes."""
+    the host's side of each is the same whatever carries the provider's bytes. A second provider then answers a
+    call through the same scheduler (SC-002)."""
     reaction = REACTIONS[name]
     clock = Clock()
     each = fake(reaction.fault, at=reaction.at, in_process=monkeypatch, **reaction_options(reaction, clock))
@@ -3906,6 +3907,11 @@ def test_fake_provider_each_fault_gets_the_reaction_of_the_protocol_and_the_host
     assert each.process.wait(KILLED_SECONDS) == (3 if reaction.diagnostic == "provider-exited" else -9)
     assert each.process.ended_on_its_own() == (reaction.diagnostic == "provider-exited")
     assert_stderr(each, reaction, failure)
+    # SC-002 and T014: the same scheduler runs a second provider's call after the fault
+    second = fake("none", in_process=monkeypatch, deadlines=clock.deadlines)
+    second.connection.start()
+    result = second.connection.call(second.request()).result(timeout=KILLED_SECONDS)
+    assert result == {"coverage": {"status": "pass"}, "artifacts": []}
 
 
 REAL_PROCESS_FAULTS = [

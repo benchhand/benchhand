@@ -402,4 +402,4 @@ def test_the_module_scans_the_directory_it_is_given(tmp_path: Path) -> None:
     report = json.loads(run.stdout)
     assert report["unregistered"] == ["migrate.undo_skipped"]
     assert report["computed"] == ["emitter.py:4"]
-    assert report["codes"]["decision.duplicate"] == "two decision files have the same id"
+    assert report["codes"] == codes.CODES

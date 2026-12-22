@@ -12,7 +12,6 @@ and the compile tool's Go types (``go_types``) from them.
 from __future__ import annotations
 
 import fcntl
-import filecmp
 import os
 import shutil
 import tempfile
@@ -139,7 +138,8 @@ def _compare(repo_root: Path, fresh_root: Path, rel_dir: str) -> list[str]:
     lines = [f"missing  {rel_dir}/{rel}" for rel in sorted(fresh - committed)]
     lines += [f"extra    {rel_dir}/{rel}" for rel in sorted(committed - fresh)]
     for rel in sorted(committed & fresh):
-        if not filecmp.cmp(repo_root / rel_dir / rel, fresh_root / rel_dir / rel, shallow=False):
+        # the bytes are read on every call: filecmp.cmp caches its verdict by path, size and mtime
+        if (repo_root / rel_dir / rel).read_bytes() != (fresh_root / rel_dir / rel).read_bytes():
             lines.append(f"changed  {rel_dir}/{rel}")
     return lines
 
