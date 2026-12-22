@@ -45,6 +45,7 @@ TRUSTED_COMMANDS: dict[str, tuple[str, ...]] = {
     "acceptance-rc2": ("uv", "run", "--locked", "pytest", "-m", "rc2", "-p", "no:cacheprovider"),
     "acceptance-rc3": ("uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"),
     "acceptance-rc4": ("uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"),
+    "acceptance-rc5": ("uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"),
 }
 
 _ISSUE_KEYS: dict[str, type] = {"id": str, "status": str, "labels": list}

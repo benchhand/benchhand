@@ -12,7 +12,8 @@ like the run's configuration. The edge's state stays out of ``CallContext``, who
 
 ``OneShotSession`` and ``NoJobService`` serve a run of one command, the command line's and ``debug call``'s
 (spec 014, FR-019). That run's project is the one resolved at start, nothing binds after it, and no job thread
-runs.
+runs. ``ServerSession`` serves ``benchhand mcp``: bound at start or unbound, and bound once later by
+``project.open`` (spec 014, FR-025 to FR-028).
 
 An edge module reaches this module only through ``benchhand_core.middleware``, the gate, which re-exports it
 (spec 011, FR-022; ``tests/test_call_path_imports.py``)."""
@@ -20,6 +21,7 @@ An edge module reaches this module only through ``benchhand_core.middleware``, t
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -106,6 +108,33 @@ class OneShotSession:
 
     def accepts(self, folder: Path) -> bool:
         return self.start is not None and Path(os.path.realpath(folder)) == self.start.root
+
+
+class ServerSession:
+    """The one session of a server process (spec 014, FR-025 to FR-028): bound at start to ``start``, or unbound
+    until a ``project.open`` binds it once, as ``project_open``. While unbound it accepts any folder; once bound only
+    its own. The first bind is one atomic step, so of two racing calls one binding wins and stays (FR-026)."""
+
+    def __init__(self, start: ProjectBinding | None = None) -> None:
+        self._binding = start
+        self._lock = threading.Lock()
+
+    def binding(self) -> ProjectBinding | None:
+        with self._lock:
+            return self._binding
+
+    def bind(self, folder: Path) -> ProjectBinding:
+        root = Path(os.path.realpath(folder))
+        with self._lock:
+            if self._binding is None:
+                self._binding = ProjectBinding(root, "project_open")
+            elif self._binding.root != root:
+                raise BindRefused(self._binding)
+            return self._binding
+
+    def accepts(self, folder: Path) -> bool:
+        with self._lock:
+            return self._binding is None or Path(os.path.realpath(folder)) == self._binding.root
 
 
 class NoJobService:

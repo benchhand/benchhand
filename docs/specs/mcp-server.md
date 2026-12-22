@@ -64,7 +64,7 @@ Baseline: pointers checked against `main` at `d5ed596b`.
 
 This is the capability page of Spec Kit spec `specs/014-mcp-server`. Where the two differ, the Spec Kit spec holds the decision. Its blocks B1 to B7 and this page's blocks MS-1 to MS-9 are mapped in `specs/014-mcp-server/plan.md`. The page lists the two capabilities as specced. Both are Phase 3, so they are outside the Phase 2 capability table of `phase-2.md`. That page still lists the spec, its capabilities and its block graph, and no Phase 2 register entry is joined to them.
 
-**Status.** The PR that adds this page ships the `mcp==2.3.0` dependency pin in `packages/benchhand/pyproject.toml` (with `uv.lock`) and documentation only. It ships no server, no session and no `benchhand mcp` launcher. The catalogue marks `mcp-server`, `project-session` and the `benchhand mcp` commands as planned (`docs/architecture/capabilities.md`), and the requirements, interfaces and blocks below describe that planned behaviour, not code on `main`.
+**Status.** M1.7 of design-v8.7 §14 (bead `bhn-yxm1r.7`) ships `benchhand mcp` on stdio: `benchhand/server/serve.py` over the bounded stdio reader. It serves the tool listing, the call path and the result of the requirements below, and the bootstrap instructions. Its `ServerSession` is bound at start by `--project` or the working directory, or later by `project.open`. The rest waits on its bead: client roots and profiles (`bhn-5c5i7`), the binding snapshot (`bhn-8c6eo`), the call budgets (`bhn-l4na2`), the shutdown grace and signals (`bhn-q4i2r`), resources and prompts (`bhn-726en`, `bhn-5xset`) and `--http` (`bhn-soroj`). [Phase 1](../phases/phase-1.md) lists what M1.7 left out.
 
 ## Capabilities
 

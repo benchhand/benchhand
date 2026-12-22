@@ -69,6 +69,7 @@ from benchhand_core.middleware import (
     ProjectBinding,
     ProjectSession,
     RegistryRefused,
+    ServerSession,
     Surface,
     ToolRegistry,
     build_chain,
@@ -78,6 +79,7 @@ from benchhand_core.middleware.registry import REGISTRY_FILE, REGISTRY_FOLDER
 from benchhand_core.providers import InputRoots, ProviderHost, builtin, discovery
 from benchhand_core.providers.environments.builder import EnvironmentBuilder
 from benchhand_core.providers.environments.store import CacheDirRefused, cache_root
+from benchhand_core.record.finding import error as finding_error
 from benchhand_core.storage.layout import ProjectLayout
 from platformdirs import user_config_path
 from typer.core import TyperGroup
@@ -94,6 +96,10 @@ if TYPE_CHECKING:
 APP_NAME = "benchhand"
 RECORD_FOLDER = ProjectLayout(Path()).design.as_posix()
 """The record folder that marks a project, ``design/`` (spec 003, FR-001)."""
+PROJECT_FILE = "benchhand.toml"
+"""The file that marks a project on the v8 layout, which ``benchhand mcp`` binds (design-v8.7 §1; spec 014, FR-055)."""
+SERVER_NO_PROJECT = "the --project folder holds no benchhand.toml, so the server doesn't start on it"
+"""Fixed text of the start error of ``benchhand mcp --project DIR`` on a folder that isn't a v8 project (FR-026)."""
 PROJECT_OPTION = "--project"
 PROJECT_REQUIRED = "cli.project_required"
 """The refusal of a command that works on a project, run outside one (FR-011)."""
@@ -308,6 +314,9 @@ class Edge:
     """The run's provider host, or None outside a project. ``main()`` closes it when the command is done."""
     session_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     """One id for every call of this run."""
+    session: ProjectSession = field(default_factory=lambda: OneShotSession(None))
+    """The run's project binding, the one the tool bodies were bound over: a ``OneShotSession`` for a command, and
+    for ``benchhand mcp`` a ``ServerSession``, which ``project.open`` may bind after start."""
 
     @property
     def provider_roots(self) -> tuple[Path, ...]:
@@ -487,16 +496,51 @@ def resolve_project(given: Path | None, cwd: Path) -> Path | None:
         return None
 
 
-def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | None = None) -> Edge:
+def resolve_server_project(given: Path | None, cwd: Path) -> Path | None:
+    """The project folder ``benchhand mcp`` binds at start, on the v8 layout: ``given`` (relative to ``cwd``), else
+    ``cwd``, resolved, when its ``benchhand.toml``, with links resolved, is a regular file inside it (spec 014,
+    FR-026, FR-055); else None. The file isn't read."""
+    try:
+        folder = (cwd / given if given is not None else cwd).resolve()
+        marker = (folder / PROJECT_FILE).resolve()
+        return folder if marker.is_relative_to(folder) and marker.is_file() else None
+    except (OSError, RuntimeError):
+        return None
+
+
+def _session(given: Path | None, host: Host, *, server: bool) -> tuple[Path | None, ProjectSession]:
+    """The run's project and session. A command's is resolved by ``design/`` and bound once at start. The server's
+    is resolved on the v8 layout and may bind later; a ``--project`` folder that isn't a v8 project is a start
+    error, ``EdgeFailed`` (FR-026). STUB(bhn-5c5i7): the client's roots aren't asked, so the working directory binds
+    at start."""
+    if not server:
+        project = resolve_project(given, host.cwd)
+        return project, _one_shot_session(project, given)
+    project = resolve_server_project(given, host.cwd)
+    if project is None:
+        if given is not None:
+            raise EdgeFailed(
+                [finding_error(PROJECT_REQUIRED, PROJECT_FILE, SERVER_NO_PROJECT)], SERVER_NO_PROJECT
+            )
+        return None, ServerSession()
+    source = BindingSource.option if given is not None else BindingSource.working_directory
+    return project, ServerSession(ProjectBinding(Path(os.path.realpath(project)), source.value))
+
+
+def build_edge(
+    given: Path | None, host: Host, cli_limits: Mapping[str, int] | None = None, *, server: bool = False
+) -> Edge:
     """Build the run's edge from the command line's ``--project`` value ``given``, its ``--limit`` values
     ``cli_limits`` by name and ``host``: decide every
     flag once, resolve the project, load the configuration and have the chain package bind the tool bodies and
     build the chain, so the edge never holds a body (spec 011, FR-060). Raises ``EdgeFailed`` when
     ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
-    state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything."""
+    state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything.
+    With ``server``, the edge is ``benchhand mcp``'s: its session is a ``ServerSession`` over a v8 project
+    (``_session``)."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
-    project = resolve_project(given, host.cwd)
+    project, session = _session(given, host, server=server)
     user_config_root = _resolved(host.user_config_dir)
     paths = ConfigPaths(
         user_file=user_config_root / CONFIG_FILE,
@@ -520,7 +564,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         config_findings=tuple(loaded.findings),
         environ=host.environ,
         _config=loaded.config,
-        session=_one_shot_session(project, given),
+        session=session,
         providers=providers,
         reserved_names=_core_commands(),
     )
@@ -539,6 +583,7 @@ def build_edge(given: Path | None, host: Host, cli_limits: Mapping[str, int] | N
         chain=chain,
         benchhand_version=version(APP_NAME),
         providers=providers,
+        session=session,
     )
 
 

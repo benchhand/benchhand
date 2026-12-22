@@ -48,8 +48,8 @@ cut = "bhn-bn3w.2"
 
 [[candidate]]
 n = 5
-summary = ""
-acceptance = ""
+summary = "docs/phases/phase-1.md"
+acceptance = "acceptance-rc5"
 cut = "bhn-0lyy"
 
 [[candidate]]
@@ -95,3 +95,8 @@ run = ["uv", "run", "--locked", "pytest", "-m", "rc3", "-p", "no:cacheprovider"]
 id = "acceptance-rc4"
 title = "rc.4 acceptance: the installed wheels validate the record, run the profile tools, seal a build and verify it"
 run = ["uv", "run", "--locked", "pytest", "-m", "rc4", "-p", "no:cacheprovider"]
+
+[[command]]
+id = "acceptance-rc5"
+title = "rc.5 acceptance: the installed wheels serve benchhand mcp, list the tools and open a copy of lamp-fdm"
+run = ["uv", "run", "--locked", "pytest", "-m", "rc5", "-p", "no:cacheprovider"]

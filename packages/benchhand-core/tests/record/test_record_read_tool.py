@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The ``record.read`` tool through the shipped registry, wiring and chain (bead bhn-1co8s; spec 014, FR-033 and
-FR-052). It returns one file of the ``design/`` record by its path, and reads nothing outside ``design/``."""
+FR-052), on the v8 project folder (design-v8.7 §1; bead bhn-yxm1r.7). It returns one file of the project folder by
+its project-relative path, and reads nothing outside the folder, in ``.git/`` or in benchhand's local state."""
 
 from __future__ import annotations
 
@@ -34,14 +35,16 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.tools import wiring
+from benchhand_core.record.errors import WorkLimit
+from benchhand_core.tools import record_read, wiring
 from recheck_support import FLAGS_FILE
 
-PRODUCT = "schema_version: 3\r\ntitle: Desk lamp\n# kept as written\n"
-PART = "pn: LMP-0001\ntitle: Arm\n"
+PROJECT = '[project]\r\ntitle = "Desk lamp"\n# kept as written\n'
+PART = 'pn = "LMP-0001"\ntitle = "Arm"\n'
 SECRET = "token: not-for-the-record\n"
 PATH_OUTSIDE = "record.path_outside"
-LINKED = "design/ is a link, not the record's folder, so nothing is read through it"
+OUTSIDE = "leads out of the project folder through a link, so it isn't read"
+PRIVATE = "is git's or benchhand's own state, not a project file, so it isn't read"
 CONTRACT_BASE = "https://benchhand.dev/contracts/record/read.schema.json"
 
 
@@ -112,12 +115,19 @@ def codes(envelope: Envelope) -> list[str]:
 
 @pytest.fixture
 def root(tmp_path: Path) -> Path:
-    """A project with a product record, a part record, and a file outside the record beside them."""
+    """A v8 project with its benchhand.toml and a part, a secret beside the folder, and git's and benchhand's own
+    state inside it."""
     project = tmp_path / "project"
-    (project / "design/parts/LMP-0001").mkdir(parents=True)
-    (project / "design/product.yaml").write_bytes(PRODUCT.encode())
-    (project / "design/parts/LMP-0001/part.yaml").write_bytes(PART.encode())
-    (project / "secret.txt").write_bytes(SECRET.encode())
+    (project / "parts/LMP-0001").mkdir(parents=True)
+    (project / "benchhand.toml").write_bytes(PROJECT.encode())
+    (project / "parts/LMP-0001/part.toml").write_bytes(PART.encode())
+    (tmp_path / "secret.txt").write_bytes(SECRET.encode())
+    (project / ".git").mkdir()
+    (project / ".git/config").write_bytes(SECRET.encode())
+    (project / ".benchhand/tmp").mkdir(parents=True)
+    (project / ".benchhand/tmp/plan.json").write_bytes(SECRET.encode())
+    (project / ".benchhand/version").mkdir()
+    (project / ".benchhand/version/manifest.json").write_bytes(b"{}\n")
     return project.resolve()
 
 
@@ -138,35 +148,41 @@ def test_record_read_has_its_contract_and_a_built_body_in_the_mcp_view() -> None
     assert not isinstance(body, PlaceholderBody)
 
 
-# A record member by its path
+# A project file by its path
 
 
-def test_record_read_returns_the_text_of_a_record_file_as_written(root: Path) -> None:
-    result = call(root, {"path": "design/product.yaml"})
+def test_record_read_returns_the_text_of_a_project_file_as_written(root: Path) -> None:
+    result = call(root, {"path": "benchhand.toml"})
 
     assert (result.status, result.findings) == (EnvelopeStatus.ok, [])
-    assert shown(result)["payload"] == {"path": "design/product.yaml", "text": PRODUCT}
+    assert shown(result)["payload"] == {"path": "benchhand.toml", "text": PROJECT}
 
 
-def test_record_read_returns_a_file_in_a_record_subfolder(root: Path) -> None:
-    result = call(root, {"path": "design/parts/LMP-0001/part.yaml"})
+def test_record_read_returns_a_file_in_a_project_subfolder(root: Path) -> None:
+    result = call(root, {"path": "parts/LMP-0001/part.toml"})
 
-    assert shown(result)["payload"] == {"path": "design/parts/LMP-0001/part.yaml", "text": PART}
+    assert shown(result)["payload"] == {"path": "parts/LMP-0001/part.toml", "text": PART}
+
+
+def test_record_read_returns_a_committed_version_file(root: Path) -> None:
+    result = call(root, {"path": ".benchhand/version/manifest.json"})
+
+    assert shown(result)["payload"] == {"path": ".benchhand/version/manifest.json", "text": "{}\n"}
 
 
 def test_the_stamp_names_the_file_read_with_the_digest_of_its_bytes(root: Path) -> None:
-    result = call(root, {"path": "design/product.yaml"})
+    result = call(root, {"path": "benchhand.toml"})
 
     inputs = shown(result)["provenance"]["inputs"]
     assert [(item["path"], item["sha256"]) for item in inputs] == [
-        ("design/product.yaml", hashlib.sha256(PRODUCT.encode()).hexdigest())
+        ("benchhand.toml", hashlib.sha256(PROJECT.encode()).hexdigest())
     ]
 
 
 def test_record_read_changes_no_file_of_the_project(root: Path) -> None:
     before = {path: path.read_bytes() for path in root.rglob("*") if path.is_file()}
 
-    result = call(root, {"path": "design/product.yaml"})
+    result = call(root, {"path": "benchhand.toml"})
 
     assert result.status == EnvelopeStatus.ok, "the read must run for the tree to prove anything"
     logs = root / ".benchhand/logs"
@@ -176,21 +192,23 @@ def test_record_read_changes_no_file_of_the_project(root: Path) -> None:
     assert after == before
 
 
-# Inside the record only
+# Inside the project folder only
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "secret.txt",
-        "design/../secret.txt",
-        "design/./product.yaml",
+        "../secret.txt",
+        "parts/../benchhand.toml",
+        "./benchhand.toml",
         "/etc/hostname",
-        "hw/product.yaml",
-        "design",
+        "parts\\LMP-0001\\part.toml",
+        "",
     ],
 )
-def test_a_path_outside_design_is_refused_before_any_read(root: Path, path: str) -> None:
+def test_a_path_that_isnt_lexically_inside_the_project_is_refused_before_any_read(
+    root: Path, path: str
+) -> None:
     result = call(root, {"path": path})
 
     assert (result.status, codes(result)) == (EnvelopeStatus.error, ["chain.validation.argument_invalid"])
@@ -198,86 +216,86 @@ def test_a_path_outside_design_is_refused_before_any_read(root: Path, path: str)
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 
-def test_a_link_that_leads_out_of_design_is_an_error_and_is_never_read(root: Path) -> None:
-    (root / "design/escape.yaml").symlink_to("../secret.txt")
+@pytest.mark.parametrize("path", [".git/config", ".benchhand/tmp/plan.json", "parts/.git/config"])
+def test_git_and_benchhand_state_is_refused_and_never_read(root: Path, path: str) -> None:
+    (root / "parts/.git").mkdir()
+    (root / "parts/.git/config").write_bytes(SECRET.encode())
 
-    result = call(root, {"path": "design/escape.yaml"})
+    result = call(root, {"path": path})
+
+    assert [(f.code, f.path, f.message) for f in result.findings] == [(PATH_OUTSIDE, path, PRIVATE)]
+    assert "not-for-the-record" not in json.dumps(shown(result))
+
+
+def test_a_link_into_git_state_is_refused_and_never_read(root: Path) -> None:
+    (root / "remote.toml").symlink_to(".git/config")
+
+    result = call(root, {"path": "remote.toml"})
+
+    assert [(f.code, f.message) for f in result.findings] == [(PATH_OUTSIDE, PRIVATE)]
+    assert "not-for-the-record" not in json.dumps(shown(result))
+
+
+def test_a_link_that_leads_out_of_the_project_is_an_error_and_is_never_read(root: Path) -> None:
+    (root / "escape.toml").symlink_to("../secret.txt")
+
+    result = call(root, {"path": "escape.toml"})
 
     assert result.status == EnvelopeStatus.error
-    assert [(f.code, f.path, f.message) for f in result.findings] == [
-        ("record.path_outside", "design/escape.yaml", "leads out of design/ through a link, so it isn't read")
-    ]
+    assert [(f.code, f.path, f.message) for f in result.findings] == [(PATH_OUTSIDE, "escape.toml", OUTSIDE)]
     assert "payload" not in shown(result)
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 
-def test_a_design_folder_that_is_a_link_out_of_the_project_is_never_read(tmp_path: Path) -> None:
+def test_a_folder_that_is_a_link_out_of_the_project_is_never_read(tmp_path: Path, root: Path) -> None:
     outside = tmp_path / "elsewhere"
     outside.mkdir()
-    (outside / "product.yaml").write_bytes(SECRET.encode())
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "design").symlink_to(outside, target_is_directory=True)
+    (outside / "part.toml").write_bytes(SECRET.encode())
+    (root / "parts/LMP-0002").symlink_to(outside, target_is_directory=True)
 
-    result = call(project.resolve(), {"path": "design/product.yaml"})
+    result = call(root, {"path": "parts/LMP-0002/part.toml"})
 
-    assert [(f.code, f.message) for f in result.findings] == [(PATH_OUTSIDE, LINKED)]
+    assert [(f.code, f.message) for f in result.findings] == [(PATH_OUTSIDE, OUTSIDE)]
     assert "not-for-the-record" not in json.dumps(shown(result))
 
 
-def test_a_design_folder_that_links_back_to_the_project_is_never_read(tmp_path: Path) -> None:
-    """A design/ link to the project root would put every project file inside the record; it is refused."""
-    project = tmp_path / "project"
-    project.mkdir()
-    (project / "secret.txt").write_bytes(SECRET.encode())
-    (project / "design").symlink_to(".", target_is_directory=True)
-
-    result = call(project.resolve(), {"path": "design/secret.txt"})
-
-    assert result.status == EnvelopeStatus.error
-    assert [(f.code, f.path, f.message) for f in result.findings] == [
-        (PATH_OUTSIDE, "design/secret.txt", LINKED)
-    ]
-    assert "not-for-the-record" not in json.dumps(shown(result))
-
-
-def test_a_fifo_in_the_record_is_unreadable_and_never_opened(
+def test_a_fifo_in_the_project_is_unreadable_and_never_opened(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    os.mkfifo(root / "design/pipe.yaml")
-    (root / "design/pipe-link.yaml").symlink_to("pipe.yaml")
+    os.mkfifo(root / "pipe.toml")
+    (root / "pipe-link.toml").symlink_to("pipe.toml")
     names = opened(monkeypatch)
 
-    results = [call(root, {"path": path}) for path in ("design/pipe.yaml", "design/pipe-link.yaml")]
+    results = [call(root, {"path": path}) for path in ("pipe.toml", "pipe-link.toml")]
 
     assert [(r.status, codes(r)) for r in results] == [(EnvelopeStatus.error, ["record.unreadable"])] * 2
-    assert "pipe.yaml" not in names and "pipe-link.yaml" not in names
+    assert "pipe.toml" not in names and "pipe-link.toml" not in names
 
 
-def test_a_link_inside_design_is_followed_and_stamped_as_its_target(root: Path) -> None:
-    (root / "design/alias.yaml").symlink_to("product.yaml")
+def test_a_link_inside_the_project_is_followed_and_stamped_as_its_target(root: Path) -> None:
+    (root / "alias.toml").symlink_to("benchhand.toml")
 
-    result = call(root, {"path": "design/alias.yaml"})
+    result = call(root, {"path": "alias.toml"})
 
-    assert shown(result)["payload"] == {"path": "design/alias.yaml", "text": PRODUCT}
-    assert [item["path"] for item in shown(result)["provenance"]["inputs"]] == ["design/product.yaml"]
+    assert shown(result)["payload"] == {"path": "alias.toml", "text": PROJECT}
+    assert [item["path"] for item in shown(result)["provenance"]["inputs"]] == ["benchhand.toml"]
 
 
 # Files that can't be returned
 
 
-def test_a_missing_record_file_is_an_error_with_no_payload(root: Path) -> None:
-    result = call(root, {"path": "design/trials.yaml"})
+def test_a_missing_project_file_is_an_error_with_no_payload(root: Path) -> None:
+    result = call(root, {"path": "requirements.toml"})
 
     assert result.status == EnvelopeStatus.error
     assert [(f.code, f.path, f.message) for f in result.findings] == [
-        ("record.missing", "design/trials.yaml", "no file of the record has this path")
+        ("record.missing", "requirements.toml", "no file of the project has this path")
     ]
     assert "payload" not in shown(result)
 
 
 def test_a_folder_is_unreadable(root: Path) -> None:
-    result = call(root, {"path": "design/parts"})
+    result = call(root, {"path": "parts"})
 
     assert [(f.code, f.message) for f in result.findings] == [
         ("record.unreadable", "cannot be read: it is not a regular file")
@@ -286,47 +304,52 @@ def test_a_folder_is_unreadable(root: Path) -> None:
 
 
 def test_a_file_that_isnt_utf8_text_is_unreadable(root: Path) -> None:
-    (root / "design/sources").mkdir()
-    (root / "design/sources/arm.step").write_bytes(b"\xff\xfe\x00binary")
+    (root / "assets/fonts").mkdir(parents=True)
+    (root / "assets/fonts/base.ttf").write_bytes(b"\xff\xfe\x00binary")
 
-    result = call(root, {"path": "design/sources/arm.step"})
+    result = call(root, {"path": "assets/fonts/base.ttf"})
 
     assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.unreadable"])
     assert "payload" not in shown(result)
 
 
 def test_a_link_loop_is_unreadable(root: Path) -> None:
-    os.symlink("loop.yaml", root / "design/loop.yaml")
+    os.symlink("loop.toml", root / "loop.toml")
 
-    result = call(root, {"path": "design/loop.yaml"})
+    result = call(root, {"path": "loop.toml"})
 
     assert (result.status, codes(result)) == (EnvelopeStatus.error, ["record.unreadable"])
 
 
-def test_a_record_yaml_file_past_the_bound_in_force_is_too_large_and_unread(root: Path) -> None:
-    result = call(root, {"path": "design/product.yaml"}, yaml_max_bytes=16)
+def test_a_file_past_the_text_bound_is_too_large_and_unread(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(record_read, "byte_limit", lambda _path: WorkLimit("record.text_bytes", 16, "bytes"))
 
-    assert result.status == EnvelopeStatus.error
-    assert [(f.code, f.path) for f in result.findings] == [("record.too_large", "design/product.yaml")]
+    result = call(root, {"path": "benchhand.toml"})
+
+    assert [(f.code, f.path) for f in result.findings] == [("record.too_large", "benchhand.toml")]
     assert "payload" not in shown(result)
 
 
-def test_a_link_to_a_record_yaml_file_keeps_that_files_bound(root: Path) -> None:
-    """A link named outside the parsed YAML files leads to product.yaml, so product.yaml's lower bound applies."""
-    (root / "design/alias.yaml").symlink_to("product.yaml")
+def test_a_link_to_a_file_keeps_the_stricter_bound_of_the_file_it_leads_to(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The named path's bound is loose and the target's is tight, so the target's applies."""
+    (root / "alias.toml").symlink_to("benchhand.toml")
+    bounds = {"alias.toml": 1 << 20, "benchhand.toml": 16}
+    monkeypatch.setattr(
+        record_read, "byte_limit", lambda path: WorkLimit("record.text_bytes", bounds[path], "bytes")
+    )
 
-    direct = call(root, {"path": "design/product.yaml"}, yaml_max_bytes=16)
-    aliased = call(root, {"path": "design/alias.yaml"}, yaml_max_bytes=16)
+    aliased = call(root, {"path": "alias.toml"})
 
-    assert [(f.code, f.subject) for f in direct.findings] == [("record.too_large", "record.yaml_max_bytes")]
-    assert [(f.code, f.path, f.subject) for f in aliased.findings] == [
-        ("record.too_large", "design/alias.yaml", "record.yaml_max_bytes")
-    ]
+    assert [(f.code, f.path) for f in aliased.findings] == [("record.too_large", "alias.toml")]
     assert "payload" not in shown(aliased)
 
 
 def test_a_call_with_no_project_is_an_error(tmp_path: Path) -> None:
-    result = call(None, {"path": "design/product.yaml"}, state=tmp_path / "state")
+    result = call(None, {"path": "benchhand.toml"}, state=tmp_path / "state")
 
     assert result.status == EnvelopeStatus.error
     assert [(f.code, f.message) for f in result.findings] == [

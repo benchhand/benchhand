@@ -159,6 +159,9 @@ SWEEP = [
     ),
     (["doctor"], ["--no-such-option"], USAGE, "No such option"),
     (["doctor"], ["\x00"], USAGE, "unexpected extra argument"),
+    # `mcp` given nothing serves stdin until it ends, so the sweep gives it only arguments that stop it first.
+    (["mcp"], ["--no-such-option"], USAGE, "No such option"),
+    (["mcp"], ["\x00"], USAGE, "unexpected extra argument"),
     (["config", "list"], [], OK, "chain.max_arguments_bytes = 1048576 (default)"),
     (["config", "list"], ["--no-such-option"], USAGE, "No such option"),
     (["config", "get"], [], USAGE, "Missing argument"),

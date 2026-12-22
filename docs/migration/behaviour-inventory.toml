@@ -1734,6 +1734,12 @@ bead = "M5.6"
 reason = "§13: replaced by the M5.6 installed-wheel journey; today it runs migrate and the seal service"
 
 [[module]]
+path = "tests/test_acceptance_rc5.py"
+disposition = "keep"
+bead = "M1.7"
+reason = "new v8 test module: the M1 gate's rc.5 acceptance, benchhand mcp from installed wheels listing the tools and opening a copy of lamp-fdm"
+
+[[module]]
 path = "tests/test_adr_resident_kernels.py"
 disposition = "keep"
 reason = "ADR index text; not touched by v8"

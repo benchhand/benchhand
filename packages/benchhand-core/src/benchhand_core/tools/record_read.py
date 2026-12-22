@@ -3,25 +3,26 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The ``record.read`` tool body (bead bhn-1co8s), the baseline tool of spec 014's record resources (FR-033,
-FR-052; ADR-0018, readable content).
+FR-052; ADR-0018, readable content), on the v8 project folder (design-v8.7 §1; bead bhn-yxm1r.7).
 
-It returns the text of one file of the project's ``design/`` record, named by its project-relative path. The
-input contract keeps the path lexically under ``design/``: no ``.`` or ``..`` segment, no backslash and no NUL.
-``design/`` itself must be a real folder: a link there is ``record.path_outside``, since it would move the whole
-record. Below it the body resolves the path with links followed, as ADR-0026 allows, and gives
-``record.path_outside`` for a path that then lies outside ``design/``, without reading it. The resolved path is
-then opened from ``design/`` one component at a time with no link followed (``read_regular_below``), so a folder
-swapped for a link after the resolution is refused, not followed. A missing file is ``record.missing``; a
-folder, a FIFO, a device or a file the system won't read is ``record.unreadable``, refused before it is opened,
-as is text that isn't UTF-8; a file past the record's byte bound is ``record.too_large``, refused unread. The
-bound is the stricter of the named path's and the resolved path's (``store.byte_limit``), so a link can't lift
-the bound of the file it leads to. Each is an ``error`` with its finding and no payload, and a call with no
-project is one too.
+It returns the text of one file of the project folder, named by its project-relative path, such as
+``benchhand.toml`` or ``parts/LMP-0001/part.toml``. The input contract keeps the path lexically relative: no ``.``
+or ``..`` segment, no backslash, no NUL and no leading ``/``. The body resolves the path with links followed, as
+ADR-0026 allows, and gives ``record.path_outside`` for a path that then lies outside the project folder, without
+reading it. Git's and benchhand's own state isn't the record: a path into ``.git/``, or into ``.benchhand/`` other
+than the committed ``.benchhand/version/``, named or resolved, is ``record.path_outside`` too, so a remote's
+credentials in ``.git/config`` never reach a result. The resolved path is then opened from the project folder one
+component at a time with no link followed (``read_regular_below``), so a folder swapped for a link after the
+resolution is refused, not followed. A missing file is ``record.missing``; a folder, a FIFO, a device or a file the
+system won't read is ``record.unreadable``, refused before it is opened, as is text that isn't UTF-8; a file past
+its byte bound is ``record.too_large``, refused unread. The bound is the stricter of the named path's and the
+resolved path's (``store.byte_limit``), so a link can't lift the bound of the file it leads to. Each is an
+``error`` with its finding and no payload, and a call with no project is one too.
 
-The text is returned as written: the body doesn't parse it or check it against its contract, which is
-``record.validate``'s job. It holds no lock and changes nothing. The file read is reported through the call's
-``ToolReport`` by the path it resolves to, with the digest of the bytes returned, so the stamp names them (spec
-011, FR-051); a file removed after its read leaves the call unstamped."""
+The text is returned as written: the body doesn't parse it or check it against its contract. It holds no lock and
+changes nothing. It reads only a file that exists: the agent's own editor creates a new one (C-29). The file read is
+reported through the call's ``ToolReport`` by the path it resolves to, with the digest of the bytes returned, so the
+stamp names them (spec 011, FR-051); a file removed after its read leaves the call unstamped."""
 
 from __future__ import annotations
 
@@ -35,7 +36,6 @@ from benchhand_contracts.models.record.read_schema import RecordReadInput, Recor
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
-from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordMissingError, RecordTooLargeError
 from benchhand_core.record.finding import error
 from benchhand_core.record.store import byte_limit, decoded_text, unreadable
@@ -53,15 +53,19 @@ TOOL = "record.read"
 PATH_OUTSIDE = "record.path_outside"
 
 _NO_PROJECT = "the call names no project, so there is no record to read"
-_MISSING = "no file of the record has this path"
-_OUTSIDE = "leads out of design/ through a link, so it isn't read"
-_OUTSIDE_ACTION = "Name the record file the link leads to, or replace the link with the file."
-_LINKED = "design/ is a link, not the record's folder, so nothing is read through it"
-_LINKED_ACTION = "Make design/ the record's folder itself, not a link to one."
+_MISSING = "no file of the project has this path"
+_OUTSIDE = "leads out of the project folder through a link, so it isn't read"
+_OUTSIDE_ACTION = "Name the project file the link leads to, or replace the link with the file."
+_PRIVATE = "is git's or benchhand's own state, not a project file, so it isn't read"
+_PRIVATE_ACTION = "Name a file of the project, such as benchhand.toml or a part's part.toml."
+_GIT = ".git"
+_STATE = ".benchhand"
+_COMMITTED_STATE = "version"
 
 
 class _Outside(Exception):
-    """A record path that resolves outside ``design/``, or a ``design/`` that is a link; its finding's text."""
+    """A project path that resolves outside the project folder, or into git's or benchhand's own state; its
+    finding's text."""
 
     def __init__(self, message: str = _OUTSIDE, action: str = _OUTSIDE_ACTION) -> None:
         super().__init__(message)
@@ -69,32 +73,38 @@ class _Outside(Exception):
         self.action = action
 
 
+def _private(parts: tuple[str, ...]) -> bool:
+    """Whether the project path of ``parts`` lies in ``.git/``, at any depth, or in ``.benchhand/`` other than its
+    committed ``version/``."""
+    if _GIT in parts:
+        return True
+    return parts[:1] == (_STATE,) and parts[1:2] != (_COMMITTED_STATE,)
+
+
 def _resolved(root: Path, path: str) -> tuple[Path, Path]:
-    """``design/`` under `root`, not resolved, and `path` under it with links followed; `_Outside` when ``design/``
-    is a link or `path` lies outside it. A link loop is an OSError."""
-    folder = root.resolve() / documents.DESIGN
-    if folder.is_symlink():
-        raise _Outside(_LINKED, _LINKED_ACTION)
+    """The project folder resolved, and `path` under it with links followed; `_Outside` when `path` lies outside
+    the folder or, named or resolved, in git's or benchhand's own state. A link loop is an OSError."""
+    top = root.resolve()
     try:
         file = inside(root, path)
     except PathOutsideRootError:
         raise _Outside from None
-    if not file.is_relative_to(folder):
-        raise _Outside
-    return folder, file
+    if _private(tuple(path.split("/"))) or _private(file.relative_to(top).parts):
+        raise _Outside(_PRIVATE, _PRIVATE_ACTION)
+    return top, file
 
 
-def _read(folder: Path, file: Path, path: str) -> bytes:
-    """The bytes of the record file `path` at `file` below `folder`, opened with no link followed and bounded by
+def _read(top: Path, file: Path, path: str) -> bytes:
+    """The bytes of the project file `path` at `file` below `top`, opened with no link followed and bounded by
     the stricter of `path`'s bound and `file`'s; a `RecordError` naming `path` when they can't be read."""
-    resolved = f"{documents.DESIGN}/{file.relative_to(folder).as_posix()}"
-    limit = min(byte_limit(path), byte_limit(resolved), key=lambda bound: bound.value)
+    parts = file.relative_to(top).parts
+    limit = min(byte_limit(path), byte_limit("/".join(parts)), key=lambda bound: bound.value)
     try:
-        return read_regular_below(folder, file.relative_to(folder).parts, limit.value)
+        return read_regular_below(top, parts, limit.value)
     except FileOverCapError:
         raise RecordTooLargeError(path, limit) from None
     except LinkedFolderError:
-        raise _Outside(_LINKED, _LINKED_ACTION) from None
+        raise _Outside from None
     except FileNotFoundError:
         raise RecordMissingError(path, _MISSING) from None
     except OSError as failure:
@@ -129,8 +139,8 @@ def record_read_body() -> ToolBody:
         if root is None:
             return _error([error(NO_PROJECT, path, _NO_PROJECT)])
         try:
-            folder, file = _resolved(root, path)
-            data = _read(folder, file, path)
+            top, file = _resolved(root, path)
+            data = _read(top, file, path)
             text = decoded_text(path, data)
         except _Outside as outside:
             return _error([error(PATH_OUTSIDE, path, outside.message, action=outside.action)])

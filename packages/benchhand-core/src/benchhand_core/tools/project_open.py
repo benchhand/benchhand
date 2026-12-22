@@ -16,8 +16,8 @@ A session that takes no binding after start, a run of one command, refuses anoth
 opened, as a bound session does. A refused open sets ``CallState.refused_folder``, so the call's audit entry and
 chain log go to the user state directory, never into the folder it refused.
 
-STUB(M1.7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give; until
-the server reports it, it is false."""
+STUB(bhn-5c5i7): ``read_only`` is the calling client's sandbox state, which the MCP server's client profiles give
+(spec 014, FR-029); ``benchhand mcp`` (M1.7) doesn't read them yet, so it is false."""
 
 from __future__ import annotations
 

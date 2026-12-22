@@ -36,6 +36,7 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 import typer
 from benchhand_contracts import Envelope, Finding
@@ -56,11 +57,17 @@ _PRINTED_STATUSES = frozenset({EnvelopeStatus.ok, EnvelopeStatus.pending})
 """The statuses of a tool result, which print a status line on stderr."""
 
 
-def render_json(envelope: Envelope) -> str:
-    """The one JSON document of ``envelope``: compact, by the contract's names, with each field that was set. A
-    top-level field that is null is absent, as the contract has it; a null inside the payload stays."""
+def envelope_wire(envelope: Envelope) -> dict[str, Any]:
+    """The JSON value of ``envelope``, by the contract's names, with each field that was set. A top-level field that
+    is null is absent, as the contract has it; a null inside the payload stays. ``--json`` prints it, and the MCP
+    server returns it as a tool result's structured content (spec 014, FR-021)."""
     fields = envelope.model_dump(mode="json", by_alias=True, exclude_unset=True)
-    return json.dumps({name: value for name, value in fields.items() if value is not None})
+    return {name: value for name, value in fields.items() if value is not None}
+
+
+def render_json(envelope: Envelope) -> str:
+    """The one JSON document of ``envelope``: ``envelope_wire`` as JSON text."""
+    return json.dumps(envelope_wire(envelope))
 
 
 PayloadText = Callable[[Envelope], str]

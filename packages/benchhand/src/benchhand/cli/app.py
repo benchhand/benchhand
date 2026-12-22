@@ -10,6 +10,7 @@ from benchhand.cli.config import config
 from benchhand.cli.debug import debug
 from benchhand.cli.doctor import doctor
 from benchhand.cli.edge import LimitOption
+from benchhand.cli.mcp import mcp
 
 app = typer.Typer(no_args_is_help=True, help="benchhand: agent-guided mechanical CAD.")
 app.add_typer(config, name="config")
@@ -61,3 +62,4 @@ def version(limit: LimitOption = None) -> None:
 
 
 app.command("doctor")(doctor)
+app.command("mcp")(mcp)

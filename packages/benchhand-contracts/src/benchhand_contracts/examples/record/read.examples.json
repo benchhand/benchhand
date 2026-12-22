@@ -5,10 +5,10 @@
       "schema_id": "https://benchhand.dev/contracts/record/read.schema.json",
       "valid": [
         {
-          "path": "design/product.yaml"
+          "path": "benchhand.toml"
         },
         {
-          "path": "design/parts/LMP-0001/part.yaml"
+          "path": "parts/LMP-0001/part.toml"
         }
       ],
       "invalid": [
@@ -23,7 +23,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "path": "design/product.yaml",
+            "path": "benchhand.toml",
             "x-conformance-unknown": true
           }
         },
@@ -40,7 +40,7 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "path": "design/parts/LMP-0001/part.yaml",
+            "path": "parts/LMP-0001/part.toml",
             "x-conformance-unknown": true
           }
         }
@@ -50,8 +50,8 @@
       "schema_id": "https://benchhand.dev/contracts/record/read.schema.json#/$defs/RecordReadPayload",
       "valid": [
         {
-          "path": "design/product.yaml",
-          "text": "schema_version: 1\ntitle: Desk lamp\n"
+          "path": "benchhand.toml",
+          "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
         }
       ],
       "invalid": [
@@ -60,7 +60,7 @@
           "mutation": "remove-property",
           "pointer": "/path",
           "instance": {
-            "text": "schema_version: 1\ntitle: Desk lamp\n"
+            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
           }
         },
         {
@@ -68,8 +68,8 @@
           "mutation": "add-unknown-property",
           "pointer": "/x-conformance-unknown",
           "instance": {
-            "path": "design/product.yaml",
-            "text": "schema_version: 1\ntitle: Desk lamp\n",
+            "path": "benchhand.toml",
+            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n",
             "x-conformance-unknown": true
           }
         },
@@ -79,7 +79,7 @@
           "pointer": "/path",
           "instance": {
             "path": 12345,
-            "text": "schema_version: 1\ntitle: Desk lamp\n"
+            "text": "[project]\ntitle = \"Lamp arm\"\nunits = \"mm\"\n"
           }
         }
       ]
