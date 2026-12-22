@@ -4,7 +4,7 @@
   "title": "benchhand flow activations: the variables each flow slot and rule-list kind sees, provisional",
   "description": "Provisional: the activations of the flow's CEL expressions, what each standalone slot of flow.yaml and each rule-list kind sees (spec 001, research R2). The engine builds one for each evaluation from the validated record, the decision records, the evidence assessment and the policy, and spec 002's flow and rule-list scopes point at these models (ADR-0020, \"Structural scopes\"). Every model is sealed and every node has one shape: no oneOf with shaped branches, no untyped node, no map of lists. A fact whose producer lands after Phase 2 is optional, and the shipped flow guards it with has(), so an absent fact fails the requirement and never passes it (FR-060). The version facts are of the exact version the step judges, never of an earlier one. The engine checks the invariant of freeze and issue over them itself, outside CEL (FR-057, FR-072); a profile's requirements may add conditions on those steps, never remove one. The root accepts any value: the activations are its $defs",
   "x-status": "provisional",
-  "x-version": "0.10.0",
+  "x-version": "0.11.0",
   "examples": [
     {
       "obligation": {
@@ -90,6 +90,45 @@
             },
             "role": "derived"
           }
+        }
+      }
+    },
+    {
+      "stage": {
+        "id": "specify",
+        "index": 2
+      },
+      "record": {
+        "requirements": [
+          "REQ-101"
+        ],
+        "interfaces": [
+          "INT-001"
+        ],
+        "parts": [
+          "LMP-0001"
+        ]
+      },
+      "requirements": {
+        "items": [
+          {
+            "id": "REQ-101",
+            "priority": "must",
+            "outcome": "unknown"
+          }
+        ]
+      },
+      "decisions": {
+        "items": [
+          {
+            "id": "DR-001",
+            "status": "proposed"
+          }
+        ]
+      },
+      "rules": {
+        "outputs": {
+          "fidelity": "F1"
         }
       }
     }
@@ -1730,6 +1769,308 @@
           "type": "object",
           "additionalProperties": {
             "$ref": "../record/part.schema.json#/$defs/parameter_spec"
+          }
+        }
+      }
+    },
+    "FlowConditionActivation": {
+      "description": "What a condition of flow.toml sees (design-v8.7 §5 Flow graph). The loader checks each `[[transitions.when]]` cel against it, and the advisory engine builds one for each evaluation from the current capture, the newest version on the line and its build. version and build are left out of the activation until they exist, and a condition that reads one then evaluates to unknown, never true (constitution V): the host gives no value, and a caller reads none as unmet. A list is a field of a message, never a scope variable, and a map sits in a message too (spec 002, cel.profile.unknown_type)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "stage",
+        "record",
+        "requirements",
+        "decisions",
+        "rules"
+      ],
+      "properties": {
+        "stage": {
+          "description": "The flow's current stage",
+          "$ref": "#/$defs/FlowStageFacts"
+        },
+        "record": {
+          "description": "The entities of the current capture",
+          "$ref": "#/$defs/FlowRecordFacts"
+        },
+        "version": {
+          "description": "The newest version on the line and its save checks. Absent before the first named save",
+          "$ref": "#/$defs/FlowVersionFacts"
+        },
+        "build": {
+          "description": "That version's build checks. Absent until a build of it exists",
+          "$ref": "#/$defs/FlowBuildFacts"
+        },
+        "requirements": {
+          "description": "Each requirement, as the release reads it",
+          "$ref": "#/$defs/FlowRequirementResults"
+        },
+        "decisions": {
+          "description": "The decisions, each with its status as read (design-v8.7 §5 Decisions): an accepted or rejected decision without its matching approval reads as proposed",
+          "$ref": "#/$defs/FlowDecisions"
+        },
+        "rules": {
+          "description": "The output of each rule list that flow.toml names under [rules], by the list's name",
+          "$ref": "#/$defs/FlowRuleOutputs"
+        }
+      },
+      "examples": [
+        {
+          "stage": {
+            "id": "specify",
+            "index": 2
+          },
+          "record": {
+            "requirements": [
+              "REQ-101"
+            ],
+            "interfaces": [
+              "INT-001"
+            ],
+            "parts": [
+              "LMP-0001"
+            ]
+          },
+          "requirements": {
+            "items": [
+              {
+                "id": "REQ-101",
+                "priority": "must",
+                "outcome": "unknown"
+              }
+            ]
+          },
+          "decisions": {
+            "items": [
+              {
+                "id": "DR-001",
+                "status": "proposed"
+              }
+            ]
+          },
+          "rules": {
+            "outputs": {
+              "fidelity": "F1"
+            }
+          }
+        }
+      ]
+    },
+    "FlowStageFacts": {
+      "description": "The current stage: its id, and its place in the flow's order from 0",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "index"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/flow.schema.json#/$defs/FlowName"
+        },
+        "index": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 2147483647
+        }
+      }
+    },
+    "FlowRecordFacts": {
+      "description": "What the current capture holds, by entity kind",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "requirements",
+        "interfaces",
+        "parts"
+      ],
+      "properties": {
+        "requirements": {
+          "description": "The ids of the requirements in requirements.toml",
+          "type": "array",
+          "items": {
+            "$ref": "../project/requirements.schema.json#/$defs/ProjectRequirementId"
+          }
+        },
+        "interfaces": {
+          "description": "The ids of the interfaces in interfaces.toml",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parts": {
+          "description": "The part numbers of the parts under parts/",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "FlowVersionFacts": {
+      "description": "The newest version on the line",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "save_checks"
+      ],
+      "properties": {
+        "name": {
+          "description": "The version's name, such as v1.2.0",
+          "type": "string"
+        },
+        "save_checks": {
+          "description": "The results of the save's checks, one for each (check, subject) pair the save expected",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowCheckResult"
+          }
+        }
+      }
+    },
+    "FlowBuildFacts": {
+      "description": "The build of the newest version",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "checks"
+      ],
+      "properties": {
+        "checks": {
+          "description": "The results of the build's checks, one for each (check, subject) pair the build expected",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowCheckResult"
+          }
+        }
+      }
+    },
+    "FlowCheckResult": {
+      "description": "One check result (design-v8.7 §2 Check results)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "check",
+        "subject",
+        "status"
+      ],
+      "properties": {
+        "check": {
+          "description": "The registry's check id, such as readback or fdm.enclosure",
+          "$ref": "../common/check.schema.json#/$defs/check_id"
+        },
+        "subject": {
+          "description": "What the check judged, such as a part number",
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/FlowCheckStatus"
+        }
+      }
+    },
+    "FlowCheckStatus": {
+      "description": "A check result's status. not_applicable counts only where the registry declares the check inapplicable to its subject",
+      "enum": [
+        "pass",
+        "fail",
+        "warn",
+        "unknown",
+        "not_applicable"
+      ]
+    },
+    "FlowRequirementResults": {
+      "description": "The requirements. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowRequirementResult"
+          }
+        }
+      }
+    },
+    "FlowRequirementResult": {
+      "description": "One requirement and whether the build meets it",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "priority",
+        "outcome"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/requirements.schema.json#/$defs/ProjectRequirementId"
+        },
+        "priority": {
+          "$ref": "../project/requirements.schema.json#/$defs/ProjectRequirementPriority"
+        },
+        "outcome": {
+          "description": "What requirements_met reads: met, not_met, or unknown when no check measured it",
+          "$ref": "#/$defs/FlowRequirementOutcome"
+        }
+      }
+    },
+    "FlowRequirementOutcome": {
+      "description": "Whether a requirement is met, as the release reads it",
+      "enum": [
+        "met",
+        "not_met",
+        "unknown"
+      ]
+    },
+    "FlowDecisions": {
+      "description": "The decisions. A list wrapped in a message, because a scope variable is a CEL primitive or a message, never a list",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items"
+      ],
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/FlowDecisionResult"
+          }
+        }
+      }
+    },
+    "FlowDecisionResult": {
+      "description": "One decision, with the status it reads as",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "status"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionId"
+        },
+        "status": {
+          "$ref": "../project/decision.schema.json#/$defs/ProjectDecisionStatus"
+        }
+      }
+    },
+    "FlowRuleOutputs": {
+      "description": "The output of each rule list, by name, each rendered as text. A map wrapped in a message, because a scope variable is a CEL primitive or a message, never a map. A condition reads one as rules.outputs.<name>",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "outputs"
+      ],
+      "properties": {
+        "outputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
           }
         }
       }

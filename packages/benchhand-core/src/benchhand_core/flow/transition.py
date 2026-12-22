@@ -150,7 +150,6 @@ from benchhand_core.flow.decision_request import (
     provisional_for_request,
 )
 from benchhand_core.flow.decision_writer import GateDecisionError
-from benchhand_core.flow.definition import GateRequirement, LoadedFlow
 from benchhand_core.flow.facts import FactReader, NoLateFacts
 from benchhand_core.flow.files import FlowFileError, root_path
 from benchhand_core.flow.findings import (
@@ -196,6 +195,7 @@ from benchhand_core.flow.recheck_threshold import Lowered, lowered_threshold
 from benchhand_core.flow.records import read_evaluation_record
 from benchhand_core.flow.sealed_basis import sealed_history
 from benchhand_core.flow.snapshot import Sealed, mismatched_paths, read_sealed, sealed_record
+from benchhand_core.gateflow.definition import GateRequirement, LoadedFlow
 from benchhand_core.record import documents
 from benchhand_core.record.errors import RecordError, RecordTooLargeError
 from benchhand_core.record.evidence.reader import (

@@ -1,0 +1,200 @@
+# SPDX-FileCopyrightText: 2026 Sjors Robroek
+#
+# SPDX-License-Identifier: MPL-2.0
+
+# The shipped flow (design-v8.7 section 5, Flow graph; M2.13): flow.yaml's 13 stages and its 12 edges, in order.
+# A project's flow.toml without [[stages]] takes this file's stages and transitions. Every condition only warns:
+# flow.guide returns each one that fails or is unknown, and flow.advance moves whatever they say. A condition of
+# flow.yaml that read a fact v8 no longer has (seals, freezes, gate modes, gate decisions, light reviews, sweep
+# intervals and the rest) isn't here; docs/phases/m2-13.md lists each one with the fact it lacked.
+
+[[stages]]
+id = "ground"
+title = "Ground"
+guides = { lead = "guides/ground.md" }
+outputs = ["benchhand.toml"]
+
+[[stages]]
+id = "intent"
+title = "Intent"
+guides = { lead = "guides/intent.md" }
+outputs = []
+
+[[stages]]
+id = "specify"
+title = "Specify"
+guides = { lead = "guides/specify.md" }
+outputs = ["requirements.toml", "interfaces.toml"]
+
+[[stages]]
+id = "concept"
+title = "Concept"
+guides = { lead = "guides/concept.md", cad-concept-designer = "guides/concept.md#variant-unit" }
+outputs = []
+
+[[stages]]
+id = "layout"
+title = "Layout"
+guides = { lead = "guides/layout.md" }
+outputs = ["assembly.toml", "parts/"]
+
+[[stages]]
+id = "parts"
+title = "Parts"
+guides = { lead = "guides/parts.md", cad-part-designer = "guides/parts.md#part-unit", cad-sourcing-researcher = "guides/parts.md#sourcing-unit", cad-mech-reviewer = "guides/parts.md#light-review", cad-dfm-reviewer = "guides/parts.md#light-review" }
+outputs = []
+
+[[stages]]
+id = "detail"
+title = "Detail"
+guides = { lead = "guides/detail.md", cad-part-designer = "guides/detail.md#detail-unit" }
+outputs = []
+
+[[stages]]
+id = "bom"
+title = "BOM"
+guides = { lead = "guides/bom.md", cad-clerk = "guides/bom.md#clerk-chore" }
+outputs = []
+
+[[stages]]
+id = "analysis"
+title = "Analysis"
+guides = { lead = "guides/analysis.md", cad-analyst = "guides/analysis.md#analysis-case" }
+outputs = []
+
+[[stages]]
+id = "critique"
+title = "Critique"
+guides = { lead = "guides/critique.md", cad-mech-reviewer = "guides/critique.md#mechanical-review", cad-dfm-reviewer = "guides/critique.md#dfm-review" }
+outputs = []
+
+[[stages]]
+id = "reconcile"
+title = "Reconcile"
+guides = { lead = "guides/reconcile.md" }
+outputs = []
+
+[[stages]]
+id = "design_freeze"
+title = "Design freeze"
+guides = { lead = "guides/design-freeze.md" }
+outputs = []
+
+[[stages]]
+id = "release"
+title = "Release"
+guides = { lead = "guides/release.md" }
+outputs = []
+
+[[transitions]]
+from = "ground"
+to = "intent"
+
+[[transitions]]
+from = "intent"
+to = "specify"
+
+[[transitions]]
+from = "specify"
+to = "concept"
+
+[[transitions.when]]
+cel = "record.requirements.size() > 0"
+message = "no requirement is written yet"
+next = "record.edit(requirements.toml)"
+
+[[transitions.when]]
+cel = "record.interfaces.size() > 0"
+message = "no interface is written yet"
+next = "record.edit(interfaces.toml)"
+
+[[transitions]]
+from = "concept"
+to = "layout"
+
+[[transitions]]
+from = "layout"
+to = "parts"
+
+[[transitions.when]]
+cel = "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")"
+message = "the newest version has no save checks, or one that isn't pass"
+next = "version.save"
+
+[[transitions.when]]
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+message = "the newest version has no build, or a build check that isn't pass"
+next = "model.build"
+
+[[transitions]]
+from = "parts"
+to = "detail"
+
+[[transitions.when]]
+cel = "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")"
+message = "the newest version has no save checks, or one that isn't pass"
+next = "version.save"
+
+[[transitions.when]]
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+message = "the newest version has no build, or a build check that isn't pass"
+next = "model.build"
+
+[[transitions]]
+from = "detail"
+to = "bom"
+
+[[transitions.when]]
+cel = "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")"
+message = "the newest version has no save checks, or one that isn't pass"
+next = "version.save"
+
+[[transitions.when]]
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+message = "the newest version has no build, or a build check that isn't pass"
+next = "model.build"
+
+[[transitions]]
+from = "bom"
+to = "analysis"
+
+[[transitions]]
+from = "analysis"
+to = "critique"
+
+[[transitions.when]]
+cel = "version.save_checks.size() > 0 && version.save_checks.all(c, c.status == \"pass\")"
+message = "the newest version has no save checks, or one that isn't pass"
+next = "version.save"
+
+[[transitions.when]]
+cel = "build.checks.size() > 0 && build.checks.all(c, c.status == \"pass\")"
+message = "the newest version has no build, or a build check that isn't pass"
+next = "model.build"
+
+[[transitions.when]]
+cel = "build.checks.exists(c, c.check == \"joint_sweep\" && c.status == \"pass\")"
+message = "no joint sweep of the newest build passes"
+next = "model.build"
+
+[[transitions.when]]
+cel = "build.checks.filter(c, c.check.startsWith(\"fea.\")).all(c, c.status == \"pass\")"
+message = "a static analysis check of the newest build isn't pass"
+next = "model.build"
+
+[[transitions]]
+from = "critique"
+to = "reconcile"
+
+[[transitions]]
+from = "reconcile"
+to = "design_freeze"
+
+[[transitions]]
+from = "design_freeze"
+to = "release"
+
+[[transitions.when]]
+cel = "build.checks.exists(c, c.check == \"outputs_present\") && build.checks.filter(c, c.check == \"outputs_present\").all(c, c.status == \"pass\")"
+message = "the newest build has no outputs_present result, or one that isn't pass"
+next = "model.build"

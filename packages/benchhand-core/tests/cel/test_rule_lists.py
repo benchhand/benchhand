@@ -53,8 +53,8 @@ from benchhand_core.cel.rule_lists import (
     load_rule_lists,
 )
 from benchhand_core.codes import CODES
-from benchhand_core.flow import project_lists
-from benchhand_core.flow.project_lists import load_project_rule_lists
+from benchhand_core.gateflow import project_lists
+from benchhand_core.gateflow.project_lists import load_project_rule_lists
 from benchhand_core.middleware.containment import NamedRoot
 from benchhand_core.middleware.step import CallContext, Surface, ToolReport
 from benchhand_core.record.finding import Finding

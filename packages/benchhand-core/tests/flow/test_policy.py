@@ -32,7 +32,6 @@ from benchhand_core.flow import policy as policy_module
 from benchhand_core.flow.boundary import WriteBoundary, WriteSession
 from benchhand_core.flow.cel import ScopeSlot
 from benchhand_core.flow.decisions import RecordStoreDecisionWriter
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.findings import (
     CONFLICT,
     KEY_GATE_AUTO,
@@ -45,7 +44,6 @@ from benchhand_core.flow.findings import (
     TOO_MANY_ISSUES,
 )
 from benchhand_core.flow.limits import FlowLimits
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.policy import (
     KEY_GATES,
     POLICY,
@@ -60,12 +58,15 @@ from benchhand_core.flow.policy import (
     Source,
     check_rigor,
 )
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents, store
 from benchhand_core.record.errors import WorkLimit
 from benchhand_core.record.formats import MAX_TEXT_BYTES, MAX_YAML_DEPTH, render_yaml, split_front_matter
 from benchhand_core.storage import lock as lock_module
 from process_support import expect_line
 from record_support import convert
+
+from flow.legacy_loader import load_flow
 
 from .conftest import LAMP_ARM_HW, SyntaxOnlyCel, flow_source, verified_bundles
 

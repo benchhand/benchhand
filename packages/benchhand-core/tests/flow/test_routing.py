@@ -17,10 +17,11 @@ from benchhand_contracts.models.flow.activation_schema import FindingFacts, Vers
 from benchhand_contracts.models.flow.flow_schema import FindingRoute
 from benchhand_contracts.models.record.common_schema import Outcome, Severity
 from benchhand_contracts.models.record.manufacturing_findings_schema import FindingStatus, ProducerBundle
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.limits import FlowLimits
-from benchhand_core.flow.loader import load_flow
 from benchhand_core.flow.routing import finding_activity, route_findings
+from benchhand_core.gateflow.definition import Flow
+
+from flow.legacy_loader import load_flow
 
 from .conftest import SyntaxOnlyCel, shipped_rule_lists
 

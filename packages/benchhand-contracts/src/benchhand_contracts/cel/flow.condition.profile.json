@@ -1,0 +1,72 @@
+{
+  "manifest_version": 1,
+  "name": "flow.condition",
+  "descriptor_set": {
+    "file": "flow.condition.binpb",
+    "sha256": "2e52c20a001fe832f64b7a7eeee7b4855da624bc006b9bf109533881dea99729"
+  },
+  "variables": [
+    {
+      "name": "stage",
+      "type": "benchhand.contracts.flow.activation.FlowStageFacts"
+    },
+    {
+      "name": "record",
+      "type": "benchhand.contracts.flow.activation.FlowRecordFacts"
+    },
+    {
+      "name": "version",
+      "type": "benchhand.contracts.flow.activation.FlowVersionFacts"
+    },
+    {
+      "name": "build",
+      "type": "benchhand.contracts.flow.activation.FlowBuildFacts"
+    },
+    {
+      "name": "requirements",
+      "type": "benchhand.contracts.flow.activation.FlowRequirementResults"
+    },
+    {
+      "name": "decisions",
+      "type": "benchhand.contracts.flow.activation.FlowDecisions"
+    },
+    {
+      "name": "rules",
+      "type": "benchhand.contracts.flow.activation.FlowRuleOutputs"
+    }
+  ],
+  "extensions": [
+    {
+      "name": "math",
+      "version": 2
+    },
+    {
+      "name": "optional",
+      "version": 1
+    },
+    {
+      "name": "lists",
+      "version": 2
+    },
+    {
+      "name": "sets",
+      "version": 0
+    }
+  ],
+  "options": {
+    "cross_type_numeric_comparisons": false,
+    "homogeneous_aggregate_literals": false
+  },
+  "checkers_of_record": [
+    {
+      "engine": "benchhand-celcheck",
+      "version": "0.1.0",
+      "cel_go": "v0.33.4"
+    },
+    {
+      "engine": "cel-expr-python",
+      "version": "0.1.4"
+    }
+  ],
+  "container": ""
+}

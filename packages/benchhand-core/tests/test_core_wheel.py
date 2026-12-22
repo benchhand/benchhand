@@ -76,59 +76,23 @@ for entry in manifests:
     assert host.load(scope).env.compile("true").eval().value() is True, scope
 """
 
-# Runs in the fresh venv: the packaged flow/data/flow.yaml, hybrid.yaml and hybrid-2.yaml load with no issue. The CEL
-# check is the syntax-only stand-in of tests/flow/conftest.py, as pytest isn't installed there.
-# STUB(bhn-fl87): spec 002's host adapter replaces the stand-in.
-# The rule lists are the packaged ones, judged by the real host.
+# Runs in the fresh venv: the packaged flow/data/flow.toml loads with no issue on the real CEL host, with its 13 stages
+# and 12 transitions (M2.13), and the YAML profiles the gate machinery still reads are in the wheel.
 FLOW_SCRIPT = """
 import sys
 from importlib.resources import files
-from pathlib import Path
 
 import benchhand_core
-from benchhand_contracts import schema_at
-from benchhand_core.cel.bundle import Origin, RuleListSource
-from benchhand_core.cel.host import CelHost
-from benchhand_core.cel.rule_lists import load_rule_lists
-from benchhand_core.flow.cel import CelCheck, CelIssue, ScopeSlot
-from benchhand_core.flow.definition import RuleListKind, VerifiedRuleList
-from benchhand_core.flow.loader import load_flow
-from cel_expr_python import cel
+from benchhand_core.flow.cel import HostFlowCel
+from benchhand_core.flow.loader import load_flow, shipped_source
 
 assert not benchhand_core.__file__.startswith(sys.argv[1]), benchhand_core.__file__
-ACTIVATION = "https://benchhand.dev/contracts/flow/activation.schema.json"
-MODELS = {
-    "gate_requirement": "GateActivation",
-    "edge_guard": "EdgeActivation",
-    "void_scope": "VoidScopeActivation",
-    "stage_check": "StageCheckActivation",
-}
-
-
-class SyntaxOnlyCel:
-    def check(self, scope, expression):
-        model = schema_at(f"{ACTIVATION}#/$defs/{MODELS[scope.value]}")
-        env = cel.NewEnv(variables=dict.fromkeys(model["properties"], cel.Type.DYN))
-        try:
-            return CelCheck((), None, env.compile(expression))
-        except RuntimeError:
-            return CelCheck((CelIssue(1, 1, "a syntax error"),), None, None)
-
-    def eval(self, program, activation):
-        return program.eval(data=dict(activation)).plain_value()
-
-
+load = load_flow(shipped_source(), cel=HostFlowCel(), checks=set(), rule_exists=lambda path: False)
+assert load.issues == () and load.flow is not None, load.issues
+assert len(load.flow.flow.stages) == 13 and len(load.flow.flow.transitions) == 12
 data = files("benchhand_core.flow") / "data"
-rule_lists = {}
-for kind in RuleListKind:
-    source = RuleListSource(Origin.benchhand, kind, f"{kind.value.replace('_', '-')}.celpolicy", Path(str(data)))
-    report = load_rule_lists(CelHost({ScopeSlot(kind.value): f"rule_list.{kind.value}"}), [source])
-    assert not report.refused, report.findings
-    rule_lists[kind] = VerifiedRuleList(kind, report.lists[0].text, report.lists[0].bundle)
-
 for name in ("flow.yaml", "hybrid.yaml", "hybrid-2.yaml"):
-    load = load_flow((data / name).read_bytes(), cel=SyntaxOnlyCel(), rule_lists=rule_lists)
-    assert load.issues == () and load.flow is not None, (name, load.issues)
+    assert (data / name).is_file(), name
 """
 
 

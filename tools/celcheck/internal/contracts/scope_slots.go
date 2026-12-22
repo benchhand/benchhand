@@ -5,6 +5,7 @@ package contracts
 
 // ScopeSlots is the slot each rule scope types, by the scope's name.
 var ScopeSlots = map[string]ScopeSlot{
+	"flow.condition":                ScopeSlot("flow_condition"),
 	"flow.edge":                     ScopeSlot("edge_guard"),
 	"flow.gate":                     ScopeSlot("gate_requirement"),
 	"flow.reapproval_scope":         ScopeSlot("approval_scope_selector"),

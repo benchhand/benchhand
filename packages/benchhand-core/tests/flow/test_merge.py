@@ -29,8 +29,7 @@ from benchhand_core.cel.compile import ENVIRONMENT_VARIABLE, compile_rule_list
 from benchhand_core.cel.findings import EVAL_UNKNOWN, eval_finding
 from benchhand_core.cel.rule_lists import evaluate_rule_list, load_rule_lists
 from benchhand_core.flow.cel import ScopeSlot
-from benchhand_core.flow.definition import ContributionSource, LoadedFlow, RuleListKind
-from benchhand_core.flow.loader import load_flow
+from benchhand_core.flow.definition import RuleListKind
 from benchhand_core.flow.merge import (
     DISPATCH_NO_HANDLER,
     DISPATCH_UNKNOWN,
@@ -46,7 +45,10 @@ from benchhand_core.flow.merge import (
     gate_requirements,
     merge_rule_lists,
 )
+from benchhand_core.gateflow.definition import ContributionSource, LoadedFlow
 from benchhand_core.record.finding import Severity
+
+from flow.legacy_loader import load_flow
 
 from .conftest import PROTOTYPE_FLOW, REPOSITORY, SyntaxOnlyCel, flow_source, verified_bundles
 

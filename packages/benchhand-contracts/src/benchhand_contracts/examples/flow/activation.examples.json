@@ -90,6 +90,45 @@
               }
             }
           }
+        },
+        {
+          "stage": {
+            "id": "specify",
+            "index": 2
+          },
+          "record": {
+            "requirements": [
+              "REQ-101"
+            ],
+            "interfaces": [
+              "INT-001"
+            ],
+            "parts": [
+              "LMP-0001"
+            ]
+          },
+          "requirements": {
+            "items": [
+              {
+                "id": "REQ-101",
+                "priority": "must",
+                "outcome": "unknown"
+              }
+            ]
+          },
+          "decisions": {
+            "items": [
+              {
+                "id": "DR-001",
+                "status": "proposed"
+              }
+            ]
+          },
+          "rules": {
+            "outputs": {
+              "fidelity": "F1"
+            }
+          }
         }
       ],
       "invalid": []
@@ -416,6 +455,180 @@
             "part": [
               "not-an-object"
             ]
+          }
+        }
+      ]
+    },
+    {
+      "schema_id": "https://benchhand.dev/contracts/flow/activation.schema.json#/$defs/FlowConditionActivation",
+      "valid": [
+        {
+          "stage": {
+            "id": "specify",
+            "index": 2
+          },
+          "record": {
+            "requirements": [
+              "REQ-101"
+            ],
+            "interfaces": [
+              "INT-001"
+            ],
+            "parts": [
+              "LMP-0001"
+            ]
+          },
+          "requirements": {
+            "items": [
+              {
+                "id": "REQ-101",
+                "priority": "must",
+                "outcome": "unknown"
+              }
+            ]
+          },
+          "decisions": {
+            "items": [
+              {
+                "id": "DR-001",
+                "status": "proposed"
+              }
+            ]
+          },
+          "rules": {
+            "outputs": {
+              "fidelity": "F1"
+            }
+          }
+        }
+      ],
+      "invalid": [
+        {
+          "example": 0,
+          "mutation": "remove-property",
+          "pointer": "/stage",
+          "instance": {
+            "record": {
+              "requirements": [
+                "REQ-101"
+              ],
+              "interfaces": [
+                "INT-001"
+              ],
+              "parts": [
+                "LMP-0001"
+              ]
+            },
+            "requirements": {
+              "items": [
+                {
+                  "id": "REQ-101",
+                  "priority": "must",
+                  "outcome": "unknown"
+                }
+              ]
+            },
+            "decisions": {
+              "items": [
+                {
+                  "id": "DR-001",
+                  "status": "proposed"
+                }
+              ]
+            },
+            "rules": {
+              "outputs": {
+                "fidelity": "F1"
+              }
+            }
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "add-unknown-property",
+          "pointer": "/x-conformance-unknown",
+          "instance": {
+            "stage": {
+              "id": "specify",
+              "index": 2
+            },
+            "record": {
+              "requirements": [
+                "REQ-101"
+              ],
+              "interfaces": [
+                "INT-001"
+              ],
+              "parts": [
+                "LMP-0001"
+              ]
+            },
+            "requirements": {
+              "items": [
+                {
+                  "id": "REQ-101",
+                  "priority": "must",
+                  "outcome": "unknown"
+                }
+              ]
+            },
+            "decisions": {
+              "items": [
+                {
+                  "id": "DR-001",
+                  "status": "proposed"
+                }
+              ]
+            },
+            "rules": {
+              "outputs": {
+                "fidelity": "F1"
+              }
+            },
+            "x-conformance-unknown": true
+          }
+        },
+        {
+          "example": 0,
+          "mutation": "wrong-type",
+          "pointer": "/stage",
+          "instance": {
+            "stage": [
+              "not-an-object"
+            ],
+            "record": {
+              "requirements": [
+                "REQ-101"
+              ],
+              "interfaces": [
+                "INT-001"
+              ],
+              "parts": [
+                "LMP-0001"
+              ]
+            },
+            "requirements": {
+              "items": [
+                {
+                  "id": "REQ-101",
+                  "priority": "must",
+                  "outcome": "unknown"
+                }
+              ]
+            },
+            "decisions": {
+              "items": [
+                {
+                  "id": "DR-001",
+                  "status": "proposed"
+                }
+              ]
+            },
+            "rules": {
+              "outputs": {
+                "fidelity": "F1"
+              }
+            }
           }
         }
       ]

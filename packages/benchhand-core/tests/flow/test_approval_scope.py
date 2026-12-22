@@ -33,8 +33,8 @@ from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow.approval_scope import ItemScope, item_scope
 from benchhand_core.flow.decision_request import RequestContext
-from benchhand_core.flow.definition import Flow, LoadedFlow
 from benchhand_core.flow.records import read_evaluation_record
+from benchhand_core.gateflow.definition import Flow, LoadedFlow
 from benchhand_core.record import documents
 from benchhand_core.record.evidence import fingerprints as fp
 from benchhand_core.record.impact.sides import Side, current_side

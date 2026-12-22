@@ -23,11 +23,11 @@ from typing import Any
 import pytest
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_core.flow import activation
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.evidence_binding import BindingState, current_evidence_binding
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.snapshot import Sealed, sealed_snapshot
 from benchhand_core.flow.transition import stage_findings, unapproved_edges
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.evidence.built import BuiltVersion, BundleKind
 from benchhand_core.record.evidence.reader import BuiltVersionManifestError, read_built_version
 from benchhand_core.record.formats import MAX_TEXT_BYTES

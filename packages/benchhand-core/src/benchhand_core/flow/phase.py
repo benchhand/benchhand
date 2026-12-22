@@ -20,8 +20,7 @@ from benchhand_contracts.models.flow.flow_schema import FlowPhase, FlowPhaseView
 from benchhand_contracts.models.record.common_schema import Stage
 from benchhand_contracts.models.record.decision_schema import CommitmentKind
 
-from benchhand_core.flow.definition import Flow
-from benchhand_core.flow.loader import COMMITMENT_BINDINGS
+from benchhand_core.gateflow.definition import COMMITMENT_BINDINGS, Flow
 from benchhand_core.record import documents
 
 __all__ = ["VIEW_DOCUMENTS", "phase_of"]

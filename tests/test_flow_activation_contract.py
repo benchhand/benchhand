@@ -44,6 +44,7 @@ ACTIVATIONS = {
     "fidelity": "FidelityActivation",
     "rigor": "RigorActivation",
     "design_parameters": "DesignParametersActivation",
+    "flow_condition": "FlowConditionActivation",
 }
 MACROS = frozenset({"all", "exists", "exists_one", "filter", "map"})
 KEYWORDS = frozenset({"true", "false", "null", "in"})
@@ -237,6 +238,7 @@ def test_the_fixture_has_an_expression_of_every_slot_but_stage_check_reapproval_
         "stage_check",
         "approval_scope_selector",
         "design_parameters",
+        "flow_condition",
     }
 
 

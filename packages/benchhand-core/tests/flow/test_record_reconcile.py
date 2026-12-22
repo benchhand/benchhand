@@ -24,9 +24,9 @@ from benchhand_core.flow.activation import (
     open_profile_findings,
     read_sealed_version,
 )
-from benchhand_core.flow.definition import LoadedFlow
 from benchhand_core.flow.facts import NoLateFacts
 from benchhand_core.flow.sealed_basis import sealed_history
+from benchhand_core.gateflow.definition import LoadedFlow
 from benchhand_core.record.finding import pointer
 from record.evidence.conftest import BUILD_DIGEST, seal, sha256, snapshot
 from record_support import convert

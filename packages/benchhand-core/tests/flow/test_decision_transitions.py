@@ -26,7 +26,7 @@ from benchhand_contracts.models.flow.flow_schema import FlowEdge
 from benchhand_contracts.models.record.decision_schema import GateDecision
 from benchhand_core.flow.boundary import WriteBoundary, WriteOutcome
 from benchhand_core.flow.decision_writer import DeclaredEdges, FlowDecisionWriter, declared_edges
-from benchhand_core.flow.definition import Flow
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.record import documents
 from benchhand_core.record.finding import Finding
 from benchhand_core.record.model import Decision

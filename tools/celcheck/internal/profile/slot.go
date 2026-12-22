@@ -22,6 +22,7 @@ var slotOutputTypes = map[contracts.ScopeSlot]*cel.Type{
 	contracts.ScopeSlotStageCheck:            cel.BoolType,
 	contracts.ScopeSlotApprovalScopeSelector: cel.BoolType,
 	contracts.ScopeSlotDesignParameters:      cel.BoolType,
+	contracts.ScopeSlotFlowCondition:         cel.BoolType,
 	contracts.ScopeSlotChecksByIteration:     cel.ListType(cel.StringType),
 	contracts.ScopeSlotRigor:                 cel.ListType(cel.StringType),
 	contracts.ScopeSlotDispatch:              cel.StringType,

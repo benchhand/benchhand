@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 from benchhand_contracts.models.envelope.envelope_schema import EnvelopeStatus
-from benchhand_core.flow.definition import Flow
 from benchhand_core.flow.migration_surface import PROFILE_UNAVAILABLE, MigrationTarget
+from benchhand_core.gateflow.definition import Flow
 from benchhand_core.middleware import (
     CallContext,
     CallState,
