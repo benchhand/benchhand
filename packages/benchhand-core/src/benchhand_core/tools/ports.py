@@ -63,6 +63,11 @@ class ProjectSession(Protocol):
         check."""
         ...
 
+    def accepts(self, folder: Path) -> bool:
+        """Whether ``bind`` would take ``folder``, an absolute path, asked before anything is opened, so a folder
+        the session refuses is never written. It changes nothing."""
+        ...
+
 
 class JobServiceUnavailable(RuntimeError):
     """The run has no job service: no job thread runs, so no job operation can be answered."""
@@ -95,9 +100,12 @@ class OneShotSession:
         return self.start
 
     def bind(self, folder: Path) -> ProjectBinding:
-        if self.start is not None and Path(os.path.realpath(folder)) == self.start.root:
+        if self.accepts(folder) and self.start is not None:
             return self.start
         raise BindRefused(self.start)
+
+    def accepts(self, folder: Path) -> bool:
+        return self.start is not None and Path(os.path.realpath(folder)) == self.start.root
 
 
 class NoJobService:

@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: MPL-2.0
 
 """The project lock: one exclusive `fcntl.flock` on `.benchhand/lock` (spec 003, FR-069; spec 005, FR-081;
-ADR-0026 decision 2).
+ADR-0026 decision 2), and v8's store lock on `<git-common-dir>/benchhand/<project-id>.lock` (design-v8.7 §5, The
+project lock; bead bhn-yxm1r.6), which every worktree of the project shares. Both wait at most `LOCK_WAIT_SECONDS`.
 
 Every mutating step holds it: a record transaction, a flow write, and the storage steps FR-045 lists. A CAD run
 and an ordinary reader never take it. A step that can't take it within `LOCK_WAIT_SECONDS` is refused with
@@ -42,19 +43,95 @@ _OPEN = os.O_RDWR | os.O_CREAT | os.O_CLOEXEC
 _LOCK_FILE_MODE = 0o666  # narrowed by the umask; the file holds no data
 
 
+STORE_LOCK_FOLDER = "benchhand"  # the store lock's folder in git's common dir
+STORE_LOCK_SUFFIX = ".lock"
+
+
 class StorageBusyError(Exception):
-    """Another holder kept the project lock for longer than `LOCK_WAIT_SECONDS`."""
+    """Another holder kept the project lock for longer than `LOCK_WAIT_SECONDS`. `host_path` is the store lock's
+    file, which lies outside the project; None for `.benchhand/lock`."""
 
     code = BUSY
 
-    def __init__(self) -> None:
+    def __init__(self, host_path: Path | None = None) -> None:
+        self.host_path = host_path
         super().__init__(
-            f"{LOCK_PATH}: another benchhand step held the project lock for {LOCK_WAIT_SECONDS:g} s"
+            f"{host_path or LOCK_PATH}: another benchhand step held the project lock for {LOCK_WAIT_SECONDS:g} s"
         )
 
     def finding(self) -> Finding:
         message = f"another benchhand step held the project lock for {LOCK_WAIT_SECONDS:g} s; try again"
+        if self.host_path is not None:
+            return Finding(
+                code=BUSY,
+                severity=Severity.error,
+                host_path=str(self.host_path),
+                subject="project lock",
+                message=message,
+            )
         return Finding(code=BUSY, severity=Severity.error, path=LOCK_PATH, message=message)
+
+
+def store_lock_path(common_dir: Path, project_id: str) -> Path:
+    """The store lock's file of project `project_id` in git's common dir `common_dir`."""
+    return common_dir / STORE_LOCK_FOLDER / f"{project_id}{STORE_LOCK_SUFFIX}"
+
+
+@contextlib.contextmanager
+def hold_store_lock(common_dir: Path, project_id: str) -> Iterator[Path]:
+    """Take the store lock of project `project_id`, waiting at most `LOCK_WAIT_SECONDS`, and hold it for the block;
+    yields the lock file. `<common_dir>/benchhand/` and the file are created when missing, and `common_dir` never
+    is: a missing one raises `FileNotFoundError`. A wait past the bound raises `StorageBusyError` naming the file.
+    Like `ProjectLock`, it binds benchhand processes only, and a step never takes it while it holds it."""
+    path = store_lock_path(common_dir, project_id)
+    if not path.parent.is_dir():
+        with contextlib.suppress(FileExistsError):  # another process made it first
+            path.parent.mkdir()
+        sync_folder(common_dir)
+    with _held(os.open(path, _OPEN, _LOCK_FILE_MODE), path):
+        yield path
+
+
+@contextlib.contextmanager
+def hold_existing_store_lock(common_dir: Path, project_id: str) -> Iterator[Path | None]:
+    """Take the store lock of project `project_id` as `hold_store_lock` does, but only when its file exists: with no
+    file, nothing is created and the block runs unlocked, yielding None. For a step that only refuses, which must
+    write nothing, not even the lock file."""
+    path = store_lock_path(common_dir, project_id)
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CLOEXEC)
+    except FileNotFoundError:
+        yield None
+        return
+    with _held(fd, path):
+        yield path
+
+
+@contextlib.contextmanager
+def hold_folder_lock(folder: Path) -> Iterator[Path]:
+    """Take an exclusive `flock` on the folder `folder` itself, waiting at most `LOCK_WAIT_SECONDS`, and hold it for
+    the block; yields the folder. It creates and writes nothing, so it can serialise the steps that run before a
+    project has an id or a repository, such as Open's discovery and first init (design-v8.7 §5 Open). Every
+    caller on the same folder, by any path to it, shares it. A missing folder raises `FileNotFoundError`, and a
+    wait past the bound `StorageBusyError` naming the folder."""
+    with _held(os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC), folder):
+        yield folder
+
+
+@contextlib.contextmanager
+def _held(fd: int, path: Path) -> Iterator[None]:
+    """Take the lock on the open handle `fd` of `path`, hold it for the block, and close the handle after."""
+    try:
+        try:
+            _take(fd)
+        except StorageBusyError:
+            raise StorageBusyError(path) from None
+        try:
+            yield
+        finally:
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 class ProjectLock:

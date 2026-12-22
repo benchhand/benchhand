@@ -14,38 +14,48 @@ namespace Server.ProjectOpen;
 const ProjectOpenTool: Tool.Descriptor.ToolDescriptor = #{
   name: "project.open",
   title: "Open a project",
-  description: "Reports the project this session is bound to: its folder, what set it and whether the calling client's sandbox is read-only. With `folder`, an absolute path, binds the session to that folder when no project is bound yet and the folder holds a record. A session holds one project: a folder with no record, or a folder other than the bound project, is refused and the session keeps its project. Writes nothing in the project.",
-  access: "read",
+  description: "Opens the project in a folder and binds this session to it. Without arguments it opens the bound project, or reports that none is bound. With `folder`, an absolute path, it binds the session to that folder when no project is bound yet. Open uses the git repository that holds the folder, or creates one with an unborn main when none does, and records this worktree's id and the folder's place in it. It refuses a repository that libgit2 can't open, a copy of the project's folder in the same worktree, a folder in the prototype's layout, and a folder with no project. With `init` true it creates the project in a folder that holds none, writing the project id to benchhand.toml. A session holds one project: a folder other than the bound project is refused and the session keeps its project. A refused open writes nothing. It reports whether the calling client's sandbox is read-only.",
+  access: "write",
   stage_gate_class: "none",
   execution_mode: "sync",
   phase: 3,
   annotations: #{
-    read_only: true,
+    read_only: false,
     destructive: false,
     idempotent: true,
     open_world: false,
   },
 };
 
-/** Provisional: the arguments of project.open, which reports or sets the session's project and writes nothing in it (spec 014, FR-027 and FR-028). Without folder it reports the bound project; with folder it binds the session to that folder when none is bound and the folder holds a record. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. A folder with no record, and a folder other than the bound project, are refused with a reason and a next action, never a payload */
+/** Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload */
 @summary("project.open arguments, provisional")
 @id("https://benchhand.dev/contracts/server/project-open.schema.json")
-@extension("x-version", "0.2.0")
+@extension("x-version", "0.3.0")
 @extension("x-status", "provisional")
 @extension("x-tool", ProjectOpenTool)
 @extension("x-tool-payload", ProjectOpenPayload)
 model ProjectOpenInput {
-  /** The folder to bind the session to, an absolute path; absent reports the bound project */
+  /** The folder to bind the session to, an absolute path; absent opens the bound project */
   folder?: project_folder;
+
+  /** Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout */
+  `init`?: boolean;
 }
 
-/** The session's project: its folder and what set it, both absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
-@extension("dependentRequired", #{ root: #["source"], source: #["root"] })
+/** The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule */
+@extension(
+  "dependentRequired",
+  #{ root: #["source", "project_id"], source: #["root"], project_id: #["root"] }
+)
 model ProjectOpenPayload {
   /** The bound project's folder, resolved; absent when no project is bound */
   root?: project_folder;
 
   source?: binding_source;
+
+  /** The project id from benchhand.toml, a ULID; absent when no project is bound */
+  @pattern("^[0-9A-HJKMNP-TV-Z]{26}$")
+  project_id?: string;
 
   /** Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029) */
   read_only: boolean;
@@ -65,12 +75,23 @@ scalar project_folder extends string;
 
 @@example(ProjectOpenInput, #{});
 @@example(ProjectOpenInput, #{ folder: "/home/dev/lamp" });
+@@example(ProjectOpenInput, #{ folder: "/home/dev/lamp", `init`: true });
 @@example(ProjectOpenPayload, #{ read_only: false });
 @@example(
   ProjectOpenPayload,
-  #{ root: "/home/dev/lamp", source: "project_open", read_only: false }
+  #{
+    root: "/home/dev/lamp",
+    source: "project_open",
+    project_id: "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
+    read_only: false,
+  }
 );
 @@example(
   ProjectOpenPayload,
-  #{ root: "/home/dev/lamp", source: "root", read_only: true }
+  #{
+    root: "/home/dev/lamp",
+    source: "root",
+    project_id: "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
+    read_only: true,
+  }
 );

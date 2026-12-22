@@ -2,26 +2,34 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/server/project-open.schema.json",
   "title": "project.open arguments, provisional",
-  "description": "Provisional: the arguments of project.open, which reports or sets the session's project and writes nothing in it (spec 014, FR-027 and FR-028). Without folder it reports the bound project; with folder it binds the session to that folder when none is bound and the folder holds a record. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. A folder with no record, and a folder other than the bound project, are refused with a reason and a next action, never a payload",
+  "description": "Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload",
   "x-status": "provisional",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "folder": {
-      "description": "The folder to bind the session to, an absolute path; absent reports the bound project",
+      "description": "The folder to bind the session to, an absolute path; absent opens the bound project",
       "$ref": "#/$defs/project_folder"
+    },
+    "init": {
+      "description": "Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout",
+      "type": "boolean"
     }
   },
   "examples": [
     {},
     {
       "folder": "/home/dev/lamp"
+    },
+    {
+      "folder": "/home/dev/lamp",
+      "init": true
     }
   ],
   "$defs": {
     "ProjectOpenPayload": {
-      "description": "The session's project: its folder and what set it, both absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule",
+      "description": "The session's project: its folder, what set it and its id, all absent when no project is bound, and the calling client's sandbox state: whether that client's host reports a read-only sandbox (spec 014, FR-027 and FR-029). Read-only is the calling client's state, not the project's: it is never another client's state, and it is reported, never refused, so no write tool is refused for it. That the folder holds a record is a tool rule, not a schema rule",
       "type": "object",
       "additionalProperties": false,
       "required": [
@@ -35,6 +43,11 @@
         "source": {
           "$ref": "#/$defs/binding_source"
         },
+        "project_id": {
+          "description": "The project id from benchhand.toml, a ULID; absent when no project is bound",
+          "type": "string",
+          "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+        },
         "read_only": {
           "description": "Whether the calling client's host reports a read-only sandbox for that client, such as Codex's codex/sandbox-state; never another client's state (FR-029)",
           "type": "boolean"
@@ -42,9 +55,13 @@
       },
       "dependentRequired": {
         "root": [
-          "source"
+          "source",
+          "project_id"
         ],
         "source": [
+          "root"
+        ],
+        "project_id": [
           "root"
         ]
       },
@@ -55,11 +72,13 @@
         {
           "root": "/home/dev/lamp",
           "source": "project_open",
+          "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
           "read_only": false
         },
         {
           "root": "/home/dev/lamp",
           "source": "root",
+          "project_id": "01KDFZ8Q3M6V0R5T2N7XWJ4C9B",
           "read_only": true
         }
       ]

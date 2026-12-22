@@ -28,11 +28,15 @@ STATE_LOGS = Path("logs")  # FR-045: fixed at <state>/logs/audit/, independent o
 """The logs zone of a call with no project, relative to the user state directory (FR-045)."""
 
 
-def make_dirs(context: CallContext, *private: str) -> Path:
+def make_dirs(context: CallContext, *private: str, refused: Path | None = None) -> Path:
     """The call's logs zone, or the folder ``private`` names inside it, made when missing. Raises ``OSError`` when a
-    folder can't be made."""
-    if context.project_root is not None:
-        folder = context.project_root / PROJECT_LOGS
+    folder can't be made. A project root at or below ``refused``, a folder the call refused to open as a project
+    (``CallState.refused_folder``), gets nothing: the zone is then the user state directory's."""
+    root = context.project_root
+    if root is not None and refused is not None and root.resolve().is_relative_to(refused):
+        root = None
+    if root is not None:
+        folder = root / PROJECT_LOGS
     else:
         # STUB(bhn-mol-fvtx.5): the MCP edge still has to resolve BENCHHAND_STATE_DIR into CallContext.state_dir;
         # until it does, a no-project MCP call writes under the platform user state folder.

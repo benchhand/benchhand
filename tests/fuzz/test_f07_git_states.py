@@ -10,7 +10,8 @@ stopped at the copy's parent, and it is checked to be in its state by what git r
 runnable tool of its family with its seed arguments on the copy, and ``recheck.verify`` once more on HEAD, through
 the debug entry, judged on O1 to O5 and O7 with O6 on the sample and on the literal result each state gives; a
 call that changes ``.git`` fails O5. Families and skips are F6's (``test_f06_tree_damage.py``). Today the
-``recheck`` family and the ``version`` family (``version.verify``) run."""
+``flow`` family (``flow.guide``), the ``project`` family (``project.open``), the ``recheck`` family and the
+``version`` family run."""
 
 from __future__ import annotations
 
@@ -49,8 +50,10 @@ from test_f06_tree_damage import (
 
 pytestmark = pytest.mark.fuzz
 
-GIT_FAMILIES = ["env", "recheck", "version"]
-"""The families whose tools read or write git, by their specs: the descriptors carry no git flag."""
+GIT_FAMILIES = ["env", "flow", "project", "recheck", "version"]
+"""The families whose tools read or write git, by their specs: the descriptors carry no git flag. ``project.open``
+finds the folder's repository and records its location under the repository's refs, and ``flow.guide`` reads that
+record."""
 MATRIX_CASES = [f"F7/{state}/{family}" for state in GitState for family in GIT_FAMILIES]
 
 
@@ -76,6 +79,13 @@ NOT_SEALED = ExpectedOutcome("error", ("version.not_sealed",))
 version."""
 STAGE_UNKNOWN = ExpectedOutcome("refused", ("chain.policy.stage_unknown",))
 """``version.seal`` in every git state: the chain's policy step refuses it before its body reads git (bhn-ibwg)."""
+OLD_LAYOUT = ExpectedOutcome("error", ("project.old_layout",), path="design")
+"""``project.open`` in every git state: the seeded project holds design/, the prototype's layout (C-33), which it
+refuses before it looks for a repository, so no git state reaches it. The untracked-design copy still holds
+design/ on disk, and the no-repository copy too."""
+OPEN_GUIDE = ExpectedOutcome("ok", ())
+"""``flow.guide`` in every git state: it reads the bound folder as ``project.open`` would open it, the same
+old-layout refusal before any git read, so it gives the open-project guide with no findings."""
 COMMITTED = json.dumps({"committed": True})
 VERIFY_ON_HEAD = {"recheck.verify": (COMMITTED,)}
 
@@ -85,6 +95,10 @@ def f07_expected(value: Any, tool: str, arguments: str) -> ExpectedOutcome:
         return NOT_SEALED
     if tool == "version.seal":
         return STAGE_UNKNOWN
+    if tool == "project.open":
+        return OLD_LAYOUT
+    if tool == "flow.guide":
+        return OPEN_GUIDE
     staged, committed, stamp = OUTCOMES[GitState(value["state"])]
     if tool == "recheck.stamp":
         return stamp
@@ -141,7 +155,7 @@ def test_the_f07_matrix_crosses_every_git_state_with_every_git_family_and_has_no
         "untracked_design",
         "no_repository",
     ]
-    assert len(MATRIX_CASES) == 21
+    assert len(MATRIX_CASES) == 35
     assert all(case.split("/")[1] in set(GitState) for case in MATRIX_CASES)
     assert ROUND_BUDGETS["F7", "matrix"] == 0
 

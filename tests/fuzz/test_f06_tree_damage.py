@@ -10,9 +10,11 @@ families read and write files the same way. Then come the random combinations of
 runnable tool of its family with its seed arguments on a fresh damaged copy, through the debug entry (FR-034, O1 to
 O5 and O7, O6 on the sample). A tool is skipped as F1 skips it: an admin tool is refused at dispatch on ``debug``,
 a tool behind a release flag off by default isn't offered, and a stub-list tool's body isn't built. A family with
-no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``recheck`` family
-(``recheck.verify`` and ``recheck.stamp``), the ``record`` family (``record.read`` and ``record.write_decision``),
-the ``result`` family (``result.retrieve``) and the ``version`` family (``version.parts``, ``version.seal`` and
+no runnable tool skips, naming each tool's reason; any other missing tool fails. Today the ``evidence`` family
+(``evidence.assess`` and ``evidence.digest``), the ``flow`` family (``flow.guide``), the ``project`` family
+(``project.open``), the ``recheck`` family (``recheck.verify`` and ``recheck.stamp``), the ``record`` family
+(``record.read``, ``record.validate`` and ``record.write_decision``), the ``result`` family (``result.retrieve``),
+the ``sdk`` family (``sdk.describe``) and the ``version`` family (``version.parts``, ``version.seal`` and
 ``version.verify``) run."""
 
 from __future__ import annotations
@@ -95,6 +97,15 @@ UNDAMAGED_OUTCOMES: dict[str, ExpectedOutcome] = {
     "result.retrieve": ExpectedOutcome("refused", ("envelope.handle_unknown",)),
     # sdk.describe lists the SDK's functions and reads nothing from the project tree.
     "sdk.describe": ExpectedOutcome("ok", ()),
+    # The seeded project holds design/, the prototype's layout (C-33). project.open checks only that design/ or
+    # .benchhand/sealed/ exists, under a flock on the folder itself, and refuses before it reads the stamp, a part
+    # file or .benchhand/lock or writes anything. A damaged stamp, a stray temporary file beside a part file and a
+    # stale lock all leave design/ in place, so every cell gives the same refusal, naming design.
+    "project.open": ExpectedOutcome("error", ("project.old_layout",), path="design"),
+    # flow.guide reads the bound folder as project.open would open it, which is the same old-layout refusal before
+    # any damaged file is read, so it gives the open-project guide, ok with no findings and no verdict, whatever
+    # is damaged.
+    "flow.guide": ExpectedOutcome("ok", ()),
 }
 
 
@@ -338,11 +349,13 @@ def test_the_f06_matrix_crosses_every_damage_kind_with_every_tool_family() -> No
     assert MATRIX_FILE == "design/parts/LMP-0001/part.yaml"
 
 
-def test_only_the_recheck_record_result_sdk_and_version_families_run_on_debug_today(
+def test_only_the_flow_project_recheck_record_result_sdk_and_version_families_run_on_debug_today(
     f06_context: TreeContext,
 ) -> None:
     assert f06_context.families.runnable == {
         "evidence": ("evidence.assess", "evidence.digest"),
+        "flow": ("flow.guide",),
+        "project": ("project.open",),
         "recheck": ("recheck.stamp", "recheck.verify"),
         "record": ("record.read", "record.validate", "record.write_decision"),
         "result": ("result.retrieve",),

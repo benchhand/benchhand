@@ -85,7 +85,6 @@ STUB_BEADS = {
     "contracts.describe": "bhn-o6zcf",
     "env.doctor": "bhn-95yf",
     "env.setup": "bhn-wqqi",
-    "flow.guide": "bhn-itwi",
     "flow.impact": "bhn-wn9bm",
     "jobs.cancel": "bhn-3ca0.1",
     "jobs.result": "bhn-3ca0.1",
@@ -93,7 +92,6 @@ STUB_BEADS = {
     "jobs.status": "bhn-3ca0.1",
     "model.build": "bhn-ktmb",
     "model.diff": "bhn-ktmb",
-    "project.open": "bhn-mzzfr",
     "provider.cli": "bhn-mol-psm3.3",
     "provider.cli_admin": "bhn-mol-psm3.3",
     "selection.assess": "bhn-299p8",
@@ -106,6 +104,9 @@ OFF_FLAGS = frozenset(flag.key for flag in FLAGS if not flag.default)
 """The release flags off by default in ``benchhand/flags.py``: a tool behind one isn't offered (lead ruling)."""
 BUILT_SEED_RESULTS = {
     "env.doctor": ("ok", []),
+    # The seeded project doesn't open (C-33), so flow.guide gives the open-project guide, which finds nothing.
+    "flow.guide": ("ok", []),
+    "project.open": ("error", ["project.old_layout"]),  # the seeded project is the prototype's layout (C-33)
     "evidence.assess": ("error", ["evidence.version_unknown"]),
     "evidence.digest": ("error", ["evidence.version_unknown"]),
     "project.check_profile": (

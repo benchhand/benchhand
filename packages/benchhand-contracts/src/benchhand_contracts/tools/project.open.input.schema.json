@@ -1,26 +1,34 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://benchhand.dev/contracts/tools/project.open.input.schema.json",
-  "x-version": "0.2.0",
+  "x-version": "0.3.0",
   "x-contract": {
     "id": "https://benchhand.dev/contracts/server/project-open.schema.json",
-    "version": "0.2.0"
+    "version": "0.3.0"
   },
   "title": "project.open arguments, provisional",
-  "description": "Provisional: the arguments of project.open, which reports or sets the session's project and writes nothing in it (spec 014, FR-027 and FR-028). Without folder it reports the bound project; with folder it binds the session to that folder when none is bound and the folder holds a record. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. A folder with no record, and a folder other than the bound project, are refused with a reason and a next action, never a payload",
+  "description": "Provisional: the arguments of project.open, which opens the session's project and binds the session to it (spec 014, FR-027 and FR-028; design-v8.7 §§1, 5 Open). Without folder it opens the bound project; with folder it binds the session to that folder when none is bound and the folder holds a project. init creates the project in a folder that holds none. The root carries the ProjectOpenTool descriptor, and the payload is ProjectOpenPayload. Every refusal is the envelope's refused or error with a finding, never a payload",
   "x-status": "provisional",
   "type": "object",
   "additionalProperties": false,
   "properties": {
     "folder": {
-      "description": "The folder to bind the session to, an absolute path; absent reports the bound project",
+      "description": "The folder to bind the session to, an absolute path; absent opens the bound project",
       "$ref": "#/$defs/server.project-open.project_folder"
+    },
+    "init": {
+      "description": "Create the project when the folder holds none: write a new [project] id to benchhand.toml, creating the file when it is absent. A folder that holds a project opens as it is. Refused where a recovery of this folder is pending, and in a folder in the prototype's layout",
+      "type": "boolean"
     }
   },
   "examples": [
     {},
     {
       "folder": "/home/dev/lamp"
+    },
+    {
+      "folder": "/home/dev/lamp",
+      "init": true
     }
   ],
   "$defs": {

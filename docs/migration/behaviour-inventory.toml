@@ -242,6 +242,12 @@ bead = "M1.6"
 reason = "the start questions are served by flow.guide (O3 (c)): port project.questions answering every question in order, saying why a question does not apply and reporting the files it read; record_profile and check_profile write the old design/ record and retire"
 
 [[module]]
+path = "packages/benchhand-core/tests/api/test_project_open.py"
+disposition = "keep"
+bead = "M1.6"
+reason = "new v8 test module: project.open and flow.guide through the shipped chain on real git, the session binding and the next actions"
+
+[[module]]
 path = "packages/benchhand-core/tests/api/test_provider_discovery.py"
 disposition = "port"
 bead = "M5.7a"

@@ -3494,7 +3494,7 @@ tools:
       body refuses until the hybrid profile loads (bhn-fl87).
   - name: project.open
     capability: project-session
-    access: read
+    access: write
     input: server/project-open.schema.json
     output: server/project-open.schema.json#/$defs/ProjectOpenPayload
     envelope: sync
@@ -3504,7 +3504,9 @@ tools:
     source:
       kind: contract
       ref: contracts/server/project-open.tsp#ProjectOpenTool
-    note: Sets the session's project; writes nothing in it.
+    note: Opens the session's project and binds the session to it; writes
+      the worktree id, the location ref and, with init, benchhand.toml
+      (design-v8.7 §5 Open).
   - name: contracts.describe
     capability: mcp-server
     access: read

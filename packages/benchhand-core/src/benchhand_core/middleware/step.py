@@ -473,6 +473,10 @@ class CallState:
     """How the chain builds the finaliser of a job this call starts, which the chain sets; None outside a chain."""
     reply: ReplyBound | None = field(default=None, repr=False)
     """The store and the size of the reply the chain sends, which the chain sets; None outside a chain."""
+    refused_folder: Path | None = None
+    """A folder the body refused to open as a project, which ``project.open``'s body sets: the logs zone writes
+    nothing into it or below it, so the call's audit entry and chain log go to the user state directory instead
+    (design-v8.7 §5 Open). None for every other call."""
 
     def job_finaliser(
         self, report: ToolReport | None = None, *, success_report: bool = False

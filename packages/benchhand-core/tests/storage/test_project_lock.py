@@ -4,7 +4,9 @@
 
 """The project lock (spec 003, FR-069; spec 005, FR-081; ADR-0026 decision 2): one exclusive flock on
 `.benchhand/lock`, a bounded wait refused with `storage.busy`, nothing left to clear after a crash, and a held
-lock passed down so a flow write that nests a record transaction never waits for itself.
+lock passed down so a flow write that nests a record transaction never waits for itself. v8's store lock on
+`<git-common-dir>/benchhand/<project-id>.lock` keeps the bound, the crash and the containment rules (design-v8.7
+§5, The project lock; M1.6).
 
 A second holder is a real child process that says `held` and waits for its input to close. Every wait on it is
 bounded by WAIT, so a hang fails the test."""
@@ -25,7 +27,14 @@ from benchhand_core.flow.decisions import RecordStoreDecisionWriter
 from benchhand_core.record import documents, store
 from benchhand_core.storage import lock as lock_module
 from benchhand_core.storage.inside import PathOutsideRootError
-from benchhand_core.storage.lock import LOCK_PATH, ProjectLock, StorageBusyError
+from benchhand_core.storage.lock import (
+    LOCK_PATH,
+    ProjectLock,
+    StorageBusyError,
+    hold_existing_store_lock,
+    hold_folder_lock,
+    hold_store_lock,
+)
 from record_support import convert
 
 WAIT = 60  # seconds: the most any step waits for the child
@@ -36,9 +45,10 @@ _HOLDER = """
 import sys
 from pathlib import Path
 
-from benchhand_core.storage.lock import ProjectLock
+from benchhand_core.storage.lock import ProjectLock, hold_store_lock
 
-with ProjectLock.hold(Path(sys.argv[1])):
+held = hold_store_lock(Path(sys.argv[1]), sys.argv[2]) if len(sys.argv) > 2 else ProjectLock.hold(Path(sys.argv[1]))
+with held:
     print("held", flush=True)
     sys.stdin.read()
 """
@@ -46,9 +56,10 @@ with ProjectLock.hold(Path(sys.argv[1])):
 
 
 @contextlib.contextmanager
-def holder(root: Path) -> Iterator[subprocess.Popen[str]]:
-    """A child process that holds the project lock of `root` once this yields; killed on the way out."""
-    command = [sys.executable, "-c", _HOLDER, str(root)]
+def holder(root: Path, project_id: str | None = None) -> Iterator[subprocess.Popen[str]]:
+    """A child process that holds the project lock of `root` once this yields, or with `project_id` the store lock
+    of that project in the common dir `root`; killed on the way out."""
+    command = [sys.executable, "-c", _HOLDER, str(root), *([project_id] if project_id else [])]
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
         try:
             assert process.stdout is not None
@@ -199,3 +210,85 @@ def test_a_flow_write_that_nests_a_record_transaction_does_not_wait_for_itself(t
     assert (root / requirements).read_text(encoding="utf-8") == requirements_text
     assert (root / product).read_text(encoding="utf-8") == product_text
     assert store.read_record(root).errors == []
+
+
+# --- the store lock, <git-common-dir>/benchhand/<project-id>.lock (design-v8.7 §5) ---------------------------------
+
+PROJECT = "01KDFZ8Q3M6V0R5T2N7XWJ4C9B"
+OTHER = "01KDFZ8Q3M6V0R5T2N7XWJ4C9C"
+
+
+def test_a_store_lock_wait_past_the_bound_is_storage_busy_naming_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """flock blocks across two open handles in one process, so this process is the holder."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.05)
+    with hold_store_lock(tmp_path, PROJECT) as held:
+        with pytest.raises(StorageBusyError) as caught, hold_store_lock(tmp_path, PROJECT):
+            pass
+
+    finding = caught.value.finding()
+    assert (finding.code, finding.host_path, finding.path) == ("storage.busy", str(held), None)
+    assert held == tmp_path / "benchhand" / f"{PROJECT}.lock"
+    assert str(tmp_path) not in finding.message
+
+
+def test_two_projects_in_one_repository_hold_their_store_locks_at_once(tmp_path: Path) -> None:
+    with hold_store_lock(tmp_path, PROJECT), hold_store_lock(tmp_path, OTHER):
+        assert sorted(path.name for path in (tmp_path / "benchhand").iterdir()) == [
+            f"{PROJECT}.lock",
+            f"{OTHER}.lock",
+        ]
+
+
+@pytest.mark.usefixtures("short_wait")
+def test_a_store_lock_holder_killed_leaves_nothing_to_clear(tmp_path: Path) -> None:
+    with holder(tmp_path, PROJECT) as process:
+        process.kill()
+        process.wait(WAIT)
+        with hold_store_lock(tmp_path, PROJECT) as held:
+            pass
+
+    assert held.read_bytes() == b""  # the lock file names no owner
+
+
+def test_the_store_lock_makes_its_folder_but_never_the_common_dir(tmp_path: Path) -> None:
+    absent = tmp_path / "absent"
+    with pytest.raises(FileNotFoundError), hold_store_lock(absent, PROJECT):
+        pass
+    assert not absent.exists()
+
+
+def test_the_existing_store_lock_creates_nothing_when_its_file_is_absent(tmp_path: Path) -> None:
+    """A step that only refuses takes the store lock only when its file exists (bead bhn-yxm1r.6)."""
+    with hold_existing_store_lock(tmp_path, PROJECT) as held:
+        assert held is None
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_the_existing_store_lock_waits_for_its_holder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.05)
+    with hold_store_lock(tmp_path, PROJECT) as held:
+        with pytest.raises(StorageBusyError) as caught, hold_existing_store_lock(tmp_path, PROJECT):
+            pass
+
+    assert caught.value.host_path == held
+
+
+def test_the_folder_lock_is_shared_by_every_path_to_the_folder_and_writes_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Open's discovery and first init run under it before a project has an id or a repository (bead
+    bhn-yxm1r.6). flock blocks across two open handles in one process, so this process is the holder."""
+    monkeypatch.setattr(lock_module, "LOCK_WAIT_SECONDS", 0.05)
+    folder = tmp_path / "lamp"
+    folder.mkdir()
+    (tmp_path / "link").symlink_to(folder)
+    with hold_folder_lock(folder):
+        with pytest.raises(StorageBusyError) as caught, hold_folder_lock(tmp_path / "link"):
+            pass
+
+    assert caught.value.host_path == tmp_path / "link"
+    assert list(folder.iterdir()) == []
