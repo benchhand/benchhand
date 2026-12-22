@@ -187,9 +187,8 @@ def _too_deep(path: str) -> Finding:
 def _contract_violations(
     path: str, kind: FileKind[Any], document: dict[str, Any]
 ) -> list[ContractViolation | Finding]:
-    """What the contract says is wrong with ``document``. The contract engine raised on an object with an empty key
-    (``{"": 0}`` under a ``propertyNames`` rule), so a document it can't judge is one finding at the file: a loader
-    never raises."""
+    """What the contract says is wrong with ``document``. A loader never raises, so an engine error is one finding at the
+    file (the engine once raised on an empty key under a ``propertyNames`` rule)."""
     try:
         return list(violations(kind.schema_id, document))
     except Exception as refusal:  # noqa: BLE001 - the engine's own errors are not a stable set

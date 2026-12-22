@@ -173,13 +173,15 @@ def test_a_value_the_schema_accepts_and_the_model_refuses_is_a_finding_not_an_ex
     assert [(each.code, each.pointer) for each in loaded.findings] == [("record.schema", "/extra")]
 
 
-def test_a_document_the_contract_engine_cannot_judge_is_a_finding_not_an_exception() -> None:
-    """An object with an empty key under a ``propertyNames`` rule makes the engine raise today."""
+def test_an_empty_key_is_judged_by_the_contract_not_an_exception() -> None:
+    """An object with an empty key under a ``propertyNames`` rule gets the contract's own findings, at the empty key."""
     loaded = judge("assembly.toml", '[occurrence]\n"" = 0\n', load.ASSEMBLY)
 
     assert loaded.model is None
     assert loaded.document == {"occurrence": {"": 0}}
-    assert [(each.code, each.path) for each in loaded.findings] == [("record.schema", "assembly.toml")]
+    assert {(each.code, each.path, each.pointer) for each in loaded.findings} == {
+        ("record.schema", "assembly.toml", "/occurrence/")
+    }
 
 
 def test_a_document_nested_past_the_cap_is_one_finding_and_its_keys_are_not_indexed(
