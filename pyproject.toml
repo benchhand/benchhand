@@ -118,8 +118,9 @@ tmp_path_retention_policy = "failed"
 timeout = 120
 # The fuzz targets run serially, on their own: `task test-fuzz`. So do the benchmarks: `task bench`. The freecad_compat
 # checks run only in spec 015's compatibility workflow. The gate_run checks (a whole project
-# through a gate tool) run only on their own: `pytest -m gate_run`.
-addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run'"
+# through a gate tool) run only on their own: `pytest -m gate_run`. So does the M1 gate's owner scenario, which
+# needs the owner's private record: `pytest -m m1_gate`, from the full release gate.
+addopts = "-q -p benchhand_pytest_env --disable-socket --allow-unix-socket -m 'not wheel and not eval and not agent and not fuzz and not bench and not freecad_compat and not gate_run and not m1_gate'"
 markers = [
   "wheel: builds and installs a wheel in a fresh venv; run on its own with `pytest -m wheel`",
   "rc1: the acceptance of release candidate 1 (docs/release/candidates.md); the release gate runs `pytest -m rc1`",
@@ -127,6 +128,7 @@ markers = [
   "rc3: the acceptance of release candidate 3 (docs/release/candidates.md); the release gate runs `pytest -m rc3`",
   "rc4: the acceptance of release candidate 4 (docs/release/candidates.md); the release gate runs `pytest -m rc4`",
   "rc5: the acceptance of release candidate 5 (docs/release/candidates.md); the release gate runs `pytest -m rc5`",
+  "m1_gate: the M1 gate's owner scenario on the private gate-test record that BENCHHAND_GATE_TEST names; fails without it; the full release gate runs `pytest -m m1_gate`",
   "eval: a simple case or journey of the release eval (spec 017); the round runs it on the installed candidate",
   "fuzz: a fuzz target of the release eval (spec 017), at the profile HYPOTHESIS_PROFILE names",
   "fuzz_generation: a fuzz cell that spends its target's budget on generated examples; the merge queue's `task test-fuzz-matrix` leaves it out",

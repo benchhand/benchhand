@@ -70,6 +70,12 @@ class ProjectSession(Protocol):
         the session refuses is never written. It changes nothing."""
         ...
 
+    @property
+    def v8_layout(self) -> bool:
+        """Whether the session binds only a project on the v8 layout, a folder with ``benchhand.toml``
+        (design-v8.7 §1). Its registry then holds only the tools that work there (design-v8.7 §14, M1.7)."""
+        ...
+
 
 class JobServiceUnavailable(RuntimeError):
     """The run has no job service: no job thread runs, so no job operation can be answered."""
@@ -109,6 +115,11 @@ class OneShotSession:
     def accepts(self, folder: Path) -> bool:
         return self.start is not None and Path(os.path.realpath(folder)) == self.start.root
 
+    @property
+    def v8_layout(self) -> bool:
+        """False: a command resolves its project by ``design/``, the old layout."""
+        return False
+
 
 class ServerSession:
     """The one session of a server process (spec 014, FR-025 to FR-028): bound at start to ``start``, or unbound
@@ -135,6 +146,11 @@ class ServerSession:
     def accepts(self, folder: Path) -> bool:
         with self._lock:
             return self._binding is None or Path(os.path.realpath(folder)) == self._binding.root
+
+    @property
+    def v8_layout(self) -> bool:
+        """True: the server binds only a v8 project, at start or through the v8 ``project.open``."""
+        return True
 
 
 class NoJobService:

@@ -117,6 +117,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -252,6 +253,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -403,7 +405,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "jobs.start.input.schema.json",
       "output_schema": "jobs.start.output.schema.json"
@@ -696,6 +698,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": false,
           "destructive": false,
@@ -886,6 +889,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -926,7 +930,7 @@
       },
       "payload": {
         "id": "https://benchhand.dev/contracts/tool/descriptor.schema.json#/$defs/NoPayload",
-        "version": "0.3.0"
+        "version": "0.4.0"
       },
       "input_schema": "record.validate.input.schema.json",
       "output_schema": "record.validate.output.schema.json"
@@ -967,6 +971,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,
@@ -1021,6 +1026,7 @@
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 4,
+        "v8_layout": true,
         "annotations": {
           "read_only": true,
           "destructive": false,

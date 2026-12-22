@@ -119,6 +119,27 @@ def test_a_folder_with_no_project_is_not_found_with_the_init_call_and_nothing_is
     assert snapshot(tmp_path) == before
 
 
+def test_not_found_says_whether_benchhand_toml_lacks_a_project_id_or_is_missing(tmp_path: Path) -> None:
+    """An agent told "no benchhand.toml" while the file is there looks for the wrong fault, so the two read apart."""
+    no_id = lamp(tmp_path / "lamp")
+    no_file = tmp_path / "empty"
+    no_file.mkdir()
+
+    without_id = _refused(open_project(no_id), "project.not_found").finding
+    without_file = _refused(open_project(no_file), "project.not_found").finding
+
+    assert (without_id.message, without_id.path) == (
+        "benchhand.toml has no [project] id, so this folder isn't a project yet",
+        "benchhand.toml",
+    )
+    assert (without_file.message, without_file.path) == (
+        "this folder has no benchhand.toml, so it holds no project",
+        "benchhand.toml",
+    )
+    assert _refused(inspect_project(no_id), "project.not_found").finding.message == without_id.message
+    assert _refused(inspect_project(no_file), "project.not_found").finding.message == without_file.message
+
+
 # --- an existing repository ---------------------------------------------------------------------------------
 
 

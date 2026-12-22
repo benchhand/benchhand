@@ -11,18 +11,20 @@ or ``..`` segment, no backslash, no NUL and no leading ``/``. The body resolves 
 ADR-0026 allows, and gives ``record.path_outside`` for a path that then lies outside the project folder, without
 reading it. Git's and benchhand's own state isn't the record: a path into ``.git/``, or into ``.benchhand/`` other
 than the committed ``.benchhand/version/``, named or resolved, is ``record.path_outside`` too, so a remote's
-credentials in ``.git/config`` never reach a result. The resolved path is then opened from the project folder one
-component at a time with no link followed (``read_regular_below``), so a folder swapped for a link after the
-resolution is refused, not followed. A missing file is ``record.missing``; a folder, a FIFO, a device or a file the
-system won't read is ``record.unreadable``, refused before it is opened, as is text that isn't UTF-8; a file past
-its byte bound is ``record.too_large``, refused unread. The bound is the stricter of the named path's and the
-resolved path's (``store.byte_limit``), so a link can't lift the bound of the file it leads to. Each is an
+credentials in ``.git/config`` never reach a result.
+
+The read itself is M1.4's, ``project.read.read_bytes``, the bounded read every v8 loader uses, under the same
+cap (``TOML_CAP_BYTES``), so its refusals are the loaders' and name the path as given: ``record.missing``,
+``record.path_refused`` for a folder, a FIFO (refused before it is opened) or another file that isn't regular,
+``record.too_large``, refused unread, and ``record.unreadable`` for a file the system won't read or a link loop.
+Text that isn't UTF-8 is ``record.unreadable`` too, since a file the agent reads need not be TOML. Each is an
 ``error`` with its finding and no payload, and a call with no project is one too.
 
-The text is returned as written: the body doesn't parse it or check it against its contract. It holds no lock and
-changes nothing. It reads only a file that exists: the agent's own editor creates a new one (C-29). The file read is
-reported through the call's ``ToolReport`` by the path it resolves to, with the digest of the bytes returned, so the
-stamp names them (spec 011, FR-051); a file removed after its read leaves the call unstamped."""
+The text is returned as written, an empty file as the empty text: the body doesn't parse it or check it against its
+contract, so the agent can read a file it is about to repair. It holds no lock and changes nothing. It reads only a
+file that exists: the agent's own editor creates a new one (C-29). The file read is reported through the call's
+``ToolReport`` by the path it resolves to, with the digest of the bytes returned, so the stamp names them (spec
+011, FR-051); a file removed after its read leaves the call unstamped."""
 
 from __future__ import annotations
 
@@ -36,16 +38,9 @@ from benchhand_contracts.models.record.read_schema import RecordReadInput, Recor
 from benchhand_core.envelope.builder import ResultParts, build
 from benchhand_core.flow.findings import NO_PROJECT
 from benchhand_core.middleware import CallState, Envelope, InputOutsideRoots, ToolBody
-from benchhand_core.record.errors import RecordError, RecordMissingError, RecordTooLargeError
+from benchhand_core.project.read import TOML_CAP_BYTES, Refused, read_bytes
 from benchhand_core.record.finding import error
-from benchhand_core.record.store import byte_limit, decoded_text, unreadable
-from benchhand_core.storage.inside import (
-    FileOverCapError,
-    LinkedFolderError,
-    PathOutsideRootError,
-    inside,
-    read_regular_below,
-)
+from benchhand_core.storage.inside import PathOutsideRootError, inside
 
 __all__ = ["PATH_OUTSIDE", "TOOL", "record_read_body"]
 
@@ -61,6 +56,10 @@ _PRIVATE_ACTION = "Name a file of the project, such as benchhand.toml or a part'
 _GIT = ".git"
 _STATE = ".benchhand"
 _COMMITTED_STATE = "version"
+_UNREADABLE = "record.unreadable"
+_EMPTY = "record.empty"
+CAP_BYTES = TOML_CAP_BYTES
+"""The most bytes of the file the body reads, M1.4's cap of one project file (ADR-0026 cut 8)."""
 
 
 class _Outside(Exception):
@@ -94,29 +93,29 @@ def _resolved(root: Path, path: str) -> tuple[Path, Path]:
     return top, file
 
 
-def _read(top: Path, file: Path, path: str) -> bytes:
-    """The bytes of the project file `path` at `file` below `top`, opened with no link followed and bounded by
-    the stricter of `path`'s bound and `file`'s; a `RecordError` naming `path` when they can't be read."""
-    parts = file.relative_to(top).parts
-    limit = min(byte_limit(path), byte_limit("/".join(parts)), key=lambda bound: bound.value)
+def _text(root: Path, path: str) -> str | Finding:
+    """The text of the project file ``path`` below ``root``, read by M1.4's bounded read, or the finding of the
+    refusal: an empty file is the empty text, and bytes that aren't UTF-8 are ``record.unreadable``."""
+    data = read_bytes(root, path, cap=CAP_BYTES)
+    if isinstance(data, Refused):
+        return "" if data.finding.code == _EMPTY else data.finding
     try:
-        return read_regular_below(top, parts, limit.value)
-    except FileOverCapError:
-        raise RecordTooLargeError(path, limit) from None
-    except LinkedFolderError:
-        raise _Outside from None
-    except FileNotFoundError:
-        raise RecordMissingError(path, _MISSING) from None
-    except OSError as failure:
-        raise unreadable(path, failure) from None
+        return data.decode("utf-8")
+    except UnicodeDecodeError as failure:
+        return error(_UNREADABLE, path, f"cannot be read: it isn't UTF-8 text (byte {failure.start})")
 
 
-def _report(call: CallState, root: Path, file: Path, data: bytes) -> None:
-    """Report the read of `file` by its project-relative path, with the digest of `data`; a file gone since its
-    read leaves the call unstamped."""
-    relative = file.relative_to(root.resolve()).as_posix()
+def _loop(path: str, failure: OSError) -> Finding:
+    """``record.unreadable`` for ``path``, which no file resolves from, such as a link loop."""
+    return error(_UNREADABLE, path, f"cannot be read: {failure.strerror or 'refused'}")
+
+
+def _report(call: CallState, top: Path, file: Path, text: str) -> None:
+    """Report the read of `file` by its path relative to `top`, the resolved project folder, with the digest of
+    the bytes of `text`; a file gone since its read leaves the call unstamped."""
+    relative = file.relative_to(top).as_posix()
     try:
-        call.report.pre_read_input(None, relative, sha256=hashlib.sha256(data).hexdigest())
+        call.report.pre_read_input(None, relative, sha256=hashlib.sha256(text.encode("utf-8")).hexdigest())
     except InputOutsideRoots:
         return  # kept as the report's refusal
     except FileNotFoundError:
@@ -140,15 +139,14 @@ def record_read_body() -> ToolBody:
             return _error([error(NO_PROJECT, path, _NO_PROJECT)])
         try:
             top, file = _resolved(root, path)
-            data = _read(top, file, path)
-            text = decoded_text(path, data)
         except _Outside as outside:
             return _error([error(PATH_OUTSIDE, path, outside.message, action=outside.action)])
         except OSError as failure:  # a link loop, which no path resolves through
-            return _error(unreadable(path, failure).findings())
-        except RecordError as failure:
-            return _error(failure.findings())
-        _report(call, root, file, data)
+            return _error([_loop(path, failure)])
+        text = _text(root, path)
+        if isinstance(text, Finding):
+            return _error([text])
+        _report(call, top, file, text)
         payload = RecordReadPayload(path=path, text=text)
         return build(ResultParts(status=EnvelopeStatus.ok, payload=payload.model_dump(mode="json")))
 

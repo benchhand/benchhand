@@ -537,7 +537,7 @@ def build_edge(
     ``BENCHHAND_STATE_DIR`` is relative or when the tool registry or the chain can't be built. The edge checks the
     state directory first: before it decides a flag, reads a configuration file, runs a call or writes anything.
     With ``server``, the edge is ``benchhand mcp``'s: its session is a ``ServerSession`` over a v8 project
-    (``_session``)."""
+    (``_session``), so its registry and chain hold only the tools that work on the v8 layout."""
     state_dir = _state_dir(host.environ)
     decisions = decide(host.flag_provider())
     project, session = _session(given, host, server=server)

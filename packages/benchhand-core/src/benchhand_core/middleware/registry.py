@@ -30,6 +30,7 @@ from pathlib import Path
 from benchhand_contracts import schema_at, violations
 from benchhand_contracts.envelope import ENVELOPE_SCHEMA_ID
 from benchhand_contracts.models.tool import registry_schema
+from benchhand_contracts.models.tool.descriptor_schema import Access
 from benchhand_contracts.models.tool.registry_schema import ContractReference, ToolRegistryEntry
 from referencing.exceptions import CannotDetermineSpecification, Unresolvable
 from referencing.jsonschema import UnknownDialect
@@ -120,12 +121,16 @@ class ToolRegistry:
         defined_flags: Collection[str],
         enabled_flags: Collection[str],
         folder: Traversable = REGISTRY_FOLDER,
+        v8_only: bool = False,
     ) -> ToolRegistry:
         """The registry in ``folder`` with ``bodies`` bound by tool name, checked against the flags flags.yaml
         defines and viewed through the flags the edge turned on. Raises ``RegistryRefused`` on a failed
         descriptor check, a body with no descriptor, an entry with no body, or a registry or bundled schema that
         fails the startup integrity checks (FR-001, FR-070, SC-001). A body that is a ``PlaceholderBody`` passes
-        the body check but its tool is never listed or dispatched."""
+        the body check but its tool is never listed or dispatched. With ``v8_only``, the registry of ``benchhand
+        mcp``, which binds only a v8 project, a non-admin tool whose descriptor doesn't set ``v8_layout`` is held
+        like a placeholder, so it is neither listed nor dispatched and a call to it is an unknown tool (design-v8.7
+        §14, M1.7; spec 014, FR-062). An admin tool stays, so the chain refuses it with the command that runs it."""
         registry = _registry(folder)
         loaded, findings = _bundled(folder, registry.tools)
         findings.extend(check_descriptors((_declared(tool) for tool in loaded), defined_flags))
@@ -140,6 +145,7 @@ class ToolRegistry:
             if (name := tool.entry.descriptor.name) in bodies
             and not isinstance(bodies[name], PlaceholderBody)
             and _flag_on(tool.entry, enabled_flags)
+            and _layout_admits(tool.entry, v8_only=v8_only)
         }
         return cls(tools, {tool.entry.descriptor.name: tool.schemas for tool in loaded})
 
@@ -352,6 +358,13 @@ def _declared(tool: _Loaded) -> DeclaredTool:
 def _flag_on(entry: ToolRegistryEntry, enabled: Collection[str]) -> bool:
     flag = entry.descriptor.flag
     return flag is None or flag in enabled
+
+
+def _layout_admits(entry: ToolRegistryEntry, *, v8_only: bool) -> bool:
+    """Whether a registry that serves only a v8 project holds ``entry``: every entry when it doesn't, else a tool
+    that works on the v8 layout, or an admin tool, which the chain refuses off ``cli``."""
+    descriptor = entry.descriptor
+    return not v8_only or descriptor.v8_layout is True or descriptor.access is Access.admin
 
 
 def _body_without_descriptor(name: str) -> Finding:

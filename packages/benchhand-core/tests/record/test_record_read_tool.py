@@ -35,7 +35,7 @@ from benchhand_core.middleware import (
 )
 from benchhand_core.middleware.chain import PlaceholderBody
 from benchhand_core.middleware.descriptors import defined_flags
-from benchhand_core.record.errors import WorkLimit
+from benchhand_core.project.read import read_text
 from benchhand_core.tools import record_read, wiring
 from recheck_support import FLAGS_FILE
 
@@ -268,7 +268,7 @@ def test_a_fifo_in_the_project_is_unreadable_and_never_opened(
 
     results = [call(root, {"path": path}) for path in ("pipe.toml", "pipe-link.toml")]
 
-    assert [(r.status, codes(r)) for r in results] == [(EnvelopeStatus.error, ["record.unreadable"])] * 2
+    assert [(r.status, codes(r)) for r in results] == [(EnvelopeStatus.error, ["record.path_refused"])] * 2
     assert "pipe.toml" not in names and "pipe-link.toml" not in names
 
 
@@ -289,18 +289,31 @@ def test_a_missing_project_file_is_an_error_with_no_payload(root: Path) -> None:
 
     assert result.status == EnvelopeStatus.error
     assert [(f.code, f.path, f.message) for f in result.findings] == [
-        ("record.missing", "requirements.toml", "no file of the project has this path")
+        ("record.missing", "requirements.toml", "requirements.toml doesn't exist")
     ]
     assert "payload" not in shown(result)
 
 
-def test_a_folder_is_unreadable(root: Path) -> None:
+def test_a_folder_is_refused_as_m1_4s_loaders_refuse_it(root: Path) -> None:
+    """The read is M1.4's bounded one, so a refusal is the one its loaders give for the same path."""
     result = call(root, {"path": "parts"})
 
     assert [(f.code, f.message) for f in result.findings] == [
-        ("record.unreadable", "cannot be read: it is not a regular file")
+        ("record.path_refused", "parts isn't a regular file: a folder or another special file has its name")
     ]
+    loaded = read_text(root, "parts")
+    assert isinstance(loaded, Finding)
+    assert [finding.model_dump() for finding in result.findings] == [loaded.model_dump()]
     assert "payload" not in shown(result)
+
+
+def test_an_empty_file_is_the_empty_text(root: Path) -> None:
+    """M1.4's loaders refuse an empty file as record.empty; record.read returns it as written."""
+    (root / "notes.md").write_bytes(b"")
+
+    result = call(root, {"path": "notes.md"})
+
+    assert (result.status, shown(result)["payload"]) == (EnvelopeStatus.ok, {"path": "notes.md", "text": ""})
 
 
 def test_a_file_that_isnt_utf8_text_is_unreadable(root: Path) -> None:
@@ -324,7 +337,7 @@ def test_a_link_loop_is_unreadable(root: Path) -> None:
 def test_a_file_past_the_text_bound_is_too_large_and_unread(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(record_read, "byte_limit", lambda _path: WorkLimit("record.text_bytes", 16, "bytes"))
+    monkeypatch.setattr(record_read, "CAP_BYTES", 16)
 
     result = call(root, {"path": "benchhand.toml"})
 
@@ -332,15 +345,11 @@ def test_a_file_past_the_text_bound_is_too_large_and_unread(
     assert "payload" not in shown(result)
 
 
-def test_a_link_to_a_file_keeps_the_stricter_bound_of_the_file_it_leads_to(
+def test_a_link_to_a_file_past_the_bound_is_too_large_by_the_path_given(
     root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The named path's bound is loose and the target's is tight, so the target's applies."""
     (root / "alias.toml").symlink_to("benchhand.toml")
-    bounds = {"alias.toml": 1 << 20, "benchhand.toml": 16}
-    monkeypatch.setattr(
-        record_read, "byte_limit", lambda path: WorkLimit("record.text_bytes", bounds[path], "bytes")
-    )
+    monkeypatch.setattr(record_read, "CAP_BYTES", 16)
 
     aliased = call(root, {"path": "alias.toml"})
 

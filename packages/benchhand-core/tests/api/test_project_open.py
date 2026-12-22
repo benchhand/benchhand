@@ -67,6 +67,10 @@ class ServerSession:
     def accepts(self, folder: Path) -> bool:
         return self.bound is None or self.bound.root == Path(os.path.realpath(folder))
 
+    @property
+    def v8_layout(self) -> bool:
+        return True
+
 
 @dataclass(frozen=True)
 class Inputs:
@@ -106,6 +110,10 @@ class SessionSlot:
 
     def accepts(self, folder: Path) -> bool:
         return self.current.accepts(folder)
+
+    @property
+    def v8_layout(self) -> bool:
+        return True
 
 
 SLOT = SessionSlot()

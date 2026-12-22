@@ -321,6 +321,7 @@ def test_the_generated_registry_holds_result_retrieve() -> None:
         "stage_gate_class": "none",
         "execution_mode": "sync",
         "phase": 3,
+        "v8_layout": True,
         # The MCP hints readOnlyHint, destructiveHint, idempotentHint and openWorldHint.
         "annotations": {"read_only": True, "destructive": False, "idempotent": True, "open_world": False},
     }

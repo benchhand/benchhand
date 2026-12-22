@@ -40,33 +40,8 @@ INSTRUCTIONS = (
     "This project uses benchhand. Call `flow.guide` before starting and whenever unsure; follow its next action; "
     "ask the user at gates as instructed."
 )
-MCP_VIEW = [
-    "env.doctor",
-    "evidence.assess",
-    "evidence.digest",
-    "flow.guide",
-    "flow.impact",
-    "jobs.cancel",
-    "jobs.result",
-    "jobs.status",
-    "project.check_profile",
-    "project.open",
-    "project.questions",
-    "project.record_profile",
-    "recheck.stamp",
-    "recheck.verify",
-    "record.read",
-    "record.validate",
-    "record.write_decision",
-    "result.retrieve",
-    "sdk.describe",
-    "selection.assess",
-    "version.parts",
-    "version.seal",
-    "version.verify",
-]
-"""The ``mcp`` view of the flag-on registry: every tool but the admin ones and ``provider.cli``, which an edge with
-no provider host neither lists nor dispatches (FR-011)."""
+M1_TOOLS = {"project.open", "flow.guide", "record.read", "env.doctor"}
+"""The read tools of design-v8.7 §14's M1.7 row, which the server must list."""
 INITIALIZE = {
     "jsonrpc": "2.0",
     "id": 0,
@@ -90,6 +65,31 @@ def host(cwd: Path, tmp_path: Path) -> Host:
         flag_provider=file_provider,
         environ={"BENCHHAND_STATE_DIR": str(tmp_path / "state"), "PATH": os.environ.get("PATH", "")},
     )
+
+
+def v8_view() -> list[str]:
+    """The ``mcp`` view of ``benchhand mcp``, generated from the bundled registry: each tool that isn't admin, sets
+    ``v8_layout`` and has no flag, since the shipped flags are off (FR-011, FR-062; design-v8.7 §14, M1.7)."""
+    registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
+    return sorted(
+        descriptor["name"]
+        for entry in registry["tools"]
+        if (descriptor := entry["descriptor"])["access"] != "admin"
+        and descriptor.get("v8_layout") is True
+        and "flag" not in descriptor
+    )
+
+
+AUDIT_LOGS = ".benchhand/logs/"
+"""Where each call's audit entry and chain log go, a refused call's included (spec 011, FR-043)."""
+
+
+def tree(folder: Path) -> dict[str, bytes]:
+    """Every file below ``folder`` with its bytes, by path relative to it, but the call logs."""
+    files = {
+        path.relative_to(folder).as_posix(): path for path in sorted(folder.rglob("*")) if path.is_file()
+    }
+    return {name: path.read_bytes() for name, path in files.items() if not name.startswith(AUDIT_LOGS)}
 
 
 class Client:
@@ -185,7 +185,8 @@ def test_initialize_gives_the_bootstrap_instructions_and_tools_alone(unbound: Cl
 def test_the_tool_list_is_the_mcp_view_with_the_bundled_schemas_and_descriptor_hints(unbound: Client) -> None:
     tools = unbound.request("tools/list", {})["result"]["tools"]
 
-    assert [tool["name"] for tool in tools] == MCP_VIEW
+    assert [tool["name"] for tool in tools] == v8_view()
+    assert M1_TOOLS <= set(v8_view())
     registry = json.loads((BUNDLED / "registry.json").read_text(encoding="utf-8"))
     descriptors = {entry["descriptor"]["name"]: entry["descriptor"] for entry in registry["tools"]}
     for tool in tools:
@@ -262,6 +263,35 @@ def test_a_server_started_in_lamp_fdm_is_bound_to_it_and_keeps_it(tmp_path: Path
     assert "id =" not in (other / "benchhand.toml").read_text(encoding="utf-8")
     assert read["payload"]["text"] == (lamp / "benchhand.toml").read_text(encoding="utf-8")
     assert client.end_input() == 0
+
+
+def test_a_tool_of_the_old_layout_is_an_unknown_tool_and_leaves_a_v8_project_as_it_was(
+    tmp_path: Path, lamp: Path
+) -> None:
+    """A direct call to ``record.write_decision``, which would write ``design/decisions/`` and so turn the folder
+    into the old layout, is refused as an unknown tool: the tree is unchanged and the project opens again."""
+    client = Client(build_edge(None, host(lamp, tmp_path), server=True))
+    opened = client.call("project.open", {"init": True})
+    before = tree(lamp)
+
+    written = client.call(
+        "record.write_decision", {"title": "Use press-fit pivot pins", "status": "accepted"}
+    )
+    not_built = client.call("selection.assess", {})
+    assert client.end_input() == 0
+
+    assert opened["status"] == "ok"
+    assert (written["status"], [finding["code"] for finding in written["findings"]]) == (
+        "error",
+        ["chain.dispatch.unknown_tool"],
+    )
+    assert [finding["code"] for finding in not_built["findings"]] == ["chain.dispatch.unknown_tool"]
+    assert tree(lamp) == before
+    assert not (lamp / "design").exists()
+    again = Client(build_edge(None, host(lamp, tmp_path), server=True))
+    reopened = again.call("project.open", {})
+    assert again.end_input() == 0
+    assert (reopened["status"], reopened["payload"]["project_id"]) == ("ok", opened["payload"]["project_id"])
 
 
 def test_an_unknown_tool_is_the_chains_error_envelope_not_a_protocol_error(unbound: Client) -> None:

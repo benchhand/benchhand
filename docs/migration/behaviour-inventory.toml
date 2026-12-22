@@ -2047,6 +2047,12 @@ disposition = "keep"
 reason = "FreeCAD provider package; parked, kept"
 
 [[module]]
+path = "tests/test_gate_m1.py"
+disposition = "keep"
+bead = "M1.7"
+reason = "new v8 test module: the M1 gate's owner scenario, benchhand mcp from installed wheels on a copy of the private gate-test record that BENCHHAND_GATE_TEST names"
+
+[[module]]
 path = "tests/test_hypothesis_cache_licensed.py"
 disposition = "keep"
 reason = "repo hygiene"

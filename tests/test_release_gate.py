@@ -25,7 +25,7 @@ SUMMARY = "docs/phases/phase-0-1.md"
 
 
 def config(**changes: object) -> dict:
-    """A gate configuration with one candidate and every trusted acceptance command."""
+    """A gate configuration with one candidate, every trusted acceptance command and every owner scenario."""
     base: dict = {
         "release": {"version": "0.3.0"},
         "beads": {"allowed_open": []},
@@ -33,6 +33,10 @@ def config(**changes: object) -> dict:
         "command": [
             {"id": command_id, "title": f"{command_id} acceptance", "run": list(argv)}
             for command_id, argv in gate.TRUSTED_COMMANDS.items()
+        ],
+        "scenario": [
+            {"id": scenario_id, "title": f"{scenario_id} owner scenario", "run": list(argv)}
+            for scenario_id, argv in gate.TRUSTED_SCENARIOS.items()
         ],
     }
     base.update(changes)
@@ -191,6 +195,62 @@ def test_the_committed_candidates_fail_closed_past_rc5() -> None:
         assert gate.check_candidate(committed, tag).status == PASS, tag
     for tag in ("rc/v0.3.0-rc.6", "rc/v0.3.0-rc.9", "v0.3.0"):
         assert gate.check_candidate(committed, tag).status == FAIL, tag
+
+
+# --- owner scenarios ---
+
+SCENARIO = tuple(gate.TRUSTED_SCENARIOS["gate-m1"])
+WITH_SCENARIO = config(
+    candidate=[
+        {
+            "n": 1,
+            "summary": SUMMARY,
+            "acceptance": "acceptance-rc1",
+            "cut": "bhn-cut1",
+            "owner_scenario": "gate-m1",
+        }
+    ]
+)
+
+
+def test_the_committed_m1_candidate_names_its_owner_scenario_on_gate_test() -> None:
+    committed = tomllib.loads((ROOT / "tools/release/release-gate.toml").read_text(encoding="utf-8"))
+    rc5 = next(c for c in gate.candidates(committed) if c.n == 5)
+    assert (rc5.acceptance, rc5.owner_scenario) == ("acceptance-rc5", "gate-m1")
+    scenario = next(entry for entry in committed["scenario"] if entry["id"] == "gate-m1")
+    assert tuple(scenario["run"]) == SCENARIO
+
+
+def test_only_the_full_gate_runs_the_owner_scenario_and_its_failure_fails_the_tag() -> None:
+    issues = bd([bead("bhn-cut1", "rc.1")])
+    not_run = Runner(
+        issues | gh(PROTECTED) | {SCENARIO: (1, "not run: BENCHHAND_GATE_TEST names no gate-test record")}
+    )
+    full = run_gate(WITH_SCENARIO, not_run, Path("/nonexistent"), tag="rc/v0.3.0-rc.1")
+    assert by_id(full)["gate-m1"].status == FAIL and "not run" in by_id(full)["gate-m1"].evidence
+    assert exit_code(full) == 1
+    passing = run_gate(
+        WITH_SCENARIO, Runner(issues | gh(PROTECTED)), Path("/nonexistent"), tag="rc/v0.3.0-rc.1"
+    )
+    assert (by_id(passing)["gate-m1"].status, exit_code(passing)) == (PASS, 0)
+    ci = Runner()
+    results = run_gate(WITH_SCENARIO, ci, commands_only=True, tag="rc/v0.3.0-rc.1")
+    assert SCENARIO not in ci.ran and "gate-m1" not in by_id(results)
+
+
+def test_a_candidate_whose_owner_scenario_is_not_configured_fails() -> None:
+    result = gate.check_candidate(config(candidate=WITH_SCENARIO["candidate"], scenario=[]), "rc/v0.3.0-rc.1")
+    assert result.status == FAIL and "owner scenario gate-m1 is not configured" in result.evidence
+
+
+def test_an_owner_scenario_that_is_not_its_trusted_argv_fails_and_never_runs() -> None:
+    loose = config(scenario=[{"id": "gate-m1", "run": ["true"]}])
+    assert gate.check_commands_configured(loose).status == FAIL
+    runner = Runner(bd([bead("bhn-cut1", "rc.1")]) | gh(PROTECTED))
+    run_gate(
+        loose | {"candidate": WITH_SCENARIO["candidate"]}, runner, Path("/nonexistent"), tag="rc/v0.3.0-rc.1"
+    )
+    assert ("true",) not in runner.ran
 
 
 def test_candidates_must_be_numbered_from_1() -> None:
