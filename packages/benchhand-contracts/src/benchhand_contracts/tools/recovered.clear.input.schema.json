@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/recovered.clear.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredClearInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "plan_id": {
+      "$ref": "#/$defs/store.recovered.PlanUlid"
+    },
+    "all": {
+      "type": "boolean"
+    }
+  },
+  "$defs": {
+    "store.recovered.PlanUlid": {
+      "description": "A ULID, 26 characters of Crockford's base 32",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    }
+  }
+}

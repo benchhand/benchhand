@@ -425,6 +425,7 @@ def _check(site: PlanSite, slot: SlotEntry) -> Finding | None:
         }
     )
     write_check(slot, check)
+    pause(f"checked({slot.record.path})")
     if equals:
         return None
     return _conflict(slot.record.path, "an editor saved it between benchhand's read and its move", slot)

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/tools/recovered.list.input.schema.json",
+  "x-version": "0.1.0",
+  "x-contract": {
+    "id": "https://benchhand.dev/contracts/store/recovered.schema.json#/$defs/RecoveredListInput",
+    "version": "0.1.0"
+  },
+  "description": "The arguments of recovered.list, which benchhand recovered list runs",
+  "type": "object",
+  "additionalProperties": false
+}

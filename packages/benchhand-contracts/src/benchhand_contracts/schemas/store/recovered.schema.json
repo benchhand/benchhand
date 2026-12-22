@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://benchhand.dev/contracts/store/recovered.schema.json",
+  "title": "benchhand recovered slots, provisional",
+  "description": "Provisional: the slots under the project's .benchhand/recovered/, the payload of recovered.list and recovered.clear. slots holds one report per slot, in plan and attempt order: for recovered.list every slot, for recovered.clear each slot it deleted. total_bytes is the sum of their sizes",
+  "x-status": "provisional",
+  "x-version": "0.1.0",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "slots",
+    "total_bytes"
+  ],
+  "properties": {
+    "slots": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/SlotReport"
+      }
+    },
+    "total_bytes": {
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "examples": [
+    {
+      "slots": [
+        {
+          "plan_id": "01JH0000000000000000000002",
+          "attempt": "01JH0000000000000000000003",
+          "path": "parts/base.toml",
+          "slot": ".benchhand/recovered/01JH0000000000000000000002/01JH0000000000000000000003/base.toml",
+          "plan_kind": "restore",
+          "direction": "resume",
+          "start": "4444444444444444444444444444444444444444",
+          "start_held_by": "1111111111111111111111111111111111111111",
+          "at": "2026-12-22T10:00:00Z",
+          "size": 12,
+          "equals_start": true,
+          "only_copy": false
+        }
+      ],
+      "total_bytes": 12
+    }
+  ],
+  "$defs": {
+    "RecoveredListInput": {
+      "description": "The arguments of recovered.list, which benchhand recovered list runs",
+      "type": "object",
+      "additionalProperties": false
+    },
+    "RecoveredClearInput": {
+      "description": "The arguments of recovered.clear, which benchhand recovered clear runs: plan_id names the one plan whose slots go, and all, true, takes every plan's. The body refuses a call that gives both or neither with recovered.target_missing",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/PlanUlid"
+        },
+        "all": {
+          "type": "boolean"
+        }
+      }
+    },
+    "SlotReport": {
+      "description": "One slot. plan_id and attempt name it, as .benchhand/recovered/<plan_id>/<attempt>/, and slot is its file, relative to the project folder. path, plan_kind, direction, start and start_held_by come from its slot record, at is when that record was written. size is the slot file's size and equals_start whether its bytes are start, both null when the slot holds no file, because its rename never happened. only_copy is true when its bytes differ from start or no commit holds start: equal bytes alone don't prove that a draft or version holds them",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "plan_id",
+        "attempt",
+        "path",
+        "slot",
+        "plan_kind",
+        "direction",
+        "start",
+        "start_held_by",
+        "at",
+        "size",
+        "equals_start",
+        "only_copy"
+      ],
+      "properties": {
+        "plan_id": {
+          "$ref": "#/$defs/PlanUlid"
+        },
+        "attempt": {
+          "$ref": "#/$defs/PlanUlid"
+        },
+        "path": {
+          "$ref": "#/$defs/ReportFilePath"
+        },
+        "slot": {
+          "$ref": "#/$defs/ReportFilePath"
+        },
+        "plan_kind": {
+          "enum": [
+            "restore",
+            "decision.rename",
+            "flow.loop_back"
+          ]
+        },
+        "direction": {
+          "enum": [
+            "resume",
+            "abort"
+          ]
+        },
+        "start": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "start_held_by": {
+          "$ref": "#/$defs/ReportHeldBy"
+        },
+        "at": {
+          "type": "string",
+          "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:([0-5][0-9]|60)Z$"
+        },
+        "size": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SlotSize"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "equals_start": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "only_copy": {
+          "type": "boolean"
+        }
+      }
+    },
+    "PlanUlid": {
+      "description": "A ULID, 26 characters of Crockford's base 32",
+      "type": "string",
+      "pattern": "^[0-9A-HJKMNP-TV-Z]{26}$"
+    },
+    "ReportHeldBy": {
+      "description": "The commit id that holds start at the path, or none",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ReportCommit"
+        },
+        {
+          "const": "none"
+        }
+      ]
+    },
+    "ReportCommit": {
+      "description": "A git object id: 40 lowercase hex digits",
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "SlotSize": {
+      "description": "A slot file's size in bytes",
+      "type": "integer",
+      "minimum": 0
+    },
+    "ReportFilePath": {
+      "description": "A file's path relative to the project folder: / separators, not absolute, no empty, . or .. segment, no trailing /, and no control character (U+0000 to U+001F, U+007F)",
+      "type": "string",
+      "pattern": "^[^/\\u0000-\\u001f\\u007f]+(/[^/\\u0000-\\u001f\\u007f]+)*$",
+      "not": {
+        "pattern": "(^|/)\\.{1,2}(/|$)"
+      }
+    }
+  }
+}

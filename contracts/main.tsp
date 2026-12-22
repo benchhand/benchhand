@@ -133,6 +133,7 @@ import "./server/contracts-describe.tsp";
 import "./server/project-open.tsp";
 import "./store/intent.tsp";
 import "./store/location.tsp";
+import "./store/recovered.tsp";
 import "./store/result.tsp";
 import "./store/slot-check.tsp";
 import "./store/slot.tsp";
