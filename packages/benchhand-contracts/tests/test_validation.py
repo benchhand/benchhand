@@ -551,7 +551,9 @@ def test_a_rejected_property_name_is_refused_at_the_member_without_quoting_the_k
 
 def test_an_empty_key_under_property_names_is_a_violation_not_a_crash() -> None:
     found = violations(f"{CONTRACTS}project/assembly.schema.json", {"occurrence": {"": {}}})
-    assert [(violation.pointer, violation.schema_path.rsplit("/", 1)[-1], violation.quote) for violation in found] == [
+    assert [
+        (violation.pointer, violation.schema_path.rsplit("/", 1)[-1], violation.quote) for violation in found
+    ] == [
         ("/occurrence/", "pattern", None),
         ("/occurrence/", "oneOf", None),
     ]
@@ -559,7 +561,9 @@ def test_an_empty_key_under_property_names_is_a_violation_not_a_crash() -> None:
 
 def test_a_violation_of_the_value_at_an_empty_key_points_at_the_empty_key() -> None:
     found = violations(f"{CONTRACTS}project/assembly.schema.json", {"occurrence": {"": 0, "ok": 1}})
-    assert [(violation.pointer, violation.schema_path.rsplit("/", 1)[-1], violation.quote) for violation in found] == [
+    assert [
+        (violation.pointer, violation.schema_path.rsplit("/", 1)[-1], violation.quote) for violation in found
+    ] == [
         ("/occurrence/", "pattern", None),
         ("/occurrence/", "type", "0"),
         ("/occurrence/", "oneOf", "0"),
