@@ -28,7 +28,7 @@ from benchhand_contracts.validation import ContractValidator
 from contracts_gen.docs import type_expr, write_docs
 from contracts_gen.emit import TSP, TypeSpecError, read_source, write_published_schemas
 from contracts_gen.examples import ExampleError, contract_registry, write_examples
-from contracts_gen.generate import generate, generate_from_schemas, publish
+from contracts_gen.generate import compare, generate, generate_from_schemas, publish
 from contracts_gen.python_models import PythonGenerationError, write_python
 from contracts_gen.sources import (
     CONTRACTS_DIR,
@@ -1191,3 +1191,21 @@ def test_a_failed_regeneration_leaves_the_previous_outputs_in_place(
     with pytest.raises(ExampleError):
         generate(tree, tmp_path / "contracts")
     assert kept.read_text() == "previous"
+
+
+def test_compare_sees_a_change_of_the_same_size_and_mtime_between_two_calls(tmp_path: Path) -> None:
+    """The comparison reads the bytes on every call: a verdict cached by path, size and mtime would still say the
+    trees match after a file is rewritten with other bytes of its length and its mtime put back."""
+    rel_dir = OUTPUT_DIRS[0]
+    committed = tmp_path / "committed" / rel_dir / "file.txt"
+    fresh = tmp_path / "fresh" / rel_dir / "file.txt"
+    for each in (committed, fresh):
+        each.parent.mkdir(parents=True)
+        each.write_bytes(b"same bytes")
+    assert compare(tmp_path / "committed", tmp_path / "fresh") == []
+    stat = committed.stat()
+    committed.write_bytes(b"SAME BYTES")
+    os.utime(committed, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert committed.stat().st_size == stat.st_size
+    assert committed.stat().st_mtime_ns == stat.st_mtime_ns
+    assert compare(tmp_path / "committed", tmp_path / "fresh") == [f"changed  {rel_dir}/file.txt"]
