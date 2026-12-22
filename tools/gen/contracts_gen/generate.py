@@ -125,7 +125,12 @@ def drift(tree_root: Path = REPO_ROOT, contracts_dir: Path = REPO_ROOT / CONTRAC
     with tempfile.TemporaryDirectory(prefix="contracts-check-") as scratch:
         fresh_root = Path(scratch)
         _generate_into(fresh_root, contracts_dir)
-        return [line for rel_dir in OUTPUT_DIRS for line in _compare(tree_root, fresh_root, rel_dir)]
+        return compare(tree_root, fresh_root)
+
+
+def compare(tree_root: Path, fresh_root: Path) -> list[str]:
+    """Files under ``tree_root`` that differ from the generation in ``fresh_root``, as ``<status> <path>`` lines."""
+    return [line for rel_dir in OUTPUT_DIRS for line in _compare(tree_root, fresh_root, rel_dir)]
 
 
 def _compare(repo_root: Path, fresh_root: Path, rel_dir: str) -> list[str]:

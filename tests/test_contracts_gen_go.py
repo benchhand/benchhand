@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from buf_support import needs_buf
 from contracts_gen.emit import TSP
-from contracts_gen.generate import drift
+from contracts_gen.generate import compare, generate
 from contracts_gen.go_types import (
     GO_COMMAND,
     GO_CONTRACTS,
@@ -396,18 +396,21 @@ def test_go_types_cover_the_four_contracts_the_tool_reads_and_writes() -> None:
 @needs_tsp
 @needs_buf
 @needs_go
-@pytest.mark.timeout(300)  # recorded 108 s in a full run
+@pytest.mark.timeout(300)  # a full regeneration: 20 s idle
 def test_go_types_drift_reports_a_hand_edited_and_a_stray_go_file(tmp_path: Path) -> None:
     """``just contracts-drift`` fails on a hand edit under ``tools/celcheck/internal/contracts/`` (the drift check
-    it shares with ``contracts_gen check``), and a fresh generation is clean."""
+    it shares with ``contracts_gen check``), and a fresh generation is clean. One regeneration serves both
+    comparisons; the check is a pull request's guard on a stale or hand-edited Go type that nothing else compares."""
+    fresh = tmp_path / "fresh"
+    generate(fresh)
     tree = tmp_path / "tree"
     for rel_dir in OUTPUT_DIRS:
         shutil.copytree(REPO_ROOT / rel_dir, tree / rel_dir)
-    assert drift(tree) == []
+    assert compare(tree, fresh) == []
     edited = tree / GO_OUT / "cel_bundle_schema.go"
     edited.write_text(edited.read_text().replace('`json:"profile_sha256"`', '`json:"profile_digest"`'))
     (tree / GO_OUT / "extra.go").write_text("package contracts\n")
-    assert drift(tree) == [f"extra    {GO_OUT}/extra.go", f"changed  {GO_OUT}/cel_bundle_schema.go"]
+    assert compare(tree, fresh) == [f"extra    {GO_OUT}/extra.go", f"changed  {GO_OUT}/cel_bundle_schema.go"]
 
 
 # === the recipes =============================================================================================
